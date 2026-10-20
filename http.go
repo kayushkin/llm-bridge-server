@@ -65,6 +65,51 @@ func (a *ExtensionAPI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /extension/outbox", a.authorized(a.serveOutbox))
 	mux.HandleFunc("POST /extension/outbox/{outbox_id}/result", a.authorized(a.receiveSendResult))
 	mux.HandleFunc("POST /extension/log", a.authorized(a.receiveLog))
+	mux.HandleFunc("GET /extension/policy", a.authorized(a.servePolicy))
+	mux.HandleFunc("GET /conversations", a.authorized(a.listConversations))
+	mux.HandleFunc("PUT /conversations/{conversation_id}/read-while-unread", a.authorized(a.setReadWhileUnread))
+}
+
+// servePolicy tells the extension which conversations it may open while they
+// hold unread messages. Every other unread conversation waits until the
+// operator reads it on the phone, so the extension sends no read receipt.
+func (a *ExtensionAPI) servePolicy(w http.ResponseWriter, r *http.Request) {
+	ids, err := a.Store.ReadWhileUnreadConversationIDs()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"read_while_unread_conversation_ids": ids})
+}
+
+func (a *ExtensionAPI) listConversations(w http.ResponseWriter, r *http.Request) {
+	conversations, err := a.Store.ListConversations()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"conversations": conversations})
+}
+
+func (a *ExtensionAPI) setReadWhileUnread(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if request.Enabled == nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("enabled is required"))
+		return
+	}
+	conversationID := r.PathValue("conversation_id")
+	if err := a.Store.SetReadWhileUnread(conversationID, *request.Enabled); err != nil {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	log.Printf("conversation %s: read_while_unread=%v", conversationID, *request.Enabled)
+	writeJSON(w, http.StatusOK, map[string]any{"conversation_id": conversationID, "read_while_unread": *request.Enabled})
 }
 
 func (a *ExtensionAPI) authorized(next http.HandlerFunc) http.HandlerFunc {

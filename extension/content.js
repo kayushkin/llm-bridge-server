@@ -2,6 +2,11 @@
 // operator's queued replies, then reads any conversation whose entry in the
 // list changed and sends the server the messages it has not seen.
 //
+// It never opens a conversation that holds unread messages unless the server
+// allows it for that conversation (GET /extension/policy), and it goes back to
+// the conversation list after each pass, so no conversation stays open while
+// new messages arrive. page_visibility.js tells the page it is hidden.
+//
 // It reads only what the page shows. The selectors are the page's own
 // data-e2e-* test attributes and mws-* element names, measured on 2026-10-20;
 // when Google changes the page, these are what break.
@@ -71,6 +76,7 @@ function conversationListItems() {
     conversationID: conversationIDFromPath(element.getAttribute('href')),
     name: (element.querySelector('[data-e2e-conversation-name]')?.textContent || '').trim(),
     signature: element.innerText.trim(),
+    unread: element.getAttribute('data-e2e-is-unread') === 'true',
     element,
   })).filter((item) => item.conversationID && item.name);
 }
@@ -162,6 +168,14 @@ async function withImageBytes(message) {
   return { ...message, parts };
 }
 
+async function returnToConversationList() {
+  if (!openConversationID()) return;
+  const listLink = document.querySelector('a[data-e2e-messages-title]');
+  if (!listLink) throw new Error('no link back to the conversation list');
+  listLink.click();
+  if (!(await waitFor(() => !openConversationID(), OPEN_TIMEOUT_MILLISECONDS))) throw new Error('the conversation list did not come back');
+}
+
 async function openConversation(item) {
   if (openConversationID() === item.conversationID) return true;
   item.element.click();
@@ -200,11 +214,12 @@ async function sendUnknownMessages(conversationID, conversationName) {
   return fresh.length;
 }
 
-async function readChangedConversations(items) {
+async function readChangedConversations(items, readWhileUnread) {
   let read = 0;
   for (const item of items) {
     if (read >= CONVERSATIONS_READ_PER_TICK) break;
     if (readSignatureByConversation.get(item.conversationID) === item.signature) continue;
+    if (item.unread && !readWhileUnread.has(item.conversationID)) continue;
     read++;
     if (!(await openConversation(item))) {
       report('error', `could not open conversation ${item.conversationID} (${item.name})`);
@@ -269,6 +284,8 @@ async function tick() {
       await server('/extension/conversations', 'POST', { conversations: items.map((item) => ({ conversation_id: item.conversationID, name: item.name })) });
       reportedNamesSignature = namesSignature;
     }
+    const { read_while_unread_conversation_ids: readWhileUnreadIDs } = await server('/extension/policy');
+    const readWhileUnread = new Set(readWhileUnreadIDs);
     const { items: outbox } = await server('/extension/outbox');
     for (const outboxItem of outbox) {
       try {
@@ -277,10 +294,8 @@ async function tick() {
         report('error', `outbox ${outboxItem.outbox_id}: ${error.message}`);
       }
     }
-    await readChangedConversations(conversationListItems());
-    const openID = openConversationID();
-    const openItem = items.find((item) => item.conversationID === openID);
-    if (openItem) await sendUnknownMessages(openItem.conversationID, openItem.name);
+    await readChangedConversations(conversationListItems(), readWhileUnread);
+    await returnToConversationList();
   } catch (error) {
     if (!stopped) report('error', `tick: ${error.message}`);
   } finally {

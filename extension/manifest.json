@@ -1,11 +1,34 @@
 {
   "manifest_version": 3,
   "name": "Google Messages bridge (kayushkin)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reads conversations from Google Messages for web into the operator's Matrix server, and types the operator's replies into the page.",
-  "background": { "service_worker": "background.js" },
-  "host_permissions": ["https://messages.google.com/*", "https://dash.kayushkin.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "https://messages.google.com/*",
+    "https://dash.kayushkin.com/*"
+  ],
   "content_scripts": [
-    { "matches": ["https://messages.google.com/web/*"], "js": ["content.js"], "run_at": "document_idle" }
+    {
+      "matches": [
+        "https://messages.google.com/web/*"
+      ],
+      "js": [
+        "page_visibility.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://messages.google.com/web/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
   ]
 }

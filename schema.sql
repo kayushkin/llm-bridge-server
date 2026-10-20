@@ -1,10 +1,14 @@
 -- One row per Messages for web conversation. conversation_id is the id the
 -- page puts in the conversation's link (/web/conversations/<id>); room_id is
 -- the Matrix room this service made for it, empty until the first message.
+-- read_while_unread lets the extension open the conversation while it holds
+-- unread messages, with the page told it is hidden; added by OpenStore's
+-- migration on databases made before it existed.
 CREATE TABLE IF NOT EXISTS conversations (
     conversation_id TEXT PRIMARY KEY,
     name            TEXT NOT NULL,
     room_id         TEXT NOT NULL DEFAULT '',
+    read_while_unread INTEGER NOT NULL DEFAULT 0,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
 );
