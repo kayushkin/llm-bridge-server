@@ -1,0 +1,19 @@
+[Unit]
+Description=Short Name Store — the names a person types to reach a page, each pointing at a record by its owning store's id
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/home/kayushkincom/bin/short-name-store
+
+# Loopback, deliberately. This service has no auth of its own; dash is the
+# front door. settings.go defaults to the same address.
+Environment=SHORT_NAME_STORE_ADDR=127.0.0.1:8325
+
+Environment=HOME=/home/kayushkincom
+WorkingDirectory=/home/kayushkincom/repos/short-name-store
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
