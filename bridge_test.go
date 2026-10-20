@@ -303,3 +303,39 @@ func TestOnlyAllowedConversationsAreReadWhileUnreadAndAnOldDatabaseGainsTheColum
 		t.Fatal("flagging an unknown conversation succeeded")
 	}
 }
+
+func TestAReplyThatAppearsLateIsMatchedNotPostedTwice(t *testing.T) {
+	bridge, store, matrix := newTestBridge(t)
+	ctx := context.Background()
+	bridge.IngestMessages(ctx, "c", "Deandre", []PageMessage{text("m1", false, "Deandre", "hi")})
+	conversation, _, _ := store.Conversation("c")
+	bridge.QueueOperatorMessage(ctx, conversation.RoomID, "$reply", "m.text", "testing")
+	items, _ := store.ClaimQueuedOutbox()
+	if err := bridge.FinishSend(ctx, items[0].OutboxID, SendOutcomeUnconfirmed, "", "no new outgoing message"); err != nil {
+		t.Fatal(err)
+	}
+	sentBefore, noticesBefore := len(matrix.sent), len(matrix.notices)
+	result, err := bridge.IngestMessages(ctx, "c", "Deandre", []PageMessage{text("late", true, "", "testing")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Posted) != 0 || len(matrix.sent) != sentBefore || len(matrix.notices) != noticesBefore+1 {
+		t.Fatalf("late reply: posted %v, sent %d->%d, notices %v", result.Posted, sentBefore, len(matrix.sent), matrix.notices)
+	}
+	item, _, _ := store.OutboxItemByID(items[0].OutboxID)
+	if item.State != OutboxStateSent || item.MessageID != "late" {
+		t.Fatalf("outbox item %+v", item)
+	}
+}
+
+func TestAMessageWithNoNamedSenderPostsAsTheUnknownSender(t *testing.T) {
+	bridge, _, matrix := newTestBridge(t)
+	message := text("m1", false, "", "promo")
+	message.PageLabel = "Received on October 20, 2026 at 1:00 PM."
+	if _, err := bridge.IngestMessages(context.Background(), "g", "Prince 1Click, Quaid Sterling", []PageMessage{message}); err != nil {
+		t.Fatal(err)
+	}
+	if matrix.names[matrix.sent[0].UserID] != UnknownSenderLabel {
+		t.Fatalf("sent as %s named %q", matrix.sent[0].UserID, matrix.names[matrix.sent[0].UserID])
+	}
+}

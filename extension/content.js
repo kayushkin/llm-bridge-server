@@ -94,7 +94,7 @@ function labelFacts(label) {
   const sender = /^(.*?) (?:said:|sent )/.exec(label);
   const when = MONTH_DATE_TIME.exec(label);
   const timestamp = when ? Date.parse(`${when[1]} ${when[2]}`) : NaN;
-  return { senderLabel: sender ? sender[1] : '', timestampMilliseconds: Number.isFinite(timestamp) ? timestamp : 0 };
+  return { label, senderLabel: sender ? sender[1] : '', timestampMilliseconds: Number.isFinite(timestamp) ? timestamp : 0 };
 }
 
 function messageTextOf(partElement) {
@@ -137,6 +137,7 @@ function readOpenConversation() {
       sender_label: outgoing ? '' : facts.senderLabel,
       timestamp_ms: facts.timestampMilliseconds,
       parts,
+      page_label: facts.label,
     });
   }
   return messages;

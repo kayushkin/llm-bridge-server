@@ -52,6 +52,9 @@ type PageMessage struct {
 	SenderLabel           string     `json:"sender_label"`
 	TimestampMilliseconds int64      `json:"timestamp_ms"`
 	Parts                 []PagePart `json:"parts"`
+	// PageLabel is the first part's aria-label as the page wrote it, kept for
+	// the log when the bridge could not read a sender from it.
+	PageLabel string `json:"page_label,omitempty"`
 }
 
 // Bridge moves messages between the Messages for web page and Matrix.
@@ -140,6 +143,14 @@ func (b *Bridge) IngestMessages(ctx context.Context, conversationID, conversatio
 			result.AlreadyKnown = append(result.AlreadyKnown, message.MessageID)
 			continue
 		}
+		matched, err := b.matchLateSend(ctx, conversation, message)
+		if err != nil {
+			return result, err
+		}
+		if matched {
+			result.AlreadyKnown = append(result.AlreadyKnown, message.MessageID)
+			continue
+		}
 		if conversation.RoomID == "" {
 			roomID, err := b.matrix.CreatePortalRoom(ctx, conversation.Name, b.operatorUserID, conversationID)
 			if err != nil {
@@ -167,6 +178,34 @@ func (b *Bridge) IngestMessages(ctx context.Context, conversationID, conversatio
 	return result, nil
 }
 
+// matchLateSend recognises an outgoing page message as an operator reply the
+// extension typed but could not confirm in time. It is the operator's own
+// Matrix event already, so it is recorded against that event, not posted
+// again, and the room is told it did go out.
+func (b *Bridge) matchLateSend(ctx context.Context, conversation Conversation, message PageMessage) (bool, error) {
+	if !message.Outgoing || len(message.Parts) != 1 || message.Parts[0].Kind != PartKindText {
+		return false, nil
+	}
+	item, found, err := b.store.UnmatchedOutboxItemWithBody(conversation.ConversationID, message.Parts[0].Text)
+	if err != nil || !found {
+		return false, err
+	}
+	if err := b.store.MatchOutboxToPageMessage(item.OutboxID, message.MessageID); err != nil {
+		return false, err
+	}
+	if err := b.store.RecordMessage(message.MessageID, conversation.ConversationID, item.MatrixEventID, true, b.operatorUserID, message.TimestampMilliseconds); err != nil {
+		return false, err
+	}
+	log.Printf("outbox %d: matched late to page message %s", item.OutboxID, message.MessageID)
+	if item.State == OutboxStateUnconfirmed {
+		return true, b.matrix.SendNotice(ctx, conversation.RoomID, "Update: that message did go out after all.")
+	}
+	return true, nil
+}
+
+// UnknownSenderLabel stands in for a sender the page did not name.
+const UnknownSenderLabel = "Unknown sender (the page named no one)"
+
 // senderInRoom returns the puppet that speaks for a message, registered, named
 // and in the room.
 func (b *Bridge) senderInRoom(ctx context.Context, conversation Conversation, message PageMessage) (string, error) {
@@ -174,10 +213,12 @@ func (b *Bridge) senderInRoom(ctx context.Context, conversation Conversation, me
 	if message.Outgoing {
 		localpart, displayName, senderLabel = SelfPuppetLocalpart, "Me (Google Messages)", ""
 	} else {
-		if message.SenderLabel == "" {
-			return "", fmt.Errorf("incoming message %s has no sender_label", message.MessageID)
+		senderLabel = message.SenderLabel
+		if senderLabel == "" {
+			log.Printf("message %s in %s: the page named no sender; its label was %q", message.MessageID, conversation.ConversationID, message.PageLabel)
+			senderLabel = UnknownSenderLabel
 		}
-		localpart, displayName, senderLabel = PuppetLocalpart(conversation.ConversationID, message.SenderLabel), message.SenderLabel, message.SenderLabel
+		localpart, displayName = PuppetLocalpart(conversation.ConversationID, senderLabel), senderLabel
 	}
 	userID := b.matrix.UserID(localpart)
 	puppet := Puppet{UserID: userID, ConversationID: conversation.ConversationID, SenderLabel: senderLabel}

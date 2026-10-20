@@ -363,6 +363,27 @@ func (s *Store) FinishOutbox(outboxID int64, state, errorText, messageID string)
 	return nil
 }
 
+// UnmatchedOutboxItemWithBody finds a reply in conversationID with exactly
+// body that the extension typed but never matched to a page message: one it
+// still holds, or one it gave up confirming.
+func (s *Store) UnmatchedOutboxItemWithBody(conversationID, body string) (OutboxItem, bool, error) {
+	var item OutboxItem
+	err := s.database.QueryRow(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state FROM outbox
+		WHERE conversation_id = ? AND body = ? AND message_id = '' AND state IN (?, ?) ORDER BY outbox_id LIMIT 1`,
+		conversationID, body, OutboxStateClaimed, OutboxStateUnconfirmed).
+		Scan(&item.OutboxID, &item.RoomID, &item.ConversationID, &item.MatrixEventID, &item.Body, &item.State)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OutboxItem{}, false, nil
+	}
+	return item, err == nil, err
+}
+
+// MatchOutboxToPageMessage records that an outbox item did go out as messageID.
+func (s *Store) MatchOutboxToPageMessage(outboxID int64, messageID string) error {
+	_, err := s.database.Exec(`UPDATE outbox SET state = ?, message_id = ?, error = '', updated_at = ? WHERE outbox_id = ?`, OutboxStateSent, messageID, now(), outboxID)
+	return err
+}
+
 // ClaimedOutboxOlderThan lists claimed items the extension never finished.
 func (s *Store) ClaimedOutboxOlderThan(cutoffMilliseconds int64) ([]OutboxItem, error) {
 	rows, err := s.database.Query(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state, created_at, updated_at FROM outbox WHERE state = ? AND updated_at < ?`, OutboxStateClaimed, cutoffMilliseconds)
