@@ -278,10 +278,13 @@ async function sendOutboxItem(item, items) {
   } catch (error) {
     return finish('failed', '', `${error.message}: ${sendControlsState()}`);
   }
-  if (box.textContent.trim() !== '') return finish('failed', '', 'the message box already held a draft, which the bridge left alone');
+  const draft = box.textContent.trim();
+  // The same text already in the box is this reply, left by an earlier
+  // attempt that did not send; anything else is the operator's own draft.
+  if (draft !== '' && draft !== item.body.trim()) return finish('failed', '', 'the message box already held a draft, which the bridge left alone');
   const before = new Set(readOpenConversation().map((message) => message.message_id));
   box.focus();
-  document.execCommand('insertText', false, item.body);
+  if (draft === '') document.execCommand('insertText', false, item.body);
   const button = await waitFor(() => { try { const candidate = sendButton(); return candidate.disabled ? null : candidate; } catch (error) { return null; } }, 5000);
   if (!button) {
     const state = sendControlsState();
@@ -290,8 +293,12 @@ async function sendOutboxItem(item, items) {
     document.execCommand('delete', false);
     return finish('failed', '', `no single visible Send button became enabled: ${state}`);
   }
-  const pressedLabel = button.getAttribute('aria-label');
-  button.click();
+  // The page ignored a script's click on Send (2026-10-20, 0.2.3), so press
+  // Enter in the box, which is how a person sends there.
+  const pressedLabel = `Enter in the box beside "${button.getAttribute('aria-label')}"`;
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+  }
   const wanted = item.body.trim();
   const sent = await waitFor(() => readOpenConversation().find((message) =>
     message.outgoing && !before.has(message.message_id) &&
