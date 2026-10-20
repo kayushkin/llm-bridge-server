@@ -237,12 +237,31 @@ async function readChangedConversations(items, readWhileUnread) {
 
 // --- Sending the operator's replies ----------------------------------------
 
+const isVisible = (element) => element.getClientRects().length > 0;
+
+// The page keeps more than one composer in the DOM (one hidden), so only the
+// visible box and Send button count. Anything but exactly one is an error.
+function visibleOnly(selector, what) {
+  const found = [...document.querySelectorAll(selector)].filter(isVisible);
+  if (found.length !== 1) throw new Error(`expected one visible ${what}, found ${found.length}`);
+  return found[0];
+}
+
 function messageBox() {
-  return document.querySelector('div[contenteditable="true"][data-e2e-message-input-box]');
+  return visibleOnly('div[contenteditable="true"][data-e2e-message-input-box]', 'message box');
 }
 
 function sendButton() {
-  return document.querySelector('button[data-e2e-send-text-button]');
+  return visibleOnly('button[data-e2e-send-text-button]', 'Send button');
+}
+
+// sendControlsState describes every box and Send button, for the log when a
+// send cannot be confirmed.
+function sendControlsState() {
+  return JSON.stringify({
+    boxes: [...document.querySelectorAll('[data-e2e-message-input-box]')].map((element) => ({ tag: element.tagName.toLowerCase(), visible: isVisible(element), text: (element.value ?? element.textContent ?? '').slice(0, 80) })),
+    buttons: [...document.querySelectorAll('button[data-e2e-send-text-button]')].map((element) => ({ label: element.getAttribute('aria-label'), disabled: element.disabled, visible: isVisible(element) })),
+  });
 }
 
 async function sendOutboxItem(item, items) {
@@ -253,25 +272,31 @@ async function sendOutboxItem(item, items) {
   // Anything new in the conversation goes to the server first, so the reply
   // is the only new outgoing message after Send.
   await sendUnknownMessages(listItem.conversationID, listItem.name);
-  const box = messageBox();
-  if (!box) return finish('failed', '', 'no message box on the page');
+  let box;
+  try {
+    box = messageBox();
+  } catch (error) {
+    return finish('failed', '', `${error.message}: ${sendControlsState()}`);
+  }
   if (box.textContent.trim() !== '') return finish('failed', '', 'the message box already held a draft, which the bridge left alone');
   const before = new Set(readOpenConversation().map((message) => message.message_id));
   box.focus();
   document.execCommand('insertText', false, item.body);
-  const button = await waitFor(() => { const candidate = sendButton(); return candidate && !candidate.disabled ? candidate : null; }, 5000);
+  const button = await waitFor(() => { try { const candidate = sendButton(); return candidate.disabled ? null : candidate; } catch (error) { return null; } }, 5000);
   if (!button) {
+    const state = sendControlsState();
     box.focus();
     document.execCommand('selectAll', false);
     document.execCommand('delete', false);
-    return finish('failed', '', 'the Send button stayed disabled');
+    return finish('failed', '', `no single visible Send button became enabled: ${state}`);
   }
+  const pressedLabel = button.getAttribute('aria-label');
   button.click();
   const wanted = item.body.trim();
   const sent = await waitFor(() => readOpenConversation().find((message) =>
     message.outgoing && !before.has(message.message_id) &&
     message.parts.some((part) => part.kind === 'text' && part.text === wanted)), SEND_CONFIRM_TIMEOUT_MILLISECONDS);
-  if (!sent) return finish('unconfirmed', '', `no new outgoing message with that text appeared within ${SEND_CONFIRM_TIMEOUT_MILLISECONDS / 1000} seconds`);
+  if (!sent) return finish('unconfirmed', '', `pressed "${pressedLabel}" but no new outgoing message with that text appeared within ${SEND_CONFIRM_TIMEOUT_MILLISECONDS / 1000} seconds; controls now ${sendControlsState()}`);
   return finish('sent', sent.message_id, '');
 }
 
