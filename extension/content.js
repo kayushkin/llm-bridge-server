@@ -222,7 +222,10 @@ async function readChangedConversations(items, readWhileUnread) {
     if (item.unread && !readWhileUnread.has(item.conversationID)) continue;
     read++;
     if (!(await openConversation(item))) {
-      report('error', `could not open conversation ${item.conversationID} (${item.name})`);
+      // Not tried again until its list entry changes, so one conversation
+      // that will not open cannot take a slot on every pass.
+      readSignatureByConversation.set(item.conversationID, item.signature);
+      report('error', `could not open conversation ${item.conversationID} (${item.name}); skipping it until its list entry changes`);
       continue;
     }
     const posted = await sendUnknownMessages(item.conversationID, item.name);
