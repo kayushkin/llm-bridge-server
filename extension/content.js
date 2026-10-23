@@ -314,14 +314,16 @@ async function tick() {
   busy = true;
   try {
     await sendToBackground({ kind: 'tick' });
+    const policy = await server('/extension/policy');
+    // A pause means someone else is using this tab: touch nothing.
+    if (Date.now() < policy.paused_until_ms) return;
     const items = conversationListItems();
     const namesSignature = JSON.stringify(items.map((item) => [item.conversationID, item.name]));
     if (namesSignature !== reportedNamesSignature) {
       await server('/extension/conversations', 'POST', { conversations: items.map((item) => ({ conversation_id: item.conversationID, name: item.name })) });
       reportedNamesSignature = namesSignature;
     }
-    const { read_while_unread_conversation_ids: readWhileUnreadIDs } = await server('/extension/policy');
-    const readWhileUnread = new Set(readWhileUnreadIDs);
+    const readWhileUnread = new Set(policy.read_while_unread_conversation_ids);
     const { items: outbox } = await server('/extension/outbox');
     for (const outboxItem of outbox) {
       try {

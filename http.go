@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -51,6 +53,11 @@ type ExtensionAPI struct {
 	Token          string
 	PublicBaseURL  string
 	ExtensionFiles fs.FS
+
+	// pausedUntil is when the extension may act again. It lives in memory
+	// only: a restart ends a pause, and a pause outlives no one who set it.
+	pauseMutex  sync.Mutex
+	pausedUntil time.Time
 }
 
 // Register mounts the extension routes. Every route but /health needs the
@@ -66,6 +73,7 @@ func (a *ExtensionAPI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /extension/outbox/{outbox_id}/result", a.authorized(a.receiveSendResult))
 	mux.HandleFunc("POST /extension/log", a.authorized(a.receiveLog))
 	mux.HandleFunc("GET /extension/policy", a.authorized(a.servePolicy))
+	mux.HandleFunc("PUT /extension/pause", a.authorized(a.setPause))
 	mux.HandleFunc("GET /conversations", a.authorized(a.listConversations))
 	mux.HandleFunc("PUT /conversations/{conversation_id}/read-while-unread", a.authorized(a.setReadWhileUnread))
 }
@@ -79,7 +87,40 @@ func (a *ExtensionAPI) servePolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"read_while_unread_conversation_ids": ids})
+	a.pauseMutex.Lock()
+	pausedUntil := a.pausedUntil
+	a.pauseMutex.Unlock()
+	pausedUntilMilliseconds := int64(0)
+	if time.Now().Before(pausedUntil) {
+		pausedUntilMilliseconds = pausedUntil.UnixMilli()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"read_while_unread_conversation_ids": ids, "paused_until_ms": pausedUntilMilliseconds})
+}
+
+// MaximumPause is the longest the extension can be told to sit still.
+const MaximumPause = 15 * time.Minute
+
+// setPause tells the extension to do nothing for a while, so a person or an
+// agent can use the Messages tab without the extension navigating it. Zero
+// seconds ends a pause.
+func (a *ExtensionAPI) setPause(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Seconds *int `json:"seconds"`
+	}
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if request.Seconds == nil || *request.Seconds < 0 || time.Duration(*request.Seconds)*time.Second > MaximumPause {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("seconds is required, from 0 to %d", int(MaximumPause/time.Second)))
+		return
+	}
+	until := time.Now().Add(time.Duration(*request.Seconds) * time.Second)
+	a.pauseMutex.Lock()
+	a.pausedUntil = until
+	a.pauseMutex.Unlock()
+	log.Printf("extension paused for %d seconds", *request.Seconds)
+	writeJSON(w, http.StatusOK, map[string]int64{"paused_until_ms": until.UnixMilli()})
 }
 
 func (a *ExtensionAPI) listConversations(w http.ResponseWriter, r *http.Request) {

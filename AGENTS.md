@@ -30,6 +30,8 @@ One Matrix room per Messages for web conversation, made by `@gmessageswebbot` on
 
 An `m.text` from `@admin` in a portal room reaches the appservice (`PUT /_matrix/app/v1/transactions/{id}`) and is queued in `outbox`. The extension claims it (`GET /extension/outbox`), opens the conversation, refuses if the message box already holds a draft, types the text with `execCommand('insertText')`, presses Send, and waits up to 30 seconds for a new outgoing message with that text. It reports `sent` with the page's `msg-id` (recorded as the operator's own event, so it is not posted back), `failed`, or `unconfirmed`. **A claimed item is never handed out again**, since typing it twice sends the text twice: a claim with no answer after 10 minutes becomes `unconfirmed`, and failed and unconfirmed ones post a notice in the room. Non-text messages from Matrix get a notice and are not sent.
 
+**Sending one text with a person watching.** A script's click and Enter in the page did not send (2026-10-20: the text stayed in the box, with the one visible Send button enabled), so the outbox does not send yet. `scripts/send-one-text-with-computer-use.sh` sends one text the operator asked for: it pauses the extension (`PUT /extension/pause`, at most 15 minutes, held in memory only, so a restart ends it), has a computer-use agent on the Mac open the conversation, paste the text and click Send with the Mac's real mouse, and resumes the extension when it exits. The operator runs it from a dash button with the text in a box.
+
 # Access and operations
 
 ## Unit, secrets and the Synapse registration
