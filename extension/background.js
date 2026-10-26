@@ -49,17 +49,12 @@ async function withDebugger(tabId, work) {
   }
 }
 
-const ENTER = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
-
-// realInput carries out one input request from the content script into the
-// element that has focus in the tab: insert text, press Enter, or click a point.
+// realInput carries out one input request from the content script: insert text
+// into the element that has focus, or click a point in the tab.
 async function realInput(tabId, request) {
   return withDebugger(tabId, async (send) => {
     if (request.action === 'insert-text') {
       await send('Input.insertText', { text: request.text });
-    } else if (request.action === 'press-enter') {
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', ...ENTER, text: '\r', unmodifiedText: '\r' });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...ENTER });
     } else if (request.action === 'click') {
       const point = { x: request.x, y: request.y, button: 'left', clickCount: 1 };
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: request.x, y: request.y });

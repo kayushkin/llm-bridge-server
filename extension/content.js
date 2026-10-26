@@ -284,14 +284,12 @@ function sendControlsState() {
   });
 }
 
-// realInput asks the service worker to type, press Enter or click through
+// realInput asks the service worker to type or click through
 // Chrome's debugger, so the page sees real input.
 async function realInput(request) {
   const answer = await sendToBackground({ kind: 'real-input', ...request });
   if (!answer || !answer.ok) throw new Error(`real input ${request.action}: ${answer ? answer.text : 'no answer'}`);
 }
-
-const ENTER_CONFIRM_MILLISECONDS = 8000;
 
 // clearUnsentReply empties the box when it holds exactly this reply, so a send
 // that did not go leaves no draft behind. Anything else in it is left alone.
@@ -329,19 +327,18 @@ async function sendOutboxItem(item, items) {
   try {
     if (draft === '') await realInput({ action: 'insert-text', text: item.body });
     if (!(await waitFor(() => box.textContent.trim() === wanted, 2000))) return finish('unconfirmed', '', `typed the text but the box holds "${box.textContent.trim().slice(0, 80)}": ${sendControlsState()}`);
-    await realInput({ action: 'press-enter' });
-    let sent = await waitFor(sentMessage, ENTER_CONFIRM_MILLISECONDS);
-    let pressed = 'Enter';
-    // Only when Enter left the whole text in the box, so Send cannot go twice.
-    if (!sent && box.textContent.trim() === wanted) {
-      const button = sendButton();
-      const rect = button.getBoundingClientRect();
-      await realInput({ action: 'click', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
-      pressed = `Enter, then a click on "${button.getAttribute('aria-label')}"`;
-      sent = await waitFor(sentMessage, SEND_CONFIRM_TIMEOUT_MILLISECONDS);
-    } else if (!sent) {
-      sent = await waitFor(sentMessage, SEND_CONFIRM_TIMEOUT_MILLISECONDS);
+    // A click on Send through the debugger sends; Enter through the debugger
+    // left the text in the box (2026-10-26, outbox 7).
+    const button = await waitFor(() => { try { const candidate = sendButton(); return candidate.disabled ? null : candidate; } catch (error) { return null; } }, 5000);
+    if (!button) {
+      const state = sendControlsState();
+      clearUnsentReply(box, wanted);
+      return finish('failed', '', `no single Send button on screen became enabled: ${state}`);
     }
+    const rect = button.getBoundingClientRect();
+    await realInput({ action: 'click', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    const pressed = `a click on "${button.getAttribute('aria-label')}"`;
+    const sent = await waitFor(sentMessage, SEND_CONFIRM_TIMEOUT_MILLISECONDS);
     if (!sent) {
       clearUnsentReply(box, wanted);
       return finish('unconfirmed', '', `pressed ${pressed} but no new outgoing message with that text appeared; controls now ${sendControlsState()}`);
