@@ -1,6 +1,7 @@
 // The service worker does the network calls, since a content script's fetch is
-// held to the page's CORS rules and this one's is not. It also reloads the
-// extension when the files on disk are newer than the ones running.
+// held to the page's CORS rules and this one's is not. It reloads the extension
+// when the files on disk are newer than the ones running, and it types replies
+// through Chrome's debugger, because the page ignores input a script makes.
 
 async function readPackagedFile(name) {
   const response = await fetch(chrome.runtime.getURL(name), { cache: 'no-store' });
@@ -31,7 +32,52 @@ async function reloadIfFilesChanged() {
   }
 }
 
+// withDebugger attaches Chrome's debugger to the tab for one call and detaches
+// after. Input sent this way reaches the page as real input (isTrusted), which
+// a content script's synthetic events do not (2026-10-20: the page ignored a
+// script's click on Send and its Enter key). Chrome shows a "started debugging"
+// bar while it is attached.
+async function withDebugger(tabId, work) {
+  const target = { tabId };
+  await chrome.debugger.attach(target, '1.3');
+  try {
+    // The tab is usually not in front; without this, key events can miss it.
+    await chrome.debugger.sendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+    return await work((method, params) => chrome.debugger.sendCommand(target, method, params));
+  } finally {
+    await chrome.debugger.detach(target);
+  }
+}
+
+const ENTER = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+
+// realInput carries out one input request from the content script into the
+// element that has focus in the tab: insert text, press Enter, or click a point.
+async function realInput(tabId, request) {
+  return withDebugger(tabId, async (send) => {
+    if (request.action === 'insert-text') {
+      await send('Input.insertText', { text: request.text });
+    } else if (request.action === 'press-enter') {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', ...ENTER, text: '\r', unmodifiedText: '\r' });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...ENTER });
+    } else if (request.action === 'click') {
+      const point = { x: request.x, y: request.y, button: 'left', clickCount: 1 };
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: request.x, y: request.y });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point });
+    } else {
+      throw new Error(`unknown input action ${request.action}`);
+    }
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.kind === 'real-input') {
+    realInput(sender.tab.id, message)
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, text: String(error) }));
+    return true;
+  }
   if (message.kind === 'server') {
     callServer(message.path, message.method, message.body)
       .then(sendResponse)

@@ -237,31 +237,69 @@ async function readChangedConversations(items, readWhileUnread) {
 
 // --- Sending the operator's replies ----------------------------------------
 
-const isVisible = (element) => element.getClientRects().length > 0;
+// The page keeps a message box for many conversations in the DOM at once, and
+// all of them have layout boxes (2026-10-26: 185 counted as visible by their
+// client rects). The one a person would type into is the one on top at its own
+// centre, inside the window, so only that counts. Anything but exactly one is
+// an error.
+function onScreen(element) {
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return false;
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+  const top = document.elementFromPoint(x, y);
+  return Boolean(top) && (top === element || element.contains(top) || top.contains(element));
+}
 
-// The page keeps more than one composer in the DOM (one hidden), so only the
-// visible box and Send button count. Anything but exactly one is an error.
-function visibleOnly(selector, what) {
-  const found = [...document.querySelectorAll(selector)].filter(isVisible);
-  if (found.length !== 1) throw new Error(`expected one visible ${what}, found ${found.length}`);
+function onScreenOnly(selector, what) {
+  const found = [...document.querySelectorAll(selector)].filter(onScreen);
+  if (found.length !== 1) throw new Error(`expected one ${what} on screen, found ${found.length}`);
   return found[0];
 }
 
 function messageBox() {
-  return visibleOnly('div[contenteditable="true"][data-e2e-message-input-box]', 'message box');
+  return onScreenOnly('div[contenteditable="true"][data-e2e-message-input-box]', 'message box');
 }
 
 function sendButton() {
-  return visibleOnly('button[data-e2e-send-text-button]', 'Send button');
+  return onScreenOnly('button[data-e2e-send-text-button]', 'Send button');
 }
 
-// sendControlsState describes every box and Send button, for the log when a
-// send cannot be confirmed.
+// sendControlsState describes the boxes and Send buttons, for the log when a
+// send cannot be confirmed: how many there are, and every one on screen.
 function sendControlsState() {
+  const describe = (element) => {
+    const rect = element.getBoundingClientRect();
+    return { tag: element.tagName.toLowerCase(), on_screen: onScreen(element), rect: [rect.left, rect.top, rect.width, rect.height].map(Math.round), text: (element.value ?? element.textContent ?? '').slice(0, 80), label: element.getAttribute('aria-label'), disabled: element.disabled };
+  };
+  const boxes = [...document.querySelectorAll('[data-e2e-message-input-box]')];
+  const buttons = [...document.querySelectorAll('button[data-e2e-send-text-button]')];
   return JSON.stringify({
-    boxes: [...document.querySelectorAll('[data-e2e-message-input-box]')].map((element) => ({ tag: element.tagName.toLowerCase(), visible: isVisible(element), text: (element.value ?? element.textContent ?? '').slice(0, 80) })),
-    buttons: [...document.querySelectorAll('button[data-e2e-send-text-button]')].map((element) => ({ label: element.getAttribute('aria-label'), disabled: element.disabled, visible: isVisible(element) })),
+    box_count: boxes.length,
+    button_count: buttons.length,
+    window: [window.innerWidth, window.innerHeight],
+    boxes_on_screen: boxes.filter(onScreen).map(describe),
+    buttons_on_screen: buttons.filter(onScreen).map(describe),
   });
+}
+
+// realInput asks the service worker to type, press Enter or click through
+// Chrome's debugger, so the page sees real input.
+async function realInput(request) {
+  const answer = await sendToBackground({ kind: 'real-input', ...request });
+  if (!answer || !answer.ok) throw new Error(`real input ${request.action}: ${answer ? answer.text : 'no answer'}`);
+}
+
+const ENTER_CONFIRM_MILLISECONDS = 8000;
+
+// clearUnsentReply empties the box when it holds exactly this reply, so a send
+// that did not go leaves no draft behind. Anything else in it is left alone.
+function clearUnsentReply(box, wanted) {
+  if (box.textContent.trim() !== wanted) return;
+  box.focus();
+  document.execCommand('selectAll', false);
+  document.execCommand('delete', false);
 }
 
 async function sendOutboxItem(item, items) {
@@ -278,33 +316,41 @@ async function sendOutboxItem(item, items) {
   } catch (error) {
     return finish('failed', '', `${error.message}: ${sendControlsState()}`);
   }
+  const wanted = item.body.trim();
   const draft = box.textContent.trim();
   // The same text already in the box is this reply, left by an earlier
   // attempt that did not send; anything else is the operator's own draft.
-  if (draft !== '' && draft !== item.body.trim()) return finish('failed', '', 'the message box already held a draft, which the bridge left alone');
+  if (draft !== '' && draft !== wanted) return finish('failed', '', 'the message box already held a draft, which the bridge left alone');
   const before = new Set(readOpenConversation().map((message) => message.message_id));
-  box.focus();
-  if (draft === '') document.execCommand('insertText', false, item.body);
-  const button = await waitFor(() => { try { const candidate = sendButton(); return candidate.disabled ? null : candidate; } catch (error) { return null; } }, 5000);
-  if (!button) {
-    const state = sendControlsState();
-    box.focus();
-    document.execCommand('selectAll', false);
-    document.execCommand('delete', false);
-    return finish('failed', '', `no single visible Send button became enabled: ${state}`);
-  }
-  // The page ignored a script's click on Send (2026-10-20, 0.2.3), so press
-  // Enter in the box, which is how a person sends there.
-  const pressedLabel = `Enter in the box beside "${button.getAttribute('aria-label')}"`;
-  for (const type of ['keydown', 'keypress', 'keyup']) {
-    box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-  }
-  const wanted = item.body.trim();
-  const sent = await waitFor(() => readOpenConversation().find((message) =>
+  const sentMessage = () => readOpenConversation().find((message) =>
     message.outgoing && !before.has(message.message_id) &&
-    message.parts.some((part) => part.kind === 'text' && part.text === wanted)), SEND_CONFIRM_TIMEOUT_MILLISECONDS);
-  if (!sent) return finish('unconfirmed', '', `pressed "${pressedLabel}" but no new outgoing message with that text appeared within ${SEND_CONFIRM_TIMEOUT_MILLISECONDS / 1000} seconds; controls now ${sendControlsState()}`);
-  return finish('sent', sent.message_id, '');
+    message.parts.some((part) => part.kind === 'text' && part.text === wanted));
+  box.focus();
+  try {
+    if (draft === '') await realInput({ action: 'insert-text', text: item.body });
+    if (!(await waitFor(() => box.textContent.trim() === wanted, 2000))) return finish('unconfirmed', '', `typed the text but the box holds "${box.textContent.trim().slice(0, 80)}": ${sendControlsState()}`);
+    await realInput({ action: 'press-enter' });
+    let sent = await waitFor(sentMessage, ENTER_CONFIRM_MILLISECONDS);
+    let pressed = 'Enter';
+    // Only when Enter left the whole text in the box, so Send cannot go twice.
+    if (!sent && box.textContent.trim() === wanted) {
+      const button = sendButton();
+      const rect = button.getBoundingClientRect();
+      await realInput({ action: 'click', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      pressed = `Enter, then a click on "${button.getAttribute('aria-label')}"`;
+      sent = await waitFor(sentMessage, SEND_CONFIRM_TIMEOUT_MILLISECONDS);
+    } else if (!sent) {
+      sent = await waitFor(sentMessage, SEND_CONFIRM_TIMEOUT_MILLISECONDS);
+    }
+    if (!sent) {
+      clearUnsentReply(box, wanted);
+      return finish('unconfirmed', '', `pressed ${pressed} but no new outgoing message with that text appeared; controls now ${sendControlsState()}`);
+    }
+    report('info', `outbox ${item.outbox_id}: sent by ${pressed}`);
+    return finish('sent', sent.message_id, '');
+  } catch (error) {
+    return finish('unconfirmed', '', `${error.message}; controls now ${sendControlsState()}`);
+  }
 }
 
 // --- The loop ---------------------------------------------------------------
