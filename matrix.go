@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -133,27 +134,42 @@ func (c *MatrixClient) SetDisplayName(ctx context.Context, userID, displayName s
 	return c.doJSON(ctx, http.MethodPut, "/_matrix/client/v3/profile/"+url.PathEscape(userID)+"/displayname", asUser(userID), map[string]string{"displayname": displayName}, nil)
 }
 
+// bridgeStateContent is a portal room's m.bridge content. A one-to-one
+// conversation is marked with com.beeper.room_type "dm", as the mautrix
+// bridges mark theirs, so multichat names the room's one other person as its
+// direct-message partner. An id that is not a Messages for web token (the
+// self-test's) is logged and its room left unmarked.
+func (c *MatrixClient) bridgeStateContent(conversationID, name string) map[string]any {
+	token, err := ParseConversationToken(conversationID)
+	if err != nil {
+		log.Printf("m.bridge of conversation %s: %v; its room is not marked one-to-one", conversationID, err)
+	}
+	content := map[string]any{
+		"bridgebot": c.UserID(BotLocalpart),
+		"protocol":  map[string]string{"id": BridgeProtocolID, "displayname": "Google Messages for web"},
+		"channel":   map[string]string{"id": conversationID, "displayname": name},
+	}
+	if token.OneToOne {
+		content["com.beeper.room_type"] = "dm"
+	}
+	return content
+}
+
+func bridgeStateKey(conversationID string) string { return BridgeProtocolID + "://" + conversationID }
+
 // CreatePortalRoom makes the room for one conversation, as the bridge bot, and
 // invites the operator.
 func (c *MatrixClient) CreatePortalRoom(ctx context.Context, name, operatorUserID, conversationID string) (string, error) {
-	botUserID := c.UserID(BotLocalpart)
+	content := c.bridgeStateContent(conversationID, name)
 	var answer struct {
 		RoomID string `json:"room_id"`
 	}
-	err := c.doJSON(ctx, http.MethodPost, "/_matrix/client/v3/createRoom", asUser(botUserID), map[string]any{
-		"name":      name,
-		"preset":    "private_chat",
-		"invite":    []string{operatorUserID},
-		"is_direct": true,
-		"initial_state": []map[string]any{{
-			"type":      "m.bridge",
-			"state_key": BridgeProtocolID + "://" + conversationID,
-			"content": map[string]any{
-				"bridgebot": botUserID,
-				"protocol":  map[string]string{"id": BridgeProtocolID, "displayname": "Google Messages for web"},
-				"channel":   map[string]string{"id": conversationID, "displayname": name},
-			},
-		}},
+	err := c.doJSON(ctx, http.MethodPost, "/_matrix/client/v3/createRoom", asUser(c.UserID(BotLocalpart)), map[string]any{
+		"name":          name,
+		"preset":        "private_chat",
+		"invite":        []string{operatorUserID},
+		"is_direct":     true,
+		"initial_state": []map[string]any{{"type": "m.bridge", "state_key": bridgeStateKey(conversationID), "content": content}},
 	}, &answer)
 	if err != nil {
 		return "", err
@@ -162,6 +178,13 @@ func (c *MatrixClient) CreatePortalRoom(ctx context.Context, name, operatorUserI
 		return "", fmt.Errorf("createRoom answered no room_id")
 	}
 	return answer.RoomID, nil
+}
+
+// SetBridgeState writes a portal room's m.bridge state again, as the bridge
+// bot. Synapse keeps the event it has when the content is unchanged.
+func (c *MatrixClient) SetBridgeState(ctx context.Context, roomID, conversationID, name string) error {
+	return c.doJSON(ctx, http.MethodPut, "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/state/m.bridge/"+url.PathEscape(bridgeStateKey(conversationID)),
+		asUser(c.UserID(BotLocalpart)), c.bridgeStateContent(conversationID, name), nil)
 }
 
 // SetRoomName renames a room, as the bridge bot.

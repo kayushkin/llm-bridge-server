@@ -19,6 +19,7 @@ type MatrixAPI interface {
 	SetDisplayName(ctx context.Context, userID, displayName string) error
 	CreatePortalRoom(ctx context.Context, name, operatorUserID, conversationID string) (string, error)
 	SetRoomName(ctx context.Context, roomID, name string) error
+	SetBridgeState(ctx context.Context, roomID, conversationID, name string) error
 	InviteAndJoin(ctx context.Context, roomID, userID string) error
 	SendMessage(ctx context.Context, roomID, userID string, timestampMilliseconds int64, content map[string]any) (string, error)
 	SendNotice(ctx context.Context, roomID, text string) error
@@ -93,6 +94,29 @@ func (b *Bridge) RenameConversation(ctx context.Context, conversationID, name st
 		return b.matrix.SetRoomName(ctx, conversation.RoomID, name)
 	}
 	return nil
+}
+
+// WriteBridgeStates writes every portal room's m.bridge state again, so a
+// room made before its content gained a field carries it too. It answers how
+// many rooms it wrote.
+func (b *Bridge) WriteBridgeStates(ctx context.Context) (int, error) {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+	conversations, err := b.store.ListConversations()
+	if err != nil {
+		return 0, err
+	}
+	written := 0
+	for _, conversation := range conversations {
+		if conversation.RoomID == "" {
+			continue
+		}
+		if err := b.matrix.SetBridgeState(ctx, conversation.RoomID, conversation.ConversationID, conversation.Name); err != nil {
+			return written, fmt.Errorf("m.bridge of room %s: %w", conversation.RoomID, err)
+		}
+		written++
+	}
+	return written, nil
 }
 
 // UnknownMessageIDs returns the ids among messageIDs that are not yet in Matrix,

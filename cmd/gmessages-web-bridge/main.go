@@ -58,6 +58,16 @@ func main() {
 		}(server)
 	}
 	log.Printf("gmessages-web-bridge up: extension version %s, operator %s", version, operatorUserID)
+	// Rooms made before m.bridge marked one-to-one conversations get the mark.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		written, err := core.WriteBridgeStates(ctx)
+		if err != nil {
+			log.Fatalf("write m.bridge state of existing rooms: %v", err)
+		}
+		log.Printf("wrote m.bridge state of %d rooms", written)
+	}()
 
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

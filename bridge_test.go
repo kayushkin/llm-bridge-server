@@ -20,14 +20,15 @@ type sentEvent struct {
 }
 
 type fakeMatrix struct {
-	rooms      int
-	registered []string
-	names      map[string]string
-	joins      []string
-	sent       []sentEvent
-	notices    []string
-	uploads    int
-	failSend   bool
+	rooms        int
+	registered   []string
+	names        map[string]string
+	joins        []string
+	sent         []sentEvent
+	notices      []string
+	uploads      int
+	failSend     bool
+	bridgeStates []string
 }
 
 func newFakeMatrix() *fakeMatrix { return &fakeMatrix{names: map[string]string{}} }
@@ -46,6 +47,10 @@ func (f *fakeMatrix) CreatePortalRoom(ctx context.Context, name, operatorUserID,
 	return fmt.Sprintf("!room%d:test", f.rooms), nil
 }
 func (f *fakeMatrix) SetRoomName(ctx context.Context, roomID, name string) error { return nil }
+func (f *fakeMatrix) SetBridgeState(ctx context.Context, roomID, conversationID, name string) error {
+	f.bridgeStates = append(f.bridgeStates, roomID+" "+conversationID)
+	return nil
+}
 func (f *fakeMatrix) InviteAndJoin(ctx context.Context, roomID, userID string) error {
 	f.joins = append(f.joins, roomID+" "+userID)
 	return nil
@@ -337,5 +342,23 @@ func TestAMessageWithNoNamedSenderPostsAsTheUnknownSender(t *testing.T) {
 	}
 	if matrix.names[matrix.sent[0].UserID] != UnknownSenderLabel {
 		t.Fatalf("sent as %s named %q", matrix.sent[0].UserID, matrix.names[matrix.sent[0].UserID])
+	}
+}
+
+func TestWriteBridgeStatesWritesEveryRoomedConversation(t *testing.T) {
+	bridge, store, matrix := newTestBridge(t)
+	ctx := context.Background()
+	if _, err := bridge.IngestMessages(ctx, "c1", "Carol", []PageMessage{text("m1", false, "Carol", "hi")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.UpsertConversation("c2", "Dave"); err != nil {
+		t.Fatal(err)
+	}
+	written, err := bridge.WriteBridgeStates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written != 1 || len(matrix.bridgeStates) != 1 || matrix.bridgeStates[0] != "!room1:test c1" {
+		t.Fatalf("wrote %d: %v", written, matrix.bridgeStates)
 	}
 }
