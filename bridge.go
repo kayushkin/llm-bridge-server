@@ -230,6 +230,28 @@ func (b *Bridge) matchLateSend(ctx context.Context, conversation Conversation, m
 // UnknownSenderLabel stands in for a sender the page did not name.
 const UnknownSenderLabel = "Unknown sender (the page named no one)"
 
+// unnamedSenderLabel is the sender label for an incoming message whose page
+// label names no one ("Received on October 24, 2026 at 9:07 PM."). In a
+// one-to-one conversation only the other person can have sent it, and the page
+// names that person by the conversation's name: on 2026-11-01, in all 42
+// one-to-one conversations where the page did name a sender, the label equalled
+// the conversation's name. So the message joins that person's puppet. In a
+// group, or when the id is not a token this bridge can read, nobody can tell,
+// and the message posts as UnknownSenderLabel.
+func unnamedSenderLabel(conversation Conversation, message PageMessage) string {
+	token, err := ParseConversationToken(conversation.ConversationID)
+	if err != nil {
+		log.Printf("message %s in %s: the page named no sender (label %q), and the conversation id cannot say whether it is one-to-one: %v", message.MessageID, conversation.ConversationID, message.PageLabel, err)
+		return UnknownSenderLabel
+	}
+	if token.OneToOne && conversation.Name != "" {
+		log.Printf("message %s in %s: the page named no sender (label %q); posting it as the one other person, %q", message.MessageID, conversation.ConversationID, message.PageLabel, conversation.Name)
+		return conversation.Name
+	}
+	log.Printf("message %s in %s: the page named no sender; its label was %q", message.MessageID, conversation.ConversationID, message.PageLabel)
+	return UnknownSenderLabel
+}
+
 // senderInRoom returns the puppet that speaks for a message, registered, named
 // and in the room.
 func (b *Bridge) senderInRoom(ctx context.Context, conversation Conversation, message PageMessage) (string, error) {
@@ -239,8 +261,7 @@ func (b *Bridge) senderInRoom(ctx context.Context, conversation Conversation, me
 	} else {
 		senderLabel = message.SenderLabel
 		if senderLabel == "" {
-			log.Printf("message %s in %s: the page named no sender; its label was %q", message.MessageID, conversation.ConversationID, message.PageLabel)
-			senderLabel = UnknownSenderLabel
+			senderLabel = unnamedSenderLabel(conversation, message)
 		}
 		localpart, displayName = PuppetLocalpart(conversation.ConversationID, senderLabel), senderLabel
 	}

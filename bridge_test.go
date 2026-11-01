@@ -345,6 +345,36 @@ func TestAMessageWithNoNamedSenderPostsAsTheUnknownSender(t *testing.T) {
 	}
 }
 
+func TestAnUnnamedMessageInAOneToOneConversationPostsAsTheOtherPerson(t *testing.T) {
+	bridge, _, matrix := newTestBridge(t)
+	ctx := context.Background()
+	direct := token([2]string{"1", "\x01\x02\x03\x04\x05\x06\x07\x08"}, [2]string{"2", "39"})
+	named := text("m1", false, "Karen", "see you")
+	unnamed := text("m2", false, "", "ready")
+	unnamed.PageLabel = "Received on October 24, 2026 at 9:07 PM."
+	if _, err := bridge.IngestMessages(ctx, direct, "Karen", []PageMessage{named, unnamed}); err != nil {
+		t.Fatal(err)
+	}
+	if len(matrix.sent) != 2 || matrix.sent[1].UserID != matrix.sent[0].UserID {
+		t.Fatalf("unnamed message sent as %s, named one as %s", matrix.sent[1].UserID, matrix.sent[0].UserID)
+	}
+	if matrix.names[matrix.sent[1].UserID] != "Karen" {
+		t.Fatalf("unnamed message's puppet is named %q", matrix.names[matrix.sent[1].UserID])
+	}
+}
+
+func TestAnUnnamedMessageInAGroupStillPostsAsTheUnknownSender(t *testing.T) {
+	bridge, _, matrix := newTestBridge(t)
+	group := token([2]string{"2", "22"})
+	message := text("m1", false, "", "lol")
+	if _, err := bridge.IngestMessages(context.Background(), group, "Prince 1Click, Quaid Sterling", []PageMessage{message}); err != nil {
+		t.Fatal(err)
+	}
+	if matrix.names[matrix.sent[0].UserID] != UnknownSenderLabel {
+		t.Fatalf("sent as %s named %q", matrix.sent[0].UserID, matrix.names[matrix.sent[0].UserID])
+	}
+}
+
 func TestWriteBridgeStatesWritesEveryRoomedConversation(t *testing.T) {
 	bridge, store, matrix := newTestBridge(t)
 	ctx := context.Background()
