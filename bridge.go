@@ -327,6 +327,14 @@ func (b *Bridge) postParts(ctx context.Context, roomID, senderUserID string, mes
 			if part.MimeType == "" {
 				return nil, fmt.Errorf("part %d: image has no mime_type", index)
 			}
+			if !strings.HasPrefix(part.MimeType, "image/") {
+				// The page's image address answered with something else, such as
+				// an HTML sign-in page (three such parts on 2026-10-22). Uploading
+				// it would post an image nobody can see; say what came instead.
+				log.Printf("message %s part %d: the image fetch returned %s (%d bytes), not an image", message.MessageID, index, part.MimeType, len(data))
+				content = map[string]any{"msgtype": "m.notice", "body": fmt.Sprintf("An image was here, but the bridge got %s instead of the picture.", part.MimeType)}
+				break
+			}
 			filename := message.MessageID + "-" + fmt.Sprint(index) + extensionForMimeType(part.MimeType)
 			uri, err := b.matrix.UploadMedia(ctx, senderUserID, filename, part.MimeType, data)
 			if err != nil {

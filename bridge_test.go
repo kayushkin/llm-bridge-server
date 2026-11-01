@@ -392,3 +392,24 @@ func TestWriteBridgeStatesWritesEveryRoomedConversation(t *testing.T) {
 		t.Fatalf("wrote %d: %v", written, matrix.bridgeStates)
 	}
 }
+
+func TestAnImagePartThatIsNotAnImagePostsANoticeAndUploadsNothing(t *testing.T) {
+	bridge, _, matrix := newTestBridge(t)
+	message := text("m1", false, "Kat", "")
+	message.Parts = []PagePart{
+		{Kind: PartKindImage, MimeType: "text/html; charset=utf-8", DataBase64: base64.StdEncoding.EncodeToString([]byte("<html>sign in</html>"))},
+		{Kind: PartKindText, Text: "lol"},
+	}
+	if _, err := bridge.IngestMessages(context.Background(), "c", "Kat", []PageMessage{message}); err != nil {
+		t.Fatal(err)
+	}
+	if matrix.uploads != 0 {
+		t.Fatalf("uploaded %d files", matrix.uploads)
+	}
+	if len(matrix.sent) != 2 || matrix.sent[0].Content["msgtype"] != "m.notice" || matrix.sent[1].Content["body"] != "lol" {
+		t.Fatalf("sent %+v", matrix.sent)
+	}
+	if body, _ := matrix.sent[0].Content["body"].(string); !strings.Contains(body, "text/html") {
+		t.Fatalf("notice %q does not say what came instead", body)
+	}
+}
