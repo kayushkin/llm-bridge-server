@@ -240,7 +240,7 @@ async function readChangedConversations(items, readWhileUnread) {
 // The page keeps a message box for many conversations in the DOM at once, and
 // all of them have layout boxes (2026-10-26: 185 counted as visible by their
 // client rects). The one a person would type into is the one on top at its own
-// centre, inside the window, so only that counts. Anything but exactly one is
+// center, inside the window, so only that counts. Anything but exactly one is
 // an error.
 function onScreen(element) {
   const rect = element.getBoundingClientRect();

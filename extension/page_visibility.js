@@ -2,7 +2,7 @@
 // page always believes it is in a background tab without focus. Messages for
 // web is expected to mark a conversation read only when it is shown to
 // someone, so this is what lets the bridge open a conversation without
-// sending a read receipt. Whether the page honours it is measured, not
+// sending a read receipt. Whether the page honors it is measured, not
 // assumed: see the repo prompt.
 (() => {
   const documentPrototype = Document.prototype;

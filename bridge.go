@@ -202,7 +202,7 @@ func (b *Bridge) IngestMessages(ctx context.Context, conversationID, conversatio
 	return result, nil
 }
 
-// matchLateSend recognises an outgoing page message as an operator reply the
+// matchLateSend recognizes an outgoing page message as an operator reply the
 // extension typed but could not confirm in time. It is the operator's own
 // Matrix event already, so it is recorded against that event, not posted
 // again, and the room is told it did go out.
