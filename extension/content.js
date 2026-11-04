@@ -16,8 +16,12 @@ const SETTLE_MILLISECONDS = 1500;
 const OPEN_TIMEOUT_MILLISECONDS = 15000;
 const SEND_CONFIRM_TIMEOUT_MILLISECONDS = 30000;
 const CONVERSATIONS_READ_PER_TICK = 3;
+// A conversation that opens but shows no dated messages is tried on this many
+// passes before it is left alone until its list entry changes.
+const EMPTY_READ_ATTEMPTS = 3;
 
 const readSignatureByConversation = new Map();
+const emptyReadAttemptsByConversation = new Map();
 let reportedNamesSignature = '';
 let busy = false;
 let stopped = false;
@@ -229,6 +233,24 @@ async function readChangedConversations(items, readWhileUnread) {
       report('error', `could not open conversation ${item.conversationID} (${item.name}); skipping it until its list entry changes`);
       continue;
     }
+    // A large conversation can take longer than the settle time to draw its
+    // messages. Reading it then finds nothing, and marking it read would skip
+    // its new messages until the next one arrives (2026-11-03: a conversation
+    // of 700+ messages lost four this way, with nothing logged).
+    if (!(await waitFor(() => readOpenConversation().length > 0, OPEN_TIMEOUT_MILLISECONDS))) {
+      const attempts = (emptyReadAttemptsByConversation.get(item.conversationID) || 0) + 1;
+      const wrappers = document.querySelectorAll('mws-message-wrapper[msg-id]').length;
+      if (attempts < EMPTY_READ_ATTEMPTS) {
+        emptyReadAttemptsByConversation.set(item.conversationID, attempts);
+        report('error', `conversation ${item.conversationID} (${item.name}) opened but showed no dated messages (${wrappers} message elements) after ${OPEN_TIMEOUT_MILLISECONDS / 1000}s; trying again next pass (${attempts} of ${EMPTY_READ_ATTEMPTS})`);
+      } else {
+        emptyReadAttemptsByConversation.delete(item.conversationID);
+        readSignatureByConversation.set(item.conversationID, item.signature);
+        report('error', `conversation ${item.conversationID} (${item.name}) opened but showed no dated messages (${wrappers} message elements) on ${EMPTY_READ_ATTEMPTS} passes; skipping it until its list entry changes`);
+      }
+      continue;
+    }
+    emptyReadAttemptsByConversation.delete(item.conversationID);
     const posted = await sendUnknownMessages(item.conversationID, item.name);
     readSignatureByConversation.set(item.conversationID, item.signature);
     if (posted > 0) console.log('[gmessages bridge]', `${item.name}: sent ${posted} new messages`);
