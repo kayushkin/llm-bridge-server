@@ -1,7 +1,11 @@
 // The service worker does the network calls, since a content script's fetch is
-// held to the page's CORS rules and this one's is not. It reloads the extension
-// when the files on disk are newer than the ones running, and it types replies
-// through Chrome's debugger, because the page ignores input a script makes.
+// held to the page's CORS rules and this one's is not. It chooses the one
+// Messages tab that bridges and ticks it every few seconds, since its timers
+// are not slowed the way a hidden tab's are. It reloads the extension when the
+// files on disk are newer than the ones running, and it types replies through
+// Chrome's debugger, because the page ignores input a script makes.
+
+const TICK_MILLISECONDS = 5000;
 
 async function readPackagedFile(name) {
   const response = await fetch(chrome.runtime.getURL(name), { cache: 'no-store' });
@@ -79,10 +83,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((error) => sendResponse({ ok: false, status: 0, json: null, text: String(error) }));
     return true;
   }
-  if (message.kind === 'tick') {
-    reloadIfFilesChanged().then(() => sendResponse({ ok: true }), (error) => sendResponse({ ok: false, text: String(error) }));
-    return true;
-  }
   return false;
 });
 
@@ -93,3 +93,47 @@ chrome.runtime.onInstalled.addListener(async () => {
     chrome.tabs.reload(tab.id);
   }
 });
+
+// --- Choosing the tab that bridges -------------------------------------------
+
+// Every Messages tab connects a port and says whether it shows the
+// conversation list. The first ready one, in the order they connected, is
+// chosen; when it goes (closed, reloaded, discarded, or showing Google's "Use
+// Messages for web here?" prompt), the next ready one is. Two tabs used to
+// bridge at once, and one of them could take the Messages session from the
+// other.
+const tabs = []; // { port, ready }, in the order they connected
+let chosenPort = null;
+
+function choose() {
+  const next = tabs.find((tab) => tab.ready)?.port || null;
+  if (next === chosenPort) return;
+  if (chosenPort) chosenPort.postMessage({ kind: 'chosen', chosen: false });
+  chosenPort = next;
+  if (chosenPort) chosenPort.postMessage({ kind: 'chosen', chosen: true });
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'messages-tab') return;
+  const tab = { port, ready: false };
+  tabs.push(tab);
+  port.onMessage.addListener((message) => {
+    if (message.kind !== 'ready') return;
+    tab.ready = message.ready;
+    if (!message.ready && chosenPort === port) {
+      port.postMessage({ kind: 'chosen', chosen: false });
+      chosenPort = null;
+    }
+    choose();
+  });
+  port.onDisconnect.addListener(() => {
+    tabs.splice(tabs.indexOf(tab), 1);
+    if (chosenPort === port) chosenPort = null;
+    choose();
+  });
+});
+
+setInterval(() => {
+  reloadIfFilesChanged().catch((error) => console.error('reload check failed', error));
+  if (chosenPort) chosenPort.postMessage({ kind: 'tick' });
+}, TICK_MILLISECONDS);

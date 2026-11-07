@@ -1,18 +1,24 @@
-// Runs in the Google Messages for web tab. Every few seconds it sends the
-// operator's queued replies, then reads any conversation whose entry in the
-// list changed and sends the server the messages it has not seen.
+// Runs in every Google Messages for web tab. The service worker picks one tab
+// that shows the conversation list and sends it a tick every few seconds; that
+// tab sends the operator's queued replies, then reads every conversation whose
+// entry in the list changed and sends the server the messages it has not seen.
+// A change to the list also starts a read at once, without waiting for a tick.
 //
-// It never opens a conversation that holds unread messages unless the server
-// allows it for that conversation (GET /extension/policy), and it goes back to
-// the conversation list after each pass, so no conversation stays open while
-// new messages arrive. page_visibility.js tells the page it is hidden.
+// It opens a conversation as soon as it changes, unread or not: reading it in
+// Messages for web marks it read, and the operator chose that over waiting
+// until they read it on the phone (2026-11-07).
+//
+// Chrome slows timers in a tab nobody is looking at, to one wake-up a minute
+// after five minutes, so nothing here polls with a timer: ticks come from the
+// service worker, and waits end on a change to the page.
 //
 // It reads only what the page shows. The selectors are the page's own
 // data-e2e-* test attributes and mws-* element names, measured on 2026-10-20;
 // when Google changes the page, these are what break.
 
-const TICK_MILLISECONDS = 5000;
-const SETTLE_MILLISECONDS = 1500;
+// After a conversation shows its messages, the page is taken as done drawing
+// once it has gone this long without a change.
+const QUIET_MILLISECONDS = 400;
 const OPEN_TIMEOUT_MILLISECONDS = 15000;
 const SEND_CONFIRM_TIMEOUT_MILLISECONDS = 30000;
 const CONVERSATIONS_READ_PER_TICK = 3;
@@ -24,18 +30,53 @@ const readSignatureByConversation = new Map();
 const emptyReadAttemptsByConversation = new Map();
 let reportedNamesSignature = '';
 let busy = false;
+let passWanted = null;
+let pausedUntil = 0;
 let stopped = false;
+let chosen = false;
 
-const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function waitFor(condition, timeoutMilliseconds) {
-  const deadline = Date.now() + timeoutMilliseconds;
-  while (Date.now() < deadline) {
-    const value = condition();
-    if (value) return value;
-    await sleep(200);
-  }
-  return null;
+// waitFor resolves with condition()'s first truthy value, checked now and on
+// every change to the page, or with null once the time is up. It never polls:
+// a polling loop in a hidden tab wakes once a minute, so a 15-second wait made
+// of 200 ms sleeps checked once and gave up (2026-11-06: "could not open").
+function waitFor(condition, timeoutMilliseconds) {
+  const first = condition();
+  if (first) return Promise.resolve(first);
+  return new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      const value = condition();
+      if (!value) return;
+      finish(value);
+    });
+    const timer = setTimeout(() => finish(null), timeoutMilliseconds);
+    function finish(value) {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve(value);
+    }
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  });
+}
+
+// waitForQuiet resolves once the element has gone QUIET_MILLISECONDS without a
+// change, or after timeoutMilliseconds whatever happens.
+function waitForQuiet(element, timeoutMilliseconds) {
+  return new Promise((resolve) => {
+    let quietTimer = setTimeout(finish, QUIET_MILLISECONDS);
+    const deadline = setTimeout(finish, timeoutMilliseconds);
+    const observer = new MutationObserver(() => {
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(finish, QUIET_MILLISECONDS);
+    });
+    observer.observe(element, { childList: true, subtree: true, attributes: true, characterData: true });
+    function finish() {
+      observer.disconnect();
+      clearTimeout(quietTimer);
+      clearTimeout(deadline);
+      resolve();
+    }
+  });
 }
 
 function sendToBackground(message) {
@@ -75,14 +116,27 @@ function conversationIDFromPath(path) {
   return match[1];
 }
 
+// listEntrySignature is what says a conversation changed: its name, the
+// snippet of its newest message and whether it is unread. Not the entry's
+// whole text, which holds a time like "14 min" that changes every minute and
+// made the extension open every recent conversation once a minute.
+function listEntrySignature(name, snippet, unread) {
+  return JSON.stringify([name, snippet, unread]);
+}
+
 function conversationListItems() {
-  return [...document.querySelectorAll('a[data-e2e-conversation]')].map((element) => ({
-    conversationID: conversationIDFromPath(element.getAttribute('href')),
-    name: (element.querySelector('[data-e2e-conversation-name]')?.textContent || '').trim(),
-    signature: element.innerText.trim(),
-    unread: element.getAttribute('data-e2e-is-unread') === 'true',
-    element,
-  })).filter((item) => item.conversationID && item.name);
+  return [...document.querySelectorAll('a[data-e2e-conversation]')].map((element) => {
+    const name = (element.querySelector('[data-e2e-conversation-name]')?.textContent || '').trim();
+    const snippet = (element.querySelector('[data-e2e-conversation-snippet]')?.textContent || '').trim();
+    const unread = element.getAttribute('data-e2e-is-unread') === 'true';
+    return {
+      conversationID: conversationIDFromPath(element.getAttribute('href')),
+      name,
+      snippet,
+      signature: listEntrySignature(name, snippet, unread),
+      element,
+    };
+  }).filter((item) => item.conversationID && item.name);
 }
 
 function openConversationID() {
@@ -173,8 +227,10 @@ async function withImageBytes(message) {
   return { ...message, parts };
 }
 
+// returnToConversationList goes back to the list only when the page hides it
+// behind an open conversation (a narrow window); beside one, it stays open.
 async function returnToConversationList() {
-  if (!openConversationID()) return;
+  if (!openConversationID() || document.querySelector('a[data-e2e-conversation]')) return;
   const listLink = document.querySelector('a[data-e2e-messages-title]');
   if (!listLink) throw new Error('no link back to the conversation list');
   listLink.click();
@@ -185,9 +241,7 @@ async function openConversation(item) {
   if (openConversationID() === item.conversationID) return true;
   item.element.click();
   const opened = await waitFor(() => openConversationID() === item.conversationID && document.querySelector('[data-e2e-messages-list-content]'), OPEN_TIMEOUT_MILLISECONDS);
-  if (!opened) return false;
-  await sleep(SETTLE_MILLISECONDS);
-  return true;
+  return Boolean(opened);
 }
 
 // sendUnknownMessages posts the open conversation's messages the server has not
@@ -219,12 +273,15 @@ async function sendUnknownMessages(conversationID, conversationName) {
   return fresh.length;
 }
 
-async function readChangedConversations(items, readWhileUnread) {
+async function readChangedConversations(items) {
   let read = 0;
   for (const item of items) {
-    if (read >= CONVERSATIONS_READ_PER_TICK) break;
+    if (read >= CONVERSATIONS_READ_PER_TICK) {
+      // More changed than one pass reads: go on at once, not at the next tick.
+      wantPass();
+      break;
+    }
     if (readSignatureByConversation.get(item.conversationID) === item.signature) continue;
-    if (item.unread && !readWhileUnread.has(item.conversationID)) continue;
     read++;
     if (!(await openConversation(item))) {
       // Not tried again until its list entry changes, so one conversation
@@ -233,7 +290,7 @@ async function readChangedConversations(items, readWhileUnread) {
       report('error', `could not open conversation ${item.conversationID} (${item.name}); skipping it until its list entry changes`);
       continue;
     }
-    // A large conversation can take longer than the settle time to draw its
+    // A large conversation can take a while to draw its
     // messages. Reading it then finds nothing, and marking it read would skip
     // its new messages until the next one arrives (2026-11-03: a conversation
     // of 700+ messages lost four this way, with nothing logged).
@@ -251,8 +308,11 @@ async function readChangedConversations(items, readWhileUnread) {
       continue;
     }
     emptyReadAttemptsByConversation.delete(item.conversationID);
+    await waitForQuiet(document.querySelector('[data-e2e-messages-list-content]'), OPEN_TIMEOUT_MILLISECONDS);
     const posted = await sendUnknownMessages(item.conversationID, item.name);
-    readSignatureByConversation.set(item.conversationID, item.signature);
+    // Reading it marked it read, which changes its entry once more; take the
+    // entry as read now so that change opens nothing.
+    readSignatureByConversation.set(item.conversationID, listEntrySignature(item.name, item.snippet, false));
     if (posted > 0) console.log('[gmessages bridge]', `${item.name}: sent ${posted} new messages`);
   }
 }
@@ -374,37 +434,120 @@ async function sendOutboxItem(item, items) {
 
 // --- The loop ---------------------------------------------------------------
 
-async function tick() {
-  if (busy || stopped) return;
-  busy = true;
-  try {
-    await sendToBackground({ kind: 'tick' });
-    const policy = await server('/extension/policy');
-    // A pause means someone else is using this tab: touch nothing.
-    if (Date.now() < policy.paused_until_ms) return;
+async function reportConversationNames() {
+  const items = conversationListItems();
+  const namesSignature = JSON.stringify(items.map((item) => [item.conversationID, item.name]));
+  if (namesSignature === reportedNamesSignature) return;
+  await server('/extension/conversations', 'POST', { conversations: items.map((item) => ({ conversation_id: item.conversationID, name: item.name })) });
+  reportedNamesSignature = namesSignature;
+}
+
+// pass does one round of work. A tick from the service worker also asks the
+// server for queued replies; a change to the list only reads.
+async function pass(withOutbox) {
+  if (withOutbox) {
+    const work = await server('/extension/work');
+    // A pause means someone else is using this tab: touch nothing, and let no
+    // change to the list start a read until it ends.
+    pausedUntil = work.paused_until_ms;
+    if (Date.now() < pausedUntil) return;
     const items = conversationListItems();
-    const namesSignature = JSON.stringify(items.map((item) => [item.conversationID, item.name]));
-    if (namesSignature !== reportedNamesSignature) {
-      await server('/extension/conversations', 'POST', { conversations: items.map((item) => ({ conversation_id: item.conversationID, name: item.name })) });
-      reportedNamesSignature = namesSignature;
-    }
-    const readWhileUnread = new Set(policy.read_while_unread_conversation_ids);
-    const { items: outbox } = await server('/extension/outbox');
-    for (const outboxItem of outbox) {
+    for (const outboxItem of work.outbox) {
       try {
         await sendOutboxItem(outboxItem, items);
       } catch (error) {
         report('error', `outbox ${outboxItem.outbox_id}: ${error.message}`);
       }
     }
-    await readChangedConversations(conversationListItems(), readWhileUnread);
-    await returnToConversationList();
-  } catch (error) {
-    if (!stopped) report('error', `tick: ${error.message}`);
+  }
+  await reportConversationNames();
+  await readChangedConversations(conversationListItems());
+  await returnToConversationList();
+}
+
+// wantPass runs a pass now, or right after the one running, never two at once.
+function wantPass(withOutbox = false) {
+  if (stopped || !chosen) return;
+  passWanted = { withOutbox: Boolean(withOutbox || (passWanted && passWanted.withOutbox)) };
+  if (busy) return;
+  runPasses();
+}
+
+async function runPasses() {
+  busy = true;
+  try {
+    while (passWanted && !stopped && chosen) {
+      const { withOutbox } = passWanted;
+      passWanted = null;
+      try {
+        await pass(withOutbox);
+      } catch (error) {
+        if (!stopped) report('error', `pass: ${error.message}`);
+      }
+    }
   } finally {
     busy = false;
   }
 }
 
-report('info', `content script ${chrome.runtime.getManifest().version} started on ${location.pathname}`);
-setInterval(tick, TICK_MILLISECONDS);
+// A change to the conversation list starts a read at once, unless the last
+// tick found the extension paused.
+const listObserver = new MutationObserver(() => {
+  if (Date.now() >= pausedUntil) wantPass(false);
+});
+
+// The service worker's port: it chooses this tab or not, and sends ticks to
+// the chosen one. The port also tells it whether this tab shows the
+// conversation list, so a tab showing Google's "Use Messages for web here?"
+// prompt is never chosen.
+let port = null;
+let reportedReady = null;
+
+function showsConversationList() {
+  return Boolean(document.querySelector('a[data-e2e-conversation]'));
+}
+
+function tellReadiness() {
+  const ready = showsConversationList();
+  if (!port || ready === reportedReady) return;
+  reportedReady = ready;
+  port.postMessage({ kind: 'ready', ready });
+}
+
+function connect() {
+  try {
+    port = chrome.runtime.connect({ name: 'messages-tab' });
+  } catch (error) {
+    // "Extension context invalidated": the extension was reloaded under us.
+    stopped = true;
+    return;
+  }
+  reportedReady = null;
+  port.onMessage.addListener((message) => {
+    if (message.kind === 'chosen') {
+      chosen = message.chosen;
+      if (chosen) {
+        listObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-e2e-is-unread'] });
+        report('info', `this tab now bridges (content script ${chrome.runtime.getManifest().version})`);
+        wantPass(true);
+      } else {
+        listObserver.disconnect();
+      }
+    } else if (message.kind === 'tick') {
+      wantPass(true);
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    chosen = false;
+    listObserver.disconnect();
+    port = null;
+    // The service worker restarted or the extension was reloaded; a reload
+    // also reloads this tab, so only a live context connects again.
+    if (chrome.runtime?.id) setTimeout(connect, 1000);
+    else stopped = true;
+  });
+  tellReadiness();
+}
+
+new MutationObserver(tellReadiness).observe(document.documentElement, { childList: true, subtree: true });
+connect();

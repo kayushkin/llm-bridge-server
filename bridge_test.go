@@ -279,14 +279,14 @@ func TestTheEmbeddedExtensionHasAVersion(t *testing.T) {
 	}
 }
 
-func TestOnlyAllowedConversationsAreReadWhileUnreadAndAnOldDatabaseGainsTheColumn(t *testing.T) {
+func TestAnOldDatabaseLosesTheReadWhileUnreadColumnAndKeepsItsConversations(t *testing.T) {
 	directory := t.TempDir()
 	store, err := OpenStore(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An old database: drop the column by rebuilding the table without it.
-	if _, err := store.database.Exec(`DROP TABLE conversations; CREATE TABLE conversations (conversation_id TEXT PRIMARY KEY, name TEXT NOT NULL, room_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`); err != nil {
+	if _, err := store.database.Exec(`DROP TABLE conversations; CREATE TABLE conversations (conversation_id TEXT PRIMARY KEY, name TEXT NOT NULL, room_id TEXT NOT NULL DEFAULT '', read_while_unread INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+		INSERT INTO conversations VALUES ('a', 'Kat', '!kat', 1, 1, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	store.Close()
@@ -295,17 +295,14 @@ func TestOnlyAllowedConversationsAreReadWhileUnreadAndAnOldDatabaseGainsTheColum
 		t.Fatalf("reopen an old database: %v", err)
 	}
 	defer store.Close()
-	store.UpsertConversation("a", "Kat")
-	store.UpsertConversation("b", "DeAndre")
-	if err := store.SetReadWhileUnread("b", true); err != nil {
-		t.Fatal(err)
+	conversations, err := store.ListConversations()
+	if err != nil || len(conversations) != 1 || conversations[0].RoomID != "!kat" {
+		t.Fatalf("conversations %+v, %v", conversations, err)
 	}
-	ids, err := store.ReadWhileUnreadConversationIDs()
-	if err != nil || len(ids) != 1 || ids[0] != "b" {
-		t.Fatalf("ids %v, %v", ids, err)
-	}
-	if err := store.SetReadWhileUnread("missing", true); err == nil {
-		t.Fatal("flagging an unknown conversation succeeded")
+	var left int
+	store.database.QueryRow(`SELECT count(*) FROM pragma_table_info('conversations') WHERE name = 'read_while_unread'`).Scan(&left)
+	if left != 0 {
+		t.Fatal("the read_while_unread column is still there")
 	}
 }
 

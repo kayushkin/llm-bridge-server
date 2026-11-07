@@ -47,34 +47,26 @@ func OpenStore(dataDirectory string) (*Store, error) {
 		database.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	if err := addColumnIfMissing(database, "conversations", "read_while_unread", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	// The extension reads every conversation as soon as it changes, unread or
+	// not, so the per-conversation permission it once needed is gone.
+	if err := dropColumnIfPresent(database, "conversations", "read_while_unread"); err != nil {
 		database.Close()
 		return nil, err
 	}
 	return &Store{database: database}, nil
 }
 
-// addColumnIfMissing brings a table made by an older schema up to date.
-func addColumnIfMissing(database *sql.DB, table, column, definition string) error {
-	rows, err := database.Query(`SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
+// dropColumnIfPresent removes a column an older schema made.
+func dropColumnIfPresent(database *sql.DB, table, column string) error {
+	var present int
+	if err := database.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&present); err != nil {
 		return fmt.Errorf("read columns of %s: %w", table, err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return err
-		}
-		if name == column {
-			return nil
-		}
+	if present == 0 {
+		return nil
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if _, err := database.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + definition); err != nil {
-		return fmt.Errorf("add %s.%s: %w", table, column, err)
+	if _, err := database.Exec(`ALTER TABLE ` + table + ` DROP COLUMN ` + column); err != nil {
+		return fmt.Errorf("drop %s.%s: %w", table, column, err)
 	}
 	return nil
 }
@@ -86,10 +78,9 @@ func now() int64 { return time.Now().UnixMilli() }
 
 // Conversation is one Messages for web conversation.
 type Conversation struct {
-	ConversationID  string `json:"conversation_id"`
-	Name            string `json:"name"`
-	RoomID          string `json:"room_id"`
-	ReadWhileUnread bool   `json:"read_while_unread"`
+	ConversationID string `json:"conversation_id"`
+	Name           string `json:"name"`
+	RoomID         string `json:"room_id"`
 }
 
 // UpsertConversation records a conversation's name and returns the stored row
@@ -126,49 +117,9 @@ func (s *Store) Conversation(conversationID string) (Conversation, bool, error) 
 	return c, err == nil, err
 }
 
-// SetReadWhileUnread allows or forbids the extension to open a conversation
-// while it holds unread messages.
-func (s *Store) SetReadWhileUnread(conversationID string, allowed bool) error {
-	value := 0
-	if allowed {
-		value = 1
-	}
-	result, err := s.database.Exec(`UPDATE conversations SET read_while_unread = ?, updated_at = ? WHERE conversation_id = ?`, value, now(), conversationID)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changed != 1 {
-		return fmt.Errorf("no conversation %s", conversationID)
-	}
-	return nil
-}
-
-// ReadWhileUnreadConversationIDs lists the conversations the extension may
-// open while they hold unread messages.
-func (s *Store) ReadWhileUnreadConversationIDs() ([]string, error) {
-	rows, err := s.database.Query(`SELECT conversation_id FROM conversations WHERE read_while_unread = 1 ORDER BY conversation_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
 // ListConversations reads every conversation, by name.
 func (s *Store) ListConversations() ([]Conversation, error) {
-	rows, err := s.database.Query(`SELECT conversation_id, name, room_id, read_while_unread FROM conversations ORDER BY name`)
+	rows, err := s.database.Query(`SELECT conversation_id, name, room_id FROM conversations ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -176,11 +127,9 @@ func (s *Store) ListConversations() ([]Conversation, error) {
 	conversations := []Conversation{}
 	for rows.Next() {
 		var c Conversation
-		var readWhileUnread int
-		if err := rows.Scan(&c.ConversationID, &c.Name, &c.RoomID, &readWhileUnread); err != nil {
+		if err := rows.Scan(&c.ConversationID, &c.Name, &c.RoomID); err != nil {
 			return nil, err
 		}
-		c.ReadWhileUnread = readWhileUnread == 1
 		conversations = append(conversations, c)
 	}
 	return conversations, rows.Err()
