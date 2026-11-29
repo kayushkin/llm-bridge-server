@@ -221,6 +221,36 @@ func TestTheSchedulerWithRunsOnClosesTheRunsTheLastProcessLeftGoing(t *testing.T
 	}
 }
 
+// With runs on, the ticker starts, and starting clears every hold whose time
+// has run out; with runs off it does not.
+func TestTheSchedulerStartsItsTickerOnlyWithRunsOn(t *testing.T) {
+	for _, runsEnabled := range []bool{true, false} {
+		settings := map[string]string{}
+		if runsEnabled {
+			settings = runsOn(nil)
+		}
+		boot := newSchedulerBoot(t, settings)
+		store := boot.store(t)
+		job, err := store.CreateJob("nightly digest", "0 6 * * *", "true")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetHold(job.ID, time.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := boot.boot(t); err != nil {
+			t.Fatalf("enableScheduler with runs on = %t: %v", runsEnabled, err)
+		}
+		after, err := store.GetJob(job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cleared := after.HoldUntil == nil; cleared != runsEnabled {
+			t.Errorf("with runs on = %t, a hold that ran out an hour ago is cleared = %t; want %t", runsEnabled, cleared, runsEnabled)
+		}
+	}
+}
+
 // storedAgentJobModelRole is a role no model-store holds, stored before the
 // boot so a run that names it shows the boot attached the stored settings.
 const storedAgentJobModelRole = "stored-agent-job-role"
