@@ -28,6 +28,14 @@ TestWhitespaceSweep_CoversTheWholeClass, which calls nothing in main.go and is
 declared in UNREDDENED with that reason. Every other test is reddened by at
 least one case. Re-run the mode rather than trusting this paragraph; it is a
 record of a measurement, not the measurement.
+
+Measured 2026-11-29 on consolidation, after ask moved from NATS to the
+session API (0b6a1119) and 16 cases were re-aimed at the start seam or
+deleted: plain score 77/77, both controls behaved, 0 aborted. --crosstable:
+74 tests, only the declared TestWhitespaceSweep_CoversTheWholeClass silent.
+The first run left "an unreadable herald model role no longer stops the run"
+UNNOTICED; TestReadHeraldModelRole_AnUnreadableSettingStopsBeforeTheCheck
+closed it.
 """
 
 import sys
