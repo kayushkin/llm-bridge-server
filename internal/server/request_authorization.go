@@ -391,7 +391,8 @@ func (s *Server) serveAsCaller(w http.ResponseWriter, r *http.Request, pattern s
 		}
 	case routeaccess.RoutePrincipalCreatesSession, routeaccess.RoutePrincipalReadsCatalog, routeaccess.RoutePrincipalActsThroughPeerConnection,
 		routeaccess.RoutePrincipalOrSessionAgentThroughStoreProxy, routeaccess.RoutePrincipalCreatesOperation, routeaccess.RoutePrincipalSeesOwnOperationsOnly,
-		routeaccess.RoutePrincipalManagesOwnLoginSessions, routeaccess.RoutePrincipalSeesPeerConnectionsItMayCallThrough:
+		routeaccess.RoutePrincipalManagesOwnLoginSessions, routeaccess.RoutePrincipalSeesPeerConnectionsItMayCallThrough,
+		routeaccess.RoutePrincipalDeliversIncomingMessages:
 	default:
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "route_rule_invalid", fmt.Sprintf("route %q has an access class this server does not handle", pattern))
 		return
@@ -521,6 +522,7 @@ var routeClassesRefusedToPeerUsers = []routeaccess.RouteAccessClass{
 	routeaccess.RoutePrincipalOwnsOperation,
 	routeaccess.RoutePrincipalSeesOwnOperationsOnly,
 	routeaccess.RoutePrincipalManagesOwnLoginSessions,
+	routeaccess.RoutePrincipalDeliversIncomingMessages,
 }
 
 func routeClassIsRefusedToPeerUsers(class routeaccess.RouteAccessClass) bool {

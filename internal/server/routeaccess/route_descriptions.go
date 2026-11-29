@@ -136,6 +136,8 @@ var routeDescriptions = map[string]routeDescription{
 	// Signals.
 	"GET /signals": {routeGroupSignals, "The inbox across sessions (`?state=open&kind=&surface=&session_type=&session_id=&linked_todo_id=&limit=`; `session_type` repeatable)"},
 
+	"POST /incoming-messages/{kind}":                        {routeGroupOperations, "Hand this server one message of a kind (multichat's chat_message_received); a repeat of the sender's id is kept once"},
+	"GET /incoming-messages/{kind}":                         {routeGroupOperations, "The messages of a kind after a position (`after`, `limit`), oldest first"},
 	"POST /operations":                                      {routeGroupOperations, "Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key"},
 	"GET /operations":                                       {routeGroupOperations, "Receipts, newest first (`?organization_id=&principal_id=&type=&state=&created_after=&created_before=&limit=`)"},
 	"GET /operations/{id}":                                  {routeGroupOperations, "One operation's receipt"},

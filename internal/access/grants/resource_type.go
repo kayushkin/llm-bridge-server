@@ -47,6 +47,11 @@ const (
 	// ResourceTypeMailAccount is one of mailstack's mail accounts, by the id
 	// its GET /api/accounts lists.
 	ResourceTypeMailAccount = "mail_account"
+	// ResourceTypeIncomingMessageKind is a kind of message llm-bridge-server
+	// takes at POST /incoming-messages/{kind}, such as chat_message_received.
+	// The bridge defines the kinds in code, so the name is the only id they
+	// have.
+	ResourceTypeIncomingMessageKind = "incoming_message_kind"
 )
 
 // resourceTypeDefinition is everything this store knows about one resource
@@ -136,6 +141,11 @@ var resourceTypeDefinitions = []resourceTypeDefinition{
 		owner:         "mailstack",
 		idDescription: "a mailstack account id as GET /mail/api/accounts lists it",
 		nameIsNotAnID: "the account's label or address is not accepted: an account's id is what mailstack keys its mail by",
+	},
+	{
+		name:          ResourceTypeIncomingMessageKind,
+		owner:         "llm-bridge-server",
+		idDescription: "a kind of incoming message llm-bridge-server takes at POST /incoming-messages/{kind}, e.g. chat_message_received",
 	},
 }
 

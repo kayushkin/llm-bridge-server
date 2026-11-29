@@ -14,6 +14,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/login"
 
 	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -177,7 +178,7 @@ func (c *chatLinkTest) receive(t *testing.T, eventID, body string) {
 
 func (c *chatLinkTest) receiveFrom(t *testing.T, eventID, body, senderDiscordUserID string) {
 	t.Helper()
-	if _, err := c.srv.chatLinkService.KeepInbound(chatlinks.Inbound{EventID: eventID, Platform: "discord", Body: body,
+	if _, err := c.srv.chatLinkService.KeepInbound(incomingmessages.ChatMessageReceived{EventID: eventID, Platform: "discord", Body: body,
 		ReceivingAccountID: "message_account_000002", PlatformChannelID: "dm-1", PlatformMessageID: strings.TrimPrefix(eventID, "discord:"),
 		SenderPlatformUserID: senderDiscordUserID, SenderDisplayName: "shown-name-" + senderDiscordUserID}); err != nil {
 		t.Fatal(err)
@@ -335,7 +336,7 @@ func TestChatLinksOffRefuseALink(t *testing.T) {
 	newSessionForSignals(t, st, "br_off", msg.SessionTypeInteractive)
 	recorder := httptest.NewRecorder()
 	asInternalService(srv).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/sessions/br_off/chat-links", strings.NewReader(`{}`)))
-	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "LLMBRIDGE_NATS_URL") {
+	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "LLMBRIDGE_MULTICHAT_URL") {
 		t.Fatalf("off: %d %s", recorder.Code, recorder.Body)
 	}
 }

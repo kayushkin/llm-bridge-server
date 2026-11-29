@@ -252,8 +252,10 @@ func (s *Store) ChatLinkOfMessage(message ChatLinkMessage) (ChatLink, error) {
 
 // InboundChatLinkMessage is what AddInboundChatLinkMessage keeps.
 type InboundChatLinkMessage struct {
-	LinkID                    string
-	BusEventID                string
+	LinkID string
+	// MultichatEventID is multichat's id for the message (its event_id), kept
+	// in the bus_event_id column, the name it had while it came over NATS.
+	MultichatEventID          string
 	Body                      string
 	Attachments               []msg.ChatLinkAttachment
 	PlatformMessageID         string
@@ -262,11 +264,16 @@ type InboundChatLinkMessage struct {
 	At                        time.Time
 }
 
-// AddInboundChatLinkMessage keeps a message the person sent, pending. A bus
-// event already kept for the link (JetStream redelivers) adds nothing and
-// answers false.
+// AddInboundChatLinkMessage keeps a message the person sent, pending. A
+// multichat event already kept for the link adds nothing and answers false.
 func (s *Store) AddInboundChatLinkMessage(inbound InboundChatLinkMessage) (bool, error) {
-	linkID, busEventID, body, attachments, platformMessageID, at := inbound.LinkID, inbound.BusEventID, inbound.Body, inbound.Attachments, inbound.PlatformMessageID, inbound.At
+	return addInboundChatLinkMessage(s.db, inbound)
+}
+
+func addInboundChatLinkMessage(executor interface {
+	Exec(query string, arguments ...any) (sql.Result, error)
+}, inbound InboundChatLinkMessage) (bool, error) {
+	linkID, multichatEventID, body, attachments, platformMessageID, at := inbound.LinkID, inbound.MultichatEventID, inbound.Body, inbound.Attachments, inbound.PlatformMessageID, inbound.At
 	rowID, ok := rowIDWithPrefix(linkID, chatLinkIDPrefix)
 	if !ok {
 		return false, ErrChatLinkNotFound
@@ -286,10 +293,10 @@ func (s *Store) AddInboundChatLinkMessage(inbound InboundChatLinkMessage) (bool,
 	if err != nil {
 		return false, err
 	}
-	result, err := s.db.Exec(`INSERT INTO chat_link_messages (link_id, direction, state, body, attachments, platform_message_ids, bus_event_id,
+	result, err := executor.Exec(`INSERT INTO chat_link_messages (link_id, direction, state, body, attachments, platform_message_ids, bus_event_id,
 		sender_platform_user_id, sender_platform_display_name, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT DO NOTHING`,
-		rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkMessagePending), body, string(encodedAttachments), string(encodedIDs), busEventID,
+		rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkMessagePending), body, string(encodedAttachments), string(encodedIDs), multichatEventID,
 		inbound.SenderPlatformUserID, inbound.SenderPlatformDisplayName, at.UTC(), at.UTC())
 	if err != nil {
 		return false, err

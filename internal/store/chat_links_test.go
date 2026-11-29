@@ -25,14 +25,14 @@ func TestChatLinkLifecycle(t *testing.T) {
 		t.Fatalf("active for: %+v %v %v", found, ok, err)
 	}
 
-	inserted, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, BusEventID: "discord:10", Body: "hi", Attachments: []msg.ChatLinkAttachment{{URL: "https://cdn.example/a.png", Filename: "a.png"}}, PlatformMessageID: "10", SenderPlatformUserID: "900", SenderPlatformDisplayName: "carol", At: now})
+	inserted, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, MultichatEventID: "discord:10", Body: "hi", Attachments: []msg.ChatLinkAttachment{{URL: "https://cdn.example/a.png", Filename: "a.png"}}, PlatformMessageID: "10", SenderPlatformUserID: "900", SenderPlatformDisplayName: "carol", At: now})
 	if err != nil || !inserted {
 		t.Fatalf("inbound: %v %v", inserted, err)
 	}
-	if again, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, BusEventID: "discord:10", Body: "hi", PlatformMessageID: "10", At: now}); err != nil || again {
+	if again, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, MultichatEventID: "discord:10", Body: "hi", PlatformMessageID: "10", At: now}); err != nil || again {
 		t.Fatalf("redelivered bus event kept twice: %v %v", again, err)
 	}
-	if _, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, BusEventID: "discord:11", Body: "there", PlatformMessageID: "11", At: now}); err != nil {
+	if _, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, MultichatEventID: "discord:11", Body: "there", PlatformMessageID: "11", At: now}); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := s.ChatLinkMessagesInState(link.ID, msg.ChatLinkInbound, msg.ChatLinkMessagePending)
@@ -120,7 +120,7 @@ func TestTheRecipientIsTheNewestSenderWhoIsNotTheSessionsPrincipal(t *testing.T)
 		t.Fatalf("no messages yet: %q %v", got, err)
 	}
 	for i, sender := range []string{"principal_000009", "principal_000001", ""} {
-		if _, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, BusEventID: fmt.Sprintf("discord:%d", i), Body: "hi", At: now}); err != nil {
+		if _, err := s.AddInboundChatLinkMessage(InboundChatLinkMessage{LinkID: link.ID, MultichatEventID: fmt.Sprintf("discord:%d", i), Body: "hi", At: now}); err != nil {
 			t.Fatal(err)
 		}
 		if sender != "" {

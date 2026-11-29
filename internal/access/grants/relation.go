@@ -56,6 +56,9 @@ const (
 	// both.
 	RelationCanReadMail   = "can_read_mail"
 	RelationCanImportMail = "can_import_mail"
+	// RelationCanDeliverIncomingMessages lets a service hand llm-bridge-server
+	// messages of a kind, as multichat hands it the chat messages people send.
+	RelationCanDeliverIncomingMessages = "can_deliver_incoming_messages"
 )
 
 // AllResources is the resource_id that names every resource of the grant's
@@ -177,6 +180,13 @@ var Relations = []RelationDefinition{
 		ResourceTypes:       []string{ResourceTypeMailAccount},
 		Enforced:            true,
 		Description:         "may import mail into this mailstack account and change its messages, and includes can_read_mail; mailstack enforces it",
+	},
+	{
+		Name:                RelationCanDeliverIncomingMessages,
+		AcceptsAllResources: true,
+		ResourceTypes:       []string{ResourceTypeIncomingMessageKind},
+		Enforced:            true,
+		Description:         "may hand llm-bridge-server messages of this kind at POST /incoming-messages/{kind}, as multichat hands it the chat messages people send; llm-bridge-server enforces it, an administrator needs none, and holding none allows nothing",
 	},
 }
 

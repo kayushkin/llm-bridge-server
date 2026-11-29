@@ -184,6 +184,14 @@ func main() {
 
 	srv := server.New(st, as, ms, hs, hks, mds, ss, cfg)
 
+	// What other services hand this server (multichat's chat messages), read
+	// by the chat links and the scheduler's event triggers.
+	closeIncomingMessages, err := enableIncomingMessages(context.Background(), cfg, srv)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer closeIncomingMessages()
+
 	// access: who may sign in and what they may use. Every request's principal
 	// is read from it, so it is not optional: a module that cannot be
 	// provisioned, migrated or opened stops the server here.
@@ -306,14 +314,9 @@ func main() {
 	srv.Machines().StartMachineDiskUsage()                               // Record runners' finished deletions on the Machines page
 	srv.Machines().StartMachineStatsSampler(context.Background())        // Read this machine every minute, keep runners' readings, delete old ones
 	go srv.ChatLinks().Run(context.Background())                         // Deliver what people send linked conversations, and send the replies
-	go func() {                                                          // Read messaging.inbound for chat links; a bus that is down is retried, not fatal to every session
-		for {
-			err := srv.ChatLinks().StartInbound(cfg.ChatLinksNATSURL)
-			if err == nil {
-				return
-			}
-			log.Printf("[chat-links] ERROR: %v; trying again in a minute", err)
-			time.Sleep(time.Minute)
+	go func() {                                                          // Keep what people send linked conversations, read from the incoming_messages module
+		if err := srv.ChatLinks().FollowIncomingMessages(context.Background(), srv.IncomingMessagesFeed(), nil); err != nil {
+			log.Fatalf("%v", err)
 		}
 	}()
 	go srv.Peers().RunPeerMessageOutbox(context.Background()) // Deliver queued messages to connected servers, and report finished updates

@@ -34,6 +34,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
 
 	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/grants"
 	"github.com/kayushkin/llm-bridge-server/internal/agents"
@@ -86,6 +87,8 @@ type Server struct {
 	// predictionStore answers /predictions/ once the Postgres module is
 	// open (prediction_store_routes.go); nil answers those routes 503.
 	predictionStore atomic.Pointer[predictions.Handlers]
+	// incomingMessages answers /incoming-messages/ once its module is open.
+	incomingMessages atomic.Pointer[incomingmessages.Handlers]
 	// sessionLog is log-store in this process; see EnableSessionLog.
 	sessionLog atomic.Pointer[sessions.SessionLogModule]
 	// notes answers /notes/ once its Postgres module is open
@@ -321,7 +324,7 @@ func New(st *store.Store, as *agents.Store, ms *memories.Store, hs *machines.Sto
 	// machine.
 	srv.harness.SetTurnEndObserver(srv.sessions.OnTurnEnd)
 	srv.harness.SetUnpromptedTurnStartObserver(srv.signals.OnUnpromptedTurnStart)
-	if cfg.ChatLinksNATSURL != "" && cfg.MultichatURL != "" {
+	if cfg.MultichatURL != "" {
 		srv.chatLinkService.ChatLinks = &chatlinks.ChatLinks{
 			MultichatURL: cfg.MultichatURL,
 			Senders:      chatLinkSendersInPeopleStore{server: srv},
@@ -410,6 +413,7 @@ func (s *Server) routes() {
 	s.sessions.Mount(s.mux, s.touchingKeepAwake)
 	s.registerLoginAndStoreProxyRoutes()
 	s.registerPredictionStoreRoutes()
+	s.registerIncomingMessagesRoutes()
 	s.registerToolStoreRoutes()
 	s.registerSkillStoreRoutes()
 	s.registerAgentsRegistryRoutes()

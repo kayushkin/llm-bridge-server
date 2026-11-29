@@ -17,6 +17,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -25,9 +26,9 @@ import (
 // Chat links: a session talking with a person outside the bridge, through
 // one of our bot accounts in multichat. See msg/chat_link.go.
 //
-// Inbound: multichat publishes what a person sends our bots on
-// messaging.inbound; runChatLinkInbound keeps each message for the active
-// link holding its conversation, pending. deliverChatLinkInbound sends a
+// Inbound: multichat hands this server what a person sends our bots, as
+// incoming messages of kind chat_message_received; FollowIncomingMessages
+// keeps each one for the active link holding its conversation, pending. deliverChatLinkInbound sends a
 // link's pending messages into its session, together, when the session is
 // free, as a turn whose client_request_id is the delivery id. Outbound: when
 // a turn with a chat link delivery id ends (onTurnEnd), its final reply is
@@ -49,12 +50,11 @@ const (
 	// TurnWithoutEndAfter is how long a delivered turn may sit with
 	// its session free and no turn end seen before it is called failed: an
 	// error-terminated turn reports no turn end.
-	TurnWithoutEndAfter = 2 * time.Minute
-	chatLinkFirstRetry          = 30 * time.Second
-	chatLinkLongestRetry        = 30 * time.Minute
-	chatLinkSendAttempts        = 12
-	chatLinksInboundConsumer    = "llm-bridge-server-chat-links"
-	MultichatProvider   = "multichat"
+	TurnWithoutEndAfter  = 2 * time.Minute
+	chatLinkFirstRetry   = 30 * time.Second
+	chatLinkLongestRetry = 30 * time.Minute
+	chatLinkSendAttempts = 12
+	MultichatProvider    = "multichat"
 )
 
 // ChatLinks is the server's chat-link machinery; nil when it is switched off.
@@ -79,7 +79,7 @@ type ChatLinks struct {
 	references chatLinkReferencePatterns
 }
 
-var ErrOff = errors.New("chat links are off: LLMBRIDGE_NATS_URL and LLMBRIDGE_MULTICHAT_URL must both be set")
+var ErrOff = errors.New("chat links are off: LLMBRIDGE_MULTICHAT_URL is not set")
 
 func (c *ChatLinks) wake() {
 	if c == nil {
@@ -367,52 +367,42 @@ func (s *Service) HandleEndChatLink(w http.ResponseWriter, r *http.Request) {
 
 // --- inbound ---
 
-// KeepInbound keeps one bus message for the active link holding its
-// conversation. It answers false with no error for a message no link holds.
-func (s *Service) KeepInbound(inbound Inbound) (bool, error) {
+// KeepInbound keeps one message a person sent for the active link holding
+// its conversation. It answers false with no error for a message no link
+// holds, or one already kept.
+func (s *Service) KeepInbound(inbound incomingmessages.ChatMessageReceived) (bool, error) {
+	message, held, err := s.inboundChatLinkMessageOf(inbound)
+	if err != nil || !held {
+		return false, err
+	}
+	kept, err := s.Store.AddInboundChatLinkMessage(message)
+	if err != nil {
+		return false, err
+	}
+	if kept {
+		log.Printf("[chat-links] %s: kept %s", message.LinkID, message.MultichatEventID)
+	}
+	return kept, nil
+}
+
+// inboundChatLinkMessageOf answers what to keep for a message, and false
+// when no active link holds its conversation.
+func (s *Service) inboundChatLinkMessageOf(inbound incomingmessages.ChatMessageReceived) (store.InboundChatLinkMessage, bool, error) {
 	if inbound.ReceivingAccountID == "" || inbound.PlatformChannelID == "" {
-		return false, nil
+		return store.InboundChatLinkMessage{}, false, nil
 	}
 	link, found, err := s.Store.ActiveChatLinkFor(inbound.ReceivingAccountID, inbound.Platform, inbound.PlatformChannelID)
 	if err != nil || !found {
-		return false, err
+		return store.InboundChatLinkMessage{}, false, err
 	}
 	var attachments []msg.ChatLinkAttachment
 	for _, attachment := range inbound.Attachments {
 		attachments = append(attachments, msg.ChatLinkAttachment{URL: attachment.URL, Filename: attachment.Filename, ContentType: attachment.ContentType, SizeBytes: attachment.SizeBytes})
 	}
-	kept, err := s.Store.AddInboundChatLinkMessage(store.InboundChatLinkMessage{
-		LinkID: link.ID, BusEventID: inbound.EventID, Body: inbound.Body, Attachments: attachments,
+	return store.InboundChatLinkMessage{
+		LinkID: link.ID, MultichatEventID: inbound.EventID, Body: inbound.Body, Attachments: attachments,
 		PlatformMessageID: inbound.PlatformMessageID, SenderPlatformUserID: inbound.SenderPlatformUserID,
-		SenderPlatformDisplayName: inbound.SenderDisplayName, At: time.Now().UTC()})
-	if err != nil {
-		return false, err
-	}
-	if kept {
-		log.Printf("[chat-links] %s: kept %s from %s", link.ID, inbound.EventID, link.PersonDisplayName)
-	}
-	return kept, nil
-}
-
-// Inbound is the part of bus messages.MessagingInbound a chat link
-// reads.
-type Inbound struct {
-	EventID            string `json:"event_id"`
-	Platform           string `json:"platform"`
-	Body               string `json:"body"`
-	ReceivingAccountID string `json:"receiving_account_id"`
-	PlatformChannelID  string `json:"platform_channel_id"`
-	PlatformMessageID  string `json:"platform_message_id"`
-	// SenderPlatformUserID is the platform's id of who sent it (a Discord
-	// user id); SenderDisplayName the name the platform showed.
-	SenderPlatformUserID string `json:"sender_platform_user_id"`
-	SenderDisplayName    string `json:"sender_display_name"`
-	Attachments          []struct {
-		URL         string `json:"url"`
-		Filename    string `json:"filename"`
-		ContentType string `json:"content_type"`
-		SizeBytes   int    `json:"size_bytes"`
-	} `json:"attachments"`
+		SenderPlatformDisplayName: inbound.SenderDisplayName, At: time.Now().UTC()}, true, nil
 }
 
 // --- the sweep ---

@@ -72,13 +72,11 @@ BACKUP_SESSION_ACTIONS_DROPIN=""
 # removes the drop-in; a rollback puts back the one it backed up.
 REFERENCE_STORE_DROPIN="$DROPIN_DIR/reference-store.conf"
 BACKUP_REFERENCE_STORE_DROPIN=""
-# chat-links.conf gives the server multichat's address and the NATS multichat
-# publishes on, both read from multichat's own unit. people-store runs in this
-# server now, and this binary refuses LLMBRIDGE_PEOPLE_STORE_URL, so the
-# drop-in no longer names it. Rolled back the same way: a binary from before
-# chat links refuses to start on LLMBRIDGE_NATS_URL, and the one before this
-# reads chat link senders from LLMBRIDGE_PEOPLE_STORE_URL, which the backed-up
-# drop-in carries.
+# chat-links.conf gives the server multichat's address, read from multichat's
+# own unit. people-store runs in this server now, and this binary refuses
+# LLMBRIDGE_PEOPLE_STORE_URL and LLMBRIDGE_NATS_URL, so the drop-in names
+# neither. Rolled back the same way: the backed-up drop-in carries what the
+# binary before this one read.
 CHAT_LINKS_DROPIN="$DROPIN_DIR/chat-links.conf"
 BACKUP_CHAT_LINKS_DROPIN=""
 
@@ -440,23 +438,22 @@ sudo rm -f "$SESSION_ACTIONS_DROPIN"
 # binary its address goes.
 sudo rm -f "$REFERENCE_STORE_DROPIN"
 
-# Chat links: multichat's port and the NATS it publishes messaging.inbound on,
-# both from multichat's own unit; who sent each message is read from the
-# people-store module in this server. Either missing leaves chat links off
-# (their routes answer 503) rather than failing the deploy. multichat's token
-# is auth-store's, resolved at use.
+# Chat links: multichat's port, from multichat's own unit; who sent each
+# message is read from the people-store module in this server. multichat hands
+# what people send to this server's POST /incoming-messages/chat_message_received,
+# so no NATS address is written: this binary refuses LLMBRIDGE_NATS_URL. A
+# missing port leaves chat links off (their routes answer 503) rather than
+# failing the deploy. multichat's token is auth-store's, resolved at use.
 MULTICHAT_UNIT="$HOME/.config/systemd/user/multichat-server.service"
 MULTICHAT_PORT="$(grep -oP '^Environment=PORT=\K.*' "$MULTICHAT_UNIT" 2>/dev/null || true)"
-MULTICHAT_NATS_URL="$(grep -oP '^Environment=NATS_URL=\K.*' "$MULTICHAT_UNIT" 2>/dev/null || true)"
-if [ -n "$MULTICHAT_PORT" ] && [ -n "$MULTICHAT_NATS_URL" ]; then
+if [ -n "$MULTICHAT_PORT" ]; then
   TMP_CHAT_LINKS_DROPIN=$(mktemp)
-  printf '[Service]\nEnvironment=LLMBRIDGE_MULTICHAT_URL=http://localhost:%s\nEnvironment=LLMBRIDGE_NATS_URL=%s\n' \
-    "$MULTICHAT_PORT" "$MULTICHAT_NATS_URL" > "$TMP_CHAT_LINKS_DROPIN"
+  printf '[Service]\nEnvironment=LLMBRIDGE_MULTICHAT_URL=http://localhost:%s\n' "$MULTICHAT_PORT" > "$TMP_CHAT_LINKS_DROPIN"
   sudo cp "$TMP_CHAT_LINKS_DROPIN" "$CHAT_LINKS_DROPIN"
   rm -f "$TMP_CHAT_LINKS_DROPIN"
-  echo "    chat-links drop-in: LLMBRIDGE_MULTICHAT_URL=http://localhost:$MULTICHAT_PORT, LLMBRIDGE_NATS_URL=$MULTICHAT_NATS_URL"
+  echo "    chat-links drop-in: LLMBRIDGE_MULTICHAT_URL=http://localhost:$MULTICHAT_PORT"
 else
-  echo "WARNING: no PORT or NATS_URL in $MULTICHAT_UNIT; chat links stay off"
+  echo "WARNING: no PORT in $MULTICHAT_UNIT; chat links stay off"
   sudo rm -f "$CHAT_LINKS_DROPIN"
 fi
 

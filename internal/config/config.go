@@ -93,13 +93,11 @@ type Config struct {
 	// login that provisions them. Empty switches those modules off, and their
 	// routes answer 503. LLMBRIDGE_POSTGRES_URL.
 	PostgresURL string
-	// ChatLinksNATSURL and MultichatURL switch chat links on: NATS carries
-	// what people send our accounts, multichat sends the replies. Either
-	// empty turns them off. Configured via LLMBRIDGE_NATS_URL and
-	// LLMBRIDGE_MULTICHAT_URL. sign-in-store sends sign-in links through the
-	// same multichat.
-	ChatLinksNATSURL string
-	MultichatURL     string
+	// MultichatURL switches chat links on: multichat posts what people send
+	// our accounts to POST /incoming-messages/chat_message_received and sends
+	// the replies. Empty turns them off. LLMBRIDGE_MULTICHAT_URL. sign-in-store
+	// sends sign-in links through the same multichat.
+	MultichatURL string
 	// AuthStoreURL and AuthStoreToken reach auth-store, which sign-in-store
 	// reads multichat's token and Discord's client secret from.
 	AuthStoreURL   string
@@ -417,7 +415,6 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		LocalToolsPinchtabToken:               settings.String("local_tools.pinchtab_token"),
 		LocalToolsBraveAPIKey:                 settings.String("local_tools.brave_api_key"),
 		PostgresURL:                           settings.String("database.postgres_url"),
-		ChatLinksNATSURL:                      settings.String("chat_links.nats_url"),
 		MultichatURL:                          settings.String("multichat.url"),
 		HealthcheckURL:                        settings.String("healthcheck.url"),
 		SnapshotStoreGit:                      settings.String("snapshots.git_path"),

@@ -67,6 +67,7 @@ Served by `GET /relations`, never hardcoded by a caller:
 | `works_with` | agent, instance, machine, skill, tool | **no** | advisory: what this principal usually works with. A card's dispatch picker reads it to put an assignee's instances first. Nothing refuses anything because of it |
 | `can_read_mail` | mail_account | yes (mailstack) | may read this mail account's folders, threads and messages; holding none reads only the messages a ticket the principal may view links. No `*` |
 | `can_import_mail` | mail_account | yes (mailstack) | may import into this mail account and change its messages; includes `can_read_mail`. No `*` |
+| `can_deliver_incoming_messages` | incoming_message_kind | yes (llm-bridge-server) | may hand llm-bridge-server messages of this kind at `POST /incoming-messages/{kind}`, as multichat hands it chat messages; holding none allows nothing |
 
 **Enforced** means llm-bridge-server reads the relation at session start and
 offers only what it names. As of 2026-09-11 it reads `can_use` for tools: a
