@@ -94,7 +94,7 @@ func TestImportStandaloneDatabaseKeepsEveryIdHoldAndRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if triggered.EventTrigger == nil || triggered.EventTrigger.Subject != "messaging.inbound" || triggered.ModelRole != "balanced" || triggered.WorkspaceID != "workspace-1" {
+	if triggered.EventTrigger == nil || triggered.EventTrigger.MessageKind != "chat_message_received" || triggered.ModelRole != "balanced" || triggered.WorkspaceID != "workspace-1" {
 		t.Errorf("job 7 = %+v", triggered)
 	}
 

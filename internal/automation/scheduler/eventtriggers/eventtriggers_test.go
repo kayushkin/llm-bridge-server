@@ -5,25 +5,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kayushkin/bus/messages"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 )
 
-func inboundSubject(t *testing.T) Subject {
+func chatMessageKind(t *testing.T) MessageKind {
 	t.Helper()
-	subject, known := FindSubject(messages.MessagingInboundSubject)
+	kind, known := FindMessageKind(incomingmessages.ChatMessageReceivedKind)
 	if !known {
-		t.Fatal("messaging.inbound is not a known subject")
+		t.Fatal("chat_message_received is not a known message kind")
 	}
-	return subject
+	return kind
 }
 
-func inboundMessage(t *testing.T, inbound messages.MessagingInbound) Message {
+func inboundMessage(t *testing.T, inbound incomingmessages.ChatMessageReceived) Message {
 	t.Helper()
 	data, err := json.Marshal(inbound)
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := DecodeMessage(inboundSubject(t), data)
+	message, err := DecodeMessage(chatMessageKind(t), data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,15 +37,15 @@ func TestValidateRefusesWhatCouldNotRun(t *testing.T) {
 		prompt  string
 		refusal string
 	}{
-		{"unknown subject", Trigger{Subject: "messaging.outbound"}, "hi", "subject must be one of messaging.inbound"},
-		{"unknown field", Trigger{Subject: "messaging.inbound", Conditions: []Condition{{Field: "sender", Equals: json.RawMessage(`"x"`)}}}, "hi", `field "sender" is not on messaging.inbound messages`},
-		{"neither test", Trigger{Subject: "messaging.inbound", Conditions: []Condition{{Field: "body"}}}, "hi", "set exactly one of equals and regex"},
-		{"both tests", Trigger{Subject: "messaging.inbound", Conditions: []Condition{{Field: "body", Equals: json.RawMessage(`"x"`), Regex: "x"}}}, "hi", "set exactly one of equals and regex"},
-		{"wrong type", Trigger{Subject: "messaging.inbound", Conditions: []Condition{{Field: "is_direct_message", Equals: json.RawMessage(`"yes"`)}}}, "hi", "equals is not a boolean"},
-		{"regex on a boolean", Trigger{Subject: "messaging.inbound", Conditions: []Condition{{Field: "is_direct_message", Regex: "t"}}}, "hi", "regex works only on string fields"},
-		{"bad regex", Trigger{Subject: "messaging.inbound", Conditions: []Condition{{Field: "body", Regex: "("}}}, "hi", "regex:"},
-		{"prompt names a missing field", Trigger{Subject: "messaging.inbound"}, "{{.sender}} wrote", `map has no entry for key "sender"`},
-		{"prompt does not parse", Trigger{Subject: "messaging.inbound"}, "{{.body", "prompt:"},
+		{"unknown message kind", Trigger{MessageKind: "chat_message_sent"}, "hi", "message_kind must be one of chat_message_received"},
+		{"unknown field", Trigger{MessageKind: "chat_message_received", Conditions: []Condition{{Field: "sender", Equals: json.RawMessage(`"x"`)}}}, "hi", `field "sender" is not on chat_message_received messages`},
+		{"neither test", Trigger{MessageKind: "chat_message_received", Conditions: []Condition{{Field: "body"}}}, "hi", "set exactly one of equals and regex"},
+		{"both tests", Trigger{MessageKind: "chat_message_received", Conditions: []Condition{{Field: "body", Equals: json.RawMessage(`"x"`), Regex: "x"}}}, "hi", "set exactly one of equals and regex"},
+		{"wrong type", Trigger{MessageKind: "chat_message_received", Conditions: []Condition{{Field: "is_direct_message", Equals: json.RawMessage(`"yes"`)}}}, "hi", "equals is not a boolean"},
+		{"regex on a boolean", Trigger{MessageKind: "chat_message_received", Conditions: []Condition{{Field: "is_direct_message", Regex: "t"}}}, "hi", "regex works only on string fields"},
+		{"bad regex", Trigger{MessageKind: "chat_message_received", Conditions: []Condition{{Field: "body", Regex: "("}}}, "hi", "regex:"},
+		{"prompt names a missing field", Trigger{MessageKind: "chat_message_received"}, "{{.sender}} wrote", `map has no entry for key "sender"`},
+		{"prompt does not parse", Trigger{MessageKind: "chat_message_received"}, "{{.body", "prompt:"},
 	}
 	for _, c := range cases {
 		got := Validate(c.trigger, c.prompt)
@@ -56,7 +56,7 @@ func TestValidateRefusesWhatCouldNotRun(t *testing.T) {
 }
 
 func TestValidateAcceptsATriggerThatCanRun(t *testing.T) {
-	trigger := Trigger{Subject: "messaging.inbound", Conditions: []Condition{
+	trigger := Trigger{MessageKind: "chat_message_received", Conditions: []Condition{
 		{Field: "platform", Equals: json.RawMessage(`"discord"`)},
 		{Field: "is_direct_message", Equals: json.RawMessage(`true`)},
 		{Field: "body", Regex: `(?i)^@claude`},
@@ -67,20 +67,20 @@ func TestValidateAcceptsATriggerThatCanRun(t *testing.T) {
 }
 
 func TestMatchesNeedsEveryCondition(t *testing.T) {
-	trigger := Trigger{Subject: "messaging.inbound", Conditions: []Condition{
+	trigger := Trigger{MessageKind: "chat_message_received", Conditions: []Condition{
 		{Field: "platform", Equals: json.RawMessage(`"discord"`)},
 		{Field: "is_direct_message", Equals: json.RawMessage(`true`)},
 		{Field: "body", Regex: `(?i)^@claude`},
 	}}
 	cases := []struct {
 		name    string
-		inbound messages.MessagingInbound
+		inbound incomingmessages.ChatMessageReceived
 		want    bool
 	}{
-		{"all hold", messages.MessagingInbound{Platform: "discord", IsDirectMessage: true, Body: "@Claude hello"}, true},
-		{"other platform", messages.MessagingInbound{Platform: "telegram", IsDirectMessage: true, Body: "@claude hello"}, false},
-		{"group room", messages.MessagingInbound{Platform: "discord", IsDirectMessage: false, Body: "@claude hello"}, false},
-		{"no mention", messages.MessagingInbound{Platform: "discord", IsDirectMessage: true, Body: "hello"}, false},
+		{"all hold", incomingmessages.ChatMessageReceived{Platform: "discord", IsDirectMessage: true, Body: "@Claude hello"}, true},
+		{"other platform", incomingmessages.ChatMessageReceived{Platform: "telegram", IsDirectMessage: true, Body: "@claude hello"}, false},
+		{"group room", incomingmessages.ChatMessageReceived{Platform: "discord", IsDirectMessage: false, Body: "@claude hello"}, false},
+		{"no mention", incomingmessages.ChatMessageReceived{Platform: "discord", IsDirectMessage: true, Body: "hello"}, false},
 	}
 	for _, c := range cases {
 		got, err := Matches(trigger, inboundMessage(t, c.inbound))
@@ -94,7 +94,7 @@ func TestMatchesNeedsEveryCondition(t *testing.T) {
 }
 
 func TestNoConditionsMatchesEveryMessage(t *testing.T) {
-	got, err := Matches(Trigger{Subject: "messaging.inbound"}, inboundMessage(t, messages.MessagingInbound{Body: "anything"}))
+	got, err := Matches(Trigger{MessageKind: "chat_message_received"}, inboundMessage(t, incomingmessages.ChatMessageReceived{Body: "anything"}))
 	if err != nil || !got {
 		t.Fatalf("Matches = %v, %v", got, err)
 	}
@@ -103,7 +103,7 @@ func TestNoConditionsMatchesEveryMessage(t *testing.T) {
 // room_name and sender_display_name are omitempty, so a direct message arrives
 // without them. The prompt still renders; the field is empty.
 func TestRenderPromptFillsFieldsAMessageLeftOut(t *testing.T) {
-	message := inboundMessage(t, messages.MessagingInbound{EventID: "$event", Platform: "signal", Body: "are you free?"})
+	message := inboundMessage(t, incomingmessages.ChatMessageReceived{EventID: "$event", Platform: "signal", Body: "are you free?"})
 	got, err := RenderPrompt("[{{.room_name}}] {{.platform}}: {{.body}}", message)
 	if err != nil {
 		t.Fatal(err)
@@ -113,11 +113,5 @@ func TestRenderPromptFillsFieldsAMessageLeftOut(t *testing.T) {
 	}
 	if key := message.IdempotencyKey(); key != "$event" {
 		t.Fatalf("IdempotencyKey = %q", key)
-	}
-}
-
-func TestConsumerNameHasNoDots(t *testing.T) {
-	if got := inboundSubject(t).ConsumerName(); got != "scheduler-event-triggers-messaging-inbound" {
-		t.Fatalf("ConsumerName = %q", got)
 	}
 }

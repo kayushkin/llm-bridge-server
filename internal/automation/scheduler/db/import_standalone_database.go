@@ -195,11 +195,12 @@ func convertStandaloneJob(row []any) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := DecodeEventTrigger(eventTrigger); err != nil {
+	if eventTrigger, err = EventTriggerOfStandaloneScheduler(eventTrigger); err != nil {
 		return nil, err
 	}
 	converted := append([]any{}, row...)
 	converted[10], converted[11], converted[12], converted[14] = enabled, createdAt, updatedAt, holdUntil
+	converted[17] = eventTrigger
 	return converted, nil
 }
 

@@ -8,8 +8,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	natsbus "github.com/kayushkin/bus"
-
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/runstatus"
 )
 
@@ -22,50 +20,56 @@ type LogEntry struct {
 	Metadata map[string]interface{} `json:"metadata,omitempty"`
 }
 
-// outputSnippetBudget is how much of a job's combined output travels with the
-// finish event. The snippet is stored by whatever reads the bus, so the cut is
-// a wire value rather than a display one.
+// outputSnippetBudget is how much of a job's combined output the finish entry
+// carries. The whole output is the run's own, in the runs table; the entry is
+// one line of this server's log.
 const outputSnippetBudget = 500
 
 // truncationMarker is appended to a snippet that did not fit.
 const truncationMarker = "... (truncated)"
 
-// EntryPublisher is the sink a Logger writes to. *natsbus.Client satisfies it.
-// It is an interface so that a test can read back the entry a Log* call
-// produced; with a concrete client nothing could observe the level a finished
-// run was filed at, which is how the timeout case went unnoticed.
-type EntryPublisher interface {
-	Publish(subject string, data any) error
+// EntryWriter is where a Logger writes. It is an interface so that a test can
+// read back the entry a Log* call produced; nothing else could observe the
+// level a finished run was filed at, which is how the timeout case once went
+// unnoticed.
+type EntryWriter interface {
+	WriteEntry(entry LogEntry)
 }
 
+// Logger writes the scheduler's run log: one line per entry in this server's
+// own log, which systemd keeps in the journal. Until 2026-11-29 the entries
+// went to NATS on logs.scheduler, for logstack.
 type Logger struct {
-	client EntryPublisher
+	writer EntryWriter
 }
 
-func New(natsClient *natsbus.Client) *Logger {
-	if natsClient == nil {
-		// A nil *natsbus.Client in an interface field is not a nil interface,
-		// so store an untyped nil and keep publish's guard meaningful.
-		return &Logger{}
-	}
-	return &Logger{client: natsClient}
+// New writes to this server's log.
+func New() *Logger {
+	return &Logger{writer: serverLogWriter{}}
 }
 
-// NewPublishingTo builds a Logger over any sink. It exists so that a package
-// holding a *Logger it did not build — cmd/scheduler hands one to the cron
-// loop, the bus handler and the API — can read back what was published.
-func NewPublishingTo(publisher EntryPublisher) *Logger {
-	return &Logger{client: publisher}
+// NewWritingTo builds a Logger over any writer, so that a package holding a
+// *Logger it did not build can read back what was written.
+func NewWritingTo(writer EntryWriter) *Logger {
+	return &Logger{writer: writer}
 }
 
-func (l *Logger) publish(entry LogEntry) {
-	if l.client == nil {
+// serverLogWriter writes each entry as one line of this server's log: its
+// level, type and content, then its metadata as JSON, so a line can be found
+// by job id or run id with journalctl and grep.
+type serverLogWriter struct{}
+
+func (serverLogWriter) WriteEntry(entry LogEntry) {
+	metadata, err := json.Marshal(entry.Metadata)
+	if err != nil {
+		log.Printf("scheduler log: ERROR: the metadata of %q does not encode: %v", entry.Content, err)
 		return
 	}
-	if err := l.client.Publish("logs.scheduler", entry); err != nil {
-		b, _ := json.Marshal(entry)
-		log.Printf("logging: failed to publish to NATS: %v (entry: %s)", err, b)
-	}
+	log.Printf("scheduler log: %s %s: %s %s", entry.Level, entry.Type, entry.Content, metadata)
+}
+
+func (l *Logger) write(entry LogEntry) {
+	l.writer.WriteEntry(entry)
 }
 
 // truncateAtRuneBoundary cuts s to at most budget bytes, walking the cut back
@@ -89,7 +93,7 @@ func truncateAtRuneBoundary(s string, budget int) string {
 
 // LogJobStart logs job execution start
 func (l *Logger) LogJobStart(jobID int64, jobName, schedule string, runID int64) {
-	l.publish(LogEntry{
+	l.write(LogEntry{
 		Source:  "scheduler",
 		Level:   "info",
 		Type:    "job_execution",
@@ -117,7 +121,7 @@ func (l *Logger) LogJobFinish(jobID int64, jobName, schedule string, runID int64
 		outputSnippet = truncateAtRuneBoundary(output, outputSnippetBudget) + truncationMarker
 	}
 
-	l.publish(LogEntry{
+	l.write(LogEntry{
 		Source:  "scheduler",
 		Level:   level,
 		Type:    "job_execution",
@@ -138,7 +142,7 @@ func (l *Logger) LogJobFinish(jobID int64, jobName, schedule string, runID int64
 
 // LogJobCreated logs job creation
 func (l *Logger) LogJobCreated(jobID int64, jobName, schedule, command string) {
-	l.publish(LogEntry{
+	l.write(LogEntry{
 		Source:  "scheduler",
 		Level:   "info",
 		Type:    "job_crud",
@@ -156,7 +160,7 @@ func (l *Logger) LogJobCreated(jobID int64, jobName, schedule, command string) {
 
 // LogJobUpdated logs job updates
 func (l *Logger) LogJobUpdated(jobID int64, jobName string, field string, value interface{}) {
-	l.publish(LogEntry{
+	l.write(LogEntry{
 		Source:  "scheduler",
 		Level:   "info",
 		Type:    "job_crud",
@@ -174,7 +178,7 @@ func (l *Logger) LogJobUpdated(jobID int64, jobName string, field string, value 
 
 // LogJobDeleted logs job deletion
 func (l *Logger) LogJobDeleted(jobID int64, jobName string) {
-	l.publish(LogEntry{
+	l.write(LogEntry{
 		Source:  "scheduler",
 		Level:   "info",
 		Type:    "job_crud",
@@ -195,7 +199,7 @@ func (l *Logger) LogSchedulerLifecycle(action string, details ...string) {
 		content = fmt.Sprintf("Scheduler %s: %s", action, strings.Join(details, ", "))
 	}
 
-	l.publish(LogEntry{
+	l.write(LogEntry{
 		Source:  "scheduler",
 		Level:   "info",
 		Type:    "lifecycle",
@@ -214,7 +218,7 @@ func (l *Logger) LogError(errorType, message string, metadata map[string]interfa
 	}
 	metadata["error_type"] = errorType
 
-	l.publish(LogEntry{
+	l.write(LogEntry{
 		Source:   "scheduler",
 		Level:    "error",
 		Type:     "error",

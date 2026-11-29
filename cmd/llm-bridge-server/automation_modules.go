@@ -11,11 +11,8 @@ import (
 	"os"
 	"time"
 
-	natsbus "github.com/kayushkin/bus"
-
 	"github.com/kayushkin/llm-bridge-server/internal/automation/rules"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/api"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/bus"
 	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	schedulercron "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/cron"
 	schedulerdb "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
@@ -29,9 +26,6 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 )
 
-// schedulerNATSClientName is how the scheduler names itself on NATS.
-const schedulerNATSClientName = "llm-bridge-server scheduler"
-
 func openSchedulerModule(ctx context.Context, url string) (*sql.DB, error) {
 	module, err := schedulerdb.Module()
 	if err != nil {
@@ -43,7 +37,7 @@ func openSchedulerModule(ctx context.Context, url string) (*sql.DB, error) {
 // enableAutomation opens the scheduler's and rule-store's modules in Postgres
 // and serves them from srv at /scheduler/ and /rules/. Neither acts on
 // its own unless its setting says so: scheduler.runs.enabled starts the cron
-// ticker, run now, the bus commands and event triggers, and
+// ticker, run now and the event triggers, and
 // rules.reactor.enabled starts the reactor. While the standalone
 // scheduler and rule-store run, a second process acting on the same jobs and
 // rules would run every job and decide every rule twice. The returned
@@ -67,7 +61,6 @@ func enableAutomation(ctx context.Context, cfg *config.Config, srv *server.Serve
 func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server) (func(), error) {
 	settings := cfg.Settings
 	runsEnabled := settings.Boolean(config.SettingSchedulerRunsEnabled)
-	natsURL := settings.String(config.SettingSchedulerNATSURL)
 	notesURL := settings.String(config.SettingSchedulerNotesURL)
 	agentJobPrincipalID := settings.String(config.SettingSchedulerAgentJobPrincipalID)
 	if runsEnabled && notesURL == "" {
@@ -110,20 +103,12 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	}
 
 	scheduler := schedulercron.New(store)
-	logger := logging.New(nil)
+	logger := logging.New()
 	if !runsEnabled {
 		scheduler.SwitchRunsOff(config.SettingSchedulerRunsEnabled + " is off on this server")
 	} else {
 		// Any run still marked running belongs to a process that is gone: this
 		// one has not started a job yet.
-		var natsClient *natsbus.Client
-		if natsURL != "" {
-			if natsClient, err = natsbus.Connect(natsbus.Options{URL: natsURL, Name: schedulerNATSClientName}); err != nil {
-				return fail(fmt.Errorf("%s: %w", config.SettingSchedulerNATSURL, err))
-			}
-			closers = append(closers, natsClient.Close)
-			logger = logging.New(natsClient)
-		}
 		interrupted, err := store.ReconcileOrphanedRuns()
 		if err != nil {
 			return fail(fmt.Errorf("closing the runs the last process left going: %w", err))
@@ -144,22 +129,17 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 		} else {
 			log.Printf("scheduler: agent jobs start sessions as %s", agentJobPrincipalID)
 		}
-		if natsClient != nil {
-			busHandler, err := bus.NewHandler(natsURL, store, scheduler, logger, roles.CheckRole)
-			if err != nil {
-				return fail(fmt.Errorf("bus commands: %w", err))
-			}
-			closers = append(closers, busHandler.Close)
-			scheduler.SetBusHandler(busHandler)
-			if err := busHandler.Start(); err != nil {
-				return fail(fmt.Errorf("bus commands: %w", err))
-			}
-			consumer := &eventtriggerconsumer.Consumer{Store: store, Starter: scheduler}
-			if err := consumer.Subscribe(natsClient); err != nil {
-				return fail(fmt.Errorf("event triggers: %w", err))
-			}
-		} else {
-			log.Printf("scheduler: %s is not set, so no event trigger fires and no bus command is answered", config.SettingSchedulerNATSURL)
+		// Jobs started by an incoming message read the incoming_messages
+		// module, from the scheduler's own position for each kind.
+		feed := srv.IncomingMessagesFeed()
+		if feed == nil {
+			return fail(fmt.Errorf("the incoming_messages module is not open, so no event trigger could fire; open it before the scheduler"))
+		}
+		triggersContext, stopTriggers := context.WithCancel(ctx)
+		closers = append(closers, stopTriggers)
+		consumer := &eventtriggerconsumer.Consumer{Store: store, Starter: scheduler}
+		if err := consumer.Start(triggersContext, feed); err != nil {
+			return fail(fmt.Errorf("event triggers: %w", err))
 		}
 	}
 	if err := scheduler.Start(); err != nil {

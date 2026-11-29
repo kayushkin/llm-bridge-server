@@ -290,6 +290,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/incoming-messages/{kind}` | The messages of a kind after a position (`after`, `limit`), oldest first | operator |
+| `POST` | `/incoming-messages/{kind}` | Hand this server one message of a kind (multichat's chat_message_received); a repeat of the sender's id is kept once | principal holding a delivery grant |
 | `GET` | `/operation-budgets` | Every organization's monthly limit and what it has spent this UTC month | operator |
 | `DELETE` | `/operation-budgets/{organization_id}` | Remove an organization's monthly limit | operator |
 | `GET` | `/operation-budgets/{organization_id}` | One organization's monthly limit and spend | operator |
@@ -822,7 +824,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
 | `GET` | `/scheduler/api/calendar/events` | Every enabled job's cron occurrences between `from` and `to` (RFC3339) | operator |
-| `GET` | `/scheduler/api/event-trigger-subjects` | The bus subjects a job's event trigger may name, with each one's fields | operator |
+| `GET` | `/scheduler/api/event-trigger-message-kinds` | The kinds of incoming message a job's event trigger may name, with each one's fields | operator |
 | `GET` | `/scheduler/api/job-references/{reference}` | A job by its reference id (`scheduler_job_000076`), with `reference_id` and `last_run` | operator |
 | `GET` | `/scheduler/api/jobs` | Every job, by id | operator |
 | `POST` | `/scheduler/api/jobs` | Create a shell or agent job; `"enabled":false` creates it switched off. 201 | operator |

@@ -66,7 +66,7 @@ func TestImportedStandaloneSchedulerAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths := []string{"/api/jobs", "/api/runs/latest", "/api/event-trigger-subjects", "/settings", "/api/jobs/999999", "/api/job-references/scheduler_job_999999",
+	paths := []string{"/api/jobs", "/api/runs/latest", "/api/event-trigger-message-kinds", "/settings", "/api/jobs/999999", "/api/job-references/scheduler_job_999999",
 		fmt.Sprintf("/api/calendar/events?from=%s&to=%s", *calendarWindowFrom, *calendarWindowTo)}
 	for _, job := range jobs {
 		paths = append(paths, fmt.Sprintf("/api/jobs/%d", job.ID), fmt.Sprintf("/api/jobs/%d/runs", job.ID),

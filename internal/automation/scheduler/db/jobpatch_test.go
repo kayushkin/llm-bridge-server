@@ -81,7 +81,7 @@ func TestUpdateJobWritesEveryPatchableColumn(t *testing.T) {
 	jobType, agent, prompt, modelRole := "agent", "claude-code", "p", "balanced"
 	orchestrator, sessionID, workspaceID := "inber", "sess", "ws"
 	timeout, enabled := 1800, false
-	eventTrigger := `{"subject":"messaging.inbound","conditions":[{"field":"platform","equals":"discord"}]}`
+	eventTrigger := `{"message_kind":"chat_message_received","conditions":[{"field":"platform","equals":"discord"}]}`
 	patch := JobPatch{
 		Name: &name, Description: &description, Schedule: &schedule, Command: &command,
 		Type: &jobType, Agent: &agent, Prompt: &prompt, ModelRole: &modelRole,
@@ -100,7 +100,7 @@ func TestUpdateJobWritesEveryPatchableColumn(t *testing.T) {
 		ID: created.ID, Name: name, Description: description, Schedule: schedule,
 		Command: command, Type: jobType, Agent: agent, Prompt: prompt, ModelRole: modelRole,
 		Orchestrator: orchestrator, SessionID: sessionID, WorkspaceID: workspaceID,
-		EventTrigger: &eventtriggers.Trigger{Subject: "messaging.inbound", Conditions: []eventtriggers.Condition{
+		EventTrigger: &eventtriggers.Trigger{MessageKind: "chat_message_received", Conditions: []eventtriggers.Condition{
 			{Field: "platform", Equals: json.RawMessage(`"discord"`)},
 		}},
 		TimeoutSecs: timeout, Enabled: enabled,

@@ -11,7 +11,6 @@ import (
 // say only whether this process acts on them. Each is read once, at start.
 const (
 	SettingSchedulerRunsEnabled = "scheduler.runs.enabled"
-	SettingSchedulerNATSURL     = "scheduler.nats_url"
 	SettingSchedulerNotesURL    = "scheduler.notes_url"
 	// SettingSchedulerAgentJobPrincipalID is the principal every session an
 	// agent job starts runs as.
@@ -24,9 +23,7 @@ const (
 func automationSettingDefinitions() []servicesettings.Definition {
 	return []servicesettings.Definition{
 		{Key: SettingSchedulerRunsEnabled, EnvironmentVariable: "LLMBRIDGE_SCHEDULER_RUNS_ENABLED", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeBoolean, Default: "false",
-			Description: "Whether this server runs scheduler jobs: the cron ticker, run now, the bus commands and the runs event triggers start. Off, the jobs, holds, runs and stored model roles are still read and written at /scheduler/, no job runs, and run now answers 503. Turn it on only after the standalone scheduler has stopped: two processes holding the same jobs would run every shell command, agent session and reminder twice. Read at start."},
-		{Key: SettingSchedulerNATSURL, EnvironmentVariable: "LLMBRIDGE_SCHEDULER_NATS_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString,
-			Description: "The NATS server the scheduler's bus commands answer on, its event triggers read, and its run log goes to. Read only while scheduler.runs.enabled is on. Empty answers no bus command and fires no event trigger. Agent jobs do not use it: since 2026-11-27 they start their sessions through this server's session core, not on bridge.inbound."},
+			Description: "Whether this server runs scheduler jobs: the cron ticker, run now and the event triggers, read from the incoming_messages module, start. Off, the jobs, holds, runs and stored model roles are still read and written at /scheduler/, no job runs, and run now answers 503. Turn it on only after the standalone scheduler has stopped: two processes holding the same jobs would run every shell command, agent session and reminder twice. Read at start."},
 		{Key: SettingSchedulerNotesURL, EnvironmentVariable: "LLMBRIDGE_SCHEDULER_NOTES_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString,
 			Description: "The address of notes (this server's /notes, as the agent reaches it, such as http://127.0.0.1:8160/notes) written into an agent job's prompt, for its agent to read and rewrite the job's workspace at <address>/items/<id>. It was scheduler.noteboard_url until 2026-11-27, when workspaces stayed in notes and noteboard's todos became issues. Required while scheduler.runs.enabled is on."},
 		{Key: SettingSchedulerAgentJobPrincipalID, EnvironmentVariable: "LLMBRIDGE_SCHEDULER_AGENT_JOB_PRINCIPAL_ID", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString,

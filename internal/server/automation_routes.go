@@ -122,7 +122,7 @@ func (s *Server) registerAutomationRoutes() {
 	s.mux.HandleFunc("POST /scheduler/api/jobs/{id}/run", s.schedulerRoute())
 	s.mux.HandleFunc("GET /scheduler/api/runs/latest", s.schedulerRoute())
 	s.mux.HandleFunc("GET /scheduler/api/job-references/{reference}", s.schedulerRoute())
-	s.mux.HandleFunc("GET /scheduler/api/event-trigger-subjects", s.schedulerRoute())
+	s.mux.HandleFunc("GET /scheduler/api/event-trigger-message-kinds", s.schedulerRoute())
 	s.mux.HandleFunc("GET /scheduler/api/calendar/events", s.schedulerRoute())
 	s.mux.HandleFunc("GET /scheduler/settings", s.schedulerRoute())
 	s.mux.HandleFunc("PUT /scheduler/settings/{key}", s.schedulerRoute())

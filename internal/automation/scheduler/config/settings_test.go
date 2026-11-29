@@ -22,7 +22,6 @@ func TestLoadReadsTheSameValuesItAlwaysDid(t *testing.T) {
 		Port:          8092,
 		DatabasePath:  "/home/someone/.scheduler/scheduler.db",
 		Token:         "",
-		NATSURL:       "nats://localhost:4222",
 		BridgeURL:     "http://localhost:8160",
 		NoteboardURL:  "http://localhost:8191",
 		ModelStoreURL: "http://localhost:8155",
@@ -43,7 +42,6 @@ func TestLoadReadsTheSameValuesItAlwaysDid(t *testing.T) {
 		Port:               19104,
 		DatabasePath:       "/srv/scheduler.db",
 		Token:              "a-token",
-		NATSURL:            "nats://127.0.0.1:14222",
 		BridgeURL:          "http://bridge.test:1",
 		BridgeServiceToken: "a-bridge-token",
 		NoteboardURL:       "http://noteboard.test:2",
@@ -72,11 +70,11 @@ func TestLoadReadsTheSameValuesItAlwaysDid(t *testing.T) {
 
 	// A variable set to the empty string is the same as unset, as it was when
 	// envOr compared os.Getenv to "".
-	empty, err := NewSettingsRegistry(servicesettings.MapEnvironment(map[string]string{"SCHEDULER_PORT": "", "NATS_URL": "", "LLMBRIDGE_URL": "", "NOTEBOARD_URL": ""}))
+	empty, err := NewSettingsRegistry(servicesettings.MapEnvironment(map[string]string{"SCHEDULER_PORT": "", "LLMBRIDGE_URL": "", "NOTEBOARD_URL": ""}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := Load(empty); got.Port != 8092 || got.NATSURL != DefaultNATSURL || got.BridgeURL != DefaultBridgeURL || got.NoteboardURL != DefaultNoteboardURL {
+	if got := Load(empty); got.Port != 8092 || got.BridgeURL != DefaultBridgeURL || got.NoteboardURL != DefaultNoteboardURL {
 		t.Errorf("empty variables: %+v", got)
 	}
 }
@@ -86,7 +84,6 @@ var everyVariableSetToItsOwnValue = map[string]string{
 	"SCHEDULER_PORT":          "19104",
 	"SCHEDULER_DB":            "/srv/scheduler.db",
 	"SCHEDULER_TOKEN":         "a-token",
-	"NATS_URL":                "nats://127.0.0.1:14222",
 	"LLMBRIDGE_URL":           "http://bridge.test:1",
 	"LLMBRIDGE_SERVICE_TOKEN": "a-bridge-token",
 	"NOTEBOARD_URL":           "http://noteboard.test:2",

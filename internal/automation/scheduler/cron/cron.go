@@ -21,7 +21,6 @@ type Scheduler struct {
 	exec          func(command string, timeout time.Duration) executor.Result
 	agentExecutor *executor.AgentExecutor
 	logger        Logger
-	busHandler    BusHandler
 
 	// inFlight holds the jobs currently executing, so a tick that arrives while
 	// the previous run of the same job is still going is skipped rather than
@@ -67,11 +66,6 @@ type Logger interface {
 	LogError(errorType, message string, metadata map[string]interface{})
 }
 
-// BusHandler interface for publishing events
-type BusHandler interface {
-	PublishRunResult(run *db.Run, job *db.Job, startedAt, finishedAt string, duration int64)
-}
-
 func New(store *db.Store) *Scheduler {
 	return &Scheduler{
 		cron:     cron.New(),
@@ -111,11 +105,6 @@ func (s *Scheduler) release(jobID int64) {
 // SetLogger sets the logger for the scheduler
 func (s *Scheduler) SetLogger(logger Logger) {
 	s.logger = logger
-}
-
-// SetBusHandler sets the bus handler for the scheduler
-func (s *Scheduler) SetBusHandler(busHandler BusHandler) {
-	s.busHandler = busHandler
 }
 
 // SetAgentExecutor sets the agent executor for the scheduler
@@ -369,13 +358,6 @@ func (s *Scheduler) runAcquiredJob(job db.Job, run *db.Run, prompt string, start
 	// Log job finish
 	if s.logger != nil {
 		s.logger.LogJobFinish(job.ID, job.Name, job.Schedule, run.ID, result.Status, result.Output, duration)
-	}
-
-	// Publish run result to bus
-	if s.busHandler != nil {
-		startedAt := startTime.UTC().Format(time.RFC3339)
-		finishedAt := finishTime.UTC().Format(time.RFC3339)
-		s.busHandler.PublishRunResult(run, &job, startedAt, finishedAt, duration.Milliseconds())
 	}
 
 	return run

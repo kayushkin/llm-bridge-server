@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +14,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 	"github.com/kayushkin/llm-bridge-server/internal/store/storetest"
@@ -24,10 +25,9 @@ import (
 // The tests below boot the scheduler the way main does, through
 // enableScheduler, on a Postgres database of the test's own. They read what
 // the boot did from the scheduler's own tables, through a second pool, and
-// from its routes on the server it was enabled on. None of them starts NATS:
-// nothing in this module can run a NATS server in a test, so the bus half of
-// the boot (the bus handler, the event triggers and the run log on the bus)
-// is held only by the refusal of a bus that cannot be reached.
+// from its routes on the server it was enabled on. Each server has the
+// incoming_messages module open, as main opens it before the scheduler, so
+// the event triggers have their messages to read.
 
 const schedulerBootTestServiceToken = "scheduler-boot-test-service-token-of-32-bytes-or-more"
 
@@ -46,6 +46,19 @@ type schedulerBoot struct {
 // newSchedulerBoot is a database and a server for one boot, with the
 // scheduler settings the test names on top of the defaults.
 func newSchedulerBoot(t *testing.T, settings map[string]string) *schedulerBoot {
+	t.Helper()
+	boot := newSchedulerBootWithoutIncomingMessages(t, settings)
+	cfg := schedulerBootConfig(t, settings)
+	cfg.PostgresURL = boot.url
+	closeIncomingMessages, err := enableIncomingMessages(context.Background(), cfg, boot.server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeIncomingMessages)
+	return boot
+}
+
+func newSchedulerBootWithoutIncomingMessages(t *testing.T, settings map[string]string) *schedulerBoot {
 	t.Helper()
 	database := postgrestest.NewDatabase(t)
 	cfg := schedulerBootConfig(t, settings)
@@ -303,29 +316,68 @@ func TestTheSchedulerWithRunsOnWiresTheAgentExecutor(t *testing.T) {
 	}
 }
 
-// A bus this process cannot reach stops the boot, naming the setting, rather
-// than booting on with no bus commands and no event triggers.
-func TestTheSchedulerStopsTheBootWhenItsBusCannotBeReached(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedAddress := listener.Addr().String()
-	listener.Close()
-	boot := newSchedulerBoot(t, runsOn(map[string]string{"LLMBRIDGE_SCHEDULER_NATS_URL": "nats://" + closedAddress}))
+// With runs on and no incoming_messages module open, the boot stops before
+// it touches a run, rather than booting on with event triggers that could
+// never fire.
+func TestTheSchedulerStopsTheBootWithoutIncomingMessages(t *testing.T) {
+	boot := newSchedulerBootWithoutIncomingMessages(t, runsOn(nil))
 	store := boot.store(t)
 	job, err := store.CreateJob("nightly digest", "0 6 * * *", "true")
 	if err != nil {
 		t.Fatal(err)
 	}
-	stranded := strandRun(t, store, job)
-
 	err = boot.boot(t)
-	if err == nil || !strings.Contains(err.Error(), config.SettingSchedulerNATSURL) {
-		t.Fatalf("enableScheduler with an unreachable bus = %v; want a refusal naming %s", err, config.SettingSchedulerNATSURL)
+	if err == nil || !strings.Contains(err.Error(), "incoming_messages") {
+		t.Fatalf("enableScheduler with no incoming_messages module = %v; want a refusal naming it", err)
 	}
-	if status := runStatus(t, store, job, stranded.ID); status != "running" {
-		t.Errorf("a run left going, after a boot that stopped on its bus, is %q; want it untouched", status)
+	if runs, err := store.ListRuns(job.ID, 10); err != nil || len(runs) != 0 {
+		t.Fatalf("runs after a refused boot = %v, %v; want none", runs, err)
+	}
+}
+
+// A message accepted into the incoming_messages module starts a run of the
+// job whose event trigger it matches, through the boot main does.
+func TestAnIncomingMessageStartsATriggeredJobThroughTheBoot(t *testing.T) {
+	boot := newSchedulerBoot(t, runsOn(nil))
+	store := boot.store(t)
+	job, err := store.CreateJobFull(db.Job{Name: "answer on discord", Type: "agent", Agent: "claude-code", Prompt: "{{.body}}", Enabled: true,
+		EventTrigger: &eventtriggers.Trigger{MessageKind: incomingmessages.ChatMessageReceivedKind, Conditions: []eventtriggers.Condition{
+			{Field: "platform", Equals: []byte(`"discord"`)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := boot.boot(t); err != nil {
+		t.Fatal(err)
+	}
+	feed := boot.server.IncomingMessagesFeed()
+	for _, body := range []string{
+		`{"event_id":"$telegram-1","platform":"telegram","body":"not this one"}`,
+		`{"event_id":"$discord-1","platform":"discord","body":"this one"}`,
+	} {
+		if _, err := feed.Accept(context.Background(), incomingmessages.ChatMessageReceivedKind, []byte(body), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		runs, err := store.ListRuns(job.ID, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) == 1 {
+			delivered, err := store.EventTriggerDelivered(job.ID, "$discord-1")
+			if err != nil || !delivered {
+				t.Fatalf("the run is not recorded against $discord-1: %v, %v", delivered, err)
+			}
+			return
+		}
+		if len(runs) > 1 {
+			t.Fatalf("runs = %+v; want one, for the discord message only", runs)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no run started in 30s after a matching message was accepted")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

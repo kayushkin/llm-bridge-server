@@ -5,16 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kayushkin/bus/messages"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
+		"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 )
 
 func triggerMessage(t *testing.T) eventtriggers.Message {
 	t.Helper()
-	subject, _ := eventtriggers.FindSubject(messages.MessagingInboundSubject)
-	data, _ := json.Marshal(messages.MessagingInbound{EventID: "$a", Body: "hi"})
-	message, err := eventtriggers.DecodeMessage(subject, data)
+	kind, _ := eventtriggers.FindMessageKind(incomingmessages.ChatMessageReceivedKind)
+	data, _ := json.Marshal(incomingmessages.ChatMessageReceived{EventID: "$a", Body: "hi"})
+	message, err := eventtriggers.DecodeMessage(kind, data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func triggerMessage(t *testing.T) eventtriggers.Message {
 func createTriggeredJob(t *testing.T, store *db.Store) *db.Job {
 	t.Helper()
 	job, err := store.CreateJobFull(db.Job{Name: "t", Type: "agent", Agent: "claude-code", Prompt: "{{.body}}", Enabled: true,
-		EventTrigger: &eventtriggers.Trigger{Subject: messages.MessagingInboundSubject}})
+		EventTrigger: &eventtriggers.Trigger{MessageKind: incomingmessages.ChatMessageReceivedKind}})
 	if err != nil {
 		t.Fatal(err)
 	}

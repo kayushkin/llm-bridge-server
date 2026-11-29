@@ -1,38 +1,34 @@
 package logging
 
 import (
+	"bytes"
+	"log"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/runstatus"
 )
 
-// recordingPublisher stands in for the bus and keeps what it was handed. It
-// records rather than matches: nothing here decides whether an entry is
-// acceptable, so an assertion cannot be satisfied by the double agreeing with
-// the code under test.
-type recordingPublisher struct {
-	subjects []string
-	entries  []LogEntry
-	err      error
+// recordingWriter stands in for the server's log and keeps what it was
+// handed. It records rather than matches: nothing here decides whether an
+// entry is acceptable, so an assertion cannot be satisfied by the double
+// agreeing with the code under test.
+type recordingWriter struct {
+	entries []LogEntry
 }
 
-func (p *recordingPublisher) Publish(subject string, data any) error {
-	entry, ok := data.(LogEntry)
-	if !ok {
-		panic("logging published something that is not a LogEntry")
-	}
-	p.subjects = append(p.subjects, subject)
+func (p *recordingWriter) WriteEntry(entry LogEntry) {
 	p.entries = append(p.entries, entry)
-	return p.err
 }
 
-func loggerWithRecorder() (*Logger, *recordingPublisher) {
-	rec := &recordingPublisher{}
-	return &Logger{client: rec}, rec
+func loggerWithRecorder() (*Logger, *recordingWriter) {
+	rec := &recordingWriter{}
+	return NewWritingTo(rec), rec
 }
 
-func (p *recordingPublisher) only(t *testing.T) LogEntry {
+func (p *recordingWriter) only(t *testing.T) LogEntry {
 	t.Helper()
 	if len(p.entries) != 1 {
 		t.Fatalf("expected exactly one published entry, got %d", len(p.entries))
@@ -121,15 +117,21 @@ func TestTheStartEntryIsAlwaysInfo(t *testing.T) {
 	}
 }
 
-// TestTheFinishEntryGoesToTheSchedulerLogSubject pins the wire detail the
-// recorder is able to see. Without it the double would be observing the level
-// and nothing else.
-func TestTheFinishEntryGoesToTheSchedulerLogSubject(t *testing.T) {
-	logger, rec := loggerWithRecorder()
-	logger.LogJobFinish(6, "job", "* * * * *", 14, runstatus.Error, "boom", time.Second)
-
-	if len(rec.subjects) != 1 || rec.subjects[0] != "logs.scheduler" {
-		t.Fatalf("published to %v, want [logs.scheduler]", rec.subjects)
+// TestTheServerLogLineCarriesTheEntry pins what reaches the journal: the
+// level, the content and the run's id, on one line.
+func TestTheServerLogLineCarriesTheEntry(t *testing.T) {
+	var written bytes.Buffer
+	log.SetOutput(&written)
+	defer log.SetOutput(os.Stderr)
+	New().LogJobFinish(6, "job", "* * * * *", 14, runstatus.Error, "boom", time.Second)
+	line := written.String()
+	for _, want := range []string{"scheduler log: error job_execution: Job 'job' finished with status: error", `"run_id":14`, `"output_snippet":"boom"`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the log line %q does not hold %q", line, want)
+		}
+	}
+	if strings.Count(line, "\n") != 1 {
+		t.Errorf("the entry took %d lines, want one: %q", strings.Count(line, "\n"), line)
 	}
 }
 
@@ -158,13 +160,4 @@ func TestALongOutputIsTruncatedInTheFinishEntry(t *testing.T) {
 	if got != string(atTheCut)+"... (truncated)" {
 		t.Fatalf("output of 501 chars truncated to %q, want the first 500 followed by the marker", got)
 	}
-}
-
-// TestALoggerWithNoBusPublishesNothing pins that New(nil) does not panic. The
-// client field is an interface, and a typed nil in an interface is not a nil
-// interface — the guard in publish only means something because New keeps the
-// field untyped.
-func TestALoggerWithNoBusPublishesNothing(t *testing.T) {
-	logger := New(nil)
-	logger.LogJobFinish(9, "job", "* * * * *", 17, runstatus.Error, "boom", time.Second)
 }

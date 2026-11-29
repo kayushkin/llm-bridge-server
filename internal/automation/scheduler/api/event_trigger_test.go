@@ -20,7 +20,7 @@ func send(t *testing.T, srv *Server, method, path, body string) *httptest.Respon
 
 const triggeredJobBody = `{"name":"discord DMs","type":"agent","agent":"claude-code",
 	"prompt":"{{.sender_display_name}} wrote: {{.body}}",
-	"event_trigger":{"subject":"messaging.inbound","conditions":[
+	"event_trigger":{"message_kind":"chat_message_received","conditions":[
 		{"field":"platform","equals":"discord"},{"field":"is_direct_message","equals":true}]}}`
 
 func TestCreateAndClearAnEventTrigger(t *testing.T) {
@@ -62,16 +62,16 @@ func TestCreateRefusesATriggerThatCouldNotRun(t *testing.T) {
 	srv := setup(t, "")
 	cases := map[string]struct{ body, refusal string }{
 		"both schedule and trigger": {
-			`{"name":"j","type":"agent","agent":"a","prompt":"p","schedule":"* * * * *","event_trigger":{"subject":"messaging.inbound"}}`,
+			`{"name":"j","type":"agent","agent":"a","prompt":"p","schedule":"* * * * *","event_trigger":{"message_kind":"chat_message_received"}}`,
 			"not both"},
 		"a shell job": {
-			`{"name":"j","type":"shell","command":"echo","event_trigger":{"subject":"messaging.inbound"}}`,
+			`{"name":"j","type":"shell","command":"echo","event_trigger":{"message_kind":"chat_message_received"}}`,
 			"only for agent jobs"},
 		"a misspelled key inside the trigger": {
-			`{"name":"j","type":"agent","agent":"a","prompt":"p","event_trigger":{"subject":"messaging.inbound","condition":[]}}`,
+			`{"name":"j","type":"agent","agent":"a","prompt":"p","event_trigger":{"message_kind":"chat_message_received","condition":[]}}`,
 			`unknown field "condition"`},
 		"a prompt naming a field the message lacks": {
-			`{"name":"j","type":"agent","agent":"a","prompt":"{{.Body}}","event_trigger":{"subject":"messaging.inbound"}}`,
+			`{"name":"j","type":"agent","agent":"a","prompt":"{{.Body}}","event_trigger":{"message_kind":"chat_message_received"}}`,
 			`no entry for key "Body"`},
 	}
 	for name, c := range cases {
@@ -87,23 +87,23 @@ func TestPatchRefusesAMisspelledKeyInsideTheTrigger(t *testing.T) {
 	w := send(t, srv, http.MethodPost, "/api/jobs", triggeredJobBody)
 	var created db.Job
 	json.Unmarshal(w.Body.Bytes(), &created)
-	w = send(t, srv, http.MethodPatch, "/api/jobs/"+jsonNumber(created.ID), `{"event_trigger":{"subjekt":"messaging.inbound"}}`)
-	if w.Code != http.StatusBadRequest || !strings.Contains(refusal(w), `unknown field "subjekt"`) {
+	w = send(t, srv, http.MethodPatch, "/api/jobs/"+jsonNumber(created.ID), `{"event_trigger":{"message_knd":"chat_message_received"}}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(refusal(w), `unknown field "message_knd"`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
 
-func TestEventTriggerSubjectsListsTheFields(t *testing.T) {
-	w := send(t, setup(t, ""), http.MethodGet, "/api/event-trigger-subjects", "")
-	var subjects []eventTriggerSubject
-	if err := json.Unmarshal(w.Body.Bytes(), &subjects); err != nil || w.Code != http.StatusOK {
+func TestEventTriggerMessageKindsListsTheFields(t *testing.T) {
+	w := send(t, setup(t, ""), http.MethodGet, "/api/event-trigger-message-kinds", "")
+	var kinds []eventTriggerMessageKind
+	if err := json.Unmarshal(w.Body.Bytes(), &kinds); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("%d %s %v", w.Code, w.Body, err)
 	}
-	if len(subjects) != 1 || subjects[0].Subject != "messaging.inbound" || subjects[0].IdempotencyField != "event_id" {
-		t.Fatalf("subjects = %+v", subjects)
+	if len(kinds) != 1 || kinds[0].MessageKind != "chat_message_received" || kinds[0].IdempotencyField != "event_id" {
+		t.Fatalf("kinds = %+v", kinds)
 	}
 	types := map[string]string{}
-	for _, field := range subjects[0].Fields {
+	for _, field := range kinds[0].Fields {
 		types[field.Name] = field.Type
 	}
 	if types["body"] != "string" || types["is_direct_message"] != "boolean" || types["timestamp"] != "time" {

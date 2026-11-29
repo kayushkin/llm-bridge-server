@@ -1,15 +1,20 @@
-// Package eventtriggers decides which bus messages start a scheduler job.
+// Package eventtriggers decides which incoming messages start a scheduler job.
 //
-// A job runs either on a cron schedule or on an event trigger: a NATS subject
-// and a list of conditions on the fields of the message published there. Each
-// message that meets every condition starts one run, and the job's prompt is a
-// text/template filled from that message.
+// A job runs either on a cron schedule or on an event trigger: a kind of
+// incoming message (internal/incomingmessages) and a list of conditions on the
+// fields of a message of that kind. Each message that meets every condition
+// starts one run, and the job's prompt is a text/template filled from that
+// message.
 //
-// The package knows each subject's message type, from the publisher's own Go
-// type in github.com/kayushkin/bus/messages, so a trigger is checked when it is
-// saved: a field the message does not have, a value of the wrong type, a regex
-// that does not compile, or a prompt naming a missing field is refused then,
-// rather than failing when the first message arrives.
+// The package knows each kind's Go type, the one the sender's message decodes
+// into, so a trigger is checked when it is saved: a field the message does not
+// have, a value of the wrong type, a regex that does not compile, or a prompt
+// naming a missing field is refused then, rather than failing when the first
+// message arrives.
+//
+// Until 2026-11-29 a trigger named a NATS subject ("subject":
+// "messaging.inbound"); migration 0002 of the scheduler module rewrote every
+// stored one to the kind ("message_kind": "chat_message_received").
 package eventtriggers
 
 import (
@@ -23,15 +28,16 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/kayushkin/bus/messages"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 )
 
 // Trigger is the event a job waits for.
 type Trigger struct {
-	// Subject is the NATS subject; it must be one of Subjects.
-	Subject string `json:"subject"`
+	// MessageKind is the kind of incoming message; it must be one of
+	// MessageKinds.
+	MessageKind string `json:"message_kind"`
 	// Conditions must all hold for a message to start a run. None means every
-	// message on the subject starts one.
+	// message of the kind starts one.
 	Conditions []Condition `json:"conditions"`
 }
 
@@ -45,56 +51,50 @@ type Condition struct {
 	Regex string `json:"regex,omitempty"`
 }
 
-// Subject is a NATS subject a trigger may wait on, with the message type
-// published there.
-type Subject struct {
+// MessageKind is a kind of incoming message a trigger may wait on, with the
+// type its messages decode into.
+type MessageKind struct {
 	Name        string
 	Description string
-	// MessageType is the Go type the publisher sends, decoded from JSON.
+	// MessageType is the Go type a message of the kind decodes into.
 	MessageType reflect.Type
 	// IdempotencyField is the JSON name of the field that identifies one
-	// message. JetStream delivers at least once, so a run is recorded against
-	// (job, this field's value) and a redelivered message starts nothing.
+	// message, the sender's id for it. A run is recorded against (job, this
+	// field's value), so a message read twice starts nothing the second time.
 	IdempotencyField string
 }
 
-// ConsumerName is the durable JetStream consumer the scheduler reads this
-// subject through. A durable name may not contain dots.
-func (s Subject) ConsumerName() string {
-	return "scheduler-event-triggers-" + strings.ReplaceAll(s.Name, ".", "-")
-}
+// MessageKinds lists every kind a trigger may name: every kind of incoming
+// message this server takes.
+var MessageKinds = func() []MessageKind {
+	kinds := make([]MessageKind, 0, len(incomingmessages.Kinds))
+	for _, kind := range incomingmessages.Kinds {
+		kinds = append(kinds, MessageKind{Name: kind.Name, Description: kind.Description, MessageType: kind.MessageType, IdempotencyField: kind.SourceMessageIDField})
+	}
+	return kinds
+}()
 
-// Subjects lists every subject a trigger may name.
-var Subjects = []Subject{
-	{
-		Name:             messages.MessagingInboundSubject,
-		Description:      "A message a person sent on a bridged chat platform (WhatsApp, Telegram, Signal, Messenger, Discord, Slack), published by multichat.",
-		MessageType:      reflect.TypeOf(messages.MessagingInbound{}),
-		IdempotencyField: "event_id",
-	},
-}
-
-// FindSubject returns the subject with this name.
-func FindSubject(name string) (Subject, bool) {
-	for _, subject := range Subjects {
-		if subject.Name == name {
-			return subject, true
+// FindMessageKind returns the kind with this name.
+func FindMessageKind(name string) (MessageKind, bool) {
+	for _, kind := range MessageKinds {
+		if kind.Name == name {
+			return kind, true
 		}
 	}
-	return Subject{}, false
+	return MessageKind{}, false
 }
 
-// SubjectNames lists the accepted subject names, sorted.
-func SubjectNames() []string {
-	names := make([]string, 0, len(Subjects))
-	for _, subject := range Subjects {
-		names = append(names, subject.Name)
+// MessageKindNames lists the accepted kind names, sorted.
+func MessageKindNames() []string {
+	names := make([]string, 0, len(MessageKinds))
+	for _, kind := range MessageKinds {
+		names = append(names, kind.Name)
 	}
 	sort.Strings(names)
 	return names
 }
 
-// Field is one field of a subject's message, as a trigger or a prompt names it.
+// Field is one field of a kind's message, as a trigger or a prompt names it.
 type Field struct {
 	Name string `json:"name"`
 	// Type is "string", "boolean", "number" or "time".
@@ -107,10 +107,10 @@ type Field struct {
 var timeType = reflect.TypeOf(time.Time{})
 
 // Fields lists the message's fields by JSON name, in declaration order.
-func (s Subject) Fields() []Field {
+func (kind MessageKind) Fields() []Field {
 	var fields []Field
-	for i := 0; i < s.MessageType.NumField(); i++ {
-		structField := s.MessageType.Field(i)
+	for i := 0; i < kind.MessageType.NumField(); i++ {
+		structField := kind.MessageType.Field(i)
 		name := strings.Split(structField.Tag.Get("json"), ",")[0]
 		if name == "" || name == "-" || !structField.IsExported() {
 			continue
@@ -138,8 +138,8 @@ func fieldTypeName(goType reflect.Type) string {
 	}
 }
 
-func (s Subject) field(name string) (Field, bool) {
-	for _, field := range s.Fields() {
+func (kind MessageKind) field(name string) (Field, bool) {
+	for _, field := range kind.Fields() {
 		if field.Name == name {
 			return field, true
 		}
@@ -150,29 +150,29 @@ func (s Subject) field(name string) (Field, bool) {
 // Validate reports why the trigger and the prompt it fills cannot run, or ""
 // if they can.
 func Validate(trigger Trigger, prompt string) string {
-	subject, known := FindSubject(trigger.Subject)
+	kind, known := FindMessageKind(trigger.MessageKind)
 	if !known {
-		return fmt.Sprintf("event_trigger.subject must be one of %s", strings.Join(SubjectNames(), ", "))
+		return fmt.Sprintf("event_trigger.message_kind must be one of %s", strings.Join(MessageKindNames(), ", "))
 	}
 	for i, condition := range trigger.Conditions {
-		if problem := validateCondition(subject, condition); problem != "" {
+		if problem := validateCondition(kind, condition); problem != "" {
 			return fmt.Sprintf("event_trigger.conditions[%d]: %s", i, problem)
 		}
 	}
-	if _, err := RenderPrompt(prompt, Message{subject: subject, value: reflect.New(subject.MessageType).Elem()}); err != nil {
+	if _, err := RenderPrompt(prompt, Message{kind: kind, value: reflect.New(kind.MessageType).Elem()}); err != nil {
 		return fmt.Sprintf("prompt: %s", err)
 	}
 	return ""
 }
 
-func validateCondition(subject Subject, condition Condition) string {
-	field, known := subject.field(condition.Field)
+func validateCondition(kind MessageKind, condition Condition) string {
+	field, known := kind.field(condition.Field)
 	if !known {
 		names := []string{}
-		for _, f := range subject.Fields() {
+		for _, f := range kind.Fields() {
 			names = append(names, f.Name)
 		}
-		return fmt.Sprintf("field %q is not on %s messages; they have %s", condition.Field, subject.Name, strings.Join(names, ", "))
+		return fmt.Sprintf("field %q is not on %s messages; they have %s", condition.Field, kind.Name, strings.Join(names, ", "))
 	}
 	hasEquals, hasRegex := len(condition.Equals) > 0, condition.Regex != ""
 	if hasEquals == hasRegex {
@@ -203,24 +203,24 @@ func decodeEquals(field Field, equals json.RawMessage) (reflect.Value, error) {
 	return target.Elem(), nil
 }
 
-// Message is one decoded message on a subject.
+// Message is one decoded message of a kind.
 type Message struct {
-	subject Subject
+	kind MessageKind
 	value   reflect.Value
 }
 
-// DecodeMessage decodes a message published on subject.
-func DecodeMessage(subject Subject, data []byte) (Message, error) {
-	target := reflect.New(subject.MessageType)
+// DecodeMessage decodes a message of a kind.
+func DecodeMessage(kind MessageKind, data []byte) (Message, error) {
+	target := reflect.New(kind.MessageType)
 	if err := json.Unmarshal(data, target.Interface()); err != nil {
-		return Message{}, fmt.Errorf("decode %s message: %w", subject.Name, err)
+		return Message{}, fmt.Errorf("decode %s message: %w", kind.Name, err)
 	}
-	return Message{subject: subject, value: target.Elem()}, nil
+	return Message{kind: kind, value: target.Elem()}, nil
 }
 
-// IdempotencyKey is the value of the subject's IdempotencyField.
+// IdempotencyKey is the value of the kind's IdempotencyField.
 func (m Message) IdempotencyKey() string {
-	field, _ := m.subject.field(m.subject.IdempotencyField)
+	field, _ := m.kind.field(m.kind.IdempotencyField)
 	return fmt.Sprint(m.value.FieldByIndex(field.index).Interface())
 }
 
@@ -229,7 +229,7 @@ func (m Message) IdempotencyKey() string {
 // failing on a key an omitempty tag dropped.
 func (m Message) fieldValues() map[string]any {
 	values := map[string]any{}
-	for _, field := range m.subject.Fields() {
+	for _, field := range m.kind.Fields() {
 		values[field.Name] = m.value.FieldByIndex(field.index).Interface()
 	}
 	return values
@@ -239,9 +239,9 @@ func (m Message) fieldValues() map[string]any {
 // The trigger must have passed Validate; an error means it did not.
 func Matches(trigger Trigger, message Message) (bool, error) {
 	for _, condition := range trigger.Conditions {
-		field, known := message.subject.field(condition.Field)
+		field, known := message.kind.field(condition.Field)
 		if !known {
-			return false, fmt.Errorf("field %q is not on %s messages", condition.Field, message.subject.Name)
+			return false, fmt.Errorf("field %q is not on %s messages", condition.Field, message.kind.Name)
 		}
 		actual := message.value.FieldByIndex(field.index)
 		if condition.Regex != "" {

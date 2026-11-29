@@ -39,7 +39,6 @@ const (
 	SettingPort         = "port"
 	SettingDatabasePath = "database_path"
 	SettingToken        = "token"
-	SettingNATSURL      = "nats_url"
 	SettingBridgeURL    = "llm_bridge_url"
 	SettingNoteboardURL = "noteboard_url"
 	// SettingBridgeServiceToken is the token the daemon presents to
@@ -54,7 +53,6 @@ const (
 	// localhost.
 	DefaultListenHost   = "127.0.0.1"
 	DefaultPort         = "8092"
-	DefaultNATSURL      = "nats://localhost:4222"
 	DefaultBridgeURL    = "http://localhost:8160"
 	DefaultNoteboardURL = "http://localhost:8191"
 )
@@ -65,7 +63,6 @@ type Config struct {
 	Port         int
 	DatabasePath string
 	Token        string
-	NATSURL      string
 	BridgeURL    string
 	// BridgeServiceToken is what the daemon presents to llm-bridge-server when
 	// an agent job asks it for an instance and starts a session.
@@ -104,8 +101,6 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The SQLite file that holds every job and every run. Changing it starts the scheduler on whatever jobs that file holds, or none; the old jobs stop firing."},
 		{Key: SettingToken, EnvironmentVariable: "SCHEDULER_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString,
 			Description: "The bearer every route but /health requires. Unset, the API and this page answer anyone who can reach the port; set, every caller must send it."},
-		{Key: SettingNATSURL, EnvironmentVariable: "NATS_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: DefaultNATSURL,
-			Description: "The NATS server for the bus commands, agent jobs and logging. The service does not start when it cannot reach it. Jobs inherit this variable."},
 		{Key: SettingBridgeURL, EnvironmentVariable: "LLMBRIDGE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: DefaultBridgeURL,
 			Description: "Where llm-bridge-server answers. An agent job asks it for the harness instance to start its first turn on; a wrong address fails every new agent job."},
 		{Key: SettingBridgeServiceToken, EnvironmentVariable: "LLMBRIDGE_SERVICE_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString,
@@ -128,7 +123,6 @@ func Load(registry *servicesettings.Registry) Config {
 		Port:               registry.Integer(SettingPort),
 		DatabasePath:       registry.String(SettingDatabasePath),
 		Token:              registry.String(SettingToken),
-		NATSURL:            registry.String(SettingNATSURL),
 		BridgeURL:          registry.String(SettingBridgeURL),
 		BridgeServiceToken: registry.String(SettingBridgeServiceToken),
 		NoteboardURL:       registry.String(SettingNoteboardURL),
