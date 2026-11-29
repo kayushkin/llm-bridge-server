@@ -239,13 +239,17 @@ func TestAMalformedSpendCapIsRefusedRatherThanTreatedAsUncapped(t *testing.T) {
 	}
 }
 
+// The principal is set so that the only thing wrong is the cap. Without it,
+// validate refuses the missing principal and this test passes with the spend
+// guard deleted (scored 2026-11-29 by sabotage-autoworker.py).
 func TestANegativeSpendCapIsRejected(t *testing.T) {
-	cfg, err := parseFlags([]string{"-default-max-budget-usd=-1"}, noEnvironment, "/home/someone")
+	cfg, err := parseFlags([]string{"-default-max-budget-usd=-1"},
+		environmentWith(map[string]string{"LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID": "principal_000001"}), "/home/someone")
 	if err != nil {
 		t.Fatalf("parsing: %v", err)
 	}
-	if err := cfg.validate(); err == nil {
-		t.Fatal("a negative spend cap validated")
+	if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), "-default-max-budget-usd") {
+		t.Fatalf("validate = %v, want a refusal naming -default-max-budget-usd", err)
 	}
 }
 

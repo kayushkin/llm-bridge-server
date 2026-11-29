@@ -110,6 +110,24 @@ registry, so six rows named code that no longer existed and the whole file
 aborted (card 2d1112ca). Four are re-aimed at parseFlags, where the registry is
 read; two are deleted because what they edited now lives in llm-bridge's
 servicesettings, outside both targets.
+
+---- 2026-11-29: consolidation; 26 dead needles re-aimed ----
+
+On the consolidation branch 26 needles matched nothing. Seven came back with
+the package renames (kanbanvocab to boardvocabulary, kanbanclient to
+issuesclient, the budget setting to workersettings). The rest name code that
+moved: every store address is now derived from the one bridge URL
+(bridgestores), so the two endpoint swaps take a derived address; the queue
+bootstrap takes only the issues URL; the state write is a temp file renamed
+over state.json; gofmt re-aligned the provider table; and the noteboard read
+moved to workers/shared/issueitemsclient, now a third target, which pages, so
+the old limit=10000 row became a read that never moves past its first page.
+
+Run whole: 117/121, the four misses declared, both controls behave, 0 aborted.
+The first run was 116/121: "a negative spend cap validates" scored UNNOTICED,
+because TestANegativeSpendCapIsRejected named no principal and validate's
+newer principal check refused the config for that reason instead. The test now
+names a principal and requires the refusal to name the flag.
 """
 
 import sys
@@ -123,6 +141,9 @@ TARGETS = [
     binary("autoworker") / "main.go",
     binary("autoworker") / "spend.go",
     SHARED / "sessionspend" / "sessionspend.go",
+    # The noteboard read moved here from spend.go. The package has no tests of
+    # its own; this binary's suite drives it through budgetForCard.
+    SHARED / "issueitemsclient" / "issueitemsclient.go",
 ]
 PACKAGES = [package(binary("autoworker")), package(SHARED / "sessionspend")]
 
@@ -165,11 +186,12 @@ CASES = [
         "-default-max-budget-usd drifts 0 -> 5: caps sessions the user never asked to cap",
         # Re-aimed 2026-09-25: the default moved into internal/config's settings
         # registry, so the drift that can happen HERE is the flag not reading it.
-        [('settings.Decimal(schedulerconfig.SettingDefaultMaxBudgetUSD),', '5,')],
+        [('settings.Decimal(workersettings.SettingDefaultMaxBudgetUSD),', '5,')],
     ),
     Case(
         "-prompt default emptied: the dispatched worker gets no instructions at all",
-        [('fs.StringVar(&c.prompt, "prompt", defaultPrompt,', 'fs.StringVar(&c.prompt, "prompt", "",')],
+        [('fs.StringVar(&c.prompt, "prompt", defaultPrompt(bridgestores.IssuesURL(bridgeURL)),',
+      'fs.StringVar(&c.prompt, "prompt", "",')],
     ),
 
     # ---- the wiring: six endpoints and two home-relative paths ----
@@ -178,14 +200,17 @@ CASES = [
     # endpoints are strings, and two of them reach budgetForCard positionally,
     # side by side, where a swap compiles clean and is read by nothing else.
     Case(
-        "llmBridgeURL and noteboardURL swapped: budgetForCard asks each service the other's question",
-        [('c.llmBridgeURL = settings.String(schedulerconfig.SettingBridgeURL)',
-          'c.llmBridgeURL = settings.String(schedulerconfig.SettingNoteboardURL)')],
+        # Re-aimed 2026-11-29 for consolidation: every store address is now
+        # derived from the one bridge URL (bridgestores), so the swap that can
+        # happen is the bridge URL taking the issues store's address.
+        "llmBridgeURL takes the issues URL: budgetForCard asks the issues store for session spend",
+        [('c.llmBridgeURL = bridgeURL',
+          'c.llmBridgeURL = bridgestores.IssuesURL(bridgeURL)')],
     ),
     Case(
-        "usageStoreURL points at kanban-store's port: the limits fetch that gates every fire",
-        [('c.usageStoreURL = settings.String(schedulerconfig.SettingUsageStoreURL)',
-          'c.usageStoreURL = settings.String(schedulerconfig.SettingKanbanStoreURL)')],
+        "usageURL points at the issues store: the limits fetch that gates every fire",
+        [('c.usageURL = bridgestores.UsageURL(bridgeURL)',
+          'c.usageURL = bridgestores.IssuesURL(bridgeURL)')],
     ),
     # Deleted 2026-09-25: "envOr prefers its fallback over the environment".
     # envOr is gone; which of the environment and the default wins is decided
@@ -242,13 +267,13 @@ CASES = [
     # -- the switch itself --
     Case(
         "the dry-run gate inverts: a dry run bootstraps the board and a real tick refuses to",
-        [("\tqc := kanbanclient.New(kanbanStoreURL, kanbanStoreServiceToken)\n\tif dryRun {",
-          "\tqc := kanbanclient.New(kanbanStoreURL, kanbanStoreServiceToken)\n\tif !dryRun {")],
+        [("\tqc := issuesclient.New(issuesURL)\n\tif dryRun {",
+          "\tqc := issuesclient.New(issuesURL)\n\tif !dryRun {")],
     ),
     Case(
         "the dry-run gate is dead: -dry-run creates the queue board on a fresh install",
-        [("\tqc := kanbanclient.New(kanbanStoreURL, kanbanStoreServiceToken)\n\tif dryRun {",
-          "\tqc := kanbanclient.New(kanbanStoreURL, kanbanStoreServiceToken)\n\tif false {")],
+        [("\tqc := issuesclient.New(issuesURL)\n\tif dryRun {",
+          "\tqc := issuesclient.New(issuesURL)\n\tif false {")],
     ),
 
     # -- a dry run that resolves nothing prints as a fresh install --
@@ -300,18 +325,18 @@ CASES = [
     ),
     Case(
         "the real run bootstraps the telemetry board: dispatch reads the board it writes to",
-        [("if err := qc.EnsureBoard(autoworkerQueueBoard, kanbanvocab.AutoworkerQueueColumns()); err != nil {",
-          "if err := qc.EnsureBoard(kanbanBoardName, kanbanvocab.AutoworkerQueueColumns()); err != nil {")],
+        [("if err := qc.EnsureBoard(autoworkerQueueBoard, boardvocabulary.AutoworkerQueueColumns()); err != nil {",
+          "if err := qc.EnsureBoard(kanbanBoardName, boardvocabulary.AutoworkerQueueColumns()); err != nil {")],
     ),
     Case(
         "the queue board is created with no columns: nothing can ever be queued on it",
-        [("if err := qc.EnsureBoard(autoworkerQueueBoard, kanbanvocab.AutoworkerQueueColumns()); err != nil {",
+        [("if err := qc.EnsureBoard(autoworkerQueueBoard, boardvocabulary.AutoworkerQueueColumns()); err != nil {",
           "if err := qc.EnsureBoard(autoworkerQueueBoard, nil); err != nil {")],
     ),
     Case(
         "the column a dispatched card moves to is dropped from the queue board's column set",
-        [("if err := qc.EnsureBoard(autoworkerQueueBoard, kanbanvocab.AutoworkerQueueColumns()); err != nil {",
-          "if err := qc.EnsureBoard(autoworkerQueueBoard, []string{kanbanvocab.ColumnQueued, kanbanvocab.ColumnBlocked, kanbanvocab.ColumnDone, kanbanvocab.ColumnFailed}); err != nil {")],
+        [("if err := qc.EnsureBoard(autoworkerQueueBoard, boardvocabulary.AutoworkerQueueColumns()); err != nil {",
+          "if err := qc.EnsureBoard(autoworkerQueueBoard, []string{boardvocabulary.ColumnQueued, boardvocabulary.ColumnBlocked, boardvocabulary.ColumnDone, boardvocabulary.ColumnFailed}); err != nil {")],
     ),
 
     # ================= evaluate: usage against the reset curve =================
@@ -400,8 +425,8 @@ CASES = [
     ),
     Case(
         "dry-run bootstraps the queue board at the call site in run()",
-        [("initQueueClient(cfg.kanbanStoreURL, cfg.kanbanStoreServiceToken, cfg.dryRun)",
-          "initQueueClient(cfg.kanbanStoreURL, cfg.kanbanStoreServiceToken, false)")],
+        [("initQueueClient(cfg.issuesURL, cfg.dryRun)",
+          "initQueueClient(cfg.issuesURL, false)")],
     ),
     Case(
         "a real tick never saves the cooldown, so every tick fires another session",
@@ -425,7 +450,9 @@ CASES = [
     ),
     Case(
         "the cooldown state is written somewhere the next tick does not read",
-        [("os.WriteFile(path, data, 0644)", 'os.WriteFile(path+".tmp", data, 0644)')],
+        # saveState now writes a temp file and renames it over the state file,
+        # so the place the state lands is the rename's destination.
+        [("os.Rename(temporary.Name(), path)", 'os.Rename(temporary.Name(), path+".tmp")')],
     ),
 
     # ================= the queue, the spend ceiling, publish, limits, register =================
@@ -513,11 +540,16 @@ CASES = [
     ),
     Case(
         "held ancestors drop out of the tree, so a held parent's ceiling stops covering its children",
-        [('noteboardURL + "/api/items?include_held=true&limit=10000"', 'noteboardURL + "/api/items?limit=10000"')],
+        [('"%s/items?include_held=true&limit=%d&offset=%d"', '"%s/items?limit=%d&offset=%d"')],
     ),
     Case(
-        "the item page shrinks to noteboard's default, so most of the parent chain is missing",
-        [("include_held=true&limit=10000", "include_held=true&limit=50")],
+        # Was "the item page shrinks to noteboard's default": one request for
+        # limit=10000. The read now pages, so the way the parent chain goes
+        # missing is a read that never moves past its first page. Shrinking
+        # PageSize is not the same row: the fakes page by whatever limit they
+        # are sent, so a smaller page is only more requests.
+        "the read never moves past the first page, so a ceiling owner older than it is missing",
+        [("issuesURL, PageSize, page*PageSize)", "issuesURL, PageSize, 0)")],
     ),
     Case(
         "the parent chain is dropped, so a child never inherits its ancestor's ceiling",
@@ -548,7 +580,7 @@ CASES = [
         # 4e4a0b93: the fixture must give the non-session link a cost of its own,
         # or the sum deduplicates and the mutation walks through.
         "links of every kind are counted as sessions, so unrelated links inflate the spend",
-        [('if l.EntityType == kanbanvocab.LinkTypeSession {', 'if l.EntityType == kanbanvocab.LinkTypeSession || l.EntityType != "" {')],
+        [('if l.EntityType == boardvocabulary.LinkTypeSession {', 'if l.EntityType == boardvocabulary.LinkTypeSession || l.EntityType != "" {')],
     ),
 
     # -- resolveSessionBudget precedence --
@@ -579,7 +611,7 @@ CASES = [
     # -- the dispatched prompt and the session it mints --
     Case(
         "the queue prompt loses the card id, so the worker cannot close what it was given",
-        [("\t\tc.cardID, c.title, body, c.cardID)", "\t\t\"\", c.title, body, \"\")")],
+        [("\t\tc.cardID, c.title, body, issuesURL, c.cardID)", "\t\t\"\", c.title, body, issuesURL, \"\")")],
     ),
     Case(
         "the queue prompt loses the card body, so only the title survives",
@@ -611,7 +643,7 @@ CASES = [
     ),
     Case(
         "the limits read asks for a route usage-store does not serve",
-        [('url := usageStoreURL + "/api/usage/limits"', 'url := usageStoreURL + "/api/usage/limit"')],
+        [('url := usageURL + "/api/usage/limits"', 'url := usageURL + "/api/usage/limit"')],
     ),
     Case(
         "a 200 carrying something other than limits is read as a set of limits",
@@ -627,7 +659,7 @@ CASES = [
     ),
     Case(
         "the dispatch attaches a link the spend tree does not count, so the session is free",
-        [('qc.AddCardLink(cand.cardID, kanbanvocab.LinkTypeSession, sessionID, kanbanCardOrigin)',
+        [('qc.AddCardLink(cand.cardID, boardvocabulary.LinkTypeSession, sessionID, kanbanCardOrigin)',
           'qc.AddCardLink(cand.cardID, "autoworker_provider", sessionID, kanbanCardOrigin)')],
     ),
     Case(
@@ -636,8 +668,8 @@ CASES = [
     ),
     Case(
         "a session link that could not be attached is reported as a clean dispatch",
-        [("\tif err := qc.AddCardLink(cand.cardID, kanbanvocab.LinkTypeSession, sessionID, kanbanCardOrigin); err != nil {\n\t\treturn fmt.Errorf(\"add session link: %w\", err)\n\t}",
-          "\t_ = qc.AddCardLink(cand.cardID, kanbanvocab.LinkTypeSession, sessionID, kanbanCardOrigin)")],
+        [("\tif err := qc.AddCardLink(cand.cardID, boardvocabulary.LinkTypeSession, sessionID, kanbanCardOrigin); err != nil {\n\t\treturn fmt.Errorf(\"add session link: %w\", err)\n\t}",
+          "\t_ = qc.AddCardLink(cand.cardID, boardvocabulary.LinkTypeSession, sessionID, kanbanCardOrigin)")],
     ),
     Case(
         "a card that could not be moved out of Queued is reported as a clean dispatch",
@@ -721,34 +753,34 @@ CASES = [
     # -- outcome. Nothing read the two specs the binary actually runs on.
     Case(
         "anthropic's catch-up window loses its last minute, so the hour before the reset is shut",
-        [("SafeEnd:      24 * 60, // 24:00 PT", "SafeEnd:      24*60 - 1, // 24:00 PT")],
+        [("SafeEnd:    24 * 60, // 24:00 PT", "SafeEnd:    24*60 - 1, // 24:00 PT")],
     ),
     Case(
         "codex's overnight window runs a minute into the working day",
-        [("SafeEnd:      6 * 60, // 06:00 PT", "SafeEnd:      6*60 + 1, // 06:00 PT")],
+        [("SafeEnd:    6 * 60, // 06:00 PT", "SafeEnd:    6*60 + 1, // 06:00 PT")],
     ),
     Case(
         "codex's overnight window closes a minute early",
-        [("SafeEnd:      6 * 60, // 06:00 PT", "SafeEnd:      6*60 - 1, // 06:00 PT")],
+        [("SafeEnd:    6 * 60, // 06:00 PT", "SafeEnd:    6*60 - 1, // 06:00 PT")],
     ),
     # Both directions kept for the cooldowns: narrowing one is the direction that
     # costs money, since the cooldown is the only thing between an under-used week
     # and a stream of sessions.
     Case(
         "anthropic's cooldown widens, so a week that should catch up dispatches less often",
-        [("Cooldown:     15 * time.Minute,", "Cooldown:     16 * time.Minute,")],
+        [("Cooldown:   15 * time.Minute,", "Cooldown:   16 * time.Minute,")],
     ),
     Case(
         "anthropic's cooldown narrows, so sessions come closer together than the design allows",
-        [("Cooldown:     15 * time.Minute,", "Cooldown:     14 * time.Minute,")],
+        [("Cooldown:   15 * time.Minute,", "Cooldown:   14 * time.Minute,")],
     ),
     Case(
         "codex's cooldown widens past the two hours it was given",
-        [("Cooldown:     2 * time.Hour,", "Cooldown:     2*time.Hour + time.Minute,")],
+        [("Cooldown:   2 * time.Hour,", "Cooldown:   2*time.Hour + time.Minute,")],
     ),
     Case(
         "codex's cooldown narrows, so the overnight window fits an extra session",
-        [("Cooldown:     2 * time.Hour,", "Cooldown:     2*time.Hour - time.Minute,")],
+        [("Cooldown:   2 * time.Hour,", "Cooldown:   2*time.Hour - time.Minute,")],
     ),
 
     # -- the target curve. The four existing curve tests assert that it starts

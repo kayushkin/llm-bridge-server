@@ -49,8 +49,11 @@ ARMS = [
      '\t\td.shortfall = fmt.Sprintf("%s was never evaluated: its %q window has no resets_at, so the elapsed fraction is uncomputable", p.Name, p.WindowKey)\n',
      '',
      "caught"),
-    ("drop-the-failed-publish-record",
-     '\t\t\tdegraded.Record("%s passed every gate and no worker was dispatched: the publish failed (%v)", d.provider, err)\n',
+    # Re-aimed 2026-11-29 for consolidation: autoworker no longer publishes to
+    # NATS; it starts the session through the bridge's session API, so the
+    # failure where every gate opened and no worker exists is a failed start.
+    ("drop-the-failed-session-start-record",
+     '\t\t\tdegraded.Record("%s passed every gate and no worker was dispatched: the session start failed (%v)", d.provider, err)\n',
      '',
      "caught"),
     ("drop-the-card-left-in-queued-record",
@@ -114,9 +117,9 @@ ARMS = [
      'degraded.Record("session %s was dispatched with no card on %q (%v), so no reviewer or curator will ever see it", sessionID, kanbanBoardName, err)',
      'degraded.Record("a session was dispatched with no card on %q (%v), so no reviewer or curator will ever see it", kanbanBoardName, err)',
      "caught"),
-    ("the-failed-publish-report-does-not-name-the-provider",
-     'degraded.Record("%s passed every gate and no worker was dispatched: the publish failed (%v)", d.provider, err)',
-     'degraded.Record("a provider passed every gate and no worker was dispatched: the publish failed (%v)", err)',
+    ("the-failed-session-start-report-does-not-name-the-provider",
+     'degraded.Record("%s passed every gate and no worker was dispatched: the session start failed (%v)", d.provider, err)',
+     'degraded.Record("a provider passed every gate and no worker was dispatched: the session start failed (%v)", err)',
      "caught"),
     ("the-missing-window-shortfall-does-not-name-the-window",
      'd.shortfall = fmt.Sprintf("%s was never evaluated: its snapshot is fresh but carries no %q window", p.Name, p.WindowKey)',
@@ -167,8 +170,8 @@ ARMS = [
      "\t\tif !d.fire {\n\t\t\tcontinue\n\t\t}",
      "caught"),
     ("the-queued-card-never-reaches-the-prompt",
-     "\t\tworkerPrompt := cfg.prompt\n\t\tif queueCard != nil {\n\t\t\tworkerPrompt = buildQueuePrompt(queueCard)\n\t\t}",
-     "\t\tworkerPrompt := cfg.prompt\n\t\tif queueCard != nil && false {\n\t\t\tworkerPrompt = buildQueuePrompt(queueCard)\n\t\t}",
+     "\t\tworkerPrompt := cfg.prompt\n\t\tif queueCard != nil {\n\t\t\tworkerPrompt = buildQueuePrompt(cfg.issuesURL, queueCard)\n\t\t}",
+     "\t\tworkerPrompt := cfg.prompt\n\t\tif queueCard != nil && false {\n\t\t\tworkerPrompt = buildQueuePrompt(cfg.issuesURL, queueCard)\n\t\t}",
      "caught"),
     ("a-dispatched-card-is-never-moved",
      "\t\tif queueCard != nil && queueClient != nil {\n\t\t\tif err := markQueueCardDispatched(queueClient, queueCard, p, sessionID, now); err != nil {",
@@ -177,8 +180,8 @@ ARMS = [
 
     # ---- controls. These must NOT redden, or the suite is pinning wording.
     ("reword-a-log-line-no-test-reads",
-     'log.Printf("[%s] FIRED worker → bridge.inbound (harness=%s instance=%s target=%.0f%% actual=%.0f%% queue_card=%s)",',
-     'log.Printf("[%s] dispatched worker → bridge.inbound (harness=%s instance=%s target=%.0f%% actual=%.0f%% queue_card=%s)",',
+     'log.Printf("[%s] FIRED worker → session %s (harness=%s instance=%s role=%s target=%.0f%% actual=%.0f%% queue_card=%s)",',
+     'log.Printf("[%s] dispatched worker → session %s (harness=%s instance=%s role=%s target=%.0f%% actual=%.0f%% queue_card=%s)",',
      "survives"),
     ("change-the-telemetry-card-title-format",
      'title := fmt.Sprintf("autoworker · %s · %s", p.Name, now.Format("Jan 2 15:04"))',
