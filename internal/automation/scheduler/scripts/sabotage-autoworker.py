@@ -121,8 +121,9 @@ from sabotage import REPO, Case, score  # noqa: E402
 TARGETS = [
     REPO / "cmd/autoworker/main.go",
     REPO / "cmd/autoworker/spend.go",
+    REPO / "internal/sessionspend/sessionspend.go",
 ]
-PACKAGES = ["./cmd/autoworker/"]
+PACKAGES = ["./cmd/autoworker/", "./internal/sessionspend/"]
 
 
 CASES = [
@@ -483,8 +484,8 @@ CASES = [
     ),
     Case(
         "spend is counted over the CARD's subtree, not the ceiling owner's, so each sibling gets the whole pot",
-        [("spent, err := tree.SubtreeSpendUSD(ownerID, sessionsForItem(qc), cost)",
-          "spent, err := tree.SubtreeSpendUSD(cand.cardID, sessionsForItem(qc), cost)")],
+        [("spent, err := tree.SubtreeSpendUSD(ownerID, sessionsForItem(qc),",
+          "spent, err := tree.SubtreeSpendUSD(cand.cardID, sessionsForItem(qc),")],
     ),
     Case(
         "already-spent money stops being subtracted, so every session gets the full ceiling again",
@@ -523,12 +524,17 @@ CASES = [
     ),
     Case(
         "a bridge that cannot report spend is read as a bridge reporting no spend",
-        [("\tif resp.StatusCode != http.StatusOK {\n\t\treturn nil, fmt.Errorf(\"bridge aggregates: %s\", resp.Status)",
-          "\tif resp.StatusCode != http.StatusOK && false {\n\t\treturn nil, fmt.Errorf(\"bridge aggregates: %s\", resp.Status)")],
+        [("\t\t\tif response.StatusCode != http.StatusOK {",
+          "\t\t\tif response.StatusCode != http.StatusOK && false {")],
     ),
     Case(
         "the spend read asks llm-bridge for a route it does not serve",
-        [('bridgeURL + "/sessions/aggregates"', 'bridgeURL + "/sessions/aggregate"')],
+        [('const SummaryLookupPath = "/sessions/summary"', 'const SummaryLookupPath = "/sessions/summaries"')],
+    ),
+    Case(
+        "a session answered without spendUsd is read as one that spent nothing",
+        [("\t\t\tif session.SpendUSD == nil {\n\t\t\t\treturn nil,",
+          "\t\t\tif session.SpendUSD == nil {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tif false {\n\t\t\t\treturn nil,")],
     ),
     Case(
         "a card's own ceiling of null reads as a ceiling of zero",

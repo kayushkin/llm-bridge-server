@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -11,6 +10,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/boardvocabulary"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issueitemsclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionspend"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/spendtree"
 )
 
@@ -36,11 +36,6 @@ import (
 // covers a task AND everything split out of it. If they used different trees the
 // dispatcher would budget against one number while the guard enforced another.
 
-type sessionAggregate struct {
-	SessionID string  `json:"session_id"`
-	CostUSD   float64 `json:"cost_usd"`
-}
-
 // budgetForCard resolves the per-session cap to hand the harness.
 //
 // Returns (cap, ok). ok=false means "do not dispatch this card": its ceiling is
@@ -56,7 +51,7 @@ type sessionAggregate struct {
 // UNLIMITED. That inversion — the tightest possible ceiling becoming no ceiling
 // at all — is the one failure mode here that spends real money.
 func budgetForCard(qc *issuesclient.Client, bridgeURL, issuesURL string, cand *queueCandidate) (float64, bool) {
-	tree, cost, err := loadSpendTree(bridgeURL, issuesURL)
+	tree, err := loadSpendTree(issuesURL)
 	if errors.Is(err, errSpendTreeTruncated) {
 		// Unlike an unreadable tree, a truncated one says nothing about whether
 		// this card inherits a ceiling: its owner may be among the rows the read
@@ -86,7 +81,8 @@ func budgetForCard(qc *issuesclient.Client, bridgeURL, issuesURL string, cand *q
 	// Spend is measured over the ceiling OWNER's subtree, not this card's. The pot
 	// belongs to the ancestor: a sibling that already drained it has to stop this
 	// card too, or "$5 for this task" quietly becomes $5 per branch.
-	spent, err := tree.SubtreeSpendUSD(ownerID, sessionsForItem(qc), cost)
+	spent, err := tree.SubtreeSpendUSD(ownerID, sessionsForItem(qc),
+		sessionspend.NewLookup(&http.Client{Timeout: 15 * time.Second}, bridgeURL).SpendUSDBySessionID)
 	if err != nil {
 		log.Printf("queue: card %s has a $%.2f ceiling but its spend is unreadable (%v) — holding rather than dispatching uncapped",
 			cand.cardID, ceiling, err)
@@ -137,22 +133,14 @@ func sessionsForItem(qc *issuesclient.Client) func(string) ([]string, error) {
 // it as one.
 var errSpendTreeTruncated = errors.New("spend tree truncated")
 
-func loadSpendTree(bridgeURL, issuesURL string) (*spendtree.Tree, map[string]float64, error) {
+func loadSpendTree(issuesURL string) (*spendtree.Tree, error) {
 	items, truncated, err := issueitemsclient.FetchEveryItemIncludingHeld(issuesURL)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if truncated {
-		return nil, nil, fmt.Errorf("%w: read %d noteboard items and stopped at the %d-page bound; a ceiling owner past it would be invisible",
+		return nil, fmt.Errorf("%w: read %d noteboard items and stopped at the %d-page bound; a ceiling owner past it would be invisible",
 			errSpendTreeTruncated, len(items), issueitemsclient.MaxPages)
-	}
-	aggs, err := fetchSessionAggregates(bridgeURL)
-	if err != nil {
-		return nil, nil, err
-	}
-	cost := make(map[string]float64, len(aggs))
-	for _, a := range aggs {
-		cost[a.SessionID] = a.CostUSD
 	}
 	treeItems := make([]spendtree.Item, 0, len(items))
 	for _, it := range items {
@@ -166,24 +154,7 @@ func loadSpendTree(bridgeURL, issuesURL string) (*spendtree.Tree, map[string]flo
 			AutoHoldAtUSD: it.AutoHoldAtUSD,
 		})
 	}
-	return spendtree.NewTree(treeItems), cost, nil
-}
-
-func fetchSessionAggregates(bridgeURL string) ([]sessionAggregate, error) {
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get(bridgeURL + "/sessions/aggregates")
-	if err != nil {
-		return nil, fmt.Errorf("bridge aggregates: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("bridge aggregates: %s", resp.Status)
-	}
-	var aggs []sessionAggregate
-	if err := json.NewDecoder(resp.Body).Decode(&aggs); err != nil {
-		return nil, fmt.Errorf("decode aggregates: %w", err)
-	}
-	return aggs, nil
+	return spendtree.NewTree(treeItems), nil
 }
 
 // cardSpendCeiling reads auto_hold_at_usd off the noteboard item the card

@@ -12,6 +12,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issueitemsclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionspend/sessionspendtest"
 )
 
 // Ported from e0f686a5 and 4e4a0b93 (test/first-tests-for-autoworker). Main has
@@ -120,7 +121,7 @@ func (f *fakeKanban) start(t *testing.T) *issuesclient.Client {
 //
 // It answers on the real route and 404s everything else. A catch-all handler
 // answers whatever the client asks for, so it agrees with a client that has the
-// path wrong — measured, and it is why a mutation of the aggregates route went
+// path wrong — measured, and it is why a mutation of the bridge spend route went
 // unnoticed until these two fixtures were narrowed.
 func serveNoteboardItems(t *testing.T, items []map[string]any) (url string, lastQuery *string) {
 	t.Helper()
@@ -167,23 +168,6 @@ func serveEndlessNoteboardItems(t *testing.T, items []map[string]any) string {
 			page = append(page, map[string]any{"id": fmt.Sprintf("filler-%d", i)})
 		}
 		writeFakeJSON(w, page)
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
-func serveBridgeAggregates(t *testing.T, costs map[string]float64) string {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/sessions/aggregates" {
-			http.NotFound(w, r)
-			return
-		}
-		aggs := make([]sessionAggregate, 0, len(costs))
-		for id, cost := range costs {
-			aggs = append(aggs, sessionAggregate{SessionID: id, CostUSD: cost})
-		}
-		writeFakeJSON(w, aggs)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -242,7 +226,7 @@ func TestAHeldCardIsNeverDispatched(t *testing.T) {
 		}),
 	}}
 	qc := f.start(t)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), func() string { u, _ := serveNoteboardItems(t, nil); return u }())
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), func() string { u, _ := serveNoteboardItems(t, nil); return u }())
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -262,7 +246,7 @@ func TestAHeldCardIsSkippedAndTheNextOneIsTaken(t *testing.T) {
 	}}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, nil)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -284,7 +268,7 @@ func TestAnUnheldCardIsDispatched(t *testing.T) {
 	}}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, nil)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -307,7 +291,7 @@ func TestSelectionReadsTheQueuedColumn(t *testing.T) {
 	}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, nil)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -326,7 +310,7 @@ func TestSelectionTakesTheHeadOfTheColumn(t *testing.T) {
 	}}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, nil)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, _ := selectQueuedCard(qc, cfg, nil)
 	if got == nil || got.cardID != "first" {
@@ -341,7 +325,7 @@ func TestACardWithNoNoteboardItemIsSkipped(t *testing.T) {
 	}}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, nil)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, _ := selectQueuedCard(qc, cfg, nil)
 	if got == nil || got.cardID != "real" {
@@ -356,7 +340,7 @@ func TestACardWithABlankTitleIsSkipped(t *testing.T) {
 	}}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, nil)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, _ := selectQueuedCard(qc, cfg, nil)
 	if got == nil || got.cardID != "real" {
@@ -393,7 +377,7 @@ func TestASpentOutCardIsHeldNotJustSkipped(t *testing.T) {
 	nb, _ := serveNoteboardItems(t, []map[string]any{
 		{"id": "spent", "auto_hold_at_usd": 5.0},
 	})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, map[string]float64{"sess-1": 6.00}), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, map[string]float64{"sess-1": 6.00}), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -421,7 +405,7 @@ func TestTheDispatchedCapIsTheCeilingMinusWhatWasSpent(t *testing.T) {
 	}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, []map[string]any{{"id": "task", "auto_hold_at_usd": 10.0}})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, map[string]float64{"sess-1": 4.00}), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, map[string]float64{"sess-1": 4.00}), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -456,7 +440,7 @@ func TestSpendIsCountedOverTheCeilingOwnersWholeTree(t *testing.T) {
 		{"id": "child-a", "parent_id": parentID},
 		{"id": "child-b", "parent_id": parentID},
 	})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, map[string]float64{"sess-a": 7.00}), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, map[string]float64{"sess-a": 7.00}), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -485,7 +469,7 @@ func TestAChildInheritsItsAncestorsCeiling(t *testing.T) {
 		{"id": "parent", "parent_id": "grandparent"},
 		{"id": "child", "parent_id": "parent"},
 	})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -513,7 +497,7 @@ func TestTheItemFetchAsksForHeldAncestors(t *testing.T) {
 		{"id": "parent", "auto_hold_at_usd": 9.0, "held_at": "2026-08-08T00:00:00Z"},
 		{"id": "child", "parent_id": "parent"},
 	})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -544,7 +528,7 @@ func TestACeilingOwnerPastTheFirstPageStillCapsItsChild(t *testing.T) {
 	}
 	items = append(items, map[string]any{"id": "old-parent", "auto_hold_at_usd": 7.0})
 	nb, _ := serveNoteboardItems(t, items)
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -565,7 +549,7 @@ func TestATruncatedItemReadDispatchesNothing(t *testing.T) {
 	}}
 	qc := f.start(t)
 	nb := serveEndlessNoteboardItems(t, []map[string]any{{"id": "child", "parent_id": "unseen-parent"}})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -589,22 +573,29 @@ func TestATruncatedItemReadDispatchesNothing(t *testing.T) {
 // $0.00, which uncaps every capped card at once and dispatches each one with its
 // full ceiling — the one direction here that spends real money.
 //
-// The fixture answers a NON-200 carrying a well-formed empty array on purpose. A
+// The fixture answers a NON-200 carrying a well-formed empty answer on purpose. A
 // 500 with an error page is caught by the decode either way, so it cannot tell
 // the guard from its absence; a service that answers a valid body with a failing
 // status is the case where the status check is the only thing standing between
-// "I could not read the spend" and "nothing has been spent".
+// "I could not read the spend" and "nothing has been spent". The card links a
+// session, so its spend has to be asked for: a card that links none has spent
+// nothing, and needs no answer from the bridge.
 func TestABridgeThatCannotReportSpendHoldsCappedWork(t *testing.T) {
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte("[]"))
+		w.Write([]byte(`{"sessions":[],"next":null}`))
 	}))
 	t.Cleanup(bridge.Close)
 
-	f := &fakeKanban{queued: []issuesclient.CardView{
-		card("capped", map[string]any{"title": "capped work", "auto_hold_at_usd": 5.0}),
-	}}
+	f := &fakeKanban{
+		queued: []issuesclient.CardView{
+			card("capped", map[string]any{"title": "capped work", "auto_hold_at_usd": 5.0}),
+		},
+		links: map[string][]issuesclient.CardLink{
+			"capped": {{CardID: "capped", EntityType: "session", EntityRef: "sess-1"}},
+		},
+	}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, []map[string]any{{"id": "capped", "auto_hold_at_usd": 5.0}})
 	cfg := pointAtFakes(t, bridge.URL, nb)
@@ -673,7 +664,7 @@ func TestACappedCardWhoseSpendIsUnreadableIsHeld(t *testing.T) {
 	}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, []map[string]any{{"id": "capped", "auto_hold_at_usd": 5.0}})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {
@@ -710,7 +701,7 @@ func TestOnlySessionLinksCountAsSpend(t *testing.T) {
 	}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, []map[string]any{{"id": "task", "auto_hold_at_usd": 10.0}})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, map[string]float64{
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, map[string]float64{
 		"sess-1":        4.00,
 		"not-a-session": 3.00,
 	}), nb)
@@ -736,7 +727,7 @@ func TestACardWithNoCeilingAnywhereCarriesNoCapOfItsOwn(t *testing.T) {
 	}}
 	qc := f.start(t)
 	nb, _ := serveNoteboardItems(t, []map[string]any{{"id": "free"}})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, nil), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, nil), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {

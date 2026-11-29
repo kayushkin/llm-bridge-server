@@ -100,17 +100,21 @@ func (t *Tree) Subtree(id string) []string {
 	return out
 }
 
+// SessionSpendLookup answers what each named session has spent, in US
+// dollars. A session it leaves out of the map has spent nothing it knows of.
+type SessionSpendLookup func(sessionIDs []string) (map[string]float64, error)
+
 // SubtreeSpendUSD totals what an item and all its descendants have cost.
 //
 // sessionsFor maps an item id to the bridge session ids that worked it (the
-// card's session links); costOf maps a session id to its cost. A session with no
-// cost recorded contributes nothing — it has not billed a turn yet.
+// card's session links); spendOf prices those sessions, once for the whole
+// subtree. A session spendOf leaves out contributes nothing.
 //
 // A session is counted once even if two items in the subtree link to it, which
 // they can: a session that works a parent and then its child is one bill, not two.
-func (t *Tree) SubtreeSpendUSD(id string, sessionsFor func(itemID string) ([]string, error), costOf map[string]float64) (float64, error) {
+func (t *Tree) SubtreeSpendUSD(id string, sessionsFor func(itemID string) ([]string, error), spendOf SessionSpendLookup) (float64, error) {
 	counted := map[string]bool{}
-	var total float64
+	var sessionIDs []string
 	for _, member := range t.Subtree(id) {
 		sessions, err := sessionsFor(member)
 		if err != nil {
@@ -121,8 +125,19 @@ func (t *Tree) SubtreeSpendUSD(id string, sessionsFor func(itemID string) ([]str
 				continue
 			}
 			counted[sid] = true
-			total += costOf[sid]
+			sessionIDs = append(sessionIDs, sid)
 		}
+	}
+	if len(sessionIDs) == 0 {
+		return 0, nil
+	}
+	spendBySessionID, err := spendOf(sessionIDs)
+	if err != nil {
+		return 0, fmt.Errorf("session spend: %w", err)
+	}
+	var total float64
+	for _, sid := range sessionIDs {
+		total += spendBySessionID[sid]
 	}
 	return total, nil
 }

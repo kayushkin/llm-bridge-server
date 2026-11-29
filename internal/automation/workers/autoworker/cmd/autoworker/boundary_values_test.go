@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionspend/sessionspendtest"
 )
 
 // The numbers in this binary, as opposed to the mechanisms that read them.
@@ -210,7 +211,7 @@ func TestACardWhoseSpendExactlyEqualsItsCeilingIsHeld(t *testing.T) {
 	nb, _ := serveNoteboardItems(t, []map[string]any{
 		{"id": "exact", "auto_hold_at_usd": 5.0},
 	})
-	cfg := pointAtFakes(t, serveBridgeAggregates(t, map[string]float64{"sess-1": 5.00}), nb)
+	cfg := pointAtFakes(t, sessionspendtest.ServeSpend(t, map[string]float64{"sess-1": 5.00}), nb)
 
 	got, err := selectQueuedCard(qc, cfg, nil)
 	if err != nil {

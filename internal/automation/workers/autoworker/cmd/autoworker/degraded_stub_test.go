@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionspend/sessionspendtest"
 )
 
 // The stubs below stand in for usage-store, kanban-store, noteboard and
@@ -317,17 +319,17 @@ func (k *stubKanban) queueView() map[string]any {
 // ------------------------------------------------- noteboard and llm-bridge
 
 // stubSpend answers the two reads behind the per-card spend ceiling: noteboard's
-// item list and the bridge's session aggregates. Both answer empty by default,
-// which is "no ceilings anywhere and nothing has cost anything".
+// item list and what the bridge says each session spent. Both answer empty by
+// default, which is "no ceilings anywhere and nothing has cost anything".
 type stubSpend struct {
-	t      *testing.T
-	items  []map[string]any
-	aggs   []map[string]any
-	server *httptest.Server
+	t                *testing.T
+	items            []map[string]any
+	spendBySessionID map[string]float64
+	server           *httptest.Server
 }
 
 func newStubSpend(t *testing.T) *stubSpend {
-	s := &stubSpend{t: t}
+	s := &stubSpend{t: t, spendBySessionID: map[string]float64{}}
 	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.server.Close)
 	return s
@@ -346,8 +348,8 @@ func (s *stubSpend) serve(w http.ResponseWriter, r *http.Request) {
 			items = []map[string]any{}
 		}
 		writeStubJSON(w, 200, items)
-	case r.URL.Path == "/sessions/aggregates":
-		writeStubJSON(w, 200, s.aggs)
+	case r.URL.Path == "/sessions/summary":
+		sessionspendtest.SpendHandler(s.t, s.spendBySessionID)(w, r)
 	default:
 		s.t.Errorf("stub spend: unexpected %s %s", r.Method, r.URL.Path)
 		http.Error(w, "unexpected", 500)

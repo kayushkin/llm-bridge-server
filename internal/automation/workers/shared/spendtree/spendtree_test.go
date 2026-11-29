@@ -1,6 +1,9 @@
 package spendtree
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func usd(v float64) *float64 { return &v }
 
@@ -70,7 +73,7 @@ func TestSpendRollsUpFromDescendants(t *testing.T) {
 
 	got, err := tree.SubtreeSpendUSD("parent", func(id string) ([]string, error) {
 		return sessions[id], nil
-	}, cost)
+	}, spendFrom(cost))
 	if err != nil {
 		t.Fatalf("SubtreeSpendUSD: %v", err)
 	}
@@ -88,7 +91,7 @@ func TestASessionIsCountedOnce(t *testing.T) {
 	sessions := map[string][]string{"parent": {"s1"}, "child": {"s1"}}
 	got, _ := tree.SubtreeSpendUSD("parent", func(id string) ([]string, error) {
 		return sessions[id], nil
-	}, map[string]float64{"s1": 4.00})
+	}, spendFrom(map[string]float64{"s1": 4.00}))
 	if got != 4.00 {
 		t.Fatalf("shared session double-counted: got %v, want 4.00", got)
 	}
@@ -108,5 +111,51 @@ func TestCyclesTerminate(t *testing.T) {
 	}
 	if _, err := tree.SubtreeSpendUSD("a", noSessions, nil); err != nil {
 		t.Errorf("SubtreeSpendUSD over a cycle: %v", err)
+	}
+}
+
+// spendFrom is a SessionSpendLookup over a fixed table.
+func spendFrom(spendBySessionID map[string]float64) SessionSpendLookup {
+	return func(sessionIDs []string) (map[string]float64, error) {
+		out := map[string]float64{}
+		for _, sid := range sessionIDs {
+			if spend, ok := spendBySessionID[sid]; ok {
+				out[sid] = spend
+			}
+		}
+		return out, nil
+	}
+}
+
+// The subtree's sessions are priced in one lookup, each named once, and a
+// lookup that fails makes the spend unreadable rather than $0.
+func TestTheSubtreeIsPricedInOneLookupAndAFailedLookupIsAnError(t *testing.T) {
+	tree := NewTree([]Item{
+		{ID: "parent", AutoHoldAtUSD: usd(5)},
+		{ID: "child", ParentID: "parent"},
+	})
+	sessions := map[string][]string{"parent": {"s1", "s2"}, "child": {"s2", "s3"}}
+	sessionsFor := func(id string) ([]string, error) { return sessions[id], nil }
+
+	var asked [][]string
+	got, err := tree.SubtreeSpendUSD("parent", sessionsFor, func(sessionIDs []string) (map[string]float64, error) {
+		asked = append(asked, append([]string(nil), sessionIDs...))
+		return map[string]float64{"s1": 1, "s2": 2, "s3": 3}, nil
+	})
+	if err != nil {
+		t.Fatalf("SubtreeSpendUSD: %v", err)
+	}
+	if got != 6 {
+		t.Fatalf("subtree spend = %v, want 6", got)
+	}
+	if len(asked) != 1 || len(asked[0]) != 3 {
+		t.Fatalf("lookups = %v, want one lookup naming s1, s2 and s3 once each", asked)
+	}
+
+	_, err = tree.SubtreeSpendUSD("parent", sessionsFor, func([]string) (map[string]float64, error) {
+		return nil, errors.New("bridge down")
+	})
+	if err == nil {
+		t.Fatal("a failed spend lookup priced the subtree instead of failing")
 	}
 }

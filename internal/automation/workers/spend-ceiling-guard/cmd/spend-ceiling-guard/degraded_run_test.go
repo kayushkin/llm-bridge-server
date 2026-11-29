@@ -11,12 +11,13 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issueitemsclient"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionspend/sessionspendtest"
 )
 
 // fleet stands up the three routes of the bridge one tick talks to — issues'
-// items, the cost table, and a card's session links and its hold. Every route answers the happy case by default; each test breaks
-// exactly one, so the shortfall it asserts can only have come from the route it
-// broke.
+// items, what each session spent, and a card's session links and its hold.
+// Every route answers the happy case by default; each test breaks exactly one,
+// so the shortfall it asserts can only have come from the route it broke.
 type fleet struct {
 	items []noteboardItem
 	cost  map[string]float64
@@ -56,7 +57,7 @@ func (f *fleet) start(t *testing.T) config {
 	}
 
 	// One stub bridge answers all three, as the real one does: the session
-	// aggregates at its root, the issues' items and cards under /issues.
+	// summary at its root, the issues' items and cards under /issues.
 	items := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/issues/items" {
 			t.Errorf("stub issues got an unexpected %s %s", r.Method, r.URL.Path)
@@ -91,13 +92,7 @@ func (f *fleet) start(t *testing.T) config {
 		_ = json.NewEncoder(w).Encode(page)
 	})
 
-	aggregates := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		out := []sessionAggregate{}
-		for id, c := range f.cost {
-			out = append(out, sessionAggregate{SessionID: id, CostUSD: c})
-		}
-		_ = json.NewEncoder(w).Encode(out)
-	})
+	spend := sessionspendtest.SpendHandler(t, f.cost)
 
 	cards := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/issues/cards/")
@@ -141,8 +136,8 @@ func (f *fleet) start(t *testing.T) config {
 
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/sessions/aggregates":
-			aggregates(w, r)
+		case r.URL.Path == "/sessions/summary":
+			spend(w, r)
 		case strings.HasPrefix(r.URL.Path, "/issues/cards/"):
 			cards(w, r)
 		default:

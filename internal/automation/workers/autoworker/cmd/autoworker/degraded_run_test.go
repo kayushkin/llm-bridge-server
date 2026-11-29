@@ -194,9 +194,7 @@ func TestAnUnparkedOverCeilingCardIsAShortfall(t *testing.T) {
 	spend.items = []map[string]any{
 		{"id": "card-broke", "title": "expensive work", "auto_hold_at_usd": 1.0},
 	}
-	spend.aggs = []map[string]any{
-		{"session_id": "s1", "cost_usd": 99.0},
-	}
+	spend.spendBySessionID["s1"] = 99.0
 	cfg := tickConfig(t, usage.URL(), kanban.URL(), spend.URL())
 
 	var code int

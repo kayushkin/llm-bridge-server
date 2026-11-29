@@ -35,7 +35,6 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -49,15 +48,11 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/degradations"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issueitemsclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionspend"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/spendtree"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
-
-type sessionAggregate struct {
-	SessionID string  `json:"session_id"`
-	CostUSD   float64 `json:"cost_usd"`
-}
 
 type noteboardItem = issueitemsclient.Item
 
@@ -95,24 +90,19 @@ func main() {
 
 // run is one tick, and its return value is the process exit status.
 //
-// The two fetches below stay fatal: with no cost table or no items there is no
-// tick to have, and exiting 1 already tells the scheduler so. What this
-// function adds is the three ways the guard used to fall short of its job and
-// still exit 0 — a subtree whose spend it could not price, a breach whose hold
-// the board refused, and an item list it read only part of. All three left the
-// run recorded `success`, which for a dollar cap is the wrong answer.
+// The item fetch stays fatal: with no items there is no tick to have, and
+// exiting 1 already tells the scheduler so. What this function adds is the
+// three ways the guard used to fall short of its job and still exit 0 — a
+// subtree whose spend it could not price (its links or the bridge's spend
+// unreadable), a breach whose hold the board refused, and an item list it read
+// only part of. All three left the run recorded `success`, which for a dollar
+// cap is the wrong answer.
 func run(cfg config) int {
 	degraded := degradations.New("ceiling")
 
-	// Cost is a whole-fleet table; fetch it once rather than per item.
-	aggregates, err := fetchSessionAggregates(cfg.bridgeURL)
-	if err != nil {
-		log.Fatalf("session aggregates: %v", err)
-	}
-	cost := make(map[string]float64, len(aggregates))
-	for _, a := range aggregates {
-		cost[a.SessionID] = a.CostUSD
-	}
+	// Spend is llm-bridge-server's, asked per ceiling owner for the sessions its
+	// tree links to, and remembered for the rest of this tick.
+	spend := sessionspend.NewLookup(&http.Client{Timeout: 30 * time.Second}, cfg.bridgeURL)
 
 	// include_held=true: we must see parked items to build the tree. A held
 	// ancestor is exactly the thing whose descendants we need to reason about,
@@ -130,7 +120,7 @@ func run(cfg config) int {
 		degraded.Record("read only %d issue items before hitting the %d-page safety bound: the spend tree is incomplete and every ceiling below it is priced too LOW",
 			len(items), issueitemsclient.MaxPages)
 	}
-	log.Printf("loaded cost for %d sessions, %d items", len(cost), len(items))
+	log.Printf("loaded %d items", len(items))
 
 	tree := spendtree.NewTree(toTreeItems(items))
 	qc := issuesclient.New(issuesURL)
@@ -172,7 +162,7 @@ func run(cfg config) int {
 		checked++
 
 		ceiling := *it.AutoHoldAtUSD
-		spent, err := tree.SubtreeSpendUSD(it.ID, sessionsFor, cost)
+		spent, err := tree.SubtreeSpendUSD(it.ID, sessionsFor, spend.SpendUSDBySessionID)
 		if err != nil {
 			// A task is not parked on a guess, and it is not let run on one either:
 			// this is loud, and the autoworker independently fails CLOSED when it
@@ -205,6 +195,9 @@ func run(cfg config) int {
 		log.Printf("HELD %s — $%.2f spent of $%.2f ceiling across %d item(s) — %q", it.ID, spent, ceiling, n, it.Title)
 		held++
 	}
+	if unknown := spend.SessionsUnknownToBridge(); len(unknown) > 0 {
+		log.Printf("%d linked session(s) unknown to llm-bridge-server, priced at $0: %v", len(unknown), unknown)
+	}
 	log.Printf("done: %d task(s) with a ceiling checked, %d held", checked, held)
 	return degraded.ExitCode()
 }
@@ -223,21 +216,4 @@ func toTreeItems(items []noteboardItem) []spendtree.Item {
 		})
 	}
 	return out
-}
-
-func fetchSessionAggregates(bridgeURL string) ([]sessionAggregate, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(bridgeURL + "/sessions/aggregates")
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("aggregates: %s", resp.Status)
-	}
-	var aggs []sessionAggregate
-	if err := json.NewDecoder(resp.Body).Decode(&aggs); err != nil {
-		return nil, err
-	}
-	return aggs, nil
 }
