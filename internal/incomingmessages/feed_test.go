@@ -167,7 +167,7 @@ func TestPickupLatency(t *testing.T) {
 		sentAt[eventID] = time.Now()
 		mu.Unlock()
 		if _, err := feed.Accept(context.Background(), ChatMessageReceivedKind, chatMessageBody(eventID), ""); err != nil {
-			t.Error(err)
+			t.Fatal(err)
 		}
 	}
 	report := func(name string) {

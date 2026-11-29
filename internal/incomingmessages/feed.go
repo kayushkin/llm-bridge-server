@@ -79,10 +79,19 @@ type Feed struct {
 	now func() time.Time
 }
 
+// maximumOpenConnections bounds the module's pool: one held by Listen, the
+// rest shared by accepts and reads. Accepts take one lock in turn, so more
+// connections would only wait on it, and a burst of deliveries with no bound
+// opened one connection each, until Postgres refused every module's next one
+// ("too many clients", measured 2026-11-29 with 200 at once).
+const maximumOpenConnections = 8
+
 // New keeps the messages in db, the module's pool, provisioned, migrated and
-// opened with postgresstorage.ScanTimestampsInUTC. Run Listen for readers to
-// wake as messages arrive.
+// opened with postgresstorage.ScanTimestampsInUTC, and bounds that pool. Run
+// Listen for readers to wake as messages arrive.
 func New(db *sql.DB) *Feed {
+	db.SetMaxOpenConns(maximumOpenConnections)
+	db.SetMaxIdleConns(maximumOpenConnections)
 	return &Feed{db: db, wakeups: newWakeupBroadcaster(), now: func() time.Time { return time.Now().UTC() }}
 }
 
