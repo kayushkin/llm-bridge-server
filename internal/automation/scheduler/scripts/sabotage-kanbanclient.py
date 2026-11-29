@@ -12,6 +12,34 @@ Filed by card 1495e79d and written by the eighty-seventh nightly pass. The
 tests that closed its red were written by the eighty-ninth, against card
 0bea051b.
 
+## Re-aimed on llm-bridge-server's consolidation branch, 2026-11-29
+
+Card 2cdaaa1b, a child of fb3cfce5. In llm-bridge-server the client is
+`workers/shared/issuesclient` (see consolidated_layout.py), and 18 of the 49
+cases named code that was no longer there. 13 came back by renames alone:
+`kanbanvocab` is `boardvocabulary`, every route lost its `/api` prefix when the
+issues routes moved (2026-11-27), the guard's error says `issuesclient:`, and New
+sets the timeout and the trim inside its struct literal from `issuesURL`.
+
+The other five were the service token. The client carries no credential now: New
+leaves `Transport` nil, so its calls use `http.DefaultTransport`, which
+`workers/shared/bridgeauth.StampRequestsToBridge` stamps. So "New stops
+installing the token transport" became "New gives its client a transport of its
+own", which scored UNNOTICED, and TestNewLeavesItsCallsOnTheStampedDefaultTransport
+was written to close it. The four stamp cases went with the code to
+sabotage-bridgeauth.py. The markers `stamp: ` and `unset token: ` named guards in
+the stamp tests and left with them; `ListBoards: ` is the new test's guard.
+
+    Score: 43/43 real mechanisms caught, both controls behaved, exit 0.
+    Guard split: 44 CAUGHT rows, 0 guard-fired only, 0 unreadable, exit 0.
+    Seen red: before the new test, 42/43, exit 1, naming the transport case only.
+    Cross-table: 0 of 29 tests reddened by no case, exit 0.
+    Self-sabotage set: 7 rows, all behaving, exit 0.
+
+The sections below were written in the scheduler repo, and their paths are that
+repo's: `internal/kanbanclient` is issuesclient here, `cmd/<binary>` is
+`workers/<binary>/cmd/<binary>`.
+
 ## Ported onto main 2026-09-26 (card ab673fe9, slice C3g)
 
 Taken from test/the-kanbanclient-scorer-tells-a-guard-from-an-assertion
@@ -274,8 +302,9 @@ REACH_GUARDS = [
     "GetCardEffectiveDefaults: ",
     "unexpected error: ",
     "call returned an error on a scripted success: ",
-    "stamp: ",
-    "unset token: ",
+    # "stamp: " and "unset token: " were dropped 2026-11-29: they named guards in
+    # the stamp tests, which moved with StampRequestsToBridge to bridgeauth.
+    "ListBoards: ",
     # recordingStore.only() and wireRecordingStore.onlyRequest(): a call that
     # made two requests, or none, is not the call under test.
     "want exactly 1: ",
@@ -1045,18 +1074,18 @@ CASES = [
     # rows, which reads as zero dollars, which is a ceiling that never fires.
     Case(
         "the session link's entity type drifts from the one every spend reader filters on",
-        [('{kanbanvocab.LinkTypeSession, a.SessionID, "autoworker"},',
+        [('{boardvocabulary.LinkTypeSession, a.SessionID, "autoworker"},',
           '{"bus_session", a.SessionID, "autoworker"},')],
     ),
     Case(
         "the session link points at an id nobody minted",
-        [('{kanbanvocab.LinkTypeSession, a.SessionID, "autoworker"},',
-          '{kanbanvocab.LinkTypeSession, a.SessionID + "-card", "autoworker"},')],
+        [('{boardvocabulary.LinkTypeSession, a.SessionID, "autoworker"},',
+          '{boardvocabulary.LinkTypeSession, a.SessionID + "-card", "autoworker"},')],
     ),
     Case(
         "the provider link is written as a session link too, so one card reports two sessions",
         [('{"autoworker_provider", a.Provider, ""},',
-          '{kanbanvocab.LinkTypeSession, a.Provider, ""},')],
+          '{boardvocabulary.LinkTypeSession, a.Provider, ""},')],
     ),
     Case(
         "the blank-ref skip is dropped, so every card with no session links to the session id \"\"",
@@ -1069,15 +1098,15 @@ CASES = [
     ),
     Case(
         "links are read back from a route the store does not serve",
-        [('resp, err := c.HTTP.Get(fmt.Sprintf("%s/api/cards/%s/links", c.BaseURL, escapePathSegment(cardID)))',
-          'resp, err := c.HTTP.Get(fmt.Sprintf("%s/api/cards/%s/linkages", c.BaseURL, escapePathSegment(cardID)))')],
+        [('resp, err := c.HTTP.Get(fmt.Sprintf("%s/cards/%s/links", c.BaseURL, escapePathSegment(cardID)))',
+          'resp, err := c.HTTP.Get(fmt.Sprintf("%s/cards/%s/linkages", c.BaseURL, escapePathSegment(cardID)))')],
     ),
 
     # ---- card creation ----
     Case(
         "a card is posted to a route the store does not serve",
-        [('url := fmt.Sprintf("%s/api/boards/%s/cards", c.BaseURL, escapePathSegment(c.BoardID))',
-          'url := fmt.Sprintf("%s/api/boards/%s/items", c.BaseURL, escapePathSegment(c.BoardID))')],
+        [('url := fmt.Sprintf("%s/boards/%s/cards", c.BaseURL, escapePathSegment(c.BoardID))',
+          'url := fmt.Sprintf("%s/boards/%s/items", c.BaseURL, escapePathSegment(c.BoardID))')],
     ),
     Case(
         "the new card's id is read from a key the store does not send",
@@ -1098,7 +1127,7 @@ CASES = [
     ),
     Case(
         "the EnsureBoard-was-called guard is dropped, so a card is posted to the URL /api/boards//cards",
-        [('\tif c.BoardID == "" {\n\t\treturn "", errors.New("kanbanclient: EnsureBoard not called")\n\t}\n', "")],
+        [('\tif c.BoardID == "" {\n\t\treturn "", errors.New("issuesclient: EnsureBoard not called")\n\t}\n', "")],
     ),
     Case(
         "the missing-column guard is dropped, so an unknown column name creates a card with a blank column",
@@ -1130,13 +1159,13 @@ CASES = [
     Case(
         "the Failed column is created with the Done column's auto_status, so an abandoned "
         "task's todo is marked done",
-        [('case kanbanvocab.ColumnFailed:\n\t\t\ts := "archived"',
-          'case kanbanvocab.ColumnFailed:\n\t\t\ts := "done"')],
+        [('case boardvocabulary.ColumnFailed:\n\t\t\ts := "archived"',
+          'case boardvocabulary.ColumnFailed:\n\t\t\ts := "done"')],
     ),
     Case(
         "the Done column's auto_status drifts to a status noteboard does not accept",
-        [('case kanbanvocab.ColumnDone:\n\t\t\ts := "done"',
-          'case kanbanvocab.ColumnDone:\n\t\t\ts := "Done"')],
+        [('case boardvocabulary.ColumnDone:\n\t\t\ts := "done"',
+          'case boardvocabulary.ColumnDone:\n\t\t\ts := "Done"')],
     ),
     Case(
         "EnsureBoard stops creating the columns it found missing, so it returns a half-built board",
@@ -1171,13 +1200,13 @@ CASES = [
     ),
     Case(
         "placements are read from a route the store does not serve",
-        [('fmt.Sprintf("%s/api/cards/%s/placements", c.BaseURL, escapePathSegment(cardID))',
-          'fmt.Sprintf("%s/api/cards/%s/boards", c.BaseURL, escapePathSegment(cardID))')],
+        [('fmt.Sprintf("%s/cards/%s/placements", c.BaseURL, escapePathSegment(cardID))',
+          'fmt.Sprintf("%s/cards/%s/boards", c.BaseURL, escapePathSegment(cardID))')],
     ),
     Case(
         "a card body is patched with POST, which the store routes somewhere else",
-        [('req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/cards/%s", c.BaseURL, escapePathSegment(cardID)), bytes.NewReader(payload))',
-          'req, _ := http.NewRequest("POST", fmt.Sprintf("%s/api/cards/%s", c.BaseURL, escapePathSegment(cardID)), bytes.NewReader(payload))')],
+        [('req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/cards/%s", c.BaseURL, escapePathSegment(cardID)), bytes.NewReader(payload))',
+          'req, _ := http.NewRequest("POST", fmt.Sprintf("%s/cards/%s", c.BaseURL, escapePathSegment(cardID)), bytes.NewReader(payload))')],
     ),
     Case(
         "a refused hold is reported as success, so work the user parked keeps being dispatched",
@@ -1188,8 +1217,8 @@ CASES = [
     # ---- entity tags and reverse lookups ----
     Case(
         "entity tags are read from a route the store does not serve, so every entity reads as untagged",
-        [('resp, err := c.HTTP.Get(fmt.Sprintf("%s/api/entities/%s/%s/tags",\n\t\tc.BaseURL, escapePathSegment(entityType), escapePathSegment(entityRef)))',
-          'resp, err := c.HTTP.Get(fmt.Sprintf("%s/api/entity/%s/%s/tags",\n\t\tc.BaseURL, escapePathSegment(entityType), escapePathSegment(entityRef)))')],
+        [('resp, err := c.HTTP.Get(fmt.Sprintf("%s/entities/%s/%s/tags",\n\t\tc.BaseURL, escapePathSegment(entityType), escapePathSegment(entityRef)))',
+          'resp, err := c.HTTP.Get(fmt.Sprintf("%s/entity/%s/%s/tags",\n\t\tc.BaseURL, escapePathSegment(entityType), escapePathSegment(entityRef)))')],
     ),
     Case(
         "a successful tag delete is reported as an error",
@@ -1198,8 +1227,8 @@ CASES = [
     ),
     Case(
         "the reverse card lookup reads a route the store does not serve, so no card is ever anybody's child",
-        [('resp, err := c.HTTP.Get(fmt.Sprintf("%s/api/entities/%s/%s/cards",',
-          'resp, err := c.HTTP.Get(fmt.Sprintf("%s/api/entities/%s/%s/links",')],
+        [('resp, err := c.HTTP.Get(fmt.Sprintf("%s/entities/%s/%s/cards",',
+          'resp, err := c.HTTP.Get(fmt.Sprintf("%s/entities/%s/%s/links",')],
     ),
 
     # ---- what a move reports beyond the move (card 9106aa50) ----
@@ -1223,31 +1252,18 @@ CASES = [
           "_ = err\n\t\treturn MoveResult{}, nil")],
     ),
 
-    # ---- the service token (card 9106aa50) ----
+    # ---- the service token (card 9106aa50; re-aimed 2026-11-29) ----
+    # In the scheduler repo New installed a token transport of its own and the
+    # process-wide stamp lived here too. In llm-bridge-server the client carries
+    # no credential: New leaves Transport nil so its calls go out through the
+    # default transport, which workers/shared/bridgeauth stamps. So one case
+    # stays here, aimed at the one thing the client must still do, and the four
+    # stamp cases (host check, DefaultTransport, hostless URL, unset token) moved
+    # with the code to sabotage-bridgeauth.py.
     Case(
-        "New stops installing the token transport, so every call reaches kanban-store unauthenticated",
-        [("httpClient.Transport = &serviceTokenTransport{token: serviceToken, base: http.DefaultTransport}",
-          "_ = serviceTokenTransport{token: serviceToken, base: http.DefaultTransport}")],
-    ),
-    Case(
-        "the process-wide stamp drops its host check, so kanban-store's token goes to every service",
-        [("if !strings.EqualFold(request.URL.Host, t.host) {",
-          "if false && !strings.EqualFold(request.URL.Host, t.host) {")],
-    ),
-    Case(
-        "the process-wide stamp is put on http.DefaultClient only, so a client left on the default transport sends no token",
-        [("http.DefaultTransport = &hostScopedServiceTokenTransport{host: parsed.Host, token: serviceToken, base: http.DefaultTransport}\n"
-          "\thttp.DefaultClient.Transport = http.DefaultTransport",
-          "http.DefaultClient.Transport = &hostScopedServiceTokenTransport{host: parsed.Host, token: serviceToken, base: http.DefaultTransport}")],
-    ),
-    Case(
-        "the stamp accepts a URL with no host, and scopes the token to the empty host",
-        [('if err != nil || parsed.Host == "" {', "if err != nil {")],
-    ),
-    Case(
-        "an unset token still replaces the default transport",
-        [('func StampRequestsToKanbanStore(kanbanURL, serviceToken string) error {\n\tif serviceToken == "" {\n\t\treturn nil\n\t}\n',
-          "func StampRequestsToKanbanStore(kanbanURL, serviceToken string) error {\n")],
+        "New gives its client a transport of its own, so its calls skip the stamped default and reach the bridge with no token",
+        [("HTTP:    &http.Client{Timeout: 10 * time.Second},",
+          "HTTP:    &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{}},")],
     ),
 
     # ---- reads the dispatcher and callers decide on (card 9106aa50) ----
@@ -1281,12 +1297,12 @@ CASES = [
     # ---- transport ----
     Case(
         "the request timeout is dropped, so a wedged store hangs the whole tick instead of failing it",
-        [("httpClient := &http.Client{Timeout: 10 * time.Second}",
-          "httpClient := &http.Client{Timeout: 0 * time.Second}")],
+        [("HTTP:    &http.Client{Timeout: 10 * time.Second},",
+          "HTTP:    &http.Client{Timeout: 0 * time.Second},")],
     ),
     Case(
         "a base URL with a trailing slash stops being trimmed, so every request doubles the slash",
-        [('BaseURL: strings.TrimRight(baseURL, "/"),', "BaseURL: baseURL,")],
+        [('BaseURL: strings.TrimRight(issuesURL, "/"),', "BaseURL: issuesURL,")],
     ),
     Case(
         "a store error loses the store's own explanation of it",

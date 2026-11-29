@@ -420,6 +420,40 @@ func TestNewSetsARequestTimeoutSoAWedgedStoreCannotHangATick(t *testing.T) {
 	}
 }
 
+// recordingDefaultTransport counts the requests that reach http.DefaultTransport.
+type recordingDefaultTransport struct {
+	base     http.RoundTripper
+	requests int
+}
+
+func (transport *recordingDefaultTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.requests++
+	return transport.base.RoundTrip(request)
+}
+
+// TestNewLeavesItsCallsOnTheStampedDefaultTransport pins where the credential
+// comes from. This client carries none: bridgeauth.StampRequestsToBridge puts the
+// service principal token on http.DefaultTransport, and a client whose Transport
+// is nil uses that. A client given a transport of its own still works against a
+// test server, so every other test here passes, while in production each of its
+// calls reaches the bridge with no token and is answered 401.
+func TestNewLeavesItsCallsOnTheStampedDefaultTransport(t *testing.T) {
+	store := newRecordingStore(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, []Board{})
+	})
+	original := http.DefaultTransport
+	recorder := &recordingDefaultTransport{base: original}
+	http.DefaultTransport = recorder
+	t.Cleanup(func() { http.DefaultTransport = original })
+
+	if _, err := New(store.server.URL).ListBoards(); err != nil {
+		t.Fatalf("ListBoards: %v", err)
+	}
+	if recorder.requests != 1 {
+		t.Fatalf("%d requests went through http.DefaultTransport, want 1 — a client with a transport of its own skips the token bridgeauth stamps there", recorder.requests)
+	}
+}
+
 // TestABaseURLWithATrailingSlashDoesNotDoubleTheSlashOnTheWire pins the trim.
 //
 // The base URL comes from configuration, so a trailing slash is a matter of how
