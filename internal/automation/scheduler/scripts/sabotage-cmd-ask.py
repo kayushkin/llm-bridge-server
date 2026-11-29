@@ -13,7 +13,7 @@ moved display-name shaping into its own functions. Dropped: the truncate and
 envOr cases (main has neither function; display_name_test.go pins the display
 name). Added: the reuse path's cases.
 
-Scope is runAsk, publishInbound, resolveInstance and buildPrompt, and since
+Scope is runAsk, resolveInstance, readHeraldModelRole and buildPrompt, and since
 2026-09-26 the display name (displayNameFromQuestion, displayNameFromTitle,
 resolveDisplayName and the shaping under them) and the --from guard
 (validateAgentName).
@@ -40,35 +40,39 @@ from consolidated_layout import binary, package  # noqa: E402
 TARGET = binary("ask") / "main.go"
 PACKAGES = [package(binary("ask"))]
 
-DRY_RUN_REPORT = ('fmt.Fprintf(out, "instance: %s\\nfrom:     %s\\nsession:  %s<ns>\\ndisplay:  %s\\n\\n--- prompt ---\\n%s\\n",')
-PUBLISH = "if err := pub.Publish(messages.BridgeInboundSubject, in); err != nil {"
+DRY_RUN_REPORT = ('fmt.Fprintf(out, "instance: %s\\nrole:     %s (%s)\\nfrom:     %s\\nsession:  %s<ns>\\ndisplay:  %s\\n\\n--- prompt ---\\n%s\\n",')
+# The one call that opens a new session. Since llm-bridge-server@0b6a1119 ask
+# starts sessions through the bridge's session API (workers/shared/sessionstarts)
+# rather than publishing to NATS, and the tests stand in at the `start` seam.
+START_NEW = "start(sessionstarts.Turn{SessionID: sessionID, Create: create, Send: msg.SendMessageRequest{Message: prompt}})"
+START_REUSE = "start(sessionstarts.Turn{SessionID: cfg.reuseSession, Send: msg.SendMessageRequest{Message: prompt}})"
 
 
 CASES = [
     # ---- controls ----
     Case(
-        "CONTROL known-positive: the run never publishes anything",
-        [(PUBLISH, "if err := func() error { _ = in; return nil }(); err != nil {")],
+        "CONTROL known-positive: the run never starts a session",
+        [("if err := " + START_NEW + "; err != nil {",
+          "if err := func() error { _ = create; return nil }(); err != nil {")],
     ),
     Case(
         "CONTROL known-negative: reword the dry-run report's field labels",
         [(DRY_RUN_REPORT,
-          'fmt.Fprintf(out, "host: %s\\nsender: %s\\nid: %s<ns>\\ntitle: %s\\n\\n--- prompt ---\\n%s\\n",')],
+          'fmt.Fprintf(out, "host: %s\\nmodel: %s (%s)\\nsender: %s\\nid: %s<ns>\\ntitle: %s\\n\\n--- prompt ---\\n%s\\n",')],
         expected_unnoticed="cosmetic labels in a human-facing report; the tests assert on the "
                            "values it carries, not the words around them",
     ),
 
     # ---- wire values another program reads back ----
-    Case(
-        "the bus subject drifts from the one the adapter subscribes to",
-        [(PUBLISH, 'if err := pub.Publish("bridge.in", in); err != nil {')],
-    ),
-    Case("the session Channel drifts", [('heraldChannel = "herald"', 'heraldChannel = "heralds"')]),
+    # Gone since llm-bridge-server@0b6a1119, with no counterpart in main.go: the
+    # bus subject, the session Channel and the orchestrator name were fields of
+    # the NATS BridgeInbound message. The session API's route lives in
+    # workers/shared/sessionstarts, which is not a target here.
     Case("the session Purpose drifts", [('heraldPurpose = "herald"', 'heraldPurpose = "relay"')]),
     Case("the session Origin drifts", [('askOrigin = "ask"', 'askOrigin = "asker"')]),
     Case(
-        "the orchestrator name drifts",
-        [('orchestratorClaudeCode = "claude-code"', 'orchestratorClaudeCode = "claude_code"')],
+        "the session runs as no principal",
+        [("PrincipalID: cfg.sessionPrincipalID,", 'PrincipalID: "",')],
     ),
     Case(
         "the session Type stops being the one isUnattendedSession accepts",
@@ -76,8 +80,8 @@ CASES = [
     ),
     Case(
         "the harness drifts to one the instance does not run",
-        [("Harness:     msg.HarnessClaudeCode,\n\t\t\tInstanceID:  instanceID,",
-          "Harness:     msg.HarnessCodex,\n\t\t\tInstanceID:  instanceID,")],
+        [("Harness:     msg.HarnessClaudeCode,\n\t\tInstanceID:  instanceID,",
+          "Harness:     msg.HarnessCodex,\n\t\tInstanceID:  instanceID,")],
     ),
     Case(
         "the session-id prefix collides with the curator's idle-reaper scope",
@@ -86,8 +90,9 @@ CASES = [
     Case("the default --from tag drifts", [('defaultFromTag = "herald"', 'defaultFromTag = "unknown"')]),
     Case("AutoStart is dropped, so the relay turn never begins", [("AutoStart: true,", "AutoStart: false,")]),
     Case(
-        "a new session carries someone else's clock",
-        [("Timestamp:    cfg.now,\n\t\tCreate:", "Timestamp:    time.Time{},\n\t\tCreate:")],
+        # The run's clock now reaches the bridge only as the session id's suffix.
+        "a new session's id carries someone else's clock",
+        [("heraldSessionPrefix, cfg.now.UnixNano())", "heraldSessionPrefix, time.Now().UnixNano())")],
     ),
 
     # ---- refusals ----
@@ -103,35 +108,50 @@ CASES = [
         "an unresolvable instance no longer stops the run",
         [('if err != nil {\n\t\treturn "", fmt.Errorf("resolve instance: %w", err)\n\t}', "_ = err")],
     ),
+    # "a failed connection is swallowed" and "the connection is never closed"
+    # are gone with NATS: ask holds no connection now, and each start is one
+    # HTTP exchange inside sessionstarts.
     Case(
-        "a failed connection is swallowed and the run continues",
-        [('if err != nil {\n\t\treturn fmt.Errorf("nats connect: %w", err)\n\t}', "_ = err")],
+        "a new session with no principal is started anyway",
+        [('if cfg.sessionPrincipalID == "" {', "if false {")],
     ),
     Case(
-        "a refused publish is reported as success",
-        [(PUBLISH + '\n\t\treturn fmt.Errorf("publish: %w", err)\n\t}',
-          "_ = pub.Publish(messages.BridgeInboundSubject, in)")],
+        "an unreadable herald model role no longer stops the run",
+        [('if err != nil {\n\t\treturn "", "", err\n\t}\n\tmodel, err', "_ = err\n\tmodel, err")],
     ),
     Case(
-        "a refused publish still hands back a new session's id",
-        [('if err != nil {\n\t\treturn "", err\n\t}\n\treturn sessionID, nil', "return sessionID, err")],
+        "a herald model role the harness cannot run no longer stops the run",
+        [('if err != nil {\n\t\treturn "", "", fmt.Errorf("%s %q: %w", schedulerconfig.SettingHeraldModelRole, role, err)\n\t}\n\treturn role, model.ID, nil',
+          'if err != nil {\n\t\treturn role, "", nil\n\t}\n\treturn role, model.ID, nil')],
     ),
-    Case("the connection is never closed", [("defer pub.Close()", "")]),
+    Case(
+        "a failed role read is ignored and the session starts on the bridge's default",
+        [('if err != nil {\n\t\treturn "", fmt.Errorf("herald model role: %w", err)\n\t}', "_ = err")],
+    ),
+    Case(
+        "the herald model role is never put on the session",
+        [('if err := sessionmodelrole.SetModelRole(create, modelRole); err != nil {\n\t\treturn "", err\n\t}', "")],
+    ),
+    Case(
+        "a refused start is reported as success",
+        [("if err := " + START_NEW + '; err != nil {\n\t\treturn "", fmt.Errorf("start session %s: %w", sessionID, err)\n\t}',
+          "_ = " + START_NEW)],
+    ),
+    Case(
+        "a refused start still hands back a new session's id",
+        [('return "", fmt.Errorf("start session %s: %w", sessionID, err)',
+          'return sessionID, fmt.Errorf("start session %s: %w", sessionID, err)')],
+    ),
 
     # ---- the dry run ----
     Case(
         "-dry-run publishes anyway",
-        [("instanceID, cfg.from, heraldSessionPrefix, displayName, prompt)\n\t\treturn \"\", nil",
-          "instanceID, cfg.from, heraldSessionPrefix, displayName, prompt)")],
+        [("instanceID, modelRole, model, cfg.from, heraldSessionPrefix, displayName, prompt)\n\t\treturn \"\", nil",
+          "instanceID, modelRole, model, cfg.from, heraldSessionPrefix, displayName, prompt)")],
     ),
-    Case(
-        # The edit has to land BEFORE the dry-run early return. Placed after it,
-        # the mutation is unreachable on a dry run and scores UNNOTICED for a
-        # reason that has nothing to do with the tests.
-        "-dry-run opens a connection it never uses",
-        [("\tif cfg.dryRun {\n\t\t" + DRY_RUN_REPORT,
-          "\t_, _ = connect()\n\tif cfg.dryRun {\n\t\t" + DRY_RUN_REPORT)],
-    ),
+    # "-dry-run opens a connection it never uses" is gone with NATS: a dry run
+    # has no connection to open, and starting a session — the one side effect
+    # left — is the case above.
 
     # ---- the display name, as runAsk uses it ----
     Case(
@@ -154,21 +174,27 @@ CASES = [
     ),
     Case(
         "reuse looks up an instance it has no use for",
-        [("\t\terr := publishInbound(connect, messages.BridgeInbound{\n\t\t\tBusSessionID: cfg.reuseSession,",
-          "\t\t_, _ = resolveInstance(cfg.bridgeURL, \"\")\n\t\terr := publishInbound(connect, messages.BridgeInbound{\n\t\t\tBusSessionID: cfg.reuseSession,")],
+        [("\t\tif err := " + START_REUSE,
+          "\t\t_, _ = resolveInstance(cfg.bridgeURL, \"\")\n\t\tif err := " + START_REUSE)],
     ),
     Case(
         "reuse delivers to a fresh id instead of the named session",
-        [("BusSessionID: cfg.reuseSession,", "BusSessionID: heraldSessionPrefix,")],
+        [("start(sessionstarts.Turn{SessionID: cfg.reuseSession,",
+          "start(sessionstarts.Turn{SessionID: heraldSessionPrefix,")],
+    ),
+    Case(
+        "reuse carries a create, so the bridge opens a second session",
+        [("start(sessionstarts.Turn{SessionID: cfg.reuseSession, Send:",
+          "start(sessionstarts.Turn{SessionID: cfg.reuseSession, Create: &msg.CreateSessionRequest{}, Send:")],
     ),
     Case(
         "reuse reports no session id, so the caller cannot reuse it again",
         [("return cfg.reuseSession, nil", 'return "", nil')],
     ),
     Case(
-        "a refused reuse publish still hands back the session id",
-        [('if err != nil {\n\t\t\treturn "", err\n\t\t}\n\t\treturn cfg.reuseSession, nil',
-          "return cfg.reuseSession, err")],
+        "a refused reuse send still hands back the session id",
+        [('return "", fmt.Errorf("send to session %s: %w", cfg.reuseSession, err)',
+          'return cfg.reuseSession, fmt.Errorf("send to session %s: %w", cfg.reuseSession, err)')],
     ),
 
     # ---- resolveInstance ----

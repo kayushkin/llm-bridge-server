@@ -781,3 +781,24 @@ func TestReadHeraldModelRole(t *testing.T) {
 		t.Errorf("err = %v, want a refusal naming the setting", err)
 	}
 }
+
+// A scheduler that will not answer stops the read with the scheduler's own
+// answer, before anything asks model-store about an empty role. Ignoring the
+// read's error would still fail, but later and naming the wrong cause.
+func TestReadHeraldModelRole_AnUnreadableSettingStopsBeforeTheCheck(t *testing.T) {
+	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/scheduler/settings" {
+			t.Errorf("asked for %s after the setting could not be read", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "scheduler is starting", http.StatusServiceUnavailable)
+	}))
+	defer bridge.Close()
+	checker := sessionmodelrole.New(bridgestores.ModelsURL(bridge.URL), bridge.URL)
+
+	_, _, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker)
+	if err == nil || !strings.Contains(err.Error(), "scheduler is starting") {
+		t.Errorf("err = %v, want the scheduler's answer", err)
+	}
+}
