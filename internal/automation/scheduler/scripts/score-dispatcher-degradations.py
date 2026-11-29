@@ -122,9 +122,12 @@ ARMS = [
     ("the-rollup-writes-on-a-dry-run",
      "children settled\", p.title(), settled, total)\n\t\tif options.DryRun {",
      "children settled\", p.title(), settled, total)\n\t\tif false && options.DryRun {", "caught"),
+    # issuesclient carries no credential of its own: bridgeauth stamps the
+    # default transport. A client with a transport of its own sends no token,
+    # which is the bare http.Get the bridge answered 401.
     ("the-placement-read-drops-the-service-token",
      "placements, err := kc.ListCardPlacements(cardID)",
-     'placements, err := kanbanclient.New(kc.BaseURL, "").ListCardPlacements(cardID)', "caught"),
+     "placements, err := (&issuesclient.Client{BaseURL: kc.BaseURL, HTTP: &http.Client{Transport: &http.Transport{}}}).ListCardPlacements(cardID)", "caught"),
 
     # ================================================================
     # Ported from the branch scorer sabotage-kanban-dispatcher.py
@@ -195,9 +198,9 @@ ARMS = [
      "if total == 0 || settled < total {", "if settled < total {", "caught"),
     ("a-parent-is-rolled-up-while-a-child-is-open",
      "if total == 0 || settled < total {", "if total == 0 {", "caught"),
-    ("a-failed-publish-still-links-and-moves",
-     'notDispatched(fmt.Errorf("nats publish: %w", err))\n\t\t\t\tcontinue',
-     'notDispatched(fmt.Errorf("nats publish: %w", err))', "caught"),
+    ("a-failed-session-start-still-links-and-moves",
+     'notDispatched(fmt.Errorf("start session: %w", err))\n\t\t\t\tcontinue',
+     'notDispatched(fmt.Errorf("start session: %w", err))', "caught"),
     ("a-failed-session-link-still-moves",
      "linking it to the card failed: %w\", sessionID, err))\n\t\t\t\tcontinue",
      "linking it to the card failed: %w\", sessionID, err))", "caught"),
@@ -234,8 +237,8 @@ ARMS = [
     ("an-unreadable-board-is-a-clean-tick",
      'return fmt.Errorf("get board %s: %w", options.BoardID, err)', "return nil", "caught"),
     ("a-board-that-is-gone-is-a-clean-tick",
-     "if errors.Is(err, kanbanclient.ErrBoardNotFound) {\n\t\treturn fmt.Errorf(",
-     "if errors.Is(err, kanbanclient.ErrBoardNotFound) {\n\t\treturn nil\n\t\t_ = fmt.Errorf(", "caught"),
+     "if errors.Is(err, issuesclient.ErrBoardNotFound) {\n\t\treturn fmt.Errorf(",
+     "if errors.Is(err, issuesclient.ErrBoardNotFound) {\n\t\treturn nil\n\t\t_ = fmt.Errorf(", "caught"),
     ("the-rollup-note-overwrites-the-goals-body",
      "kc.PatchCardBody(p.cardID, body+suffix)", "kc.PatchCardBody(p.cardID, suffix+body[:0])", "caught"),
     ("currentplacement-answers-for-the-first-board-listed",
@@ -251,21 +254,17 @@ ARMS = [
      'Origin:      "scheduler",', 'Origin:      "kanban-dispatcher",', "caught"),
     ("the-session-type-drifts",
      "Type:        msg.SessionTypeAutonomous,", "Type:        msg.SessionTypeSystem,", "caught"),
-    ("the-agent-label-drifts",
-     'Agent:        "tcl-worker",', 'Agent:        "worker",', "caught"),
-    ("the-orchestrator-label-drifts",
-     'Orchestrator: "task-completion-loop",', 'Orchestrator: "tcl",', "caught"),
-    ("the-channel-label-drifts",
-     'Channel:      "task-completion-loop",', 'Channel:      "tcl",', "caught"),
-    ("the-envelope-is-stamped-in-local-time",
-     "Timestamp:    time.Now().UTC(),", "Timestamp:    time.Now(),", "caught"),
+    # The agent, orchestrator and channel labels and the envelope's UTC stamp
+    # were fields of the NATS envelope. Since llm-bridge-server@0b6a1119 the
+    # dispatcher starts sessions through the bridge's session API
+    # (sessionstarts.Turn), which has none of them, so those four arms went.
     ("a-revived-session-asks-for-a-second-create",
-     "if fresh {\n\t\tin.Create = &msg.CreateSessionRequest{", "if true {\n\t\tin.Create = &msg.CreateSessionRequest{", "caught"),
+     'if fresh {\n\t\tif principalID == "" {', 'if true {\n\t\tif principalID == "" {', "caught"),
 
     # ------------------------------------------------ the prompt, which is the sub-task
     ("the-worker-is-told-to-close-its-parent",
-     "header, childID, title, body, p.title(), p.cardID, group, childID)",
-     "header, childID, title, body, p.title(), p.cardID, group, p.cardID)", "caught"),
+     "header, childID, title, body, p.title(), p.cardID, group, issuesURL, childID)",
+     "header, childID, title, body, p.title(), p.cardID, group, issuesURL, p.cardID)", "caught"),
     ("the-prompt-drops-the-cards-body",
      'body, _ := child.Item["body"].(string)\n\tif body == "" {',
      'body, _ := child.Item["no-such-field"].(string)\n\tif body == "" {', "caught"),
@@ -278,8 +277,8 @@ ARMS = [
      "func (p scopedParent) title() string {\n\tt, _ := p.item[\"title\"].(string)\n\tif t == \"\" {",
      "func (p scopedParent) title() string {\n\tt, _ := p.item[\"title\"].(string)\n\tif false {", "caught"),
     ("an-untitled-child-is-an-empty-string",
-     "func childTitle(c kanbanclient.CardView) string {\n\tt, _ := c.Item[\"title\"].(string)\n\tif t == \"\" {",
-     "func childTitle(c kanbanclient.CardView) string {\n\tt, _ := c.Item[\"title\"].(string)\n\tif false {", "caught"),
+     "func childTitle(c issuesclient.CardView) string {\n\tt, _ := c.Item[\"title\"].(string)\n\tif t == \"\" {",
+     "func childTitle(c issuesclient.CardView) string {\n\tt, _ := c.Item[\"title\"].(string)\n\tif false {", "caught"),
 
     # ------------------------------------------------ reading tags
     ("a-tag-that-is-not-a-string-hides-the-tags-after-it",
@@ -372,8 +371,11 @@ ARMS = [
     ("a-rolled-up-parent-lands-one-row-down-done",
      "kc.MoveCard(p.cardID, board.ID, colByName[columnDone], 0)",
      "kc.MoveCard(p.cardID, board.ID, colByName[columnDone], 1)", "caught"),
-    ("the-noteboard-port-in-the-prompt-drifts-by-one",
-     "PATCH http://localhost:8191/api/items/%s", "PATCH http://localhost:8192/api/items/%s", "caught"),
+    # The prompt no longer names noteboard's port: it names the issues URL the
+    # dispatcher was given. What can still drift is the path under it, back to
+    # noteboard's /api/items, which the issues module does not serve.
+    ("the-prompt-patches-noteboards-old-path",
+     "PATCH %s/items/%s with", "PATCH %s/api/items/%s with", "caught"),
 
     ("shortid-cuts-mid-rune",
      "textcut.PrefixWithinByteBudgetOnRuneBoundary(id, 8)",
