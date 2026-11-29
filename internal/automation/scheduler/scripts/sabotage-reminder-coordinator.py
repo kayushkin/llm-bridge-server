@@ -25,7 +25,14 @@ Case-writing rules learned the expensive way, and re-earned here:
     behavioral no-op, or a fake in the test file that swallows the value the
     mutation moved. Both appear below, named, with expected_unnoticed set.
 
-Score: 132/135, exit 0 on 2026-10-05 — see the last dated section. Before
+Score: 134/137, exit 0 on 2026-11-29 in llm-bridge-server's consolidation
+branch, 0 aborted. The coordinator's noteboard client is ItemsClient there,
+reading todos from the bridge's issues store and the digest note from its
+notes store, and its flags read workersettings, so 17 needles named code that
+had moved. They were re-aimed, the trailing-slash row was deleted (bridgestores
+trims the slash, outside this target), and three rows were added: the
+issues/notes swap, PatchNote's verb and storeURLForType. All 22 are CAUGHT.
+Before that: 132/135, exit 0 on 2026-10-05 — see the last dated section. Before
 that: 122/132, exit 0 on 2026-09-26, after the undated-item sort fix and four
 rows for sortByDue, dryPrefix and roundDuration's hour boundary (card
 `526ea345`); the dry-run prefix row stopped being a declaration then. Before
@@ -304,7 +311,9 @@ CASES = [
     ),
     Case(
         "last_nagged_at is never written back, so the nag re-fires next tick",
-        [("if err := c.noteboard.SetSchedule(item.ID, &stamped, false); err != nil {",
+        # Re-aimed 2026-11-29: the coordinator's client field is `items` in
+        # llm-bridge-server, not `noteboard`.
+        [("if err := c.items.SetSchedule(item.ID, &stamped, false); err != nil {",
           "if err := func() error { _ = stamped; return nil }(); err != nil {")],
     ),
     Case(
@@ -551,17 +560,21 @@ CASES = [
         [('fs.IntVar(&c.digestMinute, "digest-minute", 30,', 'fs.IntVar(&c.digestMinute, "digest-minute", 0,')],
     ),
     Case(
-        "the default noteboard port moves off 8191, so the source of truth is unreachable",
+        "the default bridge URL moves off 8160, so the source of truth is unreachable",
         # Re-aimed 2026-09-25: the default moved into internal/config's settings
         # registry, so the drift that can happen HERE is the flag not reading it.
-        [('"noteboard-url", settings.String(schedulerconfig.SettingNoteboardURL),',
-          '"noteboard-url", "http://localhost:8192",')],
+        # Re-aimed 2026-11-29: in llm-bridge-server todos live in the bridge's
+        # issues store, so the flag is -bridge-url and the setting is in
+        # workersettings.
+        [('"bridge-url", settings.String(workersettings.SettingBridgeURL),',
+          '"bridge-url", "http://localhost:8161",')],
     ),
     Case(
         "the default dash port moves off 8101, so the calendar mirror talks to nothing",
         # Re-aimed 2026-09-25: the default moved into internal/config's settings
         # registry, so the drift that can happen HERE is the flag not reading it.
-        [('"dash-url", settings.String(schedulerconfig.SettingDashURL),',
+        # Re-aimed 2026-11-29: the setting is in workersettings now.
+        [('"dash-url", settings.String(workersettings.SettingDashURL),',
           '"dash-url", "http://localhost:8100",')],
     ),
     Case(
@@ -573,7 +586,8 @@ CASES = [
         "and reminds the user of nothing at all",
         # Re-aimed 2026-09-25: the default moved into internal/config's settings
         # registry, so the drift that can happen HERE is the flag not reading it.
-        [('"tz", settings.String(schedulerconfig.SettingTimezone),',
+        # Re-aimed 2026-11-29: the setting is in workersettings now.
+        [('"tz", settings.String(workersettings.SettingTimezone),',
           '"tz", "America/Los_Angles",')],
     ),
     Case(
@@ -592,8 +606,9 @@ CASES = [
         "fails to launch while the digest note still looks healthy",
         # Re-aimed 2026-09-25: the default moved into internal/config's settings
         # registry, so the drift that can happen HERE is the flag not reading it.
-        [('"ask", settings.String(schedulerconfig.SettingAskPath),',
-          '"ask", strings.TrimSuffix(settings.String(schedulerconfig.SettingAskPath), "bin/ask")+"ask",')],
+        # Re-aimed 2026-11-29: the setting is in workersettings now.
+        [('"ask", settings.String(workersettings.SettingAskPath),',
+          '"ask", strings.TrimSuffix(settings.String(workersettings.SettingAskPath), "bin/ask")+"ask",')],
     ),
     # Deleted 2026-09-25: "envOr prefers its fallback over the environment".
     # envOr is gone; which of the environment and the default wins is decided
@@ -604,18 +619,25 @@ CASES = [
           "DigestAt:  dailyTime{Hour: c.digestMinute, Minute: c.digestHour},")],
     ),
     Case(
-        "the two base URLs swap, so the coordinator asks noteboard for calendar events and dash for todos",
+        "the two base URLs swap, so the coordinator asks the bridge for calendar events and dash for todos",
         # Re-aimed 2026-09-25: the mirror literal gained two fields, so the swap is
         # two edits, one per client.
-        [('&NoteboardClient{BaseURL: strings.TrimRight(c.noteboardURL, "/")}',
-          '&NoteboardClient{BaseURL: strings.TrimRight(c.dashURL, "/")}'),
+        # Re-aimed 2026-11-29: the items client is built from the bridge URL
+        # through bridgestores, once per store.
+        [('&ItemsClient{IssuesURL: bridgestores.IssuesURL(c.bridgeURL), NotesURL: bridgestores.NotesURL(c.bridgeURL)}',
+          '&ItemsClient{IssuesURL: bridgestores.IssuesURL(c.dashURL), NotesURL: bridgestores.NotesURL(c.dashURL)}'),
          ('&GoogleCalendarMirror{DashURL: strings.TrimRight(c.dashURL, "/"),',
-          '&GoogleCalendarMirror{DashURL: strings.TrimRight(c.noteboardURL, "/"),')],
+          '&GoogleCalendarMirror{DashURL: strings.TrimRight(c.bridgeURL, "/"),')],
     ),
+    # Deleted 2026-11-29: "the noteboard base URL keeps its trailing slash".
+    # bridgestores.IssuesURL and NotesURL trim the slash themselves, outside this
+    # target, so no edit here can bring the doubled slash back. The row below
+    # pins the defect this literal can still carry instead.
     Case(
-        "the noteboard base URL keeps its trailing slash, so every request path doubles its first slash",
-        [('&NoteboardClient{BaseURL: strings.TrimRight(c.noteboardURL, "/")}',
-          '&NoteboardClient{BaseURL: c.noteboardURL}')],
+        "the issues and notes URLs swap, so todos are read from the notes store and the digest note "
+        "is written to issues",
+        [('&ItemsClient{IssuesURL: bridgestores.IssuesURL(c.bridgeURL), NotesURL: bridgestores.NotesURL(c.bridgeURL)}',
+          '&ItemsClient{IssuesURL: bridgestores.NotesURL(c.bridgeURL), NotesURL: bridgestores.IssuesURL(c.bridgeURL)}')],
     ),
     Case(
         "the dash base URL keeps its trailing slash",
@@ -703,72 +725,91 @@ CASES = [
     # defect worth pinning now is the one 8fcbdda fixed: a read that stops at
     # one full page and calls it the whole board.
     Case(
-        'NoteboardClient: ListOpen reads one page and stops, so a board past 500 open todos is silently cut',
-        [('return n.listEveryPage(url.Values{"type": {"todo"}, "status": {"open"}, "tag": {tag}})',
-          'return n.list("/api/items?" + url.Values{"type": {"todo"}, "status": {"open"}, "tag": {tag}, "limit": {"500"}}.Encode())')],
+        'ItemsClient: ListOpen reads one page and stops, so a board past 500 open todos is silently cut',
+        # Re-aimed 2026-11-29: each read names the store it reads from.
+        [('return n.listEveryPage(n.IssuesURL, url.Values{"type": {"todo"}, "status": {"open"}, "tag": {tag}})',
+          'return n.list(n.IssuesURL, "/items?" + url.Values{"type": {"todo"}, "status": {"open"}, "tag": {tag}, "limit": {"500"}}.Encode())')],
     ),
     Case(
-        'NoteboardClient: ListAllStatuses reads only open items, so done and archived ones vanish',
+        'ItemsClient: ListAllStatuses reads only open items, so done and archived ones vanish',
         [('for _, status := range []string{"open", "done", "archived"} {',
           'for _, status := range []string{"open"} {')],
     ),
     Case(
-        'NoteboardClient: ListScheduled keeps the items WITHOUT a schedule',
+        'ItemsClient: ListScheduled keeps the items WITHOUT a schedule',
         [('\t\tif item.Schedule != nil {\n\t\t\tscheduled = append(scheduled, item)',
           '\t\tif item.Schedule == nil {\n\t\t\tscheduled = append(scheduled, item)')],
     ),
     # Re-aimed 2026-10-05, as ListOpen above.
     Case(
-        "NoteboardClient: ListChildren reads one page and stops, so a template's 501st occurrence is invisible",
-        [('return n.listEveryPage(url.Values{"parent_id": {parentID}})',
-          'return n.list("/api/items?" + url.Values{"parent_id": {parentID}, "limit": {"500"}}.Encode())')],
+        "ItemsClient: ListChildren reads one page and stops, so a template's 501st occurrence is invisible",
+        # Re-aimed 2026-11-29, as ListOpen above.
+        [('return n.listEveryPage(n.IssuesURL, url.Values{"parent_id": {parentID}})',
+          'return n.list(n.IssuesURL, "/items?" + url.Values{"parent_id": {parentID}, "limit": {"500"}}.Encode())')],
     ),
     # Added 2026-10-05: listEveryPage is the pager 8fcbdda put under ListOpen,
     # ListAllStatuses and ListChildren, and these are its three bounds.
     Case(
-        'NoteboardClient: the pager never advances its offset, so every page re-reads the first',
-        [('pageQuery.Set("offset", strconv.Itoa(page*noteboardPageSize))',
-          'pageQuery.Set("offset", strconv.Itoa(0*noteboardPageSize))')],
+        'ItemsClient: the pager never advances its offset, so every page re-reads the first',
+        # Re-aimed 2026-11-29 for this and the next two rows: the bounds are
+        # itemsPageSize and itemsMaxPages now.
+        [('pageQuery.Set("offset", strconv.Itoa(page*itemsPageSize))',
+          'pageQuery.Set("offset", strconv.Itoa(0*itemsPageSize))')],
     ),
     Case(
-        'NoteboardClient: the pager stops on a full page instead of a short one, so it reads one page and returns',
-        [('if len(batch) < noteboardPageSize {',
-          'if len(batch) <= noteboardPageSize {')],
+        'ItemsClient: the pager stops on a full page instead of a short one, so it reads one page and returns',
+        [('if len(batch) < itemsPageSize {',
+          'if len(batch) <= itemsPageSize {')],
     ),
     Case(
-        'NoteboardClient: the pager hands back a partial list as the whole board once it hits the page bound',
-        [('if len(batch) < noteboardPageSize {',
-          'if len(batch) < noteboardPageSize || page == noteboardMaxPages-1 {')],
+        'ItemsClient: the pager hands back a partial list as the whole board once it hits the page bound',
+        [('if len(batch) < itemsPageSize {',
+          'if len(batch) < itemsPageSize || page == itemsMaxPages-1 {')],
     ),
     Case(
-        'NoteboardClient: FindByTag returns the last match instead of the first',
+        'ItemsClient: FindByTag returns the last match instead of the first',
         [('return items[0], nil',
           'return items[len(items)-1], nil')],
     ),
     Case(
-        'NoteboardClient: CreateItem sends PUT, not POST',
-        [('if err := n.do("POST", "/api/items", req, &created); err != nil {',
-          'if err := n.do("PUT", "/api/items", req, &created); err != nil {')],
+        'ItemsClient: CreateItem sends PUT, not POST',
+        # Re-aimed 2026-11-29 for this row and the four after it: the client is
+        # ItemsClient, every call names the store it goes to, and Patch split
+        # into PatchTodo (issues) and PatchNote (notes), one row each.
+        [('if err := n.do("POST", storeURL, "/items", req, &created); err != nil {',
+          'if err := n.do("PUT", storeURL, "/items", req, &created); err != nil {')],
     ),
     Case(
-        'NoteboardClient: Patch sends POST, not PATCH',
-        [('return n.do("PATCH", itemPath(id), fields, nil)',
-          'return n.do("POST", itemPath(id), fields, nil)')],
+        'ItemsClient: PatchTodo sends POST, not PATCH',
+        [('return n.do("PATCH", n.IssuesURL, itemPath(id), fields, nil)',
+          'return n.do("POST", n.IssuesURL, itemPath(id), fields, nil)')],
     ),
     Case(
-        'NoteboardClient: SetSchedule writes the key `schedules`, which noteboard ignores and answers 200 to',
-        [('return n.Patch(id, map[string]any{"schedule": schedule})',
-          'return n.Patch(id, map[string]any{"schedules": schedule})')],
+        'ItemsClient: PatchNote sends POST, not PATCH, so the digest note is never rewritten',
+        [('return n.do("PATCH", n.NotesURL, itemPath(id), fields, nil)',
+          'return n.do("POST", n.NotesURL, itemPath(id), fields, nil)')],
     ),
     Case(
-        'NoteboardClient: list sends HEAD, not GET',
-        [('if err := n.do("GET", path, nil, &items); err != nil {',
-          'if err := n.do("HEAD", path, nil, &items); err != nil {')],
+        'ItemsClient: SetSchedule writes the key `schedules`, which the store ignores and answers 200 to',
+        [('return n.PatchTodo(id, map[string]any{"schedule": schedule})',
+          'return n.PatchTodo(id, map[string]any{"schedules": schedule})')],
     ),
     Case(
-        'NoteboardClient: the request builder appends a stray query parameter to every path',
-        [('request, err := http.NewRequest(method, n.BaseURL+path, payload)',
-          'request, err := http.NewRequest(method, n.BaseURL+path+"&broken=1", payload)')],
+        'ItemsClient: list sends HEAD, not GET',
+        [('if err := n.do("GET", storeURL, path, nil, &items); err != nil {',
+          'if err := n.do("HEAD", storeURL, path, nil, &items); err != nil {')],
+    ),
+    Case(
+        'ItemsClient: the request builder appends a stray query parameter to every path',
+        [('request, err := http.NewRequest(method, storeURL+path, payload)',
+          'request, err := http.NewRequest(method, storeURL+path+"&broken=1", payload)')],
+    ),
+    # Added 2026-11-29: storeURLForType is new in llm-bridge-server, the one
+    # place a todo and a note are told apart on the way out.
+    Case(
+        'ItemsClient: storeURLForType sends todos to the notes store',
+        [('\tcase model.TypeTodo:\n\t\treturn n.IssuesURL, nil',
+          '\tcase model.TypeTodo:\n\t\treturn n.NotesURL, nil')],
     ),
     # Split 2026-09-25: this was ONE case declared unnoticed because the concrete
     # calendar client never ran in a test. Main's calendar_protocol_test.go drives it at an
