@@ -27,7 +27,6 @@ declare -A SIBLINGS=(
   # --- core sibling Go modules (referenced by go.mod replace block) ---
   [llm-bridge]="https://github.com/kayushkin/llm-bridge.git"
   [agent-store]="https://github.com/kayushkin/agent-store.git"
-  [bus]="https://github.com/kayushkin/bus.git"
   [memory-store]="https://github.com/kayushkin/memory-store.git"
   [aiauth]="https://github.com/kayushkin/aiauth.git"
   [model-store]="https://github.com/kayushkin/model-store.git"
@@ -35,7 +34,7 @@ declare -A SIBLINGS=(
 
 # Order matters only for human-readable output.
 ORDER=(
-  llm-bridge agent-store bus memory-store
+  llm-bridge agent-store memory-store
   aiauth model-store
 )
 

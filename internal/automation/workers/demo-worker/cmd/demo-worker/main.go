@@ -140,7 +140,7 @@ func parseFlags(settings *servicesettings.Registry) config {
 	flag.StringVar(&c.EmailBoardID, "email-board-id", "", "Id of the board the classifier files onto (required).")
 	flag.StringVar(&c.WorkBoardID, "work-board-id", "", "Id of the board the agents work from (required). Its default_instance_id says where sessions run and its default_bundle_id what they are provisioned with.")
 	flag.StringVar(&c.BridgeURL, "bridge-url", settings.String(workersettings.SettingBridgeURL),
-		"llm-bridge-server base URL. Sessions are created here directly rather than published to NATS, so a failure to start is an error rather than silence. The boards and cards are its /issues.")
+		"llm-bridge-server base URL. Sessions are created here directly, so a failure to start is an error rather than silence. The boards and cards are its /issues.")
 	flag.StringVar(&c.RepoPath, "repo", "", "The repo agents work in. Required: this machine's path is the caller's to give.")
 	flag.StringVar(&c.BuilderSlug, "builder", "northwind-builder", "Identity that does the building.")
 	flag.StringVar(&c.ReviewerSlug, "reviewer", "northwind-reviewer", "Identity that does the reviewing.")

@@ -47,8 +47,8 @@ proves the FUNCTION and only a probe proves the MODE, and that its probe was not
 committed; this one is.
 
 **It rests on a single test, and not the obvious one.** Every test in
-logging_test.go reaches its assertion through `recordingPublisher.only`, which
-is fatal, except TestTheFinishEntryGoesToTheSchedulerLogSubject — it reads the
+logging_test.go reaches its assertion through `recordingWriter.only`, which
+is fatal, except TestTheServerLogLineCarriesTheEntry — it reads the
 recorder's subjects directly. So every mutation that stops the logger publishing
 reddens that one test on an assertion while tripping the guard in all the
 others. It is a test about the SUBJECT holding up the readability of rows about
@@ -56,12 +56,11 @@ the LEVEL, which is the 254th pass's finding seen from the other side: an
 assertion behind a fatal guard is not reached, and here one assertion that is
 not behind the guard is carrying eight rows that are.
 
-**The third verdict is not exotic.** `new-drops-the-typed-nil-guard` is caught
-by TestALoggerWithNoBusPublishesNothing, whose property is that a call does not
-panic and which therefore contains no assertion at all. The 281st pass reached
-this verdict class through `os.Exit` under a `-h` flag and called it a row its
-suite happened to produce. Assert-no-panic is an ordinary Go idiom, so any suite
-carrying one has a row a two-way split can only call unreadable.
+**The third verdict went with NATS.** `new-drops-the-typed-nil-guard` was
+caught by TestALoggerWithNoBusPublishesNothing, a test with no assertion that
+held that a call did not panic. On 2026-11-29 the run log moved from NATS to the
+server's own log, the Logger lost its nil client, and both the case and the test
+went with it; the 2026-08-21 score above predates that.
 """
 
 import ast
@@ -85,8 +84,8 @@ PACKAGES = [package(SCHEDULER / "logging") + "...", package(SCHEDULER / "runstat
 
 CASES = [
     Case(
-        name="CONTROL known-positive: nothing is ever published",
-        edits=[("if l.client == nil {", "if true {")],
+        name="CONTROL known-positive: nothing is ever written",
+        edits=[("func (l *Logger) write(entry LogEntry) {\n\tl.writer.WriteEntry(entry)\n}", "func (l *Logger) write(entry LogEntry) {\n\t_ = entry\n}")],
     ),
     Case(
         name="CONTROL known-negative: the finish entry's prose is reworded",
@@ -95,7 +94,7 @@ CASES = [
             'Content: fmt.Sprintf("Job %s ended with status %s", jobName, status),',
         )],
         expected_unnoticed="no test asserts the human-readable Content of a finish entry, "
-                           "only the level, the subject and the metadata",
+                           "only the level, the server log line and the metadata",
     ),
 
     # ── the call site: does LogJobFinish consult the status at all? ──────────
@@ -138,9 +137,11 @@ CASES = [
 
     # ── the rest of the entry ────────────────────────────────────────────────
     Case(
-        name="subject-drifts: entries go to a subject nothing reads",
-        edits=[('l.client.Publish("logs.scheduler", entry)',
-                'l.client.Publish("logs.scheduler.v2", entry)')],
+        # Until 2026-11-29 this row drifted the NATS subject (logs.scheduler);
+        # the entries go to the server's own log now, one line each.
+        name="server-log-line-drops-the-metadata: a run's id no longer reaches the journal",
+        edits=[("metadata, err := json.Marshal(entry.Metadata)",
+                "metadata, err := json.Marshal(map[string]interface{}{})")],
     ),
     Case(
         name="start-entry-escalates: job start is filed at error level",
@@ -161,10 +162,6 @@ CASES = [
     Case(
         name="truncation-cuts-inside-a-rune: the walk back to a rune start is dead",
         edits=[("for cut > 0 && !utf8.RuneStart(s[cut]) {", "for false && !utf8.RuneStart(s[cut]) {")],
-    ),
-    Case(
-        name="new-drops-the-typed-nil-guard",
-        edits=[("if natsClient == nil {", "if false {")],
     ),
     Case(
         # Added after the cross-table reported TestTheVocabularyHasNoDuplicateSpellings
@@ -195,7 +192,7 @@ CASES = [
 # hand-rolling a fourth time rather than waiting for the port.
 
 # The one reach guard in these two packages, as a prefix of the message it
-# prints. `recordingPublisher.only` fetches the single published entry and
+# prints. `recordingWriter.only` fetches the single published entry and
 # aborts the test when there is not exactly one; every test in logging_test.go
 # reaches its assertion through it, so a mutation that stops the logger
 # publishing trips the guard and the assertion below it never runs.
@@ -213,7 +210,7 @@ CASES = [
 # check_markers_against_the_suite() asserts both properties against the real
 # format strings, so neither rests on this comment.
 REACH_GUARDS = [
-    # logging_test.go, recordingPublisher.only — t.Helper(), so the line it
+    # logging_test.go, recordingWriter.only — t.Helper(), so the line it
     # reports is the caller's.
     "expected exactly one published entry, got ",
 ]
@@ -226,7 +223,7 @@ REACH_GUARDS = [
 #
 # ⚠️ This suite produced NO runtime-fired row — declared, not assumed, and the
 # `--guard-split` run below prints the count either way. It is carried anyway
-# because the test double panics on purpose: recordingPublisher.Publish panics
+# because the test double panics on purpose: recordingWriter.Publish panics
 # when it is handed something that is not a LogEntry, so a mutation that changed
 # what the logger publishes would be caught with no failure line at all.
 RUNTIME_KILLS = [
@@ -345,7 +342,7 @@ SUITE_FILES = sorted(
 
 # Failure formats printed from a non-Test function that are assertions rather
 # than reach guards, with the reason. Empty, and measured empty: the one helper
-# in these two packages (recordingPublisher.only) prints one message and it is
+# in these two packages (recordingWriter.only) prints one message and it is
 # a guard. A declaration here is a claim that a helper judges a value, and it
 # rots the moment the helper stops doing so — the same shape as the engine's
 # `expected_unnoticed`, which is checked in both directions for that reason.
@@ -579,7 +576,7 @@ def self_test():
     # reported failure must NOT read as a runtime kill, or a guard-fired row is
     # laundered into real coverage.
     killed = runtime_kill(
-        "--- FAIL: TestTheFinishEntryGoesToTheSchedulerLogSubject (0.00s)\n"
+        "--- FAIL: TestTheServerLogLineCarriesTheEntry (0.00s)\n"
         "panic: logging published something that is not a LogEntry "
         "[recovered, repanicked]\n\ngoroutine 7 [running]:\n")
     if not killed.startswith("panic: logging published something"):
@@ -618,9 +615,9 @@ SelfSabotage = namedtuple("SelfSabotage", "anchor replacement expect what")
 # NOWHERE in the module docstring. check_self_sabotage_anchors() asserts both.
 SELF_SABOTAGES = [
     SelfSabotage(
-        'REACH_GUARDS = [\n    # logging_test.go, recordingPublisher.only',
+        'REACH_GUARDS = [\n    # logging_test.go, recordingWriter.only',
         'REACH_GUARDS = []\n_MARKERS_THE_SABOTAGE_TOOK_AWAY = [\n'
-        '    # logging_test.go, recordingPublisher.only',
+        '    # logging_test.go, recordingWriter.only',
         "RED",
         "empty the marker list: the guard rows must fail, and the suite's one "
         "helper guard must report as uncovered",
@@ -866,8 +863,8 @@ def guard_split():
     ⚠️ No row of this suite reaches the guard-only verdict, and the reason is
     structural rather than lucky. Every setup-breaking mutation — the
     known-positive control included — also reddens
-    TestTheFinishEntryGoesToTheSchedulerLogSubject, which reads the recorder
-    directly instead of through `recordingPublisher.only`. One test that
+    TestTheServerLogLineCarriesTheEntry, which reads the recorder
+    directly instead of through `recordingWriter.only`. One test that
     observes the double without the guard is enough to keep every such row
     assertion-fired. That was measured, not assumed: with that one test removed
     the control row reports guard-only, which is also this mode's only proof

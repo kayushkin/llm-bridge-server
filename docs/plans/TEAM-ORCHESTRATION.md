@@ -322,7 +322,7 @@ stable — only the `injectAgentsContext` internals move behind a library call.
 
 ### 7.3 Coordination engine — new `internal/orchestrator/` (fast path)
 A subscriber that consumes **kanban card events** and reacts. Wiring:
-- kanban-store emits a card-changed event (NATS on the existing bus, or a webhook) on
+- kanban-store emits a card-changed event (a webhook, or a row in a table its readers follow) on
   create/move/claim. *(kanban-store has no event emit today — small add.)*
 - the engine resolves the target teammate session and **injects a message** via
   `harness.Manager` (claudecode already supports message injection; harnesses without injection
@@ -407,8 +407,8 @@ Steps 1–4 ride the working cron loop and are low-risk; steps 9–10 are the ge
 - **skill→tool: resolver vs map** (§5) — recommendation (b) resolver for v1; revisit if cost/latency bites.
 - **Team-former placement** — its own `scheduler/cmd` binary, or folded into the planner? (Leaning
   separate, to keep decompose and roster-resolution independently testable.)
-- **Event transport** for §7.3 — reuse the NATS bus (via `llm-bridge-adapter`) vs a direct
-  kanban→bridge webhook.
+- **Event transport** for §7.3 — a direct kanban→bridge webhook, or a table the bridge follows as
+  it follows `incoming_messages` (NATS left this host on 2026-11-29).
 - **Entry cost at volume** (§15.1) — the single good-model sketch assumes human-paced intake. A
   high-volume *automated* goal source (classifier / autoworker / scheduler) could justify a cheap
   pre-filter — though those sources already gate upstream, so likely still not worth the misroute risk.

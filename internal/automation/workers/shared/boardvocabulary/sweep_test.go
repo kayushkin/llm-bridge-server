@@ -84,7 +84,7 @@ func TestNoBinarySpellsTheVocabularyItself(t *testing.T) {
 			"note": `noteboard's item type on the routing-note POST. A different store with its own type vocabulary; kanban-store's "note" entity type is unrelated.`,
 		},
 		"kanban-dispatcher/cmd/kanban-dispatcher/main.go": {
-			"task-completion-loop": `the bus Orchestrator and Channel for the dispatched session — NATS routing, not a kanban entity tag. Shares a value with TagTrigger because both are named after the loop.`,
+			"task-completion-loop": `the workflow named in the dispatched session's prompt, not a kanban entity tag. Shares a value with TagTrigger because both are named after the loop.`,
 		},
 	}
 

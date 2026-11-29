@@ -372,7 +372,7 @@ func TestChatLinkRoundTripSendsOnlyTheTurnItStarted(t *testing.T) {
 	// The session is busy: messages wait, and two that arrive are sent together.
 	c.setState(t, msg.SessionToolRunning)
 	c.receive(t, "discord:10", "hi")
-	c.receive(t, "discord:10", "hi") // JetStream redelivers
+	c.receive(t, "discord:10", "hi") // the same message read again
 	c.receive(t, "discord:11", "are you there?")
 	c.srv.chatLinkService.Sweep(ctx)
 	if len(c.sentSoFar()) != 0 {

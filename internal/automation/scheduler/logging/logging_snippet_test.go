@@ -8,7 +8,7 @@ import (
 )
 
 // capture returns a Logger whose entries land in the returned slice pointer
-// instead of NATS, through the recordingPublisher that logging_test.go uses.
+// instead of the server's log, through the recordingWriter that logging_test.go uses.
 func capture() (*Logger, *[]LogEntry) {
 	l, rec := loggerWithRecorder()
 	return l, &rec.entries

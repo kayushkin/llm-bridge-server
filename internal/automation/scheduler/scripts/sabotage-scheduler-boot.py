@@ -23,20 +23,23 @@ What the old case list became:
 
   - Re-aimed, because the mechanism is still here: the known-positive control,
     the agent executor wired or not, stranded runs reconciled or not, a failed
-    reconciliation swallowed, the routes' token, and a bus that cannot be
-    reached (it stops the boot here too).
+    reconciliation swallowed, and the routes' token.
   - Gone with the daemon: the listen address, the serve error, the signal
     wait and the shutdown log lines. This server owns its own listener and
     shutdown, and enableScheduler hands back a close function instead.
-  - Declared unnoticed, because they need NATS and nothing in this module can
-    run a NATS server in a test: the client name on the bus, the bus handler's
-    start, the event-trigger subscription, and every case about publishing the
-    reconciled runs (the run log goes to NATS only).
+  - Gone with NATS on 2026-11-29: the bus connect, its client name, the bus
+    handler and its start, and the order of the bus connect and the
+    reconciliation. Event triggers read the incoming_messages module instead,
+    and their cases are re-aimed at that: the boot refuses without the module,
+    and the triggers start (both caught now, where the NATS subscription was
+    declared unnoticed).
+  - Declared unnoticed: logging the reconciled runs, since the run log is the
+    server's own log and no test reads it.
 
 New here: runs switched off (the jobs are served and a live run is left
-alone), the notes address a runs-on boot requires, the order of the bus
-connect and the reconciliation, the stored settings the agent executor
-reads its model role from, and the ticker starting only with runs on.
+alone), the notes address a runs-on boot requires, the stored settings the
+agent executor reads its model role from, and the ticker starting only with
+runs on.
 
 Dropped: the old "token never reaches the API" case. api.New still takes a
 token, but this server serves Routes(), the bare mux, so the token is never
@@ -52,8 +55,8 @@ from sabotage import REPO, Case, score  # noqa: E402
 TARGET = REPO / "cmd/llm-bridge-server/automation_modules.go"
 PACKAGES = ["./cmd/llm-bridge-server/"]
 
-NO_NATS_IN_TESTS = ("the bus half of the boot needs a NATS server, and nothing in this "
-                    "module can run one in a test")
+RUN_LOG_UNREAD = ("the run log is lines in the server's own log, and the boot tests "
+                  "do not read it")
 
 RECONCILE = (
     "\t\tinterrupted, err := store.ReconcileOrphanedRuns()\n"
@@ -102,39 +105,11 @@ CASES = [
           "config.SettingSchedulerRunsEnabled, \"the notes address\")")],
     ),
 
-    # ---- a bus that cannot be reached ----
+    # ---- the incoming_messages module event triggers read ----
     Case(
-        "the bus setting is ignored, so a box whose bus is down boots on with no bus",
-        [("\t\tif natsURL != \"\" {\n", "\t\tif false {\n")],
+        "the boot goes on with no incoming_messages module, so no event trigger can fire",
+        [("\t\tif feed == nil {\n", "\t\tif false {\n")],
     ),
-    Case(
-        "a failed bus connect is swallowed and the boot goes on",
-        [("\t\t\t\treturn fail(fmt.Errorf(\"%s: %w\", config.SettingSchedulerNATSURL, err))\n",
-          "\t\t\t\tnatsClient = nil\n")],
-    ),
-    Case(
-        "a failed bus connect no longer names the setting",
-        [("fmt.Errorf(\"%s: %w\", config.SettingSchedulerNATSURL, err)",
-          "fmt.Errorf(\"connecting to NATS: %w\", err)")],
-    ),
-    Case(
-        "the reconciliation runs before the bus connect, so a boot that stops on its "
-        "bus has already closed runs a standalone scheduler may still own",
-        [(RECONCILE, ""),
-         ("\t\tvar natsClient *natsbus.Client\n", RECONCILE + "\t\tvar natsClient *natsbus.Client\n")],
-    ),
-    Case(
-        "the scheduler names itself differently on the bus",
-        [('const schedulerNATSClientName = "llm-bridge-server scheduler"',
-          'const schedulerNATSClientName = "scheduler"')],
-        expected_unnoticed=NO_NATS_IN_TESTS,
-    ),
-    Case(
-        "the run log never goes to the bus",
-        [("\t\t\tlogger = logging.New(natsClient)\n", "")],
-        expected_unnoticed=NO_NATS_IN_TESTS,
-    ),
-
     # ---- what runs before the first tick ----
     Case(
         "stranded runs are never reconciled, so they read as live duplicates forever",
@@ -149,11 +124,11 @@ CASES = [
                            "a database the boot has just migrated",
     ),
     Case(
-        "the runs reconciliation closed are never published",
+        "the runs reconciliation closed are never logged",
         [("\t\t\tlogger.LogJobFinish(run.JobID, run.JobName, run.Schedule, run.RunID, "
           "runstatus.Interrupted, run.Output, run.FinishedAt.Sub(run.StartedAt))\n",
           "\t\t\t_, _ = run, runstatus.Interrupted\n")],
-        expected_unnoticed=NO_NATS_IN_TESTS,
+        expected_unnoticed=RUN_LOG_UNREAD,
     ),
 
     # ---- the agent executor ----
@@ -191,25 +166,24 @@ CASES = [
                            "stops on its model role before it starts a session",
     ),
 
-    # ---- the bus half, wired only with a connection ----
+    # ---- the event triggers ----
     Case(
-        "the bus handler is built with no connection behind it",
-        [("\t\tif natsClient != nil {\n\t\t\tbusHandler, err",
-          "\t\tif true {\n\t\t\tbusHandler, err")],
+        "event triggers start already stopped, so no message ever starts a job",
+        [("consumer.Start(triggersContext, feed)",
+          "consumer.Start(func() context.Context { _ = triggersContext; stopped, stop := context.WithCancel(ctx); stop(); return stopped }(), feed)")],
     ),
     Case(
-        "the bus handler is never started, so no bus command is answered",
-        [("\t\t\tif err := busHandler.Start(); err != nil {\n",
-          "\t\t\tif err := error(nil); err != nil {\n")],
-        expected_unnoticed=NO_NATS_IN_TESTS,
+        "a failed event trigger start is swallowed and the boot goes on",
+        [("\t\t\treturn fail(fmt.Errorf(\"event triggers: %w\", err))\n", "\t\t\t_ = err\n")],
+        expected_unnoticed="no test makes a reader's first position unreadable: it is "
+                           "one SELECT on a database the boot has just migrated",
     ),
     Case(
-        "event triggers are never subscribed",
-        [("\t\t\tif err := consumer.Subscribe(natsClient); err != nil {\n",
-          "\t\t\tif err := error(nil); consumer == nil && err != nil {\n")],
-        expected_unnoticed=NO_NATS_IN_TESTS,
+        "event triggers outlive the scheduler's close function",
+        [("\t\tclosers = append(closers, stopTriggers)\n", "\t\t_ = stopTriggers\n")],
+        expected_unnoticed="a reader left running after close does nothing a test sees: "
+                           "the job it would start is in a database the test drops",
     ),
-
     # ---- the ticker, the routes and the close function ----
     Case(
         "the cron ticker is never started",

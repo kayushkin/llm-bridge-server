@@ -3,7 +3,7 @@
 //
 // Every binary in this repo that asks the bridge about a session takes that id
 // from somewhere it does not control — a kanban card_link's entity_ref, a
-// noteboard body, a NATS message. Interpolating such an id straight into a path
+// noteboard body, an incoming chat message. Interpolating such an id straight into a path
 // with fmt.Sprintf lets it address a different resource, and the caller cannot
 // tell that happened, because the reply to the wrong URL is a well-formed reply.
 //

@@ -6,10 +6,21 @@
 > the server authorizes each request, so `SCHEDULER_TOKEN` is gone. It runs no
 > job unless the server's `scheduler.runs.enabled` is on; off, the jobs, holds,
 > runs and stored model roles are read and written and run now answers 503.
-> `scheduler.nats_url` gives event triggers and the bus commands their NATS,
-> and `scheduler.notes_url` the address agent prompts name. An agent job starts
+> `scheduler.notes_url` gives the address agent prompts name. **Event
+> triggers** read the server's `incoming_messages` module: a job's
+> `event_trigger` names a message kind (`{"message_kind":
+> "chat_message_received", "conditions": […]}`; `GET
+> /scheduler/api/event-trigger-message-kinds` lists each kind's fields), the
+> reader keeps its position per kind in `event_trigger_reader_positions`, and
+> a message a busy job could not take waits in `event_trigger_retries` and is
+> handled again 30 s later. Until 2026-11-29 a trigger named the NATS subject
+> `messaging.inbound`; migration 0002 rewrote stored triggers, and
+> `import-scheduler` rewrites a standalone file's. The bus commands
+> (`scheduler.commands`) and the `scheduler.runs` publisher are gone, and the
+> run log is lines starting `scheduler log:` in the server's journal instead of
+> `logs.scheduler` for logstack. An agent job starts
 > its session through the server's session core in Go (the functions
-> `POST /sessions` and `/send` call), not on NATS, as the principal
+> `POST /sessions` and `/send` call), as the principal
 > `scheduler.agent_job_principal_id` names, so its agent gets
 > `LLM_BRIDGE_PRINCIPAL_TOKEN` and `LLM_BRIDGE_GATEWAY_URL`; a job with a
 > workspace fails its run while that setting is empty.
@@ -80,7 +91,6 @@ jobs read to find the scheduler, is not the service's and is left alone.
 | `SCHEDULER_PORT` | `8092` | a whole number, or the start is refused |
 | `SCHEDULER_DB` | `~/.scheduler/scheduler.db` | required; with no home directory the start is refused |
 | `SCHEDULER_TOKEN` | unset | the bearer for every route but `/health` |
-| `NATS_URL` | `nats://localhost:4222` | the service does not start without it |
 | `LLMBRIDGE_URL` | `http://localhost:8160` | where agent jobs find a harness instance |
 | `NOTEBOARD_URL` | `http://localhost:8191` | written into an agent job's working-memory preamble |
 | `MODEL_STORE_URL` | `http://localhost:8155` | where a new model role is checked (`GET /api/roles`) before it is stored, and where an agent job's role is resolved (`GET /api/roles/{role}`) before its session starts. `ask`, `autoworker`, `kanban-dispatcher` and `demo-worker` read the same variable |
@@ -137,8 +147,8 @@ autoworker lane records a shortfall, naming the role, the model and the harness.
 | `kanban_dispatcher_model_role` (`SCHEDULER_KANBAN_DISPATCHER_MODEL_ROLE`) | `default` | `claude-opus-5-5` (board instance `inst-cc-local`, no bundle model) | kanban-dispatcher's fresh `tcl-…` sessions, read once per tick; a revived sibling session keeps its model |
 | `demo_worker_model_role` (`SCHEDULER_DEMO_WORKER_MODEL_ROLE`) | `default` | `claude-opus-5-5` (board instance `inst-cc-local`, bundle 9 names no model) | demo-worker's `demo-…` dispatch and review sessions, read at start |
 
-An agent job's own `model_role` field (POST, PATCH, and the bus's
-`create_job`) outranks `agent_job_model_role`. It is checked against
+An agent job's own `model_role` field (POST and PATCH) outranks
+`agent_job_model_role`. It is checked against
 model-store's roles when it is written: 400 for a role model-store does not
 list, 502 while model-store cannot be asked, 400 on a shell job. It replaced the
 job's `model` field, which was stored and shown but never sent to a session;

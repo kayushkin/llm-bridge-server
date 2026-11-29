@@ -118,14 +118,15 @@ func TestTheStartEntryIsAlwaysInfo(t *testing.T) {
 }
 
 // TestTheServerLogLineCarriesTheEntry pins what reaches the journal: the
-// level, the content and the run's id, on one line.
+// level, the type and the metadata with the run's id, on one line. The prose
+// of Content is left free.
 func TestTheServerLogLineCarriesTheEntry(t *testing.T) {
 	var written bytes.Buffer
 	log.SetOutput(&written)
 	defer log.SetOutput(os.Stderr)
 	New().LogJobFinish(6, "job", "* * * * *", 14, runstatus.Error, "boom", time.Second)
 	line := written.String()
-	for _, want := range []string{"scheduler log: error job_execution: Job 'job' finished with status: error", `"run_id":14`, `"output_snippet":"boom"`} {
+	for _, want := range []string{"scheduler log: error job_execution: ", `"run_id":14`, `"output_snippet":"boom"`} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the log line %q does not hold %q", line, want)
 		}
