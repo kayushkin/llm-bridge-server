@@ -116,7 +116,7 @@ CASES = [
     # ---- controls ----
     Case(
         "CONTROL known-positive: the board this binary writes every card to is renamed",
-        [('defaultBoardName     = kanbanvocab.BoardAgentRuns', 'defaultBoardName     = "Agent run"')],
+        [('defaultBoardName     = boardvocabulary.BoardAgentRuns', 'defaultBoardName     = "Agent run"')],
     ),
     Case(
         "CONTROL known-negative: reword the -board usage string",
@@ -187,20 +187,38 @@ CASES = [
         "-session ships pinned to one id: every tick classifies that one session and ignores the sweep",
         [('fs.StringVar(&c.OneSession, "session", "",', 'fs.StringVar(&c.OneSession, "session", "sess-1",')],
     ),
+    # -kanban-url went with llm-bridge-server@0ba05fe0: the board is a path
+    # under -bridge-url, derived where run opens the issues client.
     Case(
-        "-kanban-url points at noteboard: every card read and write goes to the wrong service",
-        [('DefaultKanbanStoreURL    = "http://localhost:8305"', 'DefaultKanbanStoreURL    = "http://localhost:8191"')],
+        "the issues client is opened on the notes path: every card read and write goes to the wrong service",
+        [('kc := issuesclient.New(bridgestores.IssuesURL(cfg.BridgeURL))',
+          'kc := issuesclient.New(bridgestores.NotesURL(cfg.BridgeURL))')],
+        expected_unnoticed="no test enters the part of run that opens the issues client: run derives "
+                           "the address inline, after the model-role read, and the tests drive "
+                           "parseFlags and the classify steps around it. A real hole, opened when "
+                           "llm-bridge-server@0ba05fe0 replaced -kanban-url (whose default the flag "
+                           "tests pinned) with this derivation. email-classifier derives its store "
+                           "addresses in parseFlags and pins them there; doing the same here is a "
+                           "production change. Falsified by a test that reads the issues address "
+                           "this binary opens its client on.",
     ),
     Case(
         "-bridge-url points at kanban-store: no session is ever listed, so no tick classifies anything",
-        [('DefaultBridgeURL    = "http://localhost:8160"', 'DefaultBridgeURL    = "http://localhost:8305"')],
+        # workersettings' default, the one this binary's registry reads. The
+        # scheduler's own DefaultBridgeURL in config/settings.go (aligned with
+        # four spaces) is not read by this binary; aiming here at it made the
+        # row edit a value nothing under test uses.
+        [('DefaultBridgeURL = "http://localhost:8160"', 'DefaultBridgeURL = "http://localhost:8305"')],
     ),
     # Two rows deleted on 2026-09-25 with their mechanism: -auth-store-url and
     # -auth-token existed to resolve an Anthropic key for a direct API call, and
     # bd8c36a replaced that call with llm-bridge-server's oneshot route.
+    # SCHEDULER_URL went with llm-bridge-server@0ba05fe0: -register reaches the
+    # scheduler at its path under -bridge-url.
     Case(
-        "SCHEDULER_URL's default drifts to the kanban-store port: -register POSTs the job to the wrong service",
-        [('DefaultSchedulerURL      = "http://localhost:8092"', 'DefaultSchedulerURL      = "http://localhost:8305"')],
+        "-register derives the scheduler's address as the issues path: the job is POSTed to the wrong service",
+        [('schedulerjobs.RegisterIfAbsent(bridgestores.SchedulerURL(cfg.BridgeURL), schedulerJob(cfg))',
+          'schedulerjobs.RegisterIfAbsent(bridgestores.IssuesURL(cfg.BridgeURL), schedulerJob(cfg))')],
     ),
 
     # ---- the wiring: which setting feeds which field ----
@@ -208,21 +226,34 @@ CASES = [
     # Nothing downstream would reject a swap. Every setting is read with
     # settings.String and lands in a string field, so the compiler cannot tell
     # the kanban-store URL from the bridge URL or the model id.
+    # The two rows below were swaps between the -kanban-url, -bridge-url and
+    # SCHEDULER_URL settings until llm-bridge-server@0ba05fe0 left one address.
+    # The same mix-up survives as a store client handed the bridge's root
+    # instead of the store's path under it: both are base URLs.
     Case(
-        "-kanban-url reads the bridge URL setting: both are base URLs and the compiler cannot tell them apart",
-        [('settings.String(schedulerconfig.SettingKanbanStoreURL), "kanban-store base URL"',
-          'settings.String(schedulerconfig.SettingBridgeURL), "kanban-store base URL"')],
+        "the issues client is opened on the bridge's root, not its issues path: both are base URLs "
+        "and the compiler cannot tell them apart",
+        [('kc := issuesclient.New(bridgestores.IssuesURL(cfg.BridgeURL))',
+          'kc := issuesclient.New(cfg.BridgeURL)')],
+        expected_unnoticed="no test enters the part of run that opens the issues client: run derives "
+                           "the address inline, after the model-role read, and the tests drive "
+                           "parseFlags and the classify steps around it. A real hole, opened when "
+                           "llm-bridge-server@0ba05fe0 replaced -kanban-url (whose default the flag "
+                           "tests pinned) with this derivation. email-classifier derives its store "
+                           "addresses in parseFlags and pins them there; doing the same here is a "
+                           "production change. Falsified by a test that reads the issues address "
+                           "this binary opens its client on.",
     ),
     Case(
-        "-register's scheduler URL is read from the kanban-store setting: the job is POSTed to kanban-store",
-        [('c.SchedulerURL = settings.String(schedulerconfig.SettingSchedulerURL)',
-          'c.SchedulerURL = settings.String(schedulerconfig.SettingKanbanStoreURL)')],
+        "-register is handed the bridge's root, not the scheduler's path under it: the job is POSTed to the wrong route",
+        [('schedulerjobs.RegisterIfAbsent(bridgestores.SchedulerURL(cfg.BridgeURL), schedulerJob(cfg))',
+          'schedulerjobs.RegisterIfAbsent(cfg.BridgeURL, schedulerJob(cfg))')],
     ),
     Case(
         "run reads the email classifier's stored role instead of its own: every classify call "
         "asks for the default tier, and a change on the settings page moves the wrong binary",
-        [('schedulersettings.ReadModelRole(ctx, cfg.SchedulerURL, schedulerconfig.SettingKanbanClassifierModelRole)',
-          'schedulersettings.ReadModelRole(ctx, cfg.SchedulerURL, schedulerconfig.SettingEmailClassifierModelRole)')],
+        [('schedulersettings.ReadModelRole(ctx, bridgestores.SchedulerURL(cfg.BridgeURL), schedulerconfig.SettingKanbanClassifierModelRole)',
+          'schedulersettings.ReadModelRole(ctx, bridgestores.SchedulerURL(cfg.BridgeURL), schedulerconfig.SettingEmailClassifierModelRole)')],
         expected_unnoticed="no test enters the part of run that reads the role: it is an HTTP read of "
                            "the scheduler's stored settings, done after the flags parse and before the "
                            "sweep, and the tests drive parseFlags and classify around it. A real hole, "
@@ -263,8 +294,10 @@ CASES = [
         [('schedulerJobName     = "kanban-classifier-tick"', 'schedulerJobName     = "kanban-classifier"')],
     ),
     Case(
-        "the registered command drops the binary path: the job runs the scheduler URL as a shell command",
-        [('Command:     cfg.BinaryPath,', 'Command:     cfg.SchedulerURL,')],
+        # The replacement was cfg.SchedulerURL until llm-bridge-server@0ba05fe0
+        # removed that field; the bridge URL is the one URL string left in cfg.
+        "the registered command drops the binary path: the job runs the bridge URL as a shell command",
+        [('Command:     cfg.BinaryPath,', 'Command:     cfg.BridgeURL,')],
     ),
 
     # ---- the two guards, and the property that makes the seam usable ----
@@ -660,8 +693,8 @@ CASES = [
     ),
     Case(
         'an unrecognized state lands in Done instead of defaulting to In Progress',
-        [('\tcase "abandoned":\n\t\treturn kanbanvocab.ColumnFailed\n\tdefault:\n\t\treturn kanbanvocab.ColumnInProgress',
-          '\tcase "abandoned":\n\t\treturn kanbanvocab.ColumnFailed\n\tdefault:\n\t\treturn kanbanvocab.ColumnDone')],
+        [('\tcase "abandoned":\n\t\treturn boardvocabulary.ColumnFailed\n\tdefault:\n\t\treturn boardvocabulary.ColumnInProgress',
+          '\tcase "abandoned":\n\t\treturn boardvocabulary.ColumnFailed\n\tdefault:\n\t\treturn boardvocabulary.ColumnDone')],
     ),
     Case(
         'normalizeTitle drops digits, so two titles differing only by a number dedupe into one',

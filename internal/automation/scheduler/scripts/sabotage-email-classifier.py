@@ -175,6 +175,9 @@ TARGETS = [
     binary("email-classifier") / "main.go",
     SHARED / "workersettings" / "workersettings.go",
     SCHEDULER / "config" / "settings.go",
+    # The model a run files with is a model role the scheduler seeds; its
+    # default is declared here since the -model flag went (llm-bridge-server@0ba05fe0).
+    SCHEDULER / "config" / "model_roles.go",
 ]
 PACKAGES = [package(binary("email-classifier"))]
 
@@ -186,8 +189,10 @@ CASES = [
         [('if !c.ListVocabularies && c.BoardID == "" {', 'if false && c.BoardID == "" {')],
     ),
     Case(
-        "CONTROL known-negative: reword the -mail-token usage string",
-        [('"mailstack bearer token"', '"Bearer token presented to mailstack on every request."')],
+        # Re-aimed from the -mail-token usage string on 2026-11-29: that flag went
+        # when every store moved under -bridge-url (llm-bridge-server@0ba05fe0).
+        "CONTROL known-negative: reword the -dry-run usage string",
+        [('"Classify but write nothing to the board."', '"Classify every message, but leave the board exactly as it was."')],
         expected_unnoticed="flag usage text for a human reading -h. No test reads it, and nothing "
                            "downstream parses it. This control is what proves the rows below redden "
                            "on the VALUES that ship and not on the source lines carrying them. "
@@ -221,13 +226,28 @@ CASES = [
     ),
 
     # ---- the two values that decide what a tick costs ----
+    # The -model flag and DefaultEmailClassifierModel went with
+    # llm-bridge-server@0ba05fe0: run reads the filing model ROLE from the
+    # scheduler's stored settings, and the scheduler seeds its default. The two
+    # rows below ask the same two questions of where the choice lives now.
     Case(
-        "-model drifts to the cheap model the sibling classifiers use: quality falls, nothing fails",
-        [('"model", settings.String(schedulerconfig.SettingModel)', '"model", "claude-haiku-4-5"')],
+        "filing reads the merge pass's stored role instead of its own: every filing call "
+        "asks for the balanced tier, and a change on the settings page moves the wrong pass",
+        [('cfg.FilingModelRole, err = schedulersettings.ReadModelRole(ctx, cfg.SchedulerURL, schedulerconfig.SettingEmailClassifierModelRole)',
+          'cfg.FilingModelRole, err = schedulersettings.ReadModelRole(ctx, cfg.SchedulerURL, schedulerconfig.SettingEmailClassifierMergeModelRole)')],
+        expected_unnoticed="no test enters the part of run that reads the roles: it is an HTTP read of "
+                           "the scheduler's stored settings, done after the board is found and before "
+                           "the first message is fetched, and the tests drive parseFlags and the "
+                           "filing steps around it. A real hole, declared rather than hidden, the same "
+                           "one sabotage-kanban-classifier.py declares; closing it means moving the key "
+                           "choice somewhere a test can reach, which is a production change. Falsified "
+                           "by a test that runs run, or the reads, against a fake scheduler and checks "
+                           "which key each asked for.",
     ),
     Case(
-        "DefaultEmailClassifierModel itself drifts to a more expensive model: same work, several times the bill",
-        [('DefaultEmailClassifierModel = "claude-sonnet-4-6"', 'DefaultEmailClassifierModel = "claude-opus-4-1"')],
+        "the seeded filing role drifts from default to best: same work, several times the bill, nothing fails",
+        [('DefaultEmailClassifierModelRole = string(msg.ModelRoleDefault)',
+          'DefaultEmailClassifierModelRole = string(msg.ModelRoleBest)')],
     ),
     Case(
         "-max drifts 50 -> 5: the backlog drains ten times slower and no tick ever says so",
@@ -248,34 +268,40 @@ CASES = [
     # reads. TestTheFlagsTheBoardReplacedAreGone pins that it stays gone.
     Case(
         "-board-id ships with a value: every host pins the same board, which exists on none of them",
-        [('"board-id", settings.String(schedulerconfig.SettingEmailBoardID)', '"board-id", "email-board"')],
+        [('"board-id", settings.String(workersettings.SettingEmailBoardID)', '"board-id", "email-board"')],
+    ),
+    # -kanban-url and -mail-url went with llm-bridge-server@0ba05fe0: every
+    # store is a path under -bridge-url, derived in parseFlags. A row about a
+    # store's address now edits that derivation.
+    Case(
+        "the issues address is derived as the notes path: the board read that every other step depends on goes to notes",
+        [('c.IssuesURL = bridgestores.IssuesURL(c.BridgeURL)', 'c.IssuesURL = bridgestores.NotesURL(c.BridgeURL)')],
     ),
     Case(
-        "-kanban-url points at noteboard: the board read that every other step depends on",
-        [('DefaultKanbanStoreURL    = "http://localhost:8305"', 'DefaultKanbanStoreURL    = "http://localhost:8191"')],
-    ),
-    Case(
-        "-mail-url points at kanban-store: no message is ever fetched",
-        [('DefaultMailstackURL      = "http://localhost:8195"', 'DefaultMailstackURL      = "http://localhost:8305"')],
+        "the mail address is derived as the issues path: no message is ever fetched",
+        [('c.MailURL = bridgestores.MailURL(c.BridgeURL)', 'c.MailURL = bridgestores.IssuesURL(c.BridgeURL)')],
     ),
     Case(
         "-bridge-url points at auth-store: the agent-ownership gate cannot resolve a session",
-        [('DefaultBridgeURL    = "http://localhost:8160"', 'DefaultBridgeURL    = "http://localhost:8303"')],
+        # workersettings' default, the one this binary's registry reads. The
+        # scheduler's own DefaultBridgeURL in config/settings.go (aligned with
+        # four spaces) is not read by this binary; aiming here at it made the
+        # row edit a value nothing under test uses.
+        [('DefaultBridgeURL = "http://localhost:8160"', 'DefaultBridgeURL = "http://localhost:8303"')],
     ),
     # "-auth-store-url points at llm-bridge" was deleted 2026-09-26: the binary
     # no longer resolves a provider key itself. Model calls go through
     # llm-bridge-server, so there is no auth-store address left to drift.
 
     # ---- the wiring: nine variables, seven of them interchangeable strings ----
+    # "the mailstack token is read from the kanban service token" was deleted
+    # 2026-11-29: since llm-bridge-server@0ba05fe0 the binary presents one
+    # principal token to the bridge for every store, so there is no second
+    # token to read in its place.
     Case(
-        "the mailstack token is read from the kanban service token: mailstack answers every fetch 401",
-        [('mailToken := settings.String(schedulerconfig.SettingMailstackToken)',
-          'mailToken := settings.String(schedulerconfig.SettingKanbanStoreServiceToken)')],
-    ),
-    Case(
-        "MAILSTACK_URL is read into the kanban field: the two endpoints trade places",
-        [('"kanban-url", settings.String(schedulerconfig.SettingKanbanStoreURL)',
-          '"kanban-url", settings.String(schedulerconfig.SettingMailstackURL)')],
+        "the issues and mail addresses trade places: the board read goes to mailstack and the mail fetch to issues",
+        [('c.IssuesURL = bridgestores.IssuesURL(c.BridgeURL)', 'c.IssuesURL = bridgestores.MailURL(c.BridgeURL)'),
+         ('c.MailURL = bridgestores.MailURL(c.BridgeURL)', 'c.MailURL = bridgestores.IssuesURL(c.BridgeURL)')],
     ),
     Case(
         "the board id is read from the wrong variable: a pinned board silently unpins",
@@ -291,8 +317,8 @@ CASES = [
     # servicesettings, outside this repo. TestAnUnsetVariableFallsBackAndASetOneDoesNot
     # still pins the behavior from this side.
     Case(
-        "SCHEDULER_URL falls back to the kanban port: -register posts the job to the wrong service",
-        [('DefaultSchedulerURL      = "http://localhost:8092"', 'DefaultSchedulerURL      = "http://localhost:8305"')],
+        "the scheduler address is derived as the issues path: -register posts the job to the wrong service",
+        [('c.SchedulerURL = bridgestores.SchedulerURL(c.BridgeURL)', 'c.SchedulerURL = bridgestores.IssuesURL(c.BridgeURL)')],
     ),
     Case(
         "the registered command loses its bin segment: the job scheduler creates cannot exec",

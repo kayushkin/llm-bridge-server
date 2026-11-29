@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/kayushkin/llm-bridge/servicesettings"
+
+	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 )
 
 // The defaults that ship, and the wiring that carries them to the tick.
@@ -179,7 +181,10 @@ func TestEveryNoOpSwitchShipsOff(t *testing.T) {
 //
 // The model role is the larger of the two. It is the scheduler's stored
 // setting, read by run, so no flag or variable of this binary may set it: a
-// second source would silently beat the settings page.
+// second source would silently beat the settings page. The scheduler seeds
+// that setting from schedulerconfig's default, so a default that drifted to a
+// frontier role would multiply the bill for the same work with nothing
+// failing; the two seeds are pinned here, where this binary's spend is.
 func TestTheTwoValuesThatDecideSpend(t *testing.T) {
 	cfg, err := parseFlags(nil, noEnvironment, "/home/someone")
 	if err != nil {
@@ -187,6 +192,12 @@ func TestTheTwoValuesThatDecideSpend(t *testing.T) {
 	}
 	if cfg.FilingModelRole != "" || cfg.MergeModelRole != "" {
 		t.Errorf("parseFlags set a model role (%q, %q); only run, reading the scheduler's settings, may", cfg.FilingModelRole, cfg.MergeModelRole)
+	}
+	if schedulerconfig.DefaultEmailClassifierModelRole != "default" {
+		t.Errorf("schedulerconfig.DefaultEmailClassifierModelRole is %q, want \"default\": filing runs every 15 minutes and a drift here is a silent bill", schedulerconfig.DefaultEmailClassifierModelRole)
+	}
+	if schedulerconfig.DefaultEmailClassifierMergeModelRole != "balanced" {
+		t.Errorf("schedulerconfig.DefaultEmailClassifierMergeModelRole is %q, want \"balanced\"", schedulerconfig.DefaultEmailClassifierMergeModelRole)
 	}
 	for _, flagName := range []string{"-model", "-merge-model"} {
 		if _, err := parseFlags([]string{flagName, "balanced"}, noEnvironment, "/home/someone"); err == nil {
