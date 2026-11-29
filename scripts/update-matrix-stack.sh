@@ -48,22 +48,36 @@ compose() { docker compose --project-directory "$MULTICHAT_COMPOSE_DIR" "$@"; }
 container_of() { compose ps --all --format json "$1" | jq -rs '.[0].Name // empty'; }
 
 changed_services=()
+# The services this run has stopped. Only these have anything to roll back: a
+# failure before the first stop leaves every container on the image it ran.
+stopped_services=()
 declare -A old_image_id=()
 
 file_todo() {
   local reason=$1 rollback=""
-  for service in "${changed_services[@]}"; do
+  for service in "${stopped_services[@]}"; do
     local image
     image=$(compose config --format json | jq -r --arg s "$service" '.services[$s].image')
     rollback+="
 - \`$service\`: \`docker compose stop $service\`; restore each archive \`$backup_dir/$service-*.tgz\` (named for the volume, or the bind path with / as _; inside, the mount sits under its own base name) over the mount, as root with \`tar xzpf\`; \`docker tag ${image%:*}:before-$stamp $image\`; \`docker compose up -d $service\`."
   done
+  local rollback_heading
+  if (( ${#stopped_services[@]} == 0 )); then
+    rollback_heading="Nothing to roll back: the run stopped no container, so every service still runs the image it ran before. The next weekly run tries again."
+  else
+    rollback_heading="Roll back, in \`$MULTICHAT_COMPOSE_DIR\`:"
+  fi
   local body
   body="The weekly Synapse and bridge update (\`scripts/update-matrix-stack.sh\` in repo multichat) failed on $stamp: $reason
 
-Changed services: ${changed_services[*]:-none}. Backup: \`$backup_dir\`.
+Changed services: ${changed_services[*]:-none}. Stopped by this run: ${stopped_services[*]:-none}. Backup: \`$backup_dir\`.
 
-Roll back, in \`$MULTICHAT_COMPOSE_DIR\`:$rollback
+$rollback_heading$rollback
+
+Free space where the backup goes:
+\`\`\`
+$(df -h "$MATRIX_BACKUP_DIR" 2>&1)
+\`\`\`
 
 Run output:
 \`\`\`
@@ -119,13 +133,14 @@ if [[ $dry_run == yes ]]; then
   exit 0
 fi
 
-mkdir -p "$backup_dir"
+mkdir -p "$backup_dir" || fail "cannot create $backup_dir"
 for service in "${changed_services[@]}"; do
   container=$(container_of "$service")
   image=$(compose config --format json | jq -r --arg s "$service" '.services[$s].image')
   docker tag "${old_image_id[$service]}" "${image%:*}:before-$stamp"
   mounts=$(docker inspect -f '{{json .Mounts}}' "$container")
   compose stop "$service"
+  stopped_services+=("$service")
   # The old image archives its own data: every image here has tar, and it needs
   # nothing pulled. Media and logs are left out: no upgrade migrates them, and
   # Synapse's 4 GB media store would keep it down for minutes, while mautrix-discord
