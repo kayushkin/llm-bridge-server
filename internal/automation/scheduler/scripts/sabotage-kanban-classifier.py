@@ -92,22 +92,24 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sabotage import REPO, Case, score  # noqa: E402
+from sabotage import Case, score  # noqa: E402
+from consolidated_layout import SCHEDULER, SHARED, binary, package  # noqa: E402
 
 # The defaults and the variable names this binary starts with live in
-# internal/config since configuration moved to llm-bridge/servicesettings, so a
-# row about a shipped value has to edit them there. PACKAGES stays the one
-# binary: the question is whether ITS tests notice, not internal/config's.
+# workersettings and the scheduler's config since configuration moved to
+# llm-bridge/servicesettings, so a row about a shipped value has to edit them
+# there. PACKAGES stays the one binary: the question is whether ITS tests
+# notice, not the settings packages'.
 TARGETS = [
-    REPO / "cmd/kanban-classifier/main.go",
-    REPO / "internal/config/jobs.go",
-    REPO / "internal/config/model_roles.go",
-    REPO / "internal/config/settings.go",
+    binary("kanban-classifier") / "main.go",
+    SHARED / "workersettings" / "workersettings.go",
+    SCHEDULER / "config" / "model_roles.go",
+    SCHEDULER / "config" / "settings.go",
     # The digest's cuts are all textcut.TruncateToByteBudgetOnRuneBoundary, so
     # the row that cuts from the wrong end has to edit it there.
-    REPO / "internal/textcut/textcut.go",
+    SHARED / "textcut" / "textcut.go",
 ]
-PACKAGES = ["./cmd/kanban-classifier/"]
+PACKAGES = [package(binary("kanban-classifier"))]
 
 
 CASES = [

@@ -28,9 +28,12 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
-MAIN = REPO / "cmd" / "kanban-dispatcher" / "main.go"
-PKG = "./cmd/kanban-dispatcher/"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from consolidated_layout import MODULE, binary, package  # noqa: E402
+
+REPO = MODULE
+MAIN = binary("kanban-dispatcher") / "main.go"
+PKG = package(binary("kanban-dispatcher"))
 
 
 def silence(message_start):

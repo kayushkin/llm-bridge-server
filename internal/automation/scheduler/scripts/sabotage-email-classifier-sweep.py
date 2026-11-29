@@ -71,10 +71,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sabotage import REPO, Case, score  # noqa: E402
+from sabotage import Case, score  # noqa: E402
+from consolidated_layout import binary, package  # noqa: E402
 
-TARGETS = [REPO / "cmd/email-classifier/sweep.go"]
-PACKAGES = ["./cmd/email-classifier/"]
+TARGETS = [binary("email-classifier") / "sweep.go"]
+PACKAGES = [package(binary("email-classifier"))]
 
 
 CASES = [

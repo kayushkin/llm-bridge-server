@@ -238,9 +238,11 @@ from sabotage import (  # noqa: E402
     _sabotage_session,
     score,
 )
+from consolidated_layout import MODULE, SHARED, package  # noqa: E402
 
-TARGET = REPO / "internal/kanbanclient/client.go"
-PACKAGES = ["./internal/kanbanclient/"]
+# The scheduler repo's internal/kanbanclient is workers/shared/issuesclient here.
+TARGET = SHARED / "issuesclient" / "client.go"
+PACKAGES = [package(SHARED / "issuesclient")]
 
 
 # Messages these tests emit from a t.Fatal that only asserts the call under test
@@ -386,7 +388,7 @@ HELPER_ASSERTIONS = {
 # unrelated helpers in front of the reverse direction. The 296th pass's audit
 # met the mirror of this and reported live markers as dead by narrowing to
 # PACKAGES alone, on a scorer whose guards print from a helper package.
-SUITE_DIRS = ["internal/kanbanclient"]
+SUITE_DIRS = [str((SHARED / "issuesclient").relative_to(MODULE))]
 
 GO_FAILURE_CALL = re.compile(r"\bt\.(?:Fatalf|Fatal|Errorf|Error)\(")
 GO_FUNC_DECL = re.compile(r"^func\s+(?:\([^)]*\)\s*)?(?P<name>\w+)\s*\(")

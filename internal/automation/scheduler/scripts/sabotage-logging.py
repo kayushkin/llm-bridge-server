@@ -75,13 +75,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sabotage import (  # noqa: E402
     REPO, Case, _apply_case, _run_tests, _sabotage_session, score,
 )
+from consolidated_layout import SCHEDULER, package  # noqa: E402
 
-REPO = Path(__file__).resolve().parent.parent
 TARGETS = [
-    REPO / "internal" / "logging" / "logging.go",
-    REPO / "internal" / "runstatus" / "runstatus.go",
+    SCHEDULER / "logging" / "logging.go",
+    SCHEDULER / "runstatus" / "runstatus.go",
 ]
-PACKAGES = ["./internal/logging/...", "./internal/runstatus/..."]
+PACKAGES = [package(SCHEDULER / "logging") + "...", package(SCHEDULER / "runstatus") + "..."]
 
 CASES = [
     Case(
@@ -340,7 +340,7 @@ def guard_only(messages):
 # file, and a scan reading only _test.go reports them as naming nothing.
 SUITE_FILES = sorted(
     path
-    for directory in (REPO / "internal" / "logging", REPO / "internal" / "runstatus")
+    for directory in (SCHEDULER / "logging", SCHEDULER / "runstatus")
     for path in directory.glob("*.go"))
 
 # Failure formats printed from a non-Test function that are assertions rather

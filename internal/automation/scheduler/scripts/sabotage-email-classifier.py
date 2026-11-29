@@ -164,17 +164,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sabotage import (  # noqa: E402
     REPO, Case, _apply_case, _run_tests, _sabotage_session, score,
 )
+from consolidated_layout import SCHEDULER, SHARED, binary, package  # noqa: E402
 
 # The flag defaults and the environment wiring moved out of main.go into the
-# settings registry at e6bcf96, so the two internal/config files that declare
-# them are targets too. PACKAGES stays this binary's own: the rows ask whether
-# ITS tests notice a drifted value, not whether internal/config's do.
+# settings registry at e6bcf96, so the two files that declare them
+# (workersettings and the scheduler's config) are targets too. PACKAGES stays
+# this binary's own: the rows ask whether ITS tests notice a drifted value, not
+# whether the settings packages' do.
 TARGETS = [
-    REPO / "cmd/email-classifier/main.go",
-    REPO / "internal/config/jobs.go",
-    REPO / "internal/config/settings.go",
+    binary("email-classifier") / "main.go",
+    SHARED / "workersettings" / "workersettings.go",
+    SCHEDULER / "config" / "settings.go",
 ]
-PACKAGES = ["./cmd/email-classifier/"]
+PACKAGES = [package(binary("email-classifier"))]
 
 
 CASES = [

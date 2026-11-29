@@ -35,9 +35,12 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
-MAIN = REPO / "cmd" / "kanban-scoper" / "main.go"
-PKG = "./cmd/kanban-scoper/"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from consolidated_layout import MODULE, binary, package  # noqa: E402
+
+REPO = MODULE
+MAIN = binary("kanban-scoper") / "main.go"
+PKG = package(binary("kanban-scoper"))
 
 # name -> (old, new, expectation). expectation "caught" = at least one test must
 # go red; "survives" = the suite must stay green.

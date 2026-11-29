@@ -34,10 +34,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sabotage import REPO, Case, score  # noqa: E402
+from sabotage import Case, score  # noqa: E402
+from consolidated_layout import binary, package  # noqa: E402
 
-TARGET = REPO / "cmd/ask/main.go"
-PACKAGES = ["./cmd/ask/"]
+TARGET = binary("ask") / "main.go"
+PACKAGES = [package(binary("ask"))]
 
 DRY_RUN_REPORT = ('fmt.Fprintf(out, "instance: %s\\nfrom:     %s\\nsession:  %s<ns>\\ndisplay:  %s\\n\\n--- prompt ---\\n%s\\n",')
 PUBLISH = "if err := pub.Publish(messages.BridgeInboundSubject, in); err != nil {"

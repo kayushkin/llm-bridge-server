@@ -29,9 +29,12 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
-MAIN = REPO / "cmd" / "autoworker-reviewer" / "main.go"
-PKG = "./cmd/autoworker-reviewer/"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from consolidated_layout import MODULE, binary, package  # noqa: E402
+
+REPO = MODULE
+MAIN = binary("autoworker-reviewer") / "main.go"
+PKG = package(binary("autoworker-reviewer"))
 
 # name -> (old, new, expectation). expectation "caught" = at least one test must
 # go red; "survives" = the suite must stay green.

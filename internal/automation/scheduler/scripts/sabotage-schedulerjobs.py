@@ -22,10 +22,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sabotage import REPO, Case, score  # noqa: E402
+from sabotage import Case, score  # noqa: E402
+from consolidated_layout import SHARED, package  # noqa: E402
 
-TARGETS = [REPO / "internal/schedulerjobs/schedulerjobs.go"]
-PACKAGES = ["./internal/schedulerjobs/"]
+TARGETS = [SHARED / "schedulerjobs" / "schedulerjobs.go"]
+PACKAGES = [package(SHARED / "schedulerjobs")]
 
 
 CASES = [

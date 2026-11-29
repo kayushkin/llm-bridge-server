@@ -14,8 +14,11 @@ being edited (card cdb2e1fc).
 """
 import pathlib, subprocess, sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
-CMD = "cmd/reminder-coordinator/main.go"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from consolidated_layout import MODULE, binary, package  # noqa: E402
+
+REPO = MODULE
+CMD = str((binary("reminder-coordinator") / "main.go").relative_to(MODULE))
 
 # (arm name, file, find, replace, test that MUST go red)
 ARMS = [
@@ -51,7 +54,7 @@ ARMS = [
   "TestMainExitsWithTheStatusRunReturned"),
 ]
 
-PKG = "./cmd/reminder-coordinator"
+PKG = package(binary("reminder-coordinator"))
 
 
 def run_test(pkg, name):

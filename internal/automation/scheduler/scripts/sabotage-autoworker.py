@@ -116,14 +116,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sabotage import REPO, Case, score  # noqa: E402
+from sabotage import Case, score  # noqa: E402
+from consolidated_layout import SHARED, binary, package  # noqa: E402
 
 TARGETS = [
-    REPO / "cmd/autoworker/main.go",
-    REPO / "cmd/autoworker/spend.go",
-    REPO / "internal/sessionspend/sessionspend.go",
+    binary("autoworker") / "main.go",
+    binary("autoworker") / "spend.go",
+    SHARED / "sessionspend" / "sessionspend.go",
 ]
-PACKAGES = ["./cmd/autoworker/", "./internal/sessionspend/"]
+PACKAGES = [package(binary("autoworker")), package(SHARED / "sessionspend")]
 
 
 CASES = [

@@ -10,51 +10,56 @@ import pathlib, subprocess, sys
 
 # The tree this script sits in, so it scores the checkout it was run from and
 # never a worktree somebody else parked (card cdb2e1fc).
-REPO = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from consolidated_layout import MODULE, SHARED, binary  # noqa: E402
+
+REPO = MODULE
+CLASSIFIER_MAIN = str((binary("kanban-classifier") / "main.go").relative_to(MODULE))
+DEGRADATIONS = str((SHARED / "degradations" / "degradations.go").relative_to(MODULE))
 
 # (arm name, file, find, replace, test that MUST go red)
 ARMS = [
- ("model-refusal-not-recorded", "cmd/kanban-classifier/main.go",
+ ("model-refusal-not-recorded", CLASSIFIER_MAIN,
   '\t\tdegraded.Record("session %s not classified: the model call failed", sess.SessionID)\n', "",
   "TestARefusedModelCallDegradesTheRun"),
- ("card-move-failure-not-recorded", "cmd/kanban-classifier/main.go",
+ ("card-move-failure-not-recorded", CLASSIFIER_MAIN,
   '\t\t\tdegraded.Record("session %s: card %s not moved to %q", sess.SessionID, ec.CardID, colName)\n', "",
   "TestACardThatCannotMoveDegradesTheRun"),
- ("lost-signature-not-recorded", "cmd/kanban-classifier/main.go",
+ ("lost-signature-not-recorded", CLASSIFIER_MAIN,
   '\t\tdegraded.Record("session %s: check signature not written, it will be re-classified and re-billed next tick", sess.SessionID)\n', "",
   "TestAnUnwritableSignatureDegradesTheRun"),
- ("unreadable-bridge-not-recorded", "cmd/kanban-classifier/main.go",
+ ("unreadable-bridge-not-recorded", CLASSIFIER_MAIN,
   '\t\tdegraded.Record("session %s not classified: reading its messages failed", sess.SessionID)\n', "",
   "TestAnUnreadableSessionDegradesTheRun"),
- ("unreadable-board-not-recorded", "cmd/kanban-classifier/main.go",
+ ("unreadable-board-not-recorded", CLASSIFIER_MAIN,
   '\t\tdegraded.Record("session %s not classified: list tags failed", sess.SessionID)\n', "",
   "TestAnUnreadableBoardDegradesTheRun"),
- ("a-deliberate-skip-is-recorded", "cmd/kanban-classifier/main.go",
+ ("a-deliberate-skip-is-recorded", CLASSIFIER_MAIN,
   "\tcurSig := buildSig(page.newestFinishedResponseID, eventCount)\n",
   '\tcurSig := buildSig(page.newestFinishedResponseID, eventCount)\n\tdegraded.Record("session %s: skipped", sess.SessionID)\n',
   "TestASkippedSessionIsNotAShortfall"),
- ("sweep-exits-zero-regardless", "cmd/kanban-classifier/main.go",
+ ("sweep-exits-zero-regardless", CLASSIFIER_MAIN,
   '\t// model call is one of the shortfalls the recorder holds.\n\treturn degraded.ExitCode()\n',
   '\t// model call is one of the shortfalls the recorder holds.\n\treturn 0\n',
   "TestEveryExitPathAfterTheRecorderSettlesTheVerdict"),
- ("main-drops-the-status", "cmd/kanban-classifier/main.go",
+ ("main-drops-the-status", CLASSIFIER_MAIN,
   "func main() {\n\tos.Exit(run())\n}", "func main() {\n\t_ = run()\n\tos.Exit(0)\n}",
   "TestMainExitsWithTheStatusRunReturned"),
- ("exitcode-always-zero", "internal/degradations/degradations.go",
+ ("exitcode-always-zero", DEGRADATIONS,
   "\tif !r.HasShortfall() {\n\t\treturn 0\n\t}\n\tr.Report()\n\treturn 1",
   "\tr.Report()\n\treturn 0",
   "TestSkippedAccountExitsNonZero"),
- ("report-drops-the-subject", "internal/degradations/degradations.go",
+ ("report-drops-the-subject", DEGRADATIONS,
   '\tlog.Printf("[%s] run degraded: %d shortfall(s) — %s",\n\t\tr.subject, len(r.reasons), strings.Join(r.reasons, "; "))',
   '\tlog.Printf("[classifier] run degraded: %d shortfall(s) — %s",\n\t\tlen(r.reasons), strings.Join(r.reasons, "; "))',
   "TestReportedLineNamesTheSubject"),
- ("report-lists-only-the-first", "internal/degradations/degradations.go",
+ ("report-lists-only-the-first", DEGRADATIONS,
   'strings.Join(r.reasons, "; "))', 'strings.Join(r.reasons[:1], "; "))',
   "TestReportCountsAndListsEveryReason"),
- ("a-clean-run-still-reports", "internal/degradations/degradations.go",
+ ("a-clean-run-still-reports", DEGRADATIONS,
   "\tif !r.HasShortfall() {\n\t\treturn 0\n\t}\n\tr.Report()", "\tr.Report()\n\tif !r.HasShortfall() {\n\t\treturn 0\n\t}",
   "TestCleanRunPrintsNothing"),
- ("empty-subject-tolerated", "internal/degradations/degradations.go",
+ ("empty-subject-tolerated", DEGRADATIONS,
   '\tif subject == "" {\n\t\tpanic("degradations.New: empty subject — the summary line must name the run that fell short")\n\t}\n', "",
   "TestEmptySubjectPanics"),
 ]

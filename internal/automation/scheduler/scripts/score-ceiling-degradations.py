@@ -22,9 +22,12 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
-MAIN = REPO / "cmd" / "spend-ceiling-guard" / "main.go"
-PKG = "./cmd/spend-ceiling-guard/"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from consolidated_layout import MODULE, binary, package  # noqa: E402
+
+REPO = MODULE
+MAIN = binary("spend-ceiling-guard") / "main.go"
+PKG = package(binary("spend-ceiling-guard"))
 
 # name -> (old, new, expectation). expectation "caught" = at least one test must
 # go red; "survives" = the suite must stay green.

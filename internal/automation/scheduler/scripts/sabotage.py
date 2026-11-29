@@ -54,7 +54,13 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_hold  # noqa: E402  vendored; see tree_hold.py on keeping copies identical
 
-REPO = Path(__file__).resolve().parent.parent
+# The git work tree holding this file. In a repo whose scorers sit in a top-level
+# `scripts/` this is the scripts' parent, as `parent.parent` was; in llm-bridge-server
+# they sit in internal/automation/scheduler/scripts while their targets sit under
+# internal/automation/workers, and every target must be inside REPO to be restored.
+REPO = Path(subprocess.run(
+    ["git", "rev-parse", "--show-toplevel"], cwd=Path(__file__).resolve().parent,
+    capture_output=True, text=True, check=True).stdout.strip())
 
 
 @dataclass

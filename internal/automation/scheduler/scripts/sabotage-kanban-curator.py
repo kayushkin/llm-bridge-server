@@ -43,10 +43,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sabotage import REPO, Case, score  # noqa: E402
+from sabotage import Case, score  # noqa: E402
+from consolidated_layout import binary, package  # noqa: E402
 
-TARGET = REPO / "cmd/kanban-curator/main.go"
-PACKAGES = ["./cmd/kanban-curator/"]
+TARGET = binary("kanban-curator") / "main.go"
+PACKAGES = [package(binary("kanban-curator"))]
 
 
 CASES = [
@@ -65,23 +66,23 @@ CASES = [
     # ---- wire values another program wrote ----
     Case(
         "the In Progress column name drifts",
-        [('columnInProgress   = kanbanvocab.ColumnInProgress', 'columnInProgress   = "In progress"')],
+        [('columnInProgress   = boardvocabulary.ColumnInProgress', 'columnInProgress   = "In progress"')],
     ),
     Case(
         "the Done column name drifts",
-        [('columnDone         = kanbanvocab.ColumnDone', 'columnDone         = "done"')],
+        [('columnDone         = boardvocabulary.ColumnDone', 'columnDone         = "done"')],
     ),
     Case(
         "the Failed column name drifts",
-        [('columnFailed       = kanbanvocab.ColumnFailed', 'columnFailed       = "Error"')],
+        [('columnFailed       = boardvocabulary.ColumnFailed', 'columnFailed       = "Error"')],
     ),
     Case(
         "the card-link entity type drifts",
-        [('linkTypeSession    = kanbanvocab.LinkTypeSession', 'linkTypeSession    = "bus_session"')],
+        [('linkTypeSession    = boardvocabulary.LinkTypeSession', 'linkTypeSession    = "bus_session"')],
     ),
     Case(
         "the entity type the review tag hangs on drifts",
-        [('entityTypeSession = kanbanvocab.EntityTypeSession', 'entityTypeSession = "sessions"')],
+        [('entityTypeSession = boardvocabulary.EntityTypeSession', 'entityTypeSession = "sessions"')],
     ),
     Case(
         "the review-settled tag drifts from what the reviewer writes",
@@ -123,8 +124,8 @@ CASES = [
           "\t\t\ttarget, targetName = failedCol, columnFailed\n\t\tcase state == \"error\""),
          # Second edit: without it doneCol is orphaned and the case reports a
          # compile error instead of a score.
-         ("var inProgress []kanbanclient.CardView",
-          "_ = doneCol\n\tvar inProgress []kanbanclient.CardView")],
+         ("var inProgress []issuesclient.CardView",
+          "_ = doneCol\n\tvar inProgress []issuesclient.CardView")],
     ),
     Case(
         "a failed session closes to Done instead of Failed",
@@ -282,7 +283,7 @@ CASES = [
     Case(
         "a board that no longer exists is not refused",
         [("return nil, fmt.Errorf(\"board %s does not exist — refusing to create a replacement, since a second board is exactly the fork pinning the id prevents\", boardID)",
-          "return &kanbanclient.Board{ID: boardID}, nil")],
+          "return &issuesclient.Board{ID: boardID}, nil")],
     ),
 
     # ---- -register ----
