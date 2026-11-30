@@ -711,7 +711,7 @@ export interface MessageTrigger {
   /**
    * RecipientUserID is multichat's id for the person: the bridge puppet id,
    * e.g. @whatsapp_15551234567:chat.kayushkin.com, from multichat's
-   * GET /api/contacts/unified. RecipientDisplayName is for display only and
+   * GET /contacts/unified. RecipientDisplayName is for display only and
    * is never read back to find the person.
    */
   recipient_user_id: string;

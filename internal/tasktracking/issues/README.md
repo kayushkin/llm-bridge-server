@@ -920,7 +920,7 @@ curl -X POST localhost:8305/api/boards/$BOARD/message-triggers -d '{
   label, which is renameable. The response carries `priority_label` for display.
   A value that is not a rung is a 400 naming the rungs.
 - **`recipient_user_id`** is multichat's id for the person, the bridge puppet id from
-  multichat's `GET /api/contacts/unified`. `recipient_display_name` is display only.
+  multichat's `GET /contacts/unified`. `recipient_display_name` is display only.
 - **`message_template`** is a Go `text/template` over `CardID`, `Title`, `BoardName`,
   `ColumnName`, `FromColumnName`, `PriorityLabel`, `EventKind`, `Actor`, `Summary`,
   `AssigneeIDs`, `OccurredAt`. A template that does not parse is a 400; a field it
