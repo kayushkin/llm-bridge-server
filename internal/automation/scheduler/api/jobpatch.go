@@ -16,17 +16,19 @@ import (
 // cannot carry is a field the API silently refuses to change.
 // TestJobPatchRequestCoversEveryPatchableColumn holds the two in step.
 type jobPatchRequest struct {
-	Name         *string `json:"name"`
-	Description  *string `json:"description"`
-	Schedule     *string `json:"schedule"`
-	Command      *string `json:"command"`
-	Type         *string `json:"type"`
-	Agent        *string `json:"agent"`
-	Prompt       *string `json:"prompt"`
-	ModelRole    *string `json:"model_role"`
-	Orchestrator *string `json:"orchestrator"`
-	SessionID    *string `json:"session_id"`
-	WorkspaceID  *string `json:"workspace_id"`
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	Schedule    *string `json:"schedule"`
+	Command     *string `json:"command"`
+	Type        *string `json:"type"`
+	Agent       *string `json:"agent"`
+	Prompt      *string `json:"prompt"`
+	ModelRole   *string `json:"model_role"`
+	// SessionPrincipalID is the principal the job's sessions run as.
+	SessionPrincipalID *string `json:"session_principal_id"`
+	Orchestrator       *string `json:"orchestrator"`
+	SessionID          *string `json:"session_id"`
+	WorkspaceID        *string `json:"workspace_id"`
 	// EventTrigger is raw so that null, which removes the trigger, differs
 	// from leaving the field out: a pointer decodes both as nil.
 	EventTrigger json.RawMessage `json:"event_trigger"`
@@ -59,11 +61,13 @@ func (r jobPatchRequest) toJobPatch() (db.JobPatch, error) {
 		Prompt:       r.Prompt,
 		ModelRole:    r.ModelRole,
 		Orchestrator: r.Orchestrator,
-		SessionID:    r.SessionID,
-		WorkspaceID:  r.WorkspaceID,
-		EventTrigger: eventTrigger,
-		TimeoutSecs:  r.TimeoutSecs,
-		Enabled:      r.Enabled,
+
+		SessionPrincipalID: r.SessionPrincipalID,
+		SessionID:          r.SessionID,
+		WorkspaceID:        r.WorkspaceID,
+		EventTrigger:       eventTrigger,
+		TimeoutSecs:        r.TimeoutSecs,
+		Enabled:            r.Enabled,
 	}, nil
 }
 
@@ -79,6 +83,7 @@ func applyJobPatch(job db.Job, patch db.JobPatch) db.Job {
 	assign(&job.Agent, patch.Agent)
 	assign(&job.Prompt, patch.Prompt)
 	assign(&job.ModelRole, patch.ModelRole)
+	assign(&job.SessionPrincipalID, patch.SessionPrincipalID)
 	assign(&job.Orchestrator, patch.Orchestrator)
 	assign(&job.SessionID, patch.SessionID)
 	assign(&job.WorkspaceID, patch.WorkspaceID)

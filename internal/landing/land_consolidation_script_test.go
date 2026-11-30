@@ -101,6 +101,8 @@ func madeUpHost(t *testing.T) (root, settings string) {
 	// A rewrite of one agent job's prompt, written against the text it holds.
 	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.before"), madeUpPromptBefore, 0o600)
 	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.after"), madeUpPromptAfter, 0o600)
+	writeFile(t, filepath.Join(root, "prompt-sections", "prompt_section_7.body.before"), madeUpSectionBefore, 0o600)
+	writeFile(t, filepath.Join(root, "prompt-sections", "prompt_section_7.body.after"), madeUpSectionAfter, 0o600)
 	writeFile(t, filepath.Join(root, "nginx", "site"), "location /api/principals/ { proxy_pass http://127.0.0.1:18314/; }\n", 0o644)
 	// A repository that renders its own nginx site from the settings file
 	// switch-callers writes: the stand-in installer records what it read.
@@ -339,6 +341,7 @@ func onlyRecords(t *testing.T, settings string, keep ...string) {
 		t.Fatal(err)
 	}
 	repeatable := []string{"STORE=", "UNIT_TO_STOP=", "PAUSE_UNIT=", "BRIDGE_SETTING=", "SECRET=", "BACKGROUND_SETTING=", "SERVICE_PRINCIPAL=",
+		"NARROW_SERVICE_PRINCIPAL=", "SCHEDULER_JOB_SESSION_PRINCIPAL=", "PROMPT_SECTION_REWRITE=",
 		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "NGINX_SITE_INSTALL=", "VERIFY_ROUTE=", "POSTGRES_SETTING=", "SCHEDULER_JOB_CREATE="}
 	var lines []string
 	for _, line := range strings.Split(string(content), "\n") {

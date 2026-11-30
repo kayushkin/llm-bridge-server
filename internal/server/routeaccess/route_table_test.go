@@ -40,6 +40,16 @@ var whoMayCallRoute = map[RouteAccessClass]string{
 	RoutePrincipalManagesOwnLoginSessions:             "principal, own logins only",
 	RoutePrincipalActsThroughPeerConnection:           "principal, named to the connected server",
 	RoutePrincipalSeesPeerConnectionsItMayCallThrough: "principal, connections it may call through only",
+	RouteAdministratorOrGrantHolder:                   "operator, or a holder of the grant the rule names",
+}
+
+// whoMayCallRouteOf is the "Who may call" cell of one route: its class's
+// name, and for a grant holder's route the grant it takes.
+func whoMayCallRouteOf(rule RouteAccessRule) string {
+	if rule.Class == RouteAdministratorOrGrantHolder {
+		return fmt.Sprintf("operator, or `%s` on %s `%s`", rule.RequiredGrant.Relation, rule.RequiredGrant.ResourceType, rule.RequiredGrant.ResourceID)
+	}
+	return whoMayCallRoute[rule.Class]
 }
 
 func TestEveryRouteHasADescriptionAndEveryDescriptionARoute(t *testing.T) {
@@ -118,7 +128,7 @@ func generateReadmeRouteTable() string {
 		for _, pattern := range patterns {
 			method, path := splitRoutePattern(pattern)
 			fmt.Fprintf(&table, "| `%s` | `%s` | %s | %s |\n",
-				method, path, routeDescriptions[pattern].description, whoMayCallRoute[RouteAccessRules[pattern].Class])
+				method, path, routeDescriptions[pattern].description, whoMayCallRouteOf(RouteAccessRules[pattern]))
 		}
 	}
 	return strings.TrimSuffix(table.String(), "\n")

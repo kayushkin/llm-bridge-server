@@ -56,6 +56,9 @@ const (
 	// both.
 	RelationCanReadMail   = "can_read_mail"
 	RelationCanImportMail = "can_import_mail"
+	// RelationCanUseMessaging lets a principal that is not an administrator
+	// call the few multichat routes one messaging capability names.
+	RelationCanUseMessaging = "can_use_messaging"
 )
 
 // AllResources is the resource_id that names every resource of the grant's
@@ -177,6 +180,13 @@ var Relations = []RelationDefinition{
 		ResourceTypes:       []string{ResourceTypeMailAccount},
 		Enforced:            true,
 		Description:         "may import mail into this mailstack account and change its messages, and includes can_read_mail; mailstack enforces it",
+	},
+	{
+		Name:                RelationCanUseMessaging,
+		allResourcesRefusal: "every messaging capability at once is the operator's whole Matrix login; name each capability",
+		ResourceTypes:       []string{ResourceTypeMessagingCapability},
+		Enforced:            true,
+		Description:         "may call the multichat routes this messaging capability names (list_conversations, read_messages or send_messages), which answer and send as the operator's Matrix login; llm-bridge-server enforces it, an administrator needs none, and holding none reaches none",
 	},
 }
 

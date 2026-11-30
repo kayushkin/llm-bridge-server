@@ -1,0 +1,19 @@
+# The shell scripts deploy.sh copies from this commit into ~/bin, beside the
+# job programs (job-programs.txt): scripts scheduler jobs run, which reach the
+# stores through this server's routes. Each line is a file in this repository;
+# it is installed under its own file name, so a script that runs another from
+# its own folder (update-matrix-stack.sh runs bridge-status.sh) finds it there.
+#
+# Blank lines and lines starting with # are skipped.
+
+# scheduler_job_000076: one todo listing the overdue predictions.
+internal/tasktracking/predictions/scripts/prediction-resolve-sweep.sh
+# scheduler_job_000037: new provider models, and a question when one matters.
+internal/agents/models/scripts/model-poll
+# scheduler_job_000089: harness tools that need a person to look at them.
+internal/agents/tools/scripts/harness-tool-review.sh
+# scheduler_job_000101: start the contact review job when people wait.
+internal/messaging/scripts/contact-review-trigger.sh
+# scheduler_job_000121: weekly Synapse and mautrix bridge update.
+internal/messaging/scripts/update-matrix-stack.sh
+internal/messaging/scripts/bridge-status.sh

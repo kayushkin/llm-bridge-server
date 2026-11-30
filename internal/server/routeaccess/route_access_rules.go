@@ -80,6 +80,14 @@ const (
 	// those its can_call_through grants name, which the handler narrows to.
 	// Holding none shows none, whatever the kind.
 	RoutePrincipalSeesPeerConnectionsItMayCallThrough
+	// RouteAdministratorOrGrantHolder lets in an administrator, and any other
+	// principal that holds the one grant the rule names (RequiredGrant), by a
+	// login, a service principal token or its session's agent token. It is
+	// for a narrow credential that needs a few operator routes and nothing
+	// more: a job that reads a chat strangers write holds this, not the
+	// operator's token. A connected server's user is refused it, since the
+	// grant is this server's and the route answers as the operator.
+	RouteAdministratorOrGrantHolder
 )
 
 // sessionAgentDelegateAccess says whether, and how, a session's own agent may
@@ -141,6 +149,22 @@ type RouteAccessRule struct {
 	// session. Another server never signs anyone in here, so a request that
 	// carries a peer token is refused one, by https or over a peer socket.
 	SignsIn bool
+	// RequiredGrant is the grant a principal that is not an administrator
+	// must hold to call a RouteAdministratorOrGrantHolder route.
+	RequiredGrant RequiredGrant
+}
+
+// RequiredGrant is one grant-store grant: a relation on one resource.
+type RequiredGrant struct {
+	Relation     string
+	ResourceType string
+	ResourceID   string
+}
+
+// administratorOrGrantHolderRoute is a route an administrator calls, and so
+// does any principal holding relation on the resource.
+func administratorOrGrantHolderRoute(grant RequiredGrant, reason string) RouteAccessRule {
+	return RouteAccessRule{Class: RouteAdministratorOrGrantHolder, Reason: reason, RequiredGrant: grant}
 }
 
 func OpenRoute(reason string) RouteAccessRule {

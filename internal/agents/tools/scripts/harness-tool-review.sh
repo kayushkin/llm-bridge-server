@@ -12,25 +12,32 @@
 #      workspace below records when this job first saw one), so the days after
 #      reporting starts do not list every tool;
 #   3. `codex features list`, compared with the previous run's output, which
-#      this script keeps in one noteboard workspace tagged
+#      this script keeps in one notes workspace tagged
 #      harness-tool-review-state. It never creates tool-store rows for codex
 #      features.
-# It keeps one open noteboard todo tagged harness-tool-review: it rewrites the
+# It keeps one open todo (an issue) tagged harness-tool-review: it rewrites the
 # body of the open one, or creates it, and leaves it alone when there is
 # nothing to report.
 #
-# Environment (required; no defaults, so a missing one stops the run):
-#   TOOL_STORE_URL  e.g. http://localhost:8302
-#   NOTEBOARD_URL   e.g. http://localhost:8191
-# `codex` must be on PATH. Any failure to reach tool-store, noteboard or codex
+# Environment (no defaults, so a missing one stops the run):
+#   LLM_BRIDGE_URL                      e.g. http://localhost:8160
+#   LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN  sent as Authorization: Bearer
+# Tools are <bridge>/tools/tools, the todo (an issue) <bridge>/issues/items
+# and the workspace (a note) <bridge>/notes/items. The scheduler job sources a
+# token file holding both.
+# `codex` must be on PATH. Any failure to reach the bridge or codex
 # exits non-zero, so the scheduler records the run as an error.
 set -euo pipefail
 
-: "${TOOL_STORE_URL:?TOOL_STORE_URL must be set, e.g. http://localhost:8302}"
-: "${NOTEBOARD_URL:?NOTEBOARD_URL must be set, e.g. http://localhost:8191}"
+: "${LLM_BRIDGE_URL:?LLM_BRIDGE_URL must be set, e.g. http://localhost:8160}"
+: "${LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN:?LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN must be set: the bridge answers 401 without it}"
+bridge="${LLM_BRIDGE_URL%/}"
+TOOL_STORE_URL="$bridge/tools"
+TODO_ITEMS_URL="$bridge/issues/items"
+WORKSPACE_ITEMS_URL="$bridge/notes/items"
 command -v codex >/dev/null || { echo "codex is not on PATH ($PATH)" >&2; exit 1; }
 
-export TOOL_STORE_URL NOTEBOARD_URL
+export TOOL_STORE_URL TODO_ITEMS_URL WORKSPACE_ITEMS_URL
 exec python3 - <<'PYTHON'
 import json
 import os
@@ -42,7 +49,12 @@ import urllib.error
 import urllib.request
 
 TOOL_STORE_URL = os.environ["TOOL_STORE_URL"].rstrip("/")
-NOTEBOARD_URL = os.environ["NOTEBOARD_URL"].rstrip("/")
+TODO_ITEMS_URL = os.environ["TODO_ITEMS_URL"]
+WORKSPACE_ITEMS_URL = os.environ["WORKSPACE_ITEMS_URL"]
+# Every call carries the service principal token; the commands written into
+# the todo carry the reader's session token instead.
+BRIDGE_TOKEN = os.environ["LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN"]
+READER_AUTHORIZATION = " -H \"Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN\""
 TODO_TAG = "harness-tool-review"
 STATE_TAG = "harness-tool-review-state"
 NOT_SEEN_DAYS = 14
@@ -54,6 +66,8 @@ REPORTS_FIRST_SEEN = re.compile(r"<!-- claude-code-reports-first-seen: (\d+) -->
 def call(method, url, body=None):
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, method=method)
+    if BRIDGE_TOKEN:
+        request.add_header("Authorization", f"Bearer {BRIDGE_TOKEN}")
     if data is not None:
         request.add_header("Content-Type", "application/json")
     try:
@@ -108,7 +122,7 @@ def parse_features(text):
 
 current_features = parse_features(codex_output)
 
-workspaces = call("GET", f"{NOTEBOARD_URL}/api/items?type=workspace&tag={STATE_TAG}&include_held=true&limit=10")
+workspaces = call("GET", f"{WORKSPACE_ITEMS_URL}?type=workspace&tag={STATE_TAG}&include_held=true&limit=10")
 if len(workspaces) > 1:
     sys.exit(f"{len(workspaces)} workspaces carry tag {STATE_TAG}; want one: {[item['id'] for item in workspaces]}")
 workspace = workspaces[0] if workspaces else None
@@ -169,9 +183,9 @@ if unreviewed:
             f"- {tool.get('description', '')}",
             f"- last reported: {format_time(tool.get('last_seen_at'))}; enabled: {str(tool['enabled']).lower()}",
             "```bash",
-            f"curl -sf -X PATCH {tool_url(tool)} -H 'Content-Type: application/json' -d '{{\"tags\":[\"read-only\"]}}'",
-            f"# or: curl -sf -X PATCH {tool_url(tool)} -H 'Content-Type: application/json' -d '{{\"tags\":[\"effects\",\"runs-commands\"]}}'",
-            f"curl -sf -X POST {tool_url(tool)}/enable",
+            f"curl -sf -X PATCH {tool_url(tool)}{READER_AUTHORIZATION} -H 'Content-Type: application/json' -d '{{\"tags\":[\"read-only\"]}}'",
+            f"# or: curl -sf -X PATCH {tool_url(tool)}{READER_AUTHORIZATION} -H 'Content-Type: application/json' -d '{{\"tags\":[\"effects\",\"runs-commands\"]}}'",
+            f"curl -sf -X POST {tool_url(tool)}/enable{READER_AUTHORIZATION}",
             "```",
             "",
         ]
@@ -179,10 +193,10 @@ if unreviewed:
 if not_seen:
     lines = [f"## {len(not_seen)} claude_code tool(s) no session has reported since {format_time(not_seen_since)}",
              "",
-             "Claude Code may have dropped or renamed these, or may offer them only where nothing reports. `never` means no session has reported the tool since tool-store started recording reports. Only `-p` sessions report: a pty session reports no tool list (llm-bridge-claudecode `PTY-COVERAGE.md`), and `-p` hides tools an interactive session has — on Claude Code 2.1.283, `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode` appear only with `--permission-prompt-tool`. Switching a row off denies the tool in every session, pty ones included, so first read the `tools` list in the `init` event of `claude -p --output-format stream-json --verbose` and check whether pty sessions use it. Switch off one that is gone; a seeded one also needs removing from `cmd/tool-store/harness_seeds.go`.",
+             "Claude Code may have dropped or renamed these, or may offer them only where nothing reports. `never` means no session has reported the tool since tool-store started recording reports. Only `-p` sessions report: a pty session reports no tool list (llm-bridge-claudecode `PTY-COVERAGE.md`), and `-p` hides tools an interactive session has — on Claude Code 2.1.283, `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode` appear only with `--permission-prompt-tool`. Since Claude Code 2.1.332 at the latest, `Glob` and `Grep`, and `TodoWrite`, `TaskCreate`, `TaskGet`, `TaskList` and `TaskUpdate`, are left out of a session's tools unless its launch names them in `--tools` or `--allowed-tools` (read in the binary on 2026-11-30). llm-bridge-claudecode passes `--tools` only for a session started with a tool list, so the default sessions that report never see these tools, while a restricted session that names them still gets them: they are not gone, and switching their rows off would take them from that session. Switching a row off denies the tool in every session, pty ones included, so first read the `tools` list in the `init` event of `claude -p --output-format stream-json --verbose` and check whether pty sessions use it. Switch off one that is gone; a seeded one also needs removing from `cmd/tool-store/harness_seeds.go`.",
              ""]
     for tool in not_seen:
-        lines.append(f"- `{tool['name']}` (tool id {tool['id']}), last reported {format_time(tool.get('last_seen_at'))}, enabled {str(tool['enabled']).lower()}: `curl -sf -X POST {tool_url(tool)}/disable`")
+        lines.append(f"- `{tool['name']}` (tool id {tool['id']}), last reported {format_time(tool.get('last_seen_at'))}, enabled {str(tool['enabled']).lower()}: `curl -sf -X POST {tool_url(tool)}/disable{READER_AUTHORIZATION}`")
     sections.append("\n".join(lines + [""]))
 if codex_changes:
     lines = [f"## {len(codex_changes)} change(s) in `codex features list` since the last run",
@@ -203,7 +217,7 @@ if sections:
             f"{len(not_seen)} not reported for {NOT_SEEN_DAYS} days" if not_seen else "",
             f"{len(codex_changes)} codex feature changes" if codex_changes else "",
         ] if part)
-    todos = call("GET", f"{NOTEBOARD_URL}/api/items?type=todo&status=open&tag={TODO_TAG}&include_held=true&limit=10")
+    todos = call("GET", f"{TODO_ITEMS_URL}?type=todo&status=open&tag={TODO_TAG}&include_held=true&limit=10")
     if len(todos) > 1:
         sys.exit(f"{len(todos)} open todos carry tag {TODO_TAG}; want one: {[item['id'] for item in todos]}")
     if todos:
@@ -211,10 +225,10 @@ if sections:
         if todo.get("held_at"):
             print(f"todo {todo['id']} is held ({todo.get('hold_reason', '')}); leaving it alone")
         else:
-            call("PATCH", f"{NOTEBOARD_URL}/api/items/{todo['id']}", {"title": title, "body": body})
+            call("PATCH", f"{TODO_ITEMS_URL}/{todo['id']}", {"title": title, "body": body})
             print(f"updated todo {todo['id']}")
     else:
-        todo = call("POST", f"{NOTEBOARD_URL}/api/items", {"type": "todo", "title": title, "body": body, "tags": [TODO_TAG]})
+        todo = call("POST", TODO_ITEMS_URL, {"type": "todo", "title": title, "body": body, "tags": [TODO_TAG]})
         print(f"created todo {todo['id']}")
     print(body)
 else:
@@ -233,10 +247,10 @@ state_body = (f"Working memory for scheduler job harness-tool-review (`scripts/h
                  if reports_first_seen is not None else "")
               + STATE_BEGIN + "\n```\n" + codex_output + "\n```\n" + STATE_END + "\n")
 if workspace is None:
-    workspace = call("POST", f"{NOTEBOARD_URL}/api/items", {
+    workspace = call("POST", WORKSPACE_ITEMS_URL, {
         "type": "workspace", "title": "Workspace — harness-tool-review", "body": state_body, "tags": [STATE_TAG]})
     print(f"created workspace {workspace['id']} ({codex_baseline_note})")
 else:
-    call("PATCH", f"{NOTEBOARD_URL}/api/items/{workspace['id']}", {"body": state_body})
+    call("PATCH", f"{WORKSPACE_ITEMS_URL}/{workspace['id']}", {"body": state_body})
     print(f"updated workspace {workspace['id']}")
 PYTHON

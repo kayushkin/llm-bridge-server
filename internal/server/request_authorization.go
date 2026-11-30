@@ -46,6 +46,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/server/routeaccess"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
 	"github.com/kayushkin/llm-bridge-server/internal/access/login"
 
 	"github.com/kayushkin/llm-bridge-server/internal/peers"
@@ -246,7 +247,14 @@ func (s *Server) authorizeAndServe(w http.ResponseWriter, r *http.Request) {
 		credentialError.Write(w)
 		return
 	}
-	if sessionAgentTokenSessionID != "" && rule.Class != routeaccess.RoutePrincipalOrSessionAgentThroughStoreProxy {
+	switch {
+	case sessionAgentTokenSessionID == "" || rule.Class == routeaccess.RoutePrincipalOrSessionAgentThroughStoreProxy:
+	case rule.Class == routeaccess.RouteAdministratorOrGrantHolder:
+		if caller, credentialError = s.sessionAgentTokenOnGrantHolderRoute(r, pattern, caller, sessionAgentTokenSessionID); credentialError != nil {
+			credentialError.Write(w)
+			return
+		}
+	default:
 		if caller, credentialError = s.administratorOfSessionAgentToken(r, pattern, caller, sessionAgentTokenSessionID); credentialError != nil {
 			credentialError.Write(w)
 			return
@@ -277,6 +285,34 @@ func (s *Server) administratorOfSessionAgentToken(r *http.Request, pattern strin
 	if requestcaller.RequestCameThroughPublicProxy(r) {
 		return requestcaller.Caller{}, requestcaller.NewCredentialError(http.StatusForbidden, "session_agent_token_not_public", fmt.Sprintf(
 			"an administrator's session agent token reaches %s only from this host, never through the public proxy", pattern))
+	}
+	return caller, nil
+}
+
+// sessionAgentTokenOnGrantHolderRoute decides whether a session agent token
+// may be used on a RouteAdministratorOrGrantHolder route. Anyone's may, from
+// this host: serveAsCaller then lets in an administrator, and anyone else only
+// with the grant the rule names. A session started through a connected server
+// is refused unless it acts as an administrator, because the grant is this
+// server's and the peer's own grants cannot narrow it.
+func (s *Server) sessionAgentTokenOnGrantHolderRoute(r *http.Request, pattern string, caller requestcaller.Caller, sessionID string) (requestcaller.Caller, *requestcaller.CredentialError) {
+	caller, credentialError := s.administratorOnlyIfSessionPeerIsOne(r.Context(), caller, sessionID)
+	if credentialError != nil {
+		return requestcaller.Caller{}, credentialError
+	}
+	if !caller.IsAdministrator {
+		_, throughPeer, err := s.store.SessionPeerOriginOfLineage(sessionID)
+		if err != nil {
+			return requestcaller.Caller{}, requestcaller.NewCredentialError(http.StatusInternalServerError, "session_peer_origin_unreadable", err.Error())
+		}
+		if throughPeer {
+			return requestcaller.Caller{}, requestcaller.NewCredentialError(http.StatusForbidden, "route_not_for_peer_users", fmt.Sprintf(
+				"%s takes a grant of this server's, and session %s was started through a connected server", pattern, sessionID))
+		}
+	}
+	if requestcaller.RequestCameThroughPublicProxy(r) {
+		return requestcaller.Caller{}, requestcaller.NewCredentialError(http.StatusForbidden, "session_agent_token_not_public", fmt.Sprintf(
+			"a session agent token reaches %s only from this host, never through the public proxy", pattern))
 	}
 	return caller, nil
 }
@@ -389,6 +425,18 @@ func (s *Server) serveAsCaller(w http.ResponseWriter, r *http.Request, pattern s
 				return
 			}
 			caller.ObservesEverySession = observes
+		}
+	case routeaccess.RouteAdministratorOrGrantHolder:
+		required := rule.RequiredGrant
+		granted, err := s.grantChecker.GrantedResourcesOf(r.Context(), grantcheck.SubjectOfCaller(caller), required.Relation, required.ResourceType)
+		if err != nil {
+			httpjson.WriteJSONError(w, http.StatusBadGateway, "grant_store_unavailable", err.Error())
+			return
+		}
+		if !granted.RequiresAGrantAndNames(required.ResourceID) {
+			httpjson.WriteJSONError(w, http.StatusForbidden, "grant_required", fmt.Sprintf(
+				"%s needs an administrator, or a %s grant on %s %s, which %s does not hold (%s)", pattern, required.Relation, required.ResourceType, required.ResourceID, caller.PrincipalID, rule.Reason))
+			return
 		}
 	case routeaccess.RoutePrincipalCreatesSession, routeaccess.RoutePrincipalReadsCatalog, routeaccess.RoutePrincipalActsThroughPeerConnection,
 		routeaccess.RoutePrincipalOrSessionAgentThroughStoreProxy, routeaccess.RoutePrincipalCreatesOperation, routeaccess.RoutePrincipalSeesOwnOperationsOnly,
@@ -525,6 +573,7 @@ var routeClassesRefusedToPeerUsers = []routeaccess.RouteAccessClass{
 	routeaccess.RoutePrincipalOwnsOperation,
 	routeaccess.RoutePrincipalSeesOwnOperationsOnly,
 	routeaccess.RoutePrincipalManagesOwnLoginSessions,
+	routeaccess.RouteAdministratorOrGrantHolder,
 }
 
 func routeClassIsRefusedToPeerUsers(class routeaccess.RouteAccessClass) bool {

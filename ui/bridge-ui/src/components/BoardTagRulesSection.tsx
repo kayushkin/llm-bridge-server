@@ -96,7 +96,7 @@ export function BoardTagRulesSection({ board }: { board: Board }) {
       ) }}
       after={<TagRulesPreview board={board} storedRules={stored} savedRulesVersion={savedRulesVersion} pickers={pickers} />}>
       <p className="bks-help">
-        Override this board’s defaults for cards carrying particular tags — the card’s noteboard tags, matched exactly.
+        Override this board’s defaults for cards carrying particular tags — the tags on the card’s issue, matched exactly.
       </p>
       <p className="bks-help bks-precedence">{TAG_RULES_PRECEDENCE_HELP_TEXT}</p>
       {loadError && <div className="bridge-error bks-error">{loadError}</div>}

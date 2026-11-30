@@ -13,18 +13,21 @@ import (
 )
 
 type Job struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	Description  string `json:"description,omitempty"`
-	Schedule     string `json:"schedule"`
-	Command      string `json:"command"`
-	Type         string `json:"type"`                   // "shell" or "agent"
-	Agent        string `json:"agent,omitempty"`        // agent name (for type=agent)
-	Prompt       string `json:"prompt,omitempty"`       // prompt text (for type=agent)
-	ModelRole    string `json:"model_role,omitempty"`   // model-store role the session starts on (for type=agent); empty takes the agent_job_model_role setting
-	Orchestrator string `json:"orchestrator,omitempty"` // "claude-code", "inber", etc. (for type=agent)
-	SessionID    string `json:"session_id,omitempty"`   // session to resume (for type=agent)
-	WorkspaceID  string `json:"workspace_id,omitempty"` // noteboard workspace holding this job's working memory (for type=agent)
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Schedule    string `json:"schedule"`
+	Command     string `json:"command"`
+	Type        string `json:"type"`                 // "shell" or "agent"
+	Agent       string `json:"agent,omitempty"`      // agent name (for type=agent)
+	Prompt      string `json:"prompt,omitempty"`     // prompt text (for type=agent)
+	ModelRole   string `json:"model_role,omitempty"` // model-store role the session starts on (for type=agent); empty takes the agent_job_model_role setting
+	// SessionPrincipalID is the principal-store principal the job's sessions
+	// run as (for type=agent); empty takes scheduler.agent_job_principal_id.
+	SessionPrincipalID string `json:"session_principal_id,omitempty"`
+	Orchestrator       string `json:"orchestrator,omitempty"` // "claude-code", "inber", etc. (for type=agent)
+	SessionID          string `json:"session_id,omitempty"`   // session to resume (for type=agent)
+	WorkspaceID        string `json:"workspace_id,omitempty"` // noteboard workspace holding this job's working memory (for type=agent)
 	// EventTrigger, when set, runs the job on each bus message it matches
 	// instead of on Schedule, which is then empty. See internal/eventtriggers.
 	EventTrigger *eventtriggers.Trigger `json:"event_trigger,omitempty"`
@@ -246,8 +249,8 @@ func (s *Store) CreateJobFull(j Job) (*Job, error) {
 	}
 	var id int64
 	err = s.db.QueryRow(
-		`INSERT INTO jobs (name, description, schedule, command, type, agent, prompt, model_role, orchestrator, session_id, workspace_id, event_trigger, timeout_seconds, enabled, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
-		j.Name, j.Description, j.Schedule, j.Command, j.Type, j.Agent, j.Prompt, j.ModelRole, j.Orchestrator, j.SessionID, j.WorkspaceID, eventTrigger, j.TimeoutSecs, j.Enabled, now, now,
+		`INSERT INTO jobs (name, description, schedule, command, type, agent, prompt, model_role, session_principal_id, orchestrator, session_id, workspace_id, event_trigger, timeout_seconds, enabled, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+		j.Name, j.Description, j.Schedule, j.Command, j.Type, j.Agent, j.Prompt, j.ModelRole, j.SessionPrincipalID, j.Orchestrator, j.SessionID, j.WorkspaceID, eventTrigger, j.TimeoutSecs, j.Enabled, now, now,
 	).Scan(&id)
 	if err != nil {
 		return nil, err
@@ -260,7 +263,7 @@ func (s *Store) CreateJobFull(j Job) (*Job, error) {
 
 // jobColumns is the column list every read of a job selects, in the order
 // scanJob reads it.
-const jobColumns = `id, name, description, schedule, command, type, agent, prompt, model_role, orchestrator, session_id, workspace_id, event_trigger, timeout_seconds, enabled, hold_until, created_at, updated_at`
+const jobColumns = `id, name, description, schedule, command, type, agent, prompt, model_role, session_principal_id, orchestrator, session_id, workspace_id, event_trigger, timeout_seconds, enabled, hold_until, created_at, updated_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -269,7 +272,7 @@ type rowScanner interface {
 func scanJob(row rowScanner) (Job, error) {
 	var j Job
 	var eventTrigger string
-	if err := row.Scan(&j.ID, &j.Name, &j.Description, &j.Schedule, &j.Command, &j.Type, &j.Agent, &j.Prompt, &j.ModelRole, &j.Orchestrator, &j.SessionID, &j.WorkspaceID, &eventTrigger, &j.TimeoutSecs, &j.Enabled, &j.HoldUntil, &j.CreatedAt, &j.UpdatedAt); err != nil {
+	if err := row.Scan(&j.ID, &j.Name, &j.Description, &j.Schedule, &j.Command, &j.Type, &j.Agent, &j.Prompt, &j.ModelRole, &j.SessionPrincipalID, &j.Orchestrator, &j.SessionID, &j.WorkspaceID, &eventTrigger, &j.TimeoutSecs, &j.Enabled, &j.HoldUntil, &j.CreatedAt, &j.UpdatedAt); err != nil {
 		return Job{}, err
 	}
 	j.HoldUntil = inUTCOrNil(j.HoldUntil)
@@ -319,17 +322,20 @@ var ErrEmptyJobPatch = errors.New("job patch names no field to update")
 // SetHold/ClearHold pair because a hold is a state with its own lifecycle, not
 // an ordinary field edit.
 type JobPatch struct {
-	Name         *string
-	Description  *string
-	Schedule     *string
-	Command      *string
-	Type         *string
-	Agent        *string
-	Prompt       *string
-	ModelRole    *string
-	Orchestrator *string
-	SessionID    *string
-	WorkspaceID  *string
+	Name        *string
+	Description *string
+	Schedule    *string
+	Command     *string
+	Type        *string
+	Agent       *string
+	Prompt      *string
+	ModelRole   *string
+	// SessionPrincipalID is the principal the job's sessions run as; "" takes
+	// the server's setting again.
+	SessionPrincipalID *string
+	Orchestrator       *string
+	SessionID          *string
+	WorkspaceID        *string
 	// EventTrigger is the trigger as JSON, as EncodeEventTrigger writes it;
 	// "" removes it.
 	EventTrigger *string
@@ -355,6 +361,7 @@ var patchColumns = []struct {
 	{"agent", func(p JobPatch) (any, bool) { return patchValue(p.Agent) }},
 	{"prompt", func(p JobPatch) (any, bool) { return patchValue(p.Prompt) }},
 	{"model_role", func(p JobPatch) (any, bool) { return patchValue(p.ModelRole) }},
+	{"session_principal_id", func(p JobPatch) (any, bool) { return patchValue(p.SessionPrincipalID) }},
 	{"orchestrator", func(p JobPatch) (any, bool) { return patchValue(p.Orchestrator) }},
 	{"session_id", func(p JobPatch) (any, bool) { return patchValue(p.SessionID) }},
 	{"workspace_id", func(p JobPatch) (any, bool) { return patchValue(p.WorkspaceID) }},

@@ -21,10 +21,6 @@ var filesAllowedToNameAStandalonePort = map[string]struct {
 	ports  []string
 	reason string
 }{
-	"internal/agents/tools/scripts/harness-tool-review.sh": {[]string{"8191", "8302"},
-		"scheduler_job_000089 runs tool-store's own copy of this script against the standalone stores with no credential; moving it to the bridge is a landing blocker of its own (programs outside the branch), and until then its usage text names the addresses it really calls"},
-	"internal/tasktracking/predictions/scripts/prediction-resolve-sweep.sh": {[]string{"8191", "8313"},
-		"scheduler_job_000076 runs ~/bin/prediction-resolve-sweep against the standalone stores with no credential; moving it to the bridge is a landing blocker of its own (programs outside the branch)"},
 	"internal/repositories/repos/scripts/registry-drift.sh": {[]string{"8306"},
 		"comments showing how the script reads REPO_STORE_ADDR from the standalone repo-store unit when REPO_STORE_URL is unset; with that unit gone the script stops with an error naming REPO_STORE_URL"},
 	"internal/repositories/repos/scripts/propose-provenance.sh": {[]string{"8306"},

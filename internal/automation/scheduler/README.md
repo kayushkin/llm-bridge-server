@@ -23,7 +23,10 @@
 > `POST /sessions` and `/send` call), as the principal
 > `scheduler.agent_job_principal_id` names, so its agent gets
 > `LLM_BRIDGE_PRINCIPAL_TOKEN` and `LLM_BRIDGE_GATEWAY_URL`; a job with a
-> workspace fails its run while that setting is empty.
+> workspace fails its run while that setting is empty. A job's own
+> `session_principal_id` (agent jobs only, a principal-store id) overrides the
+> setting for that job: a job whose prompt reads messages strangers write runs
+> as a principal holding only the grants it needs, never the operator.
 > `GET /scheduler/settings` describes only the stored model roles.
 > `llm-bridge-server import-scheduler -sqlite <copy> [-newest-runs-per-job N]`
 > copies a standalone scheduler in, keeping every job id, hold and run. The

@@ -31,6 +31,12 @@
 //     API (POST /sessions, POST /sessions/{id}/send), as the principal
 //     LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID names, so its agent holds that
 //     principal's token for whatever the on-reply instruction asks of it.
+//   - Credential: a scheduled job runs ask with its service principal token
+//     (LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN). An agent runs it from its session's
+//     shell, which holds only the session's own principal token
+//     (LLM_BRIDGE_PRINCIPAL_TOKEN); ask then sends that, and a new session runs
+//     as the session's principal, as POST /sessions does for any caller who
+//     names no other.
 //   - Session reuse: --session <herald-...> delivers the message as a new turn
 //     in an existing herald session instead of opening another one. The caller
 //     keeps the id ask printed and passes it back; reminder-coordinator uses
@@ -99,6 +105,10 @@ type askConfig struct {
 	now          time.Time
 	// sessionPrincipalID is the principal a new herald session runs as.
 	sessionPrincipalID string
+	// sessionRunsAsCallingPrincipal says a new session may name no principal:
+	// ask calls with a session's own principal token, and the bridge starts the
+	// session as that principal.
+	sessionRunsAsCallingPrincipal bool
 	// heraldModelRole returns the model-store role a new herald session starts
 	// on, already checked against what claude_code can run, and the model it
 	// resolves to. It is called only when a new session is opened.
@@ -126,10 +136,17 @@ func main() {
 	)
 	flag.Parse()
 
+	credential, err := bridgeCredentialOf(
+		settings.String(workersettings.SettingBridgeServicePrincipalToken),
+		settings.String(workersettings.SettingSessionPrincipalToken),
+		settings.String(workersettings.SettingStartSessionsAsPrincipalID))
+	if err != nil {
+		log.Fatalf("ask: %v", err)
+	}
 	// llm-bridge-server gates every route; stamp this process's calls to it
-	// with its service principal token. The scheduler's settings and
-	// model-store's roles are paths under the bridge, so they carry it too.
-	if err := bridgeauth.StampRequestsToBridge(*bridgeURL, settings.String(workersettings.SettingBridgeServicePrincipalToken)); err != nil {
+	// with the credential. The scheduler's settings and model-store's roles are
+	// paths under the bridge, so they carry it too.
+	if err := bridgeauth.StampRequestsToBridge(*bridgeURL, credential.token); err != nil {
 		log.Fatal(err)
 	}
 
@@ -151,8 +168,12 @@ func main() {
 	}
 	// Only a new session runs as someone; a dry run starts nothing.
 	if !cfg.dryRun && cfg.reuseSession == "" {
-		if cfg.sessionPrincipalID, err = workersettings.StartSessionsAsPrincipalID(settings); err != nil {
-			log.Fatalf("ask: %v", err)
+		cfg.sessionPrincipalID = credential.startSessionsAsPrincipalID
+		cfg.sessionRunsAsCallingPrincipal = credential.sessionRunsAsCallingPrincipal
+		if !cfg.sessionRunsAsCallingPrincipal {
+			if err := workersettings.CheckStartSessionsAsPrincipalID(cfg.sessionPrincipalID); err != nil {
+				log.Fatalf("ask: %v", err)
+			}
 		}
 	}
 	start := func(turn sessionstarts.Turn) error { return sessionstarts.Start(*bridgeURL, turn) }
@@ -163,6 +184,39 @@ func main() {
 	}
 	if sessionID != "" {
 		fmt.Println(sessionID)
+	}
+}
+
+// bridgeCredential is the bearer ask sends llm-bridge-server, and whom a new
+// session runs as.
+type bridgeCredential struct {
+	token string
+	// startSessionsAsPrincipalID is the principal_id a new session is created
+	// with; empty when the session runs as the token's own principal.
+	startSessionsAsPrincipalID string
+	// sessionRunsAsCallingPrincipal is true when the token is a session's own
+	// principal token and no other principal is named: POST /sessions with no
+	// principal_id then starts the session as that principal.
+	sessionRunsAsCallingPrincipal bool
+}
+
+// bridgeCredentialOf picks the credential from the settings. A service
+// principal token wins, as a scheduled job sets it on purpose; a session's own
+// principal token is used only when it is unset. With neither, ask refuses to
+// run rather than send calls the bridge answers 401.
+func bridgeCredentialOf(servicePrincipalToken, sessionPrincipalToken, startSessionsAsPrincipalID string) (bridgeCredential, error) {
+	switch {
+	case servicePrincipalToken != "":
+		return bridgeCredential{token: servicePrincipalToken, startSessionsAsPrincipalID: startSessionsAsPrincipalID}, nil
+	case sessionPrincipalToken != "":
+		return bridgeCredential{
+			token:                         sessionPrincipalToken,
+			startSessionsAsPrincipalID:    startSessionsAsPrincipalID,
+			sessionRunsAsCallingPrincipal: startSessionsAsPrincipalID == "",
+		}, nil
+	default:
+		return bridgeCredential{}, fmt.Errorf("no credential for llm-bridge-server: set %s (a job's service principal token) or run from an agent session, which sets %s",
+			bridgeauth.ServicePrincipalTokenEnvironmentVariable, workersettings.SessionPrincipalTokenEnvironmentVariable)
 	}
 }
 
@@ -231,7 +285,7 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 		return "", nil
 	}
 
-	if cfg.sessionPrincipalID == "" {
+	if cfg.sessionPrincipalID == "" && !cfg.sessionRunsAsCallingPrincipal {
 		return "", workersettings.CheckStartSessionsAsPrincipalID(cfg.sessionPrincipalID)
 	}
 	sessionID := fmt.Sprintf("%s%d", heraldSessionPrefix, cfg.now.UnixNano())

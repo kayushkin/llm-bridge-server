@@ -14,10 +14,17 @@
 # put the cadence on the todo and let the coordinator deliver it.
 set -euo pipefail
 
-# Defaults are the documented ports: prediction-store :8313, noteboard :8191.
-# Override either to point at a test instance.
-STORE="${PREDICTION_STORE_URL:-http://localhost:8313}"
-NOTEBOARD="${NOTEBOARD_URL:-http://localhost:8191}"
+# It reaches both stores through llm-bridge-server: LLM_BRIDGE_URL (e.g.
+# http://localhost:8160) and LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN, the caller's
+# service principal token; the scheduler job sources a token file that holds
+# both. Predictions are /predictions/predictions, and the todo, an issue, is
+# /issues/items.
+: "${LLM_BRIDGE_URL:?prediction-resolve-sweep: LLM_BRIDGE_URL is not set: where llm-bridge-server answers}"
+: "${LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN:?prediction-resolve-sweep: LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN is not set: the bridge answers 401 without it}"
+BRIDGE="${LLM_BRIDGE_URL%/}"
+STORE="$BRIDGE/predictions"
+TODO_ITEMS_URL="$BRIDGE/issues/items"
+TODO_SEARCH_URL="$BRIDGE/issues/items/search"
 
 # The exact title of the one row this script owns. It is the join key: change it
 # here and the existing todo is orphaned and a second one appears.
@@ -30,25 +37,31 @@ TODO_TITLE="⚖️ Overdue predictions — resolve these"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-if ! curl -sfS "$STORE/predictions?overdue=1&limit=100" -o "$WORK_DIR/overdue.json"; then
-  echo "prediction-resolve-sweep: cannot reach prediction-store at $STORE — no sweep this run" >&2
+# curl reads the credential from a header file (mode 600, in WORK_DIR), so the
+# token never reaches a command line.
+HEADERS="$WORK_DIR/headers"
+( umask 077; printf 'Authorization: Bearer %s\n' "$LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN" > "$HEADERS" )
+
+if ! curl -sfS -H @"$HEADERS" "$STORE/predictions?overdue=1&limit=100" -o "$WORK_DIR/overdue.json"; then
+  echo "prediction-resolve-sweep: cannot reach the predictions at $STORE — no sweep this run" >&2
   exit 1
 fi
 
 # Search instead of listing every item: this todo is one row among hundreds.
 # include_held=true because a held copy still exists and still counts — a lookup
 # that cannot see it creates a second one on the next tick.
-if ! curl -sfS -G "$NOTEBOARD/api/search" \
+if ! curl -sfS -H @"$HEADERS" -G "$TODO_SEARCH_URL" \
     --data-urlencode "q=overdue predictions resolve" \
     --data-urlencode "type=todo" \
     --data-urlencode "include_held=true" \
     -o "$WORK_DIR/found.json"; then
-  echo "prediction-resolve-sweep: cannot reach noteboard at $NOTEBOARD — no sweep this run" >&2
+  echo "prediction-resolve-sweep: cannot search todos at $TODO_SEARCH_URL — no sweep this run" >&2
   exit 1
 fi
 
 SWEEP_STORE="$STORE" \
-SWEEP_NOTEBOARD="$NOTEBOARD" \
+SWEEP_TODO_ITEMS_URL="$TODO_ITEMS_URL" \
+SWEEP_HEADERS_FILE="$HEADERS" \
 SWEEP_TITLE="$TODO_TITLE" \
 SWEEP_OVERDUE_FILE="$WORK_DIR/overdue.json" \
 SWEEP_FOUND_FILE="$WORK_DIR/found.json" \
@@ -63,8 +76,14 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 store = os.environ["SWEEP_STORE"]
-noteboard = os.environ["SWEEP_NOTEBOARD"]
+todo_items_url = os.environ["SWEEP_TODO_ITEMS_URL"]
 title = os.environ["SWEEP_TITLE"]
+# "Name: value" lines curl read; the same credential goes on every call here.
+request_headers = [
+    line.split(": ", 1)
+    for line in open(os.environ["SWEEP_HEADERS_FILE"], encoding="utf-8").read().splitlines()
+    if line
+]
 
 def load(env_var, what):
     raw = open(os.environ[env_var], encoding="utf-8").read()
@@ -101,6 +120,8 @@ def call(method, url, payload=None):
     """One HTTP call. Raises with the server's own message rather than a bare code."""
     data = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(url, data=data, method=method)
+    for name, value in request_headers:
+        request.add_header(name, value)
     if data is not None:
         request.add_header("Content-Type", "application/json")
     try:
@@ -161,6 +182,10 @@ def build_body(predictions, now):
             "",
             "```bash",
             "curl -s -X POST %s/predictions/%s/resolve \\" % (store, identifier),
+        ]
+        # A reader in a bridge session holds its principal's token here.
+        lines.append('  -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN" \\')
+        lines += [
             "  -H 'Content-Type: application/json' \\",
             """  -d '{"outcome":"true","note":"what happened"}'""",
             "```",
@@ -184,7 +209,7 @@ if not predictions:
     # Close it, never delete it. The row is the anchor for its nag rule and its
     # revision history; deleting it means the next overdue prediction starts a
     # fresh todo with no record of what came before.
-    call("PATCH", "%s/api/items/%s" % (noteboard, todo["id"]), {"status": "done"})
+    call("PATCH", "%s/%s" % (todo_items_url, todo["id"]), {"status": "done"})
     print("prediction-resolve-sweep: nothing overdue — closed todo %s" % todo["id"])
     sys.exit(0)
 
@@ -200,7 +225,7 @@ if todo is None:
     # would destroy a cadence the user had tuned, with no revision to restore.
     created = call(
         "POST",
-        "%s/api/items" % noteboard,
+        todo_items_url,
         {
             "type": "todo",
             "title": title,
@@ -229,7 +254,7 @@ if todo is None:
 
 call(
     "PATCH",
-    "%s/api/items/%s" % (noteboard, todo["id"]),
+    "%s/%s" % (todo_items_url, todo["id"]),
     {"body": body, "status": "open"},
 )
 print(

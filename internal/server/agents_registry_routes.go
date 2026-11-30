@@ -77,6 +77,9 @@ func (s *Server) registerAgentsRegistryRoutes() {
 	s.mux.HandleFunc("GET /models/api/roles/{role}", s.modelStoreRoute((*models.Handlers).GetRole))
 	s.mux.HandleFunc("GET /models/api/roles/{role}/models", s.modelStoreRoute((*models.Handlers).GetRoleModels))
 	s.mux.HandleFunc("GET /models/api/health", s.modelStoreRoute((*models.Handlers).Health))
+	s.mux.HandleFunc("GET /models/api/credentials", s.modelStoreRoute((*models.Handlers).CredentialsGone))
+	s.mux.HandleFunc("POST /models/api/credentials/toggle", s.modelStoreRoute((*models.Handlers).CredentialsGone))
+	s.mux.HandleFunc("POST /models/api/models/test", s.modelStoreRoute((*models.Handlers).ModelTestGone))
 
 	// The four routes a runner's agent seed reconciler calls (runner/seed.go).
 	var agentStoreRoutes http.Handler

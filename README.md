@@ -174,7 +174,7 @@ curl -s -c jar -X POST localhost:8160/auth/demo-login -H 'Content-Type: applicat
 
 ### Store proxies
 
-`/issues/<rest>` is kanban-store's `/<rest>`, so its boards are `/issues/api/boards`. kanban-store runs in this process on its Postgres module (`internal/tasktracking/issues`), and reads its caller from the request context: the verified principal, narrowed by its board grants, or the internal service (this server's service token naming nobody), unrestricted. No header names the caller, so a forged `X-Principal-Id` or kanban-store service token names nobody. `llm-bridge-server import-issues -sqlite <file>` copies a standalone kanban-store's database into the module. `/grants/<rest>` is grant-store's `/<rest>`, in this process the same way. `/mail/<rest>` is mailstack's `/<rest>`, in this process on its Postgres module (`internal/mail`, module `mail`) the same way: the internal service unrestricted, a principal narrowed to its `can_read_mail` and `can_import_mail` grants and the messages its viewable cards link, and `POST /mail/api/ingress/deliveries` open to a sender with an ingress credential. Gmail, Outlook and IMAP accounts reach their providers only while `mail.provider_connections.enabled` is on. `llm-bridge-server import-mail -accounts-sqlite <file> [-local-mail-sqlite <file>]` copies a standalone mailstack in. `/references/<rest>` runs in this process too.
+`/issues/<rest>` is kanban-store's `/<rest>`, so its boards are `/issues/boards`. kanban-store runs in this process on its Postgres module (`internal/tasktracking/issues`), and reads its caller from the request context: the verified principal, narrowed by its board grants, or the internal service (this server's service token naming nobody), unrestricted. No header names the caller, so a forged `X-Principal-Id` or kanban-store service token names nobody. `llm-bridge-server import-issues -sqlite <file>` copies a standalone kanban-store's database into the module. `/grants/<rest>` is grant-store's `/<rest>`, in this process the same way. `/mail/<rest>` is mailstack's `/<rest>`, in this process on its Postgres module (`internal/mail`, module `mail`) the same way: the internal service unrestricted, a principal narrowed to its `can_read_mail` and `can_import_mail` grants and the messages its viewable cards link, and `POST /mail/api/ingress/deliveries` open to a sender with an ingress credential. Gmail, Outlook and IMAP accounts reach their providers only while `mail.provider_connections.enabled` is on. `llm-bridge-server import-mail -accounts-sqlite <file> [-local-mail-sqlite <file>]` copies a standalone mailstack in. `/references/<rest>` runs in this process too.
 
 `/scheduler/<rest>` is the scheduler's `/<rest>` and `/rules/<rest>` rule-store's `/<rest>`, both in this process on their Postgres modules (`internal/automation/scheduler`, module `scheduler`; `internal/automation/rules`, module `rules`), operator only. Neither acts on its own unless a setting says so: `scheduler.runs.enabled` (off) starts the cron ticker, run now, the bus commands and event triggers, and `rules.reactor.enabled` (off) starts the reactor; off, their records are read and written and run now answers 503. `llm-bridge-server import-scheduler -sqlite <file> [-newest-runs-per-job <n>]` and `import-rules -sqlite <file>` copy the standalone files in.
 
@@ -190,7 +190,7 @@ A session started as a principal gives its harness process `LLM_BRIDGE_GATEWAY_U
 curl -s "$LLM_BRIDGE_GATEWAY_URL/issues/api/boards" -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN"
 ```
 
-The token lasts 24 hours, is minted at each spawn, and works only on the two store proxies while its session exists and has not ended. Only the local transport can pass these variables, so a principal's session on an SSH or runner instance is refused at spawn. ⚠️ In deployment, kanban-store and grant-store must not be reachable from agent processes directly.
+The token lasts 24 hours, is minted at each spawn, and works only while its session exists and has not ended. Anyone's token works on the routes whose rule says "principal or session agent", which narrow every answer to that principal. An administrator's works on every route a principal may call, from this host only. Anyone else's also works, from this host only, on a route whose rule names a grant ("operator, or `can_use_messaging` on …") when the principal holds that grant. Only the local transport can pass these variables, so a principal's session on an SSH or runner instance is refused at spawn. ⚠️ In deployment, kanban-store and grant-store must not be reachable from agent processes directly.
 
 ### Secrets never reach a child process
 
@@ -806,8 +806,11 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/models/api/credentials` | 410: credentials moved to auth-store, as the standalone answered | operator |
+| `POST` | `/models/api/credentials/toggle` | 410: credentials moved to auth-store, as the standalone answered | operator |
 | `GET` | `/models/api/health` | `{"ok":true}` | operator |
 | `GET` | `/models/api/models` | Every model with its health and aliases, by priority then id | operator |
+| `POST` | `/models/api/models/test` | 410: live model testing was removed, as the standalone answered | operator |
 | `POST` | `/models/api/models/toggle` | Switch a model on or off: `{"model","enabled"}` | operator |
 | `GET` | `/models/api/roles` | Each role's first model, each role's list, and the canonical roles | operator |
 | `POST` | `/models/api/roles` | Set a role's first model (`model`) or its whole list (`models`) | operator |
@@ -1111,7 +1114,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/messaging/contacts/tags` | Tag a contact | operator |
 | `GET` | `/messaging/contacts/tags/bulk` | Every contact's tags | operator |
 | `GET` | `/messaging/contacts/unified` | Contacts grouped by people-store person, names from the people records | operator |
-| `GET` | `/messaging/conversations` | Every joined room, from memory, newest first | operator |
+| `GET` | `/messaging/conversations` | Every joined room, from memory, newest first | operator, or `can_use_messaging` on messaging_capability `list_conversations` |
 | `GET` | `/messaging/conversations/links` | Every link of rooms that are one conversation | operator |
 | `POST` | `/messaging/conversations/links` | Link rooms into one conversation | operator |
 | `POST` | `/messaging/conversations/links/remove` | Take a room out of its link | operator |
@@ -1124,7 +1127,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/messaging/conversations/visibility-settings` | The auto-hide rule | operator |
 | `PUT` | `/messaging/conversations/visibility-settings` | Replace the auto-hide rule | operator |
 | `GET` | `/messaging/conversations/{room_id}/members` | A room's members | operator |
-| `GET` | `/messaging/conversations/{room_id}/messages` | A room's messages from Synapse, with reactions; `from` pages back | operator |
+| `GET` | `/messaging/conversations/{room_id}/messages` | A room's messages from Synapse, with reactions; `from` pages back | operator, or `can_use_messaging` on messaging_capability `read_messages` |
 | `POST` | `/messaging/conversations/{room_id}/reactions` | React to a message, as the operator | operator |
 | `DELETE` | `/messaging/conversations/{room_id}/reactions/{reaction_event_id}` | Take back a reaction the operator's Matrix account made | operator |
 | `POST` | `/messaging/conversations/{room_id}/send` | Send text into a room, as the operator on its platform | operator |
@@ -1157,7 +1160,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/messaging/message-store/conversations` | message-store's conversations, passed through | operator |
 | `GET` | `/messaging/message-store/conversations/{conversation_id}` | One message-store conversation, passed through | operator |
 | `GET` | `/messaging/message-store/messages` | message-store's messages, passed through | operator |
-| `POST` | `/messaging/messages/send` | Send to a person's direct-message room by puppet id, or as a bot account by `account_id` | operator |
+| `POST` | `/messaging/messages/send` | Send to a person's direct-message room by puppet id, or as a bot account by `account_id` | operator, or `can_use_messaging` on messaging_capability `send_messages` |
 | `GET` | `/messaging/search` | Messages matching `q` in each room's last 50, grouped by room | operator |
 | `POST` | `/messaging/short-names/assign` | Ask a model for a short name for each room with none, check each and write those that pass; `dry_run=true` writes nothing | operator |
 | `DELETE` | `/messaging/tags` | Delete a tag and take it off every contact and room (`id`) | operator |

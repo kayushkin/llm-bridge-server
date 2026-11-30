@@ -333,6 +333,8 @@ func (s *Scheduler) runAcquiredJob(job db.Job, run *db.Run, prompt string, start
 				SessionID:    job.SessionID,
 				WorkspaceID:  job.WorkspaceID,
 				ModelRole:    job.ModelRole,
+				// The job's own principal, or the server's setting when empty.
+				SessionPrincipalID: job.SessionPrincipalID,
 				// timeout_seconds caps how long the run follows its session.
 				SessionWaitLimit: executor.AgentSessionWaitLimit(job.TimeoutSecs),
 			})

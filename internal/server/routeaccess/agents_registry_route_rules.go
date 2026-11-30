@@ -23,6 +23,9 @@ var agentsRegistryRouteAccessRules = map[string]RouteAccessRule{
 	"GET /models/api/roles/{role}":        modelStoreRouteRule,
 	"GET /models/api/roles/{role}/models": modelStoreRouteRule,
 	"GET /models/api/health":              modelStoreRouteRule,
+	"GET /models/api/credentials":         modelStoreRouteRule,
+	"POST /models/api/credentials/toggle": modelStoreRouteRule,
+	"POST /models/api/models/test":        modelStoreRouteRule,
 
 	"GET /api/agent-store/seed/manifest":          agentStoreRunnerSeedRouteRule,
 	"GET /api/agent-store/versions/{vid}/content": agentStoreRunnerSeedRouteRule,
@@ -40,6 +43,9 @@ var agentsRegistryRouteDescriptions = map[string]routeDescription{
 	"GET /models/api/roles/{role}":        {routeGroupModelStore, "A role's first model, resolved"},
 	"GET /models/api/roles/{role}/models": {routeGroupModelStore, "Every model in a role's list, in the order to try them"},
 	"GET /models/api/health":              {routeGroupModelStore, "`{\"ok\":true}`"},
+	"GET /models/api/credentials":         {routeGroupModelStore, "410: credentials moved to auth-store, as the standalone answered"},
+	"POST /models/api/credentials/toggle": {routeGroupModelStore, "410: credentials moved to auth-store, as the standalone answered"},
+	"POST /models/api/models/test":        {routeGroupModelStore, "410: live model testing was removed, as the standalone answered"},
 
 	"GET /api/agent-store/seed/manifest":          {routeGroupRunners, "A runner's agent file seed manifest"},
 	"GET /api/agent-store/versions/{vid}/content": {routeGroupRunners, "A runner fetches one agent file version"},

@@ -155,3 +155,26 @@ func TestARefusedCreateFailsTheRun(t *testing.T) {
 		t.Fatal("a message was sent to a session that was never created")
 	}
 }
+
+// A job that names its own principal starts its session as that one, not the
+// setting's: scheduler_job_000142 reads a chat anyone can write and runs as a
+// principal that holds only messaging grants.
+func TestAJobsOwnPrincipalWinsOverTheSetting(t *testing.T) {
+	bridge := &recordingBridge{}
+	result := recordingExecutor(bridge, "principal_000001").Run(AgentRun{Prompt: "p", SessionPrincipalID: "principal_000042"})
+	if result.Status != runstatus.Success {
+		t.Fatalf("run = %q %q", result.Status, result.Output)
+	}
+	if got := bridge.creates[0].PrincipalID; got != "principal_000042" {
+		t.Errorf("principal_id = %q, want the job's own principal_000042", got)
+	}
+	if !strings.Contains(result.Output, "as principal_000042") {
+		t.Errorf("run output %q does not say whom the session runs as", result.Output)
+	}
+
+	// With no principal of its own, the setting's.
+	recordingExecutor(bridge, "principal_000001").Run(AgentRun{Prompt: "p"})
+	if got := bridge.creates[1].PrincipalID; got != "principal_000001" {
+		t.Errorf("principal_id = %q, want the setting's principal_000001", got)
+	}
+}

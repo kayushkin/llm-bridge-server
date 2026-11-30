@@ -39,6 +39,16 @@ func (gated *gatedTestServer) requestWithBearer(t *testing.T, token, method, pat
 	return serve(gated.server, request)
 }
 
+// requestWithBearerThroughPublicProxy is requestWithBearer as the host's
+// public reverse proxy forwards it.
+func (gated *gatedTestServer) requestWithBearerThroughPublicProxy(t *testing.T, token, method, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(method, path, nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("X-Forwarded-For", "203.0.113.7")
+	return serve(gated.server, request)
+}
+
 func TestSessionAgentTokenActsAsThePrincipalOnTheKanbanProxyOnly(t *testing.T) {
 	gated := newGatedTestServer(t, nil)
 	cookie := loginCookieFrom(t, demoLogin(t, gated.server, firstTestPrincipalID))
@@ -293,5 +303,49 @@ func TestAnAdministratorsSessionAgentTokenIsHeldToThePeerItsSessionCameThrough(t
 	token := gated.sessionAgentTokenFor(t, session)
 	if response := gated.requestWithBearer(t, token, "GET", "/machines"); response.Code != http.StatusUnauthorized {
 		t.Errorf("token of a session started through a peer that is not an administrator = %d %s, want 401", response.Code, response.Body.String())
+	}
+}
+
+// TestAnAdministratorsSessionAgentTokenStartsSessionsAsItsOwnPrincipal is what
+// ask relies on when an agent runs it from its shell: the session's own token
+// is its only credential, POST /sessions with no principal_id starts the new
+// session as that administrator, and naming another principal without a grant
+// is refused. Anyone else's token cannot start a session at all.
+func TestAnAdministratorsSessionAgentTokenStartsSessionsAsItsOwnPrincipal(t *testing.T) {
+	gated := newGatedTestServer(t, nil)
+	administratorCookie := gated.loginAs(t, administratorTestPrincipalID)
+	administratorSession := gated.createSessionAs(t, administratorCookie, administratorTestPrincipalID)
+	administratorToken := gated.sessionAgentTokenFor(t, administratorSession)
+	ordinaryCookie := gated.loginAs(t, firstTestPrincipalID)
+	ordinarySession := gated.createSessionAs(t, ordinaryCookie, "")
+	ordinaryToken := gated.sessionAgentTokenFor(t, ordinarySession)
+
+	createWithBearer := func(token, principalID string) *httptest.ResponseRecorder {
+		body, err := json.Marshal(msg.CreateSessionRequest{
+			Type: msg.SessionTypeHerald, Purpose: "herald", Origin: "ask",
+			Harness: msg.HarnessMock, InstanceID: "inst_test", PrincipalID: principalID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest("POST", "/sessions", strings.NewReader(string(body)))
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		return serve(gated.server, request)
+	}
+
+	response := createWithBearer(administratorToken, "")
+	if response.Code != http.StatusCreated {
+		t.Fatalf("administrator's token creating a session = %d %s, want 201", response.Code, response.Body.String())
+	}
+	var created store.Session
+	decodeRecorderJSON(t, response, &created)
+	if created.PrincipalID != administratorTestPrincipalID {
+		t.Errorf("the new session runs as %q, want the token's principal %s", created.PrincipalID, administratorTestPrincipalID)
+	}
+
+	if response := createWithBearer(ordinaryToken, ""); response.Code != http.StatusUnauthorized ||
+		!strings.Contains(response.Body.String(), "authorization_header_not_accepted") {
+		t.Errorf("ordinary token creating a session = %d %s, want 401 authorization_header_not_accepted", response.Code, response.Body.String())
 	}
 }
