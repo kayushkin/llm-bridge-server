@@ -317,7 +317,7 @@ func (s *Server) photoFacePassClient(owner string) (*http.Client, error) {
 		facePassPeopleStoreHost:  asOwner(caller, connected.peopleHandler),
 		facePassJournalStoreHost: asOwner(caller, connected.journalHandler),
 		facePassBridgeHost:       s.asTheInternalService(),
-		facePassMultichatHost:    s.multichatInProcessHandler(),
+		facePassMultichatHost:    s.messagingRoutes.MultichatAPIHandler(),
 	}
 	if messages := s.messageActivityAndTimeLedger.Load(); messages != nil {
 		byHost[facePassMessageStoreHost] = asOwner(caller, messages.messageHandler)

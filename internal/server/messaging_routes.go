@@ -11,11 +11,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/config"
@@ -36,24 +34,10 @@ func messagingConfigured(cfg *config.Config) bool {
 	return cfg.MessagingSynapseURL != ""
 }
 
-// multichatAPIPrefix is the prefix multichat's standalone service served its
-// routes under, which this server's callers of it still name.
-const multichatAPIPrefix = "/api"
-
-// multichatInProcessHandler answers multichat's routes under /api, in this
-// process, as the internal service: who may call multichat was decided when
-// the caller was built.
-func (s *Server) multichatInProcessHandler() http.Handler {
-	return http.StripPrefix(multichatAPIPrefix, s.messagingRoutes.Messaging())
-}
-
-// multichatInProcessClient is an HTTP client whose every request multichat
-// answers in this process, at inprocesshttp.BaseURL. timeout bounds each
-// call, as the client over the network did.
+// multichatInProcessClient is an HTTP client multichat answers in this
+// process (messagingroutes.Routes.MultichatAPIClient).
 func (s *Server) multichatInProcessClient(timeout time.Duration) *http.Client {
-	client := inprocesshttp.Client(s.multichatInProcessHandler())
-	client.Timeout = timeout
-	return client
+	return s.messagingRoutes.MultichatAPIClient(timeout)
 }
 
 // multichatURLForSignIn is where sign-in-store sends a person's link: the
@@ -109,29 +93,13 @@ func (s *Server) RoutedOneShot(ctx context.Context, request msg.OneShotRequest) 
 	return response, nil
 }
 
-// readMultichatMessageForReference is multichat's GET /message-log/{ref}, in
-// this process: the page holding one logged message, as reference-store's
-// type row reads it. Who may see one is decided by the type's grant, as
-// before.
+// readMultichatMessageForReference is multichat's GET /message-log/{ref},
+// in this process, as reference-store's message type reads it. Who may see
+// one is decided by the type's grant, as before.
 func (s *Server) readMultichatMessageForReference(ctx context.Context, reference string, _ references.InProcessAsker) (json.RawMessage, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, inprocesshttp.BaseURL+"/message-log/"+url.PathEscape(reference), nil)
-	if err != nil {
-		return nil, err
-	}
-	response, err := inprocesshttp.Client(s.messagingRoutes.Messaging()).Do(request)
-	if err != nil {
-		return nil, fmt.Errorf("multichat, reading %s: %w", reference, err)
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		return nil, fmt.Errorf("multichat, reading %s: %w", reference, err)
-	}
-	switch response.StatusCode {
-	case http.StatusOK:
-		return json.RawMessage(body), nil
-	case http.StatusNotFound:
+	record, err := s.messagingRoutes.LoggedMessage(ctx, reference)
+	if errors.Is(err, messagingroutes.ErrLoggedMessageNotFound) {
 		return nil, references.ErrRecordNotFound
 	}
-	return nil, fmt.Errorf("multichat answered %d reading %s: %s", response.StatusCode, reference, strings.TrimSpace(string(body)))
+	return record, err
 }
