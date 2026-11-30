@@ -440,3 +440,20 @@ func TestOneShotRouteResolvesRolesModelsAndAliases(t *testing.T) {
 		}
 	}
 }
+
+// An intent over the size limit is 413, not 400. A caller that splits its work
+// when a request is too big reads 413 as "send less"; answered 400, an oversize
+// intent read as a malformed one and was never retried smaller.
+func TestAnIntentOverTheSizeLimitIsTooLargeNotMalformed(t *testing.T) {
+	gated, _ := newOperationsTestServer(t, testModelClassifier(0))
+	prompt := strings.Repeat("x", maximumOperationIntentBytes+1)
+	body := `{"type":"llm.completion","organization_id":"` + groupTestPrincipalID + `","idempotency_key":"k-big","input":{"prompt":"` + prompt + `","model":"balanced"}}`
+	response := gated.requestAsServiceWithBody(t, "POST", "/operations", body)
+	if response.Code != http.StatusRequestEntityTooLarge || errorCodeOf(t, response) != "intent_too_large" {
+		t.Fatalf("oversize intent = %d %s; want 413 intent_too_large", response.Code, response.Body.String()[:min(200, response.Body.Len())])
+	}
+	malformed := gated.requestAsServiceWithBody(t, "POST", "/operations", `{"type":`)
+	if malformed.Code != http.StatusBadRequest || errorCodeOf(t, malformed) != "invalid_intent" {
+		t.Fatalf("malformed intent = %d %s; want 400 invalid_intent", malformed.Code, malformed.Body.String())
+	}
+}

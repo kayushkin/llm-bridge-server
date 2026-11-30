@@ -114,7 +114,7 @@ var routeDescriptions = map[string]routeDescription{
 	// Signals.
 	"GET /signals": {routeGroupSignals, "The inbox across sessions (`?state=open&kind=&surface=&session_type=&session_id=&linked_todo_id=&limit=`; `session_type` repeatable)"},
 
-	"POST /operations":                                      {routeGroupOperations, "Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key"},
+	"POST /operations":                                      {routeGroupOperations, "Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key; an intent over 4 MiB is 413 `intent_too_large`"},
 	"GET /operations":                                       {routeGroupOperations, "Receipts, newest first (`?organization_id=&principal_id=&type=&state=&created_after=&created_before=&limit=`)"},
 	"GET /operations/{id}":                                  {routeGroupOperations, "One operation's receipt"},
 	"GET /operations/{id}/events":                           {routeGroupOperations, "SSE of an operation's events, resumable with `Last-Event-ID`, closed once it and its children finish"},

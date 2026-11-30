@@ -290,7 +290,7 @@ go test ./internal/server -run TestReadmeRouteTable -update-readme-route-table
 | `PUT` | `/operation-budgets/{organization_id}` | Set an organization's monthly limit (`{"monthly_limit_usd":50}`) | operator |
 | `GET` | `/operation-types` | The operation types this server runs, with their attempt and time limits | anyone |
 | `GET` | `/operations` | Receipts, newest first (`?organization_id=&principal_id=&type=&state=&created_after=&created_before=&limit=`) | principal, own operations only |
-| `POST` | `/operations` | Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key | principal, as itself, in its organization |
+| `POST` | `/operations` | Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key; an intent over 4 MiB is 413 `intent_too_large` | principal, as itself, in its organization |
 | `GET` | `/operations/{id}` | One operation's receipt | owner |
 | `POST` | `/operations/{id}/cancel` | Ask an operation to stop; 409 with the receipt when it already finished | owner |
 | `GET` | `/operations/{id}/children` | The receipts of an operation's children | owner |
