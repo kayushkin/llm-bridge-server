@@ -4,7 +4,10 @@
 // no category onto any transaction itself.
 //
 // Each batch is one classification.run operation on llm-bridge-server, with
-// the store's own categories as the only answers allowed.
+// the store's own categories as the only answers allowed. budget-store and
+// the operations answer inside the bridge, reached through recordsaccess's
+// three settings (LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID, whose books).
 package main
 
 import (
@@ -23,6 +26,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/budget"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -48,10 +52,13 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
 	run := runner{
-		budgetStoreURL: strings.TrimRight(settings.String(settingBudgetStoreURL), "/"),
-		bridgeURL:      strings.TrimRight(settings.String(settingBridgeURL), "/"),
-		bridgeToken:    settings.String(settingBridgeToken),
+		budgetStoreURL: access.StoreURL(recordsaccess.BudgetPath),
+		bridgeURL:      access.BridgeURL,
 		organizationID: settings.String(settingOrganizationID),
 		modelRole:      settings.String(settingModelRole),
 		client:         &http.Client{Timeout: 60 * time.Second},
@@ -82,8 +89,8 @@ func main() {
 }
 
 type runner struct {
-	budgetStoreURL, bridgeURL, bridgeToken, organizationID, modelRole string
-	client                                                            *http.Client
+	budgetStoreURL, bridgeURL, organizationID, modelRole string
+	client                                               *http.Client
 }
 
 // taxonomy offers every expense and income category by its path, plus, unless
@@ -173,7 +180,7 @@ func (r runner) categorize(runKey string, batchNumber int, batch []budget.Sugges
 		return 0, err
 	}
 	var receipt msg.OperationReceipt
-	if err := r.send(http.MethodPost, r.bridgeURL+"/operations", intent, &receipt, true); err != nil {
+	if err := r.send(http.MethodPost, r.bridgeURL+"/operations", intent, &receipt); err != nil {
 		return 0, fmt.Errorf("start operation: %w", err)
 	}
 	deadline := time.Now().Add(20 * time.Minute)
@@ -182,7 +189,7 @@ func (r runner) categorize(runKey string, batchNumber int, batch []budget.Sugges
 			return 0, fmt.Errorf("operation %s still %s after 20 minutes", receipt.ID, receipt.State)
 		}
 		time.Sleep(5 * time.Second)
-		if err := r.send(http.MethodGet, r.bridgeURL+"/operations/"+receipt.ID, nil, &receipt, true); err != nil {
+		if err := r.send(http.MethodGet, r.bridgeURL+"/operations/"+receipt.ID, nil, &receipt); err != nil {
 			return 0, fmt.Errorf("read operation %s: %w", receipt.ID, err)
 		}
 	}
@@ -223,7 +230,7 @@ func (r runner) categorize(runKey string, batchNumber int, batch []budget.Sugges
 		return 0, err
 	}
 	var created map[string]int
-	if err := r.send(http.MethodPost, r.budgetStoreURL+"/category-suggestions", body, &created, false); err != nil {
+	if err := r.send(http.MethodPost, r.budgetStoreURL+"/category-suggestions", body, &created); err != nil {
 		return 0, fmt.Errorf("record suggestions from %s: %w", receipt.ID, err)
 	}
 	return created["created"], nil
@@ -261,10 +268,12 @@ func receiptError(receipt msg.OperationReceipt) string {
 }
 
 func (r runner) getJSON(url string, into any) error {
-	return r.send(http.MethodGet, url, nil, into, false)
+	return r.send(http.MethodGet, url, nil, into)
 }
 
-func (r runner) send(method, url string, body []byte, into any, toBridge bool) error {
+// send makes one call. Every call goes to the bridge, and the default
+// transport recordsaccess stamped carries the credential and the owner.
+func (r runner) send(method, url string, body []byte, into any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var reader io.Reader
@@ -277,9 +286,6 @@ func (r runner) send(method, url string, body []byte, into any, toBridge bool) e
 	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
-	}
-	if toBridge {
-		request.Header.Set("Authorization", "Bearer "+r.bridgeToken)
 	}
 	response, err := r.client.Do(request)
 	if err != nil {
