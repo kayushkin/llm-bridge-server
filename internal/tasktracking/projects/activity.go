@@ -29,12 +29,15 @@ const (
 	ActivityGoalCreated         = "goal_created"
 	ActivityGoalStateChanged    = "goal_state_changed"
 	ActivityGoalLinkAdded       = "goal_link_added"
+	ActivityDecisionRecorded    = "decision_recorded"
+	ActivityDecisionReversed    = "decision_reversed"
 )
 
 // ActivityKinds lists every kind of activity event.
 var ActivityKinds = []string{ActivityProjectChanged, ActivityLinkAdded, ActivityCommitLanded, ActivityDeployed,
 	ActivityPullRequestOpened, ActivityPullRequestMerged, ActivityPullRequestClosed, ActivityNoteCompleted,
-	ActivitySuggestionAccepted, ActivitySuggestionDismissed, ActivityGoalCreated, ActivityGoalStateChanged, ActivityGoalLinkAdded}
+	ActivitySuggestionAccepted, ActivitySuggestionDismissed, ActivityGoalCreated, ActivityGoalStateChanged, ActivityGoalLinkAdded,
+	ActivityDecisionRecorded, ActivityDecisionReversed}
 
 // ActivityEvent is one thing that happened in a project. Kind says which of
 // the other fields are set; the rest are empty.
@@ -73,8 +76,16 @@ type ActivityEvent struct {
 
 	SuggestionID string `json:"suggestion_id"`
 
-	// GoalID is set on goal_created, goal_state_changed and goal_link_added.
+	// GoalID is set on goal_created, goal_state_changed and goal_link_added,
+	// and on a decision event whose decision serves a goal.
 	GoalID string `json:"goal_id"`
+
+	// DecisionID and DeciderKind are set on decision_recorded and
+	// decision_reversed. There Label is the question, NewValue the answer,
+	// SessionID the session the question arose in, and Actor who decided (on
+	// decision_recorded; "" when the log does not say) or who reversed it.
+	DecisionID  string `json:"decision_id"`
+	DeciderKind string `json:"decider_kind"`
 }
 
 // DefaultActivityDays and MaximumActivityDays bound ?days= on the activity route.
@@ -178,6 +189,11 @@ func BuildActivity(ctx context.Context, store *Store, owners *Owners, projectID 
 		return nil, err
 	}
 	events = append(events, goalEvents...)
+	decisionEvents, err := decisionActivity(store, projectID, sinceUnix)
+	if err != nil {
+		return nil, err
+	}
+	events = append(events, decisionEvents...)
 
 	for _, link := range links {
 		if link.EntityType != EntityRepo {
@@ -194,6 +210,33 @@ func BuildActivity(ctx context.Context, store *Store, owners *Owners, projectID 
 		events = append(events, repoEvents...)
 	}
 	sort.SliceStable(events, func(left, right int) bool { return events[left].At > events[right].At })
+	return events, nil
+}
+
+// decisionActivity is which of a project's decisions were made and which
+// were reversed since the given unix time.
+func decisionActivity(store *Store, projectID string, since int64) ([]ActivityEvent, error) {
+	events := []ActivityEvent{}
+	// A decision made before the window may have been reversed inside it, so
+	// every decision of the project is read.
+	decisions, err := store.Decisions(DecisionFilter{ProjectIDs: []string{projectID}})
+	if err != nil {
+		return nil, err
+	}
+	for _, decision := range decisions {
+		event := ActivityEvent{SessionID: decision.SessionID, GoalID: decision.GoalID, DecisionID: decision.ID, DeciderKind: decision.DeciderKind,
+			Label: decision.Question, NewValue: decision.Answer}
+		if decision.DecidedAt >= since {
+			recorded := event
+			recorded.Kind, recorded.At, recorded.Actor = ActivityDecisionRecorded, decision.DecidedAt, decision.DecidedBy
+			events = append(events, recorded)
+		}
+		if decision.State == DecisionReversed && decision.ReversedAt >= since {
+			reversed := event
+			reversed.Kind, reversed.At, reversed.Actor = ActivityDecisionReversed, decision.ReversedAt, decision.ReversedBy
+			events = append(events, reversed)
+		}
+	}
 	return events, nil
 }
 

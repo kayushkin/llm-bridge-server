@@ -117,7 +117,21 @@ type Rollup struct {
 	// Goals are the project's proposed and open goals, parents before their
 	// children.
 	Goals []GoalRollup `json:"goals"`
+	// Decisions are the newest RollupDecisionsShown decisions of the project
+	// that stand: made for it or one of its goals, or in a session that is
+	// filed under it or serves one of its goals. GET /decisions has them all.
+	Decisions []Decision `json:"decisions"`
+	// RecentDecisionsByDeciderKind counts the project's decisions of the last
+	// RecentDecisionWindowDays days, reversed ones too, by who decided.
+	RecentDecisionsByDeciderKind map[string]int `json:"recent_decisions_by_decider_kind"`
 }
+
+// RollupDecisionsShown is how many decisions a rollup carries, and
+// RecentDecisionWindowDays the window its count by decider covers.
+const (
+	RollupDecisionsShown     = 10
+	RecentDecisionWindowDays = 14
+)
 
 // GoalRollup is a goal with the work that serves it.
 type GoalRollup struct {
@@ -169,7 +183,17 @@ func BuildRollup(ctx context.Context, store *Store, owners *Owners, id string) (
 	if err != nil {
 		return Rollup{}, err
 	}
-	rollup := Rollup{Project: project, CardsByWorkState: map[string]int{}, Repos: []RepoRollup{}, Goals: []GoalRollup{}}
+	rollup := Rollup{Project: project, CardsByWorkState: map[string]int{}, Repos: []RepoRollup{}, Goals: []GoalRollup{}, RecentDecisionsByDeciderKind: map[string]int{}}
+	if rollup.Decisions, err = store.Decisions(DecisionFilter{ProjectIDs: []string{id}, State: DecisionStands, Limit: RollupDecisionsShown}); err != nil {
+		return rollup, err
+	}
+	recentDecisions, err := store.Decisions(DecisionFilter{ProjectIDs: []string{id}, Since: store.now().AddDate(0, 0, -RecentDecisionWindowDays).Unix()})
+	if err != nil {
+		return rollup, err
+	}
+	for _, decision := range recentDecisions {
+		rollup.RecentDecisionsByDeciderKind[decision.DeciderKind]++
+	}
 	if rollup.Suggestions, err = store.Suggestions(id, SuggestionProposed); err != nil {
 		return rollup, err
 	}
@@ -488,6 +512,7 @@ func DigestText(projects []Project, rollups map[string]Rollup, now time.Time) st
 			fmt.Fprintf(&text, "%s  done when: %s\n", indent, project.DoneWhen)
 		}
 		writeGoalLines(&text, indent, rollup.Goals)
+		writeDecisionLine(&text, indent, rollup.RecentDecisionsByDeciderKind)
 		if len(rollup.CardsByWorkState) > 0 {
 			var states []string
 			for state, count := range rollup.CardsByWorkState {
@@ -573,6 +598,23 @@ func DigestText(projects []Project, rollups map[string]Rollup, now time.Time) st
 		}
 	}
 	return text.String()
+}
+
+// writeDecisionLine writes how many decisions the project's log gained in
+// the recent window and who made them; nothing when there were none.
+func writeDecisionLine(text *strings.Builder, indent string, byDeciderKind map[string]int) {
+	total := 0
+	var parts []string
+	for _, kind := range DeciderKinds {
+		if count := byDeciderKind[kind]; count > 0 {
+			total += count
+			parts = append(parts, fmt.Sprintf("%d by a %s", count, strings.ReplaceAll(kind, "_", " ")))
+		}
+	}
+	if total == 0 {
+		return
+	}
+	fmt.Fprintf(text, "%s  decisions in %dd: %s (GET /decisions?project_id=…)\n", indent, RecentDecisionWindowDays, strings.Join(parts, ", "))
 }
 
 // writeGoalLines writes a project's open goals to the digest, one line each

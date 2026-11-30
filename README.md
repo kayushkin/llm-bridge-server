@@ -686,6 +686,11 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/projects/decisions` | The decision log, newest first, by `session_id`, `project_id` (with `include_sub_projects`), `goal_id`, decider, `state` and `since` | operator |
+| `POST` | `/projects/decisions` | Record a decision: the question, the answer, why, and who decided, a person or an orchestrator | operator |
+| `POST` | `/projects/decisions/capture/run` | One pass that records each answered question signal and answered loose end as a person's decision, once | operator |
+| `GET` | `/projects/decisions/{decision_id}` | One decision | operator |
+| `POST` | `/projects/decisions/{decision_id}/reverse` | Mark a decision reversed, with who and why; it stays on the log | operator |
 | `GET` | `/projects/digest` | Every live project's rollup as plain text for an agent | operator |
 | `GET` | `/projects/goal-links` | Which goals a record serves, by `entity_type` and `entity_ref` | operator |
 | `GET` | `/projects/goals` | Every project's goals, each project's together; `state`, `project_id` | operator |

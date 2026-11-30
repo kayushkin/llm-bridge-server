@@ -158,7 +158,8 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		closeModules()
 		return nil, fmt.Errorf("project-store: %w", err)
 	}
-	srv.EnableProjects(&projects.Handlers{Store: projectStore, Owners: owners, SessionFiler: filer})
+	srv.EnableProjects(&projects.Handlers{Store: projectStore, Owners: owners, SessionFiler: filer,
+		DecisionCapture: &projects.DecisionCapture{Store: projectStore, Owners: owners}})
 	log.Printf("postgres: notes open, served at /notes/; issues open, served at /issues/, the content of each at /issues/items (%s); project-store open, served at /projects/", srv.IssuesDescription())
 
 	if settings.Boolean(config.SettingProjectsSessionFilerEnabled) {
