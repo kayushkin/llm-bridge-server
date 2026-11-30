@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/items/model"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/notes"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
 //go:embed testdata/standalone_schema.sql
@@ -215,12 +215,35 @@ func TestImportRefusesWhatItCannotCopyWhole(t *testing.T) {
 	}
 }
 
-func TestImportNamesTextThatHoldsANulCharacter(t *testing.T) {
-	path := standaloneDatabase(t, `INSERT INTO items (id, type, title, body, created_at, updated_at)
-		VALUES ('x', 'note', 'NUL test', 'before' || char(0) || 'after', '2026-06-26 05:25:39+00:00', '2026-06-26 05:25:39+00:00')`)
+// Postgres text holds no U+0000 and jsonb no \u0000 escape, so a note or a
+// revision holding one is copied with U+FFFD in its place, and the rest of
+// the file comes with it, rather than the whole import being refused.
+func TestImportReplacesANulCharacterWithTheReplacementCharacter(t *testing.T) {
+	path := standaloneDatabase(t, `INSERT INTO items (id, type, title, body, tags, created_at, updated_at)
+		VALUES ('x', 'note', 'NUL test', 'before' || char(0) || 'after', '["a\u0000b"]', '2026-06-26 05:25:39+00:00', '2026-06-26 05:25:39+00:00')`,
+		`INSERT INTO items (id, type, title, created_at, updated_at)
+		VALUES ('y', 'todo', 'plain', '2026-06-26 05:25:39+00:00', '2026-06-26 05:25:39+00:00')`,
+		`INSERT INTO item_revisions VALUES (3, 'x', 'NUL' || char(0), 'old' || char(0), '[]', 'open', 0, '', NULL, '[]', NULL, 'update', '2026-07-01 10:00:00+00:00')`)
 	target := newSplit(t)
-	_, err := ImportStandaloneDatabase(context.Background(), target.administrator, target.modules, path)
-	if !errors.Is(err, items.ErrTextHoldsNulCharacter) || !strings.Contains(err.Error(), "item x") || !strings.Contains(err.Error(), "body") {
-		t.Fatalf("import of a body holding NUL = %v, want ErrTextHoldsNulCharacter naming item x and body", err)
+	before := storabletext.RepairsMade()
+	if _, err := ImportStandaloneDatabase(context.Background(), target.administrator, target.modules, path); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if made := storabletext.RepairsMade() - before; made != 4 {
+		t.Errorf("counted %d values made storable, want 4 (the body, the tags, the revision's title and body)", made)
+	}
+	note, err := target.notes.GetItem("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note.Body != "before\uFFFDafter" || len(note.Tags) != 1 || note.Tags[0] != "a\uFFFDb" {
+		t.Errorf("note body %q, tags %q; want U+FFFD where U+0000 was", note.Body, note.Tags)
+	}
+	revisions, err := target.notes.ListRevisions("x", 10, 0)
+	if err != nil || len(revisions) != 1 || revisions[0].Title != "NUL\uFFFD" || revisions[0].Body != "old\uFFFD" {
+		t.Fatalf("revisions %+v (%v); want one with U+FFFD where U+0000 was", revisions, err)
+	}
+	if _, err := target.issues.GetItem("y"); err != nil {
+		t.Errorf("the rest of the file did not come: %v", err)
 	}
 }

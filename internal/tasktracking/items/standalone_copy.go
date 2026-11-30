@@ -9,8 +9,10 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/items/model"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -69,9 +71,11 @@ func OpenStandaloneDatabase(ctx context.Context, sqlitePath string) (*sql.DB, er
 // Two things change on the way, both from what Postgres keeps: a time keeps
 // microseconds, so the nanoseconds the standalone store wrote are cut off, and
 // a due date keeps its instant and its offset, which is what the item gave
-// back anyway. It refuses a file it cannot copy whole: tags or links that are
-// not a list of strings, a schedule the store could not read, text holding
-// U+0000, or a NULL where the store kept none.
+// back anyway. Text Postgres cannot hold (U+0000, a \u0000 escape in JSON,
+// bytes that are not UTF-8) becomes U+FFFD, and storabletext logs the row and
+// column of each. It refuses a file it cannot copy whole: an id holding such
+// text, tags or links that are not a list of strings, a schedule the store
+// could not read, or a NULL where the store kept none.
 func CopyStandaloneRows(ctx context.Context, source *sql.DB, tx *sql.Tx, keepItem func(id, itemType string) bool, keepRevision func(revisionID int64, itemID string) bool) (StandaloneCopyCounts, error) {
 	var counts StandaloneCopyCounts
 	if err := copyStandaloneItems(ctx, source, tx, keepItem, &counts); err != nil {
@@ -196,10 +200,15 @@ func copyStandaloneItems(ctx context.Context, source *sql.DB, tx *sql.Tx, keepIt
 			continue
 		}
 		rowName := "item " + id
-		if err := refuseNulCharacters(map[string][]string{"id": {id}, "type": {itemType}, "title": {title}, "body": {body}, "tags": scheduleText(tags),
-			"status": {status}, "list_id": {listID}, "parent_id": {parentID.String}, "links": scheduleText(links), "created_by": {createdBy},
-			"schedule": scheduleText(schedule.String), "hold_reason": {holdReason}}); err != nil {
-			return fmt.Errorf("%s: %w; change it in the standalone store before importing", rowName, err)
+		if strings.ContainsRune(id, 0) || !utf8.ValidString(id) {
+			return fmt.Errorf("item %q: its id holds U+0000 or bytes that are not UTF-8, and an id cannot be changed on the way", id)
+		}
+		for _, field := range []struct {
+			column string
+			value  *string
+		}{{"type", &itemType}, {"title", &title}, {"body", &body}, {"tags", &tags}, {"status", &status}, {"list_id", &listID},
+			{"parent_id", &parentID.String}, {"links", &links}, {"created_by", &createdBy}, {"schedule", &schedule.String}, {"hold_reason", &holdReason}} {
+			*field.value = storabletext.Text(rowName+" "+field.column, *field.value)
 		}
 		if tags, err = checkedStringList(tags, "tags", rowName); err != nil {
 			return err
@@ -273,9 +282,15 @@ func copyStandaloneRevisions(ctx context.Context, source *sql.DB, tx *sql.Tx, ke
 			continue
 		}
 		rowName := fmt.Sprintf("revision %d of item %s", id, itemID)
-		if err := refuseNulCharacters(map[string][]string{"item_id": {itemID}, "title": {title}, "body": {body}, "tags": scheduleText(tags),
-			"status": {status}, "list_id": {listID}, "parent_id": {parentID.String}, "links": scheduleText(links), "reason": {reason}}); err != nil {
-			return fmt.Errorf("%s: %w; a revision cannot be changed, so it has to be decided by hand before importing", rowName, err)
+		if strings.ContainsRune(itemID, 0) || !utf8.ValidString(itemID) {
+			return fmt.Errorf("revision %d: the item id it names holds U+0000 or bytes that are not UTF-8, and an id cannot be changed on the way", id)
+		}
+		for _, field := range []struct {
+			column string
+			value  *string
+		}{{"title", &title}, {"body", &body}, {"tags", &tags}, {"status", &status}, {"list_id", &listID},
+			{"parent_id", &parentID.String}, {"links", &links}, {"reason", &reason}} {
+			*field.value = storabletext.Text(rowName+" "+field.column, *field.value)
 		}
 		if tags, err = checkedStringList(tags, "tags", rowName); err != nil {
 			return err

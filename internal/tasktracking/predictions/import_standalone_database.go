@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -165,10 +166,9 @@ func importPredictions(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied,
 				 probability, initial_probability, due_at, status, outcome, resolved_at, resolution_note,
 				 created_at, updated_at, deleted_at)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-			p.Seq, p.Claim, p.ResolutionCriteria, p.Category, storedTags, p.Provenance, p.Author,
+			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, storabletext.Arguments("predictions row "+fmt.Sprint(p.Seq), []any{p.Seq, p.Claim, p.ResolutionCriteria, p.Category, storedTags, p.Provenance, p.Author,
 			p.Probability, p.InitialProbability, p.DueAt, p.Status, p.Outcome, p.ResolvedAt, p.ResolutionNote,
-			p.CreatedAt, p.UpdatedAt, p.DeletedAt); err != nil {
+			p.CreatedAt, p.UpdatedAt, p.DeletedAt})...); err != nil {
 			return 0, 0, 0, fmt.Errorf("copying prediction %s: %w", p.ID, err)
 		}
 		copied++
@@ -220,8 +220,7 @@ func importEstimates(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied in
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO estimates (id, prediction_seq, probability, rationale, provenance, author, created_at)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			e.ID, seq, e.Probability, e.Rationale, e.Provenance, e.Author, e.CreatedAt); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, storabletext.Arguments("estimates row "+fmt.Sprint(e.ID), []any{e.ID, seq, e.Probability, e.Rationale, e.Provenance, e.Author, e.CreatedAt})...); err != nil {
 			return 0, 0, fmt.Errorf("copying estimate %d of %s: %w", e.ID, e.PredictionID, err)
 		}
 		copied++
@@ -253,8 +252,7 @@ func importLinks(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied int, l
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO links (id, prediction_seq, entity_type, entity_ref, label, created_at)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			l.ID, seq, l.EntityType, l.EntityRef, l.Label, l.CreatedAt); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6)`, storabletext.Arguments("links row "+fmt.Sprint(l.ID), []any{l.ID, seq, l.EntityType, l.EntityRef, l.Label, l.CreatedAt})...); err != nil {
 			return 0, 0, fmt.Errorf("copying link %d of %s: %w", l.ID, l.PredictionID, err)
 		}
 		copied++

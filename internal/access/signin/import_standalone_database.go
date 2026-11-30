@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -185,7 +186,7 @@ func copyStandaloneTable(ctx context.Context, source *sql.DB, tx *sql.Tx, table 
 		if !ok {
 			return 0, 0, fmt.Errorf("%s: a row's seq is %v, not a whole number", table, values[0])
 		}
-		if _, err := tx.ExecContext(ctx, insert, values...); err != nil {
+		if _, err := tx.ExecContext(ctx, insert, storabletext.Arguments(fmt.Sprintf("%s row %d", table, seq), values)...); err != nil {
 			return 0, 0, fmt.Errorf("copying %s row %d: %w", table, seq, err)
 		}
 		copied++

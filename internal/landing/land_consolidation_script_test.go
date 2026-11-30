@@ -71,7 +71,7 @@ func madeUpHost(t *testing.T) (root, settings string) {
 
 	makeSQLite(t, filepath.Join(root, "data", "principal-store.db"), "CREATE TABLE principals (id TEXT); INSERT INTO principals VALUES ('principal_000001');")
 	makeSQLite(t, filepath.Join(root, "data", "kanban-store.db"), "CREATE TABLE boards (id TEXT); INSERT INTO boards VALUES ('b');")
-	// One note holds a NUL character, which import-noteboard refuses.
+	// One note holds a NUL character, which import-noteboard replaces.
 	makeSQLite(t, filepath.Join(root, "data", "noteboard.db"), "CREATE TABLE items (id TEXT, title TEXT, body TEXT); CREATE TABLE item_revisions (id INTEGER, title TEXT, body TEXT);"+
 		" INSERT INTO items VALUES ('n1', 'a note', 'before' || char(0) || 'after'); INSERT INTO items VALUES ('n2', 'another', 'plain');")
 	makeSQLite(t, filepath.Join(root, "data", "people-store.db"), "CREATE TABLE persons (id TEXT);")
@@ -170,12 +170,12 @@ func TestCheckReportsWhatBlocksAMadeUpHostAndChangesNothing(t *testing.T) {
 		"ok     principals: " + filepath.Join(root, "data", "principal-store.db"),
 		"ok     people: unit people-store.service is inactive",
 		"BLOCK  healthcheck still checks noteboard",
-		"BLOCK  notes: 1 rows hold a NUL character",
+		"WARN   notes: 1 rows hold a NUL character; import-noteboard writes U+FFFD in its place",
 		"WARN   drop-in principal-gating.conf sets LLMBRIDGE_PRINCIPAL_STORE_URL, which this build refuses; configure takes it out",
 		"ok     secret LLMBRIDGE_MESSAGING_MATRIX_TOKEN comes from MATRIX_TOKEN in " + filepath.Join(root, "secrets", "multichat.env"),
 		"unit file: " + filepath.Join(root, "units", "dash-test.service"),
 		"nginx: " + filepath.Join(root, "nginx", "site"),
-		"2 blocking,",
+		"1 blocking,",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("check output lacks %q:\n%s", want, output)

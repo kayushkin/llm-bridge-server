@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/predictions"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
 func main() {
@@ -24,6 +26,9 @@ func main() {
 	// long-running server. Subcommands let admins do quick one-shot
 	// operations against the local databases without going through HTTP.
 	if len(os.Args) > 1 {
+		if strings.HasPrefix(os.Args[1], "import-") {
+			defer reportTextMadeStorable()
+		}
 		if runBridgeOwnStoreImportCommand(os.Args[1], os.Args[2:]) {
 			return
 		}
@@ -416,4 +421,11 @@ func importPredictionStoreCmd(args []string) {
 	fmt.Printf("predictions: %d (%d soft-deleted), last number %d\n", counts.Predictions, counts.DeletedPredictions, counts.LastPredictionSeq)
 	fmt.Printf("estimates:   %d, last id %d\n", counts.Estimates, counts.LastEstimateID)
 	fmt.Printf("links:       %d, last id %d\n", counts.Links, counts.LastLinkID)
+}
+
+// reportTextMadeStorable prints, after an import that finished, how many
+// values held text Postgres cannot hold and were changed on the way; the log
+// above names each one.
+func reportTextMadeStorable() {
+	fmt.Printf("text made storable (U+0000 or bytes that are not UTF-8 became U+FFFD; each is named in the log above): %d\n", storabletext.RepairsMade())
 }

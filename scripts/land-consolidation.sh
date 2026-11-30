@@ -681,8 +681,9 @@ check_freeze() {
 
 check_known_blockers() {
   local record path rows
-  # A NUL character: Postgres text refuses it, and the notes import refuses
-  # the whole file.
+  # A NUL character: Postgres text refuses it, so the notes import writes
+  # U+FFFD in its place and names each row it changed; the backup keeps the
+  # original bytes.
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     read_store "$record"
@@ -690,7 +691,7 @@ check_known_blockers() {
     path="$(source_entries | head -n 1 | cut -f2)"
     [ -f "$path" ] || continue
     rows="$(sqlite3 -readonly "$path" "SELECT (SELECT count(*) FROM items WHERE instr(title, char(0)) > 0 OR instr(body, char(0)) > 0) + (SELECT count(*) FROM item_revisions WHERE instr(title, char(0)) > 0 OR instr(body, char(0)) > 0)" 2>/dev/null)"
-    if [ "${rows:-0}" != 0 ]; then block "$STORE_NAME: $rows rows hold a NUL character, which import-noteboard refuses"; else ok "$STORE_NAME: no row holds a NUL character"; fi
+    if [ "${rows:-0}" != 0 ]; then warn "$STORE_NAME: $rows rows hold a NUL character; import-noteboard writes U+FFFD in its place and names each row"; else ok "$STORE_NAME: no row holds a NUL character"; fi
   done < <(records STORE)
 }
 

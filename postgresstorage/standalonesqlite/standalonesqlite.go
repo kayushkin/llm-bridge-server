@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 	_ "modernc.org/sqlite"
 )
 
@@ -103,7 +104,9 @@ type Table struct {
 }
 
 // Copy reads every row of table from source and inserts it into tx. It
-// answers how many rows it copied. Any error stops it, naming the row.
+// answers how many rows it copied. Any error stops it, naming the row. Text
+// Postgres cannot hold (U+0000, bytes that are not UTF-8) becomes U+FFFD on
+// the way, logged by storabletext.
 func Copy(ctx context.Context, source *sql.DB, tx *sql.Tx, table Table) (int64, error) {
 	rows, err := source.QueryContext(ctx, "SELECT "+strings.Join(table.Columns, ", ")+" FROM "+table.Name+" ORDER BY "+table.OrderBy)
 	if err != nil {
@@ -125,12 +128,14 @@ func Copy(ctx context.Context, source *sql.DB, tx *sql.Tx, table Table) (int64, 
 		if err := rows.Scan(pointers...); err != nil {
 			return copied, fmt.Errorf("reading row %d of %s: %w", copied+1, table.Name, err)
 		}
+		rowName := describeRow(table.Columns, values)
 		arguments := values
 		if table.Convert != nil {
 			if arguments, err = table.Convert(values); err != nil {
-				return copied, fmt.Errorf("%s row %s: %w", table.Name, describeRow(table.Columns, values), err)
+				return copied, fmt.Errorf("%s row %s: %w", table.Name, rowName, err)
 			}
 		}
+		arguments = storabletext.Arguments(table.Name+" row "+rowName, arguments)
 		if _, err := statement.ExecContext(ctx, arguments...); err != nil {
 			return copied, fmt.Errorf("copying %s row %s: %w", table.Name, describeRow(table.Columns, values), err)
 		}

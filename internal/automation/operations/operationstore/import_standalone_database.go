@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/standalonesqlite"
@@ -185,15 +184,12 @@ func convertStandaloneRow(columns []string, row []any) ([]any, error) {
 
 // textOrTextBytes reads a text column. The SQLite store wrote its JSON
 // columns as Go byte slices, which SQLite keeps as blobs; those are taken as
-// text when they are UTF-8.
+// text, and standalonesqlite.Copy makes any byte that is not UTF-8 storable.
 func textOrTextBytes(column string, value any) (string, error) {
 	switch text := value.(type) {
 	case string:
 		return text, nil
 	case []byte:
-		if !utf8.Valid(text) {
-			return "", fmt.Errorf("%s holds bytes that are not UTF-8 text", column)
-		}
 		return string(text), nil
 	}
 	return "", fmt.Errorf("%s is %T %v, not text", column, value, value)
