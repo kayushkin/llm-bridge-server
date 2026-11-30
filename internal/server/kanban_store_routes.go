@@ -99,7 +99,7 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 	api.SetReferenceStore(kanbanReferenceTypes{server: s})
 	api.SetFileStore(kanbanFileStore{server: s})
 	if owners.MessageTriggersEnabled {
-		api.SetMessageSender(issuesmultichat.New(s.cfg.MultichatURL, issuesmultichat.AuthStoreTokenSource(s.cfg.AuthStoreURL, s.cfg.AuthStoreToken)))
+		api.SetMessageSender(issuesmultichat.NewInProcess(inprocesshttp.BaseURL, s.multichatInProcessClient(60*time.Second)))
 	}
 	api.SetPrincipalEnforcement(issuesapi.PrincipalEnforcement{Grants: kanbanBoardGrants{
 		grants:    owners.Access.Grants,
@@ -120,22 +120,17 @@ func (s *Server) IssuesDescription() string {
 	}
 	triggers := "message triggers are recorded not_configured and nothing is sent (" + config.SettingIssuesMessageTriggersEnabled + " is off)"
 	if handlers.messageTriggersEnabled {
-		triggers = "message triggers send through multichat at " + s.cfg.MultichatURL
+		triggers = "message triggers send through multichat, in this process"
 	}
 	return fmt.Sprintf("attachments in the file-store module and reference types from reference-store, both in this process; %s", triggers)
 }
 
 // CheckKanbanStoreConfiguration refuses what the store would refuse at start:
-// message triggers switched on with no multichat to send through, or no
-// auth-store token to read multichat's from.
+// message triggers switched on with no multichat in this server to send
+// through.
 func CheckKanbanStoreConfiguration(cfg *config.Config, messageTriggersEnabled bool) error {
-	if messageTriggersEnabled {
-		if cfg.MultichatURL == "" {
-			return fmt.Errorf("%s is on but multichat.url is not set: message triggers send through multichat", config.SettingIssuesMessageTriggersEnabled)
-		}
-		if cfg.AuthStoreToken == "" {
-			return fmt.Errorf("%s is on but auth_store.token is not set: message triggers read multichat's API token from auth-store provider \"multichat\"", config.SettingIssuesMessageTriggersEnabled)
-		}
+	if messageTriggersEnabled && !messagingConfigured(cfg) {
+		return fmt.Errorf("%s is on but %s is not set: message triggers send through multichat, which runs in this server", config.SettingIssuesMessageTriggersEnabled, config.SettingMessagingSynapseURL)
 	}
 	return nil
 }

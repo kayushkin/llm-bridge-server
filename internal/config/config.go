@@ -93,11 +93,11 @@ type Config struct {
 	// login that provisions them. Empty switches those modules off, and their
 	// routes answer 503. LLMBRIDGE_POSTGRES_URL.
 	PostgresURL string
-	// MultichatURL switches chat links on: multichat posts what people send
-	// our accounts to POST /incoming-messages/chat_message_received and sends
-	// the replies. Empty turns them off. LLMBRIDGE_MULTICHAT_URL. sign-in-store
-	// sends sign-in links through the same multichat.
-	MultichatURL string
+	// MessagingSynapseURL is multichat's Synapse (messaging.synapse_url):
+	// set, multichat runs in this server and the chat links, sign-in-store,
+	// kanban-store's message triggers and the photo face passes call it in
+	// process; empty, all of those are off.
+	MessagingSynapseURL string
 	// AuthStoreURL and AuthStoreToken reach auth-store, which sign-in-store
 	// reads multichat's token and Discord's client secret from.
 	AuthStoreURL   string
@@ -272,7 +272,7 @@ const (
 // let it reach the modules' tables directly, and the local tools' credentials
 // are this server's own.
 func SecretEnvironmentVariableNames() []string {
-	return []string{
+	return append([]string{
 		DemoLoginSigningKeyEnvironmentVariable,
 		ServiceTokenEnvironmentVariable,
 		GrantStoreServiceTokenEnvironmentVariable,
@@ -283,7 +283,7 @@ func SecretEnvironmentVariableNames() []string {
 		PostgresURLEnvironmentVariable,
 		LocalToolsPinchtabTokenEnvironmentVariable,
 		LocalToolsBraveAPIKeyEnvironmentVariable,
-	}
+	}, messagingSecretEnvironmentVariableNames()...)
 }
 
 // DemoLoginSigningKeyMinimumBytes is the shortest signing key accepted: the
@@ -405,6 +405,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		SignInPageURL:                         settings.String("sign_in.page_url"),
 		SignInCookieDomain:                    settings.String("sign_in.cookie_domain"),
 		SignInMultichatCredentialID:           settings.String("sign_in.multichat_credential_id"),
+		MessagingSynapseURL:                   settings.String(SettingMessagingSynapseURL),
 		SignInDiscordApplicationID:            settings.String("sign_in.discord_application_id"),
 		SignInDiscordClientSecretCredentialID: settings.String("sign_in.discord_client_secret_credential_id"),
 		SignInDiscordRedirectURL:              settings.String("sign_in.discord_redirect_url"),
@@ -415,7 +416,6 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		LocalToolsPinchtabToken:               settings.String("local_tools.pinchtab_token"),
 		LocalToolsBraveAPIKey:                 settings.String("local_tools.brave_api_key"),
 		PostgresURL:                           settings.String("database.postgres_url"),
-		MultichatURL:                          settings.String("multichat.url"),
 		HealthcheckURL:                        settings.String("healthcheck.url"),
 		SnapshotStoreGit:                      settings.String("snapshots.git_path"),
 		PurposeFolders:                        purposeFoldersOver(settings.StringMap("session.purpose_folders")),

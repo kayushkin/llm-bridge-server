@@ -80,12 +80,6 @@ const (
 	// those its can_call_through grants name, which the handler narrows to.
 	// Holding none shows none, whatever the kind.
 	RoutePrincipalSeesPeerConnectionsItMayCallThrough
-	// RoutePrincipalDeliversIncomingMessages is POST /incoming-messages/{kind}:
-	// a service hands this server a message, such as multichat a chat message
-	// a person sent. The handler takes it only from a principal holding
-	// can_deliver_incoming_messages on the kind (an administrator and the
-	// service token need none), and records who delivered it.
-	RoutePrincipalDeliversIncomingMessages
 )
 
 // sessionAgentDelegateAccess says whether, and how, a session's own agent may
@@ -418,7 +412,6 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /operations/{id}/events":                 operationOwnedRoute("id"),
 	"POST /operations/{id}/cancel":                operationOwnedRoute("id"),
 	"GET /operations/{id}/children":               operationOwnedRoute("id"),
-	"POST /incoming-messages/{kind}":              {Class: RoutePrincipalDeliversIncomingMessages, Reason: "a service such as multichat hands this server a message; only a principal holding can_deliver_incoming_messages on the kind may, since a message starts chat link turns and scheduler jobs"},
 	"GET /incoming-messages/{kind}":               operatorRoute("every message delivered of a kind, with no owner on a row: the chat messages people sent the operator's accounts and bots"),
 	"GET /operation-types":                        OpenRoute("names the operation types this server runs and their limits, nothing about anyone; grant-store reads it without a credential to check an operation_type grant"),
 	"GET /operation-budgets":                      operatorRoute("every organization's spending"),

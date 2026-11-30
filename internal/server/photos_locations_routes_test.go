@@ -190,7 +190,7 @@ func TestPhotoFacePassesAreOffByDefaultAndRefuseSettingsThatCannotRun(t *testing
 		t.Fatalf("starting with every pass off: %v", err)
 	}
 	settings.matching = true
-	if err := checkPhotoFacePassSettings(settings); err == nil || !strings.Contains(err.Error(), "multichat.url") {
+	if err := checkPhotoFacePassSettings(settings); err == nil || !strings.Contains(err.Error(), "messaging.synapse_url") {
 		t.Errorf("people matching with no multichat: %v", err)
 	}
 	settings.multichatURL = "http://multichat.example"

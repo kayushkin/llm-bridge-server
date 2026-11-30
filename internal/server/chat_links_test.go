@@ -336,7 +336,7 @@ func TestChatLinksOffRefuseALink(t *testing.T) {
 	newSessionForSignals(t, st, "br_off", msg.SessionTypeInteractive)
 	recorder := httptest.NewRecorder()
 	asInternalService(srv).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/sessions/br_off/chat-links", strings.NewReader(`{}`)))
-	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "LLMBRIDGE_MULTICHAT_URL") {
+	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "messaging.synapse_url") {
 		t.Fatalf("off: %d %s", recorder.Code, recorder.Body)
 	}
 }

@@ -290,7 +290,6 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
 | `GET` | `/incoming-messages/{kind}` | The messages of a kind after a position (`after`, `limit`), oldest first | operator |
-| `POST` | `/incoming-messages/{kind}` | Hand this server one message of a kind (multichat's chat_message_received); a repeat of the sender's id is kept once | principal holding a delivery grant |
 | `GET` | `/operation-budgets` | Every organization's monthly limit and what it has spent this UTC month | operator |
 | `DELETE` | `/operation-budgets/{organization_id}` | Remove an organization's monthly limit | operator |
 | `GET` | `/operation-budgets/{organization_id}` | One organization's monthly limit and spend | operator |
@@ -1078,6 +1077,111 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/time-ledger/time-entries/{id}/reviews` | Judge whether an entry happened; 201 | principal or session agent |
 | `GET` | `/time-ledger/time-entries/{id}/revisions` | An entry as it was before each change, newest first | principal or session agent |
 | `GET` | `/time-ledger/vocabularies` | Link types, bears-on values, actor kinds and outcomes | principal or session agent |
+
+### multichat (messaging), mounted in this process
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/messaging/accounts` | The operator's own accounts and the bot accounts, with each bot's connection | operator |
+| `GET` | `/messaging/auto-reactions` | Every auto-reaction rule | operator |
+| `POST` | `/messaging/auto-reactions` | Make an auto-reaction rule; it reacts only to messages sent after it | operator |
+| `DELETE` | `/messaging/auto-reactions/{id}` | Delete a rule and its claims | operator |
+| `PATCH` | `/messaging/auto-reactions/{id}` | Change a rule's emoji or switch it on or off | operator |
+| `GET` | `/messaging/awaiting-reply` | Conversations holding a message the operator has not answered, by person | operator |
+| `POST` | `/messaging/awaiting-reply/clears` | Mark a room read up to a message, or dismissed | operator |
+| `GET` | `/messaging/awaiting-reply/settings` | Who and what the awaiting-reply list counts | operator |
+| `PUT` | `/messaging/awaiting-reply/settings` | Replace the awaiting-reply settings | operator |
+| `GET` | `/messaging/contacts` | Every bridge puppet in Synapse's user list, Telegram contacts merged by phone number | operator |
+| `POST` | `/messaging/contacts/links` | Link a bridge account to a person, or two accounts to one person | operator |
+| `POST` | `/messaging/contacts/links/phone-match` | Run the phone-number linking pass now | operator |
+| `POST` | `/messaging/contacts/links/remove` | Take a bridge account off its person, and refuse it to the automatic linkers | operator |
+| `GET` | `/messaging/contacts/links/sources` | Who may link an account to a person | operator |
+| `DELETE` | `/messaging/contacts/tags` | Take a tag off a contact (`contact`, `tag`) | operator |
+| `GET` | `/messaging/contacts/tags` | A contact's tags (`contact`) | operator |
+| `POST` | `/messaging/contacts/tags` | Tag a contact | operator |
+| `GET` | `/messaging/contacts/tags/bulk` | Every contact's tags | operator |
+| `GET` | `/messaging/contacts/unified` | Contacts grouped by people-store person, names from the people records | operator |
+| `GET` | `/messaging/conversations` | Every joined room, from memory, newest first | operator |
+| `GET` | `/messaging/conversations/links` | Every link of rooms that are one conversation | operator |
+| `POST` | `/messaging/conversations/links` | Link rooms into one conversation | operator |
+| `POST` | `/messaging/conversations/links/remove` | Take a room out of its link | operator |
+| `POST` | `/messaging/conversations/new` | Open a new direct-message room on every call; for starting a conversation, never for sending | operator |
+| `GET` | `/messaging/conversations/short-names` | Every room's current short name | operator |
+| `GET` | `/messaging/conversations/short-names/resolve` | What room a short name (`path`) names, the short names module's answer unchanged | operator |
+| `DELETE` | `/messaging/conversations/tags` | Take a tag off a room (`room`, `tag`) | operator |
+| `POST` | `/messaging/conversations/tags` | Tag a room | operator |
+| `GET` | `/messaging/conversations/tags/bulk` | Every room's tags | operator |
+| `GET` | `/messaging/conversations/visibility-settings` | The auto-hide rule | operator |
+| `PUT` | `/messaging/conversations/visibility-settings` | Replace the auto-hide rule | operator |
+| `GET` | `/messaging/conversations/{room_id}/members` | A room's members | operator |
+| `GET` | `/messaging/conversations/{room_id}/messages` | A room's messages from Synapse, with reactions; `from` pages back | operator |
+| `POST` | `/messaging/conversations/{room_id}/reactions` | React to a message, as the operator | operator |
+| `DELETE` | `/messaging/conversations/{room_id}/reactions/{reaction_event_id}` | Take back a reaction the operator's Matrix account made | operator |
+| `POST` | `/messaging/conversations/{room_id}/send` | Send text into a room, as the operator on its platform | operator |
+| `POST` | `/messaging/conversations/{room_id}/send-file` | Send a file with a caption into a room, as the operator | operator |
+| `PUT` | `/messaging/conversations/{room_id}/short-name` | Name a room in the short names module | operator |
+| `PUT` | `/messaging/conversations/{room_id}/visibility` | Hide, show, or leave a room to the auto-hide rule | operator |
+| `GET` | `/messaging/discord-signup-store/auto-reactions` | The Event-Manager bot's reaction rules, passed through to discord-signup-store | operator |
+| `POST` | `/messaging/discord-signup-store/auto-reactions` | Make one of the bot's reaction rules, passed through | operator |
+| `DELETE` | `/messaging/discord-signup-store/auto-reactions/{id}` | Delete one of the bot's reaction rules, passed through | operator |
+| `PATCH` | `/messaging/discord-signup-store/auto-reactions/{id}` | Change one of the bot's reaction rules, passed through | operator |
+| `GET` | `/messaging/discord-signup-store/guilds` | The bot's Discord servers, passed through | operator |
+| `GET` | `/messaging/discord-signup-store/guilds/{guild_id}/members/search` | Search one server's members, passed through | operator |
+| `POST` | `/messaging/discord/direct-messages/open` | Open the room for a Discord DM the bridge knows, sending nothing | operator |
+| `GET` | `/messaging/discord/status` | The Discord bridge's account, servers and channels, with logged counts | operator |
+| `GET` | `/messaging/emoji` | The custom emoji catalog, favorites, settings and the Nitro check | operator |
+| `POST` | `/messaging/emoji/discord/nitro-check` | Ask Discord, at most once a day, whether the account has Nitro | operator |
+| `POST` | `/messaging/emoji/discord/refresh` | Fetch the bridged servers' custom emoji with the Event-Manager bot | operator |
+| `POST` | `/messaging/emoji/discord/server-sweep` | List the custom emoji of every other server the account is in, one every 30 seconds | operator |
+| `PUT` | `/messaging/emoji/favorites` | Replace the favorite emoji | operator |
+| `PUT` | `/messaging/emoji/settings` | Replace the emoji settings | operator |
+| `GET` | `/messaging/google-messages/phone-numbers` | The phone number mautrix-gmessages records for each puppet | operator |
+| `GET` | `/messaging/health` | `{"status":"ok"}` | operator |
+| `GET` | `/messaging/inbound-platforms` | Every platform multichat knows (`matrix.KnownPlatforms`), in the order the bridges were added | operator |
+| `GET` | `/messaging/media/{server_name}/{media_id}` | The file behind an mxc:// URI, through Synapse's authenticated media API | operator |
+| `GET` | `/messaging/message-log` | Logged messages newest first, by `platform`, `network_id`, `room_id`, `sender_user_id`, `q`, `deleted`, `include_edits`, `before` and `limit` | operator |
+| `GET` | `/messaging/message-log/{ref}` | One logged message by its ref (message_026563) | operator |
+| `GET` | `/messaging/message-store/accounts` | message-store's accounts, passed through as the owner of these chat accounts | operator |
+| `GET` | `/messaging/message-store/accounts/{account_id}` | One message-store account, passed through | operator |
+| `POST` | `/messaging/message-store/accounts/{account_id}/conversations/{conversation_id}/messages` | Send as a bot account into a message-store conversation, and file what was sent | operator |
+| `GET` | `/messaging/message-store/conversations` | message-store's conversations, passed through | operator |
+| `GET` | `/messaging/message-store/conversations/{conversation_id}` | One message-store conversation, passed through | operator |
+| `GET` | `/messaging/message-store/messages` | message-store's messages, passed through | operator |
+| `POST` | `/messaging/messages/send` | Send to a person's direct-message room by puppet id, or as a bot account by `account_id` | operator |
+| `GET` | `/messaging/search` | Messages matching `q` in each room's last 50, grouped by room | operator |
+| `POST` | `/messaging/short-names/assign` | Ask a model for a short name for each room with none, check each and write those that pass; `dry_run=true` writes nothing | operator |
+| `DELETE` | `/messaging/tags` | Delete a tag and take it off every contact and room (`id`) | operator |
+| `GET` | `/messaging/tags` | Every tag | operator |
+| `POST` | `/messaging/tags` | Make a tag | operator |
+
+### gmessages-web-bridge's extension API, mounted in this process
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/google-messages-web/conversations` | Every conversation and its room | anyone |
+| `POST` | `/google-messages-web/extension/conversations` | The conversation list the page shows: ids and names | anyone |
+| `POST` | `/google-messages-web/extension/log` | A line for this server's log from the extension | anyone |
+| `POST` | `/google-messages-web/extension/messages` | Messages the page shows, posted into each conversation's room once | anyone |
+| `POST` | `/google-messages-web/extension/messages/unknown` | Which of these page message ids are not in Matrix yet | anyone |
+| `POST` | `/google-messages-web/extension/outbox/{outbox_id}/result` | How typing a reply ended: sent, failed or unconfirmed | anyone |
+| `GET` | `/google-messages-web/extension/package.tar.gz` | The extension's files and a config.json naming this server's public address | anyone |
+| `PUT` | `/google-messages-web/extension/pause` | Pause the extension for at most 15 minutes, in memory | anyone |
+| `GET` | `/google-messages-web/extension/version` | The embedded extension's manifest version | anyone |
+| `GET` | `/google-messages-web/extension/work` | Whether the extension is paused, and the replies to type, each claimed once | anyone |
+| `GET` | `/google-messages-web/health` | `{"status":"ok"}`, with no token | anyone |
+
+### short-name-store (short names), mounted in this process
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/short-names/health` | `{status, counts}` | operator |
+| `GET` | `/short-names/namespaces` | Every namespace | operator |
+| `GET` | `/short-names/namespaces/{name}` | One namespace and its reserved first segments | operator |
+| `PUT` | `/short-names/namespaces/{name}` | Make or replace a namespace; reserving a segment a name starts with is 409 | operator |
+| `GET` | `/short-names/short-names` | Names by `namespace`, `entity_type`, `entity_id`, `include_superseded`, `limit` and `offset` | operator |
+| `POST` | `/short-names/short-names` | Give a record a name and make it current; a path another record holds is 409 | operator |
+| `GET` | `/short-names/short-names/resolve` | What a `namespace` and `path` name, and that record's current name | operator |
+| `GET` | `/short-names/short-names/{id}` | One name by id (short_name_000001) | operator |
 
 ### photo-store, mounted in this process
 

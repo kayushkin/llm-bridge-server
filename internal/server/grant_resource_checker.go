@@ -20,7 +20,6 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/skills"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/tools"
-	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 )
@@ -125,11 +124,6 @@ func (checker inProcessResourceChecker) CheckResourceExists(ctx context.Context,
 			known = append(known, string(description.Type))
 		}
 		return fmt.Errorf("%w: this server runs no operation type %q; it runs %s", grants.ErrResourceNotFound, resourceID, strings.Join(known, ", "))
-	case grants.ResourceTypeIncomingMessageKind:
-		if _, known := incomingmessages.FindKind(resourceID); !known {
-			return fmt.Errorf("%w: this server takes no incoming message of kind %q; it takes %s", grants.ErrResourceNotFound, resourceID, strings.Join(incomingmessages.KindNames(), ", "))
-		}
-		return nil
 	case grants.ResourceTypeReferenceType:
 		resolver := s.referenceResolver.Load()
 		if resolver == nil {

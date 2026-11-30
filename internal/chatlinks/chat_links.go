@@ -63,7 +63,8 @@ type ChatLinks struct {
 	// Senders is people-store, asked who owns the account a message came from.
 	Senders    chatLinkSenderDirectory
 	HTTPClient *http.Client
-	// Token answers multichat's bearer.
+	// Token answers multichat's bearer; nil when multichat answers in this
+	// process, which needs none.
 	Token func(ctx context.Context) (string, error)
 	// Kick wakes the sweep early, after a message arrives or a turn ends.
 	Kick chan struct{}
@@ -79,7 +80,7 @@ type ChatLinks struct {
 	references chatLinkReferencePatterns
 }
 
-var ErrOff = errors.New("chat links are off: LLMBRIDGE_MULTICHAT_URL is not set")
+var ErrOff = errors.New("chat links are off: multichat is not open in this server (messaging.synapse_url is not set)")
 
 func (c *ChatLinks) wake() {
 	if c == nil {
@@ -192,10 +193,6 @@ type multichatAccounts struct {
 }
 
 func (c *ChatLinks) call(ctx context.Context, method, path string, body any, out any) (int, error) {
-	token, err := c.Token(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("multichat token from auth-store: %w", err)
-	}
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -208,7 +205,13 @@ func (c *ChatLinks) call(ctx context.Context, method, path string, body any, out
 	if err != nil {
 		return 0, err
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	if c.Token != nil {
+		token, err := c.Token(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("multichat token from auth-store: %w", err)
+		}
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := c.HTTPClient.Do(request)
 	if err != nil {

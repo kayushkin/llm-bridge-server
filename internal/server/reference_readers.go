@@ -76,6 +76,7 @@ var InProcessReferenceServices = []string{
 	"photo-store",
 	"location-store",
 	"possession-store",
+	"multichat",
 }
 
 // referenceReadableStores are the stores reference-store's readers call that
@@ -222,6 +223,7 @@ func (s *Server) InProcessReferenceReaders() references.InProcessServices {
 		"project":       {Record: s.readProjectForReference, Search: s.searchProjectsForReference},
 		"principal":     {Record: s.readPrincipalForReference, Search: s.searchPrincipalsForReference},
 		"scheduler_job": {Record: s.readSchedulerJobForReference},
+		"message":       {Record: s.readMultichatMessageForReference},
 	}
 
 	loadPeople := func() (*people.Store, error) {

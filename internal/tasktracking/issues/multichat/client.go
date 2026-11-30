@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-// TokenSource returns multichat's API token for one call.
+// TokenSource returns multichat's API token for one call. A client whose
+// TokenSource is nil sends none, for a multichat that answers in this process.
 type TokenSource func(ctx context.Context) (string, error)
 
 type Client struct {
@@ -39,13 +40,15 @@ type SendResult struct {
 	CreatedRoom bool   `json:"created_room"`
 }
 
+// NewInProcess is a client of the multichat in this process: requests go
+// through httpClient to baseURL and carry no token.
+func NewInProcess(baseURL string, httpClient *http.Client) *Client {
+	return &Client{baseURL: strings.TrimRight(baseURL, "/"), httpClient: httpClient}
+}
+
 // SendDirectMessage sends body to recipientUserID. Any non-2xx answer is an
 // error carrying multichat's status and body.
 func (c *Client) SendDirectMessage(ctx context.Context, recipientUserID, body string) (SendResult, error) {
-	token, err := c.token(ctx)
-	if err != nil {
-		return SendResult{}, err
-	}
 	payload, err := json.Marshal(map[string]string{"user_id": recipientUserID, "body": body})
 	if err != nil {
 		return SendResult{}, err
@@ -54,7 +57,13 @@ func (c *Client) SendDirectMessage(ctx context.Context, recipientUserID, body st
 	if err != nil {
 		return SendResult{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if c.token != nil {
+		token, err := c.token(ctx)
+		if err != nil {
+			return SendResult{}, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

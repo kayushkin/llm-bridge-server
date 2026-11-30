@@ -106,6 +106,10 @@ type Directory struct {
 	authStoreURL    string
 	authStoreToken  string
 	multichatCredID string
+	// multichatClient carries requests to multichat when it answers in this
+	// process, with no token; nil sends them over the network with the token
+	// in multichatCredID.
+	multichatClient *http.Client
 	client          *http.Client
 	now             func() time.Time
 
@@ -121,7 +125,10 @@ type cachedPrincipal struct {
 // DirectoryConfig is where the services outside this process are.
 type DirectoryConfig struct {
 	People                PeopleDirectory
-	MultichatURL          string
+	MultichatURL string
+	// MultichatClient is set when multichat answers in this process: requests
+	// to MultichatURL go through it and carry no token.
+	MultichatClient       *http.Client
 	AuthStoreURL          string
 	AuthStoreToken        string
 	MultichatCredentialID string
@@ -133,9 +140,18 @@ func NewDirectory(principals PrincipalDirectory, config DirectoryConfig) *Direct
 	return &Directory{
 		principals: principals, people: config.People,
 		multichatURL: trim(config.MultichatURL), authStoreURL: trim(config.AuthStoreURL),
-		authStoreToken: config.AuthStoreToken, multichatCredID: config.MultichatCredentialID,
+		authStoreToken: config.AuthStoreToken, multichatCredID: config.MultichatCredentialID, multichatClient: config.MultichatClient,
 		client: &http.Client{Timeout: 15 * time.Second}, now: time.Now, cache: map[string]cachedPrincipal{},
 	}
+}
+
+// clientFor is the client a request to rawURL goes out on: multichat's in
+// this process, or the network.
+func (d *Directory) clientFor(rawURL string) *http.Client {
+	if d.multichatClient != nil && strings.HasPrefix(rawURL, d.multichatURL+"/") {
+		return d.multichatClient
+	}
+	return d.client
 }
 
 func (d *Directory) getJSON(ctx context.Context, rawURL string, headers map[string]string, out any) error {
@@ -146,7 +162,7 @@ func (d *Directory) getJSON(ctx context.Context, rawURL string, headers map[stri
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
-	response, err := d.client.Do(request)
+	response, err := d.clientFor(rawURL).Do(request)
 	if err != nil {
 		return err
 	}
@@ -254,6 +270,9 @@ func (d *Directory) resolveCredential(ctx context.Context, credentialID, reason 
 
 // multichatToken is multichat's bearer.
 func (d *Directory) multichatToken(ctx context.Context) (string, error) {
+	if d.multichatClient != nil {
+		return "", nil
+	}
 	return d.resolveCredential(ctx, d.multichatCredID, "send a sign-in link through multichat")
 }
 
@@ -314,7 +333,7 @@ func (d *Directory) send(ctx context.Context, token, roomID, body string) error 
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := d.client.Do(request)
+	response, err := d.clientFor(request.URL.String()).Do(request)
 	if err != nil {
 		return fmt.Errorf("multichat: %w", err)
 	}

@@ -27,8 +27,6 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 
-	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
-
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/ownership"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/people"
@@ -44,6 +42,7 @@ const (
 	facePassJournalStoreHost = "journal-store.in-process"
 	facePassMessageStoreHost = "message-store.in-process"
 	facePassBridgeHost       = "bridge.in-process"
+	facePassMultichatHost    = "multichat.in-process"
 )
 
 // photoFacePassSettings is what the face passes read at start.
@@ -67,7 +66,7 @@ func (s *Server) readPhotoFacePassSettings() (photoFacePassSettings, error) {
 	settings := photoFacePassSettings{
 		owners:            s.settings.StringList(config.SettingPhotosFacePassesOwnerPrincipalIDs),
 		interval:          s.settings.Duration(config.SettingPhotosFacePassesInterval),
-		multichatURL:      strings.TrimRight(s.cfg.MultichatURL, "/"),
+		multichatURL:      s.photoFacePassMultichatURL(),
 		grouping:          s.settings.Boolean(config.SettingPhotosFaceGroupingEnabled),
 		matching:          s.settings.Boolean(config.SettingPhotosPeopleMatchingEnabled),
 		modelCheckLimit:   s.settings.Integer(config.SettingPhotosPeopleMatchingModelCheckLimit),
@@ -97,7 +96,7 @@ func checkPhotoFacePassSettings(settings photoFacePassSettings) error {
 	}
 	if settings.matching || settings.guessing {
 		if settings.multichatURL == "" {
-			problems = append(problems, "multichat.url is empty, and people matching and face group guessing read the chat a photo was sent in from multichat")
+			problems = append(problems, config.SettingMessagingSynapseURL+" is empty, so multichat is off, and people matching and face group guessing read the chat a photo was sent in from multichat")
 		}
 	}
 	if settings.matching {
@@ -286,14 +285,19 @@ func (s *Server) photoFacePassOperator(ctx context.Context, owner string) (strin
 	return "", fmt.Errorf("the owner's people-store records hold %d people whose principal_id is %s, so the passes cannot tell which is the owner; skipped", len(persons), owner)
 }
 
-// photoFacePassMultichatToken is multichat's token from auth-store, read for
-// each round, as chat links read it.
-func (s *Server) photoFacePassMultichatToken(ctx context.Context) (string, error) {
-	resolved, err := s.authClient.ResolveByProvider(ctx, chatlinks.MultichatProvider, "", "", "read the chats a photo was sent in, for photo-store's face passes")
-	if err != nil {
-		return "", fmt.Errorf("auth-store, multichat's token: %w", err)
+// photoFacePassMultichatURL is the multichat in this process, reached through
+// the passes' client by its in-process host, or "" when multichat is off.
+func (s *Server) photoFacePassMultichatURL() string {
+	if !messagingConfigured(s.cfg) {
+		return ""
 	}
-	return resolved.Secret(), nil
+	return "http://" + facePassMultichatHost
+}
+
+// photoFacePassMultichatToken is the bearer the passes send multichat: none,
+// since it answers in this process.
+func (s *Server) photoFacePassMultichatToken(context.Context) (string, error) {
+	return "", nil
 }
 
 // photoFacePassClient is the one client a pass makes every request with: the
@@ -313,6 +317,7 @@ func (s *Server) photoFacePassClient(owner string) (*http.Client, error) {
 		facePassPeopleStoreHost:  asOwner(caller, connected.peopleHandler),
 		facePassJournalStoreHost: asOwner(caller, connected.journalHandler),
 		facePassBridgeHost:       s.asTheInternalService(),
+		facePassMultichatHost:    s.multichatInProcessHandler(),
 	}
 	if messages := s.messageActivityAndTimeLedger.Load(); messages != nil {
 		byHost[facePassMessageStoreHost] = asOwner(caller, messages.messageHandler)

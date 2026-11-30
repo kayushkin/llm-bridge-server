@@ -118,7 +118,8 @@ func (s *Server) signInConfiguration() (signin.DirectoryConfig, signin.HandlersC
 	}
 	return signin.DirectoryConfig{
 			People:                signInPeople{server: s},
-			MultichatURL:          s.cfg.MultichatURL,
+			MultichatURL:          s.multichatURLForSignIn(),
+			MultichatClient:       s.multichatClientForSignIn(),
 			AuthStoreURL:          s.cfg.AuthStoreURL,
 			AuthStoreToken:        s.cfg.AuthStoreToken,
 			MultichatCredentialID: s.cfg.SignInMultichatCredentialID,

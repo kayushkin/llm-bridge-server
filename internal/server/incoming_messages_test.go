@@ -40,16 +40,13 @@ func botDirectMessage(eventID, body string) string {
 	return string(encoded)
 }
 
+// deliverAsInternalService keeps one message as multichat's sync worker does
+// in this process.
 func deliverAsInternalService(t *testing.T, srv *Server, body string) incomingmessages.Acceptance {
 	t.Helper()
-	recorder := httptest.NewRecorder()
-	asInternalService(srv).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/incoming-messages/chat_message_received", strings.NewReader(body)))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("deliver: %d %s", recorder.Code, recorder.Body)
-	}
-	var acceptance incomingmessages.Acceptance
-	if err := json.Unmarshal(recorder.Body.Bytes(), &acceptance); err != nil {
-		t.Fatal(err)
+	acceptance, err := srv.IncomingMessagesFeed().Accept(context.Background(), incomingmessages.ChatMessageReceivedKind, []byte(body), "")
+	if err != nil {
+		t.Fatalf("deliver: %v", err)
 	}
 	return acceptance
 }
@@ -76,41 +73,18 @@ func TestAnIncomingMessageSentTwiceIsAcceptedOnce(t *testing.T) {
 
 	// A body that is not a message of the kind is refused and keeps nothing.
 	for _, body := range []string{`{"event_id":"discord:11","sender":"x"}`, `{"platform":"discord"}`, `not json`} {
-		recorder := httptest.NewRecorder()
-		asInternalService(srv).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/incoming-messages/chat_message_received", strings.NewReader(body)))
-		if recorder.Code != http.StatusBadRequest {
-			t.Errorf("body %s: %d %s; want 400", body, recorder.Code, recorder.Body)
+		if _, err := feed.Accept(context.Background(), incomingmessages.ChatMessageReceivedKind, []byte(body), ""); err == nil {
+			t.Errorf("body %s was kept", body)
 		}
 	}
+	if _, err := feed.Accept(context.Background(), "messaging.inbound", []byte(botDirectMessage("discord:12", "x")), ""); err == nil {
+		t.Errorf("an unknown kind was kept")
+	}
+	// Nothing outside this process can hand this server a message.
 	recorder := httptest.NewRecorder()
-	asInternalService(srv).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/incoming-messages/messaging.inbound", strings.NewReader(botDirectMessage("discord:12", "x"))))
-	if recorder.Code != http.StatusNotFound {
-		t.Errorf("an unknown kind: %d; want 404", recorder.Code)
-	}
-}
-
-// Only a principal holding can_deliver_incoming_messages on the kind may
-// deliver it; holding none allows nothing, and an administrator needs none.
-func TestDeliveringIncomingMessagesNeedsTheGrant(t *testing.T) {
-	gated := newGatedTestServer(t, map[string]map[string][]string{
-		firstTestPrincipalID:  {},
-		secondTestPrincipalID: {"can_deliver_incoming_messages/incoming_message_kind": {"chat_message_received"}},
-	})
-	gated.server.EnableIncomingMessages(newIncomingMessagesFeed(t))
-	var message map[string]any
-	json.Unmarshal([]byte(botDirectMessage("discord:20", "hi")), &message)
-
-	if response := gated.requestAs(t, gated.loginAs(t, firstTestPrincipalID), "POST", "/incoming-messages/chat_message_received", message); response.Code != http.StatusForbidden || errorCodeOf(t, response) != "not_granted" {
-		t.Fatalf("no grant: %d %s", response.Code, response.Body.String())
-	}
-	if response := gated.requestAs(t, gated.loginAs(t, secondTestPrincipalID), "POST", "/incoming-messages/chat_message_received", message); response.Code != http.StatusOK {
-		t.Fatalf("granted: %d %s", response.Code, response.Body.String())
-	}
-	if response := gated.requestAs(t, gated.loginAs(t, administratorTestPrincipalID), "POST", "/incoming-messages/chat_message_received", message); response.Code != http.StatusOK {
-		t.Fatalf("administrator: %d %s", response.Code, response.Body.String())
-	}
-	if response := gated.requestAs(t, gated.loginAs(t, secondTestPrincipalID), "GET", "/incoming-messages/chat_message_received", nil); response.Code != http.StatusForbidden {
-		t.Fatalf("a deliverer reading the feed: %d; want 403, an operator route", response.Code)
+	asInternalService(srv).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/incoming-messages/chat_message_received", strings.NewReader(botDirectMessage("discord:13", "x"))))
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /incoming-messages/chat_message_received: %d; want 405, since only GET is served", recorder.Code)
 	}
 }
 

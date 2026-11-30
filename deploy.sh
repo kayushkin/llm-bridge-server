@@ -72,11 +72,9 @@ BACKUP_SESSION_ACTIONS_DROPIN=""
 # removes the drop-in; a rollback puts back the one it backed up.
 REFERENCE_STORE_DROPIN="$DROPIN_DIR/reference-store.conf"
 BACKUP_REFERENCE_STORE_DROPIN=""
-# chat-links.conf gives the server multichat's address, read from multichat's
-# own unit. people-store runs in this server now, and this binary refuses
-# LLMBRIDGE_PEOPLE_STORE_URL and LLMBRIDGE_NATS_URL, so the drop-in names
-# neither. Rolled back the same way: the backed-up drop-in carries what the
-# binary before this one read.
+# chat-links.conf gave an older binary multichat's address. multichat runs in
+# this server now, and this binary refuses LLMBRIDGE_MULTICHAT_URL, so the
+# deploy removes it; a rollback puts back the one it backed up.
 CHAT_LINKS_DROPIN="$DROPIN_DIR/chat-links.conf"
 BACKUP_CHAT_LINKS_DROPIN=""
 
@@ -438,24 +436,12 @@ sudo rm -f "$SESSION_ACTIONS_DROPIN"
 # binary its address goes.
 sudo rm -f "$REFERENCE_STORE_DROPIN"
 
-# Chat links: multichat's port, from multichat's own unit; who sent each
-# message is read from the people-store module in this server. multichat hands
-# what people send to this server's POST /incoming-messages/chat_message_received,
-# so no NATS address is written: this binary refuses LLMBRIDGE_NATS_URL. A
-# missing port leaves chat links off (their routes answer 503) rather than
-# failing the deploy. multichat's token is auth-store's, resolved at use.
-MULTICHAT_UNIT="$HOME/.config/systemd/user/multichat-server.service"
-MULTICHAT_PORT="$(grep -oP '^Environment=PORT=\K.*' "$MULTICHAT_UNIT" 2>/dev/null || true)"
-if [ -n "$MULTICHAT_PORT" ]; then
-  TMP_CHAT_LINKS_DROPIN=$(mktemp)
-  printf '[Service]\nEnvironment=LLMBRIDGE_MULTICHAT_URL=http://localhost:%s\n' "$MULTICHAT_PORT" > "$TMP_CHAT_LINKS_DROPIN"
-  sudo cp "$TMP_CHAT_LINKS_DROPIN" "$CHAT_LINKS_DROPIN"
-  rm -f "$TMP_CHAT_LINKS_DROPIN"
-  echo "    chat-links drop-in: LLMBRIDGE_MULTICHAT_URL=http://localhost:$MULTICHAT_PORT"
-else
-  echo "WARNING: no PORT in $MULTICHAT_UNIT; chat links stay off"
-  sudo rm -f "$CHAT_LINKS_DROPIN"
-fi
+# multichat runs in this server, and the chat links call it in process, so
+# the drop-in that gave an older binary multichat's address goes: this binary
+# refuses LLMBRIDGE_MULTICHAT_URL. multichat's own settings (messaging.*) and
+# gmessages-web-bridge's (google_messages_web.*) live in a host-local drop-in
+# the operator writes; nothing here writes them.
+sudo rm -f "$CHAT_LINKS_DROPIN"
 
 sudo systemctl daemon-reload
 

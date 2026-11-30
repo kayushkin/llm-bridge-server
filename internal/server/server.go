@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"io/fs"
 	"log"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
+	"github.com/kayushkin/llm-bridge-server/internal/inprocesshttp"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/messagingroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/serviceinventory/inventoryroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/userinterface"
 
@@ -87,6 +88,9 @@ type Server struct {
 	predictionStore atomic.Pointer[predictions.Handlers]
 	// incomingMessages answers /incoming-messages/ once its module is open.
 	incomingMessages atomic.Pointer[incomingmessages.Handlers]
+	// messagingRoutes answers /messaging/, /google-messages-web/ and
+	// /short-names/ once main enables them (messaging_routes.go).
+	messagingRoutes *messagingroutes.Routes
 	// sessionLog is log-store in this process; see EnableSessionLog.
 	sessionLog atomic.Pointer[sessions.SessionLogModule]
 	// notes answers /notes/ once its Postgres module is open
@@ -293,6 +297,7 @@ func New(st *store.Store, as *agents.Store, hs *machines.Store, hks *hooks.Store
 		snapshotStore:        ss,
 		harness:              harness.NewManager(st, cfg.PublicURL, httproutes.PublicBaseURL(cfg.ListenAddr), cfg.PTYRingBufferBytes, authClient),
 		authClient:           authClient,
+		messagingRoutes:      &messagingroutes.Routes{},
 		peerSockets:          peers.NewPeerSocketRegistry(),
 		peerRequestsInFlight: peers.NewPeerRequestsInFlight(),
 		bridgePrefs:          sessions.NewBridgePrefsStore(cfg.BridgePrefsPath),
@@ -321,20 +326,13 @@ func New(st *store.Store, as *agents.Store, hs *machines.Store, hks *hooks.Store
 	// machine.
 	srv.harness.SetTurnEndObserver(srv.sessions.OnTurnEnd)
 	srv.harness.SetUnpromptedTurnStartObserver(srv.signals.OnUnpromptedTurnStart)
-	if cfg.MultichatURL != "" {
+	if messagingConfigured(cfg) {
 		srv.chatLinkService.ChatLinks = &chatlinks.ChatLinks{
-			MultichatURL: cfg.MultichatURL,
+			MultichatURL: inprocesshttp.BaseURL,
 			Senders:      chatLinkSendersInPeopleStore{server: srv},
-			HTTPClient:   &http.Client{Timeout: 60 * time.Second},
-			Token: func(ctx context.Context) (string, error) {
-				resolved, err := authClient.ResolveByProvider(ctx, chatlinks.MultichatProvider, "", "", "read multichat's accounts and send a chat link's reply")
-				if err != nil {
-					return "", err
-				}
-				return resolved.Secret(), nil
-			},
-			Kick: make(chan struct{}, 1),
-			Now:  func() time.Time { return time.Now().UTC() },
+			HTTPClient:   srv.multichatInProcessClient(60 * time.Second),
+			Kick:         make(chan struct{}, 1),
+			Now:          func() time.Time { return time.Now().UTC() },
 		}
 		srv.chatLinkService.ChatLinks.SendIntoSession = srv.chatLinkService.SendIntoSessionAsTheServer
 	} else {
@@ -411,6 +409,7 @@ func (s *Server) routes() {
 	s.registerLoginAndStoreProxyRoutes()
 	s.registerPredictionStoreRoutes()
 	s.registerIncomingMessagesRoutes()
+	s.messagingRoutes.Mount(s.mux)
 	s.registerToolStoreRoutes()
 	s.registerSkillStoreRoutes()
 	s.registerAgentsRegistryRoutes()

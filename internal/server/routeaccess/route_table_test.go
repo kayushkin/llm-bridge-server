@@ -40,7 +40,6 @@ var whoMayCallRoute = map[RouteAccessClass]string{
 	RoutePrincipalManagesOwnLoginSessions:             "principal, own logins only",
 	RoutePrincipalActsThroughPeerConnection:           "principal, named to the connected server",
 	RoutePrincipalSeesPeerConnectionsItMayCallThrough: "principal, connections it may call through only",
-	RoutePrincipalDeliversIncomingMessages:            "principal holding a delivery grant",
 }
 
 func TestEveryRouteHasADescriptionAndEveryDescriptionARoute(t *testing.T) {

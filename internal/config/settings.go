@@ -197,8 +197,6 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The URL remote runners fetch harness binaries from. Empty makes a runner use the address it reached the server on."},
 		{Key: "peer_connections.public_url", EnvironmentVariable: "LLMBRIDGE_PEER_CONNECTIONS_PUBLIC_URL", Kind: wiring, ValueType: text,
 			Description: "The https address other llm-bridge-servers reach this one at, shown beside a connection passphrase so the administrator can give both to the other server. Nothing else reads it; public_url is the address runners and this server's own agents use."},
-		{Key: "multichat.url", EnvironmentVariable: "LLMBRIDGE_MULTICHAT_URL", Kind: wiring, ValueType: text,
-			Description: "multichat. A chat link asks it which accounts exist and sends a turn's final reply through it (what people send comes the other way, multichat posting it to POST /incoming-messages/chat_message_received), with the token auth-store holds for provider multichat; sign-in-store sends a sign-in link to a person's own chat through it, with the token in sign_in.multichat_credential_id. Empty switches chat links off, and their routes answer 503, and a link request cannot be sent."},
 		{Key: "sign_in.page_url", EnvironmentVariable: SignInPageURLEnvironmentVariable, Kind: wiring, ValueType: text,
 			Description: "The page a sign-in link opens: a link is this URL, \"#\" and the link's secret, and the page posts the secret to POST /sign-in/redeem. It names a site, so it has no default; empty switches sign-in-store's routes off, and they answer 503 sign_in_off."},
 		{Key: "sign_in.cookie_domain", EnvironmentVariable: SignInCookieDomainEnvironmentVariable, Kind: wiring, ValueType: text,
@@ -279,6 +277,7 @@ func SettingDefinitions() []servicesettings.Definition {
 	definitions = append(definitions, kanbanStoreSettingDefinitions()...)
 	definitions = append(definitions, usageAndEvalSettingDefinitions()...)
 	definitions = append(definitions, mailSettingDefinitions()...)
+	definitions = append(definitions, messagingSettingDefinitions()...)
 	definitions = append(definitions, automationSettingDefinitions()...)
 	definitions = append(definitions, photosAndLocationsSettingDefinitions()...)
 	definitions = append(definitions, budgetStoreSettingDefinitions()...)
