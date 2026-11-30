@@ -64,14 +64,15 @@ go build -o llm-bridge ./cmd/llm-bridge-server
 
 ### Settings
 
-The server will not start without these five:
+The server will not start without these three:
 
 | Variable | What it is |
 |---|---|
 | `LLMBRIDGE_DEMO_LOGIN_SIGNING_KEY` | At least 32 bytes. Signs session agent tokens and session posting tokens. |
 | `LLMBRIDGE_SERVICE_TOKEN` | At least 32 bytes. Internal callers send it as `X-LLM-Bridge-Service-Token`. |
-| `LLMBRIDGE_PRINCIPAL_STORE_URL` | principal-store |
-| `LLMBRIDGE_GRANT_STORE_URL` | grant-store |
+| `LLMBRIDGE_POSTGRES_URL` | The Postgres database every module keeps its records in, as a URL naming a login that may create roles and schemas. A secret: it may carry a password. |
+
+Every store runs in this process, so there is no store address to set; a unit that still sets an old one (`LLMBRIDGE_PRINCIPAL_STORE_URL`, `LLMBRIDGE_GRANT_STORE_URL`, `LLMBRIDGE_KANBAN_STORE_URL` and the like) stops the start, as any undeclared `LLMBRIDGE_` variable does.
 
 Login has its own optional settings. `LLMBRIDGE_DEMO_LOGIN_ENABLED` (default `true`) switches demo login; set it `false` where people sign in through Entra ID. Entra ID sign-in is on when all four of `LLMBRIDGE_ENTRA_TENANT_ID` (a GUID), `LLMBRIDGE_ENTRA_CLIENT_ID`, `LLMBRIDGE_ENTRA_CLIENT_SECRET` and `LLMBRIDGE_ENTRA_REDIRECT_URL` are set; some but not all is a startup error naming the missing ones. `LLMBRIDGE_ENTRA_AUTHORITY_URL` defaults to `https://login.microsoftonline.com`.
 
@@ -1550,7 +1551,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 The tagged tests skip when a binary is missing. The `harness_live` tests spend real model calls on the `efficient` role's model for each harness's provider, read from a copy of production's model registry. They clear the `CLAUDE*`, `CODEX_*` and `LLM_BRIDGE_*` variables an agent session sets, since a harness child that inherits them believes it is nested and Claude Code stops writing its session file.
 
-⚠️ `scripts/e2e-smoke.sh` and `scripts/e2e-claude.sh` do not set the five required settings, so the server they start refuses to run.
+⚠️ `scripts/e2e-smoke.sh` and `scripts/e2e-claude.sh` do not set the three required settings, so the server they start refuses to run.
 
 ## Docs
 

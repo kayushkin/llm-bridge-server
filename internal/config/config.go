@@ -322,11 +322,10 @@ func (c *Config) ValidateRequestAuthorizationCredentials() error {
 }
 
 // ValidateRequestAuthorizationSettings is every setting request authorization
-// needs: the two credentials above, the Postgres the access stores and
-// kanban-store keep their records in, and reference-store, mounted behind the
-// identity-carrying proxy. None of them has a default; a missing one is a
-// startup error naming the variable, because guessing an address here would
-// send a principal's records to whatever answers on that port.
+// needs: the two credentials above and the Postgres the access stores (and
+// every other module) keep their records in. None of them has a default; a
+// missing one is a startup error naming the variable, because guessing a
+// database here would read every caller's principal from the wrong place.
 //
 // main calls this and refuses to start on an error.
 func (c *Config) ValidateRequestAuthorizationSettings() error {
