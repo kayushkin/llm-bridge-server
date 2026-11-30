@@ -69,6 +69,9 @@ type Dependencies struct {
 	// conversation list is kept, and nothing writes to Matrix, connects to
 	// Discord or keeps a message.
 	BackgroundWorkEnabled bool
+	// SendingEnabled lets multichat change anything on Synapse. Off, the
+	// Matrix client refuses every write before it leaves this process.
+	SendingEnabled bool
 }
 
 // Service is multichat in this server.
@@ -103,7 +106,14 @@ func Start(ctx context.Context, dependencies Dependencies) (*Service, error) {
 	if dependencies.BackgroundWorkEnabled && dependencies.IncomingMessages == nil {
 		return nil, errors.New("messaging: background work is on, and nothing keeps the messages people send")
 	}
+	if dependencies.BackgroundWorkEnabled && !dependencies.SendingEnabled {
+		return nil, errors.New("messaging: background work is on and sending is off (messaging.sending.enabled); the sync worker, the auto-reactor and the bot accounts write to Matrix")
+	}
 	service := &Service{dependencies: dependencies, matrix: matrix.NewClient(dependencies.Config.SynapseURL, dependencies.Config.MatrixToken)}
+	if !dependencies.SendingEnabled {
+		service.matrix.RefuseWrites("messaging.sending.enabled is off")
+		log.Printf("[messaging] sending is off (messaging.sending.enabled): nothing is sent, reacted, redacted or joined on Matrix")
+	}
 	go service.start(ctx)
 	return service, nil
 }

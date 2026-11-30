@@ -127,12 +127,13 @@ func enableMultichat(ctx context.Context, cfg *config.Config, srv *server.Server
 		MessageStore:          api.InProcessService{BaseURL: inprocesshttp.BaseURL, Client: messageStoreClient},
 		IncomingMessages:      incoming,
 		BackgroundWorkEnabled: settings.Boolean(config.SettingMessagingBackgroundWorkEnabled),
+		SendingEnabled:        settings.Boolean(config.SettingMessagingSendingEnabled),
 	})
 	if err != nil {
 		return err
 	}
 	srv.MessagingRoutes().EnableMessaging(multichat)
-	log.Printf("postgres: messaging open, multichat served at /messaging/ as %s; background work %v", owner, settings.Boolean(config.SettingMessagingBackgroundWorkEnabled))
+	log.Printf("postgres: messaging open, multichat served at /messaging/ as %s; background work %v, sending %v", owner, settings.Boolean(config.SettingMessagingBackgroundWorkEnabled), settings.Boolean(config.SettingMessagingSendingEnabled))
 	return nil
 }
 

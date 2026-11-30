@@ -16,6 +16,7 @@ const (
 	SettingMessagingMatrixToken                      = "messaging.matrix_token"
 	SettingMessagingOwnerPrincipalID                 = "messaging.owner_principal_id"
 	SettingMessagingBackgroundWorkEnabled            = "messaging.background_work.enabled"
+	SettingMessagingSendingEnabled                   = "messaging.sending.enabled"
 	SettingMessagingTelegramBridgeDatabasePath       = "messaging.telegram_bridge_database_path"
 	SettingMessagingTelegramSelfUserID               = "messaging.telegram_self_user_id"
 	SettingMessagingMetaBridgeDatabasePath           = "messaging.meta_bridge_database_path"
@@ -74,6 +75,8 @@ func messagingSettingDefinitions() []servicesettings.Definition {
 			Description: "The principal whose chat accounts these are: multichat reads and writes the people records and message-store's records as this principal. principal-store's id (principal_000001)."},
 		{Key: SettingMessagingBackgroundWorkEnabled, EnvironmentVariable: "LLMBRIDGE_MESSAGING_BACKGROUND_WORK_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
 			Description: "Whether multichat's background work runs: the sync worker (it logs every message, accepts bridge invites, invites bridge bots and keeps each message a person sends in incoming_messages), the auto-reactor, the bot accounts' Discord connections and the linking passes. Off, the routes answer and the conversation list is kept, and nothing writes to Matrix or connects to Discord; turn it on only once the standalone multichat has stopped, so nothing runs twice."},
+		{Key: SettingMessagingSendingEnabled, EnvironmentVariable: "LLMBRIDGE_MESSAGING_SENDING_ENABLED", Kind: behavior, ValueType: boolean, Default: "true",
+			Description: "Whether multichat may change anything on Synapse: send a message or file, react, redact, open a room or join one. Off, every such request is refused in this process before it leaves, and the route that asked answers the error; reading conversations and messages still works. Off is for a server that reads the operator's chats beside another that sends, such as a landing rehearsal; background work needs it on."},
 		{Key: SettingMessagingTelegramBridgeDatabasePath, EnvironmentVariable: "LLMBRIDGE_MESSAGING_TELEGRAM_BRIDGE_DATABASE_PATH", Kind: path, ValueType: text,
 			Description: "mautrix-telegram's SQLite file, read for phone numbers. Was TELEGRAM_DB."},
 		{Key: SettingMessagingTelegramSelfUserID, EnvironmentVariable: "LLMBRIDGE_MESSAGING_TELEGRAM_SELF_USER_ID", Kind: behavior, ValueType: text,

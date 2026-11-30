@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,31 @@ type Client struct {
 
 	// conversations is what ListConversations answers from.
 	conversations conversationCache
+
+	// writesRefusedBecause, when not empty, refuses every request that is not
+	// a GET, before it leaves this process: no message, reaction, upload,
+	// redaction, room or join reaches Synapse. Set by RefuseWrites.
+	writesRefusedBecause string
+}
+
+// ErrWritesRefused is the error of a write a client set by RefuseWrites
+// refused.
+var ErrWritesRefused = errors.New("matrix: sending is off")
+
+// RefuseWrites makes the client refuse every request that changes anything on
+// Synapse, saying why; reads still go through. Call it before the client is
+// shared.
+func (c *Client) RefuseWrites(reason string) {
+	c.writesRefusedBecause = reason
+}
+
+// refuseWrite answers ErrWritesRefused, with the reason, for a method that
+// writes while writes are refused.
+func (c *Client) refuseWrite(method, path string) error {
+	if c.writesRefusedBecause == "" || method == http.MethodGet || method == http.MethodHead {
+		return nil
+	}
+	return fmt.Errorf("%w (%s): refused %s %s", ErrWritesRefused, c.writesRefusedBecause, method, path)
 }
 
 func NewClient(homeserver, accessToken string) *Client {
@@ -78,6 +104,9 @@ func retryAfterOf(data []byte) (time.Duration, error) {
 // requestWithStatus is request for callers that must tell one error status
 // from another: it returns the status and body instead of failing on >= 400.
 func (c *Client) requestWithStatus(method, path string, body io.Reader) (int, []byte, error) {
+	if err := c.refuseWrite(method, path); err != nil {
+		return 0, nil, err
+	}
 	req, err := http.NewRequest(method, c.homeserver+path, body)
 	if err != nil {
 		return 0, nil, err
@@ -121,6 +150,9 @@ func (c *Client) SendMessage(roomID, body string) (string, error) {
 // UploadMedia uploads a file to Matrix and returns the mxc:// URI
 func (c *Client) UploadMedia(data []byte, contentType, filename string) (string, error) {
 	path := fmt.Sprintf("/_matrix/media/v3/upload?filename=%s", url.QueryEscape(filename))
+	if err := c.refuseWrite(http.MethodPost, path); err != nil {
+		return "", err
+	}
 	req, err := http.NewRequest("POST", c.homeserver+path, bytes.NewReader(data))
 	if err != nil {
 		return "", err

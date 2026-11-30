@@ -130,6 +130,7 @@ func startMultichatOn(t *testing.T, rooms int, latency time.Duration, background
 			Client: &http.Client{Transport: inprocesshttp.Transport{Handler: gated.server.MessageStoreHandlerAs(owner)}}},
 		IncomingMessages:      feed,
 		BackgroundWorkEnabled: backgroundWork,
+		SendingEnabled:        true,
 	})
 	if err != nil {
 		t.Fatal(err)
