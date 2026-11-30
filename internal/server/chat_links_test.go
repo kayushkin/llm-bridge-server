@@ -15,10 +15,14 @@ import (
 )
 
 // fakeMultichat answers GET /api/accounts with one bot and records sends.
+// sendStatus makes a send fail with that status; sendErrorBody, when set, is
+// the body it fails with instead of a plain error, such as multichat's 502
+// for a long reply Discord took only part of.
 type fakeMultichat struct {
-	mu         sync.Mutex
-	sends      []map[string]string
-	sendStatus int
+	mu            sync.Mutex
+	sends         []map[string]string
+	sendStatus    int
+	sendErrorBody string
 }
 
 func (f *fakeMultichat) handler(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +39,12 @@ func (f *fakeMultichat) handler(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		f.sends = append(f.sends, body)
+		if f.sendStatus != 0 && f.sendErrorBody != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(f.sendStatus)
+			w.Write([]byte(f.sendErrorBody))
+			return
+		}
 		if f.sendStatus != 0 {
 			http.Error(w, `{"error":"down"}`, f.sendStatus)
 			return
@@ -501,6 +511,40 @@ func TestAChatLinkReplyIsRetriedAndAFailedTurnIsReported(t *testing.T) {
 	c.srv.sweepChatLinks(ctx)
 	if len(c.multichat.sends) != 2 {
 		t.Fatalf("a report's turn reached the person: %+v", c.multichat.sends)
+	}
+}
+
+// multichat answers 502 with the ids it did post when Discord took only some
+// parts of a long reply (botaccounts.Send). Sending it again would post those
+// parts twice, so the reply fails at once and the session is told.
+func TestAChatLinkReplyPartlySentIsNotSentAgain(t *testing.T) {
+	c := newChatLinkTest(t)
+	link := c.createLink(t)
+	ctx := context.Background()
+	c.receive(t, "discord:25", "tell me a long story")
+	c.srv.sweepChatLinks(ctx)
+	deliveryID := c.sentSoFar()[0].ClientRequestID
+
+	c.multichat.sendStatus = http.StatusBadGateway
+	c.multichat.sendErrorBody = `{"error":"part 2 of 3: discord answered 500","account_id":"message_account_000002","channel_id":"dm-1","message_ids":["901"]}` + "\n"
+	c.srv.onChatLinkTurnEnd("br_linked", &msg.Event{Type: msg.EventResult, ClientRequestID: deliveryID, Result: &msg.ResultEvent{Text: "once upon a time"}}, msg.SessionIdle)
+	c.srv.sweepChatLinks(ctx)
+	c.multichat.sendStatus, c.multichat.sendErrorBody = 0, ""
+	c.clock = c.clock.Add(time.Hour)
+	c.srv.sweepChatLinks(ctx)
+	if len(c.multichat.sends) != 1 {
+		t.Fatalf("a partly sent reply was sent again: %d sends", len(c.multichat.sends))
+	}
+	failed, err := c.st.ChatLinkMessagesInState(link.ID, msg.ChatLinkOutbound, msg.ChatLinkMessageFailed)
+	if err != nil || len(failed) != 1 || !strings.Contains(failed[0].Error, "part 2 of 3") {
+		t.Fatalf("the reply is not failed with multichat's reason: %+v %v", failed, err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !strings.HasPrefix(c.sentSoFar()[len(c.sentSoFar())-1].ClientRequestID, chatLinkReportRequestIDPrefix) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if report := c.sentSoFar()[len(c.sentSoFar())-1]; !strings.HasPrefix(report.ClientRequestID, chatLinkReportRequestIDPrefix) || !strings.Contains(report.Message, "once upon a time") {
+		t.Fatalf("the session was not told: %+v", report)
 	}
 }
 
