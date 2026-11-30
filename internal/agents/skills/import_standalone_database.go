@@ -2,7 +2,9 @@ package skills
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"sort"
@@ -35,26 +37,57 @@ var standaloneColumns = []struct {
 		"last_pushed_version_id", "last_pushed_at"}},
 }
 
-// ImportCounts says how many rows of each table an import copied, and the
-// number each numbered table goes on from.
+// ImportCounts says how many rows of each table an import copied, the number
+// each numbered table goes on from, and which seed file versions it dropped as
+// repeats of a content it kept.
 type ImportCounts struct {
-	Sources               int   `json:"sources"`
-	Skills                int   `json:"skills"`
-	Installations         int   `json:"installations"`
-	SeedFileVersions      int   `json:"seed_file_versions"`
-	SeedFileVersionBytes  int64 `json:"seed_file_version_bytes"`
-	MachineSeedProfiles   int   `json:"machine_seed_profiles"`
-	MachineSeedStates     int   `json:"machine_seed_states"`
-	LastSourceID          int64 `json:"last_source_id"`
-	LastSkillID           int64 `json:"last_skill_id"`
-	LastSeedFileVersionID int64 `json:"last_seed_file_version_id"`
+	Sources                     int                         `json:"sources"`
+	Skills                      int                         `json:"skills"`
+	Installations               int                         `json:"installations"`
+	SeedFileVersionsRead        int                         `json:"seed_file_versions_read"`
+	SeedFileVersions            int                         `json:"seed_file_versions"`
+	SeedFileVersionBytes        int64                       `json:"seed_file_version_bytes"`
+	SeedFileVersionsDropped     int                         `json:"seed_file_versions_dropped"`
+	SeedFileVersionBytesDropped int64                       `json:"seed_file_version_bytes_dropped"`
+	SeedFileVersionsPerFile     []SeedFileVersionsOfOneFile `json:"seed_file_versions_per_file"`
+	MachineSeedProfiles         int                         `json:"machine_seed_profiles"`
+	MachineSeedStates           int                         `json:"machine_seed_states"`
+	LastSourceID                int64                       `json:"last_source_id"`
+	LastSkillID                 int64                       `json:"last_skill_id"`
+	LastSeedFileVersionID       int64                       `json:"last_seed_file_version_id"`
+	// RowsDroppedOnPurpose names, per table, how many rows of the file the
+	// import left out by design, so a count of the file against the module
+	// can tell a deliberate drop from a loss. The landing script reads it.
+	RowsDroppedOnPurpose map[string]int `json:"rows_dropped_on_purpose"`
 }
 
-// ImportStandaloneDatabase copies every row of the SQLite file of a standalone
-// skill-store into the module behind db, as it is: ids, times, SKILL.md texts,
-// seed version bytes, NULLs and all. It runs in one transaction, so it copies
-// everything or nothing, and it reads seed_file_versions one row at a time, so
-// a file holding gigabytes of versions never sits in memory whole.
+// SeedFileVersionsOfOneFile counts the version rows of one (skill, relpath)
+// as the import read them and as it kept them.
+type SeedFileVersionsOfOneFile struct {
+	SkillID          int64  `json:"skill_id"`
+	Relpath          string `json:"relpath"`
+	RowsRead         int    `json:"rows_read"`
+	DistinctContents int    `json:"distinct_contents"`
+	RowsKept         int    `json:"rows_kept"`
+	RowsDropped      int    `json:"rows_dropped"`
+	BytesDropped     int64  `json:"bytes_dropped"`
+}
+
+// ImportStandaloneDatabase copies the rows of the SQLite file of a standalone
+// skill-store into the module behind db, as they are: ids, times, SKILL.md
+// texts, seed version bytes, NULLs and all. It runs in one transaction, so it
+// copies everything or nothing, and it reads seed_file_versions one row at a
+// time, so a file holding gigabytes of versions never sits in memory whole.
+//
+// Every table is copied whole but seed_file_versions, whose repeats it drops.
+// A runner built before the base64 fix sent a binary seed file back damaged on
+// every reconcile, and the store recorded each flip between the real and the
+// damaged bytes as a new version: tens of thousands of rows holding two
+// contents. For each (skill, relpath) the import keeps the first row of each
+// distinct content, the newest row (the one the manifest hands a runner), and
+// any row machine_seed_state points at; it drops the rest and counts them per
+// file. Content is judged by the bytes, not the recorded sha256: a row whose
+// bytes do not hash to its sha256 stops the import. Kept rows keep their ids.
 //
 // It copies rows only. A skill's sibling files, the cloned sources and the
 // installed copies are files on disk, not rows: they stay in the standalone
@@ -110,7 +143,7 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath string
 		if counts.Installations, err = importInstallations(ctx, source, tx); err != nil {
 			return err
 		}
-		if counts.SeedFileVersions, counts.SeedFileVersionBytes, counts.LastSeedFileVersionID, err = importSeedFileVersions(ctx, source, tx); err != nil {
+		if err = importSeedFileVersionsDroppingRepeatedContent(ctx, source, tx, &counts); err != nil {
 			return err
 		}
 		if counts.MachineSeedProfiles, err = importMachineSeedProfiles(ctx, source, tx); err != nil {
@@ -327,14 +360,66 @@ func importInstallations(ctx context.Context, source *sql.DB, tx *sql.Tx) (copie
 	return copied, nil
 }
 
-// importSeedFileVersions copies the version history one row at a time: each
-// row's bytes are read, written and dropped before the next is read.
-func importSeedFileVersions(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied int, totalBytes, lastID int64, err error) {
+// seedFileOfVersion is the (skill, relpath) a version row belongs to.
+type seedFileOfVersion struct {
+	skillID int64
+	relpath string
+}
+
+// seedFileVersionsToKeep returns the ids of the version rows the import keeps:
+// per (skill, relpath), the first row (lowest id, the order the store wrote
+// them in) of each recorded sha256 and the newest row, ordered as the store
+// orders them (created_at, then id); and every row machine_seed_state points
+// at, so no kept pointer is left dangling. It reads no content, and the
+// standalone schema's two indexes on (skill_id, relpath, …) cover both
+// queries. importSeedFileVersionsDroppingRepeatedContent checks afterwards
+// that every recorded sha256 is the hash of its row's bytes.
+func seedFileVersionsToKeep(ctx context.Context, source *sql.DB) (map[int64]bool, error) {
+	keep := map[int64]bool{}
+	for _, query := range []struct{ what, sql string }{
+		{"the first version of each content", `SELECT MIN(id) FROM seed_file_versions GROUP BY skill_id, relpath, sha256`},
+		{"the newest version of each file", `
+			SELECT id FROM (
+				SELECT id, ROW_NUMBER() OVER (PARTITION BY skill_id, relpath ORDER BY created_at DESC, id DESC) AS newest_order
+				FROM seed_file_versions)
+			WHERE newest_order = 1`},
+		{"the versions machine_seed_state points at", `SELECT last_pushed_version_id FROM machine_seed_state WHERE last_pushed_version_id IS NOT NULL`},
+	} {
+		rows, err := source.QueryContext(ctx, query.sql)
+		if err != nil {
+			return nil, fmt.Errorf("finding %s: %w", query.what, err)
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("finding %s: %w", query.what, err)
+			}
+			keep[id] = true
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("finding %s: %w", query.what, err)
+		}
+	}
+	return keep, nil
+}
+
+// importSeedFileVersionsDroppingRepeatedContent copies the version history one
+// row at a time, each row's bytes read, hashed, written or dropped before the
+// next is read, keeping the rows seedFileVersionsToKeep names. It fills the
+// seed version fields of counts.
+func importSeedFileVersionsDroppingRepeatedContent(ctx context.Context, source *sql.DB, tx *sql.Tx, counts *ImportCounts) error {
+	keep, err := seedFileVersionsToKeep(ctx, source)
+	if err != nil {
+		return err
+	}
 	rows, err := source.QueryContext(ctx, `
 		SELECT id, skill_id, relpath, sha256, size, content_bytes, source, machine_id, note, created_at
 		FROM seed_file_versions ORDER BY id`)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("reading seed_file_versions: %w", err)
+		return fmt.Errorf("reading seed_file_versions: %w", err)
 	}
 	defer rows.Close()
 	insert, err := tx.PrepareContext(ctx, `
@@ -342,9 +427,11 @@ func importSeedFileVersions(ctx context.Context, source *sql.DB, tx *sql.Tx) (co
 		OVERRIDING SYSTEM VALUE
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("preparing the copy of seed_file_versions: %w", err)
+		return fmt.Errorf("preparing the copy of seed_file_versions: %w", err)
 	}
 	defer insert.Close()
+	perFile := map[seedFileOfVersion]*SeedFileVersionsOfOneFile{}
+	contentsPerFile := map[seedFileOfVersion]map[string]bool{}
 	for rows.Next() {
 		var (
 			id, skillID, size, createdAt int64
@@ -353,25 +440,62 @@ func importSeedFileVersions(ctx context.Context, source *sql.DB, tx *sql.Tx) (co
 			machineID, note              sql.NullString
 		)
 		if err := rows.Scan(&id, &skillID, &relpath, &sha, &size, &content, &versionSource, &machineID, &note, &createdAt); err != nil {
-			return 0, 0, 0, fmt.Errorf("reading seed_file_versions: %w", err)
+			return fmt.Errorf("reading seed_file_versions: %w", err)
 		}
 		if content == nil {
 			content = []byte{}
 		}
 		if int64(len(content)) != size {
-			return 0, 0, 0, fmt.Errorf("seed file version %d (skill %d, %s) records size %d but holds %d bytes; the import copies only a version whose bytes match it", id, skillID, relpath, size, len(content))
+			return fmt.Errorf("seed file version %d (skill %d, %s) records size %d but holds %d bytes; the import copies only a version whose bytes match it", id, skillID, relpath, size, len(content))
+		}
+		sum := sha256.Sum256(content)
+		if hex.EncodeToString(sum[:]) != sha {
+			return fmt.Errorf("seed file version %d (skill %d, %s) records sha256 %s but its bytes hash to %s; the import tells repeats apart by content, so it stops rather than drop a row on a wrong hash", id, skillID, relpath, sha, hex.EncodeToString(sum[:]))
+		}
+		file := seedFileOfVersion{skillID: skillID, relpath: relpath}
+		tally := perFile[file]
+		if tally == nil {
+			tally = &SeedFileVersionsOfOneFile{SkillID: skillID, Relpath: relpath}
+			perFile[file] = tally
+			contentsPerFile[file] = map[string]bool{}
+		}
+		tally.RowsRead++
+		contentsPerFile[file][sha] = true
+		counts.SeedFileVersionsRead++
+		if id > counts.LastSeedFileVersionID {
+			counts.LastSeedFileVersionID = id
+		}
+		if !keep[id] {
+			tally.RowsDropped++
+			tally.BytesDropped += size
+			counts.SeedFileVersionsDropped++
+			counts.SeedFileVersionBytesDropped += size
+			continue
 		}
 		if _, err := insert.ExecContext(ctx, storabletext.Arguments(fmt.Sprintf("seed_file_versions row %d", id), []any{id, skillID, relpath, sha, size, content, versionSource, machineID, note, createdAt})...); err != nil {
-			return 0, 0, 0, fmt.Errorf("copying seed file version %d of skill %d (%s): %w", id, skillID, relpath, err)
+			return fmt.Errorf("copying seed file version %d of skill %d (%s): %w", id, skillID, relpath, err)
 		}
-		copied++
-		totalBytes += size
-		lastID = id
+		tally.RowsKept++
+		counts.SeedFileVersions++
+		counts.SeedFileVersionBytes += size
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, 0, fmt.Errorf("reading seed_file_versions: %w", err)
+		return fmt.Errorf("reading seed_file_versions: %w", err)
 	}
-	return copied, totalBytes, lastID, nil
+	counts.SeedFileVersionsPerFile = make([]SeedFileVersionsOfOneFile, 0, len(perFile))
+	for file, tally := range perFile {
+		tally.DistinctContents = len(contentsPerFile[file])
+		counts.SeedFileVersionsPerFile = append(counts.SeedFileVersionsPerFile, *tally)
+	}
+	sort.Slice(counts.SeedFileVersionsPerFile, func(i, j int) bool {
+		a, b := counts.SeedFileVersionsPerFile[i], counts.SeedFileVersionsPerFile[j]
+		if a.SkillID != b.SkillID {
+			return a.SkillID < b.SkillID
+		}
+		return a.Relpath < b.Relpath
+	})
+	counts.RowsDroppedOnPurpose = map[string]int{"seed_file_versions": counts.SeedFileVersionsDropped}
+	return nil
 }
 
 func importMachineSeedProfiles(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied int, err error) {

@@ -317,10 +317,27 @@ postgres_count() {
   if [ -n "$found" ]; then printf '%s' "$total"; else printf 'absent'; fi
 }
 
+# import_rows_dropped_on_purpose <table> prints how many rows of the table the
+# current store's import reported leaving out by design: the
+# rows_dropped_on_purpose object of the JSON it printed (import-skills drops
+# repeated seed file versions), 0 when it printed none. It fails when the
+# import's output is missing or its JSON does not parse.
+import_rows_dropped_on_purpose() { # <table>
+  local output report
+  output="$(state_directory)/imports/$STORE_NAME.out"
+  [ -f "$output" ] || { say "    $1: no import output at $output to read deliberate drops from"; return 1; }
+  # The importer prints its counts as indented JSON: one object from a "{"
+  # line to a "}" line, both at the start of a line.
+  report="$(sed -n '/^{$/,/^}$/p' "$output")"
+  if [ -z "$report" ]; then printf '0'; return 0; fi
+  jq -r --arg table "$1" '.rows_dropped_on_purpose[$table] // 0' <<< "$report" || { say "    $1: the JSON in $output does not parse"; return 1; }
+}
+
 # compare_counts compares every table of the current store's copies with its
-# schemas, and answers non-zero on a difference.
+# schemas, and answers non-zero on a difference. A table the import reported
+# dropping rows of on purpose must hold exactly the copy's rows less those.
 compare_counts() {
-  local flag path copy table source_count target_count differences=0
+  local flag path copy table source_count target_count dropped differences=0
   while IFS=$'\t' read -r flag path; do
     copy="$(copy_path_of "$path")"
     if [ ! -f "$copy" ]; then
@@ -340,6 +357,10 @@ compare_counts() {
         differences=$((differences + 1))
       elif [ "$target_count" = "$source_count" ]; then
         printf '    %-40s %12s  = %s\n' "$table" "$source_count" "$target_count"
+      elif ! dropped="$(import_rows_dropped_on_purpose "$table")"; then
+        differences=$((differences + 1))
+      elif [ "$dropped" -gt 0 ] && [ "$((target_count + dropped))" = "$source_count" ]; then
+        printf '    %-40s %12s  = %s + %s the import dropped on purpose\n' "$table" "$source_count" "$target_count" "$dropped"
       else
         printf '    %-40s %12s  DIFFERS: %s in Postgres\n' "$table" "$source_count" "$target_count"
         differences=$((differences + 1))
