@@ -155,10 +155,14 @@ func provisionAnswering(body string) func(tools.ProvisionRequest) string {
 	return func(tools.ProvisionRequest) string { return body }
 }
 
+// disabledBundleIDInFake is the bundle every fakeBundleResolver holds
+// switched off, answered as the bundle-store module answers one.
+const disabledBundleIDInFake = "9"
+
 // fakeBundleResolver stands in for the bundle-store module: it knows one
-// bundle id and resolves it to resolution, and answers any other id as
-// bundle-store does a missing one. With err set every call fails, as a store
-// that could not answer did.
+// bundle id and resolves it to resolution, holds disabledBundleIDInFake
+// switched off, and answers any other id as bundle-store does a missing one.
+// With err set every call fails, as a store that could not answer did.
 type fakeBundleResolver struct {
 	bundleID     string
 	resolution   *bundles.ResolveResponse
@@ -173,6 +177,9 @@ func (resolver *fakeBundleResolver) CheckSessionBundleExists(_ context.Context, 
 	if _, err := bundles.ParseSessionBundleID(bundleID); err != nil {
 		return fmt.Errorf("%w: %v", bundles.ErrSessionBundleNotFound, err)
 	}
+	if bundleID == disabledBundleIDInFake {
+		return fmt.Errorf("%w: bundle %s is disabled, and a disabled bundle is never composed", bundles.ErrSessionBundleDisabled, bundleID)
+	}
 	if bundleID != resolver.bundleID {
 		return fmt.Errorf("%w: bundle-store has no bundle %s", bundles.ErrSessionBundleNotFound, bundleID)
 	}
@@ -186,6 +193,9 @@ func (resolver *fakeBundleResolver) ResolveSessionBundle(_ context.Context, bund
 	}
 	if _, err := bundles.ParseSessionBundleID(bundleID); err != nil {
 		return nil, fmt.Errorf("%w: %v", bundles.ErrSessionBundleNotFound, err)
+	}
+	if bundleID == disabledBundleIDInFake {
+		return nil, fmt.Errorf("%w: bundle not applicable: bundle id %s is disabled and cannot be applied to a session", bundles.ErrSessionBundleNotFound, bundleID)
 	}
 	if bundleID != resolver.bundleID {
 		return nil, fmt.Errorf("%w: bundle not applicable: bundle id %s does not exist", bundles.ErrSessionBundleNotFound, bundleID)

@@ -71,7 +71,7 @@ type SchedulerJobs interface {
 func (s *Service) HandleOfferSessionAction(w http.ResponseWriter, r *http.Request) {
 	session, err := s.Store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	var offer msg.SessionActionOffer
@@ -138,7 +138,7 @@ func (s *Service) HandleOfferSessionAction(w http.ResponseWriter, r *http.Reques
 func (s *Service) HandleListSessionActions(w http.ResponseWriter, r *http.Request) {
 	session, err := s.Store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	actions, err := s.Store.ListSessionActions(session.SessionID)
@@ -156,7 +156,7 @@ func (s *Service) HandleListSessionActions(w http.ResponseWriter, r *http.Reques
 func (s *Service) HandleRunSessionAction(w http.ResponseWriter, r *http.Request) {
 	session, err := s.Store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	actionID := r.PathValue("action_id")

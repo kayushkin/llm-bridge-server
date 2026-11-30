@@ -29,7 +29,7 @@ import (
 func (s *Service) HandleGetSessionBrief(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	if _, err := s.Store.GetSession(sessionID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, sessionID, err)
 		return
 	}
 	view, err := s.Store.GetSessionBriefView(sessionID)

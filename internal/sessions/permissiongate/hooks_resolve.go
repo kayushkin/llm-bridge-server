@@ -28,7 +28,7 @@ type hookResolveRequest struct {
 func (s *Service) HandleListPendingHooks(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	if _, err := s.Store.GetSession(bridgeID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 	pending := s.Harness.PendingHooks(bridgeID)
@@ -51,7 +51,7 @@ func (s *Service) HandleResolveHook(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	requestID := r.PathValue("request_id")
 	if _, err := s.Store.GetSession(bridgeID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 	if requestID == "" {
@@ -216,7 +216,7 @@ func (s *Service) HandleSetSessionPermissionMode(w http.ResponseWriter, r *http.
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -357,7 +357,7 @@ func (s *Service) HandleSetSessionBypass(w http.ResponseWriter, r *http.Request)
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 

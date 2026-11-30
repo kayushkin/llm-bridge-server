@@ -701,7 +701,12 @@ func (s *Service) undoPeerLevelEffect(ctx context.Context, grant store.PeerGrant
 		}
 	}
 	if grant.GroupPrincipalID != "" {
-		if err := s.PrincipalStore().RemoveMember(ctx, grant.GroupPrincipalID, grant.PeerPrincipalID); err != nil {
+		// Not a member counts as done, as already a member does for
+		// AddMember: a person may have taken the peer out of the group by
+		// hand. The store checks the group and the member exist first, so
+		// ErrNotAMember means exactly that.
+		err := s.PrincipalStore().RemoveMember(ctx, grant.GroupPrincipalID, grant.PeerPrincipalID)
+		if err != nil && !errors.Is(err, principals.ErrNotAMember) {
 			return fmt.Errorf("principal-store: removing %s from group %s: %w", grant.PeerPrincipalID, grant.GroupPrincipalID, err)
 		}
 	}

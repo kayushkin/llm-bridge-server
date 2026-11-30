@@ -296,7 +296,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `PUT` | `/operation-budgets/{organization_id}` | Set an organization's monthly limit (`{"monthly_limit_usd":50}`) | operator |
 | `GET` | `/operation-types` | The operation types this server runs, with their attempt and time limits | anyone |
 | `GET` | `/operations` | Receipts, newest first (`?organization_id=&principal_id=&type=&state=&created_after=&created_before=&limit=`) | principal, own operations only |
-| `POST` | `/operations` | Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key | principal, as itself, in its organization |
+| `POST` | `/operations` | Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key; an intent over 4 MiB is 413 `intent_too_large` | principal, as itself, in its organization |
 | `GET` | `/operations/{id}` | One operation's receipt | owner |
 | `POST` | `/operations/{id}/cancel` | Ask an operation to stop; 409 with the receipt when it already finished | owner |
 | `GET` | `/operations/{id}/children` | The receipts of an operation's children | owner |
@@ -333,6 +333,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/machines/{id}/disk-usage/deletions` | Delete a file or folder on a runner machine for good, recorded first (`{"path","kind","confirmation_name","expected_size_bytes"}`) | operator |
 | `GET` | `/machines/{id}/disk-usage/entries` | An entry of a drive's latest scan and the entries directly inside it, largest first (`?path=C:\`) | operator |
 | `POST` | `/machines/{id}/disk-usage/scans` | Start a scan of one of a runner machine's drives (`{"drive":"C:"}`) | operator |
+| `POST` | `/machines/{id}/disk-usage/wsl-compaction/runs` | Shut a machine's WSL down and compact its disk files (`{"confirm_shutdown":true}`; 409 while a session there is working) | operator |
+| `POST` | `/machines/{id}/disk-usage/wsl-compaction/set-up` | Show the one UAC prompt at a Windows machine that sets up compacting its WSL disks | operator |
 | `GET` | `/machines/{id}/stats/history` | A machine's health readings over a time range, grouped into steps | operator |
 
 ### Hooks

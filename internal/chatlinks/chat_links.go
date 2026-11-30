@@ -280,7 +280,7 @@ func (s *Service) HandleCreateChatLink(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := s.Store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	var create msg.ChatLinkCreate

@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -189,9 +190,28 @@ func (c *httpPrincipalDirectoryForTests) AddMember(ctx context.Context, groupID,
 	return true, c.write(ctx, http.MethodPut, "/principals/"+url.PathEscape(groupID)+"/members/"+url.PathEscape(memberID), nil, nil)
 }
 
-// RemoveMember takes a principal out of a group.
+// RemoveMember takes a principal out of a group. The fake's 404 "not a
+// member" comes back as principals.ErrNotAMember, as the in-process store
+// returns it.
 func (c *httpPrincipalDirectoryForTests) RemoveMember(ctx context.Context, groupID, memberID string) error {
-	return c.write(ctx, http.MethodDelete, "/principals/"+url.PathEscape(groupID)+"/members/"+url.PathEscape(memberID), nil, nil)
+	err := c.write(ctx, http.MethodDelete, "/principals/"+url.PathEscape(groupID)+"/members/"+url.PathEscape(memberID), nil, nil)
+	var refusal *principalDirectoryWriteRefusalForTests
+	if errors.As(err, &refusal) && refusal.status == http.StatusNotFound && strings.Contains(refusal.body, `"not a member`) {
+		return fmt.Errorf("%w: %s", principals.ErrNotAMember, refusal.body)
+	}
+	return err
+}
+
+// principalDirectoryWriteRefusalForTests is the fake answering a write with a
+// status that is not 2xx.
+type principalDirectoryWriteRefusalForTests struct {
+	method, path string
+	status       int
+	body         string
+}
+
+func (refusal *principalDirectoryWriteRefusalForTests) Error() string {
+	return fmt.Sprintf("principal-store answered %s %s with %d: %s", refusal.method, refusal.path, refusal.status, refusal.body)
 }
 
 // write sends one request and decodes a 2xx answer into answer when it is not
@@ -222,7 +242,7 @@ func (c *httpPrincipalDirectoryForTests) write(ctx context.Context, method, path
 		return fmt.Errorf("read principal-store's answer to %s %s: %w", method, path, err)
 	}
 	if response.StatusCode/100 != 2 {
-		return fmt.Errorf("principal-store answered %s %s with %s: %s", method, path, response.Status, strings.TrimSpace(string(data)))
+		return &principalDirectoryWriteRefusalForTests{method: method, path: path, status: response.StatusCode, body: strings.TrimSpace(string(data))}
 	}
 	if answer != nil {
 		if err := json.Unmarshal(data, answer); err != nil {

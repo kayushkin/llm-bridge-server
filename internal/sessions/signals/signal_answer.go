@@ -71,7 +71,7 @@ func (s *Service) HandleAnswerSignal(w http.ResponseWriter, r *http.Request) {
 
 	sess, err := s.Store.GetSession(signal.SessionID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, signal.SessionID, err)
 		return
 	}
 

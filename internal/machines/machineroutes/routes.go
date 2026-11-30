@@ -41,4 +41,6 @@ func (s *Service) mountInstancesAndMachines(mux httproutes.Mux) {
 	mux.HandleFunc("POST /machines/{id}/disk-usage/deletion-checks", s.HandleCheckMachineDiskDeletion)
 	mux.HandleFunc("POST /machines/{id}/disk-usage/deletions", s.HandleDeleteFromMachineDisk)
 	mux.HandleFunc("GET /machines/{id}/disk-usage/deletions", s.HandleMachineDiskDeletions)
+	mux.HandleFunc("POST /machines/{id}/disk-usage/wsl-compaction/set-up", s.HandleSetUpMachineWSLCompaction)
+	mux.HandleFunc("POST /machines/{id}/disk-usage/wsl-compaction/runs", s.HandleStartMachineWSLCompaction)
 }

@@ -288,7 +288,7 @@ func (s *Service) HandleRecordSessionStarter(w http.ResponseWriter, r *http.Requ
 	}
 	session, err := s.Store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	if session.PrincipalID == "" || request.PrincipalID == "" || request.PrincipalID == session.PrincipalID {
