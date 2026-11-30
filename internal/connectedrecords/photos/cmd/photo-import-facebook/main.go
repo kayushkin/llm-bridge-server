@@ -8,6 +8,11 @@
 // are counted and skipped. Running it again changes nothing that did not
 // change.
 //
+// photo-store and journal-store answer inside llm-bridge-server, reached
+// through recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (who owns the photos and the posts).
+//
 //	photo-import-facebook -activity <export>/your_facebook_activity -source-machine <host> -dry-run
 package main
 
@@ -27,7 +32,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/importbatch"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/journalcitation"
-	"github.com/kayushkin/llm-bridge/servicesettings"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 // postTag is the journal-store tag of the user's imported Facebook posts.
@@ -54,7 +59,6 @@ type listed struct {
 
 func main() {
 	activity := flag.String("activity", "", "the export's your_facebook_activity folder")
-	storeURL := flag.String("store-url", "http://"+photos.DefaultListenAddress, "photo-store's base URL")
 	sourceMachine := flag.String("source-machine", "", "the name of the machine the export sits on, recorded as each photo's source_machine")
 	dryRun := flag.Bool("dry-run", false, "read everything and post nothing")
 	flag.Parse()
@@ -62,16 +66,13 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	settings, err := photos.NewImportFacebookSettingsRegistry(servicesettings.ProcessEnvironment())
-	if err == nil {
-		err = settings.CheckRequired()
-	}
+	access, err := photos.OpenCommandAccess("photo-import-facebook")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "photo-import-facebook: %v\n", err)
 		os.Exit(2)
 	}
-	journal := journalcitation.Store{Base: settings.String(photos.SettingJournalStoreURL), Client: &http.Client{Timeout: time.Minute}}
-	if err := run(journal, *activity, *sourceMachine, *storeURL, *dryRun, os.Stdout); err != nil {
+	journal := journalcitation.Store{Base: access.StoreURL(recordsaccess.JournalPath), Client: &http.Client{Timeout: time.Minute}}
+	if err := run(journal, *activity, *sourceMachine, access.StoreURL(recordsaccess.PhotosPath), *dryRun, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "photo-import-facebook: %v\n", err)
 		os.Exit(1)
 	}

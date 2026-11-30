@@ -15,7 +15,7 @@ import (
 // Every environment variable the package and its commands read by name is declared.
 func TestEveryEnvironmentVariableTheServiceReadsIsDeclared(t *testing.T) {
 	declared := map[string]bool{}
-	for _, definition := range append(append(ImportMessagesSettingDefinitions(), ImportFacebookSettingDefinitions()...), PeopleOnPhotosSettingDefinitions()...) {
+	for _, definition := range CommandSettingDefinitions() {
 		declared[definition.EnvironmentVariable] = true
 	}
 	filesRead := 0

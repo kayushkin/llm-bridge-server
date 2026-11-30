@@ -86,7 +86,7 @@ Every record has an owner, `owner_principal_id` (principal-store's `principal_00
 
 ## Importing
 
-These commands are HTTP clients of the routes above. Their `-store-url` still defaults to the standalone address, `http://127.0.0.1:8329`.
+These commands are HTTP clients of the routes above. They reach photo-store, and every other store they read, under llm-bridge-server's address (`LLM_BRIDGE_URL`, default `http://localhost:8160`, then `/photos`, `/journal`, `/messages`, `/people`, `/models`, `/messaging`) with an administrator's service principal token (`LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`) and the owner whose photos they work on (`LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID`), sent as `owner_principal_id` on every call to a store (`internal/connectedrecords/recordsaccess`).
 
 `photo-import -dir <dir>` posts a directory prepared on the machine that
 holds the originals: `index.jsonl`, one line per photo with the fields of

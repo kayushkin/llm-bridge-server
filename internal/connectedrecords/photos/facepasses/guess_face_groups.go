@@ -75,9 +75,9 @@ const contextOnlySystemPrompt = `You help the owner of a private photo archive k
 
 // guesserConfig is where the guesser reads and writes.
 type guesserConfig struct {
-	storeURL, bridgeURL, bridgeToken, modelStoreURL, peopleURL, messageStoreURL string
-	multichatURL, multichatToken                                                string
-	sources                                                                     photocontext.Sources
+	storeURL, bridgeURL, modelStoreURL, peopleURL, messageStoreURL string
+	multichatURL, multichatToken                                   string
+	sources                                                        photocontext.Sources
 }
 
 type guesser struct {
@@ -124,11 +124,8 @@ func GuessFaceGroups(ctx context.Context, options GuessFaceGroupsOptions) error 
 	if options.Operator == "" {
 		return fmt.Errorf("-operator is required: the person_ id whose photos these are")
 	}
-	if options.BridgeServiceToken == "" {
-		return fmt.Errorf("LLMBRIDGE_SERVICE_TOKEN is required: the bridge answers no model call without it")
-	}
 	config := guesserConfig{storeURL: trimURL(options.PhotoStoreURL),
-		bridgeURL: trimURL(options.BridgeURL), bridgeToken: options.BridgeServiceToken,
+		bridgeURL:     trimURL(options.BridgeURL),
 		modelStoreURL: trimURL(options.ModelStoreURL), peopleURL: trimURL(options.PeopleStoreURL),
 		messageStoreURL: trimURL(options.MessageStoreURL),
 		multichatURL:    trimURL(options.MultichatURL), multichatToken: options.MultichatToken,
@@ -164,7 +161,7 @@ func instancesFor(ctx context.Context, web photocontext.Client, config guesserCo
 			Value string `json:"value"`
 		} `json:"settings"`
 	}
-	if err := web.GetJSON(ctx, config.bridgeURL+"/settings", map[string]string{"X-LLM-Bridge-Service-Token": config.bridgeToken}, &bridgeSettings); err != nil {
+	if err := web.GetJSON(ctx, config.bridgeURL+"/settings", nil, &bridgeSettings); err != nil {
 		return nil, fmt.Errorf("llm-bridge-server settings: %w", err)
 	}
 	instanceOf := map[string]string{}
@@ -807,7 +804,6 @@ func (g *guesser) ask(ctx context.Context, model string, q question) (photos.Fac
 		return photos.FaceGroupGuessProposal{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-LLM-Bridge-Service-Token", g.config.bridgeToken)
 	response, err := g.web.Do(request)
 	if err != nil {
 		return photos.FaceGroupGuessProposal{}, err
