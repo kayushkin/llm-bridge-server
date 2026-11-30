@@ -395,6 +395,9 @@ EOF
   for wrapper in llm-bridge-claudecode llm-bridge-codex; do
     if [ -x "$binaries/$wrapper" ]; then install -m 755 "$binaries/$wrapper" "$ROOT/bin/$wrapper"; fi
   done
+  # The stand-in Synapse, for checking multichat with made-up rooms. Nothing
+  # starts it: a check runs it by hand on loopback.
+  if [ -x "$binaries/messaging-stand-in-synapse" ]; then install -m 755 "$binaries/messaging-stand-in-synapse" "$ROOT/bin/messaging-stand-in-synapse"; fi
   # The harness logos, served at /images/harnesses/ from LLMBRIDGE_IMAGES_DIR.
   # Replaced whole, so a logo the repo dropped goes too.
   rm -rf "$ROOT/data/images/harnesses"

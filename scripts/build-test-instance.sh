@@ -35,6 +35,9 @@ cd "$REPO_DIR"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/llm-bridge-server" ./cmd/llm-bridge-server
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/llm-bridge-runner" ./runner
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/llm-bridge-mock" ./cmd/mock-harness
+# A stand-in Synapse with made-up rooms, so multichat can be checked on the
+# test instance with no real chat account.
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/messaging-stand-in-synapse" ./internal/messaging/cmd/messaging-stand-in-synapse
 
 # The real harness wrappers. The machine supplies the agent programs
 # themselves (claude, codex) and their logins; scripts/test-instance.sh
