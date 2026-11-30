@@ -276,3 +276,124 @@ func TestTheScriptIsShellcheckClean(t *testing.T) {
 		t.Fatalf("shellcheck found problems:\n%s", output)
 	}
 }
+
+// onlyRecords keeps the fixture's single settings and, of its records, only
+// the keys named, so a phase runs just those steps.
+func onlyRecords(t *testing.T, settings string, keep ...string) {
+	t.Helper()
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeatable := []string{"STORE=", "UNIT_TO_STOP=", "PAUSE_UNIT=", "BRIDGE_SETTING=", "SECRET=", "BACKGROUND_SETTING=", "SERVICE_PRINCIPAL=",
+		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "PROGRAM_INSTALL=", "VERIFY_ROUTE="}
+	var lines []string
+	for _, line := range strings.Split(string(content), "\n") {
+		dropped := false
+		for _, prefix := range repeatable {
+			if strings.HasPrefix(line, prefix) && !slicesContains(keep, strings.TrimSuffix(prefix, "=")) {
+				dropped = true
+			}
+		}
+		if !dropped {
+			lines = append(lines, line)
+		}
+	}
+	writeFile(t, settings, strings.Join(lines, "\n"), 0o600)
+}
+
+func slicesContains(values []string, value string) bool {
+	for _, candidate := range values {
+		if candidate == value {
+			return true
+		}
+	}
+	return false
+}
+
+// permissiveStubs replaces the read-only stand-ins with ones that let the
+// script change units and files, all of them under the test's own folder:
+// systemctl says yes to everything, and sudo runs what it is given, except
+// chown to root, which a test cannot do.
+func permissiveStubs(t *testing.T, root string) {
+	t.Helper()
+	stubs := filepath.Join(root, "stubs")
+	writeFile(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\nexit 0\n", 0o755)
+	writeFile(t, filepath.Join(stubs, "sudo"), `#!/bin/sh
+[ "$1" = -n ] && shift
+[ "$1" = chown ] && exit 0
+exec "$@"
+`, 0o755)
+}
+
+func TestSwitchCallersPlansTheStoreSwitchesForDashAndHealthcheck(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	output, err := runLanding(t, root, "switch-callers", settings)
+	if err != nil {
+		t.Fatalf("switch-callers without --yes failed: %v\n%s", err, output)
+	}
+	settingsFile := filepath.Join(root, "callers", "healthcheck", "settings.env")
+	for _, want := range []string{
+		"would: write drop-in 60-consolidation-stores.conf for dash-test.service (user) and restart it",
+		"would: write " + settingsFile + " (mode 600), read by its program at its next start or run",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("switch-callers' plan lacks %q:\n%s", want, output)
+		}
+	}
+	if _, err := os.Stat(settingsFile); !os.IsNotExist(err) {
+		t.Errorf("switch-callers without --yes wrote %s (stat: %v)", settingsFile, err)
+	}
+}
+
+// TestSwitchCallersWritesASettingsFileAndRollbackPutsBackWhatStood: the file
+// is written with its mode and lines; rollback puts back the one that stood
+// before, and removes one that did not exist.
+func TestSwitchCallersWritesASettingsFileAndRollbackPutsBackWhatStood(t *testing.T) {
+	requirePrograms(t, "bash")
+	for _, existedBefore := range []bool{true, false} {
+		root, settings := madeUpHost(t)
+		onlyRecords(t, settings, "CALLER_FILE_WRITE")
+		permissiveStubs(t, root)
+		settingsFile := filepath.Join(root, "callers", "healthcheck", "settings.env")
+		if existedBefore {
+			writeFile(t, settingsFile, "HEALTHCHECK_STORES_BRIDGE_URL=\n", 0o644)
+		}
+		writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+		if err := os.MkdirAll(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		for run := 1; run <= 2; run++ {
+			output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+			if err != nil {
+				t.Fatalf("switch-callers --yes (run %d) failed: %v\n%s", run, err, output)
+			}
+		}
+		written, err := os.ReadFile(settingsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "HEALTHCHECK_STORES_BRIDGE_URL=http://127.0.0.1:1\nHEALTHCHECK_STORES_BRIDGE_TOKEN_FILE=" + filepath.Join(root, "secrets", "tokens.env") + "\nHEALTHCHECK_POSTGRES_CHECKS_ENABLED=true\n"
+		if string(written) != want {
+			t.Errorf("existed before %v: the file holds %q, want %q", existedBefore, written, want)
+		}
+		if info, err := os.Stat(settingsFile); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("existed before %v: mode %v (%v), want 0600", existedBefore, info.Mode().Perm(), err)
+		}
+
+		output, err := runLanding(t, root, "rollback", settings, "--yes")
+		if err != nil {
+			t.Fatalf("rollback --yes failed: %v\n%s", err, output)
+		}
+		restored, err := os.ReadFile(settingsFile)
+		if existedBefore {
+			if err != nil || string(restored) != "HEALTHCHECK_STORES_BRIDGE_URL=\n" {
+				t.Errorf("rollback did not put back the file that stood before: %q (%v)", restored, err)
+			}
+		} else if !os.IsNotExist(err) {
+			t.Errorf("rollback left a file that did not exist before: %q (%v)", restored, err)
+		}
+	}
+}

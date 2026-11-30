@@ -23,7 +23,8 @@
 #                    background drop-in, restarts the unit and starts the
 #                    paused units
 #   switch-callers   service principals and their tokens, scheduler jobs,
-#                    tool rows, nginx, other units' drop-ins, programs in bin
+#                    tool rows, nginx, other units' drop-ins, other programs'
+#                    settings files, programs in bin
 #   verify           read-only: the bridge, every route group, row counts,
 #                    units, and callers still naming an absorbed port
 #   rollback         back to the standalone services; says what it costs
@@ -64,7 +65,7 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE PROGRAM_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY "
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE PROGRAM_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY "
 REQUIRED_KEYS="LANDING_NAME STATE_DIRECTORY BACKUP_DIRECTORY LANDING_SERVER_BINARY BRIDGE_URL BRIDGE_UNIT BRIDGE_UNIT_SCOPE BRIDGE_DROP_IN_DIRECTORY BRIDGE_SETTINGS_DROP_IN BRIDGE_BACKGROUND_DROP_IN BRIDGE_SECRETS_FILE BRIDGE_START_COMMAND SERVICE_TOKEN_FILE SERVICE_TOKEN_VARIABLE OPERATOR_PRINCIPAL_ID RECORD_OWNER_PRINCIPAL_ID POSTGRES_URL_FILE POSTGRES_MAJOR_VERSION POSTGRES_DATA_DIRECTORY POSTGRES_SPACE_NEEDED_GIGABYTES STANDALONE_UNIT_SCOPE"
 
 read_settings() { # <file>
@@ -1121,6 +1122,40 @@ write_caller_drop_in() { # <scope> <unit> <file name> <content with \n>
   unit_command "$1" daemon-reload && unit_command "$1" restart "$2"
 }
 
+# caller_file_copy_of <path>: where the file stood before switch-callers first
+# wrote it, kept in the state folder; <copy>.absent marks one that did not exist.
+caller_file_copy_of() { printf '%s/caller-files-before/%s' "$(state_directory)" "$(printf '%s' "$1" | tr '/' '%')"; }
+
+# write_caller_file writes a settings file another program reads when it next
+# starts or runs (healthcheck's unit, deploy-gate), and restarts nothing. The
+# first write keeps the file as it stood, or notes that there was none, so
+# rollback can put it back.
+write_caller_file() { # <path> <mode> <content with \n>
+  local copy
+  copy="$(caller_file_copy_of "$1")"
+  if [ ! -e "$copy" ] && [ ! -e "$copy.absent" ]; then
+    ( umask 077; mkdir -p "$(dirname "$copy")" ) || return 1
+    if [ -f "$1" ]; then cp -p "$1" "$copy" || return 1; else : > "$copy.absent" || return 1; fi
+  fi
+  mkdir -p "$(dirname "$1")" || return 1
+  ( umask 077; printf '%b\n' "$3" > "$1" ) || return 1
+  chmod "$2" "$1"
+}
+
+# restore_caller_files puts back each file switch-callers wrote: the copy it
+# kept, or no file when there was none.
+restore_caller_files() {
+  local record copy
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    copy="$(caller_file_copy_of "${FIELDS[0]}")"
+    if [ -f "$copy" ]; then cp -p "$copy" "${FIELDS[0]}" || return 1
+    elif [ -e "$copy.absent" ]; then rm -f "${FIELDS[0]}" || return 1
+    fi
+  done < <(records CALLER_FILE_WRITE)
+}
+
 install_program() { # <package folder in the repository> <destination>
   local repository build
   repository="$(setting REPOSITORY_DIRECTORY)"
@@ -1171,6 +1206,11 @@ phase_switch_callers() {
     split_fields "$record"
     plan_or_do "write drop-in ${FIELDS[2]} for ${FIELDS[1]} (${FIELDS[0]}) and restart it" write_caller_drop_in "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]}"
   done < <(records DROP_IN_WRITE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "write ${FIELDS[0]} (mode ${FIELDS[1]}), read by its program at its next start or run" write_caller_file "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+  done < <(records CALLER_FILE_WRITE)
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
@@ -1315,6 +1355,7 @@ phase_rollback() {
   plan_or_do "stop $(setting BRIDGE_UNIT)" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
   plan_or_do "put back the bridge binary, its drop-ins, nginx and the caller units saved by backup, and remove the secrets file" restore_configuration
   plan_or_do "put back the programs switch-callers replaced" restore_programs
+  plan_or_do "put back the settings files switch-callers wrote, or remove those that did not exist" restore_caller_files
   plan_or_do "reload the unit files" daemon_reload
   if [ "$(setting STANDALONE_UNIT_SCOPE)" != "$(setting BRIDGE_UNIT_SCOPE)" ]; then
     plan_or_do "reload the $(setting STANDALONE_UNIT_SCOPE) unit files" unit_command "$(setting STANDALONE_UNIT_SCOPE)" daemon-reload
