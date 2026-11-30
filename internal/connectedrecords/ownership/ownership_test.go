@@ -84,3 +84,35 @@ func TestOwnerActedForIsOneOwner(t *testing.T) {
 		t.Fatalf("the service naming an owner: %q %v", owner, refusal)
 	}
 }
+
+// TestOwnerOfNewRecordMayBeNamedByACallerThatSeesEveryOwner pins who may say
+// whose a new record is: an administrator (an import job's service principal)
+// names the person it imports for; anyone else may name only itself.
+func TestOwnerOfNewRecordMayBeNamedByACallerThatSeesEveryOwner(t *testing.T) {
+	administrator := &Caller{PrincipalID: "principal_000001", SeesEveryOwner: true}
+	if owner, refusal := OwnerOfNewRecord(requestAs(administrator, "?owner_principal_id=principal_000004")); refusal != nil || owner != "principal_000004" {
+		t.Fatalf("an administrator naming an owner: %q %v", owner, refusal)
+	}
+	if owner, refusal := OwnerOfNewRecord(requestAs(administrator, "")); refusal != nil || owner != "principal_000001" {
+		t.Fatalf("an administrator naming nobody owns the record itself: %q %v", owner, refusal)
+	}
+	if owner, refusal := OwnerOfNewRecord(requestAs(&Caller{SeesEveryOwner: true}, "?owner_principal_id=principal_000004")); refusal != nil || owner != "principal_000004" {
+		t.Fatalf("the service naming an owner: %q %v", owner, refusal)
+	}
+	principal := &Caller{PrincipalID: "principal_000002"}
+	if _, refusal := OwnerOfNewRecord(requestAs(principal, "?owner_principal_id=principal_000003")); refusal == nil || refusal.Status != http.StatusForbidden {
+		t.Fatalf("a principal naming another owner: %v", refusal)
+	}
+	if owner, refusal := OwnerOfNewRecord(requestAs(principal, "?owner_principal_id=principal_000002")); refusal != nil || owner != "principal_000002" {
+		t.Fatalf("a principal naming itself: %q %v", owner, refusal)
+	}
+	if owner, refusal := OwnerOfNewRecord(requestAs(principal, "")); refusal != nil || owner != "principal_000002" {
+		t.Fatalf("a principal naming nobody: %q %v", owner, refusal)
+	}
+	if _, refusal := OwnerOfNewRecord(requestAs(administrator, "?owner_principal_id=alice")); refusal == nil || refusal.Status != http.StatusBadRequest {
+		t.Fatalf("a malformed owner: %v", refusal)
+	}
+	if _, refusal := OwnerOfNewRecord(requestAs(administrator, "?owner_principal_id=principal_000004&owner_principal_id=principal_000005")); refusal == nil || refusal.Status != http.StatusBadRequest {
+		t.Fatalf("an owner named twice: %v", refusal)
+	}
+}

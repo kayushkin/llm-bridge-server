@@ -11,6 +11,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/ownership"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/standalonesqlite"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
 // StandaloneDatabaseImportCounts says how many rows of each table an import
@@ -301,7 +302,7 @@ func copyStandaloneTable(ctx context.Context, source *sql.DB, tx *sql.Tx, table 
 		if err != nil {
 			return copied, fmt.Errorf("%s row %s=%v: %w", table, columns[0], row[0], err)
 		}
-		pending = append(pending, values...)
+		pending = append(pending, storabletext.Arguments(fmt.Sprintf("%s row %s=%v", table, columns[0], row[0]), values)...)
 		pendingRows++
 		copied++
 		if pendingRows == rowsPerStatement {

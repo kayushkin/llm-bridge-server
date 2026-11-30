@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -176,9 +177,8 @@ func importBundles(ctx context.Context, source *sql.DB, tx *sql.Tx, counts *Impo
 			INSERT INTO bundles (id, name, display_name, description, match_tags, model, effort,
 				denied_read_paths, enabled, created_at, updated_at)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			b.ID, b.Name, b.DisplayName, b.Description, matchTags, b.Model, b.Effort,
-			deniedReadPaths, enabled == 1, b.CreatedAt, b.UpdatedAt); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, storabletext.Arguments("bundles row "+fmt.Sprint(b.ID), []any{b.ID, b.Name, b.DisplayName, b.Description, matchTags, b.Model, b.Effort,
+			deniedReadPaths, enabled == 1, b.CreatedAt, b.UpdatedAt})...); err != nil {
 			return fmt.Errorf("copying bundle %d (%s): %w", b.ID, b.Name, err)
 		}
 		if extendsID.Valid {
@@ -218,8 +218,7 @@ func importMembers(ctx context.Context, source *sql.DB, tx *sql.Tx, counts *Impo
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO bundle_members (bundle_id, kind, member_id, name, condition, effect)
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			bundleID, kind, m.ID, m.Name, m.Condition, effect); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6)`, storabletext.Arguments("bundle_members row "+fmt.Sprint(bundleID), []any{bundleID, kind, m.ID, m.Name, m.Condition, effect})...); err != nil {
 			return fmt.Errorf("copying %s member %d of bundle %d: %w", kind, m.ID, bundleID, err)
 		}
 		counts.Members++

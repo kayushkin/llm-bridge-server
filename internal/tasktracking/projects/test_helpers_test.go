@@ -332,3 +332,10 @@ func (owners httpOwners) OneShot(ctx context.Context, request msg.OneShotRequest
 	var answer msg.OneShotResponse
 	return answer, json.NewDecoder(response.Body).Decode(&answer)
 }
+
+func (owners httpOwners) AnsweredQuestionSignals(ctx context.Context, limit int) ([]msg.Signal, error) {
+	var signals []msg.Signal
+	query := url.Values{"kind": {string(msg.SignalKindQuestion)}, "state": {string(msg.SignalStateAnswered)}, "limit": {strconv.Itoa(limit)}}
+	err := owners.get(ctx, "/signals?"+query.Encode(), &signals)
+	return signals, err
+}

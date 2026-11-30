@@ -5,6 +5,11 @@
 //
 //	photo-import -dir <prepared directory> -dry-run
 //
+// photo-store answers inside llm-bridge-server, reached through
+// recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (who owns the photos imported).
+//
 // The import is by the original's sha256, so running it again skips every
 // photo whose facts did not change and never touches a description.
 package main
@@ -23,6 +28,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 // indexLine is one line of index.jsonl.
@@ -33,7 +39,6 @@ type indexLine struct {
 
 func main() {
 	dir := flag.String("dir", "", "the directory holding index.jsonl and the thumbnails")
-	storeURL := flag.String("store-url", "http://"+photos.DefaultListenAddress, "photo-store's base URL")
 	batchSize := flag.Int("batch", 50, "photos per POST /imports")
 	dryRun := flag.Bool("dry-run", false, "read and check everything, post nothing")
 	flag.Parse()
@@ -41,7 +46,12 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*dir, *storeURL, *batchSize, *dryRun, os.Stdout); err != nil {
+	access, err := photos.OpenCommandAccess("photo-import")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "photo-import: %v\n", err)
+		os.Exit(2)
+	}
+	if err := run(*dir, access.StoreURL(recordsaccess.PhotosPath), *batchSize, *dryRun, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "photo-import: %v\n", err)
 		os.Exit(1)
 	}

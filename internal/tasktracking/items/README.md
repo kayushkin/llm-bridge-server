@@ -45,7 +45,9 @@ modules (`internal/tasktracking/noteboardsplit`): todos and their revisions
 into issues, the rest into notes, keeping every item id, revision number,
 hold, rule and soft-deleted row. Times keep microseconds, so the nanoseconds
 the standalone store wrote are cut off. Text holding U+0000, which Postgres
-cannot keep, is refused by name, in the import and on every write. An install
+cannot keep, is refused by name on every write; the import writes U+FFFD in
+its place and logs each item and revision it changed
+(`postgresstorage/storabletext`, which every import uses). An install
 whose noteboard module already held todos in Postgres has them moved into
 issues at its first start (`noteboardsplit.MoveTodosOutOfNotes`).
 

@@ -7,7 +7,10 @@
 // them; a server can call them the same way.
 //
 // A pass talks to photo-store and the other services only over HTTP,
-// through Options.HTTPClient, and stops when its context ends. It never
+// through Options.HTTPClient, and stops when its context ends. The client
+// carries every credential: a command's is stamped with its bridge credential
+// (recordsaccess), and the server's own routes requests to its handlers in
+// process. It never
 // exits the process or reads the environment: it returns its errors, writes
 // what the commands print on standard output to Output, and writes what they
 // print on standard error while they carry on to DiagnosticOutput.
@@ -21,7 +24,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/facegrouping"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/photocontext"
 )
@@ -30,9 +32,6 @@ import (
 const (
 	// DefaultFaceModel is the face model whose faces the passes read.
 	DefaultFaceModel = "insightface-buffalo_l"
-	// DefaultPhotoStoreURL is where the commands find photo-store when
-	// -store-url says nothing.
-	DefaultPhotoStoreURL = "http://" + photos.DefaultListenAddress
 	// DefaultModelCheckRole is the model-store role MatchPeople's model check
 	// asks; its models must see images.
 	DefaultModelCheckRole = "default"
@@ -77,7 +76,7 @@ func SplitModelList(list string) []string {
 type GroupFacesOptions struct {
 	// FaceModel is the face model whose faces to group (-model).
 	FaceModel string
-	// PhotoStoreURL is photo-store's base URL (-store-url).
+	// PhotoStoreURL is photo-store's base URL.
 	PhotoStoreURL string
 	// DryRun decides and reports, and writes nothing (-dry-run).
 	DryRun bool
@@ -94,9 +93,9 @@ type GroupFacesOptions struct {
 }
 
 // DefaultGroupFacesOptions are photo-group-faces' flag defaults, with a
-// client and no writers.
+// client, no service addresses and no writers.
 func DefaultGroupFacesOptions() GroupFacesOptions {
-	return GroupFacesOptions{FaceModel: DefaultFaceModel, PhotoStoreURL: DefaultPhotoStoreURL,
+	return GroupFacesOptions{FaceModel: DefaultFaceModel,
 		JoinSimilarity: facegrouping.DefaultSettings.JoinSimilarity, HTTPClient: &http.Client{Timeout: GroupFacesHTTPTimeout}}
 }
 
@@ -114,7 +113,7 @@ type MatchPeopleOptions struct {
 	SeedDecidedBy string
 	// FaceModel is the face model whose faces to match (-model).
 	FaceModel string
-	// PhotoStoreURL is photo-store's base URL (-store-url).
+	// PhotoStoreURL is photo-store's base URL.
 	PhotoStoreURL string
 	// DryRun decides and reports, and writes nothing (-dry-run).
 	DryRun bool
@@ -134,10 +133,9 @@ type MatchPeopleOptions struct {
 	JournalStoreURL string
 	MessageStoreURL string
 	PeopleStoreURL  string
-	// BridgeURL and BridgeServiceToken reach llm-bridge-server's
-	// POST /oneshot; the model check needs both.
-	BridgeURL          string
-	BridgeServiceToken string
+	// BridgeURL is where llm-bridge-server answers POST /oneshot, which the
+	// model check asks.
+	BridgeURL string
 
 	HTTPClient       *http.Client
 	Output           io.Writer
@@ -147,7 +145,7 @@ type MatchPeopleOptions struct {
 // DefaultMatchPeopleOptions are photo-match-people's flag defaults, with a
 // client, no service addresses and no writers.
 func DefaultMatchPeopleOptions() MatchPeopleOptions {
-	return MatchPeopleOptions{FaceModel: DefaultFaceModel, PhotoStoreURL: DefaultPhotoStoreURL, ModelCheckRole: DefaultModelCheckRole,
+	return MatchPeopleOptions{FaceModel: DefaultFaceModel, ModelCheckRole: DefaultModelCheckRole,
 		HTTPClient: &http.Client{Timeout: MatchPeopleHTTPTimeout}}
 }
 
@@ -168,18 +166,17 @@ type GuessFaceGroupsOptions struct {
 	Limit int
 	// GroupID asks about this one face group only (-group).
 	GroupID string
-	// PhotoStoreURL is photo-store's base URL (-store-url).
+	// PhotoStoreURL is photo-store's base URL.
 	PhotoStoreURL string
 	// DryRun asks and prints, and writes nothing (-dry-run).
 	DryRun bool
 
-	// BridgeURL and BridgeServiceToken reach llm-bridge-server's
-	// GET /settings and POST /instances/{id}/oneshot; the token is required.
-	BridgeURL          string
-	BridgeServiceToken string
-	ModelStoreURL      string
-	PeopleStoreURL     string
-	MessageStoreURL    string
+	// BridgeURL is where llm-bridge-server answers GET /settings and
+	// POST /instances/{id}/oneshot.
+	BridgeURL       string
+	ModelStoreURL   string
+	PeopleStoreURL  string
+	MessageStoreURL string
 	// MultichatURL and MultichatToken are as in MatchPeopleOptions.
 	MultichatURL    string
 	MultichatToken  string
@@ -194,7 +191,7 @@ type GuessFaceGroupsOptions struct {
 // with a client, no service addresses and no writers.
 func DefaultGuessFaceGroupsOptions() GuessFaceGroupsOptions {
 	return GuessFaceGroupsOptions{Models: DefaultGuessModels(), ContextOnlyModels: DefaultContextOnlyModels(), Limit: DefaultGuessLimit,
-		PhotoStoreURL: DefaultPhotoStoreURL, HTTPClient: &http.Client{Timeout: GuessFaceGroupsHTTPTimeout}}
+		HTTPClient: &http.Client{Timeout: GuessFaceGroupsHTTPTimeout}}
 }
 
 // checkPlumbing refuses options that leave a pass no client or nowhere to

@@ -109,11 +109,7 @@ func (s *Service) HandleMarkSessionDone(w http.ResponseWriter, r *http.Request) 
 
 	sess, err := s.Store.GetSession(id)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) || sess == nil {
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpjson.WriteSessionReadError(w, id, err)
 		return
 	}
 

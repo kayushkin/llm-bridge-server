@@ -41,6 +41,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/importclient"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -72,13 +73,17 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
 	trusted := strings.Split(*dateSourcesFlag, ",")
 	for _, source := range trusted {
 		if !slices.Contains(photos.DateSources, source) || source == photos.DateUnknown {
 			log.Fatalf("-date-sources: %q is not a photo date source that names a time: use any of %s except %s", source, strings.Join(photos.DateSources, ", "), photos.DateUnknown)
 		}
 	}
-	photoStoreURL := strings.TrimRight(settings.String(locations.SettingPhotoStoreURL), "/")
+	photoStoreURL := access.StoreURL(recordsaccess.PhotosPath)
 
 	report := map[string]int{}
 	located, err := readSidecars(*directory, report)
@@ -109,7 +114,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	client := importclient.New(settings.String(locations.SettingLocationStoreURL), hex.EncodeToString(digest[:]), machine, absolute, *dryRun)
+	client := importclient.New(access.StoreURL(recordsaccess.LocationsPath), hex.EncodeToString(digest[:]), machine, absolute, *dryRun)
 	if err := client.Begin(locations.ImportKindGooglePhotosSidecars); errors.Is(err, importclient.ErrAlreadyImported) {
 		fmt.Printf("%v; nothing to do\n", err)
 		return

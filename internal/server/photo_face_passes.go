@@ -233,7 +233,7 @@ func (s *Server) runPhotoFacePassesForOwner(ctx context.Context, settings photoF
 		options.JournalStoreURL = "http://" + facePassJournalStoreHost
 		options.MessageStoreURL = "http://" + facePassMessageStoreHost
 		options.PeopleStoreURL = "http://" + facePassPeopleStoreHost
-		options.BridgeURL, options.BridgeServiceToken = "http://"+facePassBridgeHost, s.cfg.ServiceToken
+		options.BridgeURL = "http://" + facePassBridgeHost
 		options.HTTPClient = client
 		options.Output = photoFacePassLog{prefix: "[photo-face-passes] " + owner + " people matching:"}
 		options.DiagnosticOutput = options.Output
@@ -248,7 +248,7 @@ func (s *Server) runPhotoFacePassesForOwner(ctx context.Context, settings photoF
 		options.ContextOnlyModels = settings.contextOnlyModels
 		options.Limit = settings.guessLimit
 		options.PhotoStoreURL = photoStoreURL
-		options.BridgeURL, options.BridgeServiceToken = "http://"+facePassBridgeHost, s.cfg.ServiceToken
+		options.BridgeURL = "http://" + facePassBridgeHost
 		options.ModelStoreURL = "http://" + facePassBridgeHost + "/models"
 		options.PeopleStoreURL = "http://" + facePassPeopleStoreHost
 		options.MessageStoreURL = "http://" + facePassMessageStoreHost

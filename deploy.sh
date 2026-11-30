@@ -77,6 +77,13 @@ BACKUP_REFERENCE_STORE_DROPIN=""
 # deploy removes it; a rollback puts back the one it backed up.
 CHAT_LINKS_DROPIN="$DROPIN_DIR/chat-links.conf"
 BACKUP_CHAT_LINKS_DROPIN=""
+# The job programs (scripts/job-programs.txt) go into ~/bin with the server,
+# since each calls the server's routes. The ones they replace are kept here,
+# and a rollback puts them back and removes any this run added.
+PROGRAMS_LIST="$REPO_DIR/scripts/job-programs.txt"
+PROGRAMS_DIR="$HOME/bin"
+PROGRAMS_BACKUP_DIR="$HOME/.cache/llm-bridge-programs.backup-$STAMP"
+PROGRAMS_INSTALLED=""
 
 # rollback restores the binary and drop-in this run replaced, restarts, and
 # confirms the service actually answers again. Called from the failure paths
@@ -114,6 +121,9 @@ rollback() {
   else
     sudo rm -f "$CHAT_LINKS_DROPIN"
   fi
+  if [ -n "$PROGRAMS_INSTALLED" ]; then
+    restore_programs
+  fi
   sudo systemctl daemon-reload
   sudo systemctl start "$SERVICE"
   sleep 2
@@ -125,6 +135,26 @@ rollback() {
     echo "FATAL: rollback restarted the service but it is not answering on :8160"
   fi
   return 1
+}
+
+# job_programs prints the package folder of every job program, one a line.
+job_programs() {
+  grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$PROGRAMS_LIST"
+}
+
+# restore_programs puts back each job program this run replaced, and removes
+# each it installed where there was none.
+restore_programs() {
+  local package name
+  while IFS= read -r package; do
+    name="$(basename "$package")"
+    if [ -f "$PROGRAMS_BACKUP_DIR/$name" ]; then
+      install -m 755 "$PROGRAMS_BACKUP_DIR/$name" "$PROGRAMS_DIR/$name"
+    else
+      rm -f "$PROGRAMS_DIR/$name"
+    fi
+  done < <(job_programs)
+  echo "    job programs put back from $PROGRAMS_BACKUP_DIR"
 }
 
 # on_exit runs however the script ends. A step that failed after the stop used to
@@ -172,6 +202,11 @@ echo "==> Building $BIN_NAME..."
 if [ -n "${GOWORK:-}" ]; then
   echo "    building with GOWORK=$GOWORK"
 fi
+# The front end the server serves at /ui/ is embedded at compile time, so it
+# is built first; a server compiled without it answers /ui/ with 503. A failed
+# front-end build stops the deploy here, before anything is touched.
+echo "==> Building the front end..."
+"$REPO_DIR/scripts/build-ui.sh"
 go build -o "$BUILD_DIR/$BIN_NAME" ./cmd/llm-bridge-server
 # bridge-mcp: the MCP server tool-store offers sessions, built beside the
 # server so a refused build stops the deploy before anything is touched.
@@ -186,7 +221,17 @@ go build -o "$BUILD_DIR/bridge-sessions" ./cmd/bridge-sessions
 # bridge-peer: how an agent sends a connected server a request or a notice,
 # and reads this server's messages to and from connected servers.
 go build -o "$BUILD_DIR/bridge-peer" ./cmd/bridge-peer
-echo "    built: $(ls -lh "$BUILD_DIR/$BIN_NAME" | awk '{print $5}')"
+# The job programs, from the same commit as the server whose routes they call.
+# One go build for all of them, which builds in parallel and writes each
+# under its folder's last name.
+mkdir -p "$BUILD_DIR/programs"
+PROGRAM_PACKAGES=()
+while IFS= read -r package; do
+  [ -d "$REPO_DIR/$package" ] || { echo "ERROR: $PROGRAMS_LIST names $package, which is not a folder here; the service was not touched"; exit 1; }
+  PROGRAM_PACKAGES+=("./$package")
+done < <(job_programs)
+go build -o "$BUILD_DIR/programs/" "${PROGRAM_PACKAGES[@]}"
+echo "    built: $(ls -lh "$BUILD_DIR/$BIN_NAME" | awk '{print $5}'), and $(find "$BUILD_DIR/programs" -type f | wc -l) job programs"
 
 # Checked before the backup, and so before the stop and the install: an unidentifiable
 # binary compiles perfectly and reads clean in the log, so going any further would take
@@ -363,6 +408,20 @@ install -m 755 "$BUILD_DIR/bridge-sessions" "$HOME/bin/bridge-sessions"
 echo "==> Installing bridge-peer..."
 install -m 755 "$BUILD_DIR/bridge-peer" "$HOME/bin/bridge-peer"
 
+echo "==> Installing the job programs into $PROGRAMS_DIR..."
+# Kept first, so a rollback can put each back. install writes a new file, so a
+# job running the old one keeps the binary it loaded.
+mkdir -p "$PROGRAMS_BACKUP_DIR" "$PROGRAMS_DIR"
+while IFS= read -r package; do
+  name="$(basename "$package")"
+  if [ -f "$PROGRAMS_DIR/$name" ]; then cp -p "$PROGRAMS_DIR/$name" "$PROGRAMS_BACKUP_DIR/$name"; fi
+done < <(job_programs)
+PROGRAMS_INSTALLED=1
+while IFS= read -r package; do
+  install -m 755 "$BUILD_DIR/programs/$(basename "$package")" "$PROGRAMS_DIR/$(basename "$package")"
+done < <(job_programs)
+echo "    $(job_programs | wc -l) programs installed; the ones replaced are in $PROGRAMS_BACKUP_DIR"
+
 echo "==> Installing service file..."
 # The committed unit file uses __USER__ / __HOME__ placeholders so the repo
 # stays portable. Expand them for the local machine before installing.
@@ -520,6 +579,8 @@ sudo find /usr/local/bin -maxdepth 1 -name "$BIN_NAME.backup-*" -printf '%f\n' 2
   | sort -r | tail -n +6 | while read -r old; do sudo rm -f "/usr/local/bin/$old"; done
 sudo find "$DROPIN_DIR" -maxdepth 1 -name 'local.conf.backup-*' -printf '%f\n' 2>/dev/null \
   | sort -r | tail -n +6 | while read -r old; do sudo rm -f "$DROPIN_DIR/$old"; done
+find "$HOME/.cache" -maxdepth 1 -name 'llm-bridge-programs.backup-*' -printf '%f\n' 2>/dev/null \
+  | sort -r | tail -n +6 | while read -r old; do rm -rf "$HOME/.cache/${old:?}"; done
 
 DEPLOY_FINISHED=1
 echo "==> Done. Rollback point: $BACKUP_BIN"

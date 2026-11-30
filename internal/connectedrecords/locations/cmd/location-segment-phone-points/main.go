@@ -17,6 +17,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/storeclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -35,7 +36,11 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
-	client := storeclient.New(settings.String(locations.SettingLocationStoreURL))
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	client := storeclient.New(access.StoreURL(recordsaccess.LocationsPath))
 	to := time.Now().Add(time.Hour).Unix()
 	request := locations.PhoneSegmentRequest{DryRun: *dryRun, From: to - int64(*days)*86400 - 3600, To: to}
 	var segmentation locations.PhoneSegmentation

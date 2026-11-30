@@ -29,16 +29,15 @@ var personReference = regexp.MustCompile(`ref:(person_[0-9]{6,})`)
 // person suggested, by showing it the face beside faces already known to be
 // them, and confirms or rejects the suggestion on its answer.
 type modelChecker struct {
-	web          photocontext.Client
-	output       io.Writer
-	storeURL     string
-	bridgeURL    string
-	serviceToken string
-	role         string
-	faces        map[string]photos.Face // id → face with its box
-	embeddings   map[string][]float32
-	years        map[string]string // photo id → the year it was taken, "unknown year" when not known
-	thumbnails   map[string]image.Image
+	web        photocontext.Client
+	output     io.Writer
+	storeURL   string
+	bridgeURL  string
+	role       string
+	faces      map[string]photos.Face // id → face with its box
+	embeddings map[string][]float32
+	years      map[string]string // photo id → the year it was taken, "unknown year" when not known
+	thumbnails map[string]image.Image
 }
 
 // modelVerdictMarker starts the sentence a model check adds to a link's
@@ -155,7 +154,6 @@ func (c *modelChecker) ask(ctx context.Context, faceID string, knownFaceIDs []st
 		return modelVerdict{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-LLM-Bridge-Service-Token", c.serviceToken)
 	response, err := c.web.Do(request)
 	if err != nil {
 		return modelVerdict{}, err

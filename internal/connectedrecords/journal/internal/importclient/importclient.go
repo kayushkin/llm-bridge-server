@@ -1,5 +1,6 @@
 // Package importclient posts entries to journal-store's POST /imports in
-// batches, for the import commands.
+// batches, for the import commands, and opens every command's way to the
+// stores it calls.
 package importclient
 
 import (
@@ -11,13 +12,24 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
-// DefaultStoreURL is the journal-store the commands call when no URL flag is
-// given: where the standalone store listened, so a command behaves as it did
-// before the store moved into llm-bridge-server. Pass the URL flag to call it
-// elsewhere.
-const DefaultStoreURL = "http://127.0.0.1:8322"
+// OpenRecordsAccess reads a command's way to the stores it calls, every one
+// of which answers inside llm-bridge-server under its own prefix:
+// recordsaccess's three settings (LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID,
+// the principal whose journal the command writes) from the process
+// environment, and stamps every call to the bridge with the credential and
+// the owner. command names the command in a settings error.
+func OpenRecordsAccess(command string) (recordsaccess.Access, error) {
+	settings, err := servicesettings.New(command, nil, recordsaccess.SettingDefinitions(), servicesettings.ProcessEnvironment())
+	if err != nil {
+		return recordsaccess.Access{}, err
+	}
+	return recordsaccess.Open(settings)
+}
 
 // Post sends one batch. With dryRun the store counts and writes nothing.
 func Post(storeURL string, entries []journal.ImportEntry, dryRun bool) (*journal.ImportResult, error) {

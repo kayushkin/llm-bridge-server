@@ -17,6 +17,12 @@ import (
 type Handlers struct {
 	Store     *Store
 	RepoStore RepoDirectory
+	// BranchOverlapsMaximumBranches is the most unmerged branches one
+	// branch-overlaps answer measures, the newest first.
+	BranchOverlapsMaximumBranches int
+	// BranchOverlapsMaximumFilesListed is the most paths one file list in a
+	// branch-overlaps answer holds.
+	BranchOverlapsMaximumFilesListed int
 }
 
 // RegisterHandlers mounts every route on mux.
@@ -26,6 +32,7 @@ func RegisterHandlers(mux *http.ServeMux, handlers *Handlers) {
 	})
 	mux.HandleFunc("GET /ref-updates", handlers.listRefUpdates)
 	mux.HandleFunc("GET /repos/{repo_store_id}/graph", handlers.repoGraph)
+	mux.HandleFunc("GET /repos/{repo_store_id}/branch-overlaps", handlers.branchOverlaps)
 	mux.HandleFunc("GET /activity", handlers.activity)
 	mux.HandleFunc("GET /session-repos", handlers.sessionRepos)
 	mux.HandleFunc("GET /commits/{mention...}", handlers.commitByMention)

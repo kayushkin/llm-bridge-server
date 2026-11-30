@@ -3,9 +3,7 @@ package toolfiles
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -44,11 +42,7 @@ func (s *Service) HandleSessionGitRepos(w http.ResponseWriter, r *http.Request) 
 	sessionID := r.PathValue("id")
 	sess, err := s.Store.GetSession(sessionID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpjson.WriteSessionReadError(w, sessionID, err)
 		return
 	}
 	repos, err := s.discoverGitRepos(sess.SessionID, sess.Info)
@@ -69,11 +63,7 @@ func (s *Service) HandleSessionGit(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	sess, err := s.Store.GetSession(sessionID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		httpjson.WriteSessionReadError(w, sessionID, err)
 		return
 	}
 	repos, err := s.discoverGitRepos(sess.SessionID, sess.Info)

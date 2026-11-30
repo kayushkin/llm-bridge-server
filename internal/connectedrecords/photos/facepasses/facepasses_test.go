@@ -310,8 +310,8 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 	})
 	bridgeURL := services.serve(map[string]http.HandlerFunc{
 		"POST /oneshot": func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("X-LLM-Bridge-Service-Token") != "test-service-token" {
-				t.Errorf("oneshot token = %q", r.Header.Get("X-LLM-Bridge-Service-Token"))
+			if r.Header.Get("X-LLM-Bridge-Service-Token") != "" {
+				t.Error("a pass sends no credential of its own: its client carries it")
 			}
 			var request struct {
 				ModelRole string `json:"model_role"`
@@ -336,7 +336,7 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 	options.ModelCheckRole = "test-role"
 	options.MultichatURL, options.MultichatToken = multichatURL, "test-multichat-token"
 	options.MessageStoreURL = messageStoreURL
-	options.BridgeURL, options.BridgeServiceToken = bridgeURL, "test-service-token"
+	options.BridgeURL = bridgeURL
 	options.HTTPClient = &http.Client{Transport: transport}
 	options.Output, options.DiagnosticOutput = &output, &diagnostics
 	if err := MatchPeople(context.Background(), options); err != nil {
@@ -370,23 +370,6 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 		t.Fatalf("output = %q, want the model check's tally", output.String())
 	}
 	checkEveryRequestWentThroughTheClient(t, transport, services)
-}
-
-func TestMatchPeopleModelCheckNeedsTheServiceToken(t *testing.T) {
-	services := newFakeServices(t)
-	storeURL := services.serve(map[string]http.HandlerFunc{
-		"GET /faces":        answerJSON([]photos.Face{}),
-		"GET /photo-people": answerJSON([]photos.PhotoPerson{}),
-		"GET /photos":       answerJSON([]photos.Photo{}),
-	})
-	multichatURL := services.serve(map[string]http.HandlerFunc{"GET /conversations": answerJSON([]any{})})
-	options := DefaultMatchPeopleOptions()
-	options.PhotoStoreURL, options.MultichatURL, options.ModelCheck = storeURL, multichatURL, 1
-	options.Output, options.DiagnosticOutput = io.Discard, io.Discard
-	err := MatchPeople(context.Background(), options)
-	if err == nil || !strings.Contains(err.Error(), "-model-check needs LLMBRIDGE_SERVICE_TOKEN") {
-		t.Fatalf("MatchPeople with no service token = %v, want the command's refusal", err)
-	}
 }
 
 func TestGuessFaceGroupsPostsTheModelsGuess(t *testing.T) {
@@ -429,8 +412,8 @@ func TestGuessFaceGroupsPostsTheModelsGuess(t *testing.T) {
 	bridgeURL := services.serve(map[string]http.HandlerFunc{
 		"GET /settings": answerJSON(map[string]any{"settings": []map[string]string{{"key": "oneshot.instance_by_provider", "value": "anthropic:inst-test"}}}),
 		"POST /instances/inst-test/oneshot": func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("X-LLM-Bridge-Service-Token") != "test-service-token" {
-				t.Errorf("oneshot token = %q", r.Header.Get("X-LLM-Bridge-Service-Token"))
+			if r.Header.Get("X-LLM-Bridge-Service-Token") != "" {
+				t.Error("a pass sends no credential of its own: its client carries it")
 			}
 			var request struct {
 				Model  string `json:"model"`
@@ -452,7 +435,7 @@ func TestGuessFaceGroupsPostsTheModelsGuess(t *testing.T) {
 	options.Operator = "person_000009"
 	options.Models, options.ContextOnlyModels = []string{"test-model"}, nil
 	options.PhotoStoreURL = storeURL
-	options.BridgeURL, options.BridgeServiceToken = bridgeURL, "test-service-token"
+	options.BridgeURL = bridgeURL
 	options.ModelStoreURL, options.PeopleStoreURL, options.MultichatURL = modelStoreURL, peopleURL, multichatURL
 	options.HTTPClient = &http.Client{Transport: transport}
 	options.Output, options.DiagnosticOutput = &output, &diagnostics
@@ -482,10 +465,6 @@ func TestGuessFaceGroupsRefusesWhatTheCommandRefuses(t *testing.T) {
 	options.Output, options.DiagnosticOutput = io.Discard, io.Discard
 	if err := GuessFaceGroups(context.Background(), options); err == nil || !strings.Contains(err.Error(), "-operator is required") {
 		t.Fatalf("no operator = %v, want refused", err)
-	}
-	options.Operator = "person_000009"
-	if err := GuessFaceGroups(context.Background(), options); err == nil || !strings.Contains(err.Error(), "LLMBRIDGE_SERVICE_TOKEN is required") {
-		t.Fatalf("no service token = %v, want refused", err)
 	}
 }
 

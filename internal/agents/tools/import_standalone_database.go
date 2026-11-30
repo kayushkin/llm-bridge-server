@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -191,13 +192,12 @@ func importTools(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied int, l
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO tools (`+strings.Join(standaloneToolColumns, ", ")+`)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
-			id, name, displayName, description, kind,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`, storabletext.Arguments("tools row "+fmt.Sprint(id), []any{id, name, displayName, description, kind,
 			inputSchema, envKeys, credentials, tags,
 			mcpTransport, mcpCommand, mcpArgs, mcpURL,
 			cliCommand, cliArgsTemplate, cliWorkingDir, cliTimeoutMs,
 			localSymbol, harness, harnessToolName, lastSeenAt,
-			enabled == 1, createdAt, updatedAt); err != nil {
+			enabled == 1, createdAt, updatedAt})...); err != nil {
 			return 0, 0, fmt.Errorf("copying tool %d (%s): %w", id, name, err)
 		}
 		copied++
@@ -222,8 +222,7 @@ func importInstanceTools(ctx context.Context, source *sql.DB, tx *sql.Tx) (copie
 			return 0, fmt.Errorf("reading instance_tools: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO instance_tools (instance_id, tool_id, created_at) VALUES ($1, $2, $3)`,
-			instanceID, toolID, createdAt); err != nil {
+			`INSERT INTO instance_tools (instance_id, tool_id, created_at) VALUES ($1, $2, $3)`, storabletext.Arguments("instance_tools row "+fmt.Sprint(instanceID), []any{instanceID, toolID, createdAt})...); err != nil {
 			return 0, fmt.Errorf("copying the opt-in of instance %s to tool %d: %w", instanceID, toolID, err)
 		}
 		copied++

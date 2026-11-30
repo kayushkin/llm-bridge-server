@@ -24,7 +24,9 @@
 #                    paused units
 #   switch-callers   service principals and their tokens, scheduler jobs,
 #                    tool rows, nginx, other units' drop-ins, other programs'
-#                    settings files, programs in bin
+#                    settings files, nginx sites a repository renders from
+#                    those files (deploy.sh, run by start, installs the job
+#                    programs into bin)
 #   verify           read-only: the bridge, every route group, row counts,
 #                    units, and callers still naming an absorbed port
 #   rollback         back to the standalone services; says what it costs
@@ -65,7 +67,14 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE PROGRAM_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY "
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE NGINX_SITE_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
+# RETIRED_KEYS name settings a newer script no longer reads, each with what
+# took its place, so a settings file that still sets one is refused rather
+# than half followed.
+declare -A RETIRED_KEYS=(
+  [PROGRAM_INSTALL]="deploy.sh builds and installs the job programs listed in scripts/job-programs.txt, so the settings file no longer names them"
+  [REPOSITORY_DIRECTORY]="the programs it was the source of are built by deploy.sh from the repository it runs in"
+)
 REQUIRED_KEYS="LANDING_NAME STATE_DIRECTORY BACKUP_DIRECTORY LANDING_SERVER_BINARY BRIDGE_URL BRIDGE_UNIT BRIDGE_UNIT_SCOPE BRIDGE_DROP_IN_DIRECTORY BRIDGE_SETTINGS_DROP_IN BRIDGE_BACKGROUND_DROP_IN BRIDGE_SECRETS_FILE BRIDGE_START_COMMAND SERVICE_TOKEN_FILE SERVICE_TOKEN_VARIABLE OPERATOR_PRINCIPAL_ID RECORD_OWNER_PRINCIPAL_ID POSTGRES_URL_FILE POSTGRES_MAJOR_VERSION POSTGRES_DATA_DIRECTORY POSTGRES_SPACE_NEEDED_GIGABYTES STANDALONE_UNIT_SCOPE"
 
 read_settings() { # <file>
@@ -79,6 +88,7 @@ read_settings() { # <file>
     fi
     key="${BASH_REMATCH[1]}"
     value="${BASH_REMATCH[2]}"
+    [ -z "${RETIRED_KEYS[$key]+set}" ] || fail "$file line $number sets $key, which this script no longer reads: ${RETIRED_KEYS[$key]}"
     if [[ "$REPEATABLE_KEYS" == *" $key "* ]]; then
       SETTING_LIST[$key]+="$value"$'\n'
     else
@@ -463,9 +473,28 @@ check_postgres() {
     "true "*) warn "the login is a superuser; the server should sign in as a login that only creates roles" ;;
     *) block "the login may not create roles, which provisioning each module needs" ;;
   esac
-  say "  Postgres settings (recommended for the imports in brackets):"
-  postgres_query "SELECT name || ' = ' || setting || coalesce(unit, '') FROM pg_settings WHERE name IN ('shared_buffers','max_connections','max_wal_size','maintenance_work_mem','work_mem','effective_cache_size','checkpoint_timeout','listen_addresses') ORDER BY name" | sed 's/^/           /'
-  say "           [shared_buffers 2GB, effective_cache_size 8GB, maintenance_work_mem 1GB, max_wal_size 8GB, checkpoint_timeout 15min, max_connections 200, listen_addresses localhost]"
+  check_postgres_settings
+  if [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ]; then
+    if [ "$(postgres_query "SELECT rolcreatedb::text FROM pg_roles WHERE rolname = current_user")" = true ]; then
+      ok "the login may create databases, which postgres-restore-check needs"
+    else
+      warn "the login may not create databases, which postgres-restore-check needs; configure grants it"
+    fi
+  fi
+}
+
+# check_postgres_settings compares each POSTGRES_SETTING with what Postgres
+# runs with now. A difference is a warning: configure writes them.
+check_postgres_settings() {
+  local record want have
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    want="${FIELDS[1]}"
+    [[ "${FIELDS[0]}" =~ ^[a-z_]+$ ]] || { block "POSTGRES_SETTING names ${FIELDS[0]}, which is not a setting name"; continue; }
+    have="$(postgres_query "SELECT current_setting('${FIELDS[0]}')" 2>/dev/null)" || { warn "Postgres has no setting ${FIELDS[0]}"; continue; }
+    if [ "$have" = "$want" ]; then ok "Postgres ${FIELDS[0]} = $have"; else warn "Postgres ${FIELDS[0]} is $have; the settings file wants $want (configure writes it)"; fi
+  done < <(records POSTGRES_SETTING)
 }
 
 check_store_sources() {
@@ -650,6 +679,18 @@ check_callers() {
   fi
 }
 
+# check_nginx_site_installers: each NGINX_SITE_INSTALL names a script that
+# switch-callers can run.
+check_nginx_site_installers() {
+  local record installer
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    installer="${FIELDS[0]}/${FIELDS[1]%% *}"
+    if [ -x "$installer" ]; then ok "nginx site installer $installer"; else block "nginx site installer $installer is missing or not executable"; fi
+  done < <(records NGINX_SITE_INSTALL)
+}
+
 # is_absorbed_repository: a repository the branch absorbed (FROZEN_REPOSITORY)
 # or one retired already (SKIP_REPOSITORY) is not a caller to switch.
 is_absorbed_repository() { # <name>
@@ -682,8 +723,9 @@ check_freeze() {
 
 check_known_blockers() {
   local record path rows
-  # A NUL character: Postgres text refuses it, and the notes import refuses
-  # the whole file.
+  # A NUL character: Postgres text refuses it, so the notes import writes
+  # U+FFFD in its place and names each row it changed; the backup keeps the
+  # original bytes.
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     read_store "$record"
@@ -691,7 +733,7 @@ check_known_blockers() {
     path="$(source_entries | head -n 1 | cut -f2)"
     [ -f "$path" ] || continue
     rows="$(sqlite3 -readonly "$path" "SELECT (SELECT count(*) FROM items WHERE instr(title, char(0)) > 0 OR instr(body, char(0)) > 0) + (SELECT count(*) FROM item_revisions WHERE instr(title, char(0)) > 0 OR instr(body, char(0)) > 0)" 2>/dev/null)"
-    if [ "${rows:-0}" != 0 ]; then block "$STORE_NAME: $rows rows hold a NUL character, which import-noteboard refuses"; else ok "$STORE_NAME: no row holds a NUL character"; fi
+    if [ "${rows:-0}" != 0 ]; then warn "$STORE_NAME: $rows rows hold a NUL character; import-noteboard writes U+FFFD in its place and names each row"; else ok "$STORE_NAME: no row holds a NUL character"; fi
   done < <(records STORE)
 }
 
@@ -709,6 +751,7 @@ phase_check() {
   step "known blockers"; check_known_blockers
   step "scheduler job rewrites"; check_scheduler_job_rewrites
   step "deploy freeze"; check_freeze
+  step "nginx site installers"; check_nginx_site_installers
   step "callers"; check_callers
   say ""
   say "$FINDINGS_BLOCKING blocking, $FINDINGS_WARNING warnings"
@@ -762,9 +805,39 @@ copy_configuration() { # <target>
   chmod 700 "$1"
 }
 
+# job_programs_deploy_installs prints the name of each program deploy.sh
+# installs into the programs folder (scripts/job-programs.txt).
+job_programs_deploy_installs() {
+  local package
+  while IFS= read -r package; do
+    case "$package" in ''|'#'*) continue ;; esac
+    basename "$package"
+  done < "$SCRIPT_REPOSITORY/scripts/job-programs.txt"
+}
+
+# backup_programs keeps the programs deploy.sh will replace, so rollback can
+# put them back: deploy.sh keeps its own copy too, but only until five more
+# deploys have run.
+backup_programs() {
+  local target
+  [ -n "$(setting CALLER_PROGRAMS_DIRECTORY)" ] || return 0
+  target="$(state_directory)/programs-before"
+  if [ -d "$target" ]; then say "  kept: programs in $target"; return; fi
+  plan_or_do "copy the programs deploy.sh will replace in $(setting CALLER_PROGRAMS_DIRECTORY) into $target" copy_programs "$target"
+}
+
+copy_programs() { # <target>
+  local name
+  mkdir -p "$1" || return 1
+  while IFS= read -r name; do
+    if [ -f "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" ]; then cp -p "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" "$1/" || return 1; fi
+  done < <(job_programs_deploy_installs)
+}
+
 phase_backup() {
   say "Backups for $(setting LANDING_NAME) into $(setting BACKUP_DIRECTORY)"
   backup_configuration
+  backup_programs
   each_store backup_store "$GROUP"
   finish_plan
 }
@@ -902,6 +975,40 @@ write_user_or_root_file() { # <scope> <path> <mode>; content on stdin
   fi
 }
 
+# write_postgres_configuration writes POSTGRES_SETTING into the cluster's
+# conf.d file, restarts the cluster (max_connections and shared_buffers take
+# effect only then), and reads each back.
+write_postgres_configuration() {
+  local record
+  [ -n "$(setting POSTGRES_UNIT)" ] || { say "POSTGRES_UNIT is not set, so the cluster cannot be restarted"; return 1; }
+  {
+    printf '# Written by land-consolidation.sh from the landing settings file (POSTGRES_SETTING).\n'
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      printf "%s = '%s'\n" "${FIELDS[0]}" "${FIELDS[1]}"
+    done < <(records POSTGRES_SETTING)
+  } | write_root_file "$(setting POSTGRES_CONFIGURATION_FILE)" 644 || return 1
+  sudo -n systemctl restart "$(setting POSTGRES_UNIT)" || return 1
+  local deadline=$((SECONDS + 60))
+  until postgres_query 'SELECT 1' >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$deadline" ] || { say "Postgres does not answer after its restart"; return 1; }
+    sleep 2
+  done
+  FINDINGS_WARNING=0
+  check_postgres_settings
+  [ "$FINDINGS_WARNING" -eq 0 ] || { say "Postgres did not take every setting"; return 1; }
+}
+
+# grant_createdb lets the login the bridge uses create databases, which only
+# a superuser may grant, so it runs as the cluster's postgres account.
+grant_createdb() {
+  local login
+  login="$(postgres_query 'SELECT current_user')" || return 1
+  [[ "$login" =~ ^[a-z_][a-z0-9_]*$ ]] || { say "the login name $login is not a plain name"; return 1; }
+  sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB"
+}
+
 remove_refused_variables() { # <drop-in file name>
   local file refused
   file="$(setting BRIDGE_DROP_IN_DIRECTORY)/$1"
@@ -962,6 +1069,12 @@ phase_configure() {
   plan_or_do "write the secrets file $(setting BRIDGE_SECRETS_FILE), mode 600 (the Postgres URL and $(records SECRET | grep -c .) secrets, never printed)" write_secrets_file
   plan_or_do "write the drop-in $(setting BRIDGE_SETTINGS_DROP_IN) with $(records BRIDGE_SETTING | grep -c .) settings" write_settings_drop_in
   plan_or_do "reload the unit files" daemon_reload
+  if [ -n "$(setting POSTGRES_CONFIGURATION_FILE)" ] && records POSTGRES_SETTING | grep -q .; then
+    plan_or_do "write $(records POSTGRES_SETTING | grep -c .) Postgres settings into $(setting POSTGRES_CONFIGURATION_FILE) and restart $(setting POSTGRES_UNIT) (the bridge is stopped, so nothing holds a connection)" write_postgres_configuration
+  fi
+  if [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ]; then
+    plan_or_do "let the Postgres login create databases, for postgres-restore-check's scratch database" grant_createdb
+  fi
   [ -n "$CONFIRMED" ] && mark_done configure
   finish_plan
 }
@@ -1093,8 +1206,8 @@ check_scheduler_job_rewrites() {
 
 slug() { printf '%s' "$1" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9-'; }
 
-make_service_principal() { # <display name> <token file> <start sessions as: yes|no>
-  local name="$1" token_file="$2" start_as="$3" id_file principal_id response
+make_service_principal() { # <display name> <token file> <start sessions as: yes|no> [acts for the records' owner: yes|no]
+  local name="$1" token_file="$2" start_as="$3" records_owner="${4:-no}" id_file principal_id response
   id_file="$(state_directory)/principals/$(slug "$name")"
   mkdir -p "$(dirname "$id_file")"
   if [ -f "$id_file" ]; then
@@ -1118,6 +1231,9 @@ make_service_principal() { # <display name> <token file> <start sessions as: yes
       printf 'LLM_BRIDGE_URL=%s\n' "$(setting BRIDGE_URL)"
       printf 'LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=%s\n' "$(jq -r '.token' <<< "$response")"
       [ "$start_as" = yes ] && printf 'LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID=%s\n' "$(setting OPERATOR_PRINCIPAL_ID)"
+      # The connected-records programs write records owned by this principal
+      # (recordsaccess), not by the service principal that calls.
+      [ "$records_owner" = yes ] && printf 'LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID=%s\n' "$(setting RECORD_OWNER_PRINCIPAL_ID)"
     } > "$token_file" )
   chmod 600 "$token_file"
   say "    its token is in $token_file (mode 600)"
@@ -1135,6 +1251,15 @@ replace_in_scheduler_job() { # <id> <from> <to>
     | map_values(split($from) | join($to))' <<< "$job")" || return 1
   if [ "$patch" = "{}" ]; then say "    scheduler_job_$(printf '%06d' "$1") does not hold that text (done before?)"; return 0; fi
   bridge PATCH "/scheduler/api/jobs/$1" "$patch" >/dev/null
+}
+
+# create_scheduler_job makes a shell job unless one of that name exists.
+create_scheduler_job() { # <name> <schedule> <command>
+  local existing body
+  existing="$(bridge GET /scheduler/api/jobs | jq --arg name "$1" '[.[] | select(.name == $name)] | length')" || return 1
+  if [ "$existing" != 0 ]; then say "    a job named '$1' exists already (made before?)"; return 0; fi
+  body="$(jq -n --arg name "$1" --arg schedule "$2" --arg command "$3" '{name: $name, schedule: $schedule, type: "shell", command: $command, timeout_seconds: 21600}')" || return 1
+  bridge POST /scheduler/api/jobs "$body" >/dev/null
 }
 
 # rewrite_scheduler_job writes a job's .after text into its field, but only
@@ -1220,27 +1345,25 @@ restore_caller_files() {
   done < <(records CALLER_FILE_WRITE)
 }
 
-install_program() { # <package folder in the repository> <destination>
-  local repository build
-  repository="$(setting REPOSITORY_DIRECTORY)"
-  build="$(state_directory)/programs/$(basename "$2")"
-  mkdir -p "$(state_directory)/programs-before"
-  [ -f "$2" ] && [ ! -f "$(state_directory)/programs-before/$(basename "$2")" ] && cp -p "$2" "$(state_directory)/programs-before/"
-  ( cd "$repository" && go build -o "$build" "./$1" ) || return 1
-  install -m 755 "$build" "$2"
+# install_nginx_site runs a repository's own site installer, which renders its
+# nginx site from a template and the settings file CALLER_FILE_WRITE wrote,
+# tests nginx and reloads it. The repository's deploy runs the same
+# installer, so a later deploy renders the same site; an NGINX_REPLACE edit
+# of a site a deploy reinstalls would be undone by the next deploy.
+install_nginx_site() { # <repository directory> <command, relative to it, with its arguments>
+  local -a command
+  read -ra command <<< "$2"
+  ( cd "$1" && "./${command[0]}" "${command[@]:1}" )
 }
 
 phase_switch_callers() {
   local record
   say "Callers for $(setting LANDING_NAME)"
   if [ -n "$CONFIRMED" ]; then is_done start || fail "start the bridge first: the principals and tokens are its records"; fi
-  if [ -n "$(setting REPOSITORY_DIRECTORY)" ] && records PROGRAM_INSTALL | grep -q .; then
-    say "  The programs below are built from $(setting REPOSITORY_DIRECTORY) at $(git -C "$(setting REPOSITORY_DIRECTORY)" rev-parse --short HEAD 2>/dev/null)."
-  fi
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
-    plan_or_do "service principal '${FIELDS[0]}', administrator$( [ "${FIELDS[2]}" = yes ] && printf ', may start sessions as %s' "$(setting OPERATOR_PRINCIPAL_ID)"), token into ${FIELDS[1]}" make_service_principal "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+    plan_or_do "service principal '${FIELDS[0]}', administrator$( [ "${FIELDS[2]}" = yes ] && printf ', may start sessions as %s' "$(setting OPERATOR_PRINCIPAL_ID)"), token into ${FIELDS[1]}" make_service_principal "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]:-no}"
   done < <(records SERVICE_PRINCIPAL)
   while IFS= read -r record; do
     [ -n "$record" ] || continue
@@ -1257,6 +1380,11 @@ phase_switch_callers() {
     split_fields "$record"
     plan_or_do "rewrite scheduler_job_$(printf '%06d' "${FIELDS[0]}")'s ${FIELDS[1]} ($(rewrite_summary "${FIELDS[0]}" "${FIELDS[1]}"))" rewrite_scheduler_job "${FIELDS[0]}" "${FIELDS[1]}"
   done < <(records SCHEDULER_JOB_REWRITE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "make the scheduler job '${FIELDS[0]}' (${FIELDS[1]}): ${FIELDS[2]}" create_scheduler_job "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+  done < <(records SCHEDULER_JOB_CREATE)
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
@@ -1283,8 +1411,8 @@ phase_switch_callers() {
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
-    plan_or_do "build ${FIELDS[0]} and install it as ${FIELDS[1]} (the old one is kept in the state folder)" install_program "${FIELDS[0]}" "${FIELDS[1]}"
-  done < <(records PROGRAM_INSTALL)
+    plan_or_do "in ${FIELDS[0]}, run ${FIELDS[1]}: it renders the nginx site from the settings files written above, tests nginx and reloads it" install_nginx_site "${FIELDS[0]}" "${FIELDS[1]}"
+  done < <(records NGINX_SITE_INSTALL)
   [ -n "$CONFIRMED" ] && mark_done switch-callers
   finish_plan
 }
@@ -1309,6 +1437,26 @@ verify_units_stopped() {
   done < <(standalone_units_to_stop)
 }
 
+# verify_pool_bounds holds the most connections the bridge's pools may open
+# (GET /database/pools) to max_connections, less the superuser reserve and
+# POSTGRES_CONNECTIONS_FOR_OTHERS (psql, the dumps, anything else).
+verify_pool_bounds() {
+  local pools bound unbounded maximum reserved others
+  pools="$(bridge GET /database/pools 2>/dev/null)" || { block "GET /database/pools does not answer"; return; }
+  bound="$(jq -r '.maximum_open_connections' <<< "$pools")"
+  unbounded="$(jq -r '.unbounded' <<< "$pools")"
+  maximum="$(postgres_query 'SHOW max_connections')"
+  reserved="$(postgres_query 'SHOW superuser_reserved_connections')"
+  others="$(setting POSTGRES_CONNECTIONS_FOR_OTHERS)"
+  others="${others:-20}"
+  if [ "$unbounded" = true ]; then block "a pool of the bridge has no bound, so no max_connections is enough"; return; fi
+  if [ "$((bound + others))" -le "$((maximum - reserved))" ]; then
+    ok "the bridge's $(jq '.pools | length' <<< "$pools") pools may open $bound connections; with $others for others that fits max_connections $maximum less $reserved reserved"
+  else
+    block "the bridge's pools may open $bound connections, and with $others for others that is more than max_connections $maximum less $reserved reserved; raise max_connections or lower database.maximum_connections_per_pool"
+  fi
+}
+
 phase_verify() {
   local route status
   say "Landing verification for $(setting LANDING_NAME), read-only"
@@ -1327,6 +1475,7 @@ phase_verify() {
   if is_postgres_reachable; then
     ok "$(postgres_query "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()") connections to the database, of max_connections $(postgres_query 'SHOW max_connections')"
     ok "database size $(postgres_query 'SELECT pg_size_pretty(pg_database_size(current_database()))')"
+    verify_pool_bounds
   else
     block "Postgres does not answer"
   fi
@@ -1386,12 +1535,19 @@ remove_written_caller_drop_ins() { # <saved configuration folder>
   done < <(records DROP_IN_WRITE)
 }
 
+# restore_programs puts back each program deploy.sh replaced, and removes each
+# it installed where backup found none. Without backup's copies it does nothing.
 restore_programs() {
-  local program
-  for program in "$(state_directory)/programs-before"/*; do
-    [ -f "$program" ] || continue
-    install -m 755 "$program" "$(setting CALLER_PROGRAMS_DIRECTORY)/$(basename "$program")" || return 1
-  done
+  local before name
+  before="$(state_directory)/programs-before"
+  [ -d "$before" ] || return 0
+  while IFS= read -r name; do
+    if [ -f "$before/$name" ]; then
+      install -m 755 "$before/$name" "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" || return 1
+    else
+      rm -f "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" || return 1
+    fi
+  done < <(job_programs_deploy_installs)
 }
 
 start_store_unit() {
@@ -1423,7 +1579,7 @@ phase_rollback() {
   fi
   plan_or_do "stop $(setting BRIDGE_UNIT)" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
   plan_or_do "put back the bridge binary, its drop-ins, nginx and the caller units saved by backup, and remove the secrets file" restore_configuration
-  plan_or_do "put back the programs switch-callers replaced" restore_programs
+  plan_or_do "put back the programs deploy.sh replaced, as backup kept them" restore_programs
   plan_or_do "put back the settings files switch-callers wrote, or remove those that did not exist" restore_caller_files
   plan_or_do "reload the unit files" daemon_reload
   if [ "$(setting STANDALONE_UNIT_SCOPE)" != "$(setting BRIDGE_UNIT_SCOPE)" ]; then
@@ -1443,6 +1599,14 @@ phase_rollback() {
       split_fields "$record"
       plan_or_do "restart ${FIELDS[1]} (${FIELDS[0]}), so it drops the settings switch-callers gave it" unit_command "${FIELDS[0]}" restart "${FIELDS[1]}"
     done < <(records DROP_IN_WRITE)
+    # The saved sites are back already; render each repository's site again
+    # from the settings file put back, so the two agree whatever was deployed
+    # since the backup.
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      plan_or_do "in ${FIELDS[0]}, run ${FIELDS[1]} again, so its nginx site follows the settings file put back" install_nginx_site "${FIELDS[0]}" "${FIELDS[1]}"
+    done < <(records NGINX_SITE_INSTALL)
   fi
   plan_or_do "start $(setting BRIDGE_UNIT) on the old binary" unit_command "$(setting BRIDGE_UNIT_SCOPE)" start "$(setting BRIDGE_UNIT)"
   while IFS= read -r record; do

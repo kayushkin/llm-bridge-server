@@ -10,22 +10,24 @@ import (
 // Keys of the settings of the repositories, file_storage and references
 // modules: repo-store, work-graph-store, file-store and reference-store.
 const (
-	SettingReposPullRequestSyncEnabled  = "repos.pull_request_sync.enabled"
-	SettingReposPullRequestSyncInterval = "repos.pull_request_sync.interval"
-	SettingReposGitHubCommandLine       = "repos.github_command_line_program"
-	SettingGitActivityIngestEnabled     = "git_activity.ingest.enabled"
-	SettingGitActivitySpoolPath         = "git_activity.spool_path"
-	SettingFilesDataDirectory           = "files.data_directory"
-	SettingFilesMaximumFileBytes        = "files.maximum_file_bytes"
-	SettingFilesInlineContentTypes      = "files.inline_content_types"
-	SettingReferencesServiceURLs        = "references.service_urls"
-	SettingReferencesSiteURLs           = "references.site_urls"
-	SettingReferencesAuthStoreProviders = "references.auth_store_providers"
-	SettingReferencesRecordCacheSeconds = "references.record_cache_seconds"
-	SettingReferencesMissCacheSeconds   = "references.miss_cache_seconds"
-	SettingReferencesAccessCacheSeconds = "references.access_cache_seconds"
-	SettingReferencesLookupTimeout      = "references.lookup_timeout_seconds"
-	SettingReferencesLookupConcurrency  = "references.lookup_concurrency_per_ask"
+	SettingReposPullRequestSyncEnabled                 = "repos.pull_request_sync.enabled"
+	SettingReposPullRequestSyncInterval                = "repos.pull_request_sync.interval"
+	SettingReposGitHubCommandLine                      = "repos.github_command_line_program"
+	SettingGitActivityIngestEnabled                    = "git_activity.ingest.enabled"
+	SettingGitActivitySpoolPath                        = "git_activity.spool_path"
+	SettingGitActivityBranchOverlapsMaximumBranches    = "git_activity.branch_overlaps.maximum_branches"
+	SettingGitActivityBranchOverlapsMaximumFilesListed = "git_activity.branch_overlaps.maximum_files_listed"
+	SettingFilesDataDirectory                          = "files.data_directory"
+	SettingFilesMaximumFileBytes                       = "files.maximum_file_bytes"
+	SettingFilesInlineContentTypes                     = "files.inline_content_types"
+	SettingReferencesServiceURLs                       = "references.service_urls"
+	SettingReferencesSiteURLs                          = "references.site_urls"
+	SettingReferencesAuthStoreProviders                = "references.auth_store_providers"
+	SettingReferencesRecordCacheSeconds                = "references.record_cache_seconds"
+	SettingReferencesMissCacheSeconds                  = "references.miss_cache_seconds"
+	SettingReferencesAccessCacheSeconds                = "references.access_cache_seconds"
+	SettingReferencesLookupTimeout                     = "references.lookup_timeout_seconds"
+	SettingReferencesLookupConcurrency                 = "references.lookup_concurrency_per_ask"
 )
 
 // repositoriesAndReferencesSettingDefinitions declares the settings above.
@@ -50,6 +52,10 @@ func repositoriesAndReferencesSettingDefinitions() []servicesettings.Definition 
 			Description: "Move the git hook's spool into work-graph-store in this server, every two seconds. The ingest renames the spool aside and deletes it once stored, so only one reader may run: off by default, while the standalone work-graph-store still reads it. Read at start."},
 		{Key: SettingGitActivitySpoolPath, EnvironmentVariable: "LLMBRIDGE_GIT_ACTIVITY_SPOOL_PATH", Kind: path, ValueType: text, Default: productiondefaults.WorkGraphHookSpoolPath(),
 			Description: "The file the git hook (work-graph-hook) appends ref updates to, which the ingest reads. The hook always writes to the default, so changing this makes the ingest read a file nobody writes."},
+		{Key: SettingGitActivityBranchOverlapsMaximumBranches, EnvironmentVariable: "LLMBRIDGE_GIT_ACTIVITY_BRANCH_OVERLAPS_MAXIMUM_BRANCHES", Kind: behavior, ValueType: integer, Default: "40",
+			Description: "The most unmerged branches GET /git-activity/repos/{id}/branch-overlaps measures in one repo, the newest first. Every pair of them may be merged to look for conflicts, so the work grows with the square of this. An answer that left branches out says so and names them. At least 1; read at start."},
+		{Key: SettingGitActivityBranchOverlapsMaximumFilesListed, EnvironmentVariable: "LLMBRIDGE_GIT_ACTIVITY_BRANCH_OVERLAPS_MAXIMUM_FILES_LISTED", Kind: behavior, ValueType: integer, Default: "200",
+			Description: "The most paths one file list in a branch-overlaps answer holds: a branch's changed files, or the files a pair shares. The counts beside each list are always whole, and conflicts are found from every file, listed or not. At least 1; read at start."},
 		{Key: SettingFilesDataDirectory, EnvironmentVariable: "LLMBRIDGE_FILES_DATA_DIRECTORY", Kind: path, ValueType: text, Default: productiondefaults.FileStoreDataDirectory(),
 			Description: "The directory the file-store module keeps every file's bytes in (blobs/<aa>/<bb>/<sha256>); the records are in Postgres. Moving it leaves the bytes behind: move blobs/ along, or every file reads as damaged. Only this server may write it."},
 		{Key: SettingFilesMaximumFileBytes, EnvironmentVariable: "LLMBRIDGE_FILES_MAXIMUM_FILE_BYTES", Kind: behavior, ValueType: integer, Editable: true, Default: files.DefaultMaximumFileBytes,

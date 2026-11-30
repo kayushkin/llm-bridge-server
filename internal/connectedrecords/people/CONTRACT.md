@@ -271,8 +271,9 @@ that handle `direct_chat` and lends it the room's `last_activity` (milliseconds)
 when that is newer. Only handles in the contact list are reported: multichat
 leaves our own puppets out of that list, and the log does not mark them.
 
-Environment: `PEOPLE_STORE_URL` and `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`,
-required, and `LLM_BRIDGE_URL` (default `http://localhost:8160`). It prints one line per suggestion made
+Environment: `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN` and
+`LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID`, required, and `LLM_BRIDGE_URL`
+(default `http://localhost:8160`); people-store is at its `/people` address. It prints one line per suggestion made
 and a JSON summary with the activity counts, and exits 1 on any failure; when
 a group fails, it reports no activity.
 
@@ -296,7 +297,7 @@ name_matches: [{person_id, display_name}]}`. Before writing it reads
 `already_known`, `already_proposed`, `skipped_no_handle`,
 `skipped_other_contact`, `skipped_no_name`) and by suggestion kind
 (`extends_person`, `name_match`, `new_person`), with examples. Environment:
-`PEOPLE_STORE_URL`. Exits 1 when any proposal fails.
+the same three bridge settings. Exits 1 when any proposal fails.
 
 ## What changed in the move to Postgres
 

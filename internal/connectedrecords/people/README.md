@@ -72,10 +72,12 @@ curl -s '$BRIDGE/people/persons?q=ali'
 ## Importing from multichat
 
 `people-import-multichat` reads multichat's unified contact list, proposes one
-suggestion per contact group, and reports each handle's activity. It needs
-`PEOPLE_STORE_URL`, and reads multichat in llm-bridge-server at its
-`/messaging` address: `LLM_BRIDGE_URL` (default `http://localhost:8160`) and
-`LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`, a bridge credential of an administrator.
+suggestion per contact group, and reports each handle's activity. It reads people-store
+and multichat in llm-bridge-server, at its `/people` and `/messaging`
+addresses: `LLM_BRIDGE_URL` (default `http://localhost:8160`),
+`LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`, a bridge credential of an administrator,
+and `LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID`, whose people records the
+suggestions and activity go to.
 Then review:
 
 ```sh

@@ -75,7 +75,7 @@ func madeUpHost(t *testing.T) (root, settings string) {
 
 	makeSQLite(t, filepath.Join(root, "data", "principal-store.db"), "CREATE TABLE principals (id TEXT); INSERT INTO principals VALUES ('principal_000001');")
 	makeSQLite(t, filepath.Join(root, "data", "kanban-store.db"), "CREATE TABLE boards (id TEXT); INSERT INTO boards VALUES ('b');")
-	// One note holds a NUL character, which import-noteboard refuses.
+	// One note holds a NUL character, which import-noteboard replaces.
 	makeSQLite(t, filepath.Join(root, "data", "noteboard.db"), "CREATE TABLE items (id TEXT, title TEXT, body TEXT); CREATE TABLE item_revisions (id INTEGER, title TEXT, body TEXT);"+
 		" INSERT INTO items VALUES ('n1', 'a note', 'before' || char(0) || 'after'); INSERT INTO items VALUES ('n2', 'another', 'plain');")
 	makeSQLite(t, filepath.Join(root, "data", "people-store.db"), "CREATE TABLE persons (id TEXT);")
@@ -102,6 +102,10 @@ func madeUpHost(t *testing.T) (root, settings string) {
 	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.before"), madeUpPromptBefore, 0o600)
 	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.after"), madeUpPromptAfter, 0o600)
 	writeFile(t, filepath.Join(root, "nginx", "site"), "location /api/principals/ { proxy_pass http://127.0.0.1:18314/; }\n", 0o644)
+	// A repository that renders its own nginx site from the settings file
+	// switch-callers writes: the stand-in installer records what it read.
+	writeFile(t, filepath.Join(root, "repos", "site", "deploy", "install-site.sh"),
+		"#!/bin/sh\n[ \"$1\" = install ] || exit 2\n{ pwd; cat "+filepath.Join(root, "callers", "site", "nginx-site.env")+"; } >> "+filepath.Join(root, "nginx", "site-installs")+"\n", 0o755)
 
 	stubs := filepath.Join(root, "stubs")
 	writeFile(t, filepath.Join(stubs, "systemctl"), `#!/bin/sh
@@ -131,7 +135,9 @@ done
 case "$query" in
   *server_version_num*) echo 180007 ;;
   *rolsuper*) echo "false true" ;;
-  *pg_settings*) echo "shared_buffers = 16384 8kB" ;;
+  *"current_setting('shared_buffers')"*) echo 128MB ;;
+  *"current_setting('max_connections')"*) echo 300 ;;
+  *rolcreatedb*) echo false ;;
   "SELECT 1") echo 1 ;;
   *information_schema.tables*) echo 0 ;;
   *) echo "stand-in psql got a query it does not know: $query" >&2; exit 1 ;;
@@ -177,12 +183,16 @@ func TestCheckReportsWhatBlocksAMadeUpHostAndChangesNothing(t *testing.T) {
 		"ok     principals: " + filepath.Join(root, "data", "principal-store.db"),
 		"ok     people: unit people-store.service is inactive",
 		"BLOCK  healthcheck still checks noteboard",
-		"BLOCK  notes: 1 rows hold a NUL character",
+		"WARN   Postgres shared_buffers is 128MB; the settings file wants 2GB (configure writes it)",
+		"ok     Postgres max_connections = 300",
+		"WARN   the login may not create databases, which postgres-restore-check needs; configure grants it",
+		"WARN   notes: 1 rows hold a NUL character; import-noteboard writes U+FFFD in its place",
 		"WARN   drop-in principal-gating.conf sets LLMBRIDGE_PRINCIPAL_STORE_URL, which this build refuses; configure takes it out",
 		"ok     secret LLMBRIDGE_MESSAGING_MATRIX_TOKEN comes from MATRIX_TOKEN in " + filepath.Join(root, "secrets", "multichat.env"),
 		"unit file: " + filepath.Join(root, "units", "dash-test.service"),
 		"nginx: " + filepath.Join(root, "nginx", "site"),
-		"2 blocking,",
+		"ok     nginx site installer " + filepath.Join(root, "repos", "site", "deploy", "install-site.sh"),
+		"1 blocking,",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("check output lacks %q:\n%s", want, output)
@@ -228,6 +238,7 @@ func TestAChangingPhaseWithoutYesOnlyPrintsItsPlan(t *testing.T) {
 	}
 	for _, want := range []string{
 		"would: copy " + filepath.Join(root, "data", "principal-store.db"),
+		"would: copy the programs deploy.sh will replace in " + filepath.Join(root, "callers"),
 		"Nothing was changed. Run again with --yes",
 	} {
 		if !strings.Contains(output, want) {
@@ -243,6 +254,41 @@ func TestAChangingPhaseWithoutYesOnlyPrintsItsPlan(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("backup without --yes wrote %d entries into the backup folder", len(entries))
+	}
+}
+
+// configure plans the Postgres settings and the CREATEDB grant beside the
+// bridge's own drop-ins.
+func TestConfigurePlansThePostgresSettings(t *testing.T) {
+	requirePrograms(t, "bash", "sqlite3")
+	root, settings := madeUpHost(t)
+	output, err := runLanding(t, root, "configure", settings)
+	if err != nil {
+		t.Fatalf("configure without --yes failed: %v\n%s", err, output)
+	}
+	for _, want := range []string{
+		"would: write 2 Postgres settings into " + filepath.Join(root, "postgres-conf", "bridge.conf") + " and restart postgresql@18-main.service",
+		"would: let the Postgres login create databases",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("configure's plan lacks %q:\n%s", want, output)
+		}
+	}
+}
+
+// deploy.sh installs the job programs now; a settings file that still names
+// them for switch-callers is refused by name rather than half followed.
+func TestASettingsFileThatStillInstallsProgramsIsRefused(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(content)+"\nPROGRAM_INSTALL=internal/automation/workers/autoworker/cmd/autoworker :: "+filepath.Join(root, "callers", "autoworker")+"\n", 0o600)
+	output, err := runLanding(t, root, "check", settings)
+	if err == nil || !strings.Contains(output, "sets PROGRAM_INSTALL, which this script no longer reads: deploy.sh builds and installs the job programs") {
+		t.Fatalf("a settings file with PROGRAM_INSTALL was not refused: %v\n%s", err, output)
 	}
 }
 
@@ -293,7 +339,7 @@ func onlyRecords(t *testing.T, settings string, keep ...string) {
 		t.Fatal(err)
 	}
 	repeatable := []string{"STORE=", "UNIT_TO_STOP=", "PAUSE_UNIT=", "BRIDGE_SETTING=", "SECRET=", "BACKGROUND_SETTING=", "SERVICE_PRINCIPAL=",
-		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "PROGRAM_INSTALL=", "VERIFY_ROUTE="}
+		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "NGINX_SITE_INSTALL=", "VERIFY_ROUTE=", "POSTGRES_SETTING=", "SCHEDULER_JOB_CREATE="}
 	var lines []string
 	for _, line := range strings.Split(string(content), "\n") {
 		dropped := false
@@ -344,6 +390,7 @@ func TestSwitchCallersPlansTheStoreSwitchesForDashAndHealthcheck(t *testing.T) {
 	for _, want := range []string{
 		"would: write drop-in 60-consolidation-stores.conf for dash-test.service (user) and restart it",
 		"would: write " + settingsFile + " (mode 600), read by its program at its next start or run",
+		"would: in " + filepath.Join(root, "repos", "site") + ", run deploy/install-site.sh install: it renders the nginx site from the settings files written above, tests nginx and reloads it",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("switch-callers' plan lacks %q:\n%s", want, output)
@@ -402,6 +449,49 @@ func TestSwitchCallersWritesASettingsFileAndRollbackPutsBackWhatStood(t *testing
 		} else if !os.IsNotExist(err) {
 			t.Errorf("rollback left a file that did not exist before: %q (%v)", restored, err)
 		}
+	}
+}
+
+// TestSwitchCallersRendersANginxSiteAfterItsSettingsFile: the site's own
+// installer runs in its repository after the settings file it reads is
+// written, so the site follows the flip and a later deploy renders the same
+// site; rollback runs it again after putting the file back.
+func TestSwitchCallersRendersANginxSiteAfterItsSettingsFile(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	onlyRecords(t, settings, "CALLER_FILE_WRITE", "NGINX_SITE_INSTALL")
+	permissiveStubs(t, root)
+	settingsFile := filepath.Join(root, "callers", "site", "nginx-site.env")
+	writeFile(t, settingsFile, "SITE_SIGN_IN_UPSTREAM=http://127.0.0.1:18328\n", 0o600)
+	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	if err := os.MkdirAll(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installs := filepath.Join(root, "nginx", "site-installs")
+	repository := filepath.Join(root, "repos", "site")
+
+	output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+	if err != nil {
+		t.Fatalf("switch-callers --yes failed: %v\n%s", err, output)
+	}
+	got, err := os.ReadFile(installs)
+	if err != nil {
+		t.Fatalf("the site installer did not run: %v\n%s", err, output)
+	}
+	if want := repository + "\nSITE_SIGN_IN_UPSTREAM=http://127.0.0.1:1/sign-in\n"; string(got) != want {
+		t.Errorf("the installer read %q, want %q: it must run in its repository after the file is written", got, want)
+	}
+
+	output, err = runLanding(t, root, "rollback", settings, "--yes")
+	if err != nil {
+		t.Fatalf("rollback --yes failed: %v\n%s", err, output)
+	}
+	got, err = os.ReadFile(installs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := repository + "\nSITE_SIGN_IN_UPSTREAM=http://127.0.0.1:1/sign-in\n" + repository + "\nSITE_SIGN_IN_UPSTREAM=http://127.0.0.1:18328\n"; string(got) != want {
+		t.Errorf("after rollback the installer has read %q, want %q", got, want)
 	}
 }
 

@@ -169,3 +169,29 @@ func TestInjectMCPConfigNamedToolsBeatTheBundle(t *testing.T) {
 	path := mcpConfigPath(t, sess)
 	t.Cleanup(func() { os.Remove(path) })
 }
+
+// A disabled bundle is refused at create as switched off, not as unknown: a
+// session created with it could never spawn.
+func TestCreateRefusesADisabledBundleAsDisabled(t *testing.T) {
+	resolver, _ := fakeBundleStore(t, "6", []int64{13}, nil)
+	srv, _, instanceID := serverWithBundleAndToolStore(t, resolver)
+	body := createSessionExpectingRefusal(t, srv, msg.CreateSessionRequest{InstanceID: instanceID, BundleID: disabledBundleIDInFake})
+	if !strings.Contains(body, "bundle_disabled") {
+		t.Fatalf("POST /sessions with a disabled bundle answered %s; want bundle_disabled", body)
+	}
+}
+
+// A bundle switched off after its session was created stops the spawn.
+func TestInjectMCPConfigBundleDisabledSinceCreateAbortsTheSpawn(t *testing.T) {
+	tools, asked := fakeToolStoreWithOptIns(t, map[string][]map[string]any{"inst-1": {mcpTool12}})
+	resolver, _ := fakeBundleStore(t, "6", []int64{13}, nil)
+	s := newServerWithBundles(tools, resolver, "")
+	sess := &store.Session{Harness: msg.HarnessClaudeCode, SessionID: "br_test", InstanceID: "inst-1", BundleID: disabledBundleIDInFake}
+	err := s.sessions.InjectMCPConfig(sess)
+	if err == nil || !strings.Contains(err.Error(), "is disabled") {
+		t.Fatalf("want an error saying bundle 9 is disabled, got %v", err)
+	}
+	if len(*asked) != 0 {
+		t.Fatalf("tool-store must not be asked for a disabled bundle: %v", *asked)
+	}
+}

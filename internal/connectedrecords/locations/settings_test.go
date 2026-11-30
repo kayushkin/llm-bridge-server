@@ -36,6 +36,34 @@ func TestLocalityNamingRequiresTheGeonamesDirectory(t *testing.T) {
 	}
 }
 
+// TestEveryCommandReachesTheStoresInTheBridge holds each command to
+// llm-bridge-server's address, its credential and the records' owner, never a
+// standalone store's address.
+func TestEveryCommandReachesTheStoresInTheBridge(t *testing.T) {
+	for name, definitions := range map[string][]servicesettings.Definition{
+		"location-import-google": ImportGoogleSettingDefinitions(), "location-import-photos": ImportPhotosSettingDefinitions(),
+		"location-import-photo-sidecars": ImportPhotoSidecarsSettingDefinitions(), "location-import-activity": ImportActivitySettingDefinitions(),
+		"location-name-localities": LocalityNamingSettingDefinitions(), "location-group-journeys": JourneyGroupingSettingDefinitions(),
+		"location-segment-phone-points": PhoneSegmentingSettingDefinitions(), "location-match-calendar": CalendarMatchingSettingDefinitions(),
+		"location-suggest-place-names": PlaceNameSuggestingSettingDefinitions(),
+	} {
+		declared := map[string]bool{}
+		for _, definition := range definitions {
+			declared[definition.EnvironmentVariable] = true
+		}
+		for _, variable := range []string{"LLM_BRIDGE_URL", "LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN", "LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID"} {
+			if !declared[variable] {
+				t.Errorf("%s does not declare %s", name, variable)
+			}
+		}
+		for _, variable := range []string{"LOCATION_STORE_URL", "PHOTO_STORE_URL", "ACTIVITY_STORE_URL"} {
+			if declared[variable] {
+				t.Errorf("%s still declares %s, a standalone store's address", name, variable)
+			}
+		}
+	}
+}
+
 // Every environment variable the package's code and commands read by name is
 // declared.
 func TestEveryEnvironmentVariableThePackageReadsIsDeclared(t *testing.T) {

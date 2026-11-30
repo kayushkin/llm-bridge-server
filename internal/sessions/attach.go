@@ -59,7 +59,7 @@ type attachControl struct {
 func (s *Service) HandleGetAttachToken(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	if _, err := s.Store.GetSession(bridgeID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 	hub := s.Harness.AttachHubFor(bridgeID)
@@ -78,7 +78,7 @@ func (s *Service) HandleAttachSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 	if sess.Mode != msg.SessionModePTY {

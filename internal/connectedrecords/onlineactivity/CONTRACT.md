@@ -113,8 +113,8 @@ reads, each file as its own import:
 - `Chrome/Bookmarks.html`, each dated bookmark as `bookmarked`, source
   `chrome_bookmarks`.
 
-It posts to `ACTIVITY_STORE_URL` (default `http://127.0.0.1:8336`, where the
-standalone store answered; point it at the server's `/online-activity/`) in
+It posts to the server's `/online-activity/` (`LLM_BRIDGE_URL`, with
+`LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN` and `LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID`) in
 batches of 2000 and prints, per file, what the store did, then names any
 file beside the My Activity pages that no card names.
 

@@ -13,6 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
 // What the import reads: every table of the SQLite file the standalone
@@ -294,7 +295,7 @@ func importTable(ctx context.Context, source *sql.DB, tx *sql.Tx, table imported
 			}
 			values[index] = value
 		}
-		if _, err := insert.ExecContext(ctx, values...); err != nil {
+		if _, err := insert.ExecContext(ctx, storabletext.Arguments(fmt.Sprintf("%s row %v", table.name, values[0]), values)...); err != nil {
 			return copied, fmt.Errorf("copying row %d of %s: %w", copied+1, table.name, err)
 		}
 		copied++

@@ -60,8 +60,8 @@ func TestASessionBundleIsCheckedAndResolvedByID(t *testing.T) {
 		t.Errorf("denied read paths %v, model %q", resolution.DeniedReadPaths, resolution.Model)
 	}
 
-	if err := store.CheckSessionBundleExists(ctx, strconv.FormatInt(off, 10)); err != nil {
-		t.Errorf("a disabled bundle exists: %v", err)
+	if err := store.CheckSessionBundleExists(ctx, strconv.FormatInt(off, 10)); !errors.Is(err, bundles.ErrSessionBundleDisabled) {
+		t.Errorf("check a disabled bundle: err = %v, want ErrSessionBundleDisabled", err)
 	}
 	for _, id := range []string{strconv.FormatInt(off, 10), "999", "docker"} {
 		if _, err := store.ResolveSessionBundle(ctx, id); !errors.Is(err, bundles.ErrSessionBundleNotFound) {

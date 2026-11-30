@@ -16,7 +16,13 @@
 // facepasses.MatchPeople does the work; this command reads its flags and
 // settings and runs it.
 //
-//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… photo-match-people -operator person_000001 -dry-run
+// photo-store, journal-store, message-store, people-store, multichat and the
+// model calls all answer inside llm-bridge-server, reached through
+// recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose photos these are).
+//
+//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID=principal_000001 photo-match-people -operator person_000001 -dry-run
 package main
 
 import (
@@ -28,8 +34,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/facepasses"
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
-	"github.com/kayushkin/llm-bridge/servicesettings"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 const commandName = "photo-match-people"
@@ -41,29 +46,22 @@ func main() {
 	seedPhotos := flag.String("seed-photos", "", "comma-separated photo ids the -seed-person said they are in")
 	flag.StringVar(&options.SeedDecidedBy, "seed-decided-by", options.SeedDecidedBy, "who said so, recorded as decided_by")
 	flag.StringVar(&options.FaceModel, "model", options.FaceModel, "the face model whose faces to match")
-	flag.StringVar(&options.PhotoStoreURL, "store-url", options.PhotoStoreURL, "photo-store's base URL")
 	flag.BoolVar(&options.DryRun, "dry-run", options.DryRun, "decide and report, write nothing")
 	flag.IntVar(&options.ModelCheck, "model-check", options.ModelCheck, "ask a model that can see about up to this many suggestions after matching, confirming or rejecting them; 0 = none")
 	flag.StringVar(&options.ModelCheckRole, "model-role", options.ModelCheckRole, "the model-store role the model check asks; its models must see images")
 	flag.Parse()
-	registry, err := photos.NewMatchPeopleSettingsRegistry(servicesettings.ProcessEnvironment())
-	if err == nil {
-		err = registry.CheckRequired()
-	}
+	access, err := photos.OpenCommandAccess(commandName)
 	if err != nil {
 		fail(err)
 	}
 	options.SeedPhotoIDs = strings.Split(*seedPhotos, ",")
-	multichat, err := commandlineaccess.Read(registry)
-	if err != nil {
-		fail(err)
-	}
+	multichat := access.Multichat()
 	options.MultichatURL, options.MultichatToken = multichat.MultichatURL, multichat.Token
-	options.JournalStoreURL = registry.String(photos.SettingJournalStoreURL)
-	options.MessageStoreURL = registry.String(photos.SettingMessageStoreURL)
-	options.PeopleStoreURL = registry.String(photos.SettingPeopleStoreURL)
-	options.BridgeURL = registry.String(photos.SettingBridgeURL)
-	options.BridgeServiceToken = registry.String(photos.SettingBridgeServiceToken)
+	options.PhotoStoreURL = access.StoreURL(recordsaccess.PhotosPath)
+	options.JournalStoreURL = access.StoreURL(recordsaccess.JournalPath)
+	options.MessageStoreURL = access.StoreURL(recordsaccess.MessagesPath)
+	options.PeopleStoreURL = access.StoreURL(recordsaccess.PeoplePath)
+	options.BridgeURL = access.BridgeURL
 	options.Output, options.DiagnosticOutput = os.Stdout, os.Stderr
 	if err := facepasses.MatchPeople(context.Background(), options); err != nil {
 		fail(err)

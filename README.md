@@ -64,14 +64,15 @@ go build -o llm-bridge ./cmd/llm-bridge-server
 
 ### Settings
 
-The server will not start without these five:
+The server will not start without these three:
 
 | Variable | What it is |
 |---|---|
 | `LLMBRIDGE_DEMO_LOGIN_SIGNING_KEY` | At least 32 bytes. Signs session agent tokens and session posting tokens. |
 | `LLMBRIDGE_SERVICE_TOKEN` | At least 32 bytes. Internal callers send it as `X-LLM-Bridge-Service-Token`. |
-| `LLMBRIDGE_PRINCIPAL_STORE_URL` | principal-store |
-| `LLMBRIDGE_GRANT_STORE_URL` | grant-store |
+| `LLMBRIDGE_POSTGRES_URL` | The Postgres database every module keeps its records in, as a URL naming a login that may create roles and schemas. A secret: it may carry a password. |
+
+Every store runs in this process, so there is no store address to set; a unit that still sets an old one (`LLMBRIDGE_PRINCIPAL_STORE_URL`, `LLMBRIDGE_GRANT_STORE_URL`, `LLMBRIDGE_KANBAN_STORE_URL` and the like) stops the start, as any undeclared `LLMBRIDGE_` variable does.
 
 Login has its own optional settings. `LLMBRIDGE_DEMO_LOGIN_ENABLED` (default `true`) switches demo login; set it `false` where people sign in through Entra ID. Entra ID sign-in is on when all four of `LLMBRIDGE_ENTRA_TENANT_ID` (a GUID), `LLMBRIDGE_ENTRA_CLIENT_ID`, `LLMBRIDGE_ENTRA_CLIENT_SECRET` and `LLMBRIDGE_ENTRA_REDIRECT_URL` are set; some but not all is a startup error naming the missing ones. `LLMBRIDGE_ENTRA_AUTHORITY_URL` defaults to `https://login.microsoftonline.com`.
 
@@ -296,7 +297,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `PUT` | `/operation-budgets/{organization_id}` | Set an organization's monthly limit (`{"monthly_limit_usd":50}`) | operator |
 | `GET` | `/operation-types` | The operation types this server runs, with their attempt and time limits | anyone |
 | `GET` | `/operations` | Receipts, newest first (`?organization_id=&principal_id=&type=&state=&created_after=&created_before=&limit=`) | principal, own operations only |
-| `POST` | `/operations` | Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key | principal, as itself, in its organization |
+| `POST` | `/operations` | Accept an operation intent: 202 and a new receipt, or 200 and the first one for a repeated idempotency key; an intent over 4 MiB is 413 `intent_too_large` | principal, as itself, in its organization |
 | `GET` | `/operations/{id}` | One operation's receipt | owner |
 | `POST` | `/operations/{id}/cancel` | Ask an operation to stop; 409 with the receipt when it already finished | owner |
 | `GET` | `/operations/{id}/children` | The receipts of an operation's children | owner |
@@ -333,6 +334,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/machines/{id}/disk-usage/deletions` | Delete a file or folder on a runner machine for good, recorded first (`{"path","kind","confirmation_name","expected_size_bytes"}`) | operator |
 | `GET` | `/machines/{id}/disk-usage/entries` | An entry of a drive's latest scan and the entries directly inside it, largest first (`?path=C:\`) | operator |
 | `POST` | `/machines/{id}/disk-usage/scans` | Start a scan of one of a runner machine's drives (`{"drive":"C:"}`) | operator |
+| `POST` | `/machines/{id}/disk-usage/wsl-compaction/runs` | Shut a machine's WSL down and compact its disk files (`{"confirm_shutdown":true}`; 409 while a session there is working) | operator |
+| `POST` | `/machines/{id}/disk-usage/wsl-compaction/set-up` | Show the one UAC prompt at a Windows machine that sets up compacting its WSL disks | operator |
 | `GET` | `/machines/{id}/stats/history` | A machine's health readings over a time range, grouped into steps | operator |
 
 ### Hooks
@@ -393,6 +396,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/database/pools` | Every Postgres pool this server holds, by module: its bound, its open connections, and the sum of the bounds that max_connections must exceed | operator |
 | `GET` | `/services` | Each service healthcheck watches, its status, processes and open SQLite files | operator |
 | `GET` | `/services/databases/rows` | Newest rows of one table (`?path=&table=&filter=col:op:value`) | operator |
 | `GET` | `/services/databases/schema` | Tables of one open file (`?path=`) | operator |
@@ -684,6 +688,11 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/projects/decisions` | The decision log, newest first, by `session_id`, `project_id` (with `include_sub_projects`), `goal_id`, decider, `state` and `since` | operator |
+| `POST` | `/projects/decisions` | Record a decision: the question, the answer, why, and who decided, a person or an orchestrator | operator |
+| `POST` | `/projects/decisions/capture/run` | One pass that records each answered question signal and answered loose end as a person's decision, once | operator |
+| `GET` | `/projects/decisions/{decision_id}` | One decision | operator |
+| `POST` | `/projects/decisions/{decision_id}/reverse` | Mark a decision reversed, with who and why; it stays on the log | operator |
 | `GET` | `/projects/digest` | Every live project's rollup as plain text for an agent | operator |
 | `GET` | `/projects/goal-links` | Which goals a record serves, by `entity_type` and `entity_ref` | operator |
 | `GET` | `/projects/goals` | Every project's goals, each project's together; `state`, `project_id` | operator |
@@ -775,6 +784,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sign-in/session` | Who the browser's `sign_in_session` cookie signs in as | anyone |
 | `GET` | `/sign-in/sessions` | Sign-in sessions, newest first | operator |
 | `POST` | `/sign-in/sessions/{id}/revoke` | End a sign-in session, as the calling administrator | operator |
+| `GET` | `/sign-in/settings` | Sign-in's settings under standalone sign-in-store's keys (`sign_in_page_url`, `cookie_domain`, …), as its GET /settings answered | anyone |
 | `GET` | `/sign-in/sign-in-links` | Sign-in links made, newest first | operator |
 | `POST` | `/sign-in/sign-in-links` | Make a one-time sign-in link for a principal, as the calling administrator | operator |
 | `POST` | `/sign-in/sign-out` | End the browser's session | anyone |
@@ -1459,6 +1469,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/git-activity/commits/{mention...}` | One commit by a `<repo>@<sha>` mention, with its repo and maker | operator |
 | `GET` | `/git-activity/health` | `{"status":"ok"}` | operator |
 | `GET` | `/git-activity/ref-updates` | Ref updates by `repo_store_id`, `session_id`, `ref`, `since_unix_nano` and `limit`, newest first | operator |
+| `GET` | `/git-activity/repos/{repo_store_id}/branch-overlaps` | A repo's unmerged branches, the files each changes, and which pairs, or which branch and the default branch, would conflict; `format=text` for an agent | operator |
 | `GET` | `/git-activity/repos/{repo_store_id}/graph` | A repo's commit graph with each commit's maker and each branch's sessions | operator |
 | `GET` | `/git-activity/session-repos` | How many refs each session moved in each repo since `since_unix_nano` | operator |
 
@@ -1550,7 +1561,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 The tagged tests skip when a binary is missing. The `harness_live` tests spend real model calls on the `efficient` role's model for each harness's provider, read from a copy of production's model registry. They clear the `CLAUDE*`, `CODEX_*` and `LLM_BRIDGE_*` variables an agent session sets, since a harness child that inherits them believes it is nested and Claude Code stops writing its session file.
 
-⚠️ `scripts/e2e-smoke.sh` and `scripts/e2e-claude.sh` do not set the five required settings, so the server they start refuses to run.
+⚠️ `scripts/e2e-smoke.sh` and `scripts/e2e-claude.sh` do not set the three required settings, so the server they start refuses to run.
 
 ## Docs
 

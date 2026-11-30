@@ -17,7 +17,7 @@ import (
 // healthcheck's repo-settings-guard runs this test by name every night.
 func TestEveryEnvironmentVariableTheServiceReadsIsDeclared(t *testing.T) {
 	declared := map[string]bool{}
-	for _, definition := range ReviewSettingDefinitions() {
+	for _, definition := range CommandSettingDefinitions() {
 		declared[definition.EnvironmentVariable] = true
 	}
 	// Read by name and not settings of this service.

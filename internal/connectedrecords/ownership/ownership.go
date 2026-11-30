@@ -148,30 +148,41 @@ func ReadScope(r *http.Request) (Scope, *RequestError) {
 	if refusal != nil {
 		return Scope{}, refusal
 	}
-	named, present := r.URL.Query()[OwnerParameter]
-	owner := ""
-	if present {
-		if len(named) != 1 {
-			return Scope{}, &RequestError{http.StatusBadRequest, OwnerParameter + " is given more than once"}
-		}
-		owner = strings.TrimSpace(named[0])
-		if err := CheckPrincipalID(OwnerParameter, owner); err != nil {
-			return Scope{}, &RequestError{http.StatusBadRequest, err.Error()}
-		}
+	owner, refusal := ownerNamedBy(r, caller)
+	if refusal != nil {
+		return Scope{}, refusal
 	}
 	if owner == "" {
 		return ReadScopeOf(caller)
 	}
+	return OwnedBy(owner), nil
+}
+
+// ownerNamedBy is the owner r names in owner_principal_id, checked against
+// what caller may name: any owner for a caller who sees every owner, else
+// only itself. It is "" when r names none.
+func ownerNamedBy(r *http.Request, caller Caller) (string, *RequestError) {
+	named, present := r.URL.Query()[OwnerParameter]
+	if !present {
+		return "", nil
+	}
+	if len(named) != 1 {
+		return "", &RequestError{http.StatusBadRequest, OwnerParameter + " is given more than once"}
+	}
+	owner := strings.TrimSpace(named[0])
+	if err := CheckPrincipalID(OwnerParameter, owner); err != nil {
+		return "", &RequestError{http.StatusBadRequest, err.Error()}
+	}
 	if caller.SeesEveryOwner {
-		return OwnedBy(owner), nil
+		return owner, nil
 	}
 	if caller.PrincipalID == "" {
-		return Scope{}, &RequestError{http.StatusUnauthorized, "this store answers a principal, and the request names none"}
+		return "", &RequestError{http.StatusUnauthorized, "this store answers a principal, and the request names none"}
 	}
 	if owner != caller.PrincipalID {
-		return Scope{}, &RequestError{http.StatusForbidden, fmt.Sprintf("%s names %s, and a caller who is not an administrator reaches only its own records", OwnerParameter, owner)}
+		return "", &RequestError{http.StatusForbidden, fmt.Sprintf("%s names %s, and a caller who is not an administrator reaches only its own records", OwnerParameter, owner)}
 	}
-	return OwnedBy(caller.PrincipalID), nil
+	return owner, nil
 }
 
 // ReadScopeOf is the records a read by caller reaches when it names no
@@ -189,15 +200,26 @@ func ReadScopeOf(caller Caller) (Scope, *RequestError) {
 }
 
 // OwnerOfNewRecord is the owner a record the request creates gets: the
-// caller's principal. This server's own service acting as itself names
-// nobody, so it cannot create a record without naming the person it acts for.
+// owner the request names in owner_principal_id, or the caller's principal
+// when it names none. A caller who sees every owner (an administrator, or a
+// job acting with an administrator's service principal for the person whose
+// records it imports) may name any owner; any other caller may name only
+// itself. This server's own service acting as itself names nobody, so it
+// cannot create a record without naming the person it acts for.
 func OwnerOfNewRecord(r *http.Request) (string, *RequestError) {
 	caller, refusal := CallerOfRequest(r)
 	if refusal != nil {
 		return "", refusal
 	}
+	named, refusal := ownerNamedBy(r, caller)
+	if refusal != nil {
+		return "", refusal
+	}
+	if named != "" {
+		return named, nil
+	}
 	if caller.PrincipalID == "" {
-		return "", &RequestError{http.StatusForbidden, "a new record is owned by the principal that makes it, and this request acts as no principal; send it as the person it is for"}
+		return "", &RequestError{http.StatusForbidden, "a new record is owned by the principal that makes it, and this request acts as no principal; send it as the person it is for, or name them in " + OwnerParameter}
 	}
 	if err := CheckPrincipalID("the caller", caller.PrincipalID); err != nil {
 		return "", &RequestError{http.StatusBadRequest, err.Error()}

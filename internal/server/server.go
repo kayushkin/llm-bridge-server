@@ -431,6 +431,7 @@ func (s *Server) routes() {
 	// This server's own settings, served the way every service serves them.
 	serviceSettingsHandler := servicesettings.Handler(s.settings, "/settings")
 	s.mux.Handle("GET /settings", serviceSettingsHandler)
+	s.mux.HandleFunc("GET /database/pools", s.handleDatabasePools)
 	s.mux.Handle("PUT /settings/{key}", serviceSettingsHandler)
 
 	// Static harness images

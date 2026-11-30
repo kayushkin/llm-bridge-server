@@ -1,7 +1,10 @@
 // Command budget-match-trips reads location-store's journeys and asks
 // budget-store to suggest, for each, the spending dated during it. It
 // decides nothing: every link it makes is a suggestion the operator
-// confirms or removes.
+// confirms or removes. Both stores answer inside llm-bridge-server, reached
+// through recordsaccess's three settings (LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID,
+// whose books and journeys).
 package main
 
 import (
@@ -15,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -22,16 +26,12 @@ import (
 const commandName = "budget-match-trips"
 
 func settingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{
-		{Key: "budget_store_url", EnvironmentVariable: "BUDGET_TRIPS_BUDGET_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8340",
-			Description: "Where budget-store answers."},
-		{Key: "location_store_url", EnvironmentVariable: "BUDGET_TRIPS_LOCATION_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "Where location-store answers; its GET /journeys lists the trips."},
+	return append(recordsaccess.SettingDefinitions(), []servicesettings.Definition{
 		{Key: "timezone", EnvironmentVariable: "BUDGET_TRIPS_TIMEZONE", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString, Required: true,
 			Description: "The operator's time zone (an IANA name); a journey's start and end times become the local days the bank dates charges by."},
 		{Key: "home_markers", EnvironmentVariable: "BUDGET_TRIPS_HOME_MARKERS", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString, Required: true,
 			Description: "Comma-separated text that marks a charge as made at home (a city and state as the bank prints them); such charges are never suggested for a trip."},
-	}
+	}...)
 }
 
 type journey struct {
@@ -52,6 +52,10 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
 	location, err := time.LoadLocation(settings.String("timezone"))
 	if err != nil {
 		log.Fatalf("timezone: %v", err)
@@ -66,11 +70,11 @@ func main() {
 		log.Fatalf("BUDGET_TRIPS_HOME_MARKERS names no marker")
 	}
 	client := &http.Client{Timeout: 60 * time.Second}
-	journeys, err := readEveryJourney(client, strings.TrimRight(settings.String("location_store_url"), "/"))
+	journeys, err := readEveryJourney(client, access.StoreURL(recordsaccess.LocationsPath))
 	if err != nil {
 		log.Fatalf("read journeys: %v", err)
 	}
-	budget := strings.TrimRight(settings.String("budget_store_url"), "/")
+	budget := access.StoreURL(recordsaccess.BudgetPath)
 	total := 0
 	for _, j := range journeys {
 		if j.Kind != "journey" || j.StartedAt == 0 || j.EndedAt == 0 {

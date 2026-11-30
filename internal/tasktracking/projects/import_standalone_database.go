@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -31,6 +32,8 @@ var standaloneColumns = map[string][]string{
 		"created_at", "updated_at", "closed_by", "closed_at", "closed_because"},
 	"goal_changes": {"id", "goal_id", "field", "old_value", "new_value", "changed_by", "changed_at"},
 	"goal_links":   {"id", "goal_id", "entity_type", "entity_ref", "label", "note", "created_by", "created_at"},
+	"decisions": {"id", "question", "answer", "why", "decider_kind", "decided_by", "session_id", "project_id", "goal_id", "source_type",
+		"source_ref", "state", "decided_at", "recorded_by", "created_at", "reversed_by", "reversed_at", "reversed_because"},
 }
 
 // ImportCounts says how many rows of each table an import copied, and the
@@ -47,6 +50,8 @@ type ImportCounts struct {
 	LastGoalNumber          int64 `json:"last_goal_number"`
 	LastGoalChangeID        int64 `json:"last_goal_change_id"`
 	LastGoalLinkID          int64 `json:"last_goal_link_id"`
+	Decisions               int   `json:"decisions"`
+	LastDecisionNumber      int64 `json:"last_decision_number"`
 	LastProjectNumber       int64 `json:"last_project_number"`
 	LastSuggestionNumber    int64 `json:"last_suggestion_number"`
 	LastSessionFilingNumber int64 `json:"last_session_filing_number"`
@@ -54,8 +59,8 @@ type ImportCounts struct {
 	LastChangeID            int64 `json:"last_change_id"`
 }
 
-// ImportStandaloneDatabase copies every project, link, change, suggestion and
-// session filing from the SQLite file of a standalone project-store into the
+// ImportStandaloneDatabase copies every project, link, change, suggestion,
+// session filing, goal and decision from the SQLite file of a standalone project-store into the
 // module behind db, as they are: ids, numbers and times. It runs in one
 // transaction, so it copies everything or nothing.
 //
@@ -86,7 +91,7 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath string
 	}
 
 	err = postgresstorage.InTransaction(ctx, db, func(tx *sql.Tx) error {
-		for _, table := range []string{"projects", "project_links", "project_changes", "suggestions", "session_filings", "goals", "goal_changes", "goal_links"} {
+		for _, table := range []string{"projects", "project_links", "project_changes", "suggestions", "session_filings", "goals", "goal_changes", "goal_links", "decisions"} {
 			var held int
 			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&held); err != nil {
 				return fmt.Errorf("counting %s: %w", table, err)
@@ -121,6 +126,10 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath string
 		if err := importGoalLinks(ctx, source, tx, goals, &counts); err != nil {
 			return err
 		}
+		if err := importDecisions(ctx, source, tx, projects, goals, &counts); err != nil {
+			return err
+		}
+		counts.LastDecisionNumber = max(counts.LastDecisionNumber, handedOut[DecisionIDPrefix])
 		counts.LastGoalNumber = max(counts.LastGoalNumber, handedOut[GoalIDPrefix])
 		counts.LastProjectNumber = max(counts.LastProjectNumber, handedOut[ProjectIDPrefix])
 		counts.LastSuggestionNumber = max(counts.LastSuggestionNumber, handedOut[SuggestionIDPrefix])
@@ -137,6 +146,7 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath string
 			{"goals", "number", counts.LastGoalNumber},
 			{"goal_changes", "id", counts.LastGoalChangeID},
 			{"goal_links", "id", counts.LastGoalLinkID},
+			{"decisions", "number", counts.LastDecisionNumber},
 		} {
 			if err := postgresstorage.ContinueNumberingAfter(ctx, tx, numbering.table, numbering.column, numbering.last); err != nil {
 				return err
@@ -192,7 +202,7 @@ func standaloneSequences(ctx context.Context, source *sql.DB) (map[string]int64,
 			return nil, err
 		}
 		switch name {
-		case ProjectIDPrefix, SuggestionIDPrefix, SessionFilingIDPrefix, GoalIDPrefix:
+		case ProjectIDPrefix, SuggestionIDPrefix, SessionFilingIDPrefix, GoalIDPrefix, DecisionIDPrefix:
 			handedOut[name] = next - 1
 		default:
 			return nil, fmt.Errorf("id_sequences numbers %q, which is not an id type this store has", name)
@@ -252,8 +262,7 @@ func importProjects(ctx context.Context, source *sql.DB, tx *sql.Tx, counts *Imp
 		// Parents are set once every project is in, since a project may name
 		// a parent made after it.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO projects (number, name, kind, goal, done_when, stage, spend_target_share, created_by, created_at, updated_at, archived_at)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			number, name, kind, goal, doneWhen, stage, share, createdBy, createdAt, updatedAt, archivedAt); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, storabletext.Arguments("projects row "+fmt.Sprint(number), []any{number, name, kind, goal, doneWhen, stage, share, createdBy, createdAt, updatedAt, archivedAt})...); err != nil {
 			return nil, fmt.Errorf("copying project %s: %w", id, err)
 		}
 		parents[number] = parentID
@@ -304,7 +313,7 @@ func importLinks(ctx context.Context, source *sql.DB, tx *sql.Tx, projects map[i
 			return fmt.Errorf("%s names no project", rowName)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_links (id, project_number, entity_type, entity_ref, label, note, created_by, created_at)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, project, entityType, entityRef, label, note, createdBy, createdAt); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, storabletext.Arguments("project_links row "+fmt.Sprint(id), []any{id, project, entityType, entityRef, label, note, createdBy, createdAt})...); err != nil {
 			return fmt.Errorf("copying %s: %w", rowName, err)
 		}
 		counts.Links++
@@ -335,7 +344,7 @@ func importChanges(ctx context.Context, source *sql.DB, tx *sql.Tx, projects map
 			return fmt.Errorf("%s names no project", rowName)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_changes (id, project_number, field, old_value, new_value, changed_by, changed_at)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, project, field, oldValue, newValue, changedBy, changedAt); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7)`, storabletext.Arguments("project_changes row "+fmt.Sprint(id), []any{id, project, field, oldValue, newValue, changedBy, changedAt})...); err != nil {
 			return fmt.Errorf("copying %s: %w", rowName, err)
 		}
 		counts.Changes++
@@ -370,8 +379,7 @@ func importSuggestions(ctx context.Context, source *sql.DB, tx *sql.Tx, projects
 			return fmt.Errorf("%s names no project", rowName)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO suggestions (number, project_number, title, why, status, model, requested_by, created_at, decided_by, decided_at, note_id)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			number, project, title, why, status, model, requestedBy, createdAt, decidedBy, decidedAt, noteID); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, storabletext.Arguments("suggestions row "+fmt.Sprint(number), []any{number, project, title, why, status, model, requestedBy, createdAt, decidedBy, decidedAt, noteID})...); err != nil {
 			return fmt.Errorf("copying %s: %w", rowName, err)
 		}
 		counts.Suggestions++
@@ -422,9 +430,8 @@ func importSessionFilings(ctx context.Context, source *sql.DB, tx *sql.Tx, proje
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO session_filings (number, session_id, session_label, evidence, goal, repo_store_ids, project_number, confidence, why, model,
 			status, link_id, filed_project_number, created_by, created_at, decided_by, decided_at)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-			number, sessionID, sessionLabel, evidence, goal, string(encodedRepos), project, confidence, why, model,
-			status, linkID, filedProject, createdBy, createdAt, decidedBy, decidedAt); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, storabletext.Arguments("session_filings row "+fmt.Sprint(number), []any{number, sessionID, sessionLabel, evidence, goal, string(encodedRepos), project, confidence, why, model,
+			status, linkID, filedProject, createdBy, createdAt, decidedBy, decidedAt})...); err != nil {
 			return fmt.Errorf("copying %s: %w", rowName, err)
 		}
 		counts.SessionFilings++
@@ -465,8 +472,7 @@ func importGoals(ctx context.Context, source *sql.DB, tx *sql.Tx, projects map[i
 			return nil, fmt.Errorf("%s names no project", rowName)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO goals (number, project_number, statement, done_when, state, priority, target_at, created_by, created_at, updated_at, closed_by, closed_at, closed_because)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-			number, project, statement, doneWhen, state, priority, targetAt, createdBy, createdAt, updatedAt, closedBy, closedAt, closedBecause); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, storabletext.Arguments("goals row "+fmt.Sprint(number), []any{number, project, statement, doneWhen, state, priority, targetAt, createdBy, createdAt, updatedAt, closedBy, closedAt, closedBecause})...); err != nil {
 			return nil, fmt.Errorf("copying %s: %w", rowName, err)
 		}
 		parents[number] = parentGoalID
@@ -533,7 +539,7 @@ func importGoalChanges(ctx context.Context, source *sql.DB, tx *sql.Tx, goals ma
 			return fmt.Errorf("%s names no goal", rowName)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO goal_changes (id, goal_number, field, old_value, new_value, changed_by, changed_at)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, goal, field, oldValue, newValue, changedBy, changedAt); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7)`, storabletext.Arguments("goal_changes row "+fmt.Sprint(id), []any{id, goal, field, oldValue, newValue, changedBy, changedAt})...); err != nil {
 			return fmt.Errorf("copying %s: %w", rowName, err)
 		}
 		counts.GoalChanges++
@@ -564,11 +570,54 @@ func importGoalLinks(ctx context.Context, source *sql.DB, tx *sql.Tx, goals map[
 			return fmt.Errorf("%s names no goal", rowName)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO goal_links (id, goal_number, entity_type, entity_ref, label, note, created_by, created_at)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, goal, entityType, entityRef, label, note, createdBy, createdAt); err != nil {
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, storabletext.Arguments("goal_links row "+fmt.Sprint(id), []any{id, goal, entityType, entityRef, label, note, createdBy, createdAt})...); err != nil {
 			return fmt.Errorf("copying %s: %w", rowName, err)
 		}
 		counts.GoalLinks++
 		counts.LastGoalLinkID = id
+	}
+	return rows.Err()
+}
+
+// importDecisions copies the decisions. A decision's project and goal must be
+// ones the file holds.
+func importDecisions(ctx context.Context, source *sql.DB, tx *sql.Tx, projects, goals map[int64]bool, counts *ImportCounts) error {
+	rows, err := source.QueryContext(ctx, `SELECT id, question, answer, why, decider_kind, decided_by, session_id, project_id, goal_id, source_type,
+		source_ref, state, decided_at, recorded_by, created_at, reversed_by, reversed_at, reversed_because FROM decisions ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("reading decisions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, question, answer, why, deciderKind, decidedBy, sessionID, sourceType, sourceRef, state, recordedBy, reversedBy, reversedBecause string
+		var projectID, goalID sql.NullString
+		var decidedAt, createdAt, reversedAt int64
+		if err := rows.Scan(&id, &question, &answer, &why, &deciderKind, &decidedBy, &sessionID, &projectID, &goalID, &sourceType,
+			&sourceRef, &state, &decidedAt, &recordedBy, &createdAt, &reversedBy, &reversedAt, &reversedBecause); err != nil {
+			return fmt.Errorf("reading the decision after %d: %w", counts.LastDecisionNumber, err)
+		}
+		rowName := "decision " + id
+		number, err := importedNumber(DecisionIDPrefix, id, rowName)
+		if err != nil {
+			return err
+		}
+		project, err := importedProjectReference(projectID, projects, rowName)
+		if err != nil {
+			return err
+		}
+		goal, err := importedGoalReference(goalID, goals, rowName)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO decisions (number, question, answer, why, decider_kind, decided_by, session_id, project_number, goal_number,
+			source_type, source_ref, state, decided_at, recorded_by, created_at, reversed_by, reversed_at, reversed_because)
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+			number, question, answer, why, deciderKind, decidedBy, sessionID, project, goal, sourceType, sourceRef, state, decidedAt,
+			recordedBy, createdAt, reversedBy, reversedAt, reversedBecause); err != nil {
+			return fmt.Errorf("copying %s: %w", rowName, err)
+		}
+		counts.Decisions++
+		counts.LastDecisionNumber = max(counts.LastDecisionNumber, number)
 	}
 	return rows.Err()
 }

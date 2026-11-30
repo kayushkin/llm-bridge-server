@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -244,9 +245,8 @@ func importSources(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied int,
 			INSERT INTO sources (id, name, kind, local_path, repo_url, branch, subpath, trust_tier, license,
 				last_synced_at, last_commit, last_skill_count, enabled, created_at, updated_at)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-			id, name, kind, localPath, repoURL, branch, subpath, trustTier, license,
-			lastSyncedAt, lastCommit, lastSkillCount.Int64, isEnabled, createdAt, updatedAt); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`, storabletext.Arguments("sources row "+fmt.Sprint(id), []any{id, name, kind, localPath, repoURL, branch, subpath, trustTier, license,
+			lastSyncedAt, lastCommit, lastSkillCount.Int64, isEnabled, createdAt, updatedAt})...); err != nil {
 			return 0, 0, fmt.Errorf("copying source %d (%s): %w", id, name, err)
 		}
 		copied++
@@ -291,8 +291,8 @@ func importSkills(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied int, 
 		if err != nil {
 			return 0, 0, err
 		}
-		if _, err := insert.ExecContext(ctx, id, sourceID, name, displayName, description, skillMD, sourcePath,
-			sourceCommit, contentHash, fileCount, tags, isEnabled, createdAt, updatedAt); err != nil {
+		if _, err := insert.ExecContext(ctx, storabletext.Arguments(fmt.Sprintf("skills row %d", id), []any{id, sourceID, name, displayName, description, skillMD, sourcePath,
+			sourceCommit, contentHash, fileCount, tags, isEnabled, createdAt, updatedAt})...); err != nil {
 			return 0, 0, fmt.Errorf("copying skill %d (%s) of source %d: %w", id, name, sourceID, err)
 		}
 		copied++
@@ -316,8 +316,7 @@ func importInstallations(ctx context.Context, source *sql.DB, tx *sql.Tx) (copie
 		if err := rows.Scan(&skillID, &targetPath, &installedAt); err != nil {
 			return 0, fmt.Errorf("reading installations: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO installations (skill_id, target_path, installed_at) VALUES ($1, $2, $3)`,
-			skillID, targetPath, installedAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO installations (skill_id, target_path, installed_at) VALUES ($1, $2, $3)`, storabletext.Arguments("installations row "+fmt.Sprint(skillID), []any{skillID, targetPath, installedAt})...); err != nil {
 			return 0, fmt.Errorf("copying the installation of skill %d at %s: %w", skillID, targetPath, err)
 		}
 		copied++
@@ -362,7 +361,7 @@ func importSeedFileVersions(ctx context.Context, source *sql.DB, tx *sql.Tx) (co
 		if int64(len(content)) != size {
 			return 0, 0, 0, fmt.Errorf("seed file version %d (skill %d, %s) records size %d but holds %d bytes; the import copies only a version whose bytes match it", id, skillID, relpath, size, len(content))
 		}
-		if _, err := insert.ExecContext(ctx, id, skillID, relpath, sha, size, content, versionSource, machineID, note, createdAt); err != nil {
+		if _, err := insert.ExecContext(ctx, storabletext.Arguments(fmt.Sprintf("seed_file_versions row %d", id), []any{id, skillID, relpath, sha, size, content, versionSource, machineID, note, createdAt})...); err != nil {
 			return 0, 0, 0, fmt.Errorf("copying seed file version %d of skill %d (%s): %w", id, skillID, relpath, err)
 		}
 		copied++
@@ -391,8 +390,7 @@ func importMachineSeedProfiles(ctx context.Context, source *sql.DB, tx *sql.Tx) 
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO machine_seed_profiles (machine_id, enabled, created_at, updated_at) VALUES ($1, $2, $3, $4)`,
-			machineID, isEnabled, createdAt, updatedAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO machine_seed_profiles (machine_id, enabled, created_at, updated_at) VALUES ($1, $2, $3, $4)`, storabletext.Arguments("machine_seed_profiles row "+fmt.Sprint(machineID), []any{machineID, isEnabled, createdAt, updatedAt})...); err != nil {
 			return 0, fmt.Errorf("copying the seed profile of machine %s: %w", machineID, err)
 		}
 		copied++
@@ -423,8 +421,7 @@ func importMachineSeedStates(ctx context.Context, source *sql.DB, tx *sql.Tx) (c
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO machine_seed_state (machine_id, skill_id, relpath, observed_sha, observed_at, last_pushed_version_id, last_pushed_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			machineID, skillID, relpath, observedSHA, observedAt, lastPushedVersionID, lastPushedAt); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, storabletext.Arguments("machine_seed_state row "+fmt.Sprint(machineID), []any{machineID, skillID, relpath, observedSHA, observedAt, lastPushedVersionID, lastPushedAt})...); err != nil {
 			return 0, fmt.Errorf("copying the seed state of machine %s for skill %d (%s): %w", machineID, skillID, relpath, err)
 		}
 		copied++

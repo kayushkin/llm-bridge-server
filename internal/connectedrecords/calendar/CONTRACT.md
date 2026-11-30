@@ -59,4 +59,4 @@ Every record has an owner, `owner_principal_id` (principal-store's `principal_00
 - `q` matches as `ILIKE` with `%`, `_` and `\` escaped, so a query is a substring and nothing else. The SQLite `LIKE` read `%` and `_` in a query as wildcards, and folded case for ASCII letters only; Postgres folds case for every letter.
 - `offset` below 0 is 400.
 - The server's import command copies a standalone store's SQLite file in, through `ImportStandaloneDatabase`: every row keeps its id, every row gets the one owner the import names, and the numbering goes on after the highest id copied.
-- `cmd/calendar-store-sync-google` still talks to the store over HTTP; its `-calendar-store-url` names where the store answers.
+- `cmd/calendar-store-sync-google` still talks to the store over HTTP, at the bridge's `/calendar` address (`LLM_BRIDGE_URL`, with `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN` and `LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID`); its `-calendar-store-url` flag is gone.

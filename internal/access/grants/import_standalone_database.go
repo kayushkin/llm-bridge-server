@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -77,8 +78,7 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath string
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO grants (seq, principal_id, relation, resource_type, resource_id, note, granted_at, revoked_at)
 				OVERRIDING SYSTEM VALUE
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				g.Seq, g.PrincipalID, g.Relation, g.ResourceType, g.ResourceID, g.Note, g.GrantedAt, g.RevokedAt); err != nil {
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, storabletext.Arguments("grants row "+fmt.Sprint(g.Seq), []any{g.Seq, g.PrincipalID, g.Relation, g.ResourceType, g.ResourceID, g.Note, g.GrantedAt, g.RevokedAt})...); err != nil {
 				return fmt.Errorf("copying grant %s: %w", g.ID, err)
 			}
 			counts.Grants++

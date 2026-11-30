@@ -54,6 +54,15 @@ func (s *Service) HandleCreateOperation(w http.ResponseWriter, r *http.Request) 
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaximumOperationIntentBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&intent); err != nil {
+		// An intent cut off at the limit is too big, not malformed, and says so
+		// with 413: a caller that sends less can be accepted, and a caller reads
+		// 413 as "send less" where it reads 400 as "this request is wrong".
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpjson.WriteJSONError(w, http.StatusRequestEntityTooLarge, "intent_too_large", fmt.Sprintf(
+				"an operation intent may be at most %d bytes; send less, or pass content a store owns by reference", MaximumOperationIntentBytes))
+			return
+		}
 		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_intent", "body is not an operation intent: "+err.Error())
 		return
 	}

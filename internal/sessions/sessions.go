@@ -255,7 +255,7 @@ func (s *Service) HandleGetSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sess, err := s.Store.GetSession(id)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, id, err)
 		return
 	}
 	httpjson.WriteJSON(w, sess)
@@ -554,6 +554,10 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 				return nil, sessionanswer.JSONError(http.StatusBadRequest, "unknown_bundle", fmt.Sprintf(
 					"bundle_id %q is not a bundle bundle-store has: %v", req.BundleID, err))
 			}
+			if errors.Is(err, bundles.ErrSessionBundleDisabled) {
+				return nil, sessionanswer.JSONError(http.StatusBadRequest, "bundle_disabled", fmt.Sprintf(
+					"bundle_id %q names a bundle that is switched off, so a session with it could never start; enable it in bundle-store or pick another: %v", req.BundleID, err))
+			}
 			return nil, sessionanswer.JSONError(http.StatusBadGateway, "bundle_store_unavailable", fmt.Sprintf(
 				"could not confirm bundle_id %s with bundle-store, so the session was not created: %v", req.BundleID, err))
 		}
@@ -797,7 +801,7 @@ func (s *Service) HandleRenameSession(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 	s.broadcastDisplayNameChanged(bridgeID, sess.DisplayName)
@@ -808,7 +812,7 @@ func (s *Service) HandleStopSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 	if err := s.StopSession(bridgeID); err != nil {
@@ -850,7 +854,7 @@ func (s *Service) HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 	// refused whatever the body says, before the body is read.
 	sess, err := s.Store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	if sess.ControlledBy == msg.ControlledByHarness {
@@ -873,8 +877,12 @@ func (s *Service) HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 // also does what the route's wrapper does.
 func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
 	sess, err := s.Store.GetSession(bridgeID)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return sessionanswer.PlainText(http.StatusNotFound, "session not found")
+	}
+	if err != nil {
+		log.Printf("read session %s: %v", bridgeID, err)
+		return sessionanswer.PlainText(http.StatusInternalServerError, fmt.Sprintf("read session %s: %v", bridgeID, err))
 	}
 
 	// Sending to a harness subagent would spawn a fresh agent rather than
@@ -1039,7 +1047,7 @@ func (s *Service) overBudgetSendAnswer(bridgeID string) (sessionanswer.Answer, b
 func (s *Service) HandleSessionEvents(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	if _, err := s.Store.GetSession(bridgeID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1162,7 +1170,7 @@ func (s *Service) HandleInterruptSession(w http.ResponseWriter, r *http.Request)
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1205,7 +1213,7 @@ func (s *Service) HandleResumeSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1264,7 +1272,7 @@ func (s *Service) HandleCompactSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1288,7 +1296,7 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	parent, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1409,7 +1417,7 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 

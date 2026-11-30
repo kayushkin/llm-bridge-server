@@ -8,12 +8,12 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/standalonesqlite"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
 // importedTables are the tables of a bridge.db the import copies, in the order
@@ -62,11 +62,6 @@ type BridgeDatabaseImportCounts struct {
 	// TablesNotInTheFile are tables of this module the file did not have
 	// (one written by an older build); they stay empty.
 	TablesNotInTheFile []string
-	// TextMadeValidUTF8 names each value that was not valid UTF-8, which
-	// Postgres text cannot hold, as table.column and its row's key. Each
-	// broken byte sequence became U+FFFD, the character every JSON answer of
-	// the old server already showed in its place.
-	TextMadeValidUTF8 []string
 	// NumberingContinuesAfter is, for each identity column, the number the
 	// next row takes the one after.
 	NumberingContinuesAfter map[string]int64
@@ -164,7 +159,7 @@ func ImportBridgeDatabase(ctx context.Context, db *sql.DB, sqlitePath string, so
 				if !slices.Contains(fileTables, table) {
 					counts.TablesNotInTheFile = append(counts.TablesNotInTheFile, table)
 				} else {
-					copied, err := copyBridgeTable(ctx, source, tx, table, columns, &counts.TextMadeValidUTF8)
+					copied, err := copyBridgeTable(ctx, source, tx, table, columns)
 					if err != nil {
 						return err
 					}
@@ -307,7 +302,7 @@ func sqliteColumnsOf(ctx context.Context, source *sql.DB, table string) ([]strin
 // copyBridgeTable streams one table of the file into the module with COPY.
 // Every column the file has must be a column of the module's table; a column
 // only the module has (one a later build added) takes its default.
-func copyBridgeTable(ctx context.Context, source *sql.DB, tx pgx.Tx, table string, destination []postgresColumn, textMadeValidUTF8 *[]string) (int64, error) {
+func copyBridgeTable(ctx context.Context, source *sql.DB, tx pgx.Tx, table string, destination []postgresColumn) (int64, error) {
 	fileColumns, err := sqliteColumnsOf(ctx, source, table)
 	if err != nil {
 		return 0, err
@@ -362,13 +357,13 @@ func copyBridgeTable(ctx context.Context, source *sql.DB, tx pgx.Tx, table strin
 		read++
 		converted := make([]any, len(values))
 		for index, value := range values {
-			var madeValid bool
-			converted[index], madeValid, err = convertBridgeValue(columns[index], value)
+			var madeStorable bool
+			converted[index], madeStorable, err = convertBridgeValue(columns[index], value)
 			if err != nil {
 				return nil, fmt.Errorf("%s row %d (%s=%v): %w", table, read, fileColumns[0], values[0], err)
 			}
-			if madeValid {
-				*textMadeValidUTF8 = append(*textMadeValidUTF8, fmt.Sprintf("%s.%s of %s=%v", table, fileColumns[index], fileColumns[0], values[0]))
+			if madeStorable {
+				storabletext.Record(fmt.Sprintf("%s.%s of %s=%v", table, fileColumns[index], fileColumns[0], values[0]))
 			}
 		}
 		return converted, nil
@@ -414,8 +409,8 @@ func (s *bridgeRowsSource) Err() error {
 var sqliteTimeLayouts = []string{sqliteTimeLayout, "2006-01-02 15:04:05", time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00"}
 
 // convertBridgeValue turns one SQLite value into what the module's column
-// holds, refusing any it cannot store as it is, and says whether it made text
-// valid UTF-8.
+// holds, refusing any it cannot store, and says whether it made text storable
+// (a U+0000 or a byte that is not UTF-8 became U+FFFD).
 func convertBridgeValue(column postgresColumn, value any) (any, bool, error) {
 	if value == nil {
 		if !column.nullable {
@@ -434,13 +429,8 @@ func convertBridgeValue(column postgresColumn, value any) (any, bool, error) {
 		default:
 			return nil, false, fmt.Errorf("%s is %T %v, not text", column.name, value, value)
 		}
-		if strings.ContainsRune(text, 0) {
-			return nil, false, fmt.Errorf("%s holds a NUL character, which Postgres text cannot", column.name)
-		}
-		if !utf8.ValidString(text) {
-			return strings.ToValidUTF8(text, string(utf8.RuneError)), true, nil
-		}
-		return text, false, nil
+		held, changed := storabletext.TextColumnCanHold(text)
+		return held, changed, nil
 	case "bigint":
 		number, err := standalonesqlite.Integer(column.name, value)
 		return number, false, err

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 	"github.com/kayushkin/llm-bridge-server/internal/ids"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -74,7 +75,7 @@ func (s *Service) HandleCreateSessionSignal(w http.ResponseWriter, r *http.Reque
 	bridgeID := r.PathValue("id")
 	sess, err := s.Store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		httpjson.WriteSessionReadError(w, bridgeID, err)
 		return
 	}
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -214,9 +215,8 @@ func importPrincipals(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied, 
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO principals (seq, kind, display_name, email, disabled_at, created_at, updated_at, availability, is_administrator, search_document)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+searchDocumentSQL(10, 11)+`)`,
-			p.Seq, p.Kind, p.DisplayName, p.Email, p.DisabledAt, p.CreatedAt, p.UpdatedAt, availability, isAdministrator == 1,
-			searchTextOf(p.DisplayName), searchTextOf(p.Email)); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+searchDocumentSQL(10, 11)+`)`, storabletext.Arguments("principals row "+fmt.Sprint(p.Seq), []any{p.Seq, p.Kind, p.DisplayName, p.Email, p.DisabledAt, p.CreatedAt, p.UpdatedAt, availability, isAdministrator == 1,
+			searchTextOf(p.DisplayName), searchTextOf(p.Email)})...); err != nil {
 			return 0, 0, 0, fmt.Errorf("copying principal %s: %w", p.ID, err)
 		}
 		copied++
@@ -252,8 +252,7 @@ func importMemberships(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied 
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO group_members (group_seq, member_seq, created_at) VALUES ($1, $2, $3)`,
-			groupSeq, memberSeq, createdAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO group_members (group_seq, member_seq, created_at) VALUES ($1, $2, $3)`, storabletext.Arguments("group_members row "+fmt.Sprint(groupSeq), []any{groupSeq, memberSeq, createdAt})...); err != nil {
 			return 0, fmt.Errorf("copying %s: %w", where, err)
 		}
 		copied++
@@ -285,8 +284,7 @@ func importTimeOff(ctx context.Context, source *sql.DB, tx *sql.Tx) (copied int,
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO time_off (seq, principal_seq, starts_at, ends_at, note, created_at)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			t.Seq, principalSeq, t.StartsAt, t.EndsAt, t.Note, t.CreatedAt); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6)`, storabletext.Arguments("time_off row "+fmt.Sprint(t.Seq), []any{t.Seq, principalSeq, t.StartsAt, t.EndsAt, t.Note, t.CreatedAt})...); err != nil {
 			return 0, 0, fmt.Errorf("copying time off %s: %w", t.ID, err)
 		}
 		copied++
@@ -339,9 +337,8 @@ func importIdentityBindings(ctx context.Context, source *sql.DB, tx *sql.Tx) (co
 			INSERT INTO identity_bindings (seq, principal_seq, provider, tenant_id, subject, linked_at, linked_by_seq,
 				link_note, unlinked_at, unlinked_by_seq, unlink_reason)
 			OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			b.Seq, principalSeq, b.Provider, b.TenantID, b.Subject, b.LinkedAt, linkedBySeq,
-			b.LinkNote, b.UnlinkedAt, unlinkedBySeq, b.UnlinkReason); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, storabletext.Arguments("identity_bindings row "+fmt.Sprint(b.Seq), []any{b.Seq, principalSeq, b.Provider, b.TenantID, b.Subject, b.LinkedAt, linkedBySeq,
+			b.LinkNote, b.UnlinkedAt, unlinkedBySeq, b.UnlinkReason})...); err != nil {
 			return 0, 0, fmt.Errorf("copying %s: %w", where, err)
 		}
 		copied++

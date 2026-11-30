@@ -106,7 +106,9 @@ func (module Module) check() error {
 	return checkMigrations(module.Migrations)
 }
 
-// Open returns the module's connection pool on the database at url. Every
+// Open returns the module's connection pool on the database at url, bounded
+// to the connections SetMaximumConnectionsPerPool names, and recorded for
+// Pools. Every
 // connection acts as the module's role and resolves a bare table name in the
 // module's schema and nowhere else, so a query cannot land in another module's
 // tables by leaving the schema off. The schema must exist: Provision makes it.
@@ -156,10 +158,12 @@ func OpenWithSessionSettings(ctx context.Context, url string, module Module, set
 		config.RuntimeParams["role"] = module.Role
 	}
 	db := stdlib.OpenDB(*config, options...)
+	db.SetMaxOpenConns(currentMaximumConnectionsPerPool())
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("postgresstorage: opening module %s: %w", module.Schema, err)
 	}
+	recordOpenedPool(module, db)
 	return db, nil
 }
 

@@ -16,6 +16,8 @@ type Handlers struct {
 	Owners *Owners
 	// SessionFiler runs the filing passes of POST /session-filings/run.
 	SessionFiler *SessionFiler
+	// DecisionCapture runs the passes of POST /decisions/capture/run.
+	DecisionCapture *DecisionCapture
 }
 
 // Health is GET /health.
@@ -28,7 +30,8 @@ func (handlers *Handlers) Health(writer http.ResponseWriter, _ *http.Request) {
 func (handlers *Handlers) Vocabulary(writer http.ResponseWriter, _ *http.Request) {
 	writeJSON(writer, http.StatusOK, map[string]any{"kinds": Kinds, "stages": Stages, "activity_kinds": ActivityKinds, "suggestion_statuses": SuggestionStatuses,
 		"session_filing_statuses": SessionFilingStatuses, "session_filing_evidence_kinds": SessionFilingEvidenceKinds, "default_stage": DefaultStage, "entity_types": EntityTypes,
-		"goal_states": GoalStates, "default_goal_state": DefaultGoalState, "goal_link_entity_types": GoalLinkEntityTypes})
+		"goal_states": GoalStates, "default_goal_state": DefaultGoalState, "goal_link_entity_types": GoalLinkEntityTypes,
+		"decider_kinds": DeciderKinds, "decision_states": DecisionStates, "decision_source_types": DecisionSourceTypes})
 }
 
 // RegisterHandlers mounts every route on mux at the paths the standalone
@@ -64,6 +67,11 @@ func RegisterHandlers(mux *http.ServeMux, handlers *Handlers) {
 	mux.HandleFunc("POST /goals/{goal_id}/links", handlers.AddGoalLink)
 	mux.HandleFunc("DELETE /goals/{goal_id}/links/{link_id}", handlers.DeleteGoalLink)
 	mux.HandleFunc("GET /goal-links", handlers.FindGoalLinks)
+	mux.HandleFunc("GET /decisions", handlers.ListDecisions)
+	mux.HandleFunc("POST /decisions", handlers.RecordDecision)
+	mux.HandleFunc("POST /decisions/capture/run", handlers.RunDecisionCapture)
+	mux.HandleFunc("GET /decisions/{decision_id}", handlers.GetDecision)
+	mux.HandleFunc("POST /decisions/{decision_id}/reverse", handlers.ReverseDecision)
 	mux.HandleFunc("GET /session-filings", handlers.ListSessionFilings)
 	mux.HandleFunc("POST /session-filings/run", handlers.RunSessionFiler)
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/accept", handlers.AcceptSessionFiling)

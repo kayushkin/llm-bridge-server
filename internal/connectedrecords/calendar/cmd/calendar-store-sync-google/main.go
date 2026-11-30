@@ -5,6 +5,10 @@
 // google; its source_ref is the Google calendar id dash is asked for.
 //
 // dash's token comes from DASH_TOKEN and is sent to dash alone, never printed.
+// calendar-store answers inside llm-bridge-server, reached through
+// recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose calendar).
 // The import record is printed as JSON; any failure exits non-zero.
 package main
 
@@ -22,16 +26,12 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/calendar"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
-// defaultCalendarStoreURL is where the standalone calendar-store answered.
-// The flag names the store's address wherever it runs now.
-const defaultCalendarStoreURL = "http://127.0.0.1:8342"
-
 func main() {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	calendarStoreURL := flag.String("calendar-store-url", defaultCalendarStoreURL, "where calendar-store answers")
 	calendarID := flag.String("calendar", "", "the calendar-store calendar to fill (calendar_000001); its source must be google")
 	from := flag.String("from", today.AddDate(-1, 0, 0).Format(time.DateOnly), "first day to read (YYYY-MM-DD, UTC)")
 	to := flag.String("to", today.AddDate(2, 0, 0).Format(time.DateOnly), "day after the last day to read (YYYY-MM-DD, UTC)")
@@ -46,6 +46,10 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
 	fromTime, err := time.Parse(time.DateOnly, *from)
 	if err != nil {
 		log.Fatalf("-from: %v", err)
@@ -57,7 +61,7 @@ func main() {
 	if !toTime.After(fromTime) {
 		log.Fatalf("-to %s is not after -from %s", *to, *from)
 	}
-	store := strings.TrimRight(*calendarStoreURL, "/")
+	store := access.StoreURL(recordsaccess.CalendarPath)
 	client := &http.Client{Timeout: 5 * time.Minute}
 
 	var calendars []calendar.Calendar

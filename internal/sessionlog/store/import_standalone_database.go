@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/standalonesqlite"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
 // standaloneTable is one table of the standalone log-store's SQLite file: its
@@ -251,6 +252,12 @@ func copyStandaloneTable(ctx context.Context, source *sql.DB, tx pgx.Tx, table s
 		read++
 		converted := make([]any, len(values))
 		for index, value := range values {
+			// The live session log keeps an event's JSON as it was written,
+			// \u0000 escapes included (its data column is json, not jsonb), so
+			// only what no Postgres text holds changes here.
+			if text, isText := value.(string); isText {
+				value = storabletext.PlainText(fmt.Sprintf("%s row %s=%v %s", table.name, table.columns[0], values[0], table.columns[index]), text)
+			}
 			converted[index], err = convertStandaloneValue(table.columns[index], table.kinds[index], value)
 			if err != nil {
 				return nil, fmt.Errorf("%s row %s=%v: %w", table.name, table.columns[0], values[0], err)

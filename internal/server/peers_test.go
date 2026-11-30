@@ -116,10 +116,27 @@ func newWritablePrincipalDirectory(t *testing.T) *writablePrincipalDirectory {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
 	})
+	// principal-store answers 404 in its own words when either principal is
+	// missing or the member is not in the group (CONTRACT.md; the "not a
+	// member" text is principal-store's ErrNotAMember), never a 204.
 	mux.HandleFunc("DELETE /principals/{group}/members/{member}", func(w http.ResponseWriter, r *http.Request) {
 		directory.mutex.Lock()
 		defer directory.mutex.Unlock()
-		delete(directory.members[r.PathValue("group")], r.PathValue("member"))
+		groupID, memberID := r.PathValue("group"), r.PathValue("member")
+		w.Header().Set("Content-Type", "application/json")
+		for _, principalID := range []string{groupID, memberID} {
+			if _, known := directory.records[principalID]; !known {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"not found: principal ` + principalID + `"}`))
+				return
+			}
+		}
+		if !directory.members[groupID][memberID] {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not a member: ` + memberID + ` is not a member of ` + groupID + `"}`))
+			return
+		}
+		delete(directory.members[groupID], memberID)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	directory.server = httptest.NewServer(mux)
@@ -139,6 +156,14 @@ func (directory *writablePrincipalDirectory) isAdministrator(principalID string)
 	directory.mutex.Lock()
 	defer directory.mutex.Unlock()
 	return directory.records[principalID]["is_administrator"] == true
+}
+
+// removeMember takes a member out of a group the way a person does on the
+// principals page, without this server knowing.
+func (directory *writablePrincipalDirectory) removeMember(groupID, memberID string) {
+	directory.mutex.Lock()
+	defer directory.mutex.Unlock()
+	delete(directory.members[groupID], memberID)
 }
 
 func (directory *writablePrincipalDirectory) isMember(groupID, memberID string) bool {
@@ -1107,5 +1132,30 @@ func TestASessionAnAdministratorStartsRunsAsThem(t *testing.T) {
 	request.Header.Set(requestcaller.ServiceTokenHeader, testServiceToken)
 	if got := principalOf(serve(gated.server, request), "the internal service starts a session"); got != "" {
 		t.Errorf("the internal service's session runs as %q, want no principal", got)
+	}
+}
+
+// TestRevokingAGroupLevelAfterTheMemberWasTakenOutByHand revokes a grant whose
+// peer a person already took out of the level's group on the principals page.
+// principal-store answers that DELETE 404 "not a member", and the level is
+// taken back all the same, so the revoke finishes and the other server is
+// told, rather than failing after the token is already dead.
+func TestRevokingAGroupLevelAfterTheMemberWasTakenOutByHand(t *testing.T) {
+	accepting, initiating, acceptingID, initiatingID := connectedPairByDialingOut(t)
+	level := decodeAnswer[msg.PeerAccessLevel](t, accepting.requestAsAdministrator(t, "POST", "/peer-access-levels/run_sessions/provision", map[string]any{}), http.StatusCreated, "provision")
+	grant := decodeAnswer[msg.PeerGrant](t, accepting.requestAsAdministrator(t, "POST", "/peer-connections/"+acceptingID+"/grant", map[string]any{"level": "run_sessions"}),
+		http.StatusCreated, "grant run_sessions")
+	if !accepting.directory.isMember(level.GroupPrincipalID, grant.PeerPrincipalID) {
+		t.Fatalf("the grant should put %s in %s", grant.PeerPrincipalID, level.GroupPrincipalID)
+	}
+	accepting.directory.removeMember(level.GroupPrincipalID, grant.PeerPrincipalID)
+
+	revoked := decodeAnswer[msg.PeerGrantRevoked](t, accepting.requestAsAdministrator(t, "POST", "/peer-connections/"+acceptingID+"/revoke-grant", map[string]any{"reason": "test over"}),
+		http.StatusOK, "revoke after the member was taken out by hand")
+	if revoked.Notice != "the other server was told" {
+		t.Fatalf("revoke = %+v, want the other server told", revoked)
+	}
+	if answer := initiating.requestAsAdministrator(t, "POST", "/peer-connections/"+initiatingID+"/check", map[string]any{}); answer.Code != http.StatusConflict {
+		t.Fatalf("a check after the revoke = %d %s, want 409: the other side ended its access", answer.Code, answer.Body)
 	}
 }

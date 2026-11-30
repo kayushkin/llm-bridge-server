@@ -7,6 +7,10 @@
 // It only reads. Where the summary is written (a journal timeline) and where
 // its open questions go are the operator's decisions, so until they are made
 // the command prints the prompt and its size and stops.
+//
+// The time ledger is read under llm-bridge-server's address, with
+// recordsaccess's settings (LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN
+// and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID, whose ledger it reads).
 package main
 
 import (
@@ -19,6 +23,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger/internal/storeclient"
 )
@@ -26,7 +31,6 @@ import (
 const pageSize = 1000
 
 func main() {
-	ledgerURL := flag.String("time-ledger-store-url", "http://127.0.0.1:8344", "where time-ledger-store answers")
 	weekEnding := flag.String("week-ending", "", "the day after the week's last day, YYYY-MM-DD in -time-zone; empty means today")
 	timeZoneName := flag.String("time-zone", "America/Los_Angeles", "the zone the week's days are counted in")
 	dryRun := flag.Bool("dry-run", false, "print the prompt and its size; required until the write half exists")
@@ -34,6 +38,11 @@ func main() {
 	if !*dryRun {
 		log.Fatal("only -dry-run exists: where the summary and its questions are written is not decided yet (see the time ledger phase 6 todos)")
 	}
+	access, err := timeledger.OpenCommandAccess("time-ledger-weekly-summary")
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	ledgerURL := access.StoreURL(recordsaccess.TimeLedgerPath)
 	zone, err := time.LoadLocation(*timeZoneName)
 	if err != nil {
 		log.Fatalf("-time-zone: %v", err)
@@ -43,7 +52,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	listed, err := listEntries(*ledgerURL, from, to)
+	listed, err := listEntries(ledgerURL, from, to)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -51,12 +60,12 @@ func main() {
 	reviews := map[string]timeledger.Review{}
 	for _, item := range listed {
 		var entry timeledger.TimeEntry
-		if err := storeclient.Get(*ledgerURL+"/time-entries/"+url.PathEscape(item.ID), &entry); err != nil {
+		if err := storeclient.Get(ledgerURL+"/time-entries/"+url.PathEscape(item.ID), &entry); err != nil {
 			log.Fatalf("%s: %v", item.ID, err)
 		}
 		if entry.OutcomeReviewID != "" {
 			var review timeledger.Review
-			if err := storeclient.Get(*ledgerURL+"/reviews/"+url.PathEscape(entry.OutcomeReviewID), &review); err != nil {
+			if err := storeclient.Get(ledgerURL+"/reviews/"+url.PathEscape(entry.OutcomeReviewID), &review); err != nil {
 				log.Fatalf("%s review %s: %v", entry.ID, entry.OutcomeReviewID, err)
 			}
 			reviews[entry.ID] = review

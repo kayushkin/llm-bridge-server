@@ -20,11 +20,11 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
 //go:embed migrations/*.sql
@@ -78,21 +78,7 @@ func NumberPlaceholders(query string) string {
 // such byte is exactly what encoding/json wrote for them, so the JSON the
 // store serves does not change.
 func TextPostgresCanHold(text string) (string, bool) {
-	if utf8.ValidString(text) && !strings.ContainsRune(text, 0) {
-		return text, false
-	}
-	var held strings.Builder
-	held.Grow(len(text) + 8)
-	for index := 0; index < len(text); {
-		character, size := utf8.DecodeRuneInString(text[index:])
-		if (character == utf8.RuneError && size == 1) || character == 0 {
-			held.WriteRune(utf8.RuneError)
-		} else {
-			held.WriteString(text[index : index+size])
-		}
-		index += size
-	}
-	return held.String(), true
+	return storabletext.TextColumnCanHold(text)
 }
 
 // IsUniqueViolation reports whether err is Postgres refusing a row that

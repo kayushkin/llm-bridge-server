@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 
 	_ "modernc.org/sqlite"
 )
@@ -114,8 +115,7 @@ func importRules(ctx context.Context, source *sql.DB, tx *sql.Tx) (int, error) {
 		if enabled != 0 && enabled != 1 {
 			return 0, fmt.Errorf("rule %s has enabled %d, which is neither 0 nor 1", r.ID, enabled)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO rules (`+ruleColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-			r.ID, r.Scope, r.Priority, r.Tool, r.Pattern, r.Outcome, r.Message, enabled == 1, r.CreatedAt, r.UpdatedAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO rules (`+ruleColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, storabletext.Arguments("rules row "+fmt.Sprint(r.ID), []any{r.ID, r.Scope, r.Priority, r.Tool, r.Pattern, r.Outcome, r.Message, enabled == 1, r.CreatedAt, r.UpdatedAt})...); err != nil {
 			return 0, fmt.Errorf("copying rule %s: %w", r.ID, err)
 		}
 		copied++
@@ -167,7 +167,7 @@ func importAudit(ctx context.Context, source *sql.DB, tx *sql.Tx) (int, error) {
 		if err := rows.Scan(&id, &ts, &bridgeID, &instanceID, &tool, &input, &atoms, &outcome, &matchedRuleID, &resolvedBy); err != nil {
 			return 0, fmt.Errorf("reading audit: %w", err)
 		}
-		batch = append(batch, id, ts, bridgeID, instanceID, tool, input, atoms, outcome, matchedRuleID, resolvedBy)
+		batch = append(batch, storabletext.Arguments("audit row "+id, []any{id, ts, bridgeID, instanceID, tool, input, atoms, outcome, matchedRuleID, resolvedBy})...)
 		copied++
 		if len(batch) == cap(batch) {
 			if err := flush(); err != nil {
