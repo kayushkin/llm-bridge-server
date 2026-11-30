@@ -2,8 +2,10 @@ package skills
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -40,9 +42,9 @@ func newStandaloneDatabase(t *testing.T, extraStatements ...string) string {
 		`INSERT INTO skills VALUES (6, 3, 'gamma', '', '', CAST(X'67616D6D6120626F647900FF' AS TEXT), 'gamma', '', 'hash-c', 0, '', 1, 1800000200, 1800000200)`,
 		`UPDATE sqlite_sequence SET seq = 9 WHERE name = 'skills'`,
 		`INSERT INTO installations VALUES (2, '/home/someone/.claude/skills/alpha', 1800000300)`,
-		`INSERT INTO seed_file_versions VALUES (4, 2, 'SKILL.md', 'sha-one', 5, X'68656C6C6F', 'ingest', NULL, NULL, 1800000300)`,
-		`INSERT INTO seed_file_versions VALUES (7, 2, 'SKILL.md', 'sha-two', 3, X'00FF01', 'runner-drift', 'machine-a', 'edited there', 1800000400)`,
-		`INSERT INTO seed_file_versions VALUES (8, 2, 'empty.txt', 'sha-empty', 0, X'', 'ingest', NULL, NULL, 1800000400)`,
+		`INSERT INTO seed_file_versions VALUES (4, 2, 'SKILL.md', '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824', 5, X'68656C6C6F', 'ingest', NULL, NULL, 1800000300)`,
+		`INSERT INTO seed_file_versions VALUES (7, 2, 'SKILL.md', '47ffa3ea45a70b8a41c2c0825df323c00a8b7a01c1ea06083cc41dddcc001123', 3, X'00FF01', 'runner-drift', 'machine-a', 'edited there', 1800000400)`,
+		`INSERT INTO seed_file_versions VALUES (8, 2, 'empty.txt', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 0, X'', 'ingest', NULL, NULL, 1800000400)`,
 		`INSERT INTO machine_seed_profiles VALUES ('machine-a', 1, 1800000300, 1800000300)`,
 		`INSERT INTO machine_seed_profiles VALUES ('machine-b', 0, 1800000300, 1800000500)`,
 		`INSERT INTO machine_seed_state VALUES ('machine-a', 2, 'SKILL.md', 'sha-two', 1800000400, 7, 1800000350)`,
@@ -62,9 +64,13 @@ func TestImportCopiesEveryRowAsItWasAndNumbersOnAfterIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	want := ImportCounts{Sources: 2, Skills: 3, Installations: 1, SeedFileVersions: 3, SeedFileVersionBytes: 8,
+	if counts.RowsDroppedOnPurpose["seed_file_versions"] != 0 || len(counts.SeedFileVersionsPerFile) != 2 {
+		t.Fatalf("dropped = %v, per file = %+v; want nothing dropped from two files", counts.RowsDroppedOnPurpose, counts.SeedFileVersionsPerFile)
+	}
+	counts.RowsDroppedOnPurpose, counts.SeedFileVersionsPerFile = nil, nil
+	want := ImportCounts{Sources: 2, Skills: 3, Installations: 1, SeedFileVersionsRead: 3, SeedFileVersions: 3, SeedFileVersionBytes: 8,
 		MachineSeedProfiles: 2, MachineSeedStates: 2, LastSourceID: 3, LastSkillID: 9, LastSeedFileVersionID: 8}
-	if counts != want {
+	if !reflect.DeepEqual(counts, want) {
 		t.Fatalf("counts = %+v, want %+v", counts, want)
 	}
 
@@ -164,6 +170,88 @@ func TestImportCopiesEveryRowAsItWasAndNumbersOnAfterIt(t *testing.T) {
 	}
 	if version.ID != 9 {
 		t.Fatalf("the next version got id %d, want 9", version.ID)
+	}
+}
+
+// A file whose version history flips between two contents keeps, per file,
+// the first row of each content, the newest row by created_at (not by id),
+// and a row machine_seed_state points at; the rest are dropped and counted,
+// and the kept rows keep their ids.
+func TestImportDropsRepeatedSeedFileVersionsAndKeepsTheRowsThatMatter(t *testing.T) {
+	const real, damaged = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "47ffa3ea45a70b8a41c2c0825df323c00a8b7a01c1ea06083cc41dddcc001123"
+	path := newStandaloneDatabase(t,
+		`INSERT INTO seed_file_versions VALUES (10, 2, 'tool.tar.gz', '`+real+`', 5, X'68656C6C6F', 'ingest', NULL, NULL, 1800000100)`,
+		`INSERT INTO seed_file_versions VALUES (11, 2, 'tool.tar.gz', '`+damaged+`', 3, X'00FF01', 'runner-drift', 'machine-a', NULL, 1800000110)`,
+		`INSERT INTO seed_file_versions VALUES (12, 2, 'tool.tar.gz', '`+real+`', 5, X'68656C6C6F', 'ingest', NULL, NULL, 1800000120)`,
+		`INSERT INTO seed_file_versions VALUES (13, 2, 'tool.tar.gz', '`+damaged+`', 3, X'00FF01', 'runner-drift', 'machine-a', NULL, 1800000130)`,
+		`INSERT INTO seed_file_versions VALUES (14, 2, 'tool.tar.gz', '`+real+`', 5, X'68656C6C6F', 'ingest', NULL, NULL, 1800000140)`,
+		`INSERT INTO seed_file_versions VALUES (15, 2, 'tool.tar.gz', '`+damaged+`', 3, X'00FF01', 'runner-drift', 'machine-a', NULL, 1800000150)`,
+		`INSERT INTO seed_file_versions VALUES (16, 2, 'tool.tar.gz', '`+real+`', 5, X'68656C6C6F', 'ingest', NULL, NULL, 1800000090)`,
+		`INSERT INTO machine_seed_state VALUES ('machine-a', 2, 'tool.tar.gz', '`+damaged+`', 1800000130, 13, 1800000130)`,
+	)
+	s := newTestStore(t)
+	counts, err := ImportStandaloneDatabase(testContext, s.db, path)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if counts.SeedFileVersionsRead != 10 || counts.SeedFileVersions != 7 || counts.SeedFileVersionsDropped != 3 ||
+		counts.SeedFileVersionBytesDropped != 15 || counts.RowsDroppedOnPurpose["seed_file_versions"] != 3 || counts.LastSeedFileVersionID != 16 {
+		t.Fatalf("counts = %+v", counts)
+	}
+	var tool *SeedFileVersionsOfOneFile
+	for i, file := range counts.SeedFileVersionsPerFile {
+		if file.SkillID == 2 && file.Relpath == "tool.tar.gz" {
+			tool = &counts.SeedFileVersionsPerFile[i]
+		}
+	}
+	if tool == nil || *tool != (SeedFileVersionsOfOneFile{SkillID: 2, Relpath: "tool.tar.gz", RowsRead: 7, DistinctContents: 2, RowsKept: 4, RowsDropped: 3, BytesDropped: 15}) {
+		t.Fatalf("tool.tar.gz = %+v", tool)
+	}
+	var kept []int64
+	rows, err := s.db.Query(`SELECT id FROM seed_file_versions WHERE relpath = 'tool.tar.gz' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, id)
+	}
+	if fmt.Sprint(kept) != "[10 11 13 15]" {
+		t.Fatalf("kept versions %v, want [10 11 13 15]: the first of each content, the one machine_seed_state points at, and the newest", kept)
+	}
+	latest, err := s.LatestSeedVersion(testContext, 2, "tool.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.ID != 15 {
+		t.Fatalf("the newest version after the import is %d, want 15", latest.ID)
+	}
+	version, err := s.AppendSeedVersion(testContext, 2, "tool.tar.gz", []byte("hello"), SeedSourceIngest, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version.ID != 17 {
+		t.Fatalf("the next version got id %d, want 17: no dropped id is handed out again", version.ID)
+	}
+}
+
+func TestImportRefusesAVersionWhoseBytesDoNotHashToItsSHA256(t *testing.T) {
+	path := newStandaloneDatabase(t,
+		`INSERT INTO seed_file_versions VALUES (10, 2, 'tool.tar.gz', '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824', 5, X'68656C6C70', 'ingest', NULL, NULL, 1800000100)`)
+	s := newTestStore(t)
+	if _, err := ImportStandaloneDatabase(testContext, s.db, path); err == nil || !strings.Contains(err.Error(), "version 10") {
+		t.Fatalf("import of a version with a wrong sha256: err = %v, want a refusal naming version 10", err)
+	}
+	var held int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM seed_file_versions`).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	if held != 0 {
+		t.Fatalf("the module holds %d versions after a refused import, want none", held)
 	}
 }
 
