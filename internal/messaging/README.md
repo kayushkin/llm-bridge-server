@@ -2,22 +2,9 @@
 
 One inbox for WhatsApp, Telegram, Signal, Messenger, Instagram, Discord, Slack and Google Messages. The mautrix bridges carry each network into a Matrix homeserver (Synapse); multichat reads and sends through Matrix and serves the result as an HTTP API, an MCP server and a few command-line tools.
 
-## Build
+## In llm-bridge-server
 
-The module uses its two sibling repos through `replace` lines in `go.mod`, so clone all three side by side:
-
-```bash
-git clone https://github.com/kayushkin/multichat
-git clone https://github.com/kayushkin/bus
-git clone https://github.com/kayushkin/llm-bridge
-cd multichat && go build ./... && go test ./...
-```
-
-## Run
-
-`docs/deployment.md` covers Synapse and the bridges, and `docs/api.md` the HTTP API. The server takes its settings from environment variables; `GET /api/settings` lists each one and what it does.
-
-The server still assumes the Matrix homeserver is `chat.kayushkin.com` and its admin account is `@admin`. To run it against another homeserver, change those first.
+Since 2026-11-30 multichat runs inside llm-bridge-server, from this folder: its routes are at `/messaging/` (the paths `docs/api.md` lists under `/api`), its records are in the server's Postgres (module `messaging`, built by `db/migrations`), and it calls the server's people records, message-store, short names and model router in Go. `service` starts it, `messagingroutes` mounts it, and the server's `internal/config/messaging_settings.go` declares its settings (`messaging.*`). Synapse and the mautrix bridges still run outside; the homeserver's name comes from Synapse's whoami. `googlemessagesweb` is gmessages-web-bridge, at `/google-messages-web/`. `standinsynapse` and `cmd/messaging-stand-in-synapse` are a stand-in homeserver with made-up rooms, for checks and measurements.
 
 ## License
 

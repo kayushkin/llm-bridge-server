@@ -69,8 +69,8 @@ type multichatOnStandInSynapse struct {
 	synapse *standinsynapse.Server
 	// synapseURL is where the stand-in answers.
 	synapseURL string
-	feed     *incomingmessages.Feed
-	database *postgrestest.Database
+	feed       *incomingmessages.Feed
+	database   *postgrestest.Database
 }
 
 func startMultichatOnStandInSynapse(t *testing.T, rooms int, latency time.Duration, backgroundWork bool) *multichatOnStandInSynapse {

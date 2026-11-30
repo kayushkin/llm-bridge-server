@@ -7,9 +7,10 @@ never by the record's name. This store owns the names and nothing else: it does
 not know what a room or a person is, and it never reads the record a name
 points at.
 
-Module `github.com/kayushkin/short-name-store`, root package `shortnamestore`,
-server in `cmd/short-name-store`, installed to `~/bin`. SQLite at
-`<data dir>/short-name-store.db`, WAL, foreign keys on.
+Since 2026-11-30 this is package `internal/references/shortnames` of
+llm-bridge-server, mounted at `/short-names/` with the paths below behind the
+prefix, its names in the server's Postgres (module `short_names`). Until then
+it was its own service with SQLite at `<data dir>/short-name-store.db`.
 
 **No auth, so the bind is `127.0.0.1` and that is part of this contract.**
 dash is the front door. All bodies are JSON; all timestamps are epoch seconds

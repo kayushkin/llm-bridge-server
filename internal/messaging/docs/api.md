@@ -1,10 +1,8 @@
 # API Reference
 
-Base URL: `https://<your-domain>/api`
+Base URL: llm-bridge-server's `/messaging` (until 2026-11-30 the standalone service's `/api`).
 
-All endpoints (except `/auth/login` and `/health`) require authentication via:
-- `Authorization: Bearer <token>` header, or
-- `multichat_token` cookie
+Who may call each route is llm-bridge-server's to decide: every route is an operator route there (its service token, an administrator, or an administrator's session agent token). The standalone service's `POST /auth/login`, `GET /settings`, `GET /schema`, `GET /stats`, the `/alerts`, `/ai/*` and `/loads` routes and `POST /contacts/add` are retired; their sections below are kept for the record.
 
 ## Authentication
 
