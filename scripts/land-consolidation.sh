@@ -1,0 +1,1389 @@
+#!/usr/bin/env bash
+# Land the consolidation: move every standalone store the server absorbed into
+# its Postgres modules, start the consolidated server, and point the callers
+# at it.
+#
+#   scripts/land-consolidation.sh <phase> <host settings file> [options] [--yes]
+#
+# Phases, in the order a landing runs them:
+#
+#   check            read-only: settings, tools, disk, Postgres, sources,
+#                    healthcheck entries, bridge drop-ins, callers left
+#   backup           sqlite3 .backup of every source file into the backup
+#                    folder; the imports read these copies, never the originals
+#   stop-standalone  stop (and disable) the units of one group; --group before
+#                    (default) also pauses the PAUSE_UNIT units and stops the
+#                    bridge itself, --group after stops what the deploy needed
+#   import           run each import-… subcommand of one group in order, then
+#                    compare row counts with the copy it read
+#   configure        rewrite the bridge drop-ins this build refuses, and write
+#                    the landing's settings drop-in and secrets file
+#   start            run BRIDGE_START_COMMAND (deploy.sh on a real host) and
+#                    wait for it; --background-work instead writes the
+#                    background drop-in, restarts the unit and starts the
+#                    paused units
+#   switch-callers   service principals and their tokens, scheduler jobs,
+#                    tool rows, nginx, other units' drop-ins, programs in bin
+#   verify           read-only: the bridge, every route group, row counts,
+#                    units, and callers still naming an absorbed port
+#   rollback         back to the standalone services; says what it costs
+#
+# Every path, address and unit name comes from the host settings file; nothing
+# here names a host. A phase that changes something prints what it would do
+# and does it only with --yes. check and verify change nothing.
+#
+# The settings file holds KEY=value lines, read literally (no shell expansion).
+# Keys that name a record (STORE, BRIDGE_SETTING, …) may repeat, one record per
+# line, with fields separated by " :: ". The test fixture
+# internal/landing/testdata/made-up-host.env shows every key.
+set -uo pipefail
+
+SCRIPT_DIRECTORY="$(cd "$(dirname "$0")" && pwd)"
+# systemctl --user needs the user's runtime folder and bus, which a shell not
+# started by a login (cron, a transient unit, some agents) does not have.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+SCRIPT_REPOSITORY="$(cd "$SCRIPT_DIRECTORY/.." && pwd)"
+FIELD_SEPARATOR=" :: "
+
+# ---------------------------------------------------------------------------
+# Output
+
+say() { printf '%s\n' "$*"; }
+step() { printf '==> %s\n' "$*"; }
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+FINDINGS_BLOCKING=0
+FINDINGS_WARNING=0
+ok() { printf '  ok     %s\n' "$*"; }
+warn() { printf '  WARN   %s\n' "$*"; FINDINGS_WARNING=$((FINDINGS_WARNING + 1)); }
+block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 1)); }
+
+# ---------------------------------------------------------------------------
+# Settings
+
+declare -A SETTING=()
+declare -A SETTING_LIST=()
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE PROGRAM_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY "
+REQUIRED_KEYS="LANDING_NAME STATE_DIRECTORY BACKUP_DIRECTORY LANDING_SERVER_BINARY BRIDGE_URL BRIDGE_UNIT BRIDGE_UNIT_SCOPE BRIDGE_DROP_IN_DIRECTORY BRIDGE_SETTINGS_DROP_IN BRIDGE_BACKGROUND_DROP_IN BRIDGE_SECRETS_FILE BRIDGE_START_COMMAND SERVICE_TOKEN_FILE SERVICE_TOKEN_VARIABLE OPERATOR_PRINCIPAL_ID RECORD_OWNER_PRINCIPAL_ID POSTGRES_URL_FILE POSTGRES_MAJOR_VERSION POSTGRES_DATA_DIRECTORY POSTGRES_SPACE_NEEDED_GIGABYTES STANDALONE_UNIT_SCOPE"
+
+read_settings() { # <file>
+  local file="$1" line key value number=0
+  [ -f "$file" ] || fail "no settings file at $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    number=$((number + 1))
+    case "$line" in ''|'#'*) continue ;; esac
+    if [[ ! "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then
+      fail "$file line $number is not KEY=value"
+    fi
+    key="${BASH_REMATCH[1]}"
+    value="${BASH_REMATCH[2]}"
+    if [[ "$REPEATABLE_KEYS" == *" $key "* ]]; then
+      SETTING_LIST[$key]+="$value"$'\n'
+    else
+      [ -z "${SETTING[$key]+set}" ] || fail "$file line $number sets $key a second time"
+      SETTING[$key]="$value"
+    fi
+  done < "$file"
+  for key in $REQUIRED_KEYS; do
+    [ -n "${SETTING[$key]:-}" ] || fail "$file does not set $key"
+  done
+  case "${SETTING[BRIDGE_UNIT_SCOPE]}" in user|system) ;; *) fail "BRIDGE_UNIT_SCOPE is user or system" ;; esac
+  case "${SETTING[STANDALONE_UNIT_SCOPE]}" in user|system) ;; *) fail "STANDALONE_UNIT_SCOPE is user or system" ;; esac
+}
+
+setting() { printf '%s' "${SETTING[$1]:-}"; }
+
+# records <key> prints one record per line.
+records() { printf '%s' "${SETTING_LIST[$1]:-}"; }
+
+# split_fields <record> fills FIELDS with the record's fields.
+FIELDS=()
+split_fields() {
+  local rest="$1"
+  FIELDS=()
+  while [[ "$rest" == *"$FIELD_SEPARATOR"* ]]; do
+    FIELDS+=("${rest%%"$FIELD_SEPARATOR"*}")
+    rest="${rest#*"$FIELD_SEPARATOR"}"
+  done
+  FIELDS+=("$rest")
+}
+
+# A STORE record: name :: unit :: group :: import command :: sources ::
+# extra arguments :: schemas :: port :: tables left behind on purpose.
+# sources is a comma list of "path" (read with -sqlite) or "-flag=path".
+STORE_NAME="" STORE_UNIT="" STORE_GROUP="" STORE_COMMAND="" STORE_SOURCES="" STORE_ARGUMENTS="" STORE_SCHEMAS="" STORE_PORT="" STORE_LEFT_BEHIND=""
+read_store() { # <record>
+  split_fields "$1"
+  [ "${#FIELDS[@]}" -eq 9 ] || fail "a STORE record has 9 fields, not ${#FIELDS[@]}: $1"
+  STORE_NAME="${FIELDS[0]}" STORE_UNIT="${FIELDS[1]}" STORE_GROUP="${FIELDS[2]}" STORE_COMMAND="${FIELDS[3]}"
+  STORE_SOURCES="${FIELDS[4]}" STORE_ARGUMENTS="${FIELDS[5]}" STORE_SCHEMAS="${FIELDS[6]}" STORE_PORT="${FIELDS[7]}" STORE_LEFT_BEHIND="${FIELDS[8]}"
+  case "$STORE_GROUP" in before|after) ;; *) fail "store $STORE_NAME: group is before or after, not '$STORE_GROUP'" ;; esac
+  [[ "$STORE_NAME" =~ ^[a-z0-9-]+$ ]] || fail "store name '$STORE_NAME' is not lower-case letters, digits and hyphens"
+}
+
+# source_entries prints "flag<TAB>path" for each source of the current store.
+source_entries() {
+  local entry
+  local -a entries
+  IFS=',' read -r -a entries <<< "$STORE_SOURCES"
+  for entry in "${entries[@]}"; do
+    [ -n "$entry" ] || continue
+    if [[ "$entry" == -*=* ]]; then
+      printf '%s\t%s\n' "${entry%%=*}" "${entry#*=}"
+    else
+      printf '%s\t%s\n' "-sqlite" "$entry"
+    fi
+  done
+}
+
+copy_path_of() { # <source path>
+  printf '%s/%s/%s' "$(setting BACKUP_DIRECTORY)" "$STORE_NAME" "$(basename "$1")"
+}
+
+# ---------------------------------------------------------------------------
+# Confirmation
+
+CONFIRMED=""
+# plan_or_do <description> <command…>: prints the step; runs it only with --yes.
+plan_or_do() {
+  local description="$1"; shift
+  if [ -n "$CONFIRMED" ]; then
+    step "$description"
+    "$@" || fail "$description: failed"
+  else
+    say "  would: $description"
+  fi
+}
+
+finish_plan() {
+  if [ -z "$CONFIRMED" ]; then
+    say "Nothing was changed. Run again with --yes to do the steps above."
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# State
+
+state_directory() { printf '%s' "$(setting STATE_DIRECTORY)"; }
+mark_done() { # <name> [text]
+  mkdir -p "$(state_directory)/done"
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${2:-}" > "$(state_directory)/done/$1"
+}
+is_done() { [ -f "$(state_directory)/done/$1" ]; }
+done_time() { cut -d' ' -f1 "$(state_directory)/done/$1" 2>/dev/null; }
+
+# ---------------------------------------------------------------------------
+# Units
+
+unit_command() { # <scope> <systemctl arguments…>
+  local scope="$1"; shift
+  if [ "$scope" = user ]; then
+    systemctl --user "$@"
+  else
+    sudo -n systemctl "$@"
+  fi
+}
+
+unit_state() { # <scope> <unit>
+  local state
+  if [ "$1" = user ]; then
+    state="$(systemctl --user is-active "$2" 2>/dev/null)"
+  else
+    state="$(systemctl is-active "$2" 2>/dev/null)"
+  fi
+  printf '%s' "${state:-unknown}"
+}
+
+unit_exists() { # <scope> <unit>
+  if [ "$1" = user ]; then
+    systemctl --user cat "$2" >/dev/null 2>&1
+  else
+    systemctl cat "$2" >/dev/null 2>&1
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Secrets: read from files, never printed, never on a command line.
+
+# value_from_file <file> <variable> prints the value of VARIABLE=… or
+# Environment=VARIABLE=… in file, reading it with sudo when it is not readable.
+value_from_file() {
+  local file="$1" variable="$2" content
+  if [ -r "$file" ]; then
+    content="$(cat "$file")"
+  else
+    content="$(sudo -n cat "$file" 2>/dev/null)" || return 1
+  fi
+  printf '%s\n' "$content" | sed -n -E "s/^(Environment=)?\"?${variable}=//p" | sed -E 's/"$//' | head -n 1
+}
+
+postgres_url() {
+  local file
+  file="$(setting POSTGRES_URL_FILE)"
+  [ -r "$file" ] || fail "cannot read POSTGRES_URL_FILE $file"
+  head -n 1 "$file"
+}
+
+# RUN_DIRECTORY holds this run's header and secrets files, mode 700, and goes
+# when the run ends. It is made once, in the main shell, before a phase runs:
+# one made inside a $(…) subshell would be deleted when the subshell exits.
+RUN_DIRECTORY=""
+make_run_directory() {
+  [ -n "$RUN_DIRECTORY" ] && return 0
+  [ "$BASH_SUBSHELL" -eq 0 ] || fail "make_run_directory must run in the main shell"
+  RUN_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/land-consolidation.XXXXXX")"
+  chmod 700 "$RUN_DIRECTORY"
+  trap 'rm -rf "$RUN_DIRECTORY"' EXIT
+}
+
+# bridge_headers writes the service token and the operator as a curl header
+# file, mode 600, and prints its path. The token never reaches a command line.
+bridge_headers() {
+  [ -n "$RUN_DIRECTORY" ] || fail "no run folder for the bridge headers"
+  local file="$RUN_DIRECTORY/bridge-headers" token
+  if [ ! -f "$file" ]; then
+    token="$(value_from_file "$(setting SERVICE_TOKEN_FILE)" "$(setting SERVICE_TOKEN_VARIABLE)")" ||
+      fail "cannot read $(setting SERVICE_TOKEN_VARIABLE) from $(setting SERVICE_TOKEN_FILE)"
+    [ -n "$token" ] || fail "$(setting SERVICE_TOKEN_FILE) holds no $(setting SERVICE_TOKEN_VARIABLE)"
+    ( umask 077; printf 'X-LLM-Bridge-Service-Token: %s\nX-Principal-Id: %s\n' "$token" "$(setting OPERATOR_PRINCIPAL_ID)" > "$file" )
+  fi
+  printf '%s' "$file"
+}
+
+# bridge <method> <path> [body]: one call to the bridge as the operator,
+# answering the body; fails on a status that is not 2xx.
+bridge() {
+  local method="$1" path="$2" body="${3:-}" headers
+  headers="$(bridge_headers)"
+  if [ -n "$body" ]; then
+    curl -sS --fail-with-body -X "$method" -H @"$headers" -H 'Content-Type: application/json' --data-binary @- "$(setting BRIDGE_URL)$path" <<< "$body"
+  else
+    curl -sS --fail-with-body -X "$method" -H @"$headers" "$(setting BRIDGE_URL)$path"
+  fi
+}
+
+bridge_status() { # <path>: the status code of a GET as the operator
+  local headers
+  headers="$(bridge_headers)"
+  curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H @"$headers" "$(setting BRIDGE_URL)$1"
+}
+
+# ---------------------------------------------------------------------------
+# Postgres and SQLite
+
+postgres_query() { # <sql>: prints rows, fields separated by |
+  psql -X -A -t -q -v ON_ERROR_STOP=1 -d "$(postgres_url)" -c "$1"
+}
+
+sqlite_tables() { # <file>: ordinary tables, not FTS virtual tables or their shadows
+  sqlite3 -readonly "$1" "
+    WITH virtual_tables AS (SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE 'CREATE VIRTUAL TABLE%')
+    SELECT name FROM sqlite_master m WHERE type='table' AND name NOT LIKE 'sqlite_%'
+      AND name NOT IN (SELECT name FROM virtual_tables)
+      AND NOT EXISTS (SELECT 1 FROM virtual_tables v WHERE m.name LIKE v.name || '\\_%' ESCAPE '\\')
+    ORDER BY name;"
+}
+
+sqlite_count() { # <file> <table>
+  sqlite3 -readonly "$1" "SELECT count(*) FROM \"$2\";"
+}
+
+# postgres_count <schemas comma list> <table> prints the sum of the table's
+# rows over the schemas that hold it, or "absent".
+postgres_count() {
+  local schemas="$1" table="$2" schema owner exists count total=0 found=""
+  local -a list
+  IFS=',' read -r -a list <<< "$schemas"
+  for schema in "${list[@]}"; do
+    exists="$(postgres_query "SELECT to_regclass('\"$schema\".\"$table\"') IS NOT NULL")" || return 1
+    [ "$exists" = t ] || continue
+    owner="$(postgres_query "SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname='$schema'")" || return 1
+    count="$(psql -X -A -t -q -v ON_ERROR_STOP=1 -d "$(postgres_url)" -c "SET ROLE $owner" -c "SELECT count(*) FROM \"$schema\".\"$table\"" | tail -n 1)" || return 1
+    total=$((total + count))
+    found=1
+  done
+  if [ -n "$found" ]; then printf '%s' "$total"; else printf 'absent'; fi
+}
+
+# compare_counts compares every table of the current store's copies with its
+# schemas, and answers non-zero on a difference.
+compare_counts() {
+  local flag path copy table source_count target_count differences=0
+  while IFS=$'\t' read -r flag path; do
+    copy="$(copy_path_of "$path")"
+    if [ ! -f "$copy" ]; then
+      say "    $STORE_NAME: no copy at $copy, so nothing to compare"
+      return 1
+    fi
+    while IFS= read -r table; do
+      [ -n "$table" ] || continue
+      source_count="$(sqlite_count "$copy" "$table")" || { say "    $table: cannot count in $copy"; differences=$((differences + 1)); continue; }
+      if [[ ",$STORE_LEFT_BEHIND," == *",$table,"* ]]; then
+        printf '    %-40s %12s  left behind on purpose\n' "$table" "$source_count"
+        continue
+      fi
+      target_count="$(postgres_count "$STORE_SCHEMAS" "$table")" || { say "    $table: cannot count in Postgres"; differences=$((differences + 1)); continue; }
+      if [ "$target_count" = absent ]; then
+        printf '    %-40s %12s  not in schemas %s: read the import output\n' "$table" "$source_count" "$STORE_SCHEMAS"
+        differences=$((differences + 1))
+      elif [ "$target_count" = "$source_count" ]; then
+        printf '    %-40s %12s  = %s\n' "$table" "$source_count" "$target_count"
+      else
+        printf '    %-40s %12s  DIFFERS: %s in Postgres\n' "$table" "$source_count" "$target_count"
+        differences=$((differences + 1))
+      fi
+    done < <(sqlite_tables "$copy")
+  done < <(source_entries)
+  [ "$differences" -eq 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# Helpers over the records
+
+each_store() { # <function> [group]: calls function for each store, in order
+  local record
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    read_store "$record"
+    if [ -n "${2:-}" ] && [ "$STORE_GROUP" != "$2" ]; then continue; fi
+    "$1"
+  done < <(records STORE)
+}
+
+absorbed_ports() { # prints every STORE port, one per line
+  local record
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    read_store "$record"
+    [ -n "$STORE_PORT" ] && printf '%s\n' "$STORE_PORT"
+  done < <(records STORE)
+}
+
+absorbed_port_pattern() { # ":(8301|8302|…)\b" for grep -E
+  local ports
+  ports="$(absorbed_ports | sort -u | paste -sd'|')"
+  [ -n "$ports" ] && printf ':(%s)([^0-9]|$)' "$ports"
+}
+
+bytes_of() { # <file>: size with its WAL, 0 when missing
+  local size=0 wal=0
+  [ -f "$1" ] && size="$(stat -c %s "$1")"
+  [ -f "$1-wal" ] && wal="$(stat -c %s "$1-wal")"
+  printf '%s' $((size + wal))
+}
+
+gigabytes() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1073741824 }'; }
+
+free_bytes_at() { # <path>: free bytes on the file system holding path
+  local path="$1"
+  while [ ! -e "$path" ] && [ "$path" != / ]; do path="$(dirname "$path")"; done
+  df -P -B1 "$path" 2>/dev/null | awk 'NR == 2 { print $4 }'
+}
+
+# declared_variables prints every LLMBRIDGE_ variable this tree's server
+# declares, from its own settings source: the build being landed is the one
+# that will refuse the rest.
+declared_variables() {
+  grep -rhoE '"LLMBRIDGE_[A-Z0-9_]+"' "$SCRIPT_REPOSITORY/internal/config" --include='*.go' | tr -d '"' | sort -u
+}
+
+# refused_drop_in_variables prints "file<TAB>variable" for every LLMBRIDGE_
+# variable a bridge drop-in sets that this build does not declare.
+refused_drop_in_variables() {
+  local directory file variable declared content
+  directory="$(setting BRIDGE_DROP_IN_DIRECTORY)"
+  declared="$(declared_variables)"
+  for file in "$directory"/*.conf; do
+    [ -e "$file" ] || continue
+    if [ -r "$file" ]; then content="$(cat "$file")"; else content="$(sudo -n cat "$file" 2>/dev/null)" || { printf '%s\t%s\n' "$(basename "$file")" "(unreadable)"; continue; }; fi
+    while IFS= read -r variable; do
+      [ -n "$variable" ] || continue
+      grep -qx "$variable" <<< "$declared" || printf '%s\t%s\n' "$(basename "$file")" "$variable"
+    done < <(printf '%s\n' "$content" | sed -n -E 's/^Environment="?(LLMBRIDGE_[A-Z0-9_]+)=.*/\1/p')
+  done
+}
+
+# ---------------------------------------------------------------------------
+# check
+
+check_tools() {
+  local tool
+  for tool in bash sqlite3 psql jq curl systemctl df stat awk sed grep; do
+    if command -v "$tool" >/dev/null 2>&1; then ok "$tool is installed"; else block "$tool is not installed"; fi
+  done
+  if [ "$(setting BRIDGE_UNIT_SCOPE)" = system ] || [ "$(setting STANDALONE_UNIT_SCOPE)" = system ]; then
+    if sudo -n true 2>/dev/null; then ok "sudo works without a password"; else block "sudo -n fails, and system units need it"; fi
+  fi
+  if [ -n "${LLM_BRIDGE_SESSION_ID:-}" ]; then
+    warn "this shell runs inside bridge session $LLM_BRIDGE_SESSION_ID: stopping $(setting BRIDGE_UNIT) ends it; run the changing phases from a tmux over SSH"
+  fi
+}
+
+check_binary() {
+  local binary revision
+  binary="$(setting LANDING_SERVER_BINARY)"
+  if [ ! -x "$binary" ]; then
+    block "no landing server binary at $binary: build the landed commit first"
+    return
+  fi
+  ok "landing server binary at $binary"
+  if command -v go >/dev/null 2>&1; then
+    revision="$(go version -m "$binary" 2>/dev/null | awk -F= '$1 ~ /vcs\.revision$/ {print $2}')"
+    if [ -z "$revision" ]; then
+      warn "$binary carries no vcs.revision"
+    elif [ -n "$(setting EXPECTED_COMMIT)" ] && [[ "$revision" != "$(setting EXPECTED_COMMIT)"* ]]; then
+      block "$binary was built from $revision, not EXPECTED_COMMIT $(setting EXPECTED_COMMIT)"
+    else
+      ok "$binary was built from $revision"
+    fi
+  fi
+}
+
+check_postgres() {
+  local url version role
+  if [ ! -r "$(setting POSTGRES_URL_FILE)" ]; then
+    block "cannot read POSTGRES_URL_FILE $(setting POSTGRES_URL_FILE)"
+    return
+  fi
+  url="$(postgres_url)"
+  if [[ "$url" =~ ://[^/@]*:[^/@]*@ ]]; then
+    block "the Postgres URL carries a password; put the password in ~/.pgpass so the URL can reach psql's command line"
+    return
+  fi
+  if ! version="$(postgres_query 'SHOW server_version_num' 2>/dev/null)"; then
+    block "Postgres does not answer at the URL in $(setting POSTGRES_URL_FILE)"
+    return
+  fi
+  if [ "$((version / 10000))" = "$(setting POSTGRES_MAJOR_VERSION)" ]; then ok "Postgres $version answers"; else block "Postgres is $version, not major $(setting POSTGRES_MAJOR_VERSION)"; fi
+  role="$(postgres_query "SELECT rolsuper::text || ' ' || rolcreaterole::text FROM pg_roles WHERE rolname = current_user")"
+  case "$role" in
+    "false true") ok "the login is not a superuser and may create roles" ;;
+    "true "*) warn "the login is a superuser; the server should sign in as a login that only creates roles" ;;
+    *) block "the login may not create roles, which provisioning each module needs" ;;
+  esac
+  say "  Postgres settings (recommended for the imports in brackets):"
+  postgres_query "SELECT name || ' = ' || setting || coalesce(unit, '') FROM pg_settings WHERE name IN ('shared_buffers','max_connections','max_wal_size','maintenance_work_mem','work_mem','effective_cache_size','checkpoint_timeout','listen_addresses') ORDER BY name" | sed 's/^/           /'
+  say "           [shared_buffers 2GB, effective_cache_size 8GB, maintenance_work_mem 1GB, max_wal_size 8GB, checkpoint_timeout 15min, max_connections 200, listen_addresses localhost]"
+}
+
+check_store_sources() {
+  local flag path size schema rows
+  if [ -z "$STORE_SOURCES" ]; then return; fi
+  while IFS=$'\t' read -r flag path; do
+    if [ ! -f "$path" ]; then
+      block "$STORE_NAME: no source file at $path"
+      continue
+    fi
+    size="$(bytes_of "$path")"
+    SOURCE_BYTES_TOTAL=$((SOURCE_BYTES_TOTAL + size))
+    if sqlite3 -readonly "$path" 'SELECT count(*) FROM sqlite_master' >/dev/null 2>&1; then
+      ok "$STORE_NAME: $path, $(gigabytes "$size") GB with its WAL ($flag)"
+    else
+      block "$STORE_NAME: sqlite3 cannot read $path"
+    fi
+  done < <(source_entries)
+  if [ -n "$STORE_UNIT" ]; then
+    if unit_exists "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT"; then
+      ok "$STORE_NAME: unit $STORE_UNIT is $(unit_state "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT")"
+    else
+      warn "$STORE_NAME: no unit $STORE_UNIT"
+    fi
+  fi
+  if is_postgres_reachable; then
+    for schema in ${STORE_SCHEMAS//,/ }; do
+      rows="$(postgres_query "SELECT count(*) FROM information_schema.tables WHERE table_schema = '$schema'" 2>/dev/null)"
+      if [ "${rows:-0}" != 0 ] && ! is_done "import-$STORE_NAME"; then
+        warn "$STORE_NAME: schema $schema already exists in Postgres; its import refuses a module that holds rows"
+      fi
+    done
+  fi
+  check_store_directories
+}
+
+POSTGRES_REACHABLE=""
+is_postgres_reachable() {
+  if [ -z "$POSTGRES_REACHABLE" ]; then
+    if [ -r "$(setting POSTGRES_URL_FILE)" ] && postgres_query 'SELECT 1' >/dev/null 2>&1; then POSTGRES_REACHABLE=yes; else POSTGRES_REACHABLE=no; fi
+  fi
+  [ "$POSTGRES_REACHABLE" = yes ]
+}
+
+check_store_directories() {
+  local -a words
+  local index
+  read -r -a words <<< "$STORE_ARGUMENTS"
+  for ((index = 0; index < ${#words[@]}; index++)); do
+    case "${words[$index]}" in
+      -blobs|-thumbnails|-originals|-attachments)
+        if [ -d "${words[$((index + 1))]:-}" ]; then ok "$STORE_NAME: ${words[$index]} folder ${words[$((index + 1))]}"; else block "$STORE_NAME: no ${words[$index]} folder at ${words[$((index + 1))]:-}"; fi ;;
+    esac
+  done
+}
+
+check_disk() {
+  local backup_free postgres_free needed
+  backup_free="$(free_bytes_at "$(setting BACKUP_DIRECTORY)")"
+  needed=$((SOURCE_BYTES_TOTAL + SOURCE_BYTES_TOTAL / 10))
+  if [ -z "$backup_free" ]; then
+    block "cannot read the free space at $(setting BACKUP_DIRECTORY)"
+  elif [ "$backup_free" -ge "$needed" ]; then
+    ok "backup folder: $(gigabytes "$backup_free") GB free, the copies need $(gigabytes "$SOURCE_BYTES_TOTAL") GB plus a tenth"
+  else
+    block "backup folder: $(gigabytes "$backup_free") GB free, the copies need $(gigabytes "$needed") GB"
+  fi
+  postgres_free="$(free_bytes_at "$(setting POSTGRES_DATA_DIRECTORY)")"
+  needed="$(awk -v g="$(setting POSTGRES_SPACE_NEEDED_GIGABYTES)" 'BEGIN { printf "%d", g * 1073741824 }')"
+  if [ -z "$postgres_free" ]; then
+    block "cannot read the free space at $(setting POSTGRES_DATA_DIRECTORY)"
+  elif [ "$(stat -c %d "$(setting BACKUP_DIRECTORY)" 2>/dev/null)" = "$(stat -c %d "$(setting POSTGRES_DATA_DIRECTORY)" 2>/dev/null)" ]; then
+    needed=$((needed + SOURCE_BYTES_TOTAL + SOURCE_BYTES_TOTAL / 10))
+    if [ "$postgres_free" -ge "$needed" ]; then ok "copies and Postgres share a disk with $(gigabytes "$postgres_free") GB free, enough for both"; else block "copies and Postgres share a disk with $(gigabytes "$postgres_free") GB free; together they need $(gigabytes "$needed") GB"; fi
+  elif [ "$postgres_free" -ge "$needed" ]; then
+    ok "Postgres data: $(gigabytes "$postgres_free") GB free, $(setting POSTGRES_SPACE_NEEDED_GIGABYTES) GB needed"
+  else
+    block "Postgres data: $(gigabytes "$postgres_free") GB free, $(setting POSTGRES_SPACE_NEEDED_GIGABYTES) GB needed"
+  fi
+}
+
+check_healthcheck() {
+  local config unit
+  config="$(setting HEALTHCHECK_CONFIG)"
+  [ -n "$config" ] || { warn "HEALTHCHECK_CONFIG is not set, so no healthcheck entry is checked"; return; }
+  [ -f "$config" ] || { block "no healthcheck config at $config"; return; }
+  while IFS= read -r unit; do
+    [ -n "$unit" ] || continue
+    if grep -qE "^[[:space:]]*unit:[[:space:]]*${unit%.service}[[:space:]]*$" "$config"; then
+      block "healthcheck still checks ${unit%.service}; take it out of $config and deploy healthcheck before stop-standalone"
+    fi
+  done < <(standalone_units_to_stop)
+}
+
+# standalone_units_to_stop prints every STORE unit and UNIT_TO_STOP unit.
+standalone_units_to_stop() {
+  local record
+  each_store print_store_unit
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    printf '%s\n' "${FIELDS[0]}"
+  done < <(records UNIT_TO_STOP)
+}
+print_store_unit() { [ -n "$STORE_UNIT" ] && printf '%s\n' "$STORE_UNIT"; return 0; }
+
+check_drop_ins() {
+  local file variable count=0
+  while IFS=$'\t' read -r file variable; do
+    [ -n "$file" ] || continue
+    count=$((count + 1))
+    if [ "$variable" = "(unreadable)" ]; then warn "cannot read the bridge drop-in $file"; continue; fi
+    case "$file" in
+      file-store.conf|reference-store.conf|session-actions.conf|chat-links.conf|local.conf)
+        ok "drop-in $file sets $variable, which this build refuses; deploy.sh removes or rewrites $file" ;;
+      *)
+        if is_done configure; then block "drop-in $file sets $variable, which this build refuses"; else warn "drop-in $file sets $variable, which this build refuses; configure takes it out"; fi ;;
+    esac
+  done < <(refused_drop_in_variables)
+  [ "$count" -gt 0 ] || ok "no bridge drop-in sets a variable this build refuses"
+}
+
+check_secrets() {
+  local record target file variable
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    target="${FIELDS[0]}" file="${FIELDS[1]}" variable="${FIELDS[2]}"
+    if [ ! -e "$file" ] && ! sudo -n test -e "$file" 2>/dev/null; then
+      block "secret $target: no source file $file"
+    elif value="$(value_from_file "$file" "$variable")" && [ -n "$value" ]; then
+      ok "secret $target comes from $variable in $file"
+    else
+      block "secret $target: $file has no $variable"
+    fi
+  done < <(records SECRET)
+  unset value
+}
+
+check_callers() {
+  local pattern
+  pattern="$(absorbed_port_pattern)"
+  [ -n "$pattern" ] || return
+  say "  Callers that still name an absorbed store's port (each needs switching or retiring):"
+  if [ -n "$(setting NGINX_SITES_DIRECTORY)" ] && [ -d "$(setting NGINX_SITES_DIRECTORY)" ]; then
+    grep -rnoE "proxy_pass[^;]*$pattern" "$(setting NGINX_SITES_DIRECTORY)" 2>/dev/null | sed 's/^/    nginx: /' | sed -E 's/[^0-9]$//' | sort -u
+  fi
+  if [ -n "$(setting CALLER_UNIT_DIRECTORY)" ] && [ -d "$(setting CALLER_UNIT_DIRECTORY)" ]; then
+    local stopped
+    stopped="$(standalone_units_to_stop)"
+    grep -rlE "$pattern" "$(setting CALLER_UNIT_DIRECTORY)" 2>/dev/null | while IFS= read -r file; do
+      # A unit that stops in the landing, and a copy kept beside a unit, call nobody.
+      case "$file" in *.bak*|*.backup*|*.orig) continue ;; esac
+      unit="${file#"$(setting CALLER_UNIT_DIRECTORY)"/}"
+      unit="${unit%%/*}"
+      unit="${unit%.d}"
+      grep -qxF "$unit" <<< "$stopped" && continue
+      printf '    unit file: %s\n' "$file"
+    done | sort -u
+  fi
+  if [ -n "$(setting CALLER_PROGRAMS_DIRECTORY)" ] && [ -d "$(setting CALLER_PROGRAMS_DIRECTORY)" ]; then
+    local program
+    for program in "$(setting CALLER_PROGRAMS_DIRECTORY)"/*; do
+      [ -f "$program" ] || continue
+      if LC_ALL=C grep -aqE "$pattern" "$program" 2>/dev/null; then printf '    program: %s\n' "$program"; fi
+    done
+  fi
+  if [ -n "$(setting CALLER_REPOSITORIES_DIRECTORY)" ] && [ -d "$(setting CALLER_REPOSITORIES_DIRECTORY)" ]; then
+    local repository
+    for repository in "$(setting CALLER_REPOSITORIES_DIRECTORY)"/*/; do
+      repository="${repository%/}"
+      case "$(basename "$repository")" in *-wt-*) continue ;; esac
+      is_absorbed_repository "$(basename "$repository")" && continue
+      if grep -rqE --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist "$pattern" "$repository" 2>/dev/null; then
+        printf '    repository: %s\n' "$repository"
+      fi
+    done
+  fi
+  if [ -n "$(setting SCHEDULER_JOBS_URL)" ]; then
+    curl -sS --max-time 10 "$(setting SCHEDULER_JOBS_URL)" 2>/dev/null |
+      jq -r --arg pattern "$pattern" '.[]? | select(((.command // "") + " " + (.prompt // "")) | test($pattern)) | "    scheduler job: scheduler_job_\(.id | tostring | ("000000" + .)[-6:]) \(.name)"' 2>/dev/null
+  fi
+}
+
+# is_absorbed_repository: a repository the branch absorbed (FROZEN_REPOSITORY)
+# or one retired already (SKIP_REPOSITORY) is not a caller to switch.
+is_absorbed_repository() { # <name>
+  local record
+  while IFS= read -r record; do
+    [ "$record" = "$1" ] && return 0
+  done < <(records FROZEN_REPOSITORY; records SKIP_REPOSITORY)
+  return 1
+}
+
+check_freeze() {
+  local started name repository_id deployed_at url
+  started="$(setting FREEZE_STARTED_AT)"
+  url="$(setting REPO_STORE_URL)"
+  if [ -z "$started" ] || [ -z "$url" ]; then
+    warn "FREEZE_STARTED_AT or REPO_STORE_URL is not set, so the deploy freeze is not checked"
+    return
+  fi
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    repository_id="$(curl -sS --max-time 10 "$url/repos/by-name/$name" 2>/dev/null | jq -r '.id // empty' 2>/dev/null)"
+    [ -n "$repository_id" ] || { warn "repo-store does not know $name"; continue; }
+    deployed_at="$(curl -sS --max-time 10 "$url/deployments?repo_id=$repository_id&limit=1" 2>/dev/null | jq -r '(.[0] // .deployments[0] // {}) | .deployed_at // empty' 2>/dev/null)"
+    if [ -n "$deployed_at" ] && [ "${deployed_at%%.*}" -gt "$started" ] 2>/dev/null; then
+      block "$name was deployed after the freeze began"
+    fi
+  done < <(records FROZEN_REPOSITORY)
+  ok "no frozen repository was deployed after the freeze began (or none could be read)"
+}
+
+check_known_blockers() {
+  local record path rows
+  # A NUL character: Postgres text refuses it, and the notes import refuses
+  # the whole file.
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    read_store "$record"
+    [ "$STORE_COMMAND" = import-noteboard ] || continue
+    path="$(source_entries | head -n 1 | cut -f2)"
+    [ -f "$path" ] || continue
+    rows="$(sqlite3 -readonly "$path" "SELECT (SELECT count(*) FROM items WHERE instr(title, char(0)) > 0 OR instr(body, char(0)) > 0) + (SELECT count(*) FROM item_revisions WHERE instr(title, char(0)) > 0 OR instr(body, char(0)) > 0)" 2>/dev/null)"
+    if [ "${rows:-0}" != 0 ]; then block "$STORE_NAME: $rows rows hold a NUL character, which import-noteboard refuses"; else ok "$STORE_NAME: no row holds a NUL character"; fi
+  done < <(records STORE)
+}
+
+phase_check() {
+  SOURCE_BYTES_TOTAL=0
+  say "Landing check for $(setting LANDING_NAME), read-only"
+  step "tools"; check_tools
+  step "the landing binary"; check_binary
+  step "Postgres"; check_postgres
+  step "sources"; each_store check_store_sources
+  step "disk"; check_disk
+  step "healthcheck"; check_healthcheck
+  step "bridge drop-ins"; check_drop_ins
+  step "secrets"; check_secrets
+  step "known blockers"; check_known_blockers
+  step "deploy freeze"; check_freeze
+  step "callers"; check_callers
+  say ""
+  say "$FINDINGS_BLOCKING blocking, $FINDINGS_WARNING warnings"
+  [ "$FINDINGS_BLOCKING" -eq 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# backup
+
+backup_store() {
+  local flag path copy scope
+  [ -n "$STORE_SOURCES" ] || return 0
+  scope="$(setting STANDALONE_UNIT_SCOPE)"
+  if [ -n "$STORE_UNIT" ] && [ "$(unit_state "$scope" "$STORE_UNIT")" = active ]; then
+    if [ -n "$CONFIRMED" ]; then fail "$STORE_UNIT is running: a copy now would miss its later writes; run stop-standalone first"; fi
+    say "  note: $STORE_UNIT is running now; stop-standalone must come first"
+  fi
+  while IFS=$'\t' read -r flag path; do
+    copy="$(copy_path_of "$path")"
+    if [ -f "$copy" ] && is_done "backup-$STORE_NAME-$(basename "$path")"; then
+      say "  kept: $copy (made $(done_time "backup-$STORE_NAME-$(basename "$path")"))"
+      continue
+    fi
+    plan_or_do "copy $path ($(gigabytes "$(bytes_of "$path")") GB) to $copy with sqlite3 .backup" backup_file "$path" "$copy"
+  done < <(source_entries)
+}
+
+backup_file() { # <source> <copy>
+  mkdir -p "$(dirname "$2")" || return 1
+  rm -f "$2" "$2-wal" "$2-shm"
+  sqlite3 -readonly "$1" ".backup '$2'" || return 1
+  [ "$(sqlite3 -readonly "$2" 'PRAGMA quick_check' | head -n 1)" = ok ] || { say "quick_check of $2 failed"; return 1; }
+  mark_done "backup-$STORE_NAME-$(basename "$1")" "$(stat -c %s "$2") bytes"
+  say "    $(gigabytes "$(stat -c %s "$2")") GB, quick_check ok"
+}
+
+backup_configuration() {
+  local target
+  target="$(state_directory)/configuration-before"
+  if [ -d "$target" ]; then say "  kept: configuration copies in $target"; return; fi
+  plan_or_do "copy the bridge binary, its drop-in folder, the nginx sites and the caller unit folder into $target" copy_configuration "$target"
+}
+
+copy_configuration() { # <target>
+  mkdir -p "$1"
+  sudo -n cp -a "$(setting BRIDGE_DROP_IN_DIRECTORY)" "$1/bridge-drop-ins" || return 1
+  if [ -n "$(setting BRIDGE_BINARY)" ] && [ -f "$(setting BRIDGE_BINARY)" ]; then sudo -n cp -a "$(setting BRIDGE_BINARY)" "$1/bridge-binary" || return 1; fi
+  if [ -n "$(setting NGINX_SITES_DIRECTORY)" ] && [ -d "$(setting NGINX_SITES_DIRECTORY)" ]; then sudo -n cp -aL "$(setting NGINX_SITES_DIRECTORY)" "$1/nginx-sites" || return 1; fi
+  if [ -n "$(setting CALLER_UNIT_DIRECTORY)" ] && [ -d "$(setting CALLER_UNIT_DIRECTORY)" ]; then cp -a "$(setting CALLER_UNIT_DIRECTORY)" "$1/caller-units" || return 1; fi
+  sudo -n chown -R "$(id -u):$(id -g)" "$1"
+  chmod 700 "$1"
+}
+
+phase_backup() {
+  say "Backups for $(setting LANDING_NAME) into $(setting BACKUP_DIRECTORY)"
+  backup_configuration
+  each_store backup_store "$GROUP"
+  finish_plan
+}
+
+# ---------------------------------------------------------------------------
+# stop-standalone
+
+phase_stop_standalone() {
+  local scope record unit
+  scope="$(setting STANDALONE_UNIT_SCOPE)"
+  if [ -n "$(setting HEALTHCHECK_CONFIG)" ]; then
+    FINDINGS_BLOCKING=0
+    check_healthcheck >/dev/null
+    [ "$FINDINGS_BLOCKING" -eq 0 ] || { check_healthcheck; fail "healthcheck would start these units again; take them out first"; }
+  fi
+  say "Stopping the $GROUP group for $(setting LANDING_NAME)"
+  if [ "$GROUP" = before ]; then
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      plan_or_do "pause ${FIELDS[0]} (${FIELDS[1]})" unit_command "${FIELDS[1]}" stop "${FIELDS[0]}"
+    done < <(records PAUSE_UNIT)
+    say "  The bridge stops next. Every bridge session ends, this one too if it runs inside one."
+    plan_or_do "stop $(setting BRIDGE_UNIT) ($(setting BRIDGE_UNIT_SCOPE))" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      unit="${FIELDS[0]}"
+      plan_or_do "stop and disable $unit" unit_command "$scope" disable --now "$unit"
+    done < <(records UNIT_TO_STOP)
+  fi
+  each_store stop_store_unit "$GROUP"
+  [ -n "$CONFIRMED" ] && mark_done "stop-$GROUP"
+  finish_plan
+}
+
+stop_store_unit() {
+  [ -n "$STORE_UNIT" ] || return 0
+  plan_or_do "stop and disable $STORE_UNIT ($STORE_NAME)" unit_command "$(setting STANDALONE_UNIT_SCOPE)" disable --now "$STORE_UNIT"
+}
+
+# ---------------------------------------------------------------------------
+# import
+
+# import_environment prints the environment an import runs with: the server's
+# settings drop-in values (the folders blobs are carried into) and nothing
+# else of this shell, since the server refuses an undeclared LLMBRIDGE_
+# variable. The Postgres URL is added by run_import.
+import_environment() {
+  printf 'HOME=%s\nPATH=%s\n' "$HOME" "$PATH"
+  records BRIDGE_SETTING
+}
+
+run_import() {
+  local -a arguments=() extra=() environment=()
+  local flag path copy output line
+  while IFS=$'\t' read -r flag path; do
+    copy="$(copy_path_of "$path")"
+    [ -f "$copy" ] || return 1
+    arguments+=("$flag" "$copy")
+  done < <(source_entries)
+  read -r -a extra <<< "${STORE_ARGUMENTS//\{owner\}/$(setting RECORD_OWNER_PRINCIPAL_ID)}"
+  arguments+=("${extra[@]}")
+  while IFS= read -r line; do [ -n "$line" ] && environment+=("$line"); done < <(import_environment)
+  environment+=("LLMBRIDGE_POSTGRES_URL=$(postgres_url)")
+  mkdir -p "$(state_directory)/imports"
+  output="$(state_directory)/imports/$STORE_NAME.out"
+  say "    $STORE_COMMAND ${arguments[*]}"
+  local started=$SECONDS
+  if ! env -i "${environment[@]}" "$(setting LANDING_SERVER_BINARY)" "$STORE_COMMAND" "${arguments[@]}" > "$output" 2>&1; then
+    sed 's/^/    | /' "$output"
+    return 1
+  fi
+  sed 's/^/    | /' "$output"
+  say "    took $((SECONDS - started)) s"
+  step "row counts for $STORE_NAME, copy against Postgres"
+  if ! compare_counts; then
+    say "    the counts differ; the import is recorded but this store needs a look before start"
+    mark_done "import-$STORE_NAME" "took $((SECONDS - started)) s; counts DIFFER"
+    return 0
+  fi
+  mark_done "import-$STORE_NAME" "took $((SECONDS - started)) s; counts equal"
+}
+
+import_store() {
+  [ -n "$STORE_COMMAND" ] || return 0
+  if is_done "import-$STORE_NAME"; then say "  done before: $STORE_NAME ($(cat "$(state_directory)/done/import-$STORE_NAME"))"; return 0; fi
+  if [ -n "$CONFIRMED" ] && [ -n "$STORE_UNIT" ] && [ "$(unit_state "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT")" = active ]; then
+    fail "$STORE_UNIT still runs; stop it before importing $STORE_NAME"
+  fi
+  plan_or_do "import $STORE_NAME with $STORE_COMMAND into schema(s) $STORE_SCHEMAS" run_import
+}
+
+check_import_order() {
+  local record seen=" " command
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    read_store "$record"
+    command="$STORE_COMMAND"
+    case "$command" in
+      import-noteboard) [[ "$seen" == *" import-issues "* ]] || fail "import-issues must come before import-noteboard" ;;
+      import-bridge-database) [[ "$seen" == *" import-session-log "* ]] || fail "import-session-log must come before import-bridge-database" ;;
+      import-photos|import-possessions|import-online-activity) [[ "$seen" == *" import-files "* ]] || fail "import-files must come before $command, which adds rows to the files module" ;;
+    esac
+    if [[ "$STORE_ARGUMENTS" == *"{owner}"* ]] || [[ "$STORE_ARGUMENTS" == *"-owner"* ]]; then
+      [[ "$seen" == *" import-principals "* ]] || fail "import-principals must come before $command, which checks its owner there"
+    fi
+    seen+="$command "
+  done < <(records STORE)
+}
+
+phase_import() {
+  check_import_order
+  say "Imports of the $GROUP group for $(setting LANDING_NAME), in order"
+  each_store import_store "$GROUP"
+  finish_plan
+}
+
+# ---------------------------------------------------------------------------
+# configure
+
+write_root_file() { # <path> <mode>; content on stdin
+  local temporary
+  [ -n "$RUN_DIRECTORY" ] || fail "no run folder for a file to install"
+  temporary="$RUN_DIRECTORY/file.$RANDOM"
+  cat > "$temporary"
+  sudo -n install -m "$2" -o root -g root "$temporary" "$1"
+  rm -f "$temporary"
+}
+
+write_user_or_root_file() { # <scope> <path> <mode>; content on stdin
+  if [ "$1" = system ]; then write_root_file "$2" "$3"; else
+    mkdir -p "$(dirname "$2")"
+    ( umask 077; cat > "$2" ); chmod "$3" "$2"
+  fi
+}
+
+remove_refused_variables() { # <drop-in file name>
+  local file refused
+  file="$(setting BRIDGE_DROP_IN_DIRECTORY)/$1"
+  refused="$(refused_drop_in_variables | awk -F'\t' -v f="$1" '$1 == f { print $2 }' | paste -sd'|')"
+  [ -n "$refused" ] || return 0
+  if [ "$(setting BRIDGE_UNIT_SCOPE)" = system ]; then
+    sudo -n cat "$file" | grep -vE "^Environment=\"?($refused)=" | write_root_file "$file" "$(sudo -n stat -c %a "$file")"
+  else
+    local content
+    content="$(grep -vE "^Environment=\"?($refused)=" "$file")"
+    printf '%s\n' "$content" > "$file"
+  fi
+}
+
+write_settings_drop_in() {
+  {
+    printf '# Written by land-consolidation.sh for %s. Settings the consolidated server\n' "$(setting LANDING_NAME)"
+    printf '# reads; no secrets (those are in %s).\n[Service]\n' "$(setting BRIDGE_SECRETS_FILE)"
+    records BRIDGE_SETTING | while IFS= read -r line; do [ -n "$line" ] && printf 'Environment="%s"\n' "$line"; done
+    printf 'EnvironmentFile=%s\n' "$(setting BRIDGE_SECRETS_FILE)"
+  } | write_user_or_root_file "$(setting BRIDGE_UNIT_SCOPE)" "$(setting BRIDGE_DROP_IN_DIRECTORY)/$(setting BRIDGE_SETTINGS_DROP_IN)" 644
+}
+
+write_secrets_file() {
+  local record target file variable value
+  [ -n "$RUN_DIRECTORY" ] || fail "no run folder for the secrets file"
+  {
+    printf '# Written by land-consolidation.sh. Host-local, mode 600; never commit or print it.\n'
+    printf 'LLMBRIDGE_POSTGRES_URL=%s\n' "$(postgres_url)"
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      target="${FIELDS[0]}" file="${FIELDS[1]}" variable="${FIELDS[2]}"
+      value="$(value_from_file "$file" "$variable")" || return 1
+      [ -n "$value" ] || return 1
+      printf '%s=%s\n' "$target" "$value"
+    done < <(records SECRET)
+  } > "$RUN_DIRECTORY/secrets" || { say "a secret source could not be read"; return 1; }
+  mkdir -p "$(dirname "$(setting BRIDGE_SECRETS_FILE)")"
+  install -m 600 "$RUN_DIRECTORY/secrets" "$(setting BRIDGE_SECRETS_FILE)"
+  rm -f "$RUN_DIRECTORY/secrets"
+}
+
+daemon_reload() { unit_command "$(setting BRIDGE_UNIT_SCOPE)" daemon-reload; }
+
+phase_configure() {
+  local file variable
+  say "Bridge unit settings for $(setting LANDING_NAME)"
+  [ -d "$(state_directory)/configuration-before" ] || [ -z "$CONFIRMED" ] || fail "run backup first: it keeps the drop-ins configure changes"
+  while IFS=$'\t' read -r file variable; do
+    [ -n "$file" ] || continue
+    case "$file" in
+      file-store.conf|reference-store.conf|session-actions.conf|chat-links.conf|local.conf)
+        say "  left for deploy.sh: $file ($variable)" ;;
+      *) plan_or_do "take $variable out of $file" remove_refused_variables "$file" ;;
+    esac
+  done < <(refused_drop_in_variables | sort -u)
+  plan_or_do "write the secrets file $(setting BRIDGE_SECRETS_FILE), mode 600 (the Postgres URL and $(records SECRET | grep -c .) secrets, never printed)" write_secrets_file
+  plan_or_do "write the drop-in $(setting BRIDGE_SETTINGS_DROP_IN) with $(records BRIDGE_SETTING | grep -c .) settings" write_settings_drop_in
+  plan_or_do "reload the unit files" daemon_reload
+  [ -n "$CONFIRMED" ] && mark_done configure
+  finish_plan
+}
+
+# ---------------------------------------------------------------------------
+# start
+
+wait_for_health() { # <seconds>
+  local deadline=$((SECONDS + $1))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if [ "$(bridge_status /self)" = 200 ]; then return 0; fi
+    sleep 3
+  done
+  return 1
+}
+
+run_start_command() {
+  local log offset=0 deadline outcome="" token source
+  log="$(setting BRIDGE_START_LOG)"
+  [ -n "$log" ] && [ -f "$log" ] && offset="$(stat -c %s "$log")"
+  source="$(setting AUTH_STORE_TOKEN_SOURCE)"
+  if [ -n "$source" ]; then
+    split_fields "$source"
+    token="$(value_from_file "${FIELDS[0]}" "${FIELDS[1]}")" || { say "cannot read the auth-store token from ${FIELDS[0]}"; return 1; }
+    export AUTH_STORE_TOKEN="$token"
+  fi
+  DEPLOY_SKIP_IDLE_WAIT="consolidation landing: the bridge is already stopped" "$(setting BRIDGE_START_COMMAND)" || return 1
+  unset AUTH_STORE_TOKEN
+  if [ -n "$log" ]; then
+    say "    following $log"
+    deadline=$((SECONDS + 7200))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+      if tail -c +"$((offset + 1))" "$log" 2>/dev/null | grep -qE '^==> Done\.'; then outcome=finished; break; fi
+      if tail -c +"$((offset + 1))" "$log" 2>/dev/null | grep -qE 'ROLLING BACK|^ERROR|^FATAL|REFUSING'; then outcome=failed; break; fi
+      sleep 5
+    done
+    tail -c +"$((offset + 1))" "$log" | tail -n 25 | sed 's/^/    | /'
+    [ "$outcome" = finished ] || return 1
+  fi
+  wait_for_health 120 || { say "the bridge does not answer /self as the operator"; return 1; }
+}
+
+write_background_drop_in() {
+  {
+    printf '# Written by land-consolidation.sh: background work, on once nothing standalone runs.\n[Service]\n'
+    records BACKGROUND_SETTING | while IFS= read -r line; do [ -n "$line" ] && printf 'Environment="%s"\n' "$line"; done
+  } | write_user_or_root_file "$(setting BRIDGE_UNIT_SCOPE)" "$(setting BRIDGE_DROP_IN_DIRECTORY)/$(setting BRIDGE_BACKGROUND_DROP_IN)" 644
+}
+
+restart_bridge() {
+  unit_command "$(setting BRIDGE_UNIT_SCOPE)" daemon-reload || return 1
+  unit_command "$(setting BRIDGE_UNIT_SCOPE)" restart "$(setting BRIDGE_UNIT)" || return 1
+  wait_for_health 180
+}
+
+phase_start() {
+  local record
+  if [ -n "$BACKGROUND_WORK" ]; then
+    say "Background work for $(setting LANDING_NAME)"
+    is_done start || [ -z "$CONFIRMED" ] || fail "start the bridge first"
+    is_done stop-after || [ -z "$CONFIRMED" ] || fail "stop the after group first, so nothing runs twice"
+    plan_or_do "write $(setting BRIDGE_BACKGROUND_DROP_IN) with $(records BACKGROUND_SETTING | grep -c .) settings" write_background_drop_in
+    say "  The restart ends every bridge session again."
+    plan_or_do "restart $(setting BRIDGE_UNIT) and wait for it to answer" restart_bridge
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      plan_or_do "start ${FIELDS[0]} again" unit_command "${FIELDS[1]}" start "${FIELDS[0]}"
+    done < <(records PAUSE_UNIT)
+    [ -n "$CONFIRMED" ] && mark_done start-background-work
+    finish_plan
+    return
+  fi
+  say "Start of the consolidated server for $(setting LANDING_NAME)"
+  if [ -n "$CONFIRMED" ]; then
+    is_done configure || fail "run configure first"
+    each_store require_imported before
+  fi
+  plan_or_do "run $(setting BRIDGE_START_COMMAND) and wait until it is done and the bridge answers" run_start_command
+  [ -n "$CONFIRMED" ] && mark_done start "$(setting BRIDGE_START_COMMAND)"
+  finish_plan
+}
+
+require_imported() {
+  [ -n "$STORE_COMMAND" ] || return 0
+  is_done "import-$STORE_NAME" || fail "$STORE_NAME is not imported; the server must not start before every store of the before group is in"
+}
+
+# ---------------------------------------------------------------------------
+# switch-callers
+
+slug() { printf '%s' "$1" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9-'; }
+
+make_service_principal() { # <display name> <token file> <start sessions as: yes|no>
+  local name="$1" token_file="$2" start_as="$3" id_file principal_id response
+  id_file="$(state_directory)/principals/$(slug "$name")"
+  mkdir -p "$(dirname "$id_file")"
+  if [ -f "$id_file" ]; then
+    principal_id="$(cat "$id_file")"
+  else
+    principal_id="$(bridge POST /principals/principals "$(jq -n --arg name "$name" '{kind: "service", display_name: $name}')" | jq -r '.id')" || return 1
+    [[ "$principal_id" == principal_* ]] || return 1
+    printf '%s\n' "$principal_id" > "$id_file"
+    bridge PATCH "/principals/principals/$principal_id" '{"is_administrator":true}' >/dev/null || return 1
+    if [ "$start_as" = yes ]; then
+      bridge POST /grants/grants "$(jq -n --arg p "$principal_id" --arg r "$(setting OPERATOR_PRINCIPAL_ID)" \
+        '{principal_id: $p, relation: "can_start_sessions_as", resource_type: "principal", resource_id: $r, note: "consolidation landing: a worker starts sessions as the operator"}')" >/dev/null || return 1
+    fi
+  fi
+  say "    $name is $principal_id"
+  if [ -f "$token_file" ]; then say "    kept: its token file $token_file"; return 0; fi
+  response="$(bridge POST /service-principal-tokens "$(jq -n --arg p "$principal_id" --arg d "consolidation landing: $name" '{principal_id: $p, description: $d}')")" || return 1
+  mkdir -p "$(dirname "$token_file")"
+  ( umask 077
+    {
+      printf 'LLM_BRIDGE_URL=%s\n' "$(setting BRIDGE_URL)"
+      printf 'LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=%s\n' "$(jq -r '.token' <<< "$response")"
+      [ "$start_as" = yes ] && printf 'LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID=%s\n' "$(setting OPERATOR_PRINCIPAL_ID)"
+    } > "$token_file" )
+  chmod 600 "$token_file"
+  say "    its token is in $token_file (mode 600)"
+}
+
+disable_scheduler_job() { # <id>
+  bridge PATCH "/scheduler/api/jobs/$1" '{"enabled":false}' >/dev/null
+}
+
+replace_in_scheduler_job() { # <id> <from> <to>
+  local job patch
+  job="$(bridge GET "/scheduler/api/jobs/$1")" || return 1
+  patch="$(jq --arg from "$2" --arg to "$3" '
+    {command, prompt} | with_entries(select(.value != null and (.value | type) == "string" and (.value | contains($from))))
+    | map_values(split($from) | join($to))' <<< "$job")" || return 1
+  if [ "$patch" = "{}" ]; then say "    scheduler_job_$(printf '%06d' "$1") does not hold that text (done before?)"; return 0; fi
+  bridge PATCH "/scheduler/api/jobs/$1" "$patch" >/dev/null
+}
+
+update_tool_row() { # <id> <jq filter using $token> <token file>
+  local tool token updated
+  tool="$(bridge GET "/tools/tools/$1")" || return 1
+  token="$(value_from_file "$3" LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN)" || return 1
+  updated="$(jq --arg token "$token" "$2" <<< "$tool")" || return 1
+  bridge POST /tools/tools "$updated" >/dev/null
+}
+
+replace_in_nginx() { # <file> <from> <to>
+  local content
+  content="$(sudo -n cat "$1")" || return 1
+  grep -qF -- "$2" <<< "$content" || { say "    $1 does not hold that text (done before?)"; return 0; }
+  printf '%s\n' "${content//"$2"/"$3"}" | write_root_file "$1" 644
+}
+
+reload_nginx() { sudo -n nginx -t && sudo -n systemctl reload nginx; }
+
+write_caller_drop_in() { # <scope> <unit> <file name> <content with \n>
+  local directory
+  if [ "$1" = user ]; then directory="$(setting CALLER_UNIT_DIRECTORY)/$2.d"; else directory="/etc/systemd/system/$2.d"; fi
+  printf '%b\n' "$4" | write_user_or_root_file "$1" "$directory/$3" 644 || return 1
+  unit_command "$1" daemon-reload && unit_command "$1" restart "$2"
+}
+
+install_program() { # <package folder in the repository> <destination>
+  local repository build
+  repository="$(setting REPOSITORY_DIRECTORY)"
+  build="$(state_directory)/programs/$(basename "$2")"
+  mkdir -p "$(state_directory)/programs-before"
+  [ -f "$2" ] && [ ! -f "$(state_directory)/programs-before/$(basename "$2")" ] && cp -p "$2" "$(state_directory)/programs-before/"
+  ( cd "$repository" && go build -o "$build" "./$1" ) || return 1
+  install -m 755 "$build" "$2"
+}
+
+phase_switch_callers() {
+  local record
+  say "Callers for $(setting LANDING_NAME)"
+  if [ -n "$CONFIRMED" ]; then is_done start || fail "start the bridge first: the principals and tokens are its records"; fi
+  if [ -n "$(setting REPOSITORY_DIRECTORY)" ] && records PROGRAM_INSTALL | grep -q .; then
+    say "  The programs below are built from $(setting REPOSITORY_DIRECTORY) at $(git -C "$(setting REPOSITORY_DIRECTORY)" rev-parse --short HEAD 2>/dev/null)."
+  fi
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "service principal '${FIELDS[0]}', administrator$( [ "${FIELDS[2]}" = yes ] && printf ', may start sessions as %s' "$(setting OPERATOR_PRINCIPAL_ID)"), token into ${FIELDS[1]}" make_service_principal "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+  done < <(records SERVICE_PRINCIPAL)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "switch scheduler_job_$(printf '%06d' "${FIELDS[0]}") off: ${FIELDS[1]}" disable_scheduler_job "${FIELDS[0]}"
+  done < <(records SCHEDULER_JOB_DISABLE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "in scheduler_job_$(printf '%06d' "${FIELDS[0]}"), replace '${FIELDS[1]}' with '${FIELDS[2]}'" replace_in_scheduler_job "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+  done < <(records SCHEDULER_JOB_REPLACE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "update tool-store row ${FIELDS[0]} with ${FIELDS[1]} (token from ${FIELDS[2]})" update_tool_row "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+  done < <(records TOOL_ROW_UPDATE)
+  local nginx_changed=""
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "in ${FIELDS[0]}, replace '${FIELDS[1]}' with '${FIELDS[2]}'" replace_in_nginx "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+    nginx_changed=1
+  done < <(records NGINX_REPLACE)
+  [ -n "$nginx_changed" ] && plan_or_do "test and reload nginx" reload_nginx
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "write drop-in ${FIELDS[2]} for ${FIELDS[1]} (${FIELDS[0]}) and restart it" write_caller_drop_in "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]}"
+  done < <(records DROP_IN_WRITE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "build ${FIELDS[0]} and install it as ${FIELDS[1]} (the old one is kept in the state folder)" install_program "${FIELDS[0]}" "${FIELDS[1]}"
+  done < <(records PROGRAM_INSTALL)
+  [ -n "$CONFIRMED" ] && mark_done switch-callers
+  finish_plan
+}
+
+# ---------------------------------------------------------------------------
+# verify
+
+verify_store_counts() {
+  [ -n "$STORE_COMMAND" ] || return 0
+  if ! is_done "import-$STORE_NAME"; then warn "$STORE_NAME is not imported"; return; fi
+  say "  $STORE_NAME"
+  if compare_counts; then ok "$STORE_NAME counts equal the copy (or the tables left behind on purpose)"; else block "$STORE_NAME counts differ from the copy"; fi
+}
+
+verify_units_stopped() {
+  local unit scope state
+  scope="$(setting STANDALONE_UNIT_SCOPE)"
+  while IFS= read -r unit; do
+    [ -n "$unit" ] || continue
+    state="$(unit_state "$scope" "$unit")"
+    if [ "$state" = active ]; then block "$unit is running beside the bridge"; else ok "$unit is $state"; fi
+  done < <(standalone_units_to_stop)
+}
+
+phase_verify() {
+  local route status
+  say "Landing verification for $(setting LANDING_NAME), read-only"
+  step "the bridge"
+  status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$(setting BRIDGE_URL)/health")"
+  if [ "$status" = 200 ]; then ok "GET /health answers 200"; else block "GET /health answers $status"; fi
+  status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$(setting BRIDGE_URL)/sessions")"
+  if [ "$status" = 401 ]; then ok "a bare GET /sessions is refused"; else block "a bare GET /sessions answers $status, not 401"; fi
+  step "route groups, as the operator"
+  while IFS= read -r route; do
+    [ -n "$route" ] || continue
+    status="$(bridge_status "$route")"
+    if [ "$status" = 200 ]; then ok "GET $route"; else block "GET $route answers $status"; fi
+  done < <(records VERIFY_ROUTE)
+  step "Postgres"
+  if is_postgres_reachable; then
+    ok "$(postgres_query "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()") connections to the database, of max_connections $(postgres_query 'SHOW max_connections')"
+    ok "database size $(postgres_query 'SELECT pg_size_pretty(pg_database_size(current_database()))')"
+  else
+    block "Postgres does not answer"
+  fi
+  step "row counts, copy against Postgres"
+  each_store verify_store_counts
+  step "standalone units"
+  verify_units_stopped
+  step "healthcheck"
+  check_healthcheck
+  step "bridge drop-ins"
+  check_drop_ins
+  step "callers"
+  check_callers
+  say ""
+  say "$FINDINGS_BLOCKING blocking, $FINDINGS_WARNING warnings"
+  [ "$FINDINGS_BLOCKING" -eq 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# rollback
+
+restore_configuration() {
+  local saved
+  saved="$(state_directory)/configuration-before"
+  [ -d "$saved" ] || { say "no saved configuration in $saved"; return 1; }
+  sudo -n rm -rf "$(setting BRIDGE_DROP_IN_DIRECTORY)" || return 1
+  sudo -n cp -a "$saved/bridge-drop-ins" "$(setting BRIDGE_DROP_IN_DIRECTORY)" || return 1
+  sudo -n chown -R root:root "$(setting BRIDGE_DROP_IN_DIRECTORY)"
+  if [ -f "$saved/bridge-binary" ]; then sudo -n install -m 755 "$saved/bridge-binary" "$(setting BRIDGE_BINARY)" || return 1; fi
+  if [ -d "$saved/nginx-sites" ]; then
+    local site
+    for site in "$saved/nginx-sites"/*; do
+      sudo -n install -m 644 "$site" "$(readlink -f "$(setting NGINX_SITES_DIRECTORY)/$(basename "$site")")" || return 1
+    done
+    reload_nginx || return 1
+  fi
+  remove_written_caller_drop_ins "$saved" || return 1
+  if [ -d "$saved/caller-units" ]; then
+    cp -a "$saved/caller-units/." "$(setting CALLER_UNIT_DIRECTORY)/" || return 1
+  fi
+  if [ -n "$(setting BRIDGE_SECRETS_FILE)" ]; then rm -f "$(setting BRIDGE_SECRETS_FILE)"; fi
+}
+
+# remove_written_caller_drop_ins takes away each drop-in switch-callers wrote
+# that did not exist before; one that did is put back from the saved copy.
+remove_written_caller_drop_ins() { # <saved configuration folder>
+  local record scope unit name
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    scope="${FIELDS[0]}" unit="${FIELDS[1]}" name="${FIELDS[2]}"
+    if [ "$scope" = user ]; then
+      [ -f "$1/caller-units/$unit.d/$name" ] || rm -f "$(setting CALLER_UNIT_DIRECTORY)/$unit.d/$name"
+    else
+      sudo -n rm -f "/etc/systemd/system/$unit.d/$name" || return 1
+    fi
+  done < <(records DROP_IN_WRITE)
+}
+
+restore_programs() {
+  local program
+  for program in "$(state_directory)/programs-before"/*; do
+    [ -f "$program" ] || continue
+    install -m 755 "$program" "$(setting CALLER_PROGRAMS_DIRECTORY)/$(basename "$program")" || return 1
+  done
+}
+
+start_store_unit() {
+  [ -n "$STORE_UNIT" ] || return 0
+  plan_or_do "enable and start $STORE_UNIT" unit_command "$(setting STANDALONE_UNIT_SCOPE)" enable --now "$STORE_UNIT"
+}
+
+drop_imported_schemas() {
+  local record schema
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    read_store "$record"
+    for schema in ${STORE_SCHEMAS//,/ }; do
+      postgres_query "DROP SCHEMA IF EXISTS \"$schema\" CASCADE" || return 1
+    done
+    rm -f "$(state_directory)/done/import-$STORE_NAME"
+  done < <(records STORE)
+}
+
+phase_rollback() {
+  local record
+  say "Rollback to the standalone services for $(setting LANDING_NAME)"
+  if is_done start; then
+    say "  COST: the consolidated server has run since $(done_time start). Every write it took since then"
+    say "  (sessions, todos, notes, predictions, messages, scheduler runs) is in Postgres only; the"
+    say "  standalone SQLite files do not have it. Save what matters by hand before going on."
+  else
+    say "  The consolidated server never started, so the standalone files miss nothing."
+  fi
+  plan_or_do "stop $(setting BRIDGE_UNIT)" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
+  plan_or_do "put back the bridge binary, its drop-ins, nginx and the caller units saved by backup, and remove the secrets file" restore_configuration
+  plan_or_do "put back the programs switch-callers replaced" restore_programs
+  plan_or_do "reload the unit files" daemon_reload
+  if [ "$(setting STANDALONE_UNIT_SCOPE)" != "$(setting BRIDGE_UNIT_SCOPE)" ]; then
+    plan_or_do "reload the $(setting STANDALONE_UNIT_SCOPE) unit files" unit_command "$(setting STANDALONE_UNIT_SCOPE)" daemon-reload
+  fi
+  each_store start_store_unit
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "enable and start ${FIELDS[0]}" unit_command "$(setting STANDALONE_UNIT_SCOPE)" enable --now "${FIELDS[0]}"
+  done < <(records UNIT_TO_STOP)
+  plan_or_do "start $(setting BRIDGE_UNIT) on the old binary" unit_command "$(setting BRIDGE_UNIT_SCOPE)" start "$(setting BRIDGE_UNIT)"
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "start ${FIELDS[0]} again" unit_command "${FIELDS[1]}" start "${FIELDS[0]}"
+  done < <(records PAUSE_UNIT)
+  if [ -n "$DROP_SCHEMAS" ]; then
+    plan_or_do "drop every imported schema from Postgres, so the imports can run again (rehearsals)" drop_imported_schemas
+  fi
+  if [ -n "$CONFIRMED" ]; then
+    rm -f "$(state_directory)/done/"{stop-before,stop-after,configure,start,start-background-work,switch-callers}
+    mark_done rollback
+    say "The healthcheck entries taken out for the landing must go back in healthcheck's config by hand."
+  fi
+  finish_plan
+}
+
+# ---------------------------------------------------------------------------
+
+usage() {
+  sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+  exit 2
+}
+
+PHASE="${1:-}"
+SETTINGS_FILE="${2:-}"
+if [ -z "$PHASE" ] || [ -z "$SETTINGS_FILE" ]; then usage; fi
+shift 2
+GROUP=before
+BACKGROUND_WORK=""
+DROP_SCHEMAS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes) CONFIRMED=1 ;;
+    --group) GROUP="${2:-}"; shift ;;
+    --background-work) BACKGROUND_WORK=1 ;;
+    --drop-imported-schemas) DROP_SCHEMAS=1 ;;
+    *) fail "unknown option $1" ;;
+  esac
+  shift
+done
+case "$GROUP" in before|after) ;; *) fail "--group is before or after" ;; esac
+
+read_settings "$SETTINGS_FILE"
+case "$PHASE" in
+  check|verify) [ -z "$CONFIRMED" ] || fail "$PHASE changes nothing and takes no --yes" ;;
+esac
+[ "$PHASE" = check ] || [ "$PHASE" = verify ] || mkdir -p "$(state_directory)"
+[ "$PHASE" = check ] || make_run_directory
+
+case "$PHASE" in
+  check) phase_check ;;
+  backup) phase_backup ;;
+  stop-standalone) phase_stop_standalone ;;
+  import) phase_import ;;
+  configure) phase_configure ;;
+  start) phase_start ;;
+  switch-callers) phase_switch_callers ;;
+  verify) phase_verify ;;
+  rollback) phase_rollback ;;
+  *) usage ;;
+esac
