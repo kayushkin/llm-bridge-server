@@ -44,7 +44,7 @@ const (
 // in, the face that recurs across them, so matching has a start.
 //
 // With ModelCheck above zero it then asks a model that can see about up to
-// that many suggestions, which needs BridgeServiceToken.
+// that many suggestions through the bridge's POST /oneshot.
 func MatchPeople(ctx context.Context, options MatchPeopleOptions) error {
 	if err := checkPlumbing(options.HTTPClient, options.Output, options.DiagnosticOutput); err != nil {
 		return err
@@ -60,11 +60,8 @@ func MatchPeople(ctx context.Context, options MatchPeopleOptions) error {
 	if options.ModelCheck <= 0 {
 		return nil
 	}
-	if options.BridgeServiceToken == "" {
-		return fmt.Errorf("-model-check needs LLMBRIDGE_SERVICE_TOKEN: POST /oneshot answers nothing without it")
-	}
 	checker := &modelChecker{web: web, output: options.Output, storeURL: config.storeURL, bridgeURL: trimURL(options.BridgeURL),
-		serviceToken: options.BridgeServiceToken, role: options.ModelCheckRole, faces: map[string]photos.Face{}, embeddings: map[string][]float32{},
+		role: options.ModelCheckRole, faces: map[string]photos.Face{}, embeddings: map[string][]float32{},
 		years: map[string]string{}, thumbnails: map[string]image.Image{}}
 	if err := checker.loadFaceBoxes(ctx, options.FaceModel); err != nil {
 		return err

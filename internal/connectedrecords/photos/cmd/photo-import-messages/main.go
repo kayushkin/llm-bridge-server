@@ -15,7 +15,7 @@
 // it was sent (date_source message). Running it again changes nothing that
 // did not change.
 //
-//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… photo-import-messages -max-members 8 -discord-archive <archive>/discord -dry-run
+//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID=principal_000001 photo-import-messages -max-members 8 -discord-archive <archive>/discord -dry-run
 package main
 
 import (
@@ -36,8 +36,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/importbatch"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/journalcitation"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/messagecitation"
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
-	"github.com/kayushkin/llm-bridge/servicesettings"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 type conversation struct {
@@ -143,27 +142,20 @@ func main() {
 	chats := flag.Bool("chats", true, "import the photos in multichat's chats")
 	var rooms roomList
 	flag.Var(&rooms, "room", "a multichat room id whose photos to import whatever its size, Discord server channels included; repeat for more")
-	storeURL := flag.String("store-url", "http://"+photos.DefaultListenAddress, "photo-store's base URL")
 	dryRun := flag.Bool("dry-run", false, "read everything and post nothing")
 	flag.Parse()
-	settings, err := photos.NewImportMessagesSettingsRegistry(servicesettings.ProcessEnvironment())
-	if err == nil {
-		err = settings.CheckRequired()
-	}
+	access, err := photos.OpenCommandAccess("photo-import-messages")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "photo-import-messages: %v\n", err)
 		os.Exit(2)
 	}
-	access, err := commandlineaccess.Read(settings)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "photo-import-messages: %v\n", err)
-		os.Exit(2)
-	}
-	chat := multichat{base: access.MultichatURL, token: access.Token, client: &http.Client{Timeout: 2 * time.Minute}}
-	journal := journalcitation.Store{Base: settings.String(photos.SettingJournalStoreURL), Client: &http.Client{Timeout: time.Minute}}
-	messages := messagecitation.Store{Base: settings.String(photos.SettingMessageStoreURL), Client: &http.Client{Timeout: time.Minute}}
+	multichatAccess := access.Multichat()
+	chat := multichat{base: multichatAccess.MultichatURL, token: multichatAccess.Token, client: &http.Client{Timeout: 2 * time.Minute}}
+	journal := journalcitation.Store{Base: access.StoreURL(recordsaccess.JournalPath), Client: &http.Client{Timeout: time.Minute}}
+	messages := messagecitation.Store{Base: access.StoreURL(recordsaccess.MessagesPath), Client: &http.Client{Timeout: time.Minute}}
+	storeURL := access.StoreURL(recordsaccess.PhotosPath)
 	sources := sources{chats: *chats, rooms: rooms, archive: *archive, directMessages: *directMessages, facebookMessages: *facebookMessages}
-	if err := run(chat, journal, messages, *maxMembers, sources, *storeURL, *dryRun, os.Stdout); err != nil {
+	if err := run(chat, journal, messages, *maxMembers, sources, storeURL, *dryRun, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "photo-import-messages: %v\n", err)
 		os.Exit(1)
 	}

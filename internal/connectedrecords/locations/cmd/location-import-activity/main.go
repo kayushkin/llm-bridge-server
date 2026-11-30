@@ -36,6 +36,7 @@ import (
 	activitystore "github.com/kayushkin/activity-store"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -57,6 +58,10 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
 	trustedBases := []string{}
 	for _, basis := range strings.Split(*basesFlag, ",") {
 		if basis = strings.TrimSpace(basis); basis != "" {
@@ -66,7 +71,7 @@ func main() {
 	if len(trustedBases) == 0 {
 		log.Fatal("-bases names no basis")
 	}
-	activityStoreURL := strings.TrimRight(settings.String(locations.SettingActivityStoreURL), "/")
+	activityStoreURL := access.StoreURL(recordsaccess.OnlineActivityPath)
 
 	points, report, err := readActivityPoints(activityStoreURL, trustedBases)
 	if err != nil {
@@ -88,7 +93,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	client := importclient.New(settings.String(locations.SettingLocationStoreURL), hex.EncodeToString(digest[:]), machine,
+	client := importclient.New(access.StoreURL(recordsaccess.LocationsPath), hex.EncodeToString(digest[:]), machine,
 		activityStoreURL+"/activities", *dryRun)
 	if err := client.Begin(locations.ImportKindActivityStore); errors.Is(err, importclient.ErrAlreadyImported) {
 		fmt.Printf("%v; nothing to do\n", err)

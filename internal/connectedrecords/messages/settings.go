@@ -1,24 +1,23 @@
 package messages
 
 import (
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 // The store runs inside llm-bridge-server, whose settings are its own. These
 // are the settings of the importer commands, clients of the store over HTTP.
+//
+// Every store an importer calls (message-store itself, photo-store,
+// journal-store, people-store) and multichat answer inside llm-bridge-server,
+// each under its own prefix. An importer reaches them through recordsaccess's
+// three settings: LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN (an
+// administrator's bridge credential) and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose messages it imports).
 
-// Keys of the importers' settings.
+// Keys of the importers' own settings, beside recordsaccess's.
 const (
-	SettingStoreURL = "message_store_url"
-	// SettingPhotoStoreURL is where the importers look up a chat's pictures.
-	SettingPhotoStoreURL = "photo_store_url"
-	// SettingJournalStoreURL is where the journal link command reads
-	// transcripts.
-	SettingJournalStoreURL = "journal_store_url"
-	// SettingPeopleStoreURL is where the importers name a handle's person.
-	SettingPeopleStoreURL = "people_store_url"
 	// SettingAuthStoreURL and SettingAuthStoreToken are where
 	// message-import-discord-bot reads a bot's Discord token, and the bearer
 	// token it sends there.
@@ -26,24 +25,11 @@ const (
 	SettingAuthStoreToken = "auth_store_token"
 )
 
-// defaultStoreURL is where the standalone message-store answered. The
-// variable names the store's address wherever it runs now.
-const defaultStoreURL = "http://127.0.0.1:8337"
-
-// StoreURLDefinition is the one setting every importer shares: where to post.
-func StoreURLDefinition() servicesettings.Definition {
-	return servicesettings.Definition{Key: SettingStoreURL, EnvironmentVariable: "MESSAGE_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: defaultStoreURL,
-		Description: "Where message-store answers: the command posts there."}
-}
-
 // ImporterSettingDefinitions declares every variable an importer command
 // reads. An importer that reads more adds its own definitions here, so the
 // settings test sees them.
 func ImporterSettingDefinitions() []servicesettings.Definition {
-	// message-import-multichat reads multichat in llm-bridge-server, at its
-	// /messaging address, through commandlineaccess's two settings.
-	return append([]servicesettings.Definition{StoreURLDefinition(), PhotoStoreURLDefinition(), JournalStoreURLDefinition(),
-		PeopleStoreURLDefinition(), AuthStoreURLDefinition(), AuthStoreTokenDefinition()}, commandlineaccess.SettingDefinitions()...)
+	return append(recordsaccess.SettingDefinitions(), AuthStoreURLDefinition(), AuthStoreTokenDefinition())
 }
 
 // AuthStoreURLDefinition is where auth-store answers: message-import-discord-bot
@@ -58,27 +44,6 @@ func AuthStoreURLDefinition() servicesettings.Definition {
 func AuthStoreTokenDefinition() servicesettings.Definition {
 	return servicesettings.Definition{Key: SettingAuthStoreToken, EnvironmentVariable: "AUTH_STORE_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString,
 		Description: "The bearer token auth-store asks for. message-import-discord-bot sends it and never prints it."}
-}
-
-// PhotoStoreURLDefinition is where photo-store answers: the chat importers
-// find a sent picture's photo id there by the file's sha256.
-func PhotoStoreURLDefinition() servicesettings.Definition {
-	return servicesettings.Definition{Key: SettingPhotoStoreURL, EnvironmentVariable: "PHOTO_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8329",
-		Description: "Where photo-store answers: an importer looks up each sent picture there by the original file's sha256."}
-}
-
-// JournalStoreURLDefinition is where journal-store answers: the link command
-// reads its transcript entries there.
-func JournalStoreURLDefinition() servicesettings.Definition {
-	return servicesettings.Definition{Key: SettingJournalStoreURL, EnvironmentVariable: "JOURNAL_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8322",
-		Description: "Where journal-store answers: message-link-journal-transcripts reads transcript entries there."}
-}
-
-// PeopleStoreURLDefinition is where people-store answers: an importer asks
-// it whose a phone number or chat account is.
-func PeopleStoreURLDefinition() servicesettings.Definition {
-	return servicesettings.Definition{Key: SettingPeopleStoreURL, EnvironmentVariable: "PEOPLE_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8321",
-		Description: "Where people-store answers: an importer asks GET /identities/resolve whose each handle is."}
 }
 
 // NewImporterSettingsRegistry reads an importer's settings. It owns no

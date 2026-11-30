@@ -1,6 +1,7 @@
-// Package storeclient calls this host's JSON stores. A store's answer passes
-// through unchanged; a status other than the one expected is an error that
-// carries the status, so a caller can tell a conflict from a failure.
+// Package storeclient calls the JSON stores the time ledger commands read. A
+// store's answer passes through unchanged; a status other than the one
+// expected is an error that carries the status, so a caller can tell a
+// conflict from a failure.
 package storeclient
 
 import (

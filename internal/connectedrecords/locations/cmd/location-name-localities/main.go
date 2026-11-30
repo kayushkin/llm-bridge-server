@@ -20,6 +20,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/geonames"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/storeclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -32,7 +33,10 @@ func main() {
 LOCATION_STORE_GEONAMES_DIRECTORY (required) must name the directory
 llm-bridge-server's locations.geonames_directory names: the GeoNames
 files are downloaded there, and the store reads them from there.
-LOCATION_STORE_URL is where location-store answers.
+LLM_BRIDGE_URL is where llm-bridge-server answers (location-store is under
+its /locations address), LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN (required) the
+administrator's bridge credential sent there, and
+LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID (required) whose records are named.
 
 `)
 		flag.PrintDefaults()
@@ -45,7 +49,11 @@ LOCATION_STORE_URL is where location-store answers.
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
-	client := storeclient.New(settings.String(locations.SettingLocationStoreURL))
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	client := storeclient.New(access.StoreURL(recordsaccess.LocationsPath))
 
 	// The files must land where the store reads them: the directory the
 	// server's locations.geonames_directory names, which

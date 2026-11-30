@@ -14,6 +14,13 @@
 // set what changed, never where a model or the operator did. An entry inside a
 // journey's span is put inside the journey unless someone placed it.
 // Everything it writes it signs as a program.
+//
+// The time ledger, calendar-store and location-store are read under
+// llm-bridge-server's address with recordsaccess's settings (LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID, whose ledger it fills).
+// discord-signup-store and event-store do not run in the bridge; their
+// addresses are flags.
 package main
 
 import (
@@ -25,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger/internal/occurrences"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger/internal/storeclient"
@@ -44,10 +52,7 @@ type importer struct {
 func main() {
 	var imp importer
 	var fromDay, toDay string
-	flag.StringVar(&imp.ledgerURL, "time-ledger-store-url", "http://127.0.0.1:8344", "where time-ledger-store answers")
-	flag.StringVar(&imp.calendarStoreURL, "calendar-store-url", "http://127.0.0.1:8342", "where calendar-store answers")
 	flag.StringVar(&imp.calendarID, "calendar", "", "the calendar-store calendar to read (calendar_000001); required")
-	flag.StringVar(&imp.locationStoreURL, "location-store-url", "http://127.0.0.1:8333", "where location-store answers")
 	flag.StringVar(&imp.discordStoreURL, "discord-signup-store-url", "http://127.0.0.1:8312", "where discord-signup-store answers")
 	flag.StringVar(&imp.operatorDiscordID, "operator-discord-id", "", "the operator's Discord user id, whose attendance records to read; required")
 	flag.StringVar(&imp.eventStoreURL, "event-store-url", "http://127.0.0.1:8308", "where event-store answers")
@@ -59,6 +64,13 @@ func main() {
 	if imp.calendarID == "" || imp.operatorDiscordID == "" || imp.timeZone == "" {
 		log.Fatal("-calendar, -operator-discord-id and -time-zone are required")
 	}
+	access, err := timeledger.OpenCommandAccess(signer)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	imp.ledgerURL = access.StoreURL(recordsaccess.TimeLedgerPath)
+	imp.calendarStoreURL = access.StoreURL(recordsaccess.CalendarPath)
+	imp.locationStoreURL = access.StoreURL(recordsaccess.LocationsPath)
 	zone, err := time.LoadLocation(imp.timeZone)
 	if err != nil {
 		log.Fatalf("-time-zone: %v", err)

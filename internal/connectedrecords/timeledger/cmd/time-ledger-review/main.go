@@ -8,6 +8,18 @@
 // parent it names are applied as the model's, which never undoes the
 // operator's. The model comes from model-store's role -role (claude-opus-5-5,
 // chosen by the operator), asked through llm-bridge-server's POST /oneshot.
+//
+// The time ledger and the stores whose records it links (calendar, locations,
+// photos, messages, budget, online activity) and model-store's list prices
+// are read under llm-bridge-server's address, with recordsaccess's settings:
+//
+//	LLM_BRIDGE_URL                         llm-bridge-server (http://localhost:8160)
+//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN     an administrator's bridge credential, the
+//	                                       bearer on every call, POST /oneshot included (required)
+//	LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID  whose time ledger is reviewed (required)
+//
+// discord-signup-store and event-store do not run in the bridge; their
+// addresses are flags.
 package main
 
 import (
@@ -23,10 +35,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger/internal/storeclient"
 	"github.com/kayushkin/llm-bridge/msg"
-	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 // recordURLs says where each kind of linked record is read whole: the owning
@@ -34,52 +46,44 @@ import (
 type recordURLs map[string]string
 
 type reviewer struct {
-	ledgerURL, bridgeURL, serviceToken, modelStoreURL, role string
-	records                                                 recordURLs
-	maxLinksPerType                                         int
-	dryRun                                                  bool
-	kinds                                                   map[string]string
-	prices                                                  map[string][2]float64
-	httpClient                                              *http.Client
+	ledgerURL, bridgeURL, modelStoreURL, role string
+	records                                   recordURLs
+	maxLinksPerType                           int
+	dryRun                                    bool
+	kinds                                     map[string]string
+	prices                                    map[string][2]float64
+	httpClient                                *http.Client
 }
 
 func main() {
-	settings, err := timeledger.NewReviewSettingsRegistry(servicesettings.ProcessEnvironment())
-	if err != nil {
-		log.Fatalf("read settings: %v", err)
-	}
-	if err := settings.CheckRequired(); err != nil {
-		log.Fatalf("read settings: %v", err)
-	}
-	review := reviewer{bridgeURL: settings.String(timeledger.SettingBridgeURL), serviceToken: settings.String(timeledger.SettingBridgeServiceToken),
-		modelStoreURL: settings.String(timeledger.SettingModelStoreURL), httpClient: &http.Client{Timeout: 5 * time.Minute}}
-	flag.StringVar(&review.ledgerURL, "time-ledger-store-url", "http://127.0.0.1:8344", "where time-ledger-store answers")
+	review := reviewer{httpClient: &http.Client{Timeout: 5 * time.Minute}}
 	flag.StringVar(&review.role, "role", "time-entry-reviewer", "the model-store role whose model reviews")
 	flag.IntVar(&review.maxLinksPerType, "max-links-per-type", 40, "the most records of one link type shown for one entry; the model is told how many more there are")
 	maxEntries := flag.Int("max-entries", 50, "the most entries reviewed in one run")
 	days := flag.Int("days", 60, "review entries that ended in the last this many days")
 	onlyEntry := flag.String("entry", "", "review this one entry, whether or not it needs it")
 	flag.BoolVar(&review.dryRun, "dry-run", false, "print the prompt for the first entry and stop")
-	calendarStore := flag.String("calendar-store-url", "http://127.0.0.1:8342", "where calendar-store answers")
-	locationStore := flag.String("location-store-url", "http://127.0.0.1:8333", "where location-store answers")
-	photoStore := flag.String("photo-store-url", "http://127.0.0.1:8329", "where photo-store answers")
 	discordStore := flag.String("discord-signup-store-url", "http://127.0.0.1:8312", "where discord-signup-store answers")
 	eventStore := flag.String("event-store-url", "http://127.0.0.1:8308", "where event-store answers")
-	messageStore := flag.String("message-store-url", "http://127.0.0.1:8337", "where message-store answers")
-	budgetStore := flag.String("budget-store-url", "http://127.0.0.1:8340", "where budget-store answers")
-	activityStore := flag.String("activity-store-url", "http://127.0.0.1:8336", "where activity-store answers")
 	flag.Parse()
+	access, err := timeledger.OpenCommandAccess(timeledger.ReviewName)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	review.ledgerURL = access.StoreURL(recordsaccess.TimeLedgerPath)
+	review.bridgeURL = access.BridgeURL
+	review.modelStoreURL = access.StoreURL(recordsaccess.ModelsPath)
 	review.records = recordURLs{
-		"calendar_events":     *calendarStore + "/events/",
+		"calendar_events":     access.StoreURL(recordsaccess.CalendarPath) + "/events/",
 		"discord_events":      *discordStore + "/api/discord-events/",
 		"event_store_events":  *eventStore + "/events/",
-		"chat_messages":       *messageStore + "/messages/",
-		"trips":               *locationStore + "/trips/",
-		"visits":              *locationStore + "/visits/",
-		"photos":              *photoStore + "/photos/",
-		"transactions":        *budgetStore + "/transactions/",
+		"chat_messages":       access.StoreURL(recordsaccess.MessagesPath) + "/messages/",
+		"trips":               access.StoreURL(recordsaccess.LocationsPath) + "/trips/",
+		"visits":              access.StoreURL(recordsaccess.LocationsPath) + "/visits/",
+		"photos":              access.StoreURL(recordsaccess.PhotosPath) + "/photos/",
+		"transactions":        access.StoreURL(recordsaccess.BudgetPath) + "/transactions/",
 		"discord_attendances": *discordStore + "/api/discord-attendance/",
-		"activities":          *activityStore + "/activities/",
+		"activities":          access.StoreURL(recordsaccess.OnlineActivityPath) + "/activities/",
 	}
 	for _, name := range timeledger.LinkTypeNames() {
 		if review.records[name] == "" {
@@ -314,8 +318,8 @@ func (review *reviewer) ask(prompt string) (msg.OneShotResponse, error) {
 	if err != nil {
 		return msg.OneShotResponse{}, err
 	}
+	// recordsaccess's transport sends the bridge credential.
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-LLM-Bridge-Service-Token", review.serviceToken)
 	response, err := review.httpClient.Do(request)
 	if err != nil {
 		return msg.OneShotResponse{}, fmt.Errorf("POST /oneshot (role %s): %w", review.role, err)

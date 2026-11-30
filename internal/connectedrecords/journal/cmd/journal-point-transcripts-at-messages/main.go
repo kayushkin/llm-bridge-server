@@ -9,6 +9,11 @@
 // linked is kept as a link in the new one, so GET /mentions still finds the
 // entry from them. A rewritten entry gets the tag moved-to-message-store and is
 // skipped by the next run.
+//
+// journal-store and message-store answer inside llm-bridge-server, at its
+// /journal and /messages addresses, reached through recordsaccess's three
+// settings: LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID (whose transcripts are rewritten).
 package main
 
 import (
@@ -27,6 +32,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 // MovedTag marks an entry whose body now points at message-store.
@@ -115,13 +121,15 @@ func pointerBody(day conversationDay, chat conversation, oldBody string) string 
 }
 
 func main() {
-	journalURL := flag.String("journal-store-url", importclient.DefaultStoreURL, "journal-store's base URL")
-	messageURL := flag.String("message-store-url", "http://127.0.0.1:8337", "message-store's base URL")
 	source := flag.String("source", "", "only entries imported under this source (skype, discord-package…); empty: every transcript")
 	dryRun := flag.Bool("dry-run", false, "count what would change and write nothing")
 	limit := flag.Int("limit", 0, "stop after rewriting this many entries; 0: no limit")
 	flag.Parse()
-	*journalURL, *messageURL = strings.TrimRight(*journalURL, "/"), strings.TrimRight(*messageURL, "/")
+	access, err := importclient.OpenRecordsAccess("journal-point-transcripts-at-messages")
+	if err != nil {
+		log.Fatal(err)
+	}
+	journalURL, messageURL := access.StoreURL(recordsaccess.JournalPath), access.StoreURL(recordsaccess.MessagesPath)
 
 	var entries []journal.Entry
 	for offset := 0; ; offset += 500 {
@@ -130,7 +138,7 @@ func main() {
 			query.Set("source", *source)
 		}
 		var page []journal.Entry
-		if err := getJSON(*journalURL+"/entries?"+query.Encode(), &page); err != nil {
+		if err := getJSON(journalURL+"/entries?"+query.Encode(), &page); err != nil {
 			log.Fatal(err)
 		}
 		entries = append(entries, page...)
@@ -151,7 +159,7 @@ func main() {
 			continue
 		}
 		var days []conversationDay
-		if err := getJSON(*messageURL+"/conversation-days?journal_entry="+url.QueryEscape(listed.ID), &days); err != nil {
+		if err := getJSON(messageURL+"/conversation-days?journal_entry="+url.QueryEscape(listed.ID), &days); err != nil {
 			log.Fatal(err)
 		}
 		if len(days) != 1 || days[0].MessageCount == 0 {
@@ -162,7 +170,7 @@ func main() {
 		day := days[0]
 		chat, known := conversations[day.ConversationID]
 		if !known {
-			if err := getJSON(*messageURL+"/conversations/"+day.ConversationID, &chat); err != nil {
+			if err := getJSON(messageURL+"/conversations/"+day.ConversationID, &chat); err != nil {
 				log.Fatal(err)
 			}
 			conversations[day.ConversationID] = chat
@@ -170,7 +178,7 @@ func main() {
 		// The list leaves bodies out of nothing, but read the entry itself so
 		// the body replaced is the one stored now.
 		var entry journal.Entry
-		if err := getJSON(*journalURL+"/entries/"+listed.ID, &entry); err != nil {
+		if err := getJSON(journalURL+"/entries/"+listed.ID, &entry); err != nil {
 			log.Fatal(err)
 		}
 		body := pointerBody(day, chat, entry.Body)
@@ -179,7 +187,7 @@ func main() {
 		if *dryRun {
 			continue
 		}
-		if err := patchEntry(*journalURL, entry.ID, journal.EntryPatch{Body: &body, Tags: &tags}); err != nil {
+		if err := patchEntry(journalURL, entry.ID, journal.EntryPatch{Body: &body, Tags: &tags}); err != nil {
 			log.Fatal(err)
 		}
 	}

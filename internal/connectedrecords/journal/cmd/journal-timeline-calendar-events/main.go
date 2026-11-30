@@ -16,6 +16,12 @@
 // Nothing is written twice. A timeline that already has an item citing the
 // event, deleted ones included, gets no other: an item the operator removed is
 // not put back, and an item written by hand that cites the event wins.
+//
+// journal-store, calendar-store and people-store answer inside
+// llm-bridge-server, at its /journal, /calendar and /people addresses,
+// reached through recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose calendar and timelines these are).
 package main
 
 import (
@@ -33,6 +39,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/teambition/rrule-go"
 )
 
@@ -343,16 +350,13 @@ func (importer *importer) place(event calendarEvent, calendarTimelineID string, 
 }
 
 func main() {
-	journalURL := flag.String("journal-store-url", importclient.DefaultStoreURL, "journal-store's base URL")
-	calendarURL := flag.String("calendar-store-url", "", "calendar-store's base URL (required)")
-	peopleURL := flag.String("people-store-url", "", "people-store's base URL, for the names shown on links (required)")
 	calendarID := flag.String("calendar", "", "calendar-store's calendar id whose events to place (required)")
 	timelineID := flag.String("timeline", "", "the timeline entry every event of the calendar goes on (required)")
 	operatorPersonID := flag.String("operator-person-id", "", "the person whose calendar it is; never listed as someone the event was with (required)")
 	zoneName := flag.String("time-zone", "", "IANA zone an all-day event's date is read in (required)")
 	dryRun := flag.Bool("dry-run", false, "say what would be added and write nothing")
 	flag.Parse()
-	if *calendarURL == "" || *peopleURL == "" || *calendarID == "" || *timelineID == "" || *operatorPersonID == "" || *zoneName == "" {
+	if *calendarID == "" || *timelineID == "" || *operatorPersonID == "" || *zoneName == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -360,14 +364,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("time zone: %v", err)
 	}
-	importer := &importer{journalURL: *journalURL, calendarURL: *calendarURL, peopleURL: *peopleURL,
+	access, err := importclient.OpenRecordsAccess("journal-timeline-calendar-events")
+	if err != nil {
+		log.Fatal(err)
+	}
+	calendarURL := access.StoreURL(recordsaccess.CalendarPath)
+	importer := &importer{journalURL: access.StoreURL(recordsaccess.JournalPath), calendarURL: calendarURL, peopleURL: access.StoreURL(recordsaccess.PeoplePath),
 		operatorPersonID: *operatorPersonID, dryRun: *dryRun,
 		timelineItems: map[string][]timelineItem{}, personNames: map[string]string{}, personTimelines: map[string][]string{}}
 	now := time.Now()
 	read := 0
 	for offset := 0; ; offset += calendarPageSize {
 		var page []calendarEvent
-		if err := getJSON(fmt.Sprintf("%s/events?calendar_id=%s&limit=%d&offset=%d", *calendarURL, url.QueryEscape(*calendarID), calendarPageSize, offset), &page); err != nil {
+		if err := getJSON(fmt.Sprintf("%s/events?calendar_id=%s&limit=%d&offset=%d", calendarURL, url.QueryEscape(*calendarID), calendarPageSize, offset), &page); err != nil {
 			log.Fatal(err)
 		}
 		for _, event := range page {

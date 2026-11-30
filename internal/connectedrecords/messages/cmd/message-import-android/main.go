@@ -28,6 +28,12 @@
 // importer wrote a transcript for, under the same journal source and
 // source_ref: -journal-source, or -fold-into-source when that earlier import
 // already held the day.
+//
+// message-store, journal-store, people-store and photo-store answer inside
+// llm-bridge-server, each under its own prefix, reached through
+// recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose messages are imported).
 package main
 
 import (
@@ -49,6 +55,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/importclient"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/photolookup"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/residencezones"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -97,13 +104,18 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%s: settings: %v\n", importerName, err)
 		os.Exit(2)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: settings: %v\n", importerName, err)
+		os.Exit(2)
+	}
 	run := runner{
 		phones: phones, selfNumber: *selfNumber, selfName: *selfName, zones: zones,
 		journalSource: *journalSource, foldIntoSource: *foldIntoSource, dryRun: *dryRun,
-		storeURL:        settings.String(messages.SettingStoreURL),
-		journalStoreURL: strings.TrimRight(settings.String(messages.SettingJournalStoreURL), "/"),
-		peopleStoreURL:  strings.TrimRight(settings.String(messages.SettingPeopleStoreURL), "/"),
-		photos:          photolookup.New(settings.String(messages.SettingPhotoStoreURL)),
+		storeURL:        access.StoreURL(recordsaccess.MessagesPath),
+		journalStoreURL: access.StoreURL(recordsaccess.JournalPath),
+		peopleStoreURL:  access.StoreURL(recordsaccess.PeoplePath),
+		photos:          photolookup.New(access.StoreURL(recordsaccess.PhotosPath)),
 	}
 	if err := run.run(os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)

@@ -6,6 +6,11 @@
 // found again by its hash, so importing the same export again changes
 // nothing, and an import that stopped part way resumes.
 //
+// activity-store answers inside llm-bridge-server at its /online-activity
+// address, reached through recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose activity it is).
+//
 //	activity-import-google -dir <takeout dir> [-source-machine <name>] [-dry-run]
 package main
 
@@ -25,6 +30,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/onlineactivity"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/onlineactivity/internal/importclient"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/onlineactivity/internal/takeout"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -53,7 +59,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
-	if err := settings.CheckRequired(); err != nil {
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
 	machine := *sourceMachine
@@ -66,7 +73,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	run := &importer{storeURL: settings.String(onlineactivity.SettingActivityStoreURL), machine: machine, dryRun: *dryRun, named: map[string]bool{}}
+	run := &importer{storeURL: access.StoreURL(recordsaccess.OnlineActivityPath), machine: machine, dryRun: *dryRun, named: map[string]bool{}}
 	found := 0
 
 	myActivity := filepath.Join(root, "My Activity")

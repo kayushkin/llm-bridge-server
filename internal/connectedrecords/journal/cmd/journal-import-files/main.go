@@ -12,6 +12,11 @@
 // lines, or else the file's modification time. Running it again skips every file whose bytes did not
 // change and updates the ones that did. -dry-run asks the store what it would
 // do and writes nothing.
+//
+// journal-store answers inside llm-bridge-server, at its /journal address,
+// reached through recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose journal the notes go to).
 package main
 
 import (
@@ -24,10 +29,10 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal/internal/fileimport"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 func main() {
-	storeURL := flag.String("store-url", importclient.DefaultStoreURL, "journal-store's base URL")
 	source := flag.String("source", "samsung-notes", "the source every entry is imported under; also its one tag")
 	dryRun := flag.Bool("dry-run", false, "print what would be imported and ask the store what it would do, writing nothing")
 	batchSize := flag.Int("batch", 100, "entries per POST /imports request")
@@ -46,7 +51,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "journal-import-files: -time-zone: %v\n", err)
 		os.Exit(2)
 	}
-	if err := run(flag.Arg(0), *storeURL, *source, *dryRun, *batchSize, location, os.Stdout); err != nil {
+	access, err := importclient.OpenRecordsAccess("journal-import-files")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "journal-import-files: %v\n", err)
+		os.Exit(2)
+	}
+	storeURL := access.StoreURL(recordsaccess.JournalPath)
+	if err := run(flag.Arg(0), storeURL, *source, *dryRun, *batchSize, location, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "journal-import-files: %v\n", err)
 		os.Exit(1)
 	}

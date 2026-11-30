@@ -39,8 +39,10 @@ activity-import-google -dir Takeout -dry-run   # say what it would read
 activity-import-google -dir Takeout
 ```
 
-The command posts to `ACTIVITY_STORE_URL` (default `http://127.0.0.1:8336`,
-where the standalone store answered).
+The command posts to the store at llm-bridge-server's `/online-activity`
+address (`LLM_BRIDGE_URL`, default `http://localhost:8160`), with an
+administrator's service principal token (`LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`)
+and the owner whose activity it is (`LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID`).
 
 ## License
 

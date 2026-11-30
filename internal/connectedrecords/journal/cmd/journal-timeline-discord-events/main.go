@@ -19,6 +19,12 @@
 // ownedBodyPrefixes — and keeps them true: it rewrites one whose text no
 // longer matches the attendance, and deletes one for a date the operator has
 // no attendance record for.
+//
+// journal-store and people-store answer inside llm-bridge-server, at its
+// /journal and /people addresses, reached through recordsaccess's three
+// settings: LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID (whose timelines these are).
+// discord-signup-store runs on its own, at -discord-signup-store-url.
 package main
 
 import (
@@ -37,6 +43,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 var client = &http.Client{Timeout: time.Minute}
@@ -547,20 +554,22 @@ func (g guildTimelines) Set(value string) error {
 }
 
 func main() {
-	journalURL := flag.String("journal-store-url", importclient.DefaultStoreURL, "journal-store's base URL")
 	signupURL := flag.String("discord-signup-store-url", "", "discord-signup-store's base URL (required)")
-	peopleURL := flag.String("people-store-url", "", "people-store's base URL (required)")
 	operatorDiscordID := flag.String("operator-discord-id", "", "the Discord user id whose events these are (required)")
 	matrixHomeserver := flag.String("matrix-homeserver", "", "also find a person by the Matrix handle @discord_<id>:<this> that multichat's bridge gives a Discord account; empty: only by kind discord")
 	guilds := guildTimelines{}
 	flag.Var(guilds, "guild-timeline", "<guild id>=<timeline entry id>: the timeline for that server's events; repeat for each server. Events in other servers are left alone")
 	dryRun := flag.Bool("dry-run", false, "say what would change and write nothing")
 	flag.Parse()
-	if *signupURL == "" || *peopleURL == "" || *operatorDiscordID == "" || len(guilds) == 0 {
+	if *signupURL == "" || *operatorDiscordID == "" || len(guilds) == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	importer := &importer{journalURL: *journalURL, signupURL: *signupURL, peopleURL: *peopleURL,
+	access, err := importclient.OpenRecordsAccess("journal-timeline-discord-events")
+	if err != nil {
+		log.Fatal(err)
+	}
+	importer := &importer{journalURL: access.StoreURL(recordsaccess.JournalPath), signupURL: *signupURL, peopleURL: access.StoreURL(recordsaccess.PeoplePath),
 		operatorDiscordID: *operatorDiscordID, matrixHomeserver: *matrixHomeserver, guildTimelines: guilds, dryRun: *dryRun,
 		personByDiscord: map[string]*person{}, personTimelines: map[string][]string{}, items: map[string][]timelineItem{}}
 	if err := importer.run(); err != nil {

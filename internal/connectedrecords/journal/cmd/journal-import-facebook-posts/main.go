@@ -8,6 +8,11 @@
 // -people maps a name as the export writes it to a people-store id, drawn as
 // a chip for someone the post tagged. The source is facebook-posts and source_ref
 // is "post/<unix time>/<n>", so running it again skips unchanged posts.
+//
+// journal-store answers inside llm-bridge-server, at its /journal address,
+// reached through recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose journal the posts go to).
 package main
 
 import (
@@ -21,6 +26,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal/internal/facebookexport"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/journal/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 )
 
 func main() {
@@ -29,7 +35,6 @@ func main() {
 	peoplePath := flag.String("people", "", "JSON object mapping names as the export writes them to people-store ids, drawn as chips")
 	sourceEntry := flag.String("source-entry", "", "the journal-store entry that describes the export, linked from every post")
 	source := flag.String("source", "facebook-posts", "the import source every post is filed under")
-	storeURL := flag.String("store-url", importclient.DefaultStoreURL, "journal-store's base URL")
 	dryRun := flag.Bool("dry-run", false, "ask the store what it would do and write nothing")
 	batchSize := flag.Int("batch", 100, "posts per POST /imports request")
 	flag.Parse()
@@ -37,7 +42,13 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*activityDir, *selfName, *peoplePath, *sourceEntry, *source, *storeURL, *dryRun, *batchSize, os.Stdout); err != nil {
+	access, err := importclient.OpenRecordsAccess("journal-import-facebook-posts")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "journal-import-facebook-posts: %v\n", err)
+		os.Exit(2)
+	}
+	storeURL := access.StoreURL(recordsaccess.JournalPath)
+	if err := run(*activityDir, *selfName, *peoplePath, *sourceEntry, *source, storeURL, *dryRun, *batchSize, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "journal-import-facebook-posts: %v\n", err)
 		os.Exit(1)
 	}

@@ -12,6 +12,11 @@
 // The export names people only by display name, so a participant's handle is
 // that name, and -people maps names to people-store ids. A photo or GIF the
 // export holds is linked to its photo-store photo by the file's sha256.
+//
+// message-store and photo-store answer inside llm-bridge-server, at its
+// /messages and /photos addresses, reached through recordsaccess's three
+// settings: LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID (whose messages are imported).
 package main
 
 import (
@@ -29,6 +34,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/importclient"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/photolookup"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/residencezones"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -58,8 +64,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
 		os.Exit(1)
 	}
-	if err := run(*messagesDir, *selfName, *timeZones, *peoplePath, settings.String(messages.SettingStoreURL),
-		settings.String(messages.SettingPhotoStoreURL), *dryRun, os.Stdout); err != nil {
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
+		os.Exit(1)
+	}
+	if err := run(*messagesDir, *selfName, *timeZones, *peoplePath, access.StoreURL(recordsaccess.MessagesPath),
+		access.StoreURL(recordsaccess.PhotosPath), *dryRun, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
 		os.Exit(1)
 	}

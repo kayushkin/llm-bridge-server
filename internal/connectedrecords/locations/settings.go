@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -12,24 +13,19 @@ import (
 // database, and the GeoNames directory it hands to New). What is declared
 // here are the commands' own settings: they are HTTP clients of the store's
 // routes, and each reads its variables from its own environment.
-
-// Keys of the import commands' settings. The commands read them from the
-// environment; the store itself reads none.
-const (
-	SettingLocationStoreURL = "location_store_url"
-	SettingPhotoStoreURL    = "photo_store_url"
-	SettingActivityStoreURL = "activity_store_url"
-)
-
-func locationStoreURLDefinition() servicesettings.Definition {
-	return servicesettings.Definition{Key: SettingLocationStoreURL, EnvironmentVariable: "LOCATION_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8333",
-		Description: "Where location-store answers: the command posts there."}
-}
+//
+// Every command reaches location-store, and photo-store and activity-store
+// where it reads them, under llm-bridge-server's address with an
+// administrator's bridge credential and the owner whose records it works on:
+// recordsaccess's three settings (LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID), which every definition list here
+// starts with.
 
 // ImportGoogleSettingDefinitions declares every environment variable
 // location-import-google reads.
 func ImportGoogleSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{locationStoreURLDefinition()}
+	return recordsaccess.SettingDefinitions()
 }
 
 // NewImportGoogleSettingsRegistry reads location-import-google's settings. It
@@ -41,11 +37,7 @@ func NewImportGoogleSettingsRegistry(environment servicesettings.Environment) (*
 // ImportPhotosSettingDefinitions declares every environment variable
 // location-import-photos reads.
 func ImportPhotosSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{
-		locationStoreURLDefinition(),
-		{Key: SettingPhotoStoreURL, EnvironmentVariable: "PHOTO_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8329",
-			Description: "Where photo-store answers: the photos are read from there."},
-	}
+	return recordsaccess.SettingDefinitions()
 }
 
 // NewImportPhotosSettingsRegistry reads location-import-photos' settings.
@@ -68,15 +60,11 @@ func NewImportPhotoSidecarsSettingsRegistry(environment servicesettings.Environm
 // ImportActivitySettingDefinitions declares every environment variable
 // location-import-activity reads.
 func ImportActivitySettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{
-		locationStoreURLDefinition(),
-		{Key: SettingActivityStoreURL, EnvironmentVariable: "ACTIVITY_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8336",
-			Description: "Where activity-store answers: the activities with coordinates are read from there."},
-	}
+	return recordsaccess.SettingDefinitions()
 }
 
 // NewImportActivitySettingsRegistry reads location-import-activity's
-// settings. It owns no prefix: ACTIVITY_STORE_ belongs to activity-store.
+// settings. It owns no prefix.
 func NewImportActivitySettingsRegistry(environment servicesettings.Environment) (*servicesettings.Registry, error) {
 	return servicesettings.New("location-import-activity", nil, ImportActivitySettingDefinitions(), environment)
 }
@@ -91,11 +79,9 @@ const SettingGeonamesDirectory = "geonames_directory"
 // locations.geonames_directory names, which the store reads: the store
 // no longer answers where its data is.
 func LocalityNamingSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{
-		locationStoreURLDefinition(),
-		{Key: SettingGeonamesDirectory, EnvironmentVariable: "LOCATION_STORE_GEONAMES_DIRECTORY", Kind: msg.ServiceSettingKindPath, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "Where the GeoNames town files are downloaded: the directory llm-bridge-server's locations.geonames_directory names, which location-store reads them from."},
-	}
+	return append(recordsaccess.SettingDefinitions(),
+		servicesettings.Definition{Key: SettingGeonamesDirectory, EnvironmentVariable: "LOCATION_STORE_GEONAMES_DIRECTORY", Kind: msg.ServiceSettingKindPath, ValueType: msg.ServiceSettingValueTypeString, Required: true,
+			Description: "Where the GeoNames town files are downloaded: the directory llm-bridge-server's locations.geonames_directory names, which location-store reads them from."})
 }
 
 // NewLocalityNamingSettingsRegistry reads location-name-localities' settings.
@@ -106,13 +92,13 @@ func NewLocalityNamingSettingsRegistry(environment servicesettings.Environment) 
 // JourneyGroupingSettingDefinitions declares every environment variable
 // location-group-journeys reads.
 func JourneyGroupingSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{locationStoreURLDefinition()}
+	return recordsaccess.SettingDefinitions()
 }
 
 // PhoneSegmentingSettingDefinitions declares every environment variable
 // location-segment-phone-points reads.
 func PhoneSegmentingSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{locationStoreURLDefinition()}
+	return recordsaccess.SettingDefinitions()
 }
 
 // NewPhoneSegmentingSettingsRegistry reads location-segment-phone-points' settings.
@@ -136,13 +122,11 @@ const (
 // command reads the events there and hands them to location-store, which
 // decides, so the service itself never holds the token.
 func CalendarMatchingSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{
-		locationStoreURLDefinition(),
-		{Key: SettingDashURL, EnvironmentVariable: "DASH_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://localhost:8101",
+	return append(recordsaccess.SettingDefinitions(),
+		servicesettings.Definition{Key: SettingDashURL, EnvironmentVariable: "DASH_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://localhost:8101",
 			Description: "Where dash answers: the calendars and their events are read from its /api/calendar/google routes."},
-		{Key: SettingDashToken, EnvironmentVariable: "DASH_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "dash's bearer token, sent only to DASH_URL and never printed."},
-	}
+		servicesettings.Definition{Key: SettingDashToken, EnvironmentVariable: "DASH_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString, Required: true,
+			Description: "dash's bearer token, sent only to DASH_URL and never printed."})
 }
 
 // NewCalendarMatchingSettingsRegistry reads location-match-calendar's

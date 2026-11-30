@@ -17,6 +17,12 @@
 // A run reads each channel from shortly before the last message the store
 // holds, so recent edits are caught; -full reads everything again, archived
 // threads included, and catches every edit.
+//
+// message-store and people-store answer inside llm-bridge-server, at its
+// /messages and /people addresses, reached through recordsaccess's three
+// settings: LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID (whose messages are filed). The bot's
+// Discord token comes from auth-store (AUTH_STORE_URL, AUTH_STORE_TOKEN).
 package main
 
 import (
@@ -35,6 +41,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -59,6 +66,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatal(err)
+	}
 	authStoreToken := settings.String(messages.SettingAuthStoreToken)
 	if authStoreToken == "" {
 		log.Fatal("AUTH_STORE_TOKEN is not set: the bot's Discord token is read from auth-store")
@@ -69,8 +80,8 @@ func main() {
 	}
 	run := &runner{
 		discord:        &discordClient{token: botToken, http: httpClient},
-		storeURL:       strings.TrimRight(settings.String(messages.SettingStoreURL), "/"),
-		peopleStoreURL: strings.TrimRight(settings.String(messages.SettingPeopleStoreURL), "/"),
+		storeURL:       access.StoreURL(recordsaccess.MessagesPath),
+		peopleStoreURL: access.StoreURL(recordsaccess.PeoplePath),
 		full:           *full,
 		reread:         *reread,
 		credentialID:   credentialID,
