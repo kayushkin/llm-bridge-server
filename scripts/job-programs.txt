@@ -1,0 +1,38 @@
+# The programs deploy.sh builds from this commit and installs into ~/bin,
+# beside the server: the job binaries scheduler jobs run, the multichat
+# command-line tools, and the import and pass programs of the connected
+# records. Each is a package folder in this repository; it is installed under
+# the folder's last name. A program here talks to the server's routes, so it
+# must come from the same commit as the server it calls.
+#
+# Blank lines and lines starting with # are skipped.
+
+# Worker jobs (internal/automation/workers).
+internal/automation/workers/autoworker/cmd/autoworker
+internal/automation/workers/autoworker-reviewer/cmd/autoworker-reviewer
+internal/automation/workers/kanban-dispatcher/cmd/kanban-dispatcher
+internal/automation/workers/kanban-scoper/cmd/kanban-scoper
+internal/automation/workers/kanban-curator/cmd/kanban-curator
+internal/automation/workers/kanban-classifier/cmd/kanban-classifier
+internal/automation/workers/email-classifier/cmd/email-classifier
+internal/automation/workers/reminder-coordinator/cmd/reminder-coordinator
+internal/automation/workers/spend-ceiling-guard/cmd/spend-ceiling-guard
+internal/automation/workers/ask/cmd/ask
+internal/automation/workers/demo-worker/cmd/demo-worker
+internal/automation/workers/demo-mail-generator/cmd/demo-mail-generator
+
+# multichat's command-line tools.
+internal/messaging/cmd/multichat-send
+internal/messaging/cmd/multichat-mcp
+
+# Connected records: importers and passes the scheduler runs.
+internal/connectedrecords/people/cmd/people-import-multichat
+internal/connectedrecords/messages/cmd/message-import-multichat
+internal/connectedrecords/photos/cmd/photo-import-messages
+internal/connectedrecords/photos/cmd/photo-match-people
+internal/connectedrecords/photos/cmd/photo-guess-face-groups
+internal/connectedrecords/possessions/cmd/possession-add-photos
+
+# Repositories and models.
+internal/repositories/gitactivity/cmd/work-graph-hook
+internal/agents/models/cmd/ms

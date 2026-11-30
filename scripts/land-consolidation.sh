@@ -23,7 +23,8 @@
 #                    background drop-in, restarts the unit and starts the
 #                    paused units
 #   switch-callers   service principals and their tokens, scheduler jobs,
-#                    tool rows, nginx, other units' drop-ins, programs in bin
+#                    tool rows, nginx, other units' drop-ins (deploy.sh, run
+#                    by start, installs the job programs into bin)
 #   verify           read-only: the bridge, every route group, row counts,
 #                    units, and callers still naming an absorbed port
 #   rollback         back to the standalone services; says what it costs
@@ -64,7 +65,14 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE PROGRAM_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY "
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE VERIFY_ROUTE FROZEN_REPOSITORY "
+# RETIRED_KEYS name settings a newer script no longer reads, each with what
+# took its place, so a settings file that still sets one is refused rather
+# than half followed.
+declare -A RETIRED_KEYS=(
+  [PROGRAM_INSTALL]="deploy.sh builds and installs the job programs listed in scripts/job-programs.txt, so the settings file no longer names them"
+  [REPOSITORY_DIRECTORY]="the programs it was the source of are built by deploy.sh from the repository it runs in"
+)
 REQUIRED_KEYS="LANDING_NAME STATE_DIRECTORY BACKUP_DIRECTORY LANDING_SERVER_BINARY BRIDGE_URL BRIDGE_UNIT BRIDGE_UNIT_SCOPE BRIDGE_DROP_IN_DIRECTORY BRIDGE_SETTINGS_DROP_IN BRIDGE_BACKGROUND_DROP_IN BRIDGE_SECRETS_FILE BRIDGE_START_COMMAND SERVICE_TOKEN_FILE SERVICE_TOKEN_VARIABLE OPERATOR_PRINCIPAL_ID RECORD_OWNER_PRINCIPAL_ID POSTGRES_URL_FILE POSTGRES_MAJOR_VERSION POSTGRES_DATA_DIRECTORY POSTGRES_SPACE_NEEDED_GIGABYTES STANDALONE_UNIT_SCOPE"
 
 read_settings() { # <file>
@@ -78,6 +86,7 @@ read_settings() { # <file>
     fi
     key="${BASH_REMATCH[1]}"
     value="${BASH_REMATCH[2]}"
+    [ -z "${RETIRED_KEYS[$key]+set}" ] || fail "$file line $number sets $key, which this script no longer reads: ${RETIRED_KEYS[$key]}"
     if [[ "$REPEATABLE_KEYS" == *" $key "* ]]; then
       SETTING_LIST[$key]+="$value"$'\n'
     else
@@ -761,9 +770,39 @@ copy_configuration() { # <target>
   chmod 700 "$1"
 }
 
+# job_programs_deploy_installs prints the name of each program deploy.sh
+# installs into the programs folder (scripts/job-programs.txt).
+job_programs_deploy_installs() {
+  local package
+  while IFS= read -r package; do
+    case "$package" in ''|'#'*) continue ;; esac
+    basename "$package"
+  done < "$SCRIPT_REPOSITORY/scripts/job-programs.txt"
+}
+
+# backup_programs keeps the programs deploy.sh will replace, so rollback can
+# put them back: deploy.sh keeps its own copy too, but only until five more
+# deploys have run.
+backup_programs() {
+  local target
+  [ -n "$(setting CALLER_PROGRAMS_DIRECTORY)" ] || return 0
+  target="$(state_directory)/programs-before"
+  if [ -d "$target" ]; then say "  kept: programs in $target"; return; fi
+  plan_or_do "copy the programs deploy.sh will replace in $(setting CALLER_PROGRAMS_DIRECTORY) into $target" copy_programs "$target"
+}
+
+copy_programs() { # <target>
+  local name
+  mkdir -p "$1" || return 1
+  while IFS= read -r name; do
+    if [ -f "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" ]; then cp -p "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" "$1/" || return 1; fi
+  done < <(job_programs_deploy_installs)
+}
+
 phase_backup() {
   say "Backups for $(setting LANDING_NAME) into $(setting BACKUP_DIRECTORY)"
   backup_configuration
+  backup_programs
   each_store backup_store "$GROUP"
   finish_plan
 }
@@ -1122,23 +1161,10 @@ write_caller_drop_in() { # <scope> <unit> <file name> <content with \n>
   unit_command "$1" daemon-reload && unit_command "$1" restart "$2"
 }
 
-install_program() { # <package folder in the repository> <destination>
-  local repository build
-  repository="$(setting REPOSITORY_DIRECTORY)"
-  build="$(state_directory)/programs/$(basename "$2")"
-  mkdir -p "$(state_directory)/programs-before"
-  [ -f "$2" ] && [ ! -f "$(state_directory)/programs-before/$(basename "$2")" ] && cp -p "$2" "$(state_directory)/programs-before/"
-  ( cd "$repository" && go build -o "$build" "./$1" ) || return 1
-  install -m 755 "$build" "$2"
-}
-
 phase_switch_callers() {
   local record
   say "Callers for $(setting LANDING_NAME)"
   if [ -n "$CONFIRMED" ]; then is_done start || fail "start the bridge first: the principals and tokens are its records"; fi
-  if [ -n "$(setting REPOSITORY_DIRECTORY)" ] && records PROGRAM_INSTALL | grep -q .; then
-    say "  The programs below are built from $(setting REPOSITORY_DIRECTORY) at $(git -C "$(setting REPOSITORY_DIRECTORY)" rev-parse --short HEAD 2>/dev/null)."
-  fi
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
@@ -1172,11 +1198,6 @@ phase_switch_callers() {
     split_fields "$record"
     plan_or_do "write drop-in ${FIELDS[2]} for ${FIELDS[1]} (${FIELDS[0]}) and restart it" write_caller_drop_in "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]}"
   done < <(records DROP_IN_WRITE)
-  while IFS= read -r record; do
-    [ -n "$record" ] || continue
-    split_fields "$record"
-    plan_or_do "build ${FIELDS[0]} and install it as ${FIELDS[1]} (the old one is kept in the state folder)" install_program "${FIELDS[0]}" "${FIELDS[1]}"
-  done < <(records PROGRAM_INSTALL)
   [ -n "$CONFIRMED" ] && mark_done switch-callers
   finish_plan
 }
@@ -1278,12 +1299,19 @@ remove_written_caller_drop_ins() { # <saved configuration folder>
   done < <(records DROP_IN_WRITE)
 }
 
+# restore_programs puts back each program deploy.sh replaced, and removes each
+# it installed where backup found none. Without backup's copies it does nothing.
 restore_programs() {
-  local program
-  for program in "$(state_directory)/programs-before"/*; do
-    [ -f "$program" ] || continue
-    install -m 755 "$program" "$(setting CALLER_PROGRAMS_DIRECTORY)/$(basename "$program")" || return 1
-  done
+  local before name
+  before="$(state_directory)/programs-before"
+  [ -d "$before" ] || return 0
+  while IFS= read -r name; do
+    if [ -f "$before/$name" ]; then
+      install -m 755 "$before/$name" "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" || return 1
+    else
+      rm -f "$(setting CALLER_PROGRAMS_DIRECTORY)/$name" || return 1
+    fi
+  done < <(job_programs_deploy_installs)
 }
 
 start_store_unit() {
@@ -1315,7 +1343,7 @@ phase_rollback() {
   fi
   plan_or_do "stop $(setting BRIDGE_UNIT)" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
   plan_or_do "put back the bridge binary, its drop-ins, nginx and the caller units saved by backup, and remove the secrets file" restore_configuration
-  plan_or_do "put back the programs switch-callers replaced" restore_programs
+  plan_or_do "put back the programs deploy.sh replaced, as backup kept them" restore_programs
   plan_or_do "reload the unit files" daemon_reload
   if [ "$(setting STANDALONE_UNIT_SCOPE)" != "$(setting BRIDGE_UNIT_SCOPE)" ]; then
     plan_or_do "reload the $(setting STANDALONE_UNIT_SCOPE) unit files" unit_command "$(setting STANDALONE_UNIT_SCOPE)" daemon-reload

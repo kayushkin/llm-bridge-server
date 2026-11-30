@@ -221,6 +221,7 @@ func TestAChangingPhaseWithoutYesOnlyPrintsItsPlan(t *testing.T) {
 	}
 	for _, want := range []string{
 		"would: copy " + filepath.Join(root, "data", "principal-store.db"),
+		"would: copy the programs deploy.sh will replace in " + filepath.Join(root, "callers"),
 		"Nothing was changed. Run again with --yes",
 	} {
 		if !strings.Contains(output, want) {
@@ -236,6 +237,22 @@ func TestAChangingPhaseWithoutYesOnlyPrintsItsPlan(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("backup without --yes wrote %d entries into the backup folder", len(entries))
+	}
+}
+
+// deploy.sh installs the job programs now; a settings file that still names
+// them for switch-callers is refused by name rather than half followed.
+func TestASettingsFileThatStillInstallsProgramsIsRefused(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(content)+"\nPROGRAM_INSTALL=internal/automation/workers/autoworker/cmd/autoworker :: "+filepath.Join(root, "callers", "autoworker")+"\n", 0o600)
+	output, err := runLanding(t, root, "check", settings)
+	if err == nil || !strings.Contains(output, "sets PROGRAM_INSTALL, which this script no longer reads: deploy.sh builds and installs the job programs") {
+		t.Fatalf("a settings file with PROGRAM_INSTALL was not refused: %v\n%s", err, output)
 	}
 }
 
