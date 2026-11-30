@@ -95,13 +95,25 @@ func scanDeployment(row deploymentScanner) (*Deployment, error) {
 	return &d, nil
 }
 
+// A deployment list returns defaultDeploymentsListed rows when the caller
+// names no limit, and refuses a limit above maximumDeploymentsListed rather
+// than cap it: a caller paging until a short page would read a capped page as
+// the last one and stop with rows unread.
+const (
+	defaultDeploymentsListed = 50
+	maximumDeploymentsListed = 500
+)
+
 // ListDeployments returns a repo's deployments, newest first.
 func (s *Store) ListDeployments(repoID int64, limit int) ([]Deployment, error) {
+	if limit > maximumDeploymentsListed {
+		return nil, fmt.Errorf("limit must be at most %d, got %d", maximumDeploymentsListed, limit)
+	}
 	if _, err := s.GetRepo(repoID); err != nil {
 		return nil, err
 	}
-	if limit <= 0 || limit > 500 {
-		limit = 50
+	if limit <= 0 {
+		limit = defaultDeploymentsListed
 	}
 	rows, err := s.db.Query(`SELECT `+deploymentColumns+` FROM deployments d JOIN repos r ON r.id=d.repo_id WHERE d.repo_id=$1 ORDER BY d.id DESC LIMIT $2`, repoID, limit)
 	if err != nil {

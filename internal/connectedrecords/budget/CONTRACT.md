@@ -10,7 +10,8 @@ schema `budget`, which the role `budget_module` owns (`Module()`); the server
 provisions and migrates it and hands the pool to `New(db)`.
 `llm-bridge-server import-budget -sqlite <file> -owner <principal id>`
 copies a standalone store's SQLite file in, keeping every id. Bodies are
-JSON, except an import, whose body is the file. Timestamps are epoch seconds;
+JSON, except an import, whose body is the file. A list `limit` above the route's maximum is
+a 400 naming the maximum, never a shorter page. Timestamps are epoch seconds;
 dates are `YYYY-MM-DD`; months are `YYYY-MM`. Errors are `{"error": "…"}`.
 
 ## Owners
@@ -184,8 +185,8 @@ is sorted.
 ## Category suggestions
 
 A model suggests; only the operator decides. `cmd/budget-suggest-categories`
-reads `GET /category-suggestions/candidates?before=` (wholly Uncategorized
-transactions with no pending suggestion, dated before `before` when given), offers every expense and income
+reads `GET /category-suggestions/candidates?before=&limit=` (wholly Uncategorized
+transactions with no pending suggestion, dated before `before` when given; `limit` ≤2000, default 200), offers every expense and income
 category by its path (`GET /category-paths`) plus "Needs the operator", and
 runs each batch as one `classification.run` operation on llm-bridge-server
 (role `best` by default) for a principal-store group. It records the answers
@@ -195,7 +196,7 @@ empty `category_id` means a person must decide. It writes no category itself. `-
 
 | Route | Does |
 |---|---|
-| `GET /category-suggestions?status=` | with each transaction's date, description, amount and account; statuses in `GET /vocabulary` |
+| `GET /category-suggestions?status=&limit=` | with each transaction's date, description, amount and account; statuses in `GET /vocabulary`. `limit` ≤5000, default 2000 |
 | `POST /category-suggestions/decisions` | `{decided_by, decisions: [{suggestion_id, action: accept\|reject, category_id}]}`. `decided_by` is required: who decided, in their words (dash writes the signed-in operator), kept on every suggestion it decides, so a category the operator chose can be told from one they let a model guess. Accept writes the suggested category, or `category_id` when given (status `edited`), onto the transaction's Uncategorized posting. A transaction someone already sorted or split is left alone and its suggestion goes `stale`. Deciding one that is not pending is a 409. All or nothing |
 
 A newer suggestion for a transaction supersedes its pending one; a rejected
@@ -291,7 +292,7 @@ an order older than the ledger has no charge here. `POST
 an import, and answers `{order_number, amount_and_date, unmatched}`.
 
 `GET /marketplace-orders?transaction_id=&unmatched=true&limit=&offset=`,
-newest first. Every transaction read carries `marketplace_orders` (the orders
+newest first; `limit` ≤1000, default 200. Every transaction read carries `marketplace_orders` (the orders
 it paid, with lines) and `links` (from it), so its chip can show what it
 bought. A line answers `possession_ids`, the `possession` links from it;
 possession-store writes those, and the possession points back at the

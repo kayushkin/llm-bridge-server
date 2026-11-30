@@ -842,11 +842,23 @@ func (s *Store) DeletePromptSection(sectionID int64, note string) (*PromptRender
 	return s.RenderPromptCollection(existing.CollectionID)
 }
 
+// A revision list returns defaultPromptRevisionsListed rows when the caller
+// names no limit, and refuses a limit above maximumPromptRevisionsListed
+// rather than cap it: a caller paging until a short page would read a capped
+// page as the last one and stop with rows unread.
+const (
+	defaultPromptRevisionsListed = 200
+	maximumPromptRevisionsListed = 1000
+)
+
 // ListPromptSectionRevisions returns history newest first. sectionID 0 means
 // the whole collection, deleted sections included.
 func (s *Store) ListPromptSectionRevisions(collectionID, sectionID int64, limit int) ([]PromptSectionRevision, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 200
+	if limit > maximumPromptRevisionsListed {
+		return nil, fmt.Errorf("limit must be at most %d, got %d", maximumPromptRevisionsListed, limit)
+	}
+	if limit <= 0 {
+		limit = defaultPromptRevisionsListed
 	}
 	query := `SELECT id, section_id, collection_id, operation, title, heading, body, tags, position, enabled, source, COALESCE(drift_id,0), COALESCE(note,''), created_at
 		FROM prompt_section_revisions WHERE collection_id=$1`

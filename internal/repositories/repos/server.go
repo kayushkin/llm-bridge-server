@@ -3,6 +3,7 @@ package repos
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -440,6 +441,10 @@ func (h *handler) listDeployments(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		if limit, err = strconv.Atoi(raw); err != nil || limit <= 0 {
 			writeErr(w, 400, "limit must be a positive integer")
+			return
+		}
+		if limit > maximumDeploymentsListed {
+			writeErr(w, 400, fmt.Sprintf("limit must be at most %d, got %d", maximumDeploymentsListed, limit))
 			return
 		}
 	}

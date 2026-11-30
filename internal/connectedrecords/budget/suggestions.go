@@ -102,8 +102,9 @@ func wholeUncategorizedPosting(q queryer, transactionID, uncategorized string) (
 // that are wholly Uncategorized and have no pending suggestion; with before
 // set ('YYYY-MM-DD'), only those dated earlier.
 func (s *Ledger) ListSuggestionCandidates(limit int, before string) ([]SuggestionCandidate, error) {
-	if limit <= 0 || limit > 2000 {
-		limit = 200
+	limit, err := pageLimit(limit, 200, 2000)
+	if err != nil {
+		return nil, err
 	}
 	if err := validDate("before", before, false); err != nil {
 		return nil, err
@@ -217,8 +218,9 @@ func (s *Ledger) ListSuggestions(status string, limit int) ([]CategorySuggestion
 			return nil, err
 		}
 	}
-	if limit <= 0 || limit > 5000 {
-		limit = 2000
+	limit, err := pageLimit(limit, 2000, 5000)
+	if err != nil {
+		return nil, err
 	}
 	paths, err := s.CategoryPaths()
 	if err != nil {

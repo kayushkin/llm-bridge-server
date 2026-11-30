@@ -185,8 +185,9 @@ const mergeColumns = `conversation_seq, owner_principal_id, source, source_ref, 
 // ListConversationMerges answers GET /conversation-merges in scope, newest
 // first; mergedInto narrows it to the conversations merged into one.
 func (s *Store) ListConversationMerges(ctx context.Context, scope ownership.Scope, mergedInto string, limit int) ([]ConversationMerge, error) {
-	if limit <= 0 || limit > 5000 {
-		limit = 500
+	limit, err := pageLimit(limit, 500, 5000)
+	if err != nil {
+		return nil, err
 	}
 	args := &arguments{}
 	condition, err := args.scope(scope, "owner_principal_id")

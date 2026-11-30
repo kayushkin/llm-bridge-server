@@ -1,6 +1,9 @@
 package repos
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -79,5 +82,34 @@ func TestDeploymentRefusesAShortShaAndAnUnknownRepo(t *testing.T) {
 	}
 	if err := s.RecordDeployment(9999, &Deployment{CommitSHA: shaA, DefaultBranch: "main", SourcePath: "/x"}); err == nil {
 		t.Fatal("recorded a deployment for a repo that does not exist")
+	}
+}
+
+// GET /deployments answers a limit above its maximum with a 400 naming the
+// maximum. It used to drop such a limit to 50, so a caller paging until a
+// short page read 50 rows as a repo's whole history.
+func TestDeploymentListRefusesALimitAboveItsMaximum(t *testing.T) {
+	s := openTest(t)
+	repo := deployableRepo(t, s, "dash")
+	for range 51 {
+		if err := s.RecordDeployment(repo, &Deployment{CommitSHA: shaA, Branch: "main", DefaultBranch: "main", SourcePath: "/repos/dash", OnDefault: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mux := http.NewServeMux()
+	RegisterHandlers(mux, s)
+	get := func(limit int) (int, string) {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/deployments?repo_id=%d&limit=%d", repo, limit), nil))
+		return recorder.Code, recorder.Body.String()
+	}
+	if status, body := get(maximumDeploymentsListed); status != http.StatusOK || strings.Count(body, `"commit_sha"`) != 51 {
+		t.Fatalf("limit=%d = %d, want all 51 rows: %.200s", maximumDeploymentsListed, status, body)
+	}
+	if status, body := get(maximumDeploymentsListed + 1); status != http.StatusBadRequest || !strings.Contains(body, fmt.Sprintf("at most %d", maximumDeploymentsListed)) {
+		t.Fatalf("limit=%d = %d %.200s, want a 400 naming the maximum", maximumDeploymentsListed+1, status, body)
+	}
+	if _, err := s.ListDeployments(repo, maximumDeploymentsListed+1); err == nil {
+		t.Fatal("ListDeployments above the maximum returned no error")
 	}
 }

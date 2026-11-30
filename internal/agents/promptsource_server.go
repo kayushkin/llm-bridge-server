@@ -3,6 +3,7 @@ package agents
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"sort"
@@ -301,13 +302,35 @@ func (h *handler) disablePromptOutput(w http.ResponseWriter, r *http.Request) {
 	h.setPromptOutputEnabled(w, r, false)
 }
 
+// promptRevisionListLimit reads a revision list's limit: 0 when the caller sent
+// none, so the store's default applies. A limit that is not a positive whole
+// number, or is above the maximum, is an error the caller sees.
+func promptRevisionListLimit(r *http.Request) (int, error) {
+	text := r.URL.Query().Get("limit")
+	if text == "" {
+		return 0, nil
+	}
+	limit, err := strconv.Atoi(text)
+	if err != nil || limit <= 0 {
+		return 0, fmt.Errorf("limit must be a positive whole number, got %q", text)
+	}
+	if limit > maximumPromptRevisionsListed {
+		return 0, fmt.Errorf("limit must be at most %d, got %d", maximumPromptRevisionsListed, limit)
+	}
+	return limit, nil
+}
+
 func (h *handler) listPromptCollectionRevisions(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r)
 	if err != nil {
 		writeErr(w, 400, "bad id")
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	limit, err := promptRevisionListLimit(r)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	revisions, err := h.s.ListPromptSectionRevisions(id, 0, limit)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -327,7 +350,11 @@ func (h *handler) listPromptSectionRevisions(w http.ResponseWriter, r *http.Requ
 		writeStoreErr(w, err, 500)
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	limit, err := promptRevisionListLimit(r)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	revisions, err := h.s.ListPromptSectionRevisions(collectionID, id, limit)
 	if err != nil {
 		writeErr(w, 500, err.Error())

@@ -30,6 +30,8 @@ A retired id (a superseded message, a merged conversation) is never handed out a
 
 ## Routes
 
+A list route with no `limit` returns its default; a `limit` above its maximum is a 400 naming the maximum, never a shorter page. `GET /conversation-days/{id}` returns every message of the day.
+
 | Route | What it does |
 |---|---|
 | `GET /health` | `{"status":"ok"}` when the database answers |
@@ -38,15 +40,15 @@ A retired id (a superseded message, a merged conversation) is never handed out a
 | `GET /messages` | messages in time order. `conversation` (repeatable; a merged id reads the conversation it merged into), `person`, `platform`, `source` and `source_ref` (the one message an importer filed under that ref, such as a Discord message id; `source_ref` alone is a 400), `after`, `before`, `q` (full text), `order=oldest\|newest`, `limit` (≤5000, default 500), `cursor` (the last page's `next`) |
 | `GET /messages/{id}/revisions` | every earlier version of a message, oldest first: `import_id`, `revised_at` and the whole `row` as it was before that import changed it |
 | `GET /messages/{id}` | one message; a superseded id is a 301 whose relative `Location` is the message that holds it now |
-| `GET /superseded-messages` | retired rows, newest first, each with its whole old row as `row`. `superseded_by`, `limit` |
+| `GET /superseded-messages` | retired rows, newest first, each with its whole old row as `row`. `superseded_by`, `limit` (≤5000, default 500) |
 | `GET /accounts` | accounts of ours, the user's own first: `id` (`message_account_000001`), `platform`, `handle` (the user id there), `display_name`, `kind` (`GET /vocabulary` `account_kinds`: `user`, `bot`) |
 | `GET /accounts/{id}` | one account |
 | `POST /accounts` | `{"platform","handle","display_name","kind"}`: the account with that platform and handle, made if new; an empty display name keeps the stored one |
-| `GET /conversations` | most recently active first. `account` (the conversations with a participant of the account's handle on its platform), `person`, `platform`, `q` (title or participant name), `limit` |
+| `GET /conversations` | most recently active first. `account` (the conversations with a participant of the account's handle on its platform), `person`, `platform`, `q` (title or participant name), `limit` (≤5000, default 500) |
 | `GET /conversations/{id}` | one conversation, participants and message summary; a merged id is a 301 whose relative `Location` is the conversation it merged into |
-| `GET /conversation-merges` | merged conversations, newest first, each with its whole old row and participants as `row`. `merged_into`, `limit` |
+| `GET /conversation-merges` | merged conversations, newest first, each with its whole old row and participants as `row`. `merged_into`, `limit` (≤5000, default 500) |
 | `PATCH /conversations/{id}/participants/{handle}` | `{"person_id":"person_000001"}` names the handle's person; `""` clears it |
-| `GET /conversation-days` | `conversation`, `journal_entry`, `person`, `from`, `to` (YYYY-MM-DD), `limit`; `involved=true` keeps only days the user took part in. Each day says its `involvement` (`GET /vocabulary` `day_involvements`): `direct` (not a group), `participated` (the user wrote that day), `addressed` (someone replied to them or mentioned them, Discord `<@id>`), or `none` |
+| `GET /conversation-days` | `conversation`, `journal_entry`, `person`, `from`, `to` (YYYY-MM-DD), `limit` (≤10000, default 1000); `involved=true` keeps only days the user took part in. Each day says its `involvement` (`GET /vocabulary` `day_involvements`): `direct` (not a group), `participated` (the user wrote that day), `addressed` (someone replied to them or mentioned them, Discord `<@id>`), or `none` |
 | `GET /conversation-days/{id}` | the day, its conversation and its messages |
 | `POST /conversation-days/journal-entries` | `[{"journal_source","journal_source_ref","journal_entry_id"}]`: records which journal entry held each day's transcript; answers `linked` and `unmatched` |
 | `GET /activity` | message counts per time bucket. `group_by=person\|conversation\|platform`, `interval=day\|week\|month\|year`, `time_zone` (IANA, required), `person`, `after`, `before`; `involved=true` leaves out a group's messages on local days (in `time_zone`) the user neither wrote in it nor was replied to or mentioned, judged from the messages, so chats with no conversation days count the same way, so a channel the user only belonged to does not fill a timeline |

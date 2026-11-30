@@ -1192,9 +1192,9 @@ func (s *Ledger) ListTransactions(filter TransactionFilter) ([]Transaction, erro
 		like := "%" + filter.Query + "%"
 		where = append(where, `(t.description ILIKE `+args.add(like)+` OR t.memo ILIKE `+args.add(like)+`)`)
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > 1000 {
-		limit = 200
+	limit, err := pageLimit(filter.Limit, 200, 1000)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.Query(`SELECT t.id, t.occurred_on, t.status, COALESCE(t.payee_id,''), t.description, t.memo, t.created_at, t.updated_at
 		FROM transactions t WHERE `+strings.Join(where, " AND ")+` ORDER BY t.occurred_on DESC, t.seq DESC LIMIT `+args.add(limit)+` OFFSET `+args.add(filter.Offset), args.values...)

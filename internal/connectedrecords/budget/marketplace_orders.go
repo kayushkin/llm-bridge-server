@@ -268,9 +268,11 @@ func (s *Ledger) ListMarketplaceOrders(filter MarketplaceOrderFilter) ([]Marketp
 	if filter.Unmatched {
 		conditions = append(conditions, "transaction_id IS NULL")
 	}
-	if filter.Limit <= 0 || filter.Limit > 1000 {
-		filter.Limit = 200
+	limit, err := pageLimit(filter.Limit, 200, 1000)
+	if err != nil {
+		return nil, err
 	}
+	filter.Limit = limit
 	return s.marketplaceOrders(`WHERE `+strings.Join(conditions, " AND ")+` ORDER BY ordered_at DESC, seq DESC LIMIT `+arguments.add(filter.Limit)+` OFFSET `+arguments.add(filter.Offset), arguments.values...)
 }
 

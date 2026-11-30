@@ -66,9 +66,11 @@ func scanMessage(rows interface{ Scan(...any) error }) (Message, int64, error) {
 // ListMessages answers GET /messages in scope: messages in time order, paged
 // by a cursor of the last row's time and number.
 func (s *Store) ListMessages(ctx context.Context, scope ownership.Scope, filter MessageFilter) (MessagePage, error) {
-	if filter.Limit <= 0 || filter.Limit > 5000 {
-		filter.Limit = 500
+	limit, err := pageLimit(filter.Limit, 500, 5000)
+	if err != nil {
+		return MessagePage{}, err
 	}
+	filter.Limit = limit
 	empty := MessagePage{Messages: []Message{}}
 	args := &arguments{}
 	condition, err := args.scope(scope, "m.owner_principal_id")
@@ -253,9 +255,11 @@ type ConversationFilter struct {
 // ListConversations answers GET /conversations in scope, most recently
 // active first.
 func (s *Store) ListConversations(ctx context.Context, scope ownership.Scope, filter ConversationFilter) ([]Conversation, error) {
-	if filter.Limit <= 0 || filter.Limit > 5000 {
-		filter.Limit = 500
+	limit, err := pageLimit(filter.Limit, 500, 5000)
+	if err != nil {
+		return nil, err
 	}
+	filter.Limit = limit
 	args := &arguments{}
 	condition, err := args.scope(scope, "c.owner_principal_id")
 	if err != nil {
@@ -424,9 +428,11 @@ type DayFilter struct {
 // ListConversationDays answers GET /conversation-days in scope, in day
 // order.
 func (s *Store) ListConversationDays(ctx context.Context, scope ownership.Scope, filter DayFilter) ([]ConversationDay, error) {
-	if filter.Limit <= 0 || filter.Limit > 10000 {
-		filter.Limit = 1000
+	limit, err := pageLimit(filter.Limit, 1000, 10000)
+	if err != nil {
+		return nil, err
 	}
+	filter.Limit = limit
 	args := &arguments{}
 	condition, err := args.scope(scope, "d.owner_principal_id")
 	if err != nil {
@@ -500,11 +506,21 @@ func (s *Store) GetConversationDay(ctx context.Context, scope ownership.Scope, i
 	if err != nil {
 		return ConversationDayWithMessages{}, err
 	}
-	page, err := s.ListMessages(ctx, owner, MessageFilter{ConversationIDs: []string{day.ConversationID}, After: day.StartsAt, Before: day.EndsAt, Limit: 5000})
-	if err != nil {
-		return ConversationDayWithMessages{}, err
+	// Read every page: a day can hold more messages than one page carries.
+	var messages []Message
+	cursor := ""
+	for {
+		page, err := s.ListMessages(ctx, owner, MessageFilter{ConversationIDs: []string{day.ConversationID}, After: day.StartsAt, Before: day.EndsAt, Limit: 5000, Cursor: cursor})
+		if err != nil {
+			return ConversationDayWithMessages{}, err
+		}
+		messages = append(messages, page.Messages...)
+		if page.Next == "" {
+			break
+		}
+		cursor = page.Next
 	}
-	return ConversationDayWithMessages{ConversationDay: day, Conversation: conversation, Messages: page.Messages}, nil
+	return ConversationDayWithMessages{ConversationDay: day, Conversation: conversation, Messages: messages}, nil
 }
 
 // involvedGroupDays maps every group conversation in scope to the local
@@ -825,8 +841,9 @@ func scanSuperseded(row interface{ Scan(...any) error }) (SupersededMessage, err
 // retirement first; supersededBy narrows it to the rows one message
 // replaced.
 func (s *Store) ListSupersededMessages(ctx context.Context, scope ownership.Scope, supersededBy string, limit int) ([]SupersededMessage, error) {
-	if limit <= 0 || limit > 5000 {
-		limit = 500
+	limit, err := pageLimit(limit, 500, 5000)
+	if err != nil {
+		return nil, err
 	}
 	args := &arguments{}
 	condition, err := args.scope(scope, "owner_principal_id")

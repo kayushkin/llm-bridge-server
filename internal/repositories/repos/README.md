@@ -172,7 +172,7 @@ next agent sees what is live before it builds.
 | Route | |
 |---|---|
 | `POST /repos/{id}/deployments` | Record one. `commit_sha` must be the full 40 characters. `refusals` lists what the gate objected to; a non-empty list requires `override_reason`, and a reason with nothing refused is a 400. |
-| `GET /deployments?repo_id=` | One repo's history, newest first (`limit`, default 50). |
+| `GET /deployments?repo_id=` | One repo's history, newest first (`limit`, default 50, at most 500; a larger limit is a 400 naming 500, never a shorter page). |
 | `GET /deployments/latest` | The newest deployment of every repo that has one. |
 
 There is no PUT and no DELETE. This is durable fact about a repo, not the
