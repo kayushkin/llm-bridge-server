@@ -22,7 +22,9 @@
 #                    wait for it; --background-work instead writes the
 #                    background drop-in, restarts the unit and starts the
 #                    paused units
-#   switch-callers   service principals and their tokens, scheduler jobs,
+#   switch-callers   service principals and their tokens, narrow principals
+#                    for one job's sessions, scheduler jobs, host prompt
+#                    sections,
 #                    tool rows, nginx, other units' drop-ins, other programs'
 #                    settings files, nginx sites a repository renders from
 #                    those files (deploy.sh, run by start, installs the job
@@ -67,7 +69,7 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE NGINX_SITE_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL NARROW_SERVICE_PRINCIPAL SCHEDULER_JOB_SESSION_PRINCIPAL PROMPT_SECTION_REWRITE SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE NGINX_SITE_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
 # RETIRED_KEYS name settings a newer script no longer reads, each with what
 # took its place, so a settings file that still sets one is refused rather
 # than half followed.
@@ -750,6 +752,8 @@ phase_check() {
   step "secrets"; check_secrets
   step "known blockers"; check_known_blockers
   step "scheduler job rewrites"; check_scheduler_job_rewrites
+  step "narrow service principals"; check_narrow_service_principals
+  step "host prompt rewrites"; check_prompt_section_rewrites
   step "deploy freeze"; check_freeze
   step "nginx site installers"; check_nginx_site_installers
   step "callers"; check_callers
@@ -1207,6 +1211,144 @@ check_scheduler_job_rewrites() {
 
 slug() { printf '%s' "$1" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9-'; }
 
+# A NARROW_SERVICE_PRINCIPAL record (<display name> :: <grant>[,<grant>…],
+# each grant relation/resource_type/resource_id) is a service principal that
+# is not an administrator and holds only the grants listed. It gets no token
+# file: it is for a scheduler job's sessions (SCHEDULER_JOB_SESSION_PRINCIPAL),
+# whose agents hold their session's own token for it.
+NARROW_GRANT_PATTERN='^[a-z_]+/[a-z_]+/[^/,[:space:]]+$'
+
+check_narrow_service_principals() {
+  local record grant names=" "
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    if [ "${#FIELDS[@]}" -ne 2 ]; then block "NARROW_SERVICE_PRINCIPAL has 2 fields, not ${#FIELDS[@]}: $record"; continue; fi
+    names+="${FIELDS[0]} "
+    while IFS= read -r grant; do
+      [[ "$grant" =~ $NARROW_GRANT_PATTERN ]] || block "${FIELDS[0]}: '$grant' is not relation/resource_type/resource_id"
+    done < <(tr ',' '\n' <<< "${FIELDS[1]}")
+    ok "${FIELDS[0]}: not an administrator, holding only ${FIELDS[1]}"
+  done < <(records NARROW_SERVICE_PRINCIPAL)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    if [[ "$names" != *" ${FIELDS[1]} "* ]]; then
+      block "scheduler_job_$(printf '%06d' "${FIELDS[0]}") is to run as '${FIELDS[1]}', which no NARROW_SERVICE_PRINCIPAL record names"
+    else
+      ok "scheduler_job_$(printf '%06d' "${FIELDS[0]}")'s sessions will run as ${FIELDS[1]}"
+    fi
+  done < <(records SCHEDULER_JOB_SESSION_PRINCIPAL)
+}
+
+make_narrow_service_principal() { # <display name> <grants>
+  local name="$1" grants="$2" id_file principal_id grant relation resource_type resource_id held
+  id_file="$(state_directory)/principals/$(slug "$name")"
+  mkdir -p "$(dirname "$id_file")"
+  if [ -f "$id_file" ]; then
+    principal_id="$(cat "$id_file")"
+  else
+    principal_id="$(bridge POST /principals/principals "$(jq -n --arg name "$name" '{kind: "service", display_name: $name}')" | jq -r '.id')" || return 1
+    [[ "$principal_id" == principal_* ]] || return 1
+    printf '%s\n' "$principal_id" > "$id_file"
+  fi
+  held="$(bridge GET "/grants/grants?principal_id=$principal_id")" || return 1
+  while IFS= read -r grant; do
+    [ -n "$grant" ] || continue
+    IFS=/ read -r relation resource_type resource_id <<< "$grant"
+    if jq -e --arg r "$relation" --arg t "$resource_type" --arg i "$resource_id" \
+        '[.[]? // .grants[]? | select(.relation == $r and .resource_type == $t and .resource_id == $i and (.revoked_at // 0) == 0)] | length > 0' <<< "$held" >/dev/null; then
+      continue
+    fi
+    bridge POST /grants/grants "$(jq -n --arg p "$principal_id" --arg r "$relation" --arg t "$resource_type" --arg i "$resource_id" \
+      '{principal_id: $p, relation: $r, resource_type: $t, resource_id: $i, note: "consolidation landing: a narrow principal for one scheduler job"}')" >/dev/null || return 1
+  done < <(tr ',' '\n' <<< "$grants")
+  say "    $name is $principal_id, holding only $grants"
+}
+
+# set_scheduler_job_session_principal makes a job's sessions run as a narrow
+# principal made above, by the job's session_principal_id.
+set_scheduler_job_session_principal() { # <job id> <narrow principal display name>
+  local id_file principal_id job
+  id_file="$(state_directory)/principals/$(slug "$2")"
+  [ -f "$id_file" ] || { say "    no principal '$2' was made (NARROW_SERVICE_PRINCIPAL)"; return 1; }
+  principal_id="$(cat "$id_file")"
+  job="$(bridge GET "/scheduler/api/jobs/$1")" || return 1
+  if [ "$(jq -r '.session_principal_id // ""' <<< "$job")" = "$principal_id" ]; then
+    say "    scheduler_job_$(printf '%06d' "$1") runs as $principal_id already (done before?)"
+    return 0
+  fi
+  bridge PATCH "/scheduler/api/jobs/$1" "$(jq -n --arg p "$principal_id" '{session_principal_id: $p}')" >/dev/null
+}
+
+# A PROMPT_SECTION_REWRITE record (<section id> :: body) names two host-local
+# files in PROMPT_SECTION_REWRITE_DIRECTORY: prompt_section_<id>.body.before,
+# the section's body today, and .after, what switch-callers writes through
+# PUT /prompt-sections/{id}. The host prompt names the standalone stores'
+# addresses, so it changes in the same sitting as the stores move. Files, not
+# settings lines, for the same reasons as the scheduler job rewrites.
+prompt_rewrite_file_of() { # <section id> <before|after>
+  printf '%s/prompt_section_%s.body.%s' "$(setting PROMPT_SECTION_REWRITE_DIRECTORY)" "$1" "$2"
+}
+
+# live_prompt_section <id>: the section as the bridge's prompt source answers
+# it, or a failure when no collection holds it.
+live_prompt_section() {
+  bridge GET /prompt-collections | jq -e --argjson id "$1" '[.[].sections[] | select(.id == $id)] | first // empty'
+}
+
+check_prompt_section_rewrites() {
+  local record id before after section live
+  records PROMPT_SECTION_REWRITE | grep -q . || return 0
+  if [ -z "$(setting PROMPT_SECTION_REWRITE_DIRECTORY)" ]; then block "PROMPT_SECTION_REWRITE records need PROMPT_SECTION_REWRITE_DIRECTORY"; return; fi
+  make_run_directory
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    id="${FIELDS[0]}"
+    [[ "$id" =~ ^[0-9]+$ ]] || { block "prompt section '$id' is not a number"; continue; }
+    [ "${FIELDS[1]:-}" = body ] || { block "prompt section $id: only its body is rewritten, not '${FIELDS[1]:-}'"; continue; }
+    before="$(prompt_rewrite_file_of "$id" before)" after="$(prompt_rewrite_file_of "$id" after)"
+    if [ ! -f "$before" ] || [ ! -f "$after" ]; then block "prompt section $id: no $before or $after"; continue; fi
+    if ! section="$( (live_prompt_section "$id") 2>/dev/null)"; then
+      warn "prompt section $id: the bridge's prompt source does not answer it, so its body is unchecked"
+      continue
+    fi
+    live="$(jq -j '.body' <<< "$section"; printf x)"
+    if [ "$live" = "$(cat "$before"; printf x)" ]; then
+      ok "prompt section $id ($(jq -r .title <<< "$section")) still matches the text its rewrite was written against"
+    elif [ "$live" = "$(cat "$after"; printf x)" ]; then
+      ok "prompt section $id ($(jq -r .title <<< "$section")) holds its new text already"
+    else
+      block "prompt section $id ($(jq -r .title <<< "$section")) changed since $before was taken; write its .after again from the live text"
+    fi
+  done < <(records PROMPT_SECTION_REWRITE)
+}
+
+# rewrite_prompt_section writes a section's .after body through the bridge,
+# keeping its level, title, tags, position and enabled flag, but only while it
+# holds the .before body: a section someone edited since is refused.
+rewrite_prompt_section() { # <section id>
+  local section before after live
+  before="$(prompt_rewrite_file_of "$1" before)" after="$(prompt_rewrite_file_of "$1" after)"
+  section="$(live_prompt_section "$1")" || { say "    no collection holds prompt section $1"; return 1; }
+  live="$(jq -j '.body' <<< "$section"; printf x)"
+  if [ "$live" = "$(cat "$after"; printf x)" ]; then say "    prompt section $1 holds its new body already (done before?)"; return 0; fi
+  if [ "$live" != "$(cat "$before"; printf x)" ]; then
+    say "    prompt section $1's body is neither $before nor $after; someone edited it, so it is left alone"
+    return 1
+  fi
+  bridge PUT "/prompt-sections/$1" "$(jq --rawfile body "$after" \
+    '{level, title, body: $body, tags, position, enabled, note: "consolidation landing: the stores moved into llm-bridge-server"}' <<< "$section")" >/dev/null
+}
+
+prompt_rewrite_summary() { # <section id>
+  local differences
+  differences="$(diff "$(prompt_rewrite_file_of "$1" before)" "$(prompt_rewrite_file_of "$1" after)" 2>/dev/null)"
+  printf '%s lines out, %s in; diff -u %s %s' "$(grep -c '^<' <<< "$differences")" "$(grep -c '^>' <<< "$differences")" \
+    "$(prompt_rewrite_file_of "$1" before)" "$(prompt_rewrite_file_of "$1" after)"
+}
+
 make_service_principal() { # <display name> <token file> <start sessions as: yes|no> [acts for the records' owner: yes|no]
   local name="$1" token_file="$2" start_as="$3" records_owner="${4:-no}" id_file principal_id response
   id_file="$(state_directory)/principals/$(slug "$name")"
@@ -1369,6 +1511,11 @@ phase_switch_callers() {
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
+    plan_or_do "service principal '${FIELDS[0]}', not an administrator, holding only ${FIELDS[1]}" make_narrow_service_principal "${FIELDS[0]}" "${FIELDS[1]}"
+  done < <(records NARROW_SERVICE_PRINCIPAL)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
     plan_or_do "switch scheduler_job_$(printf '%06d' "${FIELDS[0]}") off: ${FIELDS[1]}" disable_scheduler_job "${FIELDS[0]}"
   done < <(records SCHEDULER_JOB_DISABLE)
   while IFS= read -r record; do
@@ -1381,6 +1528,16 @@ phase_switch_callers() {
     split_fields "$record"
     plan_or_do "rewrite scheduler_job_$(printf '%06d' "${FIELDS[0]}")'s ${FIELDS[1]} ($(rewrite_summary "${FIELDS[0]}" "${FIELDS[1]}"))" rewrite_scheduler_job "${FIELDS[0]}" "${FIELDS[1]}"
   done < <(records SCHEDULER_JOB_REWRITE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "run scheduler_job_$(printf '%06d' "${FIELDS[0]}")'s sessions as '${FIELDS[1]}', not the operator" set_scheduler_job_session_principal "${FIELDS[0]}" "${FIELDS[1]}"
+  done < <(records SCHEDULER_JOB_SESSION_PRINCIPAL)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "rewrite host prompt section ${FIELDS[0]}'s body ($(prompt_rewrite_summary "${FIELDS[0]}"))" rewrite_prompt_section "${FIELDS[0]}"
+  done < <(records PROMPT_SECTION_REWRITE)
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
