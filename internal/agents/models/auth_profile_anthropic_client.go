@@ -1,4 +1,4 @@
-package aiauth
+package models
 
 import (
 	"strings"
@@ -10,7 +10,7 @@ import (
 // AnthropicClient returns an authenticated *anthropic.Client.
 // OAuth tokens (sk-ant-oat01-*) use Bearer auth with required beta headers.
 // API keys (sk-ant-api03-*) use x-api-key header.
-func (s *Store) AnthropicClient() (*anthropic.Client, error) {
+func (s *AuthProfileStore) AnthropicClient() (*anthropic.Client, error) {
 	key, err := s.ResolveKey("anthropic")
 	if err != nil {
 		return nil, err

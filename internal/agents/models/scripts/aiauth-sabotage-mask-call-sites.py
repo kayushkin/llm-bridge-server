@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score whether anything notices when `aiauth status` stops masking a credential.
 
-`MaskKey` lives in the root package and is pinned there by `TestMaskKey`. That test
+`MaskKey` lives in the models package and is pinned there by `TestMaskKey`. That test
 holds the *helper*. It cannot hold the three *call sites* in `cmd/aiauth/main.go`,
 which are the lines that decide whether a real secret reaches the terminal.
 
@@ -30,27 +30,27 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 MAIN = "cmd/aiauth/main.go"
-RESOLVE = "resolve.go"
+RESOLVE = "auth_profile_resolve_key.go"
 
 # name -> (relative file, needle, replacement, must_redden, why)
 ARMS = {
     "oauth-site-unmasked": (
         MAIN,
-        "masked = aiauth.MaskKey(c.Access)",
+        "masked = models.MaskKey(c.Access)",
         "masked = c.Access",
         True,
         "the oauth access token reaches the terminal in full",
     ),
     "token-site-unmasked": (
         MAIN,
-        "masked = aiauth.MaskKey(c.Token)",
+        "masked = models.MaskKey(c.Token)",
         "masked = c.Token",
         True,
         "the bearer token reaches the terminal in full",
     ),
     "apikey-site-unmasked": (
         MAIN,
-        "masked = aiauth.MaskKey(c.Key)",
+        "masked = models.MaskKey(c.Key)",
         "masked = c.Key",
         True,
         "the api key reaches the terminal in full",

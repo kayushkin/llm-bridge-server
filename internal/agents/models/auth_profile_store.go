@@ -1,4 +1,4 @@
-package aiauth
+package models
 
 import (
 	"encoding/json"
@@ -8,44 +8,44 @@ import (
 	"sync"
 )
 
-// AuthStore is the on-disk format for auth-profiles.json.
-type AuthStore struct {
-	Version    int                       `json:"version"`
-	Profiles   map[string]*Credential    `json:"profiles"`
-	LastGood   map[string]string         `json:"lastGood,omitempty"`
-	UsageStats map[string]*UsageStats    `json:"usageStats,omitempty"`
+// AuthProfilesFile is the on-disk format for auth-profiles.json.
+type AuthProfilesFile struct {
+	Version               int                               `json:"version"`
+	Profiles              map[string]*AuthProfileCredential `json:"profiles"`
+	LastGood              map[string]string                 `json:"lastGood,omitempty"`
+	AuthProfileUsageStats map[string]*AuthProfileUsageStats `json:"usageStats,omitempty"`
 }
 
-// UsageStats tracks per-profile usage.
-type UsageStats struct {
+// AuthProfileUsageStats tracks per-profile usage.
+type AuthProfileUsageStats struct {
 	LastUsed      int64 `json:"lastUsed,omitempty"`
 	ErrorCount    int   `json:"errorCount,omitempty"`
 	LastFailureAt int64 `json:"lastFailureAt,omitempty"`
 }
 
-// Store manages reading/writing auth profiles.
-type Store struct {
+// AuthProfileStore manages reading/writing auth profiles.
+type AuthProfileStore struct {
 	mu   sync.Mutex
 	path string
-	data *AuthStore
+	data *AuthProfilesFile
 }
 
-// DefaultStore loads from the default OpenClaw auth-profiles.json path.
-func DefaultStore() *Store {
+// DefaultAuthProfileStore loads from the default OpenClaw auth-profiles.json path.
+func DefaultAuthProfileStore() *AuthProfileStore {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return &Store{path: "", data: &AuthStore{Version: 1, Profiles: make(map[string]*Credential)}}
+		return &AuthProfileStore{path: "", data: &AuthProfilesFile{Version: 1, Profiles: make(map[string]*AuthProfileCredential)}}
 	}
 	p := filepath.Join(home, ".openclaw", "agents", "main", "agent", "auth-profiles.json")
-	s, _ := NewStore(p)
+	s, _ := NewAuthProfileStore(p)
 	return s
 }
 
-// NewStore loads auth profiles from the given path.
-func NewStore(path string) (*Store, error) {
-	s := &Store{
+// NewAuthProfileStore loads auth profiles from the given path.
+func NewAuthProfileStore(path string) (*AuthProfileStore, error) {
+	s := &AuthProfileStore{
 		path: path,
-		data: &AuthStore{Version: 1, Profiles: make(map[string]*Credential)},
+		data: &AuthProfilesFile{Version: 1, Profiles: make(map[string]*AuthProfileCredential)},
 	}
 	if err := s.load(); err != nil && !os.IsNotExist(err) {
 		return s, err
@@ -54,28 +54,28 @@ func NewStore(path string) (*Store, error) {
 }
 
 // Path returns the store file path.
-func (s *Store) Path() string { return s.path }
+func (s *AuthProfileStore) Path() string { return s.path }
 
 // Profiles returns all profiles (not a copy — do not modify without lock).
-func (s *Store) Profiles() map[string]*Credential {
+func (s *AuthProfileStore) Profiles() map[string]*AuthProfileCredential {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.data.Profiles
 }
 
 // SetProfile adds or updates a profile and saves.
-func (s *Store) SetProfile(name string, cred *Credential) error {
+func (s *AuthProfileStore) SetProfile(name string, cred *AuthProfileCredential) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.data.Profiles == nil {
-		s.data.Profiles = make(map[string]*Credential)
+		s.data.Profiles = make(map[string]*AuthProfileCredential)
 	}
 	s.data.Profiles[name] = cred
 	return s.save()
 }
 
 // DeleteProfile removes a profile and saves.
-func (s *Store) DeleteProfile(name string) error {
+func (s *AuthProfileStore) DeleteProfile(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.data.Profiles == nil {
@@ -86,11 +86,11 @@ func (s *Store) DeleteProfile(name string) error {
 }
 
 // ProfilesForProvider returns all credentials for a given provider, sorted by priority.
-func (s *Store) ProfilesForProvider(provider string) []*Credential {
+func (s *AuthProfileStore) ProfilesForProvider(provider string) []*AuthProfileCredential {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var oauth, tokens, apiKeys []*Credential
+	var oauth, tokens, apiKeys []*AuthProfileCredential
 	for _, c := range s.data.Profiles {
 		if c.Provider != provider {
 			continue
@@ -104,14 +104,14 @@ func (s *Store) ProfilesForProvider(provider string) []*Credential {
 			apiKeys = append(apiKeys, c)
 		}
 	}
-	result := make([]*Credential, 0, len(oauth)+len(tokens)+len(apiKeys))
+	result := make([]*AuthProfileCredential, 0, len(oauth)+len(tokens)+len(apiKeys))
 	result = append(result, oauth...)
 	result = append(result, tokens...)
 	result = append(result, apiKeys...)
 	return result
 }
 
-func (s *Store) load() error {
+func (s *AuthProfileStore) load() error {
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		return err
@@ -119,7 +119,7 @@ func (s *Store) load() error {
 	return json.Unmarshal(data, s.data)
 }
 
-func (s *Store) save() error {
+func (s *AuthProfileStore) save() error {
 	data, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err
@@ -132,14 +132,14 @@ func (s *Store) save() error {
 }
 
 // Reload re-reads the store from disk.
-func (s *Store) Reload() error {
+func (s *AuthProfileStore) Reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.load()
 }
 
 // UpdateProfile updates a profile in-place and saves. Thread-safe.
-func (s *Store) UpdateProfile(name string, cred *Credential) error {
+func (s *AuthProfileStore) UpdateProfile(name string, cred *AuthProfileCredential) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data.Profiles[name] = cred
@@ -147,7 +147,7 @@ func (s *Store) UpdateProfile(name string, cred *Credential) error {
 }
 
 // FindProfileName returns the profile name for a credential pointer.
-func (s *Store) FindProfileName(cred *Credential) string {
+func (s *AuthProfileStore) FindProfileName(cred *AuthProfileCredential) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for name, c := range s.data.Profiles {

@@ -1,4 +1,4 @@
-package aiauth
+package models
 
 import (
 	"encoding/json"
@@ -12,12 +12,12 @@ func TestStoreReadWrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth-profiles.json")
 
-	store, err := NewStore(path)
+	store, err := NewAuthProfileStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cred := &Credential{
+	cred := &AuthProfileCredential{
 		Type:     "api_key",
 		Provider: "anthropic",
 		Key:      "sk-test-key-123",
@@ -27,7 +27,7 @@ func TestStoreReadWrite(t *testing.T) {
 	}
 
 	// Re-read
-	store2, err := NewStore(path)
+	store2, err := NewAuthProfileStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +44,9 @@ func TestCredentialOrdering(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth-profiles.json")
 
-	data := &AuthStore{
+	data := &AuthProfilesFile{
 		Version: 1,
-		Profiles: map[string]*Credential{
+		Profiles: map[string]*AuthProfileCredential{
 			"anthropic:key": {Type: "api_key", Provider: "anthropic", Key: "api-key-1"},
 			"anthropic:tok": {Type: "token", Provider: "anthropic", Token: "token-1"},
 			"anthropic:oa":  {Type: "oauth", Provider: "anthropic", Access: "oauth-1", Expires: time.Now().Add(time.Hour).UnixMilli()},
@@ -55,7 +55,7 @@ func TestCredentialOrdering(t *testing.T) {
 	raw, _ := json.Marshal(data)
 	os.WriteFile(path, raw, 0600)
 
-	store, _ := NewStore(path)
+	store, _ := NewAuthProfileStore(path)
 	key, err := store.ResolveKey("anthropic")
 	if err != nil {
 		t.Fatal(err)
@@ -69,9 +69,9 @@ func TestEnvVarPriority(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth-profiles.json")
 
-	data := &AuthStore{
+	data := &AuthProfilesFile{
 		Version: 1,
-		Profiles: map[string]*Credential{
+		Profiles: map[string]*AuthProfileCredential{
 			"anthropic:key": {Type: "api_key", Provider: "anthropic", Key: "stored-key"},
 		},
 	}
@@ -79,7 +79,7 @@ func TestEnvVarPriority(t *testing.T) {
 	os.WriteFile(path, raw, 0600)
 
 	t.Setenv("ANTHROPIC_API_KEY", "env-key")
-	store, _ := NewStore(path)
+	store, _ := NewAuthProfileStore(path)
 	key, err := store.ResolveKey("anthropic")
 	if err != nil {
 		t.Fatal(err)
@@ -93,9 +93,9 @@ func TestExpiredTokenSkipped(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth-profiles.json")
 
-	data := &AuthStore{
+	data := &AuthProfilesFile{
 		Version: 1,
-		Profiles: map[string]*Credential{
+		Profiles: map[string]*AuthProfileCredential{
 			"anthropic:tok": {Type: "token", Provider: "anthropic", Token: "expired-token", Expires: time.Now().Add(-time.Hour).UnixMilli()},
 			"anthropic:key": {Type: "api_key", Provider: "anthropic", Key: "fallback-key"},
 		},
@@ -103,7 +103,7 @@ func TestExpiredTokenSkipped(t *testing.T) {
 	raw, _ := json.Marshal(data)
 	os.WriteFile(path, raw, 0600)
 
-	store, _ := NewStore(path)
+	store, _ := NewAuthProfileStore(path)
 	key, err := store.ResolveKey("anthropic")
 	if err != nil {
 		t.Fatal(err)

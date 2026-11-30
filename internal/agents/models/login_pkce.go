@@ -1,4 +1,4 @@
-package aiauth
+package models
 
 import (
 	"crypto/rand"

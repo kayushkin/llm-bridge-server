@@ -133,7 +133,7 @@ fail() {
 
 step "build $BIN_NAME from $REPO_DIR"
 cd "$REPO_DIR"
-# Main package is at ./cmd/aiauth. Pure Go (spf13/cobra + anthropic SDK) —
+# Main package is at ./cmd/aiauth, under internal/agents/models. Pure Go (spf13/cobra + anthropic SDK) —
 # CGO_ENABLED=0 makes a cgo dependency fail at the build step instead of shipping
 # a binary that compiles green and dies at runtime.
 CGO_ENABLED=0 go build -o "$BIN" ./cmd/aiauth

@@ -1,8 +1,8 @@
-package aiauth
+package models
 
-// Credential represents authentication credentials for an LLM provider.
-type Credential struct {
-	Type     string `json:"type"`               // "api_key", "token", "oauth"
+// AuthProfileCredential represents authentication credentials for an LLM provider.
+type AuthProfileCredential struct {
+	Type     string `json:"type"` // "api_key", "token", "oauth"
 	Provider string `json:"provider"`
 	Key      string `json:"key,omitempty"`     // for api_key
 	Token    string `json:"token,omitempty"`   // for token
@@ -12,8 +12,8 @@ type Credential struct {
 	Email    string `json:"email,omitempty"`
 }
 
-// credentialPriority returns a sort order (lower = higher priority).
-func credentialPriority(c *Credential) int {
+// authProfileCredentialPriority returns a sort order (lower = higher priority).
+func authProfileCredentialPriority(c *AuthProfileCredential) int {
 	switch c.Type {
 	case "oauth":
 		return 0

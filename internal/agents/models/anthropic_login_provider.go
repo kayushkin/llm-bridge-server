@@ -1,4 +1,4 @@
-package providers
+package models
 
 import (
 	"bytes"
@@ -9,42 +9,40 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/kayushkin/llm-bridge-server/internal/agents/aiauth"
 )
 
 const (
-	AnthropicClientID     = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-	AnthropicAuthorizeURL = "https://claude.ai/oauth/authorize"
-	AnthropicTokenURL     = "https://console.anthropic.com/v1/oauth/token"
-	AnthropicRedirectURI  = "https://console.anthropic.com/oauth/code/callback"
-	AnthropicScopes       = "org:create_api_key user:profile user:inference"
+	AnthropicOAuthClientID     = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+	AnthropicOAuthAuthorizeURL = "https://claude.ai/oauth/authorize"
+	AnthropicOAuthTokenURL     = "https://console.anthropic.com/v1/oauth/token"
+	AnthropicOAuthRedirectURI  = "https://console.anthropic.com/oauth/code/callback"
+	AnthropicOAuthScopes       = "org:create_api_key user:profile user:inference"
 )
 
-// Anthropic implements the aiauth.Provider interface.
-type Anthropic struct{}
+// AnthropicLoginProvider implements the LoginProvider interface.
+type AnthropicLoginProvider struct{}
 
-func NewAnthropic() *Anthropic { return &Anthropic{} }
+func NewAnthropicLoginProvider() *AnthropicLoginProvider { return &AnthropicLoginProvider{} }
 
-func (a *Anthropic) ID() string { return "anthropic" }
+func (a *AnthropicLoginProvider) ID() string { return "anthropic" }
 
-func (a *Anthropic) Login(cb aiauth.LoginCallbacks) (*aiauth.Credential, error) {
-	verifier, challenge, err := aiauth.GeneratePKCE()
+func (a *AnthropicLoginProvider) Login(cb LoginCallbacks) (*AuthProfileCredential, error) {
+	verifier, challenge, err := GeneratePKCE()
 	if err != nil {
 		return nil, fmt.Errorf("PKCE generation failed: %w", err)
 	}
 
 	params := url.Values{
 		"code":                  {"true"},
-		"client_id":             {AnthropicClientID},
-		"redirect_uri":         {AnthropicRedirectURI},
-		"response_type":        {"code"},
-		"scope":                {AnthropicScopes},
-		"code_challenge":       {challenge},
+		"client_id":             {AnthropicOAuthClientID},
+		"redirect_uri":          {AnthropicOAuthRedirectURI},
+		"response_type":         {"code"},
+		"scope":                 {AnthropicOAuthScopes},
+		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
-		"state":                {verifier},
+		"state":                 {verifier},
 	}
-	authURL := AnthropicAuthorizeURL + "?" + params.Encode()
+	authURL := AnthropicOAuthAuthorizeURL + "?" + params.Encode()
 
 	if cb.OnAuthURL != nil {
 		if err := cb.OnAuthURL(authURL); err != nil {
@@ -73,19 +71,19 @@ func (a *Anthropic) Login(cb aiauth.LoginCallbacks) (*aiauth.Credential, error) 
 	return a.exchangeCode(authCode, state, verifier)
 }
 
-func (a *Anthropic) exchangeCode(code, state, verifier string) (*aiauth.Credential, error) {
+func (a *AnthropicLoginProvider) exchangeCode(code, state, verifier string) (*AuthProfileCredential, error) {
 	// Use JSON body (not form-encoded) to match pi-ai's flow
 	payload := map[string]string{
 		"grant_type":    "authorization_code",
-		"client_id":     AnthropicClientID,
+		"client_id":     AnthropicOAuthClientID,
 		"code":          code,
 		"state":         state,
-		"redirect_uri":  AnthropicRedirectURI,
+		"redirect_uri":  AnthropicOAuthRedirectURI,
 		"code_verifier": verifier,
 	}
 	jsonBody, _ := json.Marshal(payload)
 
-	req, err := http.NewRequest("POST", AnthropicTokenURL, bytes.NewReader(jsonBody))
+	req, err := http.NewRequest("POST", AnthropicOAuthTokenURL, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -116,16 +114,16 @@ func (a *Anthropic) exchangeCode(code, state, verifier string) (*aiauth.Credenti
 	// 5 minute buffer before expiry (matches pi-ai)
 	expiresAt := time.Now().UnixMilli() + tokenResp.ExpiresIn*1000 - 5*60*1000
 
-	return &aiauth.Credential{
-		Type:    "oauth",
+	return &AuthProfileCredential{
+		Type:     "oauth",
 		Provider: "anthropic",
-		Access:  tokenResp.AccessToken,
-		Refresh: tokenResp.RefreshToken,
-		Expires: expiresAt,
+		Access:   tokenResp.AccessToken,
+		Refresh:  tokenResp.RefreshToken,
+		Expires:  expiresAt,
 	}, nil
 }
 
-func (a *Anthropic) RefreshToken(cred *aiauth.Credential) (*aiauth.Credential, error) {
+func (a *AnthropicLoginProvider) RefreshToken(cred *AuthProfileCredential) (*AuthProfileCredential, error) {
 	if cred.Refresh == "" {
 		return nil, fmt.Errorf("no refresh token available")
 	}
@@ -133,12 +131,12 @@ func (a *Anthropic) RefreshToken(cred *aiauth.Credential) (*aiauth.Credential, e
 	// Use JSON body with User-Agent (Cloudflare blocks bare requests)
 	payload := map[string]string{
 		"grant_type":    "refresh_token",
-		"client_id":     AnthropicClientID,
+		"client_id":     AnthropicOAuthClientID,
 		"refresh_token": cred.Refresh,
 	}
 	jsonBody, _ := json.Marshal(payload)
 
-	req, err := http.NewRequest("POST", AnthropicTokenURL, bytes.NewReader(jsonBody))
+	req, err := http.NewRequest("POST", AnthropicOAuthTokenURL, bytes.NewReader(jsonBody))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -173,7 +171,7 @@ func (a *Anthropic) RefreshToken(cred *aiauth.Credential) (*aiauth.Credential, e
 
 	expiresAt := time.Now().UnixMilli() + tokenResp.ExpiresIn*1000 - 5*60*1000
 
-	return &aiauth.Credential{
+	return &AuthProfileCredential{
 		Type:     "oauth",
 		Provider: "anthropic",
 		Access:   tokenResp.AccessToken,

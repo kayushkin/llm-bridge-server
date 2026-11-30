@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kayushkin/llm-bridge-server/internal/agents/aiauth"
 	ms "github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/spf13/cobra"
@@ -201,7 +200,7 @@ Requires API keys via environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY, 
 				"google":    "GOOGLE_API_KEY",
 			}
 
-			authStore := aiauth.DefaultStore()
+			authStore := ms.DefaultAuthProfileStore()
 
 			for _, p := range providers {
 				envName, ok := envVars[p]

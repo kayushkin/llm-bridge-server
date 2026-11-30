@@ -1,4 +1,4 @@
-package aiauth
+package models
 
 import (
 	"fmt"
@@ -20,17 +20,17 @@ func RegisterProviderEnvVar(provider, envVar string) {
 	providerEnvVars[provider] = envVar
 }
 
-// providerRegistry holds registered providers for token refresh.
-var providerRegistry = map[string]Provider{}
+// loginProviderRegistry holds registered providers for token refresh.
+var loginProviderRegistry = map[string]LoginProvider{}
 
-// RegisterProvider registers a provider for use in token refresh.
-func RegisterProvider(p Provider) {
-	providerRegistry[p.ID()] = p
+// RegisterLoginProvider registers a provider for use in token refresh.
+func RegisterLoginProvider(p LoginProvider) {
+	loginProviderRegistry[p.ID()] = p
 }
 
 // ResolveKey returns a valid API key for the given provider.
 // Priority: env var → oauth (auto-refresh if expired) → token → api_key
-func (s *Store) ResolveKey(provider string) (string, error) {
+func (s *AuthProfileStore) ResolveKey(provider string) (string, error) {
 	// 1. Check env var
 	if envName, ok := providerEnvVars[provider]; ok {
 		if val := os.Getenv(envName); val != "" {
@@ -55,7 +55,7 @@ func (s *Store) ResolveKey(provider string) (string, error) {
 			}
 			// Check expiry and refresh if needed
 			if c.Expires > 0 && c.Expires < now {
-				if p, ok := providerRegistry[provider]; ok {
+				if p, ok := loginProviderRegistry[provider]; ok {
 					refreshed, err := p.RefreshToken(c)
 					if err != nil {
 						continue // try next credential
@@ -67,7 +67,7 @@ func (s *Store) ResolveKey(provider string) (string, error) {
 					// Sync to <provider>:manual for OpenClaw compatibility
 					manualName := provider + ":manual"
 					if _, exists := s.data.Profiles[manualName]; exists {
-						manualCred := &Credential{
+						manualCred := &AuthProfileCredential{
 							Type:     "token",
 							Provider: provider,
 							Token:    refreshed.Access,
@@ -103,7 +103,7 @@ func (s *Store) ResolveKey(provider string) (string, error) {
 }
 
 // AnthropicKey is a convenience for ResolveKey("anthropic").
-func (s *Store) AnthropicKey() (string, error) {
+func (s *AuthProfileStore) AnthropicKey() (string, error) {
 	return s.ResolveKey("anthropic")
 }
 

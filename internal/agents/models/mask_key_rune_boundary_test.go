@@ -1,4 +1,4 @@
-package aiauth
+package models
 
 import (
 	"strings"
@@ -39,7 +39,7 @@ func TestMaskKeyNeverSplitsARuneAtEitherCut(t *testing.T) {
 	}
 }
 
-// TestMaskKey in aiauth_test.go is the ASCII known-negative control: it pins
+// TestMaskKey in auth_profile_store_test.go is the ASCII known-negative control: it pins
 // MaskKey("sk-ant-api03-abcdefghijklmnop") == "sk-a...mnop", which is the case
 // that actually runs in production and which this repair must not move. It
 // predates this file; do not duplicate it here.

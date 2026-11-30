@@ -1,4 +1,4 @@
-package aiauth
+package models
 
 import (
 	"testing"
@@ -9,31 +9,31 @@ import (
 // with prompt caching beta headers in all auth modes.
 func TestAnthropicClient_BetaHeaders(t *testing.T) {
 	tests := []struct {
-		name       string
-		credType   string
-		wantBeta   bool
+		name        string
+		credType    string
+		wantBeta    bool
 		description string
 	}{
 		{
-			name:       "OAuth token includes beta header",
-			credType:   "oauth",
-			wantBeta:   true,
+			name:        "OAuth token includes beta header",
+			credType:    "oauth",
+			wantBeta:    true,
 			description: "OAuth tokens (sk-ant-oat01-*) should include prompt-caching-2024-07-31 in beta headers",
 		},
 		{
-			name:       "API key includes beta header",
-			credType:   "api_key",
-			wantBeta:   true,
+			name:        "API key includes beta header",
+			credType:    "api_key",
+			wantBeta:    true,
 			description: "API keys (sk-ant-api03-*) should include prompt-caching-2024-07-31 header",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := &Store{
-				data: &AuthStore{
+			store := &AuthProfileStore{
+				data: &AuthProfilesFile{
 					Version: 1,
-					Profiles: map[string]*Credential{
+					Profiles: map[string]*AuthProfileCredential{
 						"anthropic": {
 							Type:     tt.credType,
 							Provider: "anthropic",

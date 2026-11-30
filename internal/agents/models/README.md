@@ -53,7 +53,22 @@ refuses to repoint an existing alias or shadow a model ID; remove the old alias 
 
 `ms sync` fetches the current model list from each provider's API and upserts into the store. Existing models are updated (name, context window) but user-set fields (enabled, priority, cost, aliases, short name) are preserved. New models are added with priority 100 and estimated costs.
 
-Requires API keys via environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`) or [aiauth](https://github.com/kayushkin/aiauth) profiles.
+Requires API keys via environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`) or aiauth profiles (below).
+
+## aiauth: provider sign-in profiles
+
+aiauth was a package of its own (`internal/agents/aiauth`, from the standalone aiauth repo) until 2026-11-29, when it became part of this package; its only caller on the branch was `ms sync`. It keeps provider credentials (OAuth tokens, tokens and API keys) as profiles in `~/.openclaw/agents/main/agent/auth-profiles.json` (`AuthProfileStore`, `DefaultAuthProfileStore`), resolves a key for a provider (`ResolveKey`: the provider's environment variable first, then an OAuth profile, refreshed when expired, then a token, then an API key), signs in to Anthropic by OAuth with PKCE (`AnthropicLoginProvider`), and masks a key for display (`MaskKey`). The standalone repo's names changed with the move, since this package already had a `Store` and a `Provider`: `Store` is `AuthProfileStore`, `Credential` is `AuthProfileCredential`, `Provider` is `LoginProvider`, and `providers.Anthropic` is `AnthropicLoginProvider`.
+
+The `aiauth` command line is `cmd/aiauth`, with the same commands as before:
+
+```bash
+aiauth login anthropic   # sign in by OAuth; paste the code the browser shows
+aiauth status            # every profile, its type and its masked key
+aiauth key anthropic     # print the resolved key
+aiauth refresh anthropic # refresh an OAuth token by hand
+```
+
+`scripts/aiauth-e2e-smoke.sh` builds it and checks that it starts and answers, in a throwaway home folder; `scripts/aiauth-sabotage-mask-call-sites.py` checks that the tests notice when `aiauth status` stops masking a key.
 
 ## Go library
 

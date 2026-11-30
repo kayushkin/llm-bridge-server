@@ -1,6 +1,9 @@
 # Binaries
 model-store
 /ms
+# The aiauth build output, which a bare `aiauth` would also match in the
+# source folder cmd/aiauth/.
+/aiauth
 *.exe
 *.dll
 *.so

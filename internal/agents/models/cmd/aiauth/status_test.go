@@ -8,22 +8,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kayushkin/llm-bridge-server/internal/agents/aiauth"
+	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 )
 
 // `aiauth status` is the one command that prints a credential. It prints the masked
-// form, and `MaskKey` is pinned by `TestMaskKey` in the root package — but that test
+// form, and `MaskKey` is pinned by `TestMaskKey` in the models package — but that test
 // holds the helper, not the three lines in this file that decide whether the helper is
-// asked. Before these tests existed, replacing `aiauth.MaskKey(c.Access)` with
+// asked. Before these tests existed, replacing `models.MaskKey(c.Access)` with
 // `c.Access` printed a live OAuth token to the terminal and reddened nothing.
 //
 // Both halves below are load-bearing. Asserting only that the secret is absent is
 // satisfied by a command that prints nothing at all, so each case also asserts the
-// masked form is present. Scored by scripts/sabotage-mask-call-sites.py.
+// masked form is present. Scored by scripts/aiauth-sabotage-mask-call-sites.py.
 
 // secretsInStore seeds a throwaway HOME with the auth-profiles.json that
-// aiauth.DefaultStore reads, and returns the file's path.
-func seedStore(t *testing.T, profiles map[string]*aiauth.Credential) {
+// models.DefaultAuthProfileStore reads, and returns the file's path.
+func seedStore(t *testing.T, profiles map[string]*models.AuthProfileCredential) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -61,13 +61,13 @@ func TestStatusNeverPrintsARawCredential(t *testing.T) {
 	cases := []struct {
 		name    string
 		profile string
-		cred    *aiauth.Credential
+		cred    *models.AuthProfileCredential
 		secret  string
 	}{
 		{
 			name:    "oauth access token",
 			profile: "anthropic:oauth",
-			cred: &aiauth.Credential{
+			cred: &models.AuthProfileCredential{
 				Type: "oauth", Provider: "anthropic",
 				Access:  "sk-ant-oat01-ZQ7yRAWACCESSVALUE-wxyz",
 				Refresh: "sk-ant-ort01-refreshsecretvalue-abcd",
@@ -77,7 +77,7 @@ func TestStatusNeverPrintsARawCredential(t *testing.T) {
 		{
 			name:    "bearer token",
 			profile: "anthropic:manual",
-			cred: &aiauth.Credential{
+			cred: &models.AuthProfileCredential{
 				Type: "token", Provider: "anthropic",
 				Token: "sk-ant-tok01-KP3mRAWTOKENVALUE-stuv",
 			},
@@ -86,7 +86,7 @@ func TestStatusNeverPrintsARawCredential(t *testing.T) {
 		{
 			name:    "api key",
 			profile: "openai:default",
-			cred: &aiauth.Credential{
+			cred: &models.AuthProfileCredential{
 				Type: "api_key", Provider: "openai",
 				Key: "sk-proj-J8nRAWAPIKEYVALUE-mnop",
 			},
@@ -96,7 +96,7 @@ func TestStatusNeverPrintsARawCredential(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			seedStore(t, map[string]*aiauth.Credential{tc.profile: tc.cred})
+			seedStore(t, map[string]*models.AuthProfileCredential{tc.profile: tc.cred})
 			out := runStatus(t)
 
 			if strings.Contains(out, tc.secret) {
@@ -105,7 +105,7 @@ func TestStatusNeverPrintsARawCredential(t *testing.T) {
 			}
 			// Absence alone is satisfied by printing nothing, so the masked form has
 			// to be there too, or this test cannot tell masking from silence.
-			want := aiauth.MaskKey(tc.secret)
+			want := models.MaskKey(tc.secret)
 			if !strings.Contains(out, want) {
 				t.Errorf("masked %s missing from the report.\nwant substring: %q\noutput:\n%s",
 					tc.name, want, out)
@@ -126,7 +126,7 @@ func TestStatusMasksEveryCredentialTypeInOneReport(t *testing.T) {
 		"token":  "sk-ant-tok01-KP3mRAWTOKENVALUE-stuv",
 		"key":    "sk-proj-J8nRAWAPIKEYVALUE-mnop",
 	}
-	seedStore(t, map[string]*aiauth.Credential{
+	seedStore(t, map[string]*models.AuthProfileCredential{
 		"anthropic:oauth":  {Type: "oauth", Provider: "anthropic", Access: secrets["access"]},
 		"anthropic:manual": {Type: "token", Provider: "anthropic", Token: secrets["token"]},
 		"openai:default":   {Type: "api_key", Provider: "openai", Key: secrets["key"]},
@@ -137,7 +137,7 @@ func TestStatusMasksEveryCredentialTypeInOneReport(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Errorf("raw %s credential reached the terminal:\n%s", which, out)
 		}
-		if !strings.Contains(out, aiauth.MaskKey(secret)) {
+		if !strings.Contains(out, models.MaskKey(secret)) {
 			t.Errorf("masked %s credential missing from the report:\n%s", which, out)
 		}
 	}
@@ -147,7 +147,7 @@ func TestStatusMasksEveryCredentialTypeInOneReport(t *testing.T) {
 }
 
 func TestStatusSaysSoWhenThereAreNoCredentials(t *testing.T) {
-	seedStore(t, map[string]*aiauth.Credential{})
+	seedStore(t, map[string]*models.AuthProfileCredential{})
 	if out := runStatus(t); !strings.Contains(out, "No credentials configured.") {
 		t.Errorf("want the empty-store message, got %q", out)
 	}

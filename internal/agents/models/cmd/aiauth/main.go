@@ -9,8 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/agents/aiauth"
-	"github.com/kayushkin/llm-bridge-server/internal/agents/aiauth/providers"
+	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/spf13/cobra"
 )
 
@@ -38,10 +37,10 @@ func loginCmd() *cobra.Command {
 				return fmt.Errorf("unsupported provider: %s", provider)
 			}
 
-			store := aiauth.DefaultStore()
-			ap := providers.NewAnthropic()
+			store := models.DefaultAuthProfileStore()
+			ap := models.NewAnthropicLoginProvider()
 
-			cred, err := ap.Login(aiauth.LoginCallbacks{
+			cred, err := ap.Login(models.LoginCallbacks{
 				OnAuthURL: func(url string) error {
 					fmt.Println("Open this URL in your browser:")
 					fmt.Println(url)
@@ -66,7 +65,7 @@ func loginCmd() *cobra.Command {
 
 			// Also update anthropic:manual (token type) for OpenClaw compatibility.
 			// OpenClaw's lastGood often points to anthropic:manual, so keep it fresh.
-			manualCred := &aiauth.Credential{
+			manualCred := &models.AuthProfileCredential{
 				Type:     "token",
 				Provider: "anthropic",
 				Token:    cred.Access,
@@ -93,7 +92,7 @@ func statusCmd() *cobra.Command {
 		Short: "Show all configured providers and credential status",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
-			store := aiauth.DefaultStore()
+			store := models.DefaultAuthProfileStore()
 			profiles := store.Profiles()
 			if len(profiles) == 0 {
 				fmt.Fprintln(out, "No credentials configured.")
@@ -104,17 +103,17 @@ func statusCmd() *cobra.Command {
 				masked := ""
 				switch c.Type {
 				case "oauth":
-					masked = aiauth.MaskKey(c.Access)
+					masked = models.MaskKey(c.Access)
 					if c.Expires > 0 && c.Expires < time.Now().UnixMilli() {
 						status = "expired"
 					}
 				case "token":
-					masked = aiauth.MaskKey(c.Token)
+					masked = models.MaskKey(c.Token)
 					if c.Expires > 0 && c.Expires < time.Now().UnixMilli() {
 						status = "expired"
 					}
 				case "api_key":
-					masked = aiauth.MaskKey(c.Key)
+					masked = models.MaskKey(c.Key)
 				}
 				fmt.Fprintf(out, "%-25s  type=%-7s  provider=%-10s  key=%s  status=%s\n",
 					name, c.Type, c.Provider, masked, status)
@@ -130,8 +129,8 @@ func keyCmd() *cobra.Command {
 		Short: "Print resolved API key to stdout",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			aiauth.RegisterProvider(&providers.Anthropic{})
-			store := aiauth.DefaultStore()
+			models.RegisterLoginProvider(&models.AnthropicLoginProvider{})
+			store := models.DefaultAuthProfileStore()
 			key, err := store.ResolveKey(args[0])
 			if err != nil {
 				return err
@@ -153,14 +152,14 @@ func refreshCmd() *cobra.Command {
 				return fmt.Errorf("unsupported provider: %s", provider)
 			}
 
-			store := aiauth.DefaultStore()
+			store := models.DefaultAuthProfileStore()
 			creds := store.ProfilesForProvider(provider)
 
 			for _, c := range creds {
 				if c.Type != "oauth" {
 					continue
 				}
-				ap := providers.NewAnthropic()
+				ap := models.NewAnthropicLoginProvider()
 				refreshed, err := ap.RefreshToken(c)
 				if err != nil {
 					return fmt.Errorf("refresh failed: %w", err)
@@ -171,7 +170,7 @@ func refreshCmd() *cobra.Command {
 				}
 
 				// Also sync to anthropic:manual for OpenClaw compatibility
-				manualCred := &aiauth.Credential{
+				manualCred := &models.AuthProfileCredential{
 					Type:     "token",
 					Provider: "anthropic",
 					Token:    refreshed.Access,
