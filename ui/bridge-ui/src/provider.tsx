@@ -16,7 +16,8 @@ export interface BridgeProviderProps {
   toolsBasePath?: string
   /** Base path for permission-store API. If omitted, the Permissions tab is hidden. */
   permissionsBasePath?: string
-  /** Base path for kanban-store API. If omitted, the Kanban tab is hidden. */
+  /** Base path for issues: boards, cards and each issue's content. If
+   * omitted, the Kanban tab is hidden. */
   issuesBasePath?: string
   /** Base path for principal-store API. If omitted, kanban cards show no
    * assignee chips and the card drawer has no assignee editor. */
@@ -30,8 +31,8 @@ export interface BridgeProviderProps {
   /** Base path for repo-store API. If omitted, the Bundles page lists bundles
    * but has no repos to preview a resolution for. */
   reposBasePath?: string
-  /** Base path for the noteboard API. If omitted, chat todo chips can't resolve
-   * an item's title/status and say so. */
+  /** Base path for notes. With `issuesBasePath`, chat note and todo chips
+   * resolve an item's title and status; without either they say so. */
   notesBasePath?: string
   /** reference-store through the bridge, e.g. "/api/bridge/reference-store". */
   referencesBasePath?: string

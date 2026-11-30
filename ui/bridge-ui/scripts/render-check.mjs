@@ -1498,7 +1498,7 @@ console.log('\nagentPrompt — the suggestion')
   check('names the card so the agent can close it', s.includes('card-1'))
   check('carries the title', s.includes('Cancel the subscription'))
   check('carries the body', s.includes('It renews Friday.'))
-  check('tells the agent how to finish', s.includes('/issues/items/card-1'))
+  check('tells the agent how to finish', s.includes('/issues/cards/card-1'))
   check('says nothing about email when none is linked', !s.toLowerCase().includes('email'))
 
   const withMail = suggestAgentPrompt({ cardID: 'c2', title: 'T', body: '', linkedEmailCount: 3 })
