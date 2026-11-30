@@ -108,7 +108,7 @@ func TestStoredSettingsMoveOffTheRetiredKeysAtStart(t *testing.T) {
 	}
 	cfg := &config.Config{ImagesDir: t.TempDir(), BridgePrefsPath: filepath.Join(t.TempDir(), "prefs.json")}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, nil, nil, nil, cfg)
+	srv := New(st, nil, nil, nil, nil, nil, cfg)
 	held, err := st.ServiceSettingValues().Load()
 	if err != nil {
 		t.Fatal(err)

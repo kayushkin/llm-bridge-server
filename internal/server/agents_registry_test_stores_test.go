@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents"
-	"github.com/kayushkin/llm-bridge-server/internal/agents/memories"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 )
 
@@ -23,15 +22,4 @@ func openTestAgentStore(t *testing.T) *agents.Store {
 		t.Fatalf("agent-store: %v", err)
 	}
 	return store
-}
-
-// openTestMemoryStore gives the test an empty memory-store on a Postgres
-// database of its own.
-func openTestMemoryStore(t *testing.T) *memories.Store {
-	t.Helper()
-	module, err := memories.Module()
-	if err != nil {
-		t.Fatalf("memory-store module: %v", err)
-	}
-	return memories.New(postgrestest.NewDatabase(t, module).Open(module))
 }

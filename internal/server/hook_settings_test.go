@@ -228,7 +228,7 @@ func testServerWithoutHookStore(t *testing.T) *Server {
 		BridgePrefsPath: filepath.Join(dir, "prefs.json"),
 	}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, nil, nil, nil, cfg)
+	srv := New(st, nil, nil, nil, nil, nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 	if srv.hookStore != nil {
 		t.Fatalf("precondition: hookStore should be nil")

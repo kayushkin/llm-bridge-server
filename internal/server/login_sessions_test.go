@@ -294,7 +294,7 @@ func TestDemoLoginSwitchedOffIs404AndSetsNoCookie(t *testing.T) {
 	}
 	testAuthorizationConfig(cfg)
 	cfg.DemoLoginEnabled = false
-	server := New(bridgeStore, nil, nil, nil, nil, testModelStore(t), nil, cfg)
+	server := New(bridgeStore, nil, nil, nil, testModelStore(t), nil, cfg)
 	enableTestSessionEvents(t, server, bridgeStore)
 	useFakePrincipalStore(server, standardPrincipalDirectory(t).server.URL)
 

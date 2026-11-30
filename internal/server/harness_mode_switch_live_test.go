@@ -368,7 +368,7 @@ func newLiveBridge(t *testing.T, h liveHarness) *liveBridge {
 	models := copyOfProductionModelStore(t, dir)
 	model := liveModelForHarness(t, models, h)
 	t.Logf("%s sessions run on %s", harness, model)
-	srv := New(st, nil, nil, hs, nil, models, nil, cfg)
+	srv := New(st, nil, hs, nil, models, nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 
 	ts := httptest.NewUnstartedServer(asInternalService(srv))

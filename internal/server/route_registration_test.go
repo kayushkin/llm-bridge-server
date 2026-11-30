@@ -63,7 +63,6 @@ func TestRoutesRegisterWithEveryStoreMounted(t *testing.T) {
 	// can never be achieved by quietly not mounting them.
 	for _, route := range []struct{ name, path string }{
 		{"agent-store", "/agents"},
-		{"memory-store", "/memories/recent"},
 	} {
 		req := httptest.NewRequest("GET", route.path, nil)
 		w := httptest.NewRecorder()
@@ -115,7 +114,6 @@ func newServerWithAllStoresConfigured(t *testing.T, adjustConfig func(*config.Co
 	st := newTestBridgeStore(t)
 
 	as := openTestAgentStore(t)
-	ms := openTestMemoryStore(t)
 
 	hs := machinestest.NewStore(t)
 
@@ -139,7 +137,7 @@ func newServerWithAllStoresConfigured(t *testing.T, adjustConfig func(*config.Co
 	// New() calls routes(), which is where a conflicting pattern panics.
 	// A panic here fails the test with the conflict named, which is the
 	// whole point: it fails at `go test` instead of at boot.
-	srv := New(st, as, ms, hs, hks, mds, ss, cfg)
+	srv := New(st, as, hs, hks, mds, ss, cfg)
 	enableTestSessionEvents(t, srv, st)
 	return srv
 }

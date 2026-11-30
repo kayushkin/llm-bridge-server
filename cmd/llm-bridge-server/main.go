@@ -55,9 +55,6 @@ func main() {
 		case "import-agents":
 			importAgentStoreCmd(os.Args[2:])
 			return
-		case "import-memories":
-			importMemoryStoreCmd(os.Args[2:])
-			return
 		case "import-models":
 			importModelStoreCmd(os.Args[2:])
 			return
@@ -116,7 +113,7 @@ func main() {
 			makeSignInLinkCmd(os.Args[2:])
 			return
 		case "-h", "--help":
-			fmt.Fprintln(os.Stderr, "usage: llm-bridge-server [mint-enroll [-ttl 15m] | import-bridge-database -sqlite <file> | import-predictions -sqlite <file> | import-principals|import-grants|import-sign-in|import-permissions -sqlite <file> | make-sign-in-link <principal id> | import-noteboard -sqlite <file> | import-projects -sqlite <file> | import-issues -sqlite <file> | import-session-log -sqlite <file> | import-tools -sqlite <file> | import-skills -sqlite <file> | import-bundles -sqlite <file> | import-agents|import-memories|import-models -sqlite <file> | import-usage|import-evaluations -sqlite <file> | import-repos -sqlite <file> | import-git-activity -sqlite <file> | import-files -sqlite <file> -blobs <directory> [-carry copy|link] | import-people|import-calendar|import-journal|import-messages|import-time-ledger -sqlite <file> -owner <principal id> | import-online-activity -sqlite <file> -attachments <directory> -owner <principal id> | import-mail -accounts-sqlite <file> [-local-mail-sqlite <file>] | import-scheduler -sqlite <file> [-newest-runs-per-job <n>] | import-rules -sqlite <file> | import-photos -sqlite <file> -thumbnails <directory> -owner <principal id> [-carry copy|link] | import-locations -sqlite <file> -owner <principal id> | import-budget -sqlite <file> -owner <principal id> | import-possessions -sqlite <file> -originals <directory> -owner <principal id> [-carry copy|link] | import-machines|import-hooks|import-snapshots|import-operations -sqlite <file>]")
+			fmt.Fprintln(os.Stderr, "usage: llm-bridge-server [mint-enroll [-ttl 15m] | import-bridge-database -sqlite <file> | import-predictions -sqlite <file> | import-principals|import-grants|import-sign-in|import-permissions -sqlite <file> | make-sign-in-link <principal id> | import-noteboard -sqlite <file> | import-projects -sqlite <file> | import-issues -sqlite <file> | import-session-log -sqlite <file> | import-tools -sqlite <file> | import-skills -sqlite <file> | import-bundles -sqlite <file> | import-agents|import-models -sqlite <file> | import-usage|import-evaluations -sqlite <file> | import-repos -sqlite <file> | import-git-activity -sqlite <file> | import-files -sqlite <file> -blobs <directory> [-carry copy|link] | import-people|import-calendar|import-journal|import-messages|import-time-ledger -sqlite <file> -owner <principal id> | import-online-activity -sqlite <file> -attachments <directory> -owner <principal id> | import-mail -accounts-sqlite <file> [-local-mail-sqlite <file>] | import-scheduler -sqlite <file> [-newest-runs-per-job <n>] | import-rules -sqlite <file> | import-photos -sqlite <file> -thumbnails <directory> -owner <principal id> [-carry copy|link] | import-locations -sqlite <file> -owner <principal id> | import-budget -sqlite <file> -owner <principal id> | import-possessions -sqlite <file> -originals <directory> -owner <principal id> [-carry copy|link] | import-machines|import-hooks|import-snapshots|import-operations -sqlite <file>]")
 			os.Exit(0)
 		}
 	}
@@ -171,10 +168,10 @@ func main() {
 	}
 	defer st.Close()
 
-	// agent-store, memory-store and model-store, in Postgres. Each is required.
+	// agent-store and model-store, in Postgres. Each is required.
 	agentsRegistry := openAgentsRegistryModules(context.Background(), cfg)
 	defer agentsRegistry.close()
-	as, ms, mds := agentsRegistry.agents, agentsRegistry.memories, agentsRegistry.models
+	as, mds := agentsRegistry.agents, agentsRegistry.models
 
 	// harness-store, hook-store, snapshot-store and operations, in Postgres.
 	// Each is required.
@@ -182,7 +179,7 @@ func main() {
 	defer bridgeOwn.close()
 	hs, hks, ss := bridgeOwn.harnesses, bridgeOwn.hooks, bridgeOwn.snapshots
 
-	srv := server.New(st, as, ms, hs, hks, mds, ss, cfg)
+	srv := server.New(st, as, hs, hks, mds, ss, cfg)
 
 	// What other services hand this server (multichat's chat messages), read
 	// by the chat links and the scheduler's event triggers.

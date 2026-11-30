@@ -153,7 +153,7 @@ func newGatedTestServerConfigured(t *testing.T, grantsByPrincipal map[string]map
 		configure(cfg)
 	}
 	gated := &gatedTestServer{
-		server:     New(bridgeStore, nil, nil, harnesses, nil, testModelStore(t), nil, cfg),
+		server:     New(bridgeStore, nil, harnesses, nil, testModelStore(t), nil, cfg),
 		store:      bridgeStore,
 		kanban:     kanban,
 		principals: principals,
@@ -823,8 +823,8 @@ func TestPathValueForPatternReadsTheNamedSegment(t *testing.T) {
 // package registers, and every one registered by a package that mounts routes
 // on this server's mux (one that imports internal/httproutes), and fails for
 // any without an access rule, so a new route is classified in the change that
-// adds it rather than discovered as a 403. agent-store's and memory-store's
-// routes are registered by those libraries;
+// adds it rather than discovered as a 403. agent-store's
+// routes are registered by its library;
 // TestEveryPatternTheMuxRecordedIsClassified and
 // TestEveryAccessRuleNamesARegisteredRoute cover them.
 func TestEveryRegisteredRouteIsClassified(t *testing.T) {

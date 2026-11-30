@@ -11,9 +11,9 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
 )
 
-// agent-store, memory-store and model-store run in this process from their
-// Postgres modules. agent-store's and memory-store's routes stay where the
-// embedded copies always served them, at the root. What only the standalone
+// agent-store and model-store run in this process from their Postgres
+// modules. agent-store's routes stay where the embedded copy always served
+// them, at the root. What only the standalone
 // services served is mounted here: model-store's registry routes under
 // /models/, and agent-store's four seed routes for runners under
 // /api/agent-store/, which until the move forwarded any path to the

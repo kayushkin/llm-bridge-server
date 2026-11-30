@@ -41,7 +41,7 @@ func testServerWithKanban(t *testing.T, kanban *issuereadstest.Store) (*Server, 
 		BridgePrefsPath: filepath.Join(dir, "prefs.json"),
 	}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, nil, nil, nil, cfg)
+	srv := New(st, nil, nil, nil, nil, nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 	srv.issueReads = issuereads.New(kanban)
 	return srv, st

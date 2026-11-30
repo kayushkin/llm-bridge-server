@@ -13,7 +13,6 @@ import (
 )
 
 // RegisterHandlers registers agent-store's domain handlers on the given mux.
-// Memory handlers have moved to memory-store.
 //
 // Every pattern registered here lives under a path segment agent-store owns
 // (/agents, /configs, /reconcile, /files, /versions, /seed, /context). That is

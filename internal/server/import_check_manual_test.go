@@ -85,7 +85,7 @@ func TestImportedBridgeDatabaseAnswersTheCoreRoutes(t *testing.T) {
 	directory := t.TempDir()
 	cfg := &config.Config{ImagesDir: filepath.Join(directory, "images"), BridgePrefsPath: filepath.Join(directory, "prefs.json")}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, nil, testModelStore(t), nil, cfg)
+	srv := New(st, nil, nil, nil, testModelStore(t), nil, cfg)
 	srv.EnableSessionLog(logServer, logServer)
 	singleCopy, err := sessionlog.OpenSingleCopy(ctx, st, logServer)
 	if err != nil {

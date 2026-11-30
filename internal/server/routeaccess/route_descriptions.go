@@ -28,7 +28,6 @@ const (
 	routeGroupRunners          routeGroup = "Runners and harness callbacks"
 	routeGroupAgentStore       routeGroup = "agent-store, mounted in this process"
 	routeGroupAgentStorePrompt routeGroup = "agent-store prompt source, mounted in this process"
-	routeGroupMemoryStore      routeGroup = "memory-store, mounted in this process"
 	routeGroupPredictionStore  routeGroup = "prediction-store, mounted in this process"
 	routeGroupToolStore        routeGroup = "tool-store, mounted in this process"
 	routeGroupSkillStore       routeGroup = "skill-store, mounted in this process"
@@ -58,7 +57,6 @@ var routeGroupsInReadmeOrder = []routeGroup{
 	routeGroupRunners,
 	routeGroupAgentStore,
 	routeGroupAgentStorePrompt,
-	routeGroupMemoryStore,
 	routeGroupPredictionStore,
 	routeGroupToolStore,
 	routeGroupSkillStore,
@@ -365,7 +363,6 @@ var routeDescriptions = map[string]routeDescription{
 	"PUT /prompt-harness-deliveries/{harness}":  {routeGroupAgentStorePrompt, "Set it for one harness"},
 	"GET /prompt-delivery-options":              {routeGroupAgentStorePrompt, "The ways a harness can get it"},
 
-	// memory-store.
 	// tool-store, skill-store and bundle-store, mounted in this process.
 	"GET /tools/health":                                 {routeGroupToolStore, "`{\"status\":\"ok\"}`"},
 	"GET /tools/kinds":                                  {routeGroupToolStore, "The tool kinds (`mcp`, `cli`, `local`, `harness`), each with a one-line description"},
@@ -569,12 +566,4 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /principals/identity-bindings/resolve":               {routeGroupPrincipalStore, "Which principal an identity signs in as"},
 	"GET /principals/identity-bindings/{id}":                  {routeGroupPrincipalStore, "One identity binding"},
 	"POST /principals/identity-bindings/{id}/unlink":          {routeGroupPrincipalStore, "Unlink an identity and end its login sessions (as `POST /admin/identity-bindings/{id}/unlink`)"},
-	"POST /memories":                                          {routeGroupMemoryStore, "Save a memory"},
-	"GET /memories/{id}":                                      {routeGroupMemoryStore, "One memory"},
-	"DELETE /memories/{id}":                                   {routeGroupMemoryStore, "Delete one"},
-	"POST /memories/search":                                   {routeGroupMemoryStore, "Search"},
-	"GET /memories/recent":                                    {routeGroupMemoryStore, "Recent memories"},
-	"POST /memories/decay":                                    {routeGroupMemoryStore, "Lower importance with age"},
-	"POST /memories/compact":                                  {routeGroupMemoryStore, "Compact old memories"},
-	"POST /memories/context":                                  {routeGroupMemoryStore, "Memories to put in a prompt"},
 }
