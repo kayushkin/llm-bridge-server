@@ -40,6 +40,8 @@ type Deliverer interface {
 
 // SyncWorker delivers inbound messages from Synapse.
 type SyncWorker struct {
+	// Context ends the worker between two syncs; nil runs it for good.
+	Context   context.Context
 	Matrix    *matrix.Client
 	Database  *sql.DB
 	Deliverer Deliverer
@@ -66,9 +68,12 @@ type roomFacts struct {
 	IsDirectMessage bool
 }
 
-// Run blocks forever. A failed sync is logged and retried after a pause; a
-// failed publish stops the token from advancing so the batch is re-read.
-func (w *SyncWorker) Run() {
+// Run blocks until Context ends, and answers nil then. A failed sync is
+// logged and retried after a pause; a failed delivery stops the token from
+// advancing so the batch is re-read. What it cannot go on from (a failed
+// start, or a token it could not save) is the error, and the caller runs it
+// again: it starts from the token it saved last, so nothing is lost.
+func (w *SyncWorker) Run() error {
 	w.rooms = map[string]roomFacts{}
 	w.bridges = map[string]matrix.BridgeInfo{}
 	w.joinedAt = map[string]time.Time{}
@@ -76,12 +81,12 @@ func (w *SyncWorker) Run() {
 	go w.checkBridgeBots()
 	startedAt, err := db.MessageLogStartedAt(w.Database)
 	if err != nil {
-		log.Fatalf("inbound sync: %v", err)
+		return fmt.Errorf("inbound sync: %w", err)
 	}
 	w.messageLogStartedAt = startedAt
 	since, err := db.SyncNextBatch(w.Database)
 	if err != nil {
-		log.Fatalf("inbound sync: %v", err)
+		return fmt.Errorf("inbound sync: %w", err)
 	}
 	if since == "" {
 		// First run ever: take the token and drop the history it comes with.
@@ -89,26 +94,30 @@ func (w *SyncWorker) Run() {
 		// it as "new" would hand every consumer old messages.
 		initial, err := w.Matrix.Sync("", 0)
 		if err != nil {
-			log.Fatalf("inbound sync: initial sync: %v", err)
+			return fmt.Errorf("inbound sync: initial sync: %w", err)
 		}
 		if err := db.SaveSyncNextBatch(w.Database, initial.NextBatch); err != nil {
-			log.Fatalf("inbound sync: %v", err)
+			return fmt.Errorf("inbound sync: %w", err)
 		}
 		since = initial.NextBatch
 		log.Printf("inbound sync: initial sync done, %d rooms with history skipped", len(initial.Rooms))
 	}
 	if err := w.acceptPendingInvites(); err != nil {
-		log.Fatalf("inbound sync: pending invites: %v", err)
+		return fmt.Errorf("inbound sync: pending invites: %w", err)
 	}
 	joinedRoomIDs, err := w.Matrix.JoinedRoomIDs()
 	if err != nil {
-		log.Fatalf("inbound sync: joined rooms: %v", err)
+		return fmt.Errorf("inbound sync: joined rooms: %w", err)
 	}
 	for _, roomID := range joinedRoomIDs {
 		w.queueBridgeBotCheck(roomID)
 	}
 	log.Printf("inbound sync: running")
 	for {
+		if w.Context != nil && w.Context.Err() != nil {
+			log.Printf("inbound sync: stopped")
+			return nil
+		}
 		resp, err := w.Matrix.Sync(since, int(syncTimeout/time.Millisecond))
 		var gap *matrix.TimelineGapError
 		if errors.As(err, &gap) {
@@ -133,7 +142,7 @@ func (w *SyncWorker) Run() {
 			continue
 		}
 		if err := db.SaveSyncNextBatch(w.Database, resp.NextBatch); err != nil {
-			log.Fatalf("inbound sync: %v", err)
+			return fmt.Errorf("inbound sync: %w", err)
 		}
 		since = resp.NextBatch
 		w.acceptInvites(resp.Invites)

@@ -16,9 +16,9 @@ import (
 	"log"
 	"strings"
 
-	"github.com/kayushkin/llm-bridge/servicesettings"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/client"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

@@ -4,8 +4,9 @@
 // makes (whoami, joined rooms, room state, members, messages, sends,
 // reactions and a long-polled /sync) and one of its own,
 // POST /_stand_in/rooms/{room_id}/messages, which plays a person sending a
-// message on a bridged platform. Every answer but a long-polled /sync waits
-// Latency first, as a homeserver on the same host takes time to answer.
+// message on a bridged platform. Every homeserver answer but a long-polled
+// /sync waits Latency first, as a homeserver on the same host takes time to
+// answer.
 //
 // It is test tooling: nothing in production calls it.
 package standinsynapse
@@ -52,6 +53,7 @@ type Server struct {
 	Latency time.Duration
 
 	mu       sync.Mutex
+	closed   bool
 	changed  *sync.Cond
 	rooms    map[string]*Room
 	order    []string
@@ -88,6 +90,15 @@ func (server *Server) appendLocked(room *Room, sender, eventType string, content
 	return event
 }
 
+// Close answers every waiting /sync at once, and every later one without
+// waiting, so the HTTP server in front of it can close.
+func (server *Server) Close() {
+	server.mu.Lock()
+	server.closed = true
+	server.changed.Broadcast()
+	server.mu.Unlock()
+}
+
 // RoomIDs are the rooms, in the order they were made.
 func (server *Server) RoomIDs() []string {
 	server.mu.Lock()
@@ -121,10 +132,12 @@ func (server *Server) bridgeBot(room *Room) string {
 }
 
 // ServeHTTP answers one call. A long-polled /sync is not delayed, since a
-// homeserver answers one as soon as an event arrives.
+// homeserver answers one as soon as an event arrives, and neither is the
+// stand-in's own route, which is no homeserver's.
 func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.EscapedPath()
-	if path != "/_matrix/client/v3/sync" || r.URL.Query().Get("timeout") == "" || r.URL.Query().Get("timeout") == "0" {
+	longPoll := path == "/_matrix/client/v3/sync" && r.URL.Query().Get("timeout") != "" && r.URL.Query().Get("timeout") != "0"
+	if !longPoll && !strings.HasPrefix(path, "/_stand_in/") {
 		time.Sleep(server.Latency)
 	}
 	switch {
@@ -134,6 +147,16 @@ func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"joined_rooms": server.RoomIDs()})
 	case path == "/_matrix/client/v3/sync":
 		server.sync(w, r)
+	case path == "/_synapse/admin/v2/users":
+		server.mu.Lock()
+		users := []map[string]any{{"name": server.Self, "displayname": "admin", "admin": true}}
+		for _, roomID := range server.order {
+			for _, member := range server.rooms[roomID].Members {
+				users = append(users, map[string]any{"name": member, "displayname": strings.TrimPrefix(strings.Split(member, ":")[0], "@")})
+			}
+		}
+		server.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"users": users, "next_token": nil, "total": len(users)})
 	case strings.HasPrefix(path, "/_matrix/client/v3/profile/"):
 		user, _ := url.PathUnescape(strings.TrimSuffix(strings.TrimPrefix(path, "/_matrix/client/v3/profile/"), "/displayname"))
 		writeJSON(w, http.StatusOK, map[string]string{"displayname": strings.TrimPrefix(strings.Split(user, ":")[0], "@")})
@@ -272,7 +295,7 @@ func (server *Server) sync(w http.ResponseWriter, r *http.Request) {
 			server.changed.Broadcast()
 			server.mu.Unlock()
 		})
-		for server.sequence <= since && time.Now().Before(deadline) {
+		for server.sequence <= since && time.Now().Before(deadline) && !server.closed {
 			server.changed.Wait()
 		}
 		timer.Stop()

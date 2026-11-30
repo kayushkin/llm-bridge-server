@@ -124,7 +124,7 @@ type cachedPrincipal struct {
 
 // DirectoryConfig is where the services outside this process are.
 type DirectoryConfig struct {
-	People                PeopleDirectory
+	People       PeopleDirectory
 	MultichatURL string
 	// MultichatClient is set when multichat answers in this process: requests
 	// to MultichatURL go through it and carry no token.

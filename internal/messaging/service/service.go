@@ -193,7 +193,20 @@ func (service *Service) startBackgroundWork(ctx context.Context, router *api.Rou
 		return err
 	})
 	deliverer := incomingMessageDeliverer{incoming: dependencies.IncomingMessages}
-	go (&inbound.SyncWorker{Matrix: service.matrix, Database: dependencies.Database, Deliverer: deliverer}).Run()
+	go func() {
+		for {
+			err := (&inbound.SyncWorker{Context: ctx, Matrix: service.matrix, Database: dependencies.Database, Deliverer: deliverer}).Run()
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("[messaging] ERROR: the sync worker stopped: %v; starting it again from its saved token in %s", err, startRetryDelay)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(startRetryDelay):
+			}
+		}
+	}()
 	if err := service.followForAutoReactions(ctx); err != nil {
 		return err
 	}

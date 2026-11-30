@@ -12,11 +12,11 @@ var now = time.Date(2026, 10, 20, 18, 0, 0, 0, time.UTC)
 
 const (
 	me             = "@discord_me:chat.example"
-	danaDiscord = "@discord_92000000000000001:chat.example"
-	danaTexts   = "@gmessages_1.30:chat.example"
-	priyaTexts   = "@gmessages_1.40:chat.example"
-	priyaDiscord = "@discord_920000000000000002:chat.example"
-	lukas         = "@gmessages_1.41:chat.example"
+	danaDiscord    = "@discord_92000000000000001:chat.example"
+	danaTexts      = "@gmessages_1.30:chat.example"
+	priyaTexts     = "@gmessages_1.40:chat.example"
+	priyaDiscord   = "@discord_920000000000000002:chat.example"
+	lukas          = "@gmessages_1.41:chat.example"
 	stranger       = "@discord_1:chat.example"
 	unlinkedTagged = "@meta_9100000008:chat.example"
 )
@@ -31,8 +31,8 @@ func baseInputs(messages ...db.LoggedMessage) Inputs {
 	return Inputs{
 		Settings: db.AwaitingReplySettings{TagIDs: []int64{6}, MaxGroupMemberCount: 5, MaxMessageAgeDays: 30, ClearWhenOpened: true, ClearWhenReplied: true},
 		Conversations: map[string]matrix.Conversation{
-			"!dana-dm":  {RoomID: "!dana-dm", Name: "D", Platform: "discord", MemberCount: 2, DirectMessagePartnerUserID: danaDiscord},
-			"!dana-sms": {RoomID: "!dana-sms", Name: "Dana", Platform: "gmessages", MemberCount: 2, DirectMessagePartnerUserID: danaTexts},
+			"!dana-dm":     {RoomID: "!dana-dm", Name: "D", Platform: "discord", MemberCount: 2, DirectMessagePartnerUserID: danaDiscord},
+			"!dana-sms":    {RoomID: "!dana-sms", Name: "Dana", Platform: "gmessages", MemberCount: 2, DirectMessagePartnerUserID: danaTexts},
 			"!sms-group":   {RoomID: "!sms-group", Name: "Leah, Lukas, Priya", Platform: "gmessages", MemberCount: 4},
 			"!big-group":   {RoomID: "!big-group", Name: "Dance team", Platform: "gmessages", MemberCount: 12},
 			"!general":     {RoomID: "!general", Name: "#general", Platform: "discord", MemberCount: 3},
