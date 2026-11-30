@@ -253,8 +253,9 @@ its `resolveServiceURLSetting` map before it can probe.
 
 ## The multichat importer
 
-`~/bin/people-import-multichat` reads multichat's `GET /api/contacts/unified`
-(token from auth-store provider `multichat`) and posts one suggestion per
+`~/bin/people-import-multichat` reads multichat's `GET /contacts/unified`, at
+llm-bridge-server's `/messaging` address with a bridge credential of an
+administrator, and posts one suggestion per
 group: each member account becomes a `matrix_user` handle labeled with its
 platform. Since 2026-10-01 multichat groups by this store's `person_id`, so a
 linked group's handles are already attached and are skipped; what is left is
@@ -262,16 +263,16 @@ mostly single unlinked accounts. Run it on a schedule (hourly, say); that is
 also what keeps the review queue's activity fresh.
 
 Then it reports activity (`PUT /handle-activity`, 500 handles a call) for
-every handle in the contact list. From `GET /api/message-log`, paged whole
+every handle in the contact list. From `GET /message-log`, paged whole
 with `limit=1000` and `before` (edits left out, as multichat does by default),
 it counts each sender's messages and keeps the newest `sent_at`. From
-`GET /api/conversations`, a room with `direct_message_partner_user_id` marks
+`GET /conversations`, a room with `direct_message_partner_user_id` marks
 that handle `direct_chat` and lends it the room's `last_activity` (milliseconds)
 when that is newer. Only handles in the contact list are reported: multichat
 leaves our own puppets out of that list, and the log does not mark them.
 
-Environment, all required: `PEOPLE_STORE_URL`, `MULTICHAT_URL`,
-`AUTH_STORE_URL`, `AUTH_STORE_TOKEN`. It prints one line per suggestion made
+Environment: `PEOPLE_STORE_URL` and `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`,
+required, and `LLM_BRIDGE_URL` (default `http://localhost:8160`). It prints one line per suggestion made
 and a JSON summary with the activity counts, and exits 1 on any failure; when
 a group fails, it reports no activity.
 

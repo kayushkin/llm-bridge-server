@@ -14,15 +14,33 @@ import (
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
-func TestTheImporterRegistryOwnsNoPrefixAndNeedsAllFour(t *testing.T) {
-	registry, err := NewImporterSettingsRegistry(servicesettings.MapEnvironment(map[string]string{"SOMETHING_ELSE": "x", "PEOPLE_STORE_ADDR": "y"}))
+func TestTheImporterRegistryOwnsNoPrefixAndNeedsPeopleStore(t *testing.T) {
+	registry, err := NewImporterSettingsRegistry(servicesettings.MapEnvironment(map[string]string{"SOMETHING_ELSE": "x", "PEOPLE_STORE_ADDR": "y", "MULTICHAT_URL": "http://localhost:8402"}))
 	if err != nil {
 		t.Fatalf("another service's variables were refused: %v", err)
 	}
 	err = registry.CheckRequired()
-	for _, variable := range []string{"PEOPLE_STORE_URL", "MULTICHAT_URL", "AUTH_STORE_URL", "AUTH_STORE_TOKEN"} {
-		if err == nil || !strings.Contains(err.Error(), variable+" is unset") {
-			t.Errorf("CheckRequired = %v, want it to name %s", err, variable)
+	if err == nil || !strings.Contains(err.Error(), "PEOPLE_STORE_URL is unset") {
+		t.Errorf("CheckRequired = %v, want it to name PEOPLE_STORE_URL", err)
+	}
+}
+
+// TestTheImporterReachesMultichatInTheBridge holds the importer to
+// llm-bridge-server's /messaging address and its credential, never the
+// standalone multichat's MULTICHAT_URL.
+func TestTheImporterReachesMultichatInTheBridge(t *testing.T) {
+	declared := map[string]bool{}
+	for _, definition := range ImporterSettingDefinitions() {
+		declared[definition.EnvironmentVariable] = true
+	}
+	for _, variable := range []string{"LLM_BRIDGE_URL", "LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN"} {
+		if !declared[variable] {
+			t.Errorf("the importer does not declare %s", variable)
+		}
+	}
+	for _, variable := range []string{"MULTICHAT_URL", "MULTICHAT_TOKEN", "AUTH_STORE_URL", "AUTH_STORE_TOKEN"} {
+		if declared[variable] {
+			t.Errorf("the importer still declares %s, which reached the standalone multichat", variable)
 		}
 	}
 }

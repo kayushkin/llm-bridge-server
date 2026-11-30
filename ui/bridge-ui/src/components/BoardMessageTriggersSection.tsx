@@ -111,7 +111,7 @@ export function BoardMessageTriggersSection({ board }: { board: Board }) {
       </p>
       {options && !options.delivery_configured && (
         <div className="bks-notice" data-notice="delivery-not-configured">
-          kanban-store is not connected to multichat (no <code>MULTICHAT_URL</code>). Triggers still match and render,
+          No multichat sender is wired to kanban-store in this server. Triggers still match and render,
           and each is recorded below as <code>not_configured</code> with the message it would have sent — nothing is sent.
         </div>
       )}

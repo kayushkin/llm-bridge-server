@@ -26,7 +26,7 @@ const (
 func SendCommandSettingDefinitions() []servicesettings.Definition {
 	return []servicesettings.Definition{
 		{Key: SendSettingMultichatURL, EnvironmentVariable: "MULTICHAT_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "Where the multichat server answers; the message is sent through its POST /api/messages/send."},
+			Description: "Where llm-bridge-server serves multichat, with its prefix (the bridge's /messaging address); the message is sent through POST /messages/send there."},
 		{Key: SendSettingAuthStoreURL, EnvironmentVariable: "AUTH_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Required: true,
 			Description: "Where auth-store answers. multichat's API token is resolved there from provider \"multichat\" on every send."},
 		{Key: SendSettingAuthStoreToken, EnvironmentVariable: "AUTH_STORE_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString, Required: true,

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -118,6 +119,12 @@ func fakeLog(t *testing.T, rows []loggedMessage, limit int) multichatClient {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		// llm-bridge-server serves multichat at /messaging, with no /api.
+		if r.URL.Path != "/messaging/message-log" {
+			t.Errorf("multichat asked for %s, want /messaging/message-log", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
 		sorted := append([]loggedMessage(nil), rows...)
 		sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].SentAt.After(sorted[j].SentAt) })
 		var before time.Time
@@ -140,7 +147,7 @@ func fakeLog(t *testing.T, rows []loggedMessage, limit int) multichatClient {
 		json.NewEncoder(w).Encode(page)
 	}))
 	t.Cleanup(server.Close)
-	return multichatClient{base: server.URL, token: "secret"}
+	return multichatClient{base: commandlineaccess.MultichatURLUnderBridge(server.URL), token: "secret"}
 }
 
 func refs(rows []loggedMessage) string {

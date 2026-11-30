@@ -291,7 +291,7 @@ func buildTypes() []ReferenceType {
 			// messages.0.
 			Type: "message", Service: "multichat", Glyph: "✉️",
 			Description: "One message in multichat's log: a text, a Discord or WhatsApp message.",
-			Get:         "/api/message-log/{id}", IDPatterns: []string{`message_\d{6,}`},
+			Get:         "/message-log/{id}", IDPatterns: []string{`message_\d{6,}`},
 			LabelField: "messages.0.body",
 			Summary:    []SummaryField{text("messages.0.sender_display_name", "From"), text("messages.0.room_name", "Room"), text("messages.0.platform", "Platform")},
 			Page:       "/messages?room={data.messages.0.room_id}",

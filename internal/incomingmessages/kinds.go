@@ -94,12 +94,12 @@ func (kind Kind) DecodeBody(body []byte) (any, string, error) {
 // set, and SenderUserID is the Matrix id of the bridge puppet that represents
 // the sender (for example @whatsapp_15551234567:chat.example.com); it is the id
 // multichat's contact and send routes join on, so a reader can reply by handing
-// it straight back to multichat's POST /api/messages/send.
+// it straight back to multichat's POST /messages/send.
 //
 // A message to one of our bot accounts comes from the platform itself, with no
 // Matrix room: ReceivingAccountID names the bot, RoomID and SenderUserID are
 // empty, and the Platform* and SenderPlatformUserID fields carry the
-// platform's own ids. A reader replies by POST /api/messages/send with
+// platform's own ids. A reader replies by POST /messages/send with
 // account_id set to ReceivingAccountID and channel_id to PlatformChannelID.
 type ChatMessageReceived struct {
 	// EventID is multichat's id for the message. For a message through Matrix

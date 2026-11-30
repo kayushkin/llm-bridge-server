@@ -14,7 +14,7 @@
 // model's last guess. facepasses.GuessFaceGroups does the work; this
 // command reads its flags and settings and runs it.
 //
-//	LLMBRIDGE_SERVICE_TOKEN=… MULTICHAT_TOKEN=… photo-guess-face-groups -operator person_000001 -limit 20
+//	LLMBRIDGE_SERVICE_TOKEN=… LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… photo-guess-face-groups -operator person_000001 -limit 20
 package main
 
 import (
@@ -26,6 +26,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/facepasses"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -56,8 +57,11 @@ func main() {
 	options.ModelStoreURL = registry.String(photos.SettingModelStoreURL)
 	options.PeopleStoreURL = registry.String(photos.SettingPeopleStoreURL)
 	options.MessageStoreURL = registry.String(photos.SettingMessageStoreURL)
-	options.MultichatURL = registry.String(photos.SettingMultichatURL)
-	options.MultichatToken = registry.String(photos.SettingMultichatToken)
+	multichat, err := commandlineaccess.Read(registry)
+	if err != nil {
+		fail(err)
+	}
+	options.MultichatURL, options.MultichatToken = multichat.MultichatURL, multichat.Token
 	options.JournalStoreURL = registry.String(photos.SettingJournalStoreURL)
 	options.Output, options.DiagnosticOutput = os.Stdout, os.Stderr
 	if err := facepasses.GuessFaceGroups(context.Background(), options); err != nil {

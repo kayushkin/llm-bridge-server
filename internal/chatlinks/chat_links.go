@@ -237,7 +237,7 @@ func (c *ChatLinks) call(ctx context.Context, method, path string, body any, out
 // platform, or an error when multichat holds no such bot.
 func (c *ChatLinks) botAccountName(ctx context.Context, accountID, platform string) (string, error) {
 	var accounts multichatAccounts
-	if _, err := c.call(ctx, http.MethodGet, "/api/accounts", nil, &accounts); err != nil {
+	if _, err := c.call(ctx, http.MethodGet, "/accounts", nil, &accounts); err != nil {
 		return "", err
 	}
 	for _, account := range accounts.BotAccounts {
@@ -248,7 +248,7 @@ func (c *ChatLinks) botAccountName(ctx context.Context, accountID, platform stri
 			return account.DisplayName, nil
 		}
 	}
-	return "", fmt.Errorf("multichat holds no bot account %s (GET /api/accounts lists them)", accountID)
+	return "", fmt.Errorf("multichat holds no bot account %s (GET /accounts lists them)", accountID)
 }
 
 type multichatSendResult struct {
@@ -622,7 +622,7 @@ func (s *Service) sendChatLinkReply(ctx context.Context, link store.ChatLink, re
 		send["files"] = files
 	}
 	var result multichatSendResult
-	status, err := s.ChatLinks.call(ctx, http.MethodPost, "/api/messages/send", send, &result)
+	status, err := s.ChatLinks.call(ctx, http.MethodPost, "/messages/send", send, &result)
 	now := s.ChatLinks.Now()
 	if err == nil {
 		if body != reply.Body {

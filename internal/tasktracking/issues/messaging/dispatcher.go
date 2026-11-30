@@ -230,7 +230,7 @@ func (d *Dispatcher) deliver(trigger *model.MessageTrigger, event model.CardEven
 	}
 	sender := d.currentSender()
 	if sender == nil {
-		d.recordUnsent(trigger, event, boardID, message, model.DeliveryNotConfigured, "MULTICHAT_URL is not set on kanban-store; nothing was sent")
+		d.recordUnsent(trigger, event, boardID, message, model.DeliveryNotConfigured, "no multichat sender is wired to kanban-store's message triggers; nothing was sent")
 		return
 	}
 	delivery := &model.MessageDelivery{

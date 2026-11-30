@@ -1,5 +1,5 @@
 // Package multichat is kanban-store's client for the one multichat route it
-// uses: POST /api/messages/send, which messages one person — identified by
+// uses: POST /messages/send, which messages one person — identified by
 // their bridge puppet id — in the direct-message room shared with them.
 package multichat
 
@@ -53,7 +53,7 @@ func (c *Client) SendDirectMessage(ctx context.Context, recipientUserID, body st
 	if err != nil {
 		return SendResult{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/api/messages/send", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/messages/send", bytes.NewReader(payload))
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -72,11 +72,11 @@ func (c *Client) SendDirectMessage(ctx context.Context, recipientUserID, body st
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return SendResult{}, fmt.Errorf("multichat POST /api/messages/send: %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return SendResult{}, fmt.Errorf("multichat POST /messages/send: %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	var result SendResult
 	if err := json.Unmarshal(data, &result); err != nil {
-		return SendResult{}, fmt.Errorf("multichat POST /api/messages/send: decode %q: %w", data, err)
+		return SendResult{}, fmt.Errorf("multichat POST /messages/send: decode %q: %w", data, err)
 	}
 	return result, nil
 }

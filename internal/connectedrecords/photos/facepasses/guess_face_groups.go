@@ -379,7 +379,7 @@ func (g *guesser) readMessageOf(ctx context.Context, photo photos.Photo) (photoM
 				DiscordMessageID string `json:"discord_message_id"`
 			} `json:"messages"`
 		}
-		err := g.web.GetJSON(ctx, g.config.multichatURL+"/api/message-log/"+url.PathEscape(photo.SourcePath), map[string]string{"Authorization": "Bearer " + g.config.multichatToken}, &logged)
+		err := g.web.GetJSON(ctx, g.config.multichatURL+"/message-log/"+url.PathEscape(photo.SourcePath), map[string]string{"Authorization": "Bearer " + g.config.multichatToken}, &logged)
 		if err == photocontext.ErrNotFound || (err == nil && (len(logged.Messages) == 0 || logged.Messages[0].DiscordMessageID == "")) {
 			return photoMessage{}, nil
 		}

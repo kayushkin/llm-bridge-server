@@ -90,7 +90,8 @@ thumbnails. Batches of 50; running it again changes nothing that did not change.
 
 `photo-import-messages [-max-members 8] [-discord-archive <dir>] [-dry-run]`
 imports the photos people sent in the owner's chats, read through multichat
-(`MULTICHAT_URL`, `MULTICHAT_TOKEN`): every image in the message log of a room
+in llm-bridge-server (`LLM_BRIDGE_URL`, `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`,
+paths under `/messaging`): every image in the message log of a room
 with at most `-max-members` members, never a Discord server channel, plus with
 `-discord-archive` the image attachments `multichat-fetch-discord-history`
 saved. Each photo's `source_machine` is `multichat`, its `source_path` the

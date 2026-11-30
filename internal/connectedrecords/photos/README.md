@@ -27,7 +27,7 @@ photo-import -dir <directory> -dry-run   # say what would change
 photo-import -dir <directory>
 ```
 
-**Chats.** `photo-import-messages` reads the images in multichat's message log from rooms of at most `-max-members` people, never public server channels, and can also read a Discord history archive and a Facebook Messenger export. It needs `MULTICHAT_URL` and `MULTICHAT_TOKEN`, and `JOURNAL_STORE_URL` for the Discord-DM and Messenger sources. Run `photo-import-messages -h` for its flags.
+**Chats.** `photo-import-messages` reads the images in multichat's message log from rooms of at most `-max-members` people, never public server channels, and can also read a Discord history archive and a Facebook Messenger export. It reads multichat in llm-bridge-server at its `/messaging` address, so it needs `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN` (a bridge credential of an administrator) and `LLM_BRIDGE_URL` when the bridge is not at `http://localhost:8160`, and `JOURNAL_STORE_URL` for the Discord-DM and Messenger sources. Run `photo-import-messages -h` for its flags.
 
 ## License
 

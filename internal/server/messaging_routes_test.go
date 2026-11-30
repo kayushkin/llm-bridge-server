@@ -217,11 +217,19 @@ func TestMultichatInThisServerListsSendsKeepsWhatPeopleSendAndReacts(t *testing.
 	if !reacted {
 		t.Fatalf("the auto-reactor never reacted to the message: %s", gated.requestAsService(t, "GET", "/messaging/auto-reactions").Body)
 	}
-	// This server's own callers reach multichat in process, under /api.
-	request, _ := http.NewRequest(http.MethodGet, inprocesshttp.BaseURL+"/api/accounts", nil)
+	// This server's own callers reach multichat in process, at the paths it
+	// serves behind /messaging, and the standalone service's /api paths are
+	// gone.
+	request, _ := http.NewRequest(http.MethodGet, inprocesshttp.BaseURL+"/accounts", nil)
 	response, err := gated.server.multichatInProcessClient(10 * time.Second).Do(request)
 	if err != nil || response.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/accounts in process: %v %v", response, err)
+		t.Fatalf("GET /accounts in process: %v %v", response, err)
+	}
+	response.Body.Close()
+	request, _ = http.NewRequest(http.MethodGet, inprocesshttp.BaseURL+"/api/accounts", nil)
+	response, err = gated.server.multichatInProcessClient(10 * time.Second).Do(request)
+	if err != nil || response.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /api/accounts in process answered %v %v; the standalone service's /api prefix must not answer", response, err)
 	}
 	response.Body.Close()
 	// reference-store reads a logged message in process.

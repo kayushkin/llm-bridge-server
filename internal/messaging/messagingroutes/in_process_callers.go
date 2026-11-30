@@ -14,22 +14,13 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/inprocesshttp"
 )
 
-// MultichatAPIPrefix is the prefix the standalone multichat served its routes
-// under, which this server's own callers of it still name.
-const MultichatAPIPrefix = "/api"
-
-// MultichatAPIHandler answers multichat's routes under /api, in this process,
-// with no credential: who may call multichat was decided when the caller was
-// built.
-func (routes *Routes) MultichatAPIHandler() http.Handler {
-	return http.StripPrefix(MultichatAPIPrefix, routes.Messaging())
-}
-
-// MultichatAPIClient is an HTTP client whose every request multichat answers
-// in this process, at inprocesshttp.BaseURL. timeout bounds each call, as the
-// client over the network did.
-func (routes *Routes) MultichatAPIClient(timeout time.Duration) *http.Client {
-	client := inprocesshttp.Client(routes.MultichatAPIHandler())
+// MultichatInProcessClient is an HTTP client whose every request multichat
+// answers in this process, at inprocesshttp.BaseURL, with the paths it serves
+// behind /messaging and no credential: who may call multichat was decided
+// when the caller was built. timeout bounds each call, as the client over the
+// network did.
+func (routes *Routes) MultichatInProcessClient(timeout time.Duration) *http.Client {
+	client := inprocesshttp.Client(routes.Messaging())
 	client.Timeout = timeout
 	return client
 }

@@ -203,8 +203,8 @@ const (
 	DeliverySent MessageDeliveryStatus = "sent"
 	// DeliveryFailed: rendering or multichat failed; Error says why.
 	DeliveryFailed MessageDeliveryStatus = "failed"
-	// DeliveryNotConfigured: the trigger matched and rendered but this
-	// kanban-store has no MULTICHAT_URL, so nothing was sent. The row exists
+	// DeliveryNotConfigured: the trigger matched and rendered but no
+	// multichat sender is wired to this kanban-store, so nothing was sent. The row exists
 	// so a trigger set up before the wiring is visibly firing into nothing
 	// rather than silently doing nothing.
 	DeliveryNotConfigured MessageDeliveryStatus = "not_configured"

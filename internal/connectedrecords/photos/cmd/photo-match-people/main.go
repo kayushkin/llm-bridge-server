@@ -16,7 +16,7 @@
 // facepasses.MatchPeople does the work; this command reads its flags and
 // settings and runs it.
 //
-//	MULTICHAT_TOKEN=… photo-match-people -operator person_000001 -dry-run
+//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… photo-match-people -operator person_000001 -dry-run
 package main
 
 import (
@@ -28,6 +28,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/facepasses"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -53,8 +54,11 @@ func main() {
 		fail(err)
 	}
 	options.SeedPhotoIDs = strings.Split(*seedPhotos, ",")
-	options.MultichatURL = registry.String(photos.SettingMultichatURL)
-	options.MultichatToken = registry.String(photos.SettingMultichatToken)
+	multichat, err := commandlineaccess.Read(registry)
+	if err != nil {
+		fail(err)
+	}
+	options.MultichatURL, options.MultichatToken = multichat.MultichatURL, multichat.Token
 	options.JournalStoreURL = registry.String(photos.SettingJournalStoreURL)
 	options.MessageStoreURL = registry.String(photos.SettingMessageStoreURL)
 	options.PeopleStoreURL = registry.String(photos.SettingPeopleStoreURL)

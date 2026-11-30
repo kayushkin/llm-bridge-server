@@ -70,7 +70,7 @@ func newFakeWorld(t *testing.T) *fakeWorld {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"id": r.PathValue("id"), "access_token": testMultichatToken})
 	})
-	mux.HandleFunc("GET /api/conversations", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /conversations", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testMultichatToken {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -80,7 +80,7 @@ func newFakeWorld(t *testing.T) *fakeWorld {
 			map[string]any{"room_id": "!direct:matrix", "member_count": 2, "members": []any{map[string]any{"user_id": testDiscordAccount}}},
 		})
 	})
-	mux.HandleFunc("POST /api/conversations/{room}/send", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /conversations/{room}/send", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Body string `json:"body"`
 		}

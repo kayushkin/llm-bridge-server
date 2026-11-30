@@ -297,7 +297,7 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 	}
 	storeURL := services.serve(photoRoutes)
 	multichatURL := services.serve(map[string]http.HandlerFunc{
-		"GET /api/conversations": func(w http.ResponseWriter, r *http.Request) {
+		"GET /conversations": func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer test-multichat-token" {
 				t.Errorf("multichat Authorization = %q", r.Header.Get("Authorization"))
 			}
@@ -379,7 +379,7 @@ func TestMatchPeopleModelCheckNeedsTheServiceToken(t *testing.T) {
 		"GET /photo-people": answerJSON([]photos.PhotoPerson{}),
 		"GET /photos":       answerJSON([]photos.Photo{}),
 	})
-	multichatURL := services.serve(map[string]http.HandlerFunc{"GET /api/conversations": answerJSON([]any{})})
+	multichatURL := services.serve(map[string]http.HandlerFunc{"GET /conversations": answerJSON([]any{})})
 	options := DefaultMatchPeopleOptions()
 	options.PhotoStoreURL, options.MultichatURL, options.ModelCheck = storeURL, multichatURL, 1
 	options.Output, options.DiagnosticOutput = io.Discard, io.Discard
@@ -418,7 +418,7 @@ func TestGuessFaceGroupsPostsTheModelsGuess(t *testing.T) {
 		photoRoutes["GET /photos/"+each.PhotoID+"/faces"] = answerJSON([]photos.Face{each})
 	}
 	storeURL := services.serve(photoRoutes)
-	multichatURL := services.serve(map[string]http.HandlerFunc{"GET /api/conversations": answerJSON([]any{})})
+	multichatURL := services.serve(map[string]http.HandlerFunc{"GET /conversations": answerJSON([]any{})})
 	peopleURL := services.serve(map[string]http.HandlerFunc{
 		"GET /persons/person_000001": answerJSON(map[string]string{"id": "person_000001", "display_name": "Alice"}),
 		"GET /persons/person_000009": answerJSON(map[string]string{"id": "person_000009", "display_name": "Bob"}),

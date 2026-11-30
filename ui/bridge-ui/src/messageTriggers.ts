@@ -13,7 +13,7 @@ export type { MessageTrigger, MessageDelivery, MessageDeliveryStatus, MessageTri
 import type { KanbanStoreResult } from './kanbanStoreClient'
 import { readErrorText } from './useKanban'
 
-/** `pending`: handed to multichat, no answer recorded. `not_configured`: kanban-store has no MULTICHAT_URL. */
+/** `pending`: handed to multichat, no answer recorded. `not_configured`: no multichat sender is wired to kanban-store. */
 
 /** `GET /message-trigger-options` — everything the form offers, served rather than hardcoded. */
 

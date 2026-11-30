@@ -1,6 +1,7 @@
 package people
 
 import (
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -16,27 +17,19 @@ import (
 // ImporterName is the importer's name in its settings errors.
 const ImporterName = "people-import-multichat"
 
-// Keys of the importer's settings.
+// Keys of the importer's settings. multichat is reached in llm-bridge-server
+// through commandlineaccess's two settings, under their own keys.
 const (
 	ImporterSettingPeopleStoreURL = "people_store_url"
-	ImporterSettingMultichatURL   = "multichat_url"
-	ImporterSettingAuthStoreURL   = "auth_store_url"
-	ImporterSettingAuthStoreToken = "auth_store_token"
 )
 
 // ImporterSettingDefinitions declares every environment variable the importer
 // reads.
 func ImporterSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{
+	return append([]servicesettings.Definition{
 		{Key: ImporterSettingPeopleStoreURL, EnvironmentVariable: "PEOPLE_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Required: true,
 			Description: "Where people-store answers; suggestions are written through its POST /suggestions."},
-		{Key: ImporterSettingMultichatURL, EnvironmentVariable: "MULTICHAT_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "Where the multichat server answers; contacts are read from its GET /api/contacts/unified."},
-		{Key: ImporterSettingAuthStoreURL, EnvironmentVariable: "AUTH_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "Where auth-store answers. multichat's API token is resolved there from provider \"multichat\"."},
-		{Key: ImporterSettingAuthStoreToken, EnvironmentVariable: "AUTH_STORE_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "The bearer token auth-store takes."},
-	}
+	}, commandlineaccess.SettingDefinitions()...)
 }
 
 // NewImporterSettingsRegistry reads the importer's settings from environment.

@@ -27,8 +27,9 @@
 // message a read message replies to; message-store skips the rows that did
 // not change. Without -window the whole log is read.
 //
-// MULTICHAT_TOKEN is the bearer token multichat asks for; it is never
-// printed.
+// multichat runs inside llm-bridge-server and is read at its /messaging
+// address (LLM_BRIDGE_URL), with LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN, a bridge
+// credential of an administrator, as the bearer; it is never printed.
 package main
 
 import (
@@ -47,6 +48,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/importclient"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/photolookup"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -84,13 +86,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%s: settings: %v\n", importerName, err)
 		os.Exit(2)
 	}
-	token := settings.String(messages.SettingMultichatToken)
-	if token == "" {
-		fmt.Fprintf(os.Stderr, "%s: MULTICHAT_TOKEN is not set\n", importerName)
+	access, err := commandlineaccess.Read(settings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: settings: %v\n", importerName, err)
 		os.Exit(2)
 	}
 	run := runner{
-		multichat:      multichatClient{base: strings.TrimRight(settings.String(messages.SettingMultichatURL), "/") + "/api", token: token},
+		multichat:      multichatClient{base: access.MultichatURL, token: access.Token},
 		storeURL:       settings.String(messages.SettingStoreURL),
 		peopleStoreURL: strings.TrimRight(settings.String(messages.SettingPeopleStoreURL), "/"),
 		photoStoreURL:  strings.TrimRight(settings.String(messages.SettingPhotoStoreURL), "/"),
@@ -138,6 +140,8 @@ func getJSON(address string, header http.Header, out any) (found bool, err error
 	return true, json.Unmarshal(body, out)
 }
 
+// multichatClient reads multichat's routes under base, the bridge's
+// /messaging address, with token as the bearer.
 type multichatClient struct{ base, token string }
 
 func (m multichatClient) get(path string, query url.Values, out any) error {

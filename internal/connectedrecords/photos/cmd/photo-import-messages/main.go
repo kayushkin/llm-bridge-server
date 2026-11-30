@@ -15,7 +15,7 @@
 // it was sent (date_source message). Running it again changes nothing that
 // did not change.
 //
-//	MULTICHAT_TOKEN=… photo-import-messages -max-members 8 -discord-archive <archive>/discord -dry-run
+//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… photo-import-messages -max-members 8 -discord-archive <archive>/discord -dry-run
 package main
 
 import (
@@ -36,6 +36,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/importbatch"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/journalcitation"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/messagecitation"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -58,13 +59,15 @@ type loggedMessage struct {
 	SentAt           time.Time `json:"sent_at"`
 }
 
+// multichat reads multichat's routes under base, llm-bridge-server's
+// /messaging address, with token as the bearer.
 type multichat struct {
 	base, token string
 	client      *http.Client
 }
 
 func (m multichat) get(path string, query url.Values) ([]byte, error) {
-	target := strings.TrimRight(m.base, "/") + "/api" + path
+	target := strings.TrimRight(m.base, "/") + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
@@ -151,8 +154,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "photo-import-messages: %v\n", err)
 		os.Exit(2)
 	}
-	chat := multichat{base: settings.String(photos.SettingMultichatURL), token: settings.String(photos.SettingMultichatToken),
-		client: &http.Client{Timeout: 2 * time.Minute}}
+	access, err := commandlineaccess.Read(settings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "photo-import-messages: %v\n", err)
+		os.Exit(2)
+	}
+	chat := multichat{base: access.MultichatURL, token: access.Token, client: &http.Client{Timeout: 2 * time.Minute}}
 	journal := journalcitation.Store{Base: settings.String(photos.SettingJournalStoreURL), Client: &http.Client{Timeout: time.Minute}}
 	messages := messagecitation.Store{Base: settings.String(photos.SettingMessageStoreURL), Client: &http.Client{Timeout: time.Minute}}
 	sources := sources{chats: *chats, rooms: rooms, archive: *archive, directMessages: *directMessages, facebookMessages: *facebookMessages}

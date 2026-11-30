@@ -20,7 +20,7 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
-// fakeMultichat answers GET /api/accounts with one bot and records sends.
+// fakeMultichat answers GET /accounts with one bot and records sends.
 type fakeMultichat struct {
 	mu         sync.Mutex
 	sends      []map[string]string
@@ -35,9 +35,9 @@ func (f *fakeMultichat) handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/api/accounts":
+	case "/accounts":
 		w.Write([]byte(`{"own_accounts":[],"bot_accounts":[{"id":"message_account_000002","platform":"discord","display_name":"Helper Bot","state":"connected"}]}`))
-	case "/api/messages/send":
+	case "/messages/send":
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		f.sends = append(f.sends, body)

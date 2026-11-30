@@ -306,7 +306,7 @@ func (d *Directory) directRoomWith(ctx context.Context, token, chatAccount strin
 			UserID string `json:"user_id"`
 		} `json:"members"`
 	}
-	if err := d.getJSON(ctx, d.multichatURL+"/api/conversations", map[string]string{"Authorization": "Bearer " + token}, &conversations); err != nil {
+	if err := d.getJSON(ctx, d.multichatURL+"/conversations", map[string]string{"Authorization": "Bearer " + token}, &conversations); err != nil {
 		return "", fmt.Errorf("multichat: %w", err)
 	}
 	for _, conversation := range conversations {
@@ -327,7 +327,7 @@ func (d *Directory) send(ctx context.Context, token, roomID, body string) error 
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, d.multichatURL+"/api/conversations/"+url.PathEscape(roomID)+"/send", bytes.NewReader(payload))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, d.multichatURL+"/conversations/"+url.PathEscape(roomID)+"/send", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}

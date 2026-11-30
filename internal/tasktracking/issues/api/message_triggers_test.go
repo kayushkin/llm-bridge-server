@@ -335,7 +335,7 @@ func TestTriggerWithoutMultichatRecordsWhatItWouldHaveSent(t *testing.T) {
 	mkTriggerCard(t, h, board, todo, "Renew the certificate", 0)
 	deliveries := waitForMessageDeliveries(t, h, board, 1)
 	if deliveries[0].Status != model.DeliveryNotConfigured || deliveries[0].RenderedMessage != "New: Renew the certificate" ||
-		!strings.Contains(deliveries[0].Error, "MULTICHAT_URL") {
+		!strings.Contains(deliveries[0].Error, "no multichat sender") {
 		t.Fatalf("delivery: %+v", deliveries[0])
 	}
 }

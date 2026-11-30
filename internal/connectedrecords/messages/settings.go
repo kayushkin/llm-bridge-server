@@ -1,6 +1,7 @@
 package messages
 
 import (
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -18,11 +19,6 @@ const (
 	SettingJournalStoreURL = "journal_store_url"
 	// SettingPeopleStoreURL is where the importers name a handle's person.
 	SettingPeopleStoreURL = "people_store_url"
-	// SettingMultichatURL and SettingMultichatToken are where
-	// message-import-multichat reads multichat's message log, and the bearer
-	// token it sends.
-	SettingMultichatURL   = "multichat_url"
-	SettingMultichatToken = "multichat_token"
 	// SettingAuthStoreURL and SettingAuthStoreToken are where
 	// message-import-discord-bot reads a bot's Discord token, and the bearer
 	// token it sends there.
@@ -44,8 +40,10 @@ func StoreURLDefinition() servicesettings.Definition {
 // reads. An importer that reads more adds its own definitions here, so the
 // settings test sees them.
 func ImporterSettingDefinitions() []servicesettings.Definition {
-	return []servicesettings.Definition{StoreURLDefinition(), PhotoStoreURLDefinition(), JournalStoreURLDefinition(),
-		PeopleStoreURLDefinition(), MultichatURLDefinition(), MultichatTokenDefinition(), AuthStoreURLDefinition(), AuthStoreTokenDefinition()}
+	// message-import-multichat reads multichat in llm-bridge-server, at its
+	// /messaging address, through commandlineaccess's two settings.
+	return append([]servicesettings.Definition{StoreURLDefinition(), PhotoStoreURLDefinition(), JournalStoreURLDefinition(),
+		PeopleStoreURLDefinition(), AuthStoreURLDefinition(), AuthStoreTokenDefinition()}, commandlineaccess.SettingDefinitions()...)
 }
 
 // AuthStoreURLDefinition is where auth-store answers: message-import-discord-bot
@@ -81,20 +79,6 @@ func JournalStoreURLDefinition() servicesettings.Definition {
 func PeopleStoreURLDefinition() servicesettings.Definition {
 	return servicesettings.Definition{Key: SettingPeopleStoreURL, EnvironmentVariable: "PEOPLE_STORE_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8321",
 		Description: "Where people-store answers: an importer asks GET /identities/resolve whose each handle is."}
-}
-
-// MultichatURLDefinition is where multichat answers, its routes under
-// /api, as multichat-send reads the same variable.
-func MultichatURLDefinition() servicesettings.Definition {
-	return servicesettings.Definition{Key: SettingMultichatURL, EnvironmentVariable: "MULTICHAT_URL", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Default: "http://127.0.0.1:8402",
-		Description: "Where multichat answers: message-import-multichat reads /api/message-log and /api/conversations there."}
-}
-
-// MultichatTokenDefinition is the bearer token multichat asks for. Only
-// message-import-multichat needs it, and it refuses to start without one.
-func MultichatTokenDefinition() servicesettings.Definition {
-	return servicesettings.Definition{Key: SettingMultichatToken, EnvironmentVariable: "MULTICHAT_TOKEN", Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString,
-		Description: "The bearer token multichat's API asks for. message-import-multichat sends it and never prints it."}
 }
 
 // NewImporterSettingsRegistry reads an importer's settings. It owns no

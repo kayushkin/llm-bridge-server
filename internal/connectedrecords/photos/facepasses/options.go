@@ -125,6 +125,10 @@ type MatchPeopleOptions struct {
 	// (-model-role).
 	ModelCheckRole string
 
+	// MultichatURL is where multichat answers: llm-bridge-server's
+	// /messaging address, whose paths have no /api. MultichatToken is the
+	// bearer sent there: a bridge credential of an administrator from a
+	// command line, none in the server's own process.
 	MultichatURL    string
 	MultichatToken  string
 	JournalStoreURL string
@@ -176,9 +180,10 @@ type GuessFaceGroupsOptions struct {
 	ModelStoreURL      string
 	PeopleStoreURL     string
 	MessageStoreURL    string
-	MultichatURL       string
-	MultichatToken     string
-	JournalStoreURL    string
+	// MultichatURL and MultichatToken are as in MatchPeopleOptions.
+	MultichatURL    string
+	MultichatToken  string
+	JournalStoreURL string
 
 	HTTPClient       *http.Client
 	Output           io.Writer

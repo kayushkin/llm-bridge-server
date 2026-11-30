@@ -1,5 +1,5 @@
 // Command people-import-multichat proposes one people-store suggestion per
-// contact group multichat reports at GET /api/contacts/unified.
+// contact group multichat reports at GET /contacts/unified.
 //
 // multichat groups bridged chat accounts by people-store person id (by
 // principal-store id for part of 2026-10-01, by lowercased display name before),
@@ -14,16 +14,17 @@
 // whole, edits left out) how many messages each handle sent and when it last
 // did, and from multichat's conversations which handles share a one-to-one
 // room with the operator and when that room was last active. Only handles in
-// GET /api/contacts/unified are reported; multichat leaves our own puppets out
+// GET /contacts/unified are reported; multichat leaves our own puppets out
 // of that list, and the message log does not mark them.
 //
-// Settings come from the environment, all required, and are declared in
-// people.ImporterSettingDefinitions:
+// multichat runs inside llm-bridge-server, and its routes are read at the
+// bridge's /messaging address. Settings come from the environment and are
+// declared in people.ImporterSettingDefinitions:
 //
-//	PEOPLE_STORE_URL  people-store's base URL (http://127.0.0.1:8321)
-//	MULTICHAT_URL     multichat's base URL (http://localhost:8402)
-//	AUTH_STORE_URL    auth-store, which holds multichat's API token as provider "multichat"
-//	AUTH_STORE_TOKEN  auth-store's own bearer
+//	PEOPLE_STORE_URL                    people-store's base URL (required)
+//	LLM_BRIDGE_URL                      llm-bridge-server (http://localhost:8160)
+//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN  a bridge credential of an administrator,
+//	                                    the bearer on every call to multichat (required)
 package main
 
 import (
@@ -39,12 +40,11 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/people"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
-const authStoreProvider = "multichat"
-
-// unifiedContact is one entry of multichat's GET /api/contacts/unified.
+// unifiedContact is one entry of multichat's GET /contacts/unified.
 type unifiedContact struct {
 	DisplayName string `json:"display_name"`
 	Identities  []struct {
@@ -70,12 +70,11 @@ func main() {
 		fail("%v", err)
 	}
 	peopleStoreURL := strings.TrimRight(settings.String(people.ImporterSettingPeopleStoreURL), "/")
-	multichatURL := strings.TrimRight(settings.String(people.ImporterSettingMultichatURL), "/")
-
-	token, err := resolveMultichatToken(settings.String(people.ImporterSettingAuthStoreURL), settings.String(people.ImporterSettingAuthStoreToken))
+	multichat, err := commandlineaccess.Read(settings)
 	if err != nil {
 		fail("%v", err)
 	}
+	multichatURL, token := multichat.MultichatURL, multichat.Token
 	contacts, err := fetchUnifiedContacts(multichatURL, token)
 	if err != nil {
 		fail("%v", err)
@@ -138,7 +137,7 @@ func main() {
 	fmt.Println(string(summary))
 }
 
-// messageLogPageSize is the most GET /api/message-log answers at once.
+// messageLogPageSize is the most GET /message-log answers at once.
 const messageLogPageSize = 1000
 
 // activityReportBatchSize is how many handles one PUT /handle-activity carries.
@@ -148,14 +147,14 @@ type activityStats struct {
 	rows, pages, senders, sendersNotInContacts, directChats int
 }
 
-// loggedMessage is the part of one GET /api/message-log row this command reads.
+// loggedMessage is the part of one GET /message-log row this command reads.
 type loggedMessage struct {
 	ID           int64     `json:"id"`
 	SenderUserID string    `json:"sender_user_id"`
 	SentAt       time.Time `json:"sent_at"`
 }
 
-// conversation is the part of one GET /api/conversations entry this command reads.
+// conversation is the part of one GET /conversations entry this command reads.
 type conversation struct {
 	RoomID                     string `json:"room_id"`
 	LastActivity               int64  `json:"last_activity"` // milliseconds
@@ -191,7 +190,7 @@ func gatherActivity(multichatURL, token string, contactHandles map[string]bool) 
 		var page struct {
 			Messages []loggedMessage `json:"messages"`
 		}
-		if err := getMultichat(multichatURL, token, "/api/message-log?"+query.Encode(), &page); err != nil {
+		if err := getMultichat(multichatURL, token, "/message-log?"+query.Encode(), &page); err != nil {
 			return nil, stats, err
 		}
 		stats.pages++
@@ -236,7 +235,7 @@ func gatherActivity(multichatURL, token string, contactHandles map[string]bool) 
 	}
 
 	var conversations []conversation
-	if err := getMultichat(multichatURL, token, "/api/conversations", &conversations); err != nil {
+	if err := getMultichat(multichatURL, token, "/conversations", &conversations); err != nil {
 		return nil, stats, err
 	}
 	for _, room := range conversations {
@@ -320,7 +319,7 @@ func getMultichat(multichatURL, token, path string, target any) error {
 }
 
 func fetchUnifiedContacts(multichatURL, token string) ([]unifiedContact, error) {
-	request, err := http.NewRequest(http.MethodGet, multichatURL+"/api/contacts/unified", nil)
+	request, err := http.NewRequest(http.MethodGet, multichatURL+"/contacts/unified", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +334,7 @@ func fetchUnifiedContacts(multichatURL, token string) ([]unifiedContact, error) 
 		return nil, fmt.Errorf("multichat: %w", err)
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("multichat: GET /api/contacts/unified answered %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("multichat: GET /contacts/unified answered %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var contacts []unifiedContact
 	if err := json.Unmarshal(body, &contacts); err != nil {
@@ -366,39 +365,6 @@ func propose(peopleStoreURL string, input people.SuggestionInput) (*people.Sugge
 		return nil, err
 	}
 	return &proposal, nil
-}
-
-func resolveMultichatToken(authStoreURL, authStoreToken string) (string, error) {
-	request, err := http.NewRequest(http.MethodGet, strings.TrimRight(authStoreURL, "/")+"/api/resolve/"+authStoreProvider, nil)
-	if err != nil {
-		return "", err
-	}
-	request.Header.Set("Authorization", "Bearer "+authStoreToken)
-	request.Header.Set("X-Auth-App", "people-import-multichat")
-	request.Header.Set("X-Auth-Reason", "read contacts, message log and conversations")
-	response, err := httpClient.Do(request)
-	if err != nil {
-		return "", fmt.Errorf("auth-store: %w", err)
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		return "", fmt.Errorf("auth-store: %w", err)
-	}
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("auth-store: resolve %s: %d %s", authStoreProvider, response.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var credential struct {
-		AuthType string `json:"auth_type"`
-		APIKey   string `json:"api_key"`
-	}
-	if err := json.Unmarshal(body, &credential); err != nil {
-		return "", fmt.Errorf("auth-store: %w", err)
-	}
-	if credential.AuthType != "api_key" || credential.APIKey == "" {
-		return "", fmt.Errorf("auth-store: provider %s is %q with an empty api_key; expected an api_key credential", authStoreProvider, credential.AuthType)
-	}
-	return credential.APIKey, nil
 }
 
 func fail(format string, args ...any) {

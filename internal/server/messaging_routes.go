@@ -5,8 +5,8 @@ package server
 // by internal/messaging/messagingroutes at /messaging/, /google-messages-web/
 // and /short-names/. This server's own callers of multichat (the chat links,
 // sign-in-store, kanban-store's message triggers and the photo face passes)
-// reach it here, with no socket and no token: they ask for the paths they
-// always did, under /api.
+// reach it here, with no socket and no token, at the paths it serves behind
+// /messaging.
 
 import (
 	"context"
@@ -35,9 +35,10 @@ func messagingConfigured(cfg *config.Config) bool {
 }
 
 // multichatInProcessClient is an HTTP client multichat answers in this
-// process (messagingroutes.Routes.MultichatAPIClient).
+// process (messagingroutes.Routes.MultichatInProcessClient), with the paths
+// it serves behind /messaging.
 func (s *Server) multichatInProcessClient(timeout time.Duration) *http.Client {
-	return s.messagingRoutes.MultichatAPIClient(timeout)
+	return s.messagingRoutes.MultichatInProcessClient(timeout)
 }
 
 // multichatURLForSignIn is where sign-in-store sends a person's link: the

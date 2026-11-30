@@ -151,7 +151,7 @@ type room struct {
 
 func (r *Reader) loadRooms(ctx context.Context) error {
 	var rooms []room
-	if err := r.GetJSON(ctx, r.MultichatURL+"/api/conversations", map[string]string{"Authorization": "Bearer " + r.MultichatToken}, &rooms); err != nil {
+	if err := r.GetJSON(ctx, r.MultichatURL+"/conversations", map[string]string{"Authorization": "Bearer " + r.MultichatToken}, &rooms); err != nil {
 		return fmt.Errorf("multichat conversations: %w", err)
 	}
 	r.rooms = map[string]room{}
@@ -194,7 +194,7 @@ func (r *Reader) PeopleOf(ctx context.Context, photo photos.Photo) (map[string]s
 				RoomName     string `json:"room_name"`
 			} `json:"messages"`
 		}
-		err := r.GetJSON(ctx, r.MultichatURL+"/api/message-log/"+url.PathEscape(photo.SourcePath), map[string]string{"Authorization": "Bearer " + r.MultichatToken}, &answer)
+		err := r.GetJSON(ctx, r.MultichatURL+"/message-log/"+url.PathEscape(photo.SourcePath), map[string]string{"Authorization": "Bearer " + r.MultichatToken}, &answer)
 		if err == ErrNotFound || (err == nil && len(answer.Messages) == 0) {
 			return named, nil
 		}

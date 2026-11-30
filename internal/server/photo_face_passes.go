@@ -12,8 +12,9 @@ package server
 // through their own handlers with a caller that is the owner and sees no one
 // else's records, so two owners' faces are never grouped or matched together,
 // even when the owner is an administrator. Model calls and model-store go
-// through this server's own routes with its service token. multichat is
-// outside this process and is called over HTTP.
+// through this server's own routes with its service token, and multichat
+// through its handler in this process, at the paths it serves behind
+// /messaging.
 
 import (
 	"context"
@@ -317,7 +318,7 @@ func (s *Server) photoFacePassClient(owner string) (*http.Client, error) {
 		facePassPeopleStoreHost:  asOwner(caller, connected.peopleHandler),
 		facePassJournalStoreHost: asOwner(caller, connected.journalHandler),
 		facePassBridgeHost:       s.asTheInternalService(),
-		facePassMultichatHost:    s.messagingRoutes.MultichatAPIHandler(),
+		facePassMultichatHost:    s.messagingRoutes.Messaging(),
 	}
 	if messages := s.messageActivityAndTimeLedger.Load(); messages != nil {
 		byHost[facePassMessageStoreHost] = asOwner(caller, messages.messageHandler)

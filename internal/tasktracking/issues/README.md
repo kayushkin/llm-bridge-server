@@ -936,13 +936,11 @@ error — multichat refused, auth-store refused, the template named a missing
 field, the card could not be read), `pending` (claimed and handed to multichat
 with no answer recorded — kanban-store stopped mid-send), or `not_configured`.
 
-**Wiring.** kanban-store calls multichat's `POST /api/messages/send` when
-`MULTICHAT_URL` is set (e.g. `http://localhost:8402`), resolving multichat's
-API token from **auth-store provider `multichat`** on every send via
-`AUTH_STORE_URL` and `AUTH_STORE_TOKEN`; `MULTICHAT_URL` without
-`AUTH_STORE_TOKEN` refuses to start. With `MULTICHAT_URL` unset — the state
-this service ships in — triggers still match and render, and every delivery is
-recorded as `not_configured` with the message it would have sent.
+**Wiring.** In llm-bridge-server, kanban-store calls multichat's
+`POST /messages/send` in the same process, with no token, when the server's
+message triggers are on and multichat runs there. With no sender wired,
+triggers still match and render, and every delivery is recorded as
+`not_configured` with the message it would have sent.
 
 ### Tag rules
 
