@@ -481,7 +481,7 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
                 <button
                   className="bi-add-btn"
                   onClick={async () => {
-                    if (!confirm(`Delete board "${k.view!.board.name}"? Cards remain in noteboard.`)) return
+                    if (!confirm(`Delete board "${k.view!.board.name}"? Their issues remain.`)) return
                     const ok = await k.deleteBoard(k.view!.board.id)
                     if (ok) setSelectedBoardID(null)
                   }}
@@ -677,7 +677,7 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
               <div className="bk-orphans">
                 <h3>Orphaned placements ({k.view.orphans.length})</h3>
                 <p className="bk-orphan-note">
-                  These placements are still on the board but their noteboard items were
+                  These placements are still on the board but their issues were
                   deleted, so there is nothing left to show. A reversible delete leaves
                   the placement behind on purpose — restoring the item has to be able to
                   put it back here — which is why they accumulate.
@@ -1027,7 +1027,7 @@ function ColumnPane({
                 Show {Math.min(hidden, 25)} more
               </button>
               {/* The sort control orders what is loaded, and cannot order what is
-                  not: the fields it sorts by live in noteboard, so kanban-store
+                  not: the fields it sorts by live on the issue, so the board
                   pages in stored order. Saying so is the difference between a
                   page and a wrong answer. */}
               <span className="bk-column-more-note">{hidden} more — sorting applies to the {cards.length} loaded</span>
@@ -1233,7 +1233,7 @@ function CardTile({
   if (!item) {
     return (
       <div className="bk-card bk-card-orphan" onClick={onOpen}>
-        <em>missing noteboard item</em>
+        <em>missing issue</em>
         <small>{card.placement.card_id}</small>
       </div>
     )
@@ -1940,7 +1940,7 @@ export function CardDetail({
         )}
 
         {!item ? (
-          <div className="bridge-error">noteboard item is missing for placement {card.placement.card_id}</div>
+          <div className="bridge-error">the issue is missing for placement {card.placement.card_id}</div>
         ) : (
           <>
             <CardSignals todoID={card.placement.card_id} />
@@ -1986,21 +1986,21 @@ export function CardDetail({
                   board_id for exactly that case. There is nothing to remove it
                   from, so the verb is not offered. */}
               {card.placement.board_id && (
-                <button onClick={onDetach} title="Take this card off the board. The todo stays in noteboard.">
+                <button onClick={onDetach} title="Take this card off the board. Its issue stays.">
                   Remove from board
                 </button>
               )}
-              <button onClick={onArchive} title="Mark the work archived. It stays in noteboard and can be restored.">
+              <button onClick={onArchive} title="Mark the work archived. The issue stays and can be restored.">
                 Archive
               </button>
               <button
                 onClick={() => {
-                  if (confirm('Delete the todo from noteboard?\n\nThe work itself goes away, not just this card. It can be restored from noteboard, and until then the card stays on this board as an orphan.\n\nTo take the card off the board without deleting the todo, use "Remove from board".')) {
+                  if (confirm('Delete the issue?\n\nThe work itself goes away, not just this card. It can be restored, and until then the card stays on this board as an orphan.\n\nTo take the card off the board without deleting the todo, use "Remove from board".')) {
                     onDelete(false)
                   }
                 }}
               >Delete todo</button>
-              <button onClick={() => { if (confirm('Hard delete card from noteboard? Cannot be undone.')) onDelete(true) }}>Hard delete</button>
+              <button onClick={() => { if (confirm('Hard delete the issue? Cannot be undone.')) onDelete(true) }}>Hard delete</button>
             </div>
 
             <hr />

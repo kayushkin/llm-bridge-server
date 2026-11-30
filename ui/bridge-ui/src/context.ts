@@ -171,8 +171,9 @@ export interface BridgeConfig {
   /** Base path for permission-store API (e.g. "/api/permission-store"). No
    * trailing slash. If empty, the Permissions tab is hidden. */
   permissionsBasePath: string
-  /** Base path for kanban-store API (e.g. "/api/kanban"). No trailing slash.
-   * If empty, the Kanban tab is hidden. */
+  /** Base path for issues (llm-bridge-server: "/issues"): the boards and
+   * cards at `/boards`, `/cards/…` and the rest, and each issue's content at
+   * `/items/{id}`. No trailing slash. If empty, the Kanban tab is hidden. */
   issuesBasePath: string
   /** Base path for principal-store API (e.g. "/api/principals"). No trailing
    * slash. If empty, the Principals tab, assignee chips and the assignee

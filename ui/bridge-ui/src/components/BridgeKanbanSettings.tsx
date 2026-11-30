@@ -289,8 +289,8 @@ function PriorityLadderSection({ ladder, onSave }: { ladder: PriorityLadder | nu
         </>
       ) }}>
       <p className="bks-help">
-        Each rung names a stored noteboard priority and how long work at that rung should take.
-        The top rung is the HIGHEST priority value — noteboard sorts priority descending — so P0 is a label on the
+        Each rung names a stored issue priority and how long work at that rung should take.
+        The top rung is the HIGHEST priority value — issues sort by priority descending — so P0 is a label on the
         highest number, not the number itself. Value 0 is reserved for unranked cards and refused. A board with no rungs
         ignores priorities entirely: its cards carry no limit. Default cost is the auto-hold dollar ceiling a card starts
         with when it is created, attached or re-prioritized at that rung; it stays editable on each card, a ceiling set by
