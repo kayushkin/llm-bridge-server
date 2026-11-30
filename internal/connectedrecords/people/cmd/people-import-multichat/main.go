@@ -17,14 +17,15 @@
 // GET /contacts/unified are reported; multichat leaves our own puppets out
 // of that list, and the message log does not mark them.
 //
-// multichat runs inside llm-bridge-server, and its routes are read at the
-// bridge's /messaging address. Settings come from the environment and are
-// declared in people.ImporterSettingDefinitions:
+// multichat and people-store run inside llm-bridge-server, at its /messaging
+// and /people addresses. Settings come from the environment and are declared
+// in people.ImporterSettingDefinitions:
 //
-//	PEOPLE_STORE_URL                    people-store's base URL (required)
-//	LLM_BRIDGE_URL                      llm-bridge-server (http://localhost:8160)
-//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN  a bridge credential of an administrator,
-//	                                    the bearer on every call to multichat (required)
+//	LLM_BRIDGE_URL                         llm-bridge-server (http://localhost:8160)
+//	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN     a bridge credential of an administrator,
+//	                                       the bearer on every call (required)
+//	LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID  whose people records the suggestions
+//	                                       and activity go to (required)
 package main
 
 import (
@@ -40,7 +41,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/people"
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/commandlineaccess"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -66,14 +67,12 @@ func main() {
 	if err != nil {
 		fail("%v", err)
 	}
-	if err := settings.CheckRequired(); err != nil {
-		fail("%v", err)
-	}
-	peopleStoreURL := strings.TrimRight(settings.String(people.ImporterSettingPeopleStoreURL), "/")
-	multichat, err := commandlineaccess.Read(settings)
+	access, err := recordsaccess.Open(settings)
 	if err != nil {
 		fail("%v", err)
 	}
+	peopleStoreURL := access.StoreURL(recordsaccess.PeoplePath)
+	multichat := access.Multichat()
 	multichatURL, token := multichat.MultichatURL, multichat.Token
 	contacts, err := fetchUnifiedContacts(multichatURL, token)
 	if err != nil {

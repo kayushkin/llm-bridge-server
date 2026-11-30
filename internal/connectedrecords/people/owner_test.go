@@ -264,6 +264,21 @@ func TestTheRoutesNarrowToTheCallersRecords(t *testing.T) {
 	if status, _ := callAs(t, server, administrator, http.MethodPost, "/persons", `{"display_name":"Dave"}`); status != http.StatusForbidden {
 		t.Errorf("a create acting as no principal = %d, want 403", status)
 	}
+	// An administrator (an importer's service principal) names whose record it
+	// creates; anyone else may name only itself.
+	if status, body := callAs(t, server, administrator, http.MethodPost, "/persons?owner_principal_id="+otherOwner, `{"display_name":"Dave"}`); status != http.StatusCreated || !strings.Contains(body, `"owner_principal_id":"`+otherOwner+`"`) {
+		t.Errorf("an administrator's create naming %s = %d %s", otherOwner, status, body)
+	}
+	signedInAdministrator := ownership.Caller{PrincipalID: "principal_000009", SeesEveryOwner: true}
+	if status, body := callAs(t, server, signedInAdministrator, http.MethodPost, "/persons?owner_principal_id="+testOwner, `{"display_name":"Erin"}`); status != http.StatusCreated || !strings.Contains(body, `"owner_principal_id":"`+testOwner+`"`) {
+		t.Errorf("a signed-in administrator's create naming %s = %d %s", testOwner, status, body)
+	}
+	if status, _ := callAs(t, server, other, http.MethodPost, "/persons?owner_principal_id="+testOwner, `{"display_name":"Frank"}`); status != http.StatusForbidden {
+		t.Errorf("a create naming another owner = %d, want 403", status)
+	}
+	if status, body := callAs(t, server, other, http.MethodPost, "/persons?owner_principal_id="+otherOwner, `{"display_name":"Grace"}`); status != http.StatusCreated || !strings.Contains(body, `"owner_principal_id":"`+otherOwner+`"`) {
+		t.Errorf("a create naming its own caller = %d %s", status, body)
+	}
 	if status, _ := callAs(t, server, administrator, http.MethodPatch, "/persons/"+theirs.ID, `{"how_met":"school"}`); status != http.StatusOK {
 		t.Errorf("an administrator's patch of another owner's person = %d", status)
 	}
