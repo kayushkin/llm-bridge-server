@@ -39,6 +39,16 @@ func (gated *gatedTestServer) requestWithBearer(t *testing.T, token, method, pat
 	return serve(gated.server, request)
 }
 
+// requestWithBearerThroughPublicProxy is requestWithBearer as the host's
+// public reverse proxy forwards it.
+func (gated *gatedTestServer) requestWithBearerThroughPublicProxy(t *testing.T, token, method, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(method, path, nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("X-Forwarded-For", "203.0.113.7")
+	return serve(gated.server, request)
+}
+
 func TestSessionAgentTokenActsAsThePrincipalOnTheKanbanProxyOnly(t *testing.T) {
 	gated := newGatedTestServer(t, nil)
 	cookie := loginCookieFrom(t, demoLogin(t, gated.server, firstTestPrincipalID))

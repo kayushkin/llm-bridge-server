@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -112,6 +113,11 @@ func (checker inProcessResourceChecker) CheckResourceExists(ctx context.Context,
 			return fmt.Errorf("reading peer connection %s: %w", resourceID, err)
 		}
 		return nil
+	case grants.ResourceTypeMessagingCapability:
+		if slices.Contains(grants.MessagingCapabilities, resourceID) {
+			return nil
+		}
+		return fmt.Errorf("%w: llm-bridge-server has no messaging capability %q: use one of %s", grants.ErrResourceNotFound, resourceID, strings.Join(grants.MessagingCapabilities, ", "))
 	case grants.ResourceTypeOperationType:
 		if s.operations == nil {
 			return fmt.Errorf("this server runs no operations, so operation type %q cannot be checked", resourceID)

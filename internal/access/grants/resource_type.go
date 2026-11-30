@@ -47,7 +47,29 @@ const (
 	// ResourceTypeMailAccount is one of mailstack's mail accounts, by the id
 	// its GET /api/accounts lists.
 	ResourceTypeMailAccount = "mail_account"
+	// ResourceTypeMessagingCapability is one group of multichat's routes a
+	// principal that is not an administrator may be let into. The bridge
+	// defines the groups in code, so the name is the only id they have; see
+	// MessagingCapabilities.
+	ResourceTypeMessagingCapability = "messaging_capability"
 )
+
+// The messaging capabilities: each names the multichat routes a
+// can_use_messaging grant on it lets in (llm-bridge-server's route rules
+// read these names).
+const (
+	// MessagingCapabilityListConversations is GET /messaging/conversations:
+	// every room the operator's login is in, with its latest message.
+	MessagingCapabilityListConversations = "list_conversations"
+	// MessagingCapabilityReadMessages is GET
+	// /messaging/conversations/{room_id}/messages: one room's messages.
+	MessagingCapabilityReadMessages = "read_messages"
+	// MessagingCapabilitySendMessages is POST /messaging/messages/send.
+	MessagingCapabilitySendMessages = "send_messages"
+)
+
+// MessagingCapabilities is every messaging capability a grant may name.
+var MessagingCapabilities = []string{MessagingCapabilityListConversations, MessagingCapabilityReadMessages, MessagingCapabilitySendMessages}
 
 // resourceTypeDefinition is everything this store knows about one resource
 // type: who assigns its ids, and what shape those ids take.
@@ -136,6 +158,11 @@ var resourceTypeDefinitions = []resourceTypeDefinition{
 		owner:         "mailstack",
 		idDescription: "a mailstack account id as GET /mail/api/accounts lists it",
 		nameIsNotAnID: "the account's label or address is not accepted: an account's id is what mailstack keys its mail by",
+	},
+	{
+		name:          ResourceTypeMessagingCapability,
+		owner:         "llm-bridge-server",
+		idDescription: "a messaging capability: list_conversations, read_messages or send_messages",
 	},
 }
 

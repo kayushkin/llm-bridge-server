@@ -1,6 +1,10 @@
 package routeaccess
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/kayushkin/llm-bridge-server/internal/access/grants"
+)
 
 // The rules and descriptions of multichat's routes at /messaging/,
 // gmessages-web-bridge's extension API at /google-messages-web/ and the short
@@ -13,6 +17,23 @@ import "fmt"
 // reads every chat the operator is in and sends as the operator on every
 // bridged platform.
 var messagingRoute = operatorRoute("multichat is the operator's one Matrix login, with no owner on a row: whoever reaches it reads every chat the operator is in and sends as the operator on every platform")
+
+// messagingCapabilityRoutes are the multichat routes a principal that is not
+// an administrator may call with a can_use_messaging grant on the capability
+// named, rather than only the operator. Every other multichat route stays
+// operator only.
+var messagingCapabilityRoutes = map[string]string{
+	"GET /messaging/conversations":                    grants.MessagingCapabilityListConversations,
+	"GET /messaging/conversations/{room_id}/messages": grants.MessagingCapabilityReadMessages,
+	"POST /messaging/messages/send":                   grants.MessagingCapabilitySendMessages,
+}
+
+// messagingCapabilityRoute is the rule of a route in messagingCapabilityRoutes.
+func messagingCapabilityRoute(capability string) RouteAccessRule {
+	return administratorOrGrantHolderRoute(
+		RequiredGrant{Relation: grants.RelationCanUseMessaging, ResourceType: grants.ResourceTypeMessagingCapability, ResourceID: capability},
+		"multichat answers and sends as the operator's one Matrix login; a principal that is not an administrator reaches this route only with a can_use_messaging grant on "+capability)
+}
 
 // googleMessagesWebExtensionRoute is the rule of the extension API. The
 // Chrome extension on the operator's Mac carries no login of this server;
@@ -143,11 +164,20 @@ func init() {
 			if _, taken := RouteAccessRules[pattern]; taken {
 				panic(fmt.Sprintf("route %s has two access rules", pattern))
 			}
-			RouteAccessRules[pattern] = module.rule
+			rule := module.rule
+			if capability, narrowed := messagingCapabilityRoutes[pattern]; narrowed && module.group == routeGroupMessaging {
+				rule = messagingCapabilityRoute(capability)
+			}
+			RouteAccessRules[pattern] = rule
 			if _, taken := routeDescriptions[pattern]; taken {
 				panic(fmt.Sprintf("route %s has two descriptions", pattern))
 			}
 			routeDescriptions[pattern] = routeDescription{module.group, summary}
+		}
+	}
+	for pattern := range messagingCapabilityRoutes {
+		if _, summarized := messagingRouteSummaries[pattern]; !summarized {
+			panic(fmt.Sprintf("messagingCapabilityRoutes names %s, which is not a multichat route", pattern))
 		}
 	}
 	routeGroupsInReadmeOrder = append(routeGroupsInReadmeOrder, routeGroupMessaging, routeGroupGoogleMessagesWeb, routeGroupShortNames)

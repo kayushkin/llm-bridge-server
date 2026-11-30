@@ -67,6 +67,7 @@ Served by `GET /relations`, never hardcoded by a caller:
 | `works_with` | agent, instance, machine, skill, tool | **no** | advisory: what this principal usually works with. A card's dispatch picker reads it to put an assignee's instances first. Nothing refuses anything because of it |
 | `can_read_mail` | mail_account | yes (mailstack) | may read this mail account's folders, threads and messages; holding none reads only the messages a ticket the principal may view links. No `*` |
 | `can_import_mail` | mail_account | yes (mailstack) | may import into this mail account and change its messages; includes `can_read_mail`. No `*` |
+| `can_use_messaging` | messaging_capability | yes (llm-bridge-server) | may call the multichat routes the capability names: `list_conversations` (`GET /messaging/conversations`), `read_messages` (`GET /messaging/conversations/{room_id}/messages`), `send_messages` (`POST /messaging/messages/send`). Those routes answer and send as the operator's Matrix login; an administrator needs no grant. For a narrow credential, such as a job that reads a chat strangers write. No `*` |
 
 **Enforced** means llm-bridge-server reads the relation at session start and
 offers only what it names. As of 2026-09-11 it reads `can_use` for tools: a
@@ -112,7 +113,7 @@ in the order shown.
 
 ### `GET /resource-types`
 
-`["agent","instance","machine","skill","tool","board","operation_type","principal","peer_connection","reference_type","reference","mail_account"]`.
+`["agent","instance","machine","skill","tool","board","operation_type","principal","peer_connection","reference_type","reference","mail_account","messaging_capability"]`.
 
 ### `GET /grants`
 
@@ -194,10 +195,11 @@ would start a session with nothing offered and no explanation.
 | `peer_connection`, `operation_type` | the mounting server, in its own process | its peer connection id; the operation type's name |
 | `principal` | principal-store, in the same process | `principal_000001` |
 | `mail_account` | mailstack, in the same process | the account id `GET /mail/api/accounts` lists |
-| `skill` | skill-store `GET /skills/{id}` | skill-store's numeric `skills.id` |
-| `tool` | tool-store `GET /tools/{id}` | tool-store's numeric `tools.id` |
-| `board` | kanban-store `GET /api/boards/{id}`, sending `X-Kanban-Store-Service-Token` when set | kanban-store's board id (a uuid) |
-| `reference_type`, `reference` | reference-store `GET /types/{type}` and `POST /resolve`, sending `X-Reference-Store-Service-Token` | a type name; a record id as written in prose |
+| `messaging_capability` | the mounting server, from its list in code (`MessagingCapabilities`) | `list_conversations`, `read_messages` or `send_messages` |
+| `skill` | skill-store, in the same process | skill-store's numeric `skills.id` |
+| `tool` | tool-store, in the same process | tool-store's numeric `tools.id` |
+| `board` | the issue store, in the same process | the board id (a uuid) |
+| `reference_type`, `reference` | reference-store, in the same process (the type list, and a lookup of the id) | a type name; a record id as written in prose |
 
 `HTTPResourceChecker` asks the owners that still run as services
 (`ResourceTypesCheckedOverHTTP`), each call with a 3 s timeout; a 404 whose

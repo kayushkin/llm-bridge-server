@@ -1104,7 +1104,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/messaging/contacts/tags` | Tag a contact | operator |
 | `GET` | `/messaging/contacts/tags/bulk` | Every contact's tags | operator |
 | `GET` | `/messaging/contacts/unified` | Contacts grouped by people-store person, names from the people records | operator |
-| `GET` | `/messaging/conversations` | Every joined room, from memory, newest first | operator |
+| `GET` | `/messaging/conversations` | Every joined room, from memory, newest first | operator, or `can_use_messaging` on messaging_capability `list_conversations` |
 | `GET` | `/messaging/conversations/links` | Every link of rooms that are one conversation | operator |
 | `POST` | `/messaging/conversations/links` | Link rooms into one conversation | operator |
 | `POST` | `/messaging/conversations/links/remove` | Take a room out of its link | operator |
@@ -1117,7 +1117,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/messaging/conversations/visibility-settings` | The auto-hide rule | operator |
 | `PUT` | `/messaging/conversations/visibility-settings` | Replace the auto-hide rule | operator |
 | `GET` | `/messaging/conversations/{room_id}/members` | A room's members | operator |
-| `GET` | `/messaging/conversations/{room_id}/messages` | A room's messages from Synapse, with reactions; `from` pages back | operator |
+| `GET` | `/messaging/conversations/{room_id}/messages` | A room's messages from Synapse, with reactions; `from` pages back | operator, or `can_use_messaging` on messaging_capability `read_messages` |
 | `POST` | `/messaging/conversations/{room_id}/reactions` | React to a message, as the operator | operator |
 | `DELETE` | `/messaging/conversations/{room_id}/reactions/{reaction_event_id}` | Take back a reaction the operator's Matrix account made | operator |
 | `POST` | `/messaging/conversations/{room_id}/send` | Send text into a room, as the operator on its platform | operator |
@@ -1150,7 +1150,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/messaging/message-store/conversations` | message-store's conversations, passed through | operator |
 | `GET` | `/messaging/message-store/conversations/{conversation_id}` | One message-store conversation, passed through | operator |
 | `GET` | `/messaging/message-store/messages` | message-store's messages, passed through | operator |
-| `POST` | `/messaging/messages/send` | Send to a person's direct-message room by puppet id, or as a bot account by `account_id` | operator |
+| `POST` | `/messaging/messages/send` | Send to a person's direct-message room by puppet id, or as a bot account by `account_id` | operator, or `can_use_messaging` on messaging_capability `send_messages` |
 | `GET` | `/messaging/search` | Messages matching `q` in each room's last 50, grouped by room | operator |
 | `POST` | `/messaging/short-names/assign` | Ask a model for a short name for each room with none, check each and write those that pass; `dry_run=true` writes nothing | operator |
 | `DELETE` | `/messaging/tags` | Delete a tag and take it off every contact and room (`id`) | operator |
