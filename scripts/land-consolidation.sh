@@ -12,8 +12,10 @@
 #   backup           sqlite3 .backup of every source file into the backup
 #                    folder; the imports read these copies, never the originals
 #   stop-standalone  stop (and disable) the units of one group; --group before
-#                    (default) also pauses the PAUSE_UNIT units and stops the
-#                    bridge itself, --group after stops what the deploy needed
+#                    (default) first has the operator sign in with a link
+#                    made the way it is made today (SIGN_IN_LINK_COMMAND),
+#                    then pauses the PAUSE_UNIT units and stops the bridge
+#                    itself; --group after stops what the deploy needed
 #   import           run each import-… subcommand of one group in order, then
 #                    compare row counts with the copy it read
 #   configure        rewrite the bridge drop-ins this build refuses, and write
@@ -22,7 +24,10 @@
 #                    wait for it; --background-work instead writes the
 #                    background drop-in, restarts the unit and starts the
 #                    paused units
-#   switch-callers   service principals and their tokens, narrow principals
+#   switch-callers   first the sign-in callers (SIGN_IN_SWITCH), then a link
+#                    made through the new bridge, which the operator signs in
+#                    with before anything else changes; then
+#                    service principals and their tokens, narrow principals
 #                    for one job's sessions, scheduler jobs, host prompt
 #                    sections,
 #                    tool rows, nginx, other units' drop-ins, other programs'
@@ -31,7 +36,14 @@
 #                    programs into bin)
 #   verify           read-only: the bridge, every route group, row counts,
 #                    units, and callers still naming an absorbed port
-#   rollback         back to the standalone services; says what it costs
+#   rollback         back to the standalone services; says what it costs,
+#                    and ends with the operator signing in through them
+#   confirm-sign-in  --through standalone|bridge: make a link and have the
+#                    operator sign in with it, again (after a failed answer)
+#
+# The operator must never be locked out. Every step that cuts a way in first
+# shows the operator a sign-in link on the terminal (never on standard
+# output) and waits for them to type signed-in; --yes alone is not enough.
 #
 # Every path, address and unit name comes from the host settings file; nothing
 # here names a host. A phase that changes something prints what it would do
@@ -69,7 +81,7 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL NARROW_SERVICE_PRINCIPAL SCHEDULER_JOB_SESSION_PRINCIPAL PROMPT_SECTION_REWRITE SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE NGINX_SITE_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
+REPEATABLE_KEYS=" SIGN_IN_SWITCH STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL NARROW_SERVICE_PRINCIPAL SCHEDULER_JOB_SESSION_PRINCIPAL PROMPT_SECTION_REWRITE SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE NGINX_SITE_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
 # RETIRED_KEYS name settings a newer script no longer reads, each with what
 # took its place, so a settings file that still sets one is refused rather
 # than half followed.
@@ -77,7 +89,7 @@ declare -A RETIRED_KEYS=(
   [PROGRAM_INSTALL]="deploy.sh builds and installs the job programs listed in scripts/job-programs.txt, so the settings file no longer names them"
   [REPOSITORY_DIRECTORY]="the programs it was the source of are built by deploy.sh from the repository it runs in"
 )
-REQUIRED_KEYS="LANDING_NAME STATE_DIRECTORY BACKUP_DIRECTORY LANDING_SERVER_BINARY BRIDGE_URL BRIDGE_UNIT BRIDGE_UNIT_SCOPE BRIDGE_DROP_IN_DIRECTORY BRIDGE_SETTINGS_DROP_IN BRIDGE_BACKGROUND_DROP_IN BRIDGE_SECRETS_FILE BRIDGE_START_COMMAND SERVICE_TOKEN_FILE SERVICE_TOKEN_VARIABLE OPERATOR_PRINCIPAL_ID RECORD_OWNER_PRINCIPAL_ID POSTGRES_URL_FILE POSTGRES_MAJOR_VERSION POSTGRES_DATA_DIRECTORY POSTGRES_SPACE_NEEDED_GIGABYTES STANDALONE_UNIT_SCOPE"
+REQUIRED_KEYS="LANDING_NAME STATE_DIRECTORY BACKUP_DIRECTORY LANDING_SERVER_BINARY BRIDGE_URL BRIDGE_UNIT BRIDGE_UNIT_SCOPE BRIDGE_DROP_IN_DIRECTORY BRIDGE_SETTINGS_DROP_IN BRIDGE_BACKGROUND_DROP_IN BRIDGE_SECRETS_FILE BRIDGE_START_COMMAND SERVICE_TOKEN_FILE SERVICE_TOKEN_VARIABLE OPERATOR_PRINCIPAL_ID RECORD_OWNER_PRINCIPAL_ID POSTGRES_URL_FILE POSTGRES_MAJOR_VERSION POSTGRES_DATA_DIRECTORY POSTGRES_SPACE_NEEDED_GIGABYTES STANDALONE_UNIT_SCOPE SIGN_IN_LINK_COMMAND"
 
 read_settings() { # <file>
   local file="$1" line key value number=0
@@ -418,6 +430,155 @@ refused_drop_in_variables() {
 }
 
 # ---------------------------------------------------------------------------
+# The operator's way in
+#
+# SIGN_IN_LINK_COMMAND is the command the operator's way back in runs (the
+# one a chat button offers), split on spaces: it prints a one-time sign-in
+# link on standard output and, on standard error, a line saying which store
+# made it ("made through llm-bridge-server" when it was the bridge). Which
+# store it asks is decided by its own settings file, which switch-callers
+# writes, so the same command tests today's path before the stop and the new
+# one after the switch.
+#
+# A SIGN_IN_SWITCH record names a record of switch-callers that sign-in needs
+# switched before the operator can sign in through the bridge:
+#   caller-file :: <path>                          a CALLER_FILE_WRITE
+#   drop-in :: <scope> :: <unit> :: <file name>    a DROP_IN_WRITE
+#   nginx-site :: <repository directory>           a NGINX_SITE_INSTALL
+# switch-callers applies them first, in the order listed, then makes a link
+# through the bridge and waits for the operator, and only then goes on.
+
+SIGN_IN_ANSWER=signed-in
+BRIDGE_LINK_NOTE="made through llm-bridge-server"
+
+# operator_terminal is where the link is shown and the answer read: the
+# controlling terminal. LAND_CONSOLIDATION_OPERATOR_TERMINAL replaces it in
+# the script's tests only.
+operator_terminal() { printf '%s' "${LAND_CONSOLIDATION_OPERATOR_TERMINAL:-/dev/tty}"; }
+
+# confirm_operator_signs_in <standalone|bridge>: makes a link with
+# SIGN_IN_LINK_COMMAND, checks which store made it, shows it on the operator's
+# terminal only, and waits for the operator to type signed-in.
+confirm_operator_signs_in() {
+  local through="$1" terminal link_file note_file answer
+  local -a command
+  [ -n "$RUN_DIRECTORY" ] || fail "no run folder for the sign-in link"
+  terminal="$(operator_terminal)"
+  if ! { : >> "$terminal"; } 2>/dev/null; then
+    say "    no terminal at $terminal to show the link on and read the answer from: run this phase in a terminal the operator watches"
+    return 1
+  fi
+  read -ra command <<< "$(setting SIGN_IN_LINK_COMMAND)"
+  link_file="$RUN_DIRECTORY/sign-in-link" note_file="$RUN_DIRECTORY/sign-in-link-note"
+  if ! ( umask 077; "${command[@]}" > "$link_file" 2> "$note_file" ); then
+    sed 's/^/    | /' "$note_file"
+    rm -f "$link_file"
+    say "    SIGN_IN_LINK_COMMAND failed, so the operator has no link through the $through path"
+    return 1
+  fi
+  sed 's/^/    | /' "$note_file"
+  if [ "$through" = bridge ] && ! grep -qF "$BRIDGE_LINK_NOTE" "$note_file"; then
+    rm -f "$link_file"
+    say "    the link was not $BRIDGE_LINK_NOTE: its settings file was not switched, so this would test the old path"
+    return 1
+  fi
+  if [ "$through" = standalone ] && grep -qF "$BRIDGE_LINK_NOTE" "$note_file"; then
+    rm -f "$link_file"
+    say "    the link was $BRIDGE_LINK_NOTE, not by the standalone sign-in-store: its settings file still points at the bridge"
+    return 1
+  fi
+  if [ ! -s "$link_file" ]; then
+    say "    SIGN_IN_LINK_COMMAND printed no link"
+    return 1
+  fi
+  {
+    printf '\n  ---- sign-in link, %s path, for the operator only ----\n' "$through"
+    cat "$link_file"
+    printf '  ----\n  Open it in the browser you use for dash, then open dash and check that it\n'
+    printf '  shows you signed in. Type %s and press Enter when it does; anything else\n  stops here, before anything more changes.\n  > ' "$SIGN_IN_ANSWER"
+  } >> "$terminal"
+  rm -f "$link_file"
+  say "    the link is on $terminal; waiting for the operator to type $SIGN_IN_ANSWER there"
+  IFS= read -r answer < "$terminal" || answer=""
+  if [ "$answer" != "$SIGN_IN_ANSWER" ]; then
+    say "    the operator did not type $SIGN_IN_ANSWER, so the $through path is not shown to work"
+    return 1
+  fi
+  mark_done "sign-in-through-$through"
+}
+
+# is_sign_in_switch <record of SIGN_IN_SWITCH>: whether that record is listed.
+is_sign_in_switch() { records SIGN_IN_SWITCH | grep -qxF -- "$1"; }
+
+# record_matching <key> <field…>: the first record of key whose leading fields
+# are these.
+record_matching() {
+  local key="$1" record index matched
+  shift
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    matched=1
+    for ((index = 1; index <= $#; index++)); do
+      [ "${FIELDS[index - 1]:-}" = "${!index}" ] || { matched=""; break; }
+    done
+    [ -n "$matched" ] && { printf '%s' "$record"; return 0; }
+  done < <(records "$key")
+  return 1
+}
+
+# sign_in_switch_target <SIGN_IN_SWITCH record>: the record it names.
+sign_in_switch_target() {
+  split_fields "$1"
+  case "${FIELDS[0]}" in
+    caller-file) [ "${#FIELDS[@]}" -eq 2 ] && record_matching CALLER_FILE_WRITE "${FIELDS[1]}" ;;
+    drop-in) [ "${#FIELDS[@]}" -eq 4 ] && record_matching DROP_IN_WRITE "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]}" ;;
+    nginx-site) [ "${#FIELDS[@]}" -eq 2 ] && record_matching NGINX_SITE_INSTALL "${FIELDS[1]}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# switch_sign_in_callers applies each SIGN_IN_SWITCH record, in order.
+switch_sign_in_callers() {
+  local record target kind
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    kind="${FIELDS[0]}"
+    target="$(sign_in_switch_target "$record")" || fail "SIGN_IN_SWITCH '$record' names no record; run check"
+    split_fields "$target"
+    case "$kind" in
+      caller-file) plan_or_do "sign-in first: write ${FIELDS[0]} (mode ${FIELDS[1]})" write_caller_file "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" ;;
+      drop-in) plan_or_do "sign-in first: write drop-in ${FIELDS[2]} for ${FIELDS[1]} (${FIELDS[0]}) and restart it" write_caller_drop_in "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]}" ;;
+      nginx-site) plan_or_do "sign-in first: in ${FIELDS[0]}, run ${FIELDS[1]}, which renders its nginx site from the files written above and reloads nginx" install_nginx_site "${FIELDS[0]}" "${FIELDS[1]}" ;;
+    esac
+  done < <(records SIGN_IN_SWITCH)
+  [ -n "$CONFIRMED" ] && mark_done sign-in-callers-switched
+  return 0
+}
+
+check_sign_in_way_in() {
+  local -a command
+  local record target bridge_setting=""
+  read -ra command <<< "$(setting SIGN_IN_LINK_COMMAND)"
+  if command -v "${command[0]}" >/dev/null 2>&1; then ok "SIGN_IN_LINK_COMMAND runs ${command[0]}"; else block "SIGN_IN_LINK_COMMAND names ${command[0]}, which is not a program here"; fi
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    if target="$(sign_in_switch_target "$record")"; then
+      ok "sign-in switches first: $record"
+      [[ "$record" == caller-file* ]] && [[ "$target" == *SIGN_IN_STORE_MAKE_LINK_BRIDGE_URL=* ]] && bridge_setting=1
+    else
+      block "SIGN_IN_SWITCH '$record' names no CALLER_FILE_WRITE, DROP_IN_WRITE or NGINX_SITE_INSTALL record"
+    fi
+  done < <(records SIGN_IN_SWITCH)
+  if [ -n "$bridge_setting" ]; then
+    ok "a sign-in caller file points the sign-in link command at the bridge"
+  else
+    block "no SIGN_IN_SWITCH caller file sets SIGN_IN_STORE_MAKE_LINK_BRIDGE_URL, so after the stop no link could be made through the bridge"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # check
 
 check_tools() {
@@ -754,6 +915,7 @@ phase_check() {
   step "scheduler job rewrites"; check_scheduler_job_rewrites
   step "narrow service principals"; check_narrow_service_principals
   step "host prompt rewrites"; check_prompt_section_rewrites
+  step "the operator's way in"; check_sign_in_way_in
   step "deploy freeze"; check_freeze
   step "nginx site installers"; check_nginx_site_installers
   step "callers"; check_callers
@@ -860,6 +1022,9 @@ phase_stop_standalone() {
   fi
   say "Stopping the $GROUP group for $(setting LANDING_NAME)"
   if [ "$GROUP" = before ]; then
+    say "  The way in is checked first: sign-in-store stops in this group, so the operator signs in now,"
+    say "  with a link made the way it is made today, and that session is imported with the rest."
+    plan_or_do "make a sign-in link through today's path and wait for the operator to sign in with it and type $SIGN_IN_ANSWER" confirm_operator_signs_in standalone
     while IFS= read -r record; do
       [ -n "$record" ] || continue
       split_fields "$record"
@@ -1160,6 +1325,8 @@ phase_start() {
   fi
   plan_or_do "run $(setting BRIDGE_START_COMMAND) and wait until it is done and the bridge answers" run_start_command
   [ -n "$CONFIRMED" ] && mark_done start "$(setting BRIDGE_START_COMMAND)"
+  say "  Until switch-callers, nobody can sign in with a link: it starts by switching sign-in to the bridge"
+  say "  and waits for the operator to sign in through it before it changes anything else."
   finish_plan
 }
 
@@ -1503,6 +1670,12 @@ phase_switch_callers() {
   local record
   say "Callers for $(setting LANDING_NAME)"
   if [ -n "$CONFIRMED" ]; then is_done start || fail "start the bridge first: the principals and tokens are its records"; fi
+  switch_sign_in_callers
+  if [ -n "$CONFIRMED" ] && is_done sign-in-through-bridge && [ "$(state_directory)/done/sign-in-through-bridge" -nt "$(state_directory)/done/start" ]; then
+    say "  the operator signed in through the bridge at $(done_time sign-in-through-bridge), after start"
+  else
+    plan_or_do "make a sign-in link through the new bridge and wait for the operator to sign in with it and type $SIGN_IN_ANSWER; nothing below runs until they do" confirm_operator_signs_in bridge
+  fi
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
@@ -1559,16 +1732,19 @@ phase_switch_callers() {
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
+    is_sign_in_switch "drop-in :: ${FIELDS[0]} :: ${FIELDS[1]} :: ${FIELDS[2]}" && continue
     plan_or_do "write drop-in ${FIELDS[2]} for ${FIELDS[1]} (${FIELDS[0]}) and restart it" write_caller_drop_in "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]}"
   done < <(records DROP_IN_WRITE)
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
+    is_sign_in_switch "caller-file :: ${FIELDS[0]}" && continue
     plan_or_do "write ${FIELDS[0]} (mode ${FIELDS[1]}), read by its program at its next start or run" write_caller_file "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
   done < <(records CALLER_FILE_WRITE)
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
+    is_sign_in_switch "nginx-site :: ${FIELDS[0]}" && continue
     plan_or_do "in ${FIELDS[0]}, run ${FIELDS[1]}: it renders the nginx site from the settings files written above, tests nginx and reloads it" install_nginx_site "${FIELDS[0]}" "${FIELDS[1]}"
   done < <(records NGINX_SITE_INSTALL)
   [ -n "$CONFIRMED" ] && mark_done switch-callers
@@ -1751,7 +1927,7 @@ phase_rollback() {
   done < <(records UNIT_TO_STOP)
   # A unit switch-callers gave a drop-in still runs with its settings until it
   # restarts; restart it now its drop-in is gone and the stores are back.
-  if is_done switch-callers; then
+  if is_done switch-callers || is_done sign-in-callers-switched; then
     while IFS= read -r record; do
       [ -n "$record" ] || continue
       split_fields "$record"
@@ -1776,10 +1952,23 @@ phase_rollback() {
     plan_or_do "drop every imported schema from Postgres, so the imports can run again (rehearsals)" drop_imported_schemas
   fi
   if [ -n "$CONFIRMED" ]; then
-    rm -f "$(state_directory)/done/"{stop-before,stop-after,configure,start,start-background-work,switch-callers}
+    rm -f "$(state_directory)/done/"{stop-before,stop-after,configure,start,start-background-work,switch-callers,sign-in-callers-switched,sign-in-through-bridge}
     mark_done rollback
     say "The healthcheck entries taken out for the landing must go back in healthcheck's config by hand."
   fi
+  say "  Last, the way in: a session made through the bridge is not in the standalone files, so the operator"
+  say "  signs in again through the standalone sign-in-store. If this step fails, the rollback is done all the"
+  say "  same; run confirm-sign-in --through standalone --yes until the operator is in."
+  plan_or_do "make a sign-in link through the standalone sign-in-store and wait for the operator to sign in with it and type $SIGN_IN_ANSWER" confirm_operator_signs_in standalone
+  finish_plan
+}
+
+# ---------------------------------------------------------------------------
+# confirm-sign-in
+
+phase_confirm_sign_in() {
+  say "The operator's way in for $(setting LANDING_NAME), through the $THROUGH path"
+  plan_or_do "make a sign-in link through the $THROUGH path and wait for the operator to sign in with it and type $SIGN_IN_ANSWER" confirm_operator_signs_in "$THROUGH"
   finish_plan
 }
 
@@ -1797,17 +1986,22 @@ shift 2
 GROUP=before
 BACKGROUND_WORK=""
 DROP_SCHEMAS=""
+THROUGH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes) CONFIRMED=1 ;;
     --group) GROUP="${2:-}"; shift ;;
     --background-work) BACKGROUND_WORK=1 ;;
     --drop-imported-schemas) DROP_SCHEMAS=1 ;;
+    --through) THROUGH="${2:-}"; shift ;;
     *) fail "unknown option $1" ;;
   esac
   shift
 done
 case "$GROUP" in before|after) ;; *) fail "--group is before or after" ;; esac
+if [ "$PHASE" = confirm-sign-in ]; then
+  case "$THROUGH" in standalone|bridge) ;; *) fail "confirm-sign-in takes --through standalone or --through bridge" ;; esac
+fi
 
 read_settings "$SETTINGS_FILE"
 case "$PHASE" in
@@ -1826,5 +2020,6 @@ case "$PHASE" in
   switch-callers) phase_switch_callers ;;
   verify) phase_verify ;;
   rollback) phase_rollback ;;
+  confirm-sign-in) phase_confirm_sign_in ;;
   *) usage ;;
 esac
