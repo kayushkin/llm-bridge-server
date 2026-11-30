@@ -69,7 +69,7 @@ func TestNewSessionRequestNamesTheRole(t *testing.T) {
 	roles := &stubModelRoles{}
 	executor := NewAgentExecutor(stubInstances{}, "http://notes.test", "", func() string { return setting }, roles)
 
-	create, startsOn, err := executor.newSessionRequest("claude-code", "claude-code", "")
+	create, startsOn, err := executor.newSessionRequest("claude-code", "claude-code", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,11 @@ func TestNewSessionRequestNamesTheRole(t *testing.T) {
 	}
 
 	setting = "best-of-all"
-	if _, _, err := executor.newSessionRequest("claude-code", "claude-code", ""); err == nil {
+	if _, _, err := executor.newSessionRequest("claude-code", "claude-code", "", ""); err == nil {
 		t.Error("a changed setting was not read at the next run")
 	}
 
-	create, _, err = executor.newSessionRequest("claude-code", "claude-code", "default")
+	create, _, err = executor.newSessionRequest("claude-code", "claude-code", "default", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,17 +101,17 @@ func TestNewSessionRequestNamesTheRole(t *testing.T) {
 // fails with the reason, before any instance is asked for.
 func TestNewSessionRequestRefusesAModelTheHarnessCannotRun(t *testing.T) {
 	executor := NewAgentExecutor(nil, "http://notes.test", "", func() string { return "default" }, &stubModelRoles{})
-	_, _, err := executor.newSessionRequest("claude-code", "claude-code", "balanced")
+	_, _, err := executor.newSessionRequest("claude-code", "claude-code", "balanced", "")
 	if err == nil || !strings.Contains(err.Error(), "runs only anthropic") || !strings.Contains(err.Error(), "the job's model_role") {
 		t.Fatalf("err = %v, want the harness refusal naming the job's model_role", err)
 	}
 
 	empty := NewAgentExecutor(nil, "http://notes.test", "", func() string { return "" }, &stubModelRoles{})
-	if _, _, err := empty.newSessionRequest("claude-code", "claude-code", ""); err == nil {
+	if _, _, err := empty.newSessionRequest("claude-code", "claude-code", "", ""); err == nil {
 		t.Error("a session was built with no role at all")
 	}
 	unwired := NewAgentExecutor(nil, "http://notes.test", "", nil, nil)
-	if _, _, err := unwired.newSessionRequest("claude-code", "claude-code", "default"); err == nil {
+	if _, _, err := unwired.newSessionRequest("claude-code", "claude-code", "default", ""); err == nil {
 		t.Error("an executor with no role checker built a session")
 	}
 }

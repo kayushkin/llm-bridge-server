@@ -147,6 +147,9 @@ type AgentRun struct {
 	// the executor's default. A run that continues SessionID starts no
 	// session, and the session keeps the model it was created on.
 	ModelRole string
+	// SessionPrincipalID is the principal a new session runs as, the job's
+	// own. Empty takes the executor's (scheduler.agent_job_principal_id).
+	SessionPrincipalID string
 	// SessionWaitLimit is the longest the run waits for the session's turn to
 	// end before it gives up as a timeout. See AgentSessionWaitLimit.
 	SessionWaitLimit time.Duration
@@ -208,8 +211,12 @@ func (e *AgentExecutor) Run(run AgentRun) Result {
 	if orchestrator == "" {
 		orchestrator = "claude-code"
 	}
+	sessionPrincipalID := run.SessionPrincipalID
+	if sessionPrincipalID == "" {
+		sessionPrincipalID = e.sessionPrincipalID
+	}
 	if run.WorkspaceID != "" {
-		if e.sessionPrincipalID == "" {
+		if sessionPrincipalID == "" {
 			return Result{Status: runstatus.Error, Output: fmt.Sprintf("workspace %s: %v", run.WorkspaceID, errNoSessionPrincipalForWorkspace)}
 		}
 		prompt = workingMemoryPreamble(e.notesURL, run.WorkspaceID) + prompt
@@ -227,7 +234,7 @@ func (e *AgentExecutor) Run(run AgentRun) Result {
 	var started string
 	if sessionID == "" {
 		// First turn: look up an instance and create the session.
-		create, startsOn, err := e.newSessionRequest(agent, orchestrator, run.ModelRole)
+		create, startsOn, err := e.newSessionRequest(agent, orchestrator, run.ModelRole, sessionPrincipalID)
 		if err != nil {
 			return Result{Status: runstatus.Error, Output: err.Error()}
 		}
@@ -265,7 +272,7 @@ func describePrincipal(principalID string) string {
 // first enabled instance of the orchestrator's harness, and the model role the
 // session runs on, checked against what that harness can run. The second value
 // says which role and model, for the run's output.
-func (e *AgentExecutor) newSessionRequest(agent, orchestrator, jobModelRole string) (*msg.CreateSessionRequest, string, error) {
+func (e *AgentExecutor) newSessionRequest(agent, orchestrator, jobModelRole, sessionPrincipalID string) (*msg.CreateSessionRequest, string, error) {
 	if e.defaultModelRole == nil || e.modelRoles == nil {
 		return nil, "", fmt.Errorf("the agent executor has no model role to start a session on")
 	}
@@ -292,7 +299,7 @@ func (e *AgentExecutor) newSessionRequest(agent, orchestrator, jobModelRole stri
 		Purpose:     "scheduled-task",
 		Origin:      "scheduler",
 		Type:        msg.SessionTypeAutonomous,
-		PrincipalID: e.sessionPrincipalID,
+		PrincipalID: sessionPrincipalID,
 	}
 	if err := sessionmodelrole.SetModelRole(create, role); err != nil {
 		return nil, "", err

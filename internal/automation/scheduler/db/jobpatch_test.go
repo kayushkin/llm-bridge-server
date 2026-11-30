@@ -80,12 +80,13 @@ func TestUpdateJobWritesEveryPatchableColumn(t *testing.T) {
 	name, description, schedule, command := "renamed", "desc", "0 1 * * *", "echo two"
 	jobType, agent, prompt, modelRole := "agent", "claude-code", "p", "balanced"
 	orchestrator, sessionID, workspaceID := "inber", "sess", "ws"
+	sessionPrincipalID := "principal_000042"
 	timeout, enabled := 1800, false
 	eventTrigger := `{"message_kind":"chat_message_received","conditions":[{"field":"platform","equals":"discord"}]}`
 	patch := JobPatch{
 		Name: &name, Description: &description, Schedule: &schedule, Command: &command,
 		Type: &jobType, Agent: &agent, Prompt: &prompt, ModelRole: &modelRole,
-		Orchestrator: &orchestrator, SessionID: &sessionID, WorkspaceID: &workspaceID,
+		SessionPrincipalID: &sessionPrincipalID, Orchestrator: &orchestrator, SessionID: &sessionID, WorkspaceID: &workspaceID,
 		EventTrigger: &eventTrigger, TimeoutSecs: &timeout, Enabled: &enabled,
 	}
 	if got := len(patch.Changes()); got != len(PatchableColumns()) {
@@ -99,7 +100,7 @@ func TestUpdateJobWritesEveryPatchableColumn(t *testing.T) {
 	want := Job{
 		ID: created.ID, Name: name, Description: description, Schedule: schedule,
 		Command: command, Type: jobType, Agent: agent, Prompt: prompt, ModelRole: modelRole,
-		Orchestrator: orchestrator, SessionID: sessionID, WorkspaceID: workspaceID,
+		SessionPrincipalID: sessionPrincipalID, Orchestrator: orchestrator, SessionID: sessionID, WorkspaceID: workspaceID,
 		EventTrigger: &eventtriggers.Trigger{MessageKind: "chat_message_received", Conditions: []eventtriggers.Condition{
 			{Field: "platform", Equals: json.RawMessage(`"discord"`)},
 		}},

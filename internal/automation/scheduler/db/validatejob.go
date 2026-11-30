@@ -1,6 +1,8 @@
 package db
 
 import (
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/ownership"
+
 	"fmt"
 	"sort"
 	"strings"
@@ -95,6 +97,15 @@ func ValidateJob(job Job) string {
 	// stored, shown and never used — the fate of the model column it replaced.
 	if job.ModelRole != "" && job.Type != "agent" {
 		return fmt.Sprintf("model_role is only for agent jobs; a %s job starts no session", job.Type)
+	}
+	// A shell job starts no session, so a principal on it would never be used.
+	if job.SessionPrincipalID != "" {
+		if job.Type != "agent" {
+			return fmt.Sprintf("session_principal_id is only for agent jobs; a %s job starts no session", job.Type)
+		}
+		if err := ownership.CheckPrincipalID("session_principal_id", job.SessionPrincipalID); err != nil {
+			return err.Error() + "; a name or email is not accepted, because neither is unique"
+		}
 	}
 	if job.EventTrigger != nil {
 		// A shell command filled from a stranger's chat message would run

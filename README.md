@@ -189,7 +189,7 @@ A session started as a principal gives its harness process `LLM_BRIDGE_GATEWAY_U
 curl -s "$LLM_BRIDGE_GATEWAY_URL/issues/api/boards" -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN"
 ```
 
-The token lasts 24 hours, is minted at each spawn, and works only on the two store proxies while its session exists and has not ended. Only the local transport can pass these variables, so a principal's session on an SSH or runner instance is refused at spawn. ⚠️ In deployment, kanban-store and grant-store must not be reachable from agent processes directly.
+The token lasts 24 hours, is minted at each spawn, and works only while its session exists and has not ended. Anyone's token works on the routes whose rule says "principal or session agent", which narrow every answer to that principal. An administrator's works on every route a principal may call, from this host only. Anyone else's also works, from this host only, on a route whose rule names a grant ("operator, or `can_use_messaging` on …") when the principal holds that grant. Only the local transport can pass these variables, so a principal's session on an SSH or runner instance is refused at spawn. ⚠️ In deployment, kanban-store and grant-store must not be reachable from agent processes directly.
 
 ### Secrets never reach a child process
 

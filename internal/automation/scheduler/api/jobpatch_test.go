@@ -53,19 +53,20 @@ func TestPatchWritesEveryPatchableField(t *testing.T) {
 	})
 
 	w := patchJob(t, srv, job.ID, map[string]any{
-		"name":            "renamed",
-		"description":     "new description",
-		"schedule":        "30 6 * * *",
-		"type":            "agent",
-		"command":         "echo hi",
-		"agent":           "another-agent",
-		"prompt":          "new prompt",
-		"model_role":      "balanced",
-		"orchestrator":    "inber",
-		"session_id":      "sess-1",
-		"workspace_id":    "ws-1",
-		"timeout_seconds": 1800,
-		"enabled":         false,
+		"name":                 "renamed",
+		"description":          "new description",
+		"schedule":             "30 6 * * *",
+		"type":                 "agent",
+		"command":              "echo hi",
+		"agent":                "another-agent",
+		"prompt":               "new prompt",
+		"model_role":           "balanced",
+		"orchestrator":         "inber",
+		"session_principal_id": "principal_000042",
+		"session_id":           "sess-1",
+		"workspace_id":         "ws-1",
+		"timeout_seconds":      1800,
+		"enabled":              false,
 	})
 	if w.Code != 200 {
 		t.Fatalf("patch: %d %s", w.Code, w.Body.String())
@@ -86,6 +87,7 @@ func TestPatchWritesEveryPatchableField(t *testing.T) {
 		{"agent", updated.Agent, "another-agent"},
 		{"prompt", updated.Prompt, "new prompt"},
 		{"model_role", updated.ModelRole, "balanced"},
+		{"session_principal_id", updated.SessionPrincipalID, "principal_000042"},
 		{"orchestrator", updated.Orchestrator, "inber"},
 		{"session_id", updated.SessionID, "sess-1"},
 		{"workspace_id", updated.WorkspaceID, "ws-1"},
@@ -337,5 +339,24 @@ func TestModelRoleIsCheckedWithModelStore(t *testing.T) {
 	}
 	if w := patchJob(t, srv, job.ID, map[string]any{"model_role": "balanced"}); w.Code != http.StatusOK {
 		t.Errorf("PATCH a known role: %d %s, want 200", w.Code, w.Body.String())
+	}
+}
+
+// session_principal_id is an agent job's alone, and only a principal-store id.
+func TestSessionPrincipalIDIsAnAgentJobsAndAnID(t *testing.T) {
+	srv := setup(t, "")
+	agentJob := createJob(t, srv, map[string]any{
+		"name": "agent-job", "schedule": "0 5 * * *",
+		"type": "agent", "agent": "claude-code", "prompt": "p", "session_principal_id": "principal_000042",
+	})
+	if agentJob.SessionPrincipalID != "principal_000042" {
+		t.Fatalf("created session_principal_id = %q, want principal_000042", agentJob.SessionPrincipalID)
+	}
+	if w := patchJob(t, srv, agentJob.ID, map[string]any{"session_principal_id": "discord bot"}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "principal-store id") {
+		t.Errorf("a name for session_principal_id = %d %s, want 400 naming the id form", w.Code, w.Body.String())
+	}
+	shellJob := createJob(t, srv, map[string]any{"name": "s", "schedule": "0 5 * * *", "type": "shell", "command": "true"})
+	if w := patchJob(t, srv, shellJob.ID, map[string]any{"session_principal_id": "principal_000042"}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "only for agent jobs") {
+		t.Errorf("session_principal_id on a shell job = %d %s, want 400", w.Code, w.Body.String())
 	}
 }

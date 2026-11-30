@@ -158,17 +158,19 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, jobs)
 	case http.MethodPost:
 		var req struct {
-			Name         string `json:"name"`
-			Description  string `json:"description"`
-			Schedule     string `json:"schedule"`
-			Command      string `json:"command"`
-			Type         string `json:"type"`
-			Agent        string `json:"agent"`
-			Prompt       string `json:"prompt"`
-			ModelRole    string `json:"model_role"`
-			Orchestrator string `json:"orchestrator"`
-			SessionID    string `json:"session_id"`
-			WorkspaceID  string `json:"workspace_id"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Schedule    string `json:"schedule"`
+			Command     string `json:"command"`
+			Type        string `json:"type"`
+			Agent       string `json:"agent"`
+			Prompt      string `json:"prompt"`
+			ModelRole   string `json:"model_role"`
+			// SessionPrincipalID is the principal the job's sessions run as.
+			SessionPrincipalID string `json:"session_principal_id"`
+			Orchestrator       string `json:"orchestrator"`
+			SessionID          string `json:"session_id"`
+			WorkspaceID        string `json:"workspace_id"`
 			// decodeStrict refuses an unknown field inside it too.
 			EventTrigger *eventtriggers.Trigger `json:"event_trigger"`
 			TimeoutSecs  int                    `json:"timeout_seconds"`
@@ -196,6 +198,8 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			ModelRole:    req.ModelRole,
 			EventTrigger: req.EventTrigger,
 			TimeoutSecs:  req.TimeoutSecs,
+
+			SessionPrincipalID: req.SessionPrincipalID,
 		}); problem != "" {
 			writeError(w, 400, problem, "")
 			return
@@ -213,11 +217,13 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			Prompt:       req.Prompt,
 			ModelRole:    req.ModelRole,
 			Orchestrator: req.Orchestrator,
-			SessionID:    req.SessionID,
-			WorkspaceID:  req.WorkspaceID,
-			EventTrigger: req.EventTrigger,
-			TimeoutSecs:  req.TimeoutSecs,
-			Enabled:      db.EnabledOnCreate(req.Enabled),
+
+			SessionPrincipalID: req.SessionPrincipalID,
+			SessionID:          req.SessionID,
+			WorkspaceID:        req.WorkspaceID,
+			EventTrigger:       req.EventTrigger,
+			TimeoutSecs:        req.TimeoutSecs,
+			Enabled:            db.EnabledOnCreate(req.Enabled),
 		})
 		if err != nil {
 			writeError(w, 500, "failed to create job", err.Error())
