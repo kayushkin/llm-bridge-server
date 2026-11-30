@@ -166,8 +166,11 @@ func (s *Store) SimilarMessages(text string, excludeAccountID, excludeProviderID
 func (s *Store) runRankedSearch(terms []string, everyTerm bool, accountID, excludeAccountID, excludeProviderID string, limit int) ([]SearchHit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if limit <= 0 || limit > 200 {
-		limit = 20
+	switch {
+	case limit == 0:
+		limit = DefaultSearchLimit
+	case limit < 0 || limit > MaxSearchLimit:
+		return nil, fmt.Errorf("limit must be between 1 and %d, got %d", MaxSearchLimit, limit)
 	}
 	operator := " | "
 	if everyTerm {
@@ -268,6 +271,14 @@ func rankedSearchStatement(filters string) string {
 // and no discrimination — bm25 already down-weights common terms, but every
 // term still has to be looked up.
 const maxSimilarityTerms = 48
+
+// DefaultSearchLimit is how many hits a search or similarity query returns when
+// the caller names no limit; MaxSearchLimit is the most it may ask for. A larger
+// limit is an error, not a quietly shorter answer.
+const (
+	DefaultSearchLimit = 20
+	MaxSearchLimit     = 200
+)
 
 // searchStopwords are terms that appear in nearly every email and would make
 // every message "similar" to every other. Deliberately tiny: bm25's own IDF

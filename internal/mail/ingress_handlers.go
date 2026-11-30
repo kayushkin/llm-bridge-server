@@ -229,7 +229,7 @@ func (s *Server) handleListReceipts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit, ok := cursorOf(w, r, "limit")
+	limit, ok := limitParam(w, r, localmail.MaxEventPage)
 	if !ok {
 		return
 	}
@@ -238,7 +238,7 @@ func (s *Server) handleListReceipts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	receipts, err := store.Receipts(r.Context(), after, r.URL.Query().Get("status"), int(limit))
+	receipts, err := store.Receipts(r.Context(), after, r.URL.Query().Get("status"), limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -258,7 +258,7 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit, ok := cursorOf(w, r, "limit")
+	limit, ok := limitParam(w, r, localmail.MaxEventPage)
 	if !ok {
 		return
 	}
@@ -268,7 +268,7 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	started := time.Now()
-	events, err := store.Events(r.Context(), after, r.URL.Query().Get("account"), int(limit))
+	events, err := store.Events(r.Context(), after, r.URL.Query().Get("account"), limit)
 	setStoreTiming(w, started)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)

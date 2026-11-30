@@ -34,7 +34,9 @@ const (
 	EventOriginPurge   = "purge"
 )
 
-// MaxEventPage bounds one read of the outbox.
+// MaxEventPage bounds one read of the outbox or the receipt journal, and is
+// also the page size when the caller names no limit. A larger limit is an
+// error, so a consumer that pages until a short page never stops early.
 const MaxEventPage = 1000
 
 // Event is one row of the outbox.
@@ -63,8 +65,11 @@ func queueEvent(ctx context.Context, tx *mailmodule.Tx, e Event, now int64) erro
 // one account when set. A consumer stores the last seq it handled and asks
 // again from there; reading never removes anything.
 func (s *Store) Events(ctx context.Context, after int64, accountID string, limit int) ([]Event, error) {
-	if limit <= 0 || limit > MaxEventPage {
+	switch {
+	case limit == 0:
 		limit = MaxEventPage
+	case limit < 0 || limit > MaxEventPage:
+		return nil, fmt.Errorf("localmail: limit must be between 1 and %d, got %d", MaxEventPage, limit)
 	}
 	query := `SELECT seq, kind, origin, account_id, id, provider_message_id, revision, created_at
 		FROM message_events WHERE seq > ?`
@@ -557,8 +562,11 @@ type Receipt struct {
 // Receipts reads the delivery journal after a receipt id, oldest first,
 // optionally for one status.
 func (s *Store) Receipts(ctx context.Context, after int64, status string, limit int) ([]Receipt, error) {
-	if limit <= 0 || limit > MaxEventPage {
+	switch {
+	case limit == 0:
 		limit = MaxEventPage
+	case limit < 0 || limit > MaxEventPage:
+		return nil, fmt.Errorf("localmail: limit must be between 1 and %d, got %d", MaxEventPage, limit)
 	}
 	query := `SELECT receipt_id, credential_id, source, delivery_id, account_id, provider_message_id, source_revision,
 		content_sha256, status, message_id, revision, detail, received_at FROM delivery_receipts WHERE receipt_id > ?`

@@ -175,11 +175,11 @@ func TestGraphListWithNoFolderReadsTheWholeMailbox(t *testing.T) {
 	api.assertEveryPathWasRouted()
 }
 
-func TestGraphListClampsTheLimitToTheRangeGraphAccepts(t *testing.T) {
+func TestGraphListSendsTheLimitAndRefusesOneOutsideTheRange(t *testing.T) {
 	for _, tc := range []struct {
 		give int
 		want string
-	}{{0, "50"}, {-1, "50"}, {5000, "500"}, {137, "137"}} {
+	}{{0, "50"}, {137, "137"}, {500, "500"}} {
 		api := newRecordingAPI(t)
 		api.route("/me/messages", http.StatusOK, `{"value":[]}`)
 		if _, _, err := newRecordedGraph(t, api, &fakeTokenSource{}).
@@ -188,6 +188,16 @@ func TestGraphListClampsTheLimitToTheRangeGraphAccepts(t *testing.T) {
 		}
 		if got := api.only().Query.Get("$top"); got != tc.want {
 			t.Errorf("limit %d must be sent as $top=%s, got %q", tc.give, tc.want, got)
+		}
+	}
+	for _, give := range []int{-1, 501, 5000} {
+		api := newRecordingAPI(t)
+		if _, _, err := newRecordedGraph(t, api, &fakeTokenSource{}).
+			List(context.Background(), "", "", give); err == nil || !strings.Contains(err.Error(), "between 1 and 500") {
+			t.Errorf("limit %d must be refused naming the maximum, got %v", give, err)
+		}
+		if len(api.recorded()) != 0 {
+			t.Errorf("limit %d must be refused before Graph is called, got %d requests", give, len(api.recorded()))
 		}
 	}
 }

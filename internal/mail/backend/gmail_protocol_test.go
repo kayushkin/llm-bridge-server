@@ -162,16 +162,15 @@ func TestGmailListSendsLabelAndPagingAsQueryParameters(t *testing.T) {
 	}
 }
 
-func TestGmailListClampsTheLimitToTheRangeGmailAccepts(t *testing.T) {
+func TestGmailListSendsTheLimitAndRefusesOneOutsideTheRangeGmailAccepts(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		give int
 		want string
 	}{
 		{"zero means the default page", 0, "50"},
-		{"negative means the default page", -3, "50"},
-		{"over the maximum is capped", 5000, "500"},
 		{"in range is sent through", 137, "137"},
+		{"the maximum is sent through", 500, "500"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newRecordingAPI(t)
@@ -184,6 +183,18 @@ func TestGmailListClampsTheLimitToTheRangeGmailAccepts(t *testing.T) {
 				t.Errorf("limit %d must be sent as maxResults=%s, got %q", tc.give, tc.want, got)
 			}
 		})
+	}
+	// A limit shrunk to the maximum would hand a caller that pages until a
+	// short page fewer rows than it asked for, and it would stop early.
+	for _, give := range []int{-3, 501, 5000} {
+		api := newRecordingAPI(t)
+		if _, _, err := newRecordedGmail(t, api, &fakeTokenSource{}).
+			List(context.Background(), "", "", give); err == nil || !strings.Contains(err.Error(), "between 1 and 500") {
+			t.Errorf("limit %d must be refused naming the maximum, got %v", give, err)
+		}
+		if len(api.recorded()) != 0 {
+			t.Errorf("limit %d must be refused before Gmail is called, got %d requests", give, len(api.recorded()))
+		}
 	}
 }
 

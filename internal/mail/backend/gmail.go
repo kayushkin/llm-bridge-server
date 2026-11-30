@@ -248,11 +248,9 @@ func (g *Gmail) Search(ctx context.Context, query, cursor string, limit int) ([]
 // listMessages runs messages.list with the given parameters and reads each
 // message's metadata.
 func (g *Gmail) listMessages(ctx context.Context, q url.Values, cursor string, limit int) ([]MessageMeta, string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
+	limit, err := PageLimit(limit)
+	if err != nil {
+		return nil, "", err
 	}
 	q.Set("maxResults", strconv.Itoa(limit))
 	if cursor != "" {

@@ -3,10 +3,35 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"time"
 )
+
+// DefaultListLimit is how many messages one List or Search page holds when the
+// caller names no limit. MaxListLimit is the most a caller may ask for: Gmail's
+// own page maximum, which every backend keeps so all accounts share one paging
+// contract.
+const (
+	DefaultListLimit = 50
+	MaxListLimit     = 500
+)
+
+// PageLimit turns a caller's limit into the page size a backend asks for: no
+// limit (zero) is DefaultListLimit, and a negative limit or one over
+// MaxListLimit is an error. A backend must not shrink an over-large limit to
+// the maximum: a caller that pages until a short page would read the shorter
+// page as the end.
+func PageLimit(limit int) (int, error) {
+	switch {
+	case limit == 0:
+		return DefaultListLimit, nil
+	case limit < 0 || limit > MaxListLimit:
+		return 0, fmt.Errorf("limit must be between 1 and %d, got %d", MaxListLimit, limit)
+	}
+	return limit, nil
+}
 
 type CanonicalKind string
 

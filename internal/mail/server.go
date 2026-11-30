@@ -492,12 +492,27 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"folders": folders})
 }
 
+// limitParam reads an optional ?limit=. No limit is 0, which the callee turns
+// into its default. A limit that is not a whole number, is below 1, or is over
+// maximum is a 400 naming the maximum: answering with a quietly shorter page
+// would make a caller that pages until a short page stop early.
+func limitParam(w http.ResponseWriter, r *http.Request, maximum int) (int, bool) {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maximum {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("limit must be a whole number between 1 and %d, got %q", maximum, raw))
+		return 0, false
+	}
+	return n, true
+}
+
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
-	limit := 50
-	if s := r.URL.Query().Get("limit"); s != "" {
-		if n, err := strconv.Atoi(s); err == nil {
-			limit = n
-		}
+	limit, ok := limitParam(w, r, backend.MaxListLimit)
+	if !ok {
+		return
 	}
 	query := r.URL.Query()
 	msgs, next, refused := s.listMessages(r.Context(), query.Get("account"), query.Get("folder"), query.Get("q"), query.Get("cursor"), limit)
@@ -524,6 +539,12 @@ func writeRefusal(w http.ResponseWriter, refused *accessRefusal) {
 func (s *Server) listMessages(ctx context.Context, acct, folder, query, cursor string, limit int) ([]backend.MessageMeta, string, *accessRefusal) {
 	if acct == "" {
 		return nil, "", &accessRefusal{status: http.StatusBadRequest, err: errors.New("account query param required")}
+	}
+	// The route has already refused a bad ?limit=; this check is for a caller
+	// in this process, which must get the same 400 rather than the 502 a
+	// backend's refusal would become below.
+	if _, err := backend.PageLimit(limit); err != nil {
+		return nil, "", &accessRefusal{status: http.StatusBadRequest, err: err}
 	}
 	b, _, err := s.backendFor(acct)
 	if err != nil {
@@ -1107,14 +1128,18 @@ func (s *Server) handleMessageThread(w http.ResponseWriter, r *http.Request) {
 
 // handleSearchMessages is full-text search over recorded message payloads,
 // bm25-ranked. q is plain text, not FTS5 syntax. Optional: account narrows to
-// one account, limit caps results (default 20, max 200).
+// one account, limit caps results (default accounts.DefaultSearchLimit, at most
+// accounts.MaxSearchLimit; a larger limit is a 400).
 func (s *Server) handleSearchMessages(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	if q == "" {
 		writeError(w, http.StatusBadRequest, errors.New("q query param required"))
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	limit, ok := limitParam(w, r, accounts.MaxSearchLimit)
+	if !ok {
+		return
+	}
 	hits, err := s.accounts.SearchMessages(q, r.URL.Query().Get("account"), limit)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)

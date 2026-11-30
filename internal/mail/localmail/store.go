@@ -54,11 +54,6 @@ var folderKinds = []struct {
 // say.
 const DefaultFolderID = "INBOX"
 
-// maxListLimit matches what the real backends clamp to, so a local account
-// cannot be used to discover a different pagination contract from the one every
-// other account enforces.
-const maxListLimit = 500
-
 // ErrNotFound is returned for an unknown message id.
 var ErrNotFound = fmt.Errorf("localmail: message not found")
 
@@ -267,11 +262,9 @@ func (s *Store) List(ctx context.Context, accountID, folderID, cursor string, li
 	if folderID == "" {
 		folderID = DefaultFolderID
 	}
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > maxListLimit {
-		limit = maxListLimit
+	limit, err := backend.PageLimit(limit)
+	if err != nil {
+		return nil, "", err
 	}
 
 	args := []any{accountID, folderID}

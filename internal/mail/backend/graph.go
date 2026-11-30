@@ -254,11 +254,9 @@ type graphMessageList struct {
 }
 
 func (g *Graph) List(ctx context.Context, folderID, cursor string, limit int) ([]MessageMeta, string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
+	limit, err := PageLimit(limit)
+	if err != nil {
+		return nil, "", err
 	}
 	// Cursor is the full $skiptoken (we pass it back via $top+$skiptoken params).
 	var path string

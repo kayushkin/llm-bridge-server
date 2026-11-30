@@ -200,11 +200,9 @@ func (b *Imap) List(ctx context.Context, folderID, cursor string, limit int) ([]
 	if folderID == "" {
 		folderID = "INBOX"
 	}
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
+	limit, err := PageLimit(limit)
+	if err != nil {
+		return nil, "", err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
