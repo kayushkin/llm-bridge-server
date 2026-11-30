@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 
@@ -41,7 +43,7 @@ func newServerWithToolStoreURL(url string) *Server {
 }
 
 func TestInjectMCPConfigNoOpIfKeyAbsent(t *testing.T) {
-	srv := fakeToolStore(t, `{"mcpServers":{}}`)
+	srv := fakeToolStore(t, emptyProvisionAnswer)
 	s := newServerWithToolStoreURL(srv.URL)
 	sess := &store.Session{
 		Harness:       msg.HarnessClaudeCode,
@@ -94,7 +96,7 @@ func TestInjectMCPConfigHappyPath(t *testing.T) {
 }
 
 func TestInjectMCPConfigEmptyToolListIsNoOp(t *testing.T) {
-	srv := fakeToolStore(t, `{"mcpServers":{}}`)
+	srv := fakeToolStore(t, emptyProvisionAnswer)
 	s := newServerWithToolStoreURL(srv.URL)
 	sess := &store.Session{
 		Harness:       msg.HarnessClaudeCode,
@@ -114,7 +116,7 @@ func TestInjectMCPConfigEmptyToolListIsNoOp(t *testing.T) {
 }
 
 func TestInjectMCPConfigConflictingMCPConfigErrors(t *testing.T) {
-	srv := fakeToolStore(t, `{"mcpServers":{}}`)
+	srv := fakeToolStore(t, emptyProvisionAnswer)
 	s := newServerWithToolStoreURL(srv.URL)
 	sess := &store.Session{
 		Harness:       msg.HarnessClaudeCode,
@@ -127,7 +129,7 @@ func TestInjectMCPConfigConflictingMCPConfigErrors(t *testing.T) {
 }
 
 func TestInjectMCPConfigSkipsAHarnessThatStartsNoMCPServers(t *testing.T) {
-	srv := fakeToolStore(t, `{"mcpServers":{}}`)
+	srv := fakeToolStore(t, emptyProvisionAnswer)
 	s := newServerWithToolStoreURL(srv.URL)
 	sess := &store.Session{
 		Harness:       msg.HarnessCodex,
@@ -165,12 +167,52 @@ func TestInjectMCPConfigUpstreamErrorPropagates(t *testing.T) {
 // These pin the other half of the wire: what a tick on the Tools page does to
 // a session spawned on that instance.
 
-// fakeInstanceToolStore answers POST /provision for instance_id requests,
-// recording the instance it was asked about.
+// emptyProvisionAnswer is what tool-store's POST /provision sends when it has no
+// servers to hand back: ProvisionResponse's mcpServers is omitempty, so the
+// body is `{}` (read from the live store on 2026-11-30), not
+// `{"mcpServers":{}}`.
+const emptyProvisionAnswer = `{}`
+
+// fakeInstanceToolStore serves the two tool-store routes a session's instance
+// opt-ins go through, recording the instance /provision was asked about:
+//
+//   - GET /instances/{id}/tools, which resolveToolOffer reads first. tool-store
+//     answers every enabled tool the instance opted in to, and `[]` for an
+//     instance with none. Here the rows are the servers in that instance's
+//     provision answer, as kind "mcp". This route was missing until
+//     2026-11-30, so every test below ran with the read failing (404) and
+//     reached the note for a tool-store that cannot answer, not the one for
+//     an instance with no opt-ins.
+//   - POST /provision with instance_id.
 func fakeInstanceToolStore(t *testing.T, byInstance map[string]string) (*httptest.Server, *[]string) {
 	t.Helper()
 	var asked []string
+	answerFor := func(instanceID string) string {
+		if body, ok := byInstance[instanceID]; ok {
+			return body
+		}
+		return emptyProvisionAnswer
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /instances/{id}/tools", func(w http.ResponseWriter, r *http.Request) {
+		var provisioned struct {
+			MCPServers map[string]json.RawMessage `json:"mcpServers"`
+		}
+		if err := json.Unmarshal([]byte(answerFor(r.PathValue("id"))), &provisioned); err != nil {
+			t.Errorf("fake provision answer for %s does not parse: %v", r.PathValue("id"), err)
+		}
+		names := make([]string, 0, len(provisioned.MCPServers))
+		for name := range provisioned.MCPServers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		rows := []map[string]any{}
+		for i, name := range names {
+			rows = append(rows, map[string]any{"id": i + 1, "name": name, "kind": "mcp", "enabled": true})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rows)
+	})
 	mux.HandleFunc("POST /provision", func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -183,12 +225,8 @@ func fakeInstanceToolStore(t *testing.T, byInstance map[string]string) (*httptes
 			return
 		}
 		asked = append(asked, id)
-		body, ok := byInstance[id]
-		if !ok {
-			body = `{"mcpServers":{}}`
-		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(answerFor(id)))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -389,5 +427,32 @@ func TestInjectMCPConfigProvisionsTheInstanceOptInsForInber(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "bridge-mcp") {
 		t.Fatalf("tmpfile body unexpected: %s", got)
+	}
+}
+
+// The offer for an instance's opt-ins is read from tool-store's
+// GET /instances/{id}/tools before anything is provisioned, and the effective
+// config view shows that read. An instance with opt-ins is offered their ids;
+// one with none says so, rather than saying tool-store could not answer.
+func TestResolveToolOfferReadsTheInstanceOptInList(t *testing.T) {
+	body := `{"mcpServers":{"brave-search":{"command":"npx"}}}`
+	srv, _ := fakeInstanceToolStore(t, map[string]string{"inst-1": body})
+	s := newServerWithToolStoreURL(srv.URL)
+
+	offer, err := s.resolveToolOffer(context.Background(), &store.Session{Harness: msg.HarnessClaudeCode, InstanceID: "inst-1"}, map[string]json.RawMessage{})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if offer.Source != toolOfferInstance || len(offer.IDs) != 1 || len(offer.Notes) != 0 {
+		t.Fatalf("offer = %+v; want the instance's one opted-in tool and no notes", offer)
+	}
+
+	offer, err = s.resolveToolOffer(context.Background(), &store.Session{Harness: msg.HarnessClaudeCode, InstanceID: "inst-untouched"}, map[string]json.RawMessage{})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	want := "instance inst-untouched has opted in to no MCP tools"
+	if len(offer.IDs) != 0 || len(offer.Notes) != 1 || offer.Notes[0] != want {
+		t.Fatalf("offer = %+v; want no ids and the note %q", offer, want)
 	}
 }
