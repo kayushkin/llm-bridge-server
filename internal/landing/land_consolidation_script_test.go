@@ -102,6 +102,10 @@ func madeUpHost(t *testing.T) (root, settings string) {
 	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.before"), madeUpPromptBefore, 0o600)
 	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.after"), madeUpPromptAfter, 0o600)
 	writeFile(t, filepath.Join(root, "nginx", "site"), "location /api/principals/ { proxy_pass http://127.0.0.1:18314/; }\n", 0o644)
+	// A repository that renders its own nginx site from the settings file
+	// switch-callers writes: the stand-in installer records what it read.
+	writeFile(t, filepath.Join(root, "repos", "site", "deploy", "install-site.sh"),
+		"#!/bin/sh\n[ \"$1\" = install ] || exit 2\n{ pwd; cat "+filepath.Join(root, "callers", "site", "nginx-site.env")+"; } >> "+filepath.Join(root, "nginx", "site-installs")+"\n", 0o755)
 
 	stubs := filepath.Join(root, "stubs")
 	writeFile(t, filepath.Join(stubs, "systemctl"), `#!/bin/sh
@@ -182,6 +186,7 @@ func TestCheckReportsWhatBlocksAMadeUpHostAndChangesNothing(t *testing.T) {
 		"ok     secret LLMBRIDGE_MESSAGING_MATRIX_TOKEN comes from MATRIX_TOKEN in " + filepath.Join(root, "secrets", "multichat.env"),
 		"unit file: " + filepath.Join(root, "units", "dash-test.service"),
 		"nginx: " + filepath.Join(root, "nginx", "site"),
+		"ok     nginx site installer " + filepath.Join(root, "repos", "site", "deploy", "install-site.sh"),
 		"2 blocking,",
 	} {
 		if !strings.Contains(output, want) {
@@ -293,7 +298,7 @@ func onlyRecords(t *testing.T, settings string, keep ...string) {
 		t.Fatal(err)
 	}
 	repeatable := []string{"STORE=", "UNIT_TO_STOP=", "PAUSE_UNIT=", "BRIDGE_SETTING=", "SECRET=", "BACKGROUND_SETTING=", "SERVICE_PRINCIPAL=",
-		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "PROGRAM_INSTALL=", "VERIFY_ROUTE="}
+		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "NGINX_SITE_INSTALL=", "PROGRAM_INSTALL=", "VERIFY_ROUTE="}
 	var lines []string
 	for _, line := range strings.Split(string(content), "\n") {
 		dropped := false
@@ -344,6 +349,7 @@ func TestSwitchCallersPlansTheStoreSwitchesForDashAndHealthcheck(t *testing.T) {
 	for _, want := range []string{
 		"would: write drop-in 60-consolidation-stores.conf for dash-test.service (user) and restart it",
 		"would: write " + settingsFile + " (mode 600), read by its program at its next start or run",
+		"would: in " + filepath.Join(root, "repos", "site") + ", run deploy/install-site.sh install: it renders the nginx site from the settings files written above, tests nginx and reloads it",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("switch-callers' plan lacks %q:\n%s", want, output)
@@ -402,6 +408,49 @@ func TestSwitchCallersWritesASettingsFileAndRollbackPutsBackWhatStood(t *testing
 		} else if !os.IsNotExist(err) {
 			t.Errorf("rollback left a file that did not exist before: %q (%v)", restored, err)
 		}
+	}
+}
+
+// TestSwitchCallersRendersANginxSiteAfterItsSettingsFile: the site's own
+// installer runs in its repository after the settings file it reads is
+// written, so the site follows the flip and a later deploy renders the same
+// site; rollback runs it again after putting the file back.
+func TestSwitchCallersRendersANginxSiteAfterItsSettingsFile(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	onlyRecords(t, settings, "CALLER_FILE_WRITE", "NGINX_SITE_INSTALL")
+	permissiveStubs(t, root)
+	settingsFile := filepath.Join(root, "callers", "site", "nginx-site.env")
+	writeFile(t, settingsFile, "SITE_SIGN_IN_UPSTREAM=http://127.0.0.1:18328\n", 0o600)
+	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	if err := os.MkdirAll(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installs := filepath.Join(root, "nginx", "site-installs")
+	repository := filepath.Join(root, "repos", "site")
+
+	output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+	if err != nil {
+		t.Fatalf("switch-callers --yes failed: %v\n%s", err, output)
+	}
+	got, err := os.ReadFile(installs)
+	if err != nil {
+		t.Fatalf("the site installer did not run: %v\n%s", err, output)
+	}
+	if want := repository + "\nSITE_SIGN_IN_UPSTREAM=http://127.0.0.1:1/sign-in\n"; string(got) != want {
+		t.Errorf("the installer read %q, want %q: it must run in its repository after the file is written", got, want)
+	}
+
+	output, err = runLanding(t, root, "rollback", settings, "--yes")
+	if err != nil {
+		t.Fatalf("rollback --yes failed: %v\n%s", err, output)
+	}
+	got, err = os.ReadFile(installs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := repository + "\nSITE_SIGN_IN_UPSTREAM=http://127.0.0.1:1/sign-in\n" + repository + "\nSITE_SIGN_IN_UPSTREAM=http://127.0.0.1:18328\n"; string(got) != want {
+		t.Errorf("after rollback the installer has read %q, want %q", got, want)
 	}
 }
 
