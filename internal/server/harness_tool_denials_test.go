@@ -21,6 +21,7 @@ func bundleStoreDenying(t *testing.T, deniedToolIDs []int64, deniedReadPaths []s
 	mux.HandleFunc("GET /bundles/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != "6" {
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"bundle not found"}`))
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": 6, "name": "support-read-only", "enabled": true})

@@ -480,6 +480,11 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 					"bundle_id %q is not a bundle bundle-store has: %v", req.BundleID, err))
 				return
 			}
+			if errors.Is(err, bundleclient.ErrDisabled) {
+				writeJSONError(w, http.StatusBadRequest, "bundle_disabled", fmt.Sprintf(
+					"bundle_id %q names a bundle that is switched off, so a session with it could never start; enable it in bundle-store or pick another: %v", req.BundleID, err))
+				return
+			}
 			writeJSONError(w, http.StatusBadGateway, "bundle_store_unavailable", fmt.Sprintf(
 				"could not confirm bundle_id %s with bundle-store, so the session was not created: %v", req.BundleID, err))
 			return

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,10 +16,16 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
+// disabledBundleIDInFake is the bundle fakeBundleStore holds switched off.
+const disabledBundleIDInFake = "9"
+
 // fakeBundleStore answers GET /bundles/{id} and POST /resolve for one bundle
 // it knows, in bundle-store's own words for everything else: 404 for a
 // missing id, 400 "invalid id" for a name, and /resolve refusing an id it
-// lacks with 404 rather than composing a smaller bundle.
+// lacks with 404 rather than composing a smaller bundle. It also holds
+// bundle disabledBundleIDInFake switched off, answered as bundle-store
+// answers one: 200 with "enabled": false on GET, and 404 "is disabled" on
+// /resolve.
 func fakeBundleStore(t *testing.T, bundleID string, toolIDs []int64, skillIDs []int64) (*httptest.Server, *[]map[string]any) {
 	t.Helper()
 	var resolveBodies []map[string]any
@@ -28,6 +35,11 @@ func fakeBundleStore(t *testing.T, bundleID string, toolIDs []int64, skillIDs []
 		if strings.Trim(id, "0123456789") != "" {
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":"invalid id"}`))
+			return
+		}
+		if id == disabledBundleIDInFake {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 9, "name": "retired", "enabled": false})
 			return
 		}
 		if id != bundleID {
@@ -43,6 +55,11 @@ func fakeBundleStore(t *testing.T, bundleID string, toolIDs []int64, skillIDs []
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		resolveBodies = append(resolveBodies, body)
 		ids, _ := body["bundle_ids"].([]any)
+		if len(ids) == 1 && ids[0] == float64(9) {
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"error":"bundle not applicable: bundle id 9 is disabled and cannot be applied to a session"}`))
+			return
+		}
 		if len(ids) != 1 || ids[0] != float64(6) {
 			w.WriteHeader(404)
 			_, _ = w.Write([]byte(`{"error":"bundle not applicable: bundle id does not exist"}`))
@@ -214,5 +231,38 @@ func TestBundleClientRefusesANameWithoutCalling(t *testing.T) {
 	c := bundleclient.New(closed.URL)
 	if err := c.CheckExists(t.Context(), "docker"); err == nil || !strings.Contains(err.Error(), "renameable") {
 		t.Fatalf("want a refusal naming the reason, got %v", err)
+	}
+}
+
+// bundle-store answers GET /bundles/{id} 200 for a disabled bundle and
+// refuses it at /resolve, so create must read "enabled" or it records a
+// session that can never spawn. The refusal names the bundle as switched
+// off, not as unknown.
+func TestCreateRefusesADisabledBundleAsDisabled(t *testing.T) {
+	srv, _, instanceID := testServerWithInstance(t, msg.HarnessClaudeCode)
+	bundles, _ := fakeBundleStore(t, "6", []int64{13}, nil)
+	srv.bundleClient = bundleclient.New(bundles.URL)
+	resp := doJSON(t, srv, "POST", "/sessions", msg.CreateSessionRequest{
+		InstanceID: instanceID, BundleID: disabledBundleIDInFake,
+		Type: msg.SessionTypeAutonomous, Purpose: msg.PurposeChat, Origin: "test", Harness: msg.HarnessClaudeCode,
+	})
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "bundle_disabled") {
+		t.Fatalf("POST /sessions with a disabled bundle = %d %s; want 400 bundle_disabled", resp.StatusCode, body)
+	}
+}
+
+// A bundle switched off after its session was created stops the spawn.
+func TestInjectMCPConfigBundleDisabledSinceCreateAbortsTheSpawn(t *testing.T) {
+	tools, asked := fakeToolStoreWithOptIns(t, map[string][]map[string]any{"inst-1": {mcpTool12}})
+	bundles, _ := fakeBundleStore(t, "6", []int64{13}, nil)
+	s := newServerWithBundles(tools.URL, bundles.URL, "")
+	sess := &store.Session{Harness: msg.HarnessClaudeCode, SessionID: "br_test", InstanceID: "inst-1", BundleID: disabledBundleIDInFake}
+	err := s.injectMCPConfig(sess)
+	if err == nil || !strings.Contains(err.Error(), "is disabled") {
+		t.Fatalf("want an error saying bundle 9 is disabled, got %v", err)
+	}
+	if len(*asked) != 0 {
+		t.Fatalf("tool-store must not be asked for a disabled bundle: %v", *asked)
 	}
 }

@@ -20,6 +20,7 @@ func bundleStoreNaming(t *testing.T, model, effort string) string {
 	mux.HandleFunc("GET /bundles/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != "6" {
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"bundle not found"}`))
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": 6, "name": "reviewer", "enabled": true})
