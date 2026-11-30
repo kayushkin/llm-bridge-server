@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useBridgeConfig } from '../context'
+import type { FetchFn } from '../types'
 
 interface Source {
   id: number
@@ -43,6 +44,21 @@ const TIERS: Record<string, string> = {
   personal: 'bsk-tier-personal',
 }
 
+/** skill-store's largest page; it answers a larger limit with a 400. */
+const SKILL_PAGE_SIZE = 1000
+
+/** Reads `GET /skills` a page at a time until a short page. */
+export async function fetchEverySkill(apiFetch: FetchFn, base: string): Promise<Skill[]> {
+  const every: Skill[] = []
+  for (let offset = 0; ; offset += SKILL_PAGE_SIZE) {
+    const res = await apiFetch(`${base}/skills?limit=${SKILL_PAGE_SIZE}&offset=${offset}`)
+    if (!res.ok) throw new Error(`skill-store /skills: ${res.status} ${await res.text()}`)
+    const page: Skill[] = await res.json()
+    every.push(...page)
+    if (page.length < SKILL_PAGE_SIZE) return every
+  }
+}
+
 export function BridgeSkills() {
   const { fetch: apiFetch, skillsBasePath } = useBridgeConfig()
 
@@ -63,13 +79,13 @@ export function BridgeSkills() {
     setLoading(true)
     setError(null)
     try {
-      const [srcRes, skillRes] = await Promise.all([
+      const [srcRes, everySkill] = await Promise.all([
         apiFetch(`${skillsBasePath}/sources`),
-        apiFetch(`${skillsBasePath}/skills?limit=5000`),
+        fetchEverySkill(apiFetch, skillsBasePath),
       ])
-      if (!srcRes.ok || !skillRes.ok) throw new Error('skill-store unreachable')
+      if (!srcRes.ok) throw new Error(`skill-store /sources: ${srcRes.status} ${await srcRes.text()}`)
       setSources(await srcRes.json())
-      setSkills(await skillRes.json())
+      setSkills(everySkill)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
