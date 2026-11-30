@@ -144,6 +144,10 @@ func (s *Store) homePlaceIDs(ctx context.Context, scope ownership.Scope, places 
 // then most hours. It reads in scope: an administrator reading every owner
 // sees each owner's places, ranked together.
 func (s *Store) ListUnnamedPlaces(ctx context.Context, scope ownership.Scope, limit, offset int) ([]UnnamedPlace, error) {
+	limit, err := limitWithin(limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	places, err := s.listPlacesUncapped(ctx, scope)
 	if err != nil {
 		return nil, err
@@ -175,7 +179,7 @@ func (s *Store) ListUnnamedPlaces(ctx context.Context, scope ownership.Scope, li
 		return unnamed[a].Pattern.Hours > unnamed[b].Pattern.Hours
 	})
 	offset = min(max(offset, 0), len(unnamed))
-	return unnamed[offset:min(len(unnamed), offset+clampLimit(limit, defaultLimit, maximumLimit))], nil
+	return unnamed[offset:min(len(unnamed), offset+limit)], nil
 }
 
 // ---- deciding suggestions ----
@@ -354,8 +358,12 @@ func (s *Store) ListPlaceSuggestions(ctx context.Context, scope ownership.Scope,
 		}
 		where = append(where, "source = "+args.add(filter.Source))
 	}
+	limit, err := limitWithin(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + suggestionColumns + ` FROM place_suggestions WHERE ` + strings.Join(where, " AND ") + ` ORDER BY seq LIMIT ` +
-		args.add(clampLimit(filter.Limit, defaultLimit, maximumLimit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	return querySuggestions(ctx, s.db, query, args.values...)
 }
 

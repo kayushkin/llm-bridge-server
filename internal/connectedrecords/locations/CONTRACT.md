@@ -372,7 +372,9 @@ while sending), `counts` (`points_added`, `points_unchanged`,
 
 ## Routes
 
-Lists take `?limit=` (default 100, max 1000) and `?offset=`. A time range
+Lists take `?limit=` (default 100, max 1000) and `?offset=`. A limit over a
+route's maximum is a 400 naming it, never a shorter page, so a caller reads
+pages until a short one. A time range
 `?from=&to=` selects what overlaps it: ends at or after `from`, starts before
 `to`; either may be left out. `?include_deleted=true` shows deleted records.
 A `PATCH` with an unknown key, or `null` on a field that is not a link, is a

@@ -79,9 +79,13 @@ func (s *Store) ListImports(ctx context.Context, scope ownership.Scope, limit, o
 	if err := checkScope(scope); err != nil {
 		return nil, err
 	}
+	limit, err := limitWithin(limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	var args arguments
 	rows, err := s.db.QueryContext(ctx, `SELECT `+importColumns+` FROM imports WHERE `+args.within(scope, "owner_principal_id")+
-		` ORDER BY seq DESC LIMIT `+args.add(clampLimit(limit, defaultLimit, maximumLimit))+` OFFSET `+args.add(max(offset, 0)), args.values...)
+		` ORDER BY seq DESC LIMIT `+args.add(limit)+` OFFSET `+args.add(max(offset, 0)), args.values...)
 	if err != nil {
 		return nil, err
 	}

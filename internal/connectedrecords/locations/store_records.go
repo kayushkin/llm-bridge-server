@@ -195,8 +195,12 @@ func (s *Store) ListPlaces(ctx context.Context, scope ownership.Scope, filter Pl
 	if filter.GooglePlaceID != "" {
 		where = append(where, "google_place_id = "+args.add(filter.GooglePlaceID))
 	}
+	limit, err := limitWithin(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + placeColumns + ` FROM places WHERE ` + strings.Join(where, " AND ") + ` ORDER BY seq LIMIT ` +
-		args.add(clampLimit(filter.Limit, defaultLimit, maximumLimit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
 	if err != nil {
 		return nil, err
@@ -424,8 +428,12 @@ func (s *Store) ListVisits(ctx context.Context, scope ownership.Scope, filter Vi
 	if filter.PlaceID != "" {
 		where = append(where, "v.place_id = "+args.add(filter.PlaceID))
 	}
+	limit, err := limitWithin(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	query := visitSelect + " WHERE " + strings.Join(where, " AND ") + ` ORDER BY v.started_at, v.seq LIMIT ` +
-		args.add(clampLimit(filter.Limit, defaultLimit, maximumLimit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	return queryVisits(ctx, s.db, query, args.values...)
 }
 
@@ -728,8 +736,12 @@ func (s *Store) ListTrips(ctx context.Context, scope ownership.Scope, filter Tri
 	if filter.ExcludeParents {
 		where = append(where, "NOT EXISTS (SELECT 1 FROM trips c WHERE c.parent_trip_id = t.id AND c.deleted_at = 0)")
 	}
+	limit, err := limitWithin(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	query := tripSelect + " WHERE " + strings.Join(where, " AND ") + ` ORDER BY t.started_at, t.seq LIMIT ` +
-		args.add(clampLimit(filter.Limit, defaultLimit, maximumLimit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	return queryTrips(ctx, s.db, query, args.values...)
 }
 
@@ -926,7 +938,10 @@ const (
 // interleaved by start time. Trips that have children are left out unless
 // includeParentTrips, so a road trip does not stand beside its own drives.
 func (s *Store) Timeline(ctx context.Context, scope ownership.Scope, from, to int64, source string, includeParentTrips bool, limit int) ([]TimelineItem, error) {
-	limit = clampLimit(limit, defaultTimelineLimit, maximumTimelineLimit)
+	limit, err := limitWithin(limit, defaultTimelineLimit, maximumTimelineLimit)
+	if err != nil {
+		return nil, err
+	}
 	filter := TimeFilter{From: from, To: to, Source: source, Limit: limit}
 	visits, err := s.listVisitsUncapped(ctx, scope, VisitFilter{TimeFilter: filter})
 	if err != nil {
@@ -1035,8 +1050,12 @@ func (s *Store) ListPoints(ctx context.Context, scope ownership.Scope, filter Po
 	if filter.SourceRef != "" {
 		where = append(where, "source_ref = "+args.add(filter.SourceRef))
 	}
+	limit, err := limitWithin(filter.Limit, defaultPointLimit, maximumPointLimit)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT timestamp, latitude, longitude, accuracy_meters, source, source_ref, import_id FROM points WHERE ` + strings.Join(where, " AND ") +
-		` ORDER BY timestamp, seq LIMIT ` + args.add(clampLimit(filter.Limit, defaultPointLimit, maximumPointLimit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		` ORDER BY timestamp, seq LIMIT ` + args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
 	if err != nil {
 		return nil, err

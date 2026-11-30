@@ -357,8 +357,12 @@ func (s *Store) ListCalendarSeriesPlaces(ctx context.Context, scope ownership.Sc
 		}
 		where = append(where, "s.outcome = "+args.add(filter.Outcome))
 	}
+	limit, err := limitWithin(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + seriesPlaceColumns + seriesPlaceFrom + ` WHERE ` + strings.Join(where, " AND ") + ` ORDER BY s.instances_at_place DESC, s.seq LIMIT ` +
-		args.add(clampLimit(filter.Limit, defaultLimit, maximumLimit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
 	if err != nil {
 		return nil, err

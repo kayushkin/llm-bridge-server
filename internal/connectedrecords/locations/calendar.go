@@ -214,8 +214,12 @@ func (s *Store) ListCalendarEventLinks(ctx context.Context, scope ownership.Scop
 		}
 		where = append(where, "rule = "+args.add(filter.Rule))
 	}
+	limit, err := limitWithin(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + calendarLinkColumns + ` FROM calendar_event_links WHERE ` + strings.Join(where, " AND ") + ` ORDER BY started_at, seq LIMIT ` +
-		args.add(clampLimit(filter.Limit, defaultLimit, maximumLimit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	return queryCalendarEventLinks(ctx, s.db, query, args.values...)
 }
 

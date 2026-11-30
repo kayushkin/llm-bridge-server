@@ -360,11 +360,19 @@ const (
 	maximumLimit = 1000
 )
 
-func clampLimit(limit, fallbackDefault, maximum int) int {
-	if limit <= 0 {
-		return fallbackDefault
+// limitWithin turns a caller's limit into a page size: no limit (zero) is
+// defaultLimit, and one over maximum is ErrInvalid, which the routes answer
+// with a 400 naming the maximum. Shrinking it to the maximum would hand a
+// caller that pages until a short page fewer rows than it asked for, and it
+// would stop early with rows unread.
+func limitWithin(limit, defaultLimit, maximum int) (int, error) {
+	switch {
+	case limit == 0:
+		return defaultLimit, nil
+	case limit < 0 || limit > maximum:
+		return 0, fmt.Errorf("%w: limit must be between 1 and %d, got %d", ErrInvalid, maximum, limit)
 	}
-	return min(limit, maximum)
+	return limit, nil
 }
 
 // Revisions is a place's, visit's or trip's history, newest first.
@@ -376,8 +384,12 @@ func (s *Store) Revisions(ctx context.Context, scope ownership.Scope, entityType
 	if _, err := ownerOfRecord(ctx, s.db, scope, table, entityType, id); err != nil {
 		return nil, err
 	}
+	limit, err := limitWithin(limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT revision_id, owner_principal_id, entity_type, entity_id, reason, replaced_at, row_json FROM revisions
-		WHERE entity_id = $1 ORDER BY revision_id DESC LIMIT $2 OFFSET $3`, id, clampLimit(limit, defaultLimit, maximumLimit), max(offset, 0))
+		WHERE entity_id = $1 ORDER BY revision_id DESC LIMIT $2 OFFSET $3`, id, limit, max(offset, 0))
 	if err != nil {
 		return nil, err
 	}
