@@ -29,8 +29,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/bridgedatabases"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
-	_ "github.com/mattn/go-sqlite3"
 )
 
 // DiscordAPIBaseURL is Discord's REST API.
@@ -227,7 +227,7 @@ func fetchServerEmoji(client *http.Client, apiBaseURL, authorization, serverID s
 // OpenBridgeDatabaseForWriting opens the bridge's database to add emoji rows.
 // The bridge has it open too (WAL mode); the busy timeout waits out its writes.
 func OpenBridgeDatabaseForWriting(path string) (*sql.DB, error) {
-	database, err := sql.Open("sqlite3", "file:"+path+"?mode=rw&_busy_timeout=5000")
+	database, err := bridgedatabases.OpenReadWrite(path)
 	if err != nil {
 		return nil, fmt.Errorf("open DISCORD_DB %s for writing: %w", path, err)
 	}

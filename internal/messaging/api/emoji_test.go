@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	_ "modernc.org/sqlite"
+
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 )
 
 func TestEmojiFavoritesAndSettingsRoutes(t *testing.T) {
 	router := routerForSettingsTests(t)
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,14 +67,14 @@ func TestNitroCheckIsOncePerDay(t *testing.T) {
 	}))
 	defer discord.Close()
 	router := routerForSettingsTests(t)
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	router.db = database
 	router.discordNitroChecker.DiscordAPIBaseURL = discord.URL
 	router.discordDBPath = filepath.Join(t.TempDir(), "mautrix-discord.db")
-	bridge, err := sql.Open("sqlite3", router.discordDBPath)
+	bridge, err := sql.Open("sqlite", router.discordDBPath)
 	if err != nil {
 		t.Fatal(err)
 	}

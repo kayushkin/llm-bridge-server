@@ -1,16 +1,16 @@
 package api
 
 import (
-	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 )
 
 func TestLinkGoogleMessagesTwinsLinksRoomsOfOneConversationOnce(t *testing.T) {
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

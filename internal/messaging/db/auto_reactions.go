@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -12,74 +11,6 @@ import (
 // person sends, in one room or in every room we share with them. The reaction
 // goes out as our Matrix account, which the bridge relays as the operator's
 // own account on the platform. internal/inbound/auto_reactor.go applies them.
-
-const autoReactionSchema = `
-CREATE TABLE IF NOT EXISTS auto_reactions (
-	id              INTEGER PRIMARY KEY AUTOINCREMENT,
-	sender_user_id  TEXT    NOT NULL,
-	room_id         TEXT    NOT NULL DEFAULT '',  -- '' is every room
-	reaction_key    TEXT    NOT NULL,
-	enabled         INTEGER NOT NULL DEFAULT 1,
-	reaction_count  INTEGER NOT NULL DEFAULT 0,
-	last_reacted_at INTEGER NOT NULL DEFAULT 0,
-	last_error      TEXT    NOT NULL DEFAULT '',
-	last_error_at   INTEGER NOT NULL DEFAULT 0,
-	created_at      INTEGER NOT NULL,
-	updated_at      INTEGER NOT NULL,
-	UNIQUE (sender_user_id, room_id, reaction_key)
-);
-CREATE TABLE IF NOT EXISTS auto_reaction_claims (
-	rule_id    INTEGER NOT NULL REFERENCES auto_reactions(id) ON DELETE CASCADE,
-	event_id   TEXT    NOT NULL,
-	claimed_at INTEGER NOT NULL,
-	PRIMARY KEY (rule_id, event_id)  -- JetStream is at-least-once; one reaction per rule per message
-);
-`
-
-func createAutoReactionSchema(database *sql.DB) error {
-	if _, err := database.Exec(autoReactionSchema); err != nil {
-		return fmt.Errorf("create auto-reaction schema: %w", err)
-	}
-	// Added 2026-10-20: the reaction each claim sent, and the platform's
-	// refusal of it, so a bridge's failure report can find its rule.
-	for _, column := range []struct{ name, definition string }{
-		{"reaction_event_id", "TEXT NOT NULL DEFAULT ''"},
-		{"platform_error", "TEXT NOT NULL DEFAULT ''"},
-	} {
-		present, err := tableHasColumn(database, "auto_reaction_claims", column.name)
-		if err != nil {
-			return err
-		}
-		if present {
-			continue
-		}
-		if _, err := database.Exec(`ALTER TABLE auto_reaction_claims ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
-			return fmt.Errorf("add auto_reaction_claims.%s: %w", column.name, err)
-		}
-	}
-	if _, err := database.Exec(`CREATE INDEX IF NOT EXISTS auto_reaction_claims_by_reaction ON auto_reaction_claims (reaction_event_id) WHERE reaction_event_id != ''`); err != nil {
-		return fmt.Errorf("index auto_reaction_claims by reaction: %w", err)
-	}
-	return nil
-}
-
-func tableHasColumn(database *sql.DB, table, column string) (bool, error) {
-	rows, err := database.Query(`SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return false, fmt.Errorf("read the columns of %s: %w", table, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return false, fmt.Errorf("read the columns of %s: %w", table, err)
-		}
-		if name == column {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
-}
 
 // AutoReaction is one rule. SenderDisplayName and RoomName are for display
 // only: the API fills them from Matrix when it answers, and they are never
@@ -143,11 +74,11 @@ func ListAutoReactions(database *sql.DB) ([]AutoReaction, error) {
 // EnabledAutoReactionsFor lists the rules that fire on a message from this
 // sender in this room: the room's own rules and the every-room ones.
 func EnabledAutoReactionsFor(database *sql.DB, senderUserID, roomID string) ([]AutoReaction, error) {
-	return queryAutoReactions(database, `WHERE enabled = 1 AND sender_user_id = ? AND (room_id = '' OR room_id = ?)`, senderUserID, roomID)
+	return queryAutoReactions(database, `WHERE enabled AND sender_user_id = $1 AND (room_id = '' OR room_id = $2)`, senderUserID, roomID)
 }
 
 func GetAutoReaction(database *sql.DB, id int64) (AutoReaction, error) {
-	a, err := scanAutoReaction(database.QueryRow(`SELECT `+autoReactionColumns+` FROM auto_reactions WHERE id = ?`, id))
+	a, err := scanAutoReaction(database.QueryRow(`SELECT `+autoReactionColumns+` FROM auto_reactions WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -159,16 +90,13 @@ func GetAutoReaction(database *sql.DB, id int64) (AutoReaction, error) {
 
 func CreateAutoReaction(database *sql.DB, senderUserID, roomID, reactionKey string, enabled bool) (AutoReaction, error) {
 	at := time.Now().Unix()
-	result, err := database.Exec(`INSERT INTO auto_reactions (sender_user_id, room_id, reaction_key, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, senderUserID, roomID, reactionKey, enabled, at, at)
+	var id int64
+	err := database.QueryRow(`INSERT INTO auto_reactions (sender_user_id, room_id, reaction_key, enabled, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, senderUserID, roomID, reactionKey, enabled, at, at).Scan(&id)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		if isUniqueViolation(err) {
 			return AutoReaction{}, ErrAutoReactionExists
 		}
-		return AutoReaction{}, fmt.Errorf("create auto-reaction: %w", err)
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
 		return AutoReaction{}, fmt.Errorf("create auto-reaction: %w", err)
 	}
 	return GetAutoReaction(database, id)
@@ -188,10 +116,10 @@ func UpdateAutoReaction(database *sql.DB, id int64, change AutoReactionChange) (
 	if change.Enabled != nil {
 		next.Enabled = *change.Enabled
 	}
-	_, err = database.Exec(`UPDATE auto_reactions SET reaction_key = ?, enabled = ?, last_error = ?, last_error_at = ?, updated_at = ? WHERE id = ?`,
+	_, err = database.Exec(`UPDATE auto_reactions SET reaction_key = $1, enabled = $2, last_error = $3, last_error_at = $4, updated_at = $5 WHERE id = $6`,
 		next.ReactionKey, next.Enabled, next.LastError, next.LastErrorAt, time.Now().Unix(), id)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		if isUniqueViolation(err) {
 			return current, ErrAutoReactionExists
 		}
 		return current, fmt.Errorf("update auto-reaction %d: %w", id, err)
@@ -200,10 +128,10 @@ func UpdateAutoReaction(database *sql.DB, id int64, change AutoReactionChange) (
 }
 
 func DeleteAutoReaction(database *sql.DB, id int64) error {
-	if _, err := database.Exec(`DELETE FROM auto_reaction_claims WHERE rule_id = ?`, id); err != nil {
+	if _, err := database.Exec(`DELETE FROM auto_reaction_claims WHERE rule_id = $1`, id); err != nil {
 		return fmt.Errorf("delete auto-reaction %d claims: %w", id, err)
 	}
-	result, err := database.Exec(`DELETE FROM auto_reactions WHERE id = ?`, id)
+	result, err := database.Exec(`DELETE FROM auto_reactions WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("delete auto-reaction %d: %w", id, err)
 	}
@@ -219,7 +147,7 @@ var ErrAlreadyReacted = errors.New("rule already reacted to this message")
 // ClaimAutoReaction records that a rule is about to react to a message, so a
 // redelivery of the same message does not react twice.
 func ClaimAutoReaction(database *sql.DB, ruleID int64, eventID string) error {
-	result, err := database.Exec(`INSERT OR IGNORE INTO auto_reaction_claims (rule_id, event_id, claimed_at) VALUES (?, ?, ?)`,
+	result, err := database.Exec(`INSERT INTO auto_reaction_claims (rule_id, event_id, claimed_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
 		ruleID, eventID, time.Now().Unix())
 	if err != nil {
 		return fmt.Errorf("claim auto-reaction %d on %s: %w", ruleID, eventID, err)
@@ -235,9 +163,9 @@ func ClaimAutoReaction(database *sql.DB, ruleID int64, eventID string) error {
 func RecordAutoReactionOutcome(database *sql.DB, id int64, reactionErr error) error {
 	var err error
 	if reactionErr == nil {
-		_, err = database.Exec(`UPDATE auto_reactions SET reaction_count = reaction_count + 1, last_reacted_at = ? WHERE id = ?`, time.Now().Unix(), id)
+		_, err = database.Exec(`UPDATE auto_reactions SET reaction_count = reaction_count + 1, last_reacted_at = $1 WHERE id = $2`, time.Now().Unix(), id)
 	} else {
-		_, err = database.Exec(`UPDATE auto_reactions SET last_error = ?, last_error_at = ? WHERE id = ?`, reactionErr.Error(), time.Now().Unix(), id)
+		_, err = database.Exec(`UPDATE auto_reactions SET last_error = $1, last_error_at = $2 WHERE id = $3`, reactionErr.Error(), time.Now().Unix(), id)
 	}
 	if err != nil {
 		return fmt.Errorf("record the outcome of auto-reaction %d: %w", id, err)
@@ -248,7 +176,7 @@ func RecordAutoReactionOutcome(database *sql.DB, id int64, reactionErr error) er
 // RecordAutoReactionSent keeps the reaction event a claim sent, so a later
 // failure report from the bridge can be traced back to its rule.
 func RecordAutoReactionSent(database *sql.DB, ruleID int64, eventID, reactionEventID string) error {
-	if _, err := database.Exec(`UPDATE auto_reaction_claims SET reaction_event_id = ? WHERE rule_id = ? AND event_id = ?`,
+	if _, err := database.Exec(`UPDATE auto_reaction_claims SET reaction_event_id = $1 WHERE rule_id = $2 AND event_id = $3`,
 		reactionEventID, ruleID, eventID); err != nil {
 		return fmt.Errorf("record the reaction auto-reaction %d sent to %s: %w", ruleID, eventID, err)
 	}
@@ -266,7 +194,7 @@ func RecordAutoReactionPlatformFailure(database *sql.DB, reactionEventID, refusa
 	}
 	var ruleID int64
 	var platformError string
-	err := database.QueryRow(`SELECT rule_id, platform_error FROM auto_reaction_claims WHERE reaction_event_id = ?`, reactionEventID).Scan(&ruleID, &platformError)
+	err := database.QueryRow(`SELECT rule_id, platform_error FROM auto_reaction_claims WHERE reaction_event_id = $1`, reactionEventID).Scan(&ruleID, &platformError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -281,10 +209,10 @@ func RecordAutoReactionPlatformFailure(database *sql.DB, reactionEventID, refusa
 		return false, fmt.Errorf("record the refusal of %s: %w", reactionEventID, err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE auto_reaction_claims SET platform_error = ? WHERE reaction_event_id = ?`, refusal, reactionEventID); err != nil {
+	if _, err := tx.Exec(`UPDATE auto_reaction_claims SET platform_error = $1 WHERE reaction_event_id = $2`, refusal, reactionEventID); err != nil {
 		return false, fmt.Errorf("record the refusal of %s: %w", reactionEventID, err)
 	}
-	if _, err := tx.Exec(`UPDATE auto_reactions SET reaction_count = MAX(reaction_count - 1, 0), last_error = ?, last_error_at = ? WHERE id = ?`,
+	if _, err := tx.Exec(`UPDATE auto_reactions SET reaction_count = GREATEST(reaction_count - 1, 0), last_error = $1, last_error_at = $2 WHERE id = $3`,
 		refusal, time.Now().Unix(), ruleID); err != nil {
 		return false, fmt.Errorf("record the refusal of %s on auto-reaction %d: %w", reactionEventID, ruleID, err)
 	}

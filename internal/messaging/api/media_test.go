@@ -6,13 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 )
 
@@ -172,7 +172,7 @@ func TestConversationMessagesCarryFormattingAndReactions(t *testing.T) {
 		}
 	}))
 	defer synapse.Close()
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

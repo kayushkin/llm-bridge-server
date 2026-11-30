@@ -2,16 +2,15 @@ package api
 
 import (
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 )
 
 func TestConversationLinksLinkJoinRefuseAndUnlink(t *testing.T) {
 	router := routerForSettingsTests(t)
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,73 +19,6 @@ import (
 // POST /conversations/{room_id}/reactions accepts.
 const DiscordEmojiReactionKeyPrefix = "discord-emoji:"
 
-const emojiSchema = `
--- The custom emoji of each bridged Discord server, as Discord's
--- GET /guilds/{id}/emojis listed them at the last refresh. Discord owns every
--- id. A refresh replaces a server's rows whole, so an emoji deleted on
--- Discord leaves the catalog.
-CREATE TABLE IF NOT EXISTS discord_custom_emoji (
-	discord_emoji_id     TEXT PRIMARY KEY,
-	name                 TEXT NOT NULL,
-	animated             INTEGER NOT NULL,
-	discord_server_id    TEXT NOT NULL,
-	discord_server_name  TEXT NOT NULL,
-	fetched_at           DATETIME NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_discord_custom_emoji_server ON discord_custom_emoji(discord_server_id);
-
--- When each bridged server's emoji were last fetched.
-CREATE TABLE IF NOT EXISTS discord_custom_emoji_refreshes (
-	discord_server_id    TEXT PRIMARY KEY,
-	discord_server_name  TEXT NOT NULL,
-	refreshed_at         DATETIME NOT NULL
-);
-
--- The operator's favorite emoji, in the order they chose. emoji_key is a
--- unicode emoji or "discord-emoji:<id>".
-CREATE TABLE IF NOT EXISTS emoji_favorites (
-	emoji_key  TEXT PRIMARY KEY,
-	position   INTEGER NOT NULL
-);
-
--- The operator's emoji settings: one row.
-CREATE TABLE IF NOT EXISTS emoji_settings (
-	id                            INTEGER PRIMARY KEY CHECK (id = 1),
-	skin_tone                     TEXT NOT NULL DEFAULT '',
-	quick_reaction_count          INTEGER NOT NULL DEFAULT 5
-);
-
--- Every check of whether the Discord account has Nitro (GET /users/@me with
--- the bridge's login), kept so a day's check is made once. premium_type is
--- Discord's (0 none, 1 Nitro Classic, 2 Nitro, 3 Nitro Basic), NULL when the
--- check failed; error says why.
-CREATE TABLE IF NOT EXISTS discord_nitro_checks (
-	id               INTEGER PRIMARY KEY AUTOINCREMENT,
-	checked_at       DATETIME NOT NULL,
-	discord_user_id  TEXT NOT NULL DEFAULT '',
-	premium_type     INTEGER,
-	error            TEXT NOT NULL DEFAULT ''
-);
-`
-
-func createEmojiSchema(database *sql.DB) error {
-	if _, err := database.Exec(emojiSchema); err != nil {
-		return fmt.Errorf("emoji schema: %w", err)
-	}
-	// Until 2026-09-29 a switch decided whether a Discord room was offered
-	// other servers' emoji; the daily Nitro check decides it now.
-	var hasSwitch int
-	if err := database.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('emoji_settings') WHERE name = 'offer_other_servers_emoji'`).Scan(&hasSwitch); err != nil {
-		return fmt.Errorf("emoji schema: %w", err)
-	}
-	if hasSwitch > 0 {
-		if _, err := database.Exec(`ALTER TABLE emoji_settings DROP COLUMN offer_other_servers_emoji`); err != nil {
-			return fmt.Errorf("emoji schema: drop offer_other_servers_emoji: %w", err)
-		}
-	}
-	return nil
-}
-
 // DiscordCustomEmoji is one custom emoji of a bridged Discord server.
 type DiscordCustomEmoji struct {
 	DiscordEmojiID string `json:"discord_emoji_id"`
@@ -194,16 +127,16 @@ func ReplaceDiscordServerEmoji(database *sql.DB, serverID, serverName string, em
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM discord_custom_emoji WHERE discord_server_id = ?`, serverID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM discord_custom_emoji WHERE discord_server_id = $1`, serverID); err != nil {
 		return fmt.Errorf("clear emoji of server %s: %w", serverID, err)
 	}
 	for _, e := range emoji {
 		if _, err := tx.Exec(`INSERT INTO discord_custom_emoji (discord_emoji_id, name, animated, discord_server_id, discord_server_name, fetched_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, e.DiscordEmojiID, e.Name, e.Animated, serverID, serverName, fetchedAt.UTC()); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6)`, e.DiscordEmojiID, e.Name, e.Animated, serverID, serverName, fetchedAt.UTC()); err != nil {
 			return fmt.Errorf("store emoji %s of server %s: %w", e.DiscordEmojiID, serverID, err)
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO discord_custom_emoji_refreshes (discord_server_id, discord_server_name, refreshed_at) VALUES (?, ?, ?)
+	if _, err := tx.Exec(`INSERT INTO discord_custom_emoji_refreshes (discord_server_id, discord_server_name, refreshed_at) VALUES ($1, $2, $3)
 		ON CONFLICT(discord_server_id) DO UPDATE SET discord_server_name = excluded.discord_server_name, refreshed_at = excluded.refreshed_at`,
 		serverID, serverName, fetchedAt.UTC()); err != nil {
 		return fmt.Errorf("record refresh of server %s: %w", serverID, err)
@@ -215,7 +148,7 @@ func ReplaceDiscordServerEmoji(database *sql.DB, serverID, serverName string, em
 // is left empty: the bridge's database holds it.
 func DiscordCustomEmojiList(database *sql.DB) ([]DiscordCustomEmoji, error) {
 	rows, err := database.Query(`SELECT discord_emoji_id, name, animated, discord_server_id, discord_server_name, fetched_at
-		FROM discord_custom_emoji ORDER BY discord_server_name, discord_server_id, name COLLATE NOCASE`)
+		FROM discord_custom_emoji ORDER BY discord_server_name, discord_server_id, lower(name), name`)
 	if err != nil {
 		return nil, fmt.Errorf("list custom emoji: %w", err)
 	}
@@ -236,7 +169,7 @@ func DiscordCustomEmojiList(database *sql.DB) ([]DiscordCustomEmoji, error) {
 func DiscordCustomEmojiByID(database *sql.DB, discordEmojiID string) (DiscordCustomEmoji, error) {
 	var e DiscordCustomEmoji
 	err := database.QueryRow(`SELECT discord_emoji_id, name, animated, discord_server_id, discord_server_name, fetched_at
-		FROM discord_custom_emoji WHERE discord_emoji_id = ?`, discordEmojiID).
+		FROM discord_custom_emoji WHERE discord_emoji_id = $1`, discordEmojiID).
 		Scan(&e.DiscordEmojiID, &e.Name, &e.Animated, &e.DiscordServerID, &e.DiscordServerName, &e.FetchedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DiscordCustomEmoji{}, ErrNotFound
@@ -323,7 +256,7 @@ func ReplaceEmojiFavorites(database *sql.DB, keys []string, seenDiscordEmojiIDs 
 		return fmt.Errorf("clear favorite emoji: %w", err)
 	}
 	for position, key := range keys {
-		if _, err := tx.Exec(`INSERT INTO emoji_favorites (emoji_key, position) VALUES (?, ?)`, key, position); err != nil {
+		if _, err := tx.Exec(`INSERT INTO emoji_favorites (emoji_key, position) VALUES ($1, $2)`, key, position); err != nil {
 			return fmt.Errorf("store favorite emoji %q: %w", key, err)
 		}
 	}
@@ -362,7 +295,7 @@ func SaveEmojiSettings(database *sql.DB, s EmojiSettings) error {
 	if s.QuickReactionCount < 0 || s.QuickReactionCount > MaxQuickReactionCount {
 		return fmt.Errorf("%w: quick_reaction_count %d is not between 0 and %d", ErrInvalidEmojiSettings, s.QuickReactionCount, MaxQuickReactionCount)
 	}
-	_, err := database.Exec(`INSERT INTO emoji_settings (id, skin_tone, quick_reaction_count) VALUES (1, ?, ?)
+	_, err := database.Exec(`INSERT INTO emoji_settings (id, skin_tone, quick_reaction_count) VALUES (1, $1, $2)
 		ON CONFLICT(id) DO UPDATE SET skin_tone = excluded.skin_tone, quick_reaction_count = excluded.quick_reaction_count`,
 		s.SkinTone, s.QuickReactionCount)
 	if err != nil {
@@ -374,7 +307,7 @@ func SaveEmojiSettings(database *sql.DB, s EmojiSettings) error {
 // RecordDiscordNitroCheck stores a check: premiumType is nil when it failed,
 // with checkError saying why.
 func RecordDiscordNitroCheck(database *sql.DB, checkedAt time.Time, discordUserID string, premiumType *int, checkError string) error {
-	_, err := database.Exec(`INSERT INTO discord_nitro_checks (checked_at, discord_user_id, premium_type, error) VALUES (?, ?, ?, ?)`,
+	_, err := database.Exec(`INSERT INTO discord_nitro_checks (checked_at, discord_user_id, premium_type, error) VALUES ($1, $2, $3, $4)`,
 		checkedAt.UTC(), discordUserID, premiumType, checkError)
 	if err != nil {
 		return fmt.Errorf("record Nitro check: %w", err)
@@ -412,7 +345,7 @@ func DiscordNitroStatus(database *sql.DB) (*DiscordNitroCheck, string, error) {
 		answered = &check
 	}
 	var lastError string
-	err = database.QueryRow(`SELECT error FROM discord_nitro_checks WHERE premium_type IS NULL AND id > ? ORDER BY id DESC LIMIT 1`, answeredID).Scan(&lastError)
+	err = database.QueryRow(`SELECT error FROM discord_nitro_checks WHERE premium_type IS NULL AND id > $1 ORDER BY id DESC LIMIT 1`, answeredID).Scan(&lastError)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, "", fmt.Errorf("Nitro status: %w", err)
 	}
@@ -427,10 +360,10 @@ func DeleteDiscordServerEmoji(database *sql.DB, serverID string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM discord_custom_emoji WHERE discord_server_id = ?`, serverID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM discord_custom_emoji WHERE discord_server_id = $1`, serverID); err != nil {
 		return fmt.Errorf("delete emoji of server %s: %w", serverID, err)
 	}
-	if _, err := tx.Exec(`DELETE FROM discord_custom_emoji_refreshes WHERE discord_server_id = ?`, serverID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM discord_custom_emoji_refreshes WHERE discord_server_id = $1`, serverID); err != nil {
 		return fmt.Errorf("delete refresh of server %s: %w", serverID, err)
 	}
 	return tx.Commit()

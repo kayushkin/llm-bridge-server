@@ -1,4 +1,4 @@
-// Package shortnamestore owns the names a person types to reach a page:
+// Package shortnames owns the names a person types to reach a page:
 // messages/kat, messages/20s30s/general. A name points at a record by the id
 // the record's own store gave it, never by the record's name, and this store
 // never reads the record. Two rules hold every write: a path, once given, is
@@ -8,17 +8,17 @@ package shortnames
 
 import (
 	"database/sql"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
 
 var (
@@ -42,54 +42,40 @@ var (
 	entityTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
-// Store owns the database.
+// Store owns the module's records.
 type Store struct {
-	db      *sql.DB
-	dataDir string
-	now     func() time.Time
+	db  *sql.DB
+	now func() time.Time
 }
 
-// DefaultDataDir is where the database lives when nothing says otherwise.
-func DefaultDataDir() string {
-	home, err := os.UserHomeDir()
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+// ModuleSchema is the Postgres schema the names live in.
+const ModuleSchema = "short_names"
+
+// Module is the Postgres schema and role the names live in.
+func Module() (postgresstorage.Module, error) {
+	migrations, err := postgresstorage.MigrationsFromFiles(migrationFiles, "migrations")
 	if err != nil {
-		home = "."
+		return postgresstorage.Module{}, err
 	}
-	return filepath.Join(home, ".config", "short-name-store")
+	return postgresstorage.Module{Schema: ModuleSchema, Role: "short_names_module", Migrations: migrations}, nil
 }
 
-// Open creates the data directory if needed, opens the database and applies
-// the schema, which is create-only and so safe on every boot.
-func Open(dataDir string) (*Store, error) {
-	if dataDir == "" {
-		return nil, errors.New("open: data directory is empty")
-	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create data dir: %w", err)
-	}
-	// _txlock=immediate takes the write lock when a transaction begins, so two
-	// writers cannot both read the same MAX(seq) and mint one id twice, or both
-	// find a path free and race to take it.
-	db, err := sql.Open("sqlite3", filepath.Join(dataDir, "short-name-store.db")+"?_foreign_keys=on&_busy_timeout=5000&_txlock=immediate")
-	if err != nil {
-		return nil, fmt.Errorf("open db: %w", err)
-	}
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("set WAL: %w", err)
-	}
-	if _, err := db.Exec(schemaSQL); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	return &Store{db: db, dataDir: dataDir, now: time.Now}, nil
+// New keeps the names in db, the module's pool, provisioned and migrated.
+func New(db *sql.DB) *Store {
+	return &Store{db: db, now: time.Now}
 }
 
-// Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
-
-// DataDir is the directory the database is in.
-func (s *Store) DataDir() string { return s.dataDir }
+// lockWrites makes every write to the names wait for the one before it, as
+// the standalone store's immediate SQLite transactions did, so two writers
+// cannot both find a path free and race to take it. It lasts until
+// transaction ends.
+func lockWrites(transaction *sql.Tx) error {
+	_, err := transaction.Exec(`SELECT pg_advisory_xact_lock(hashtext('short_names.write'))`)
+	return err
+}
 
 // CheckSegment says why a path segment is refused, or nil.
 func CheckSegment(segment string) error {
@@ -157,7 +143,7 @@ type queryRower interface {
 }
 
 func getNamespace(database queryRower, name string) (Namespace, error) {
-	namespace, err := scanNamespace(database.QueryRow(`SELECT name, description, reserved_segments, created_at, updated_at FROM namespaces WHERE name = ?`, name))
+	namespace, err := scanNamespace(database.QueryRow(`SELECT name, description, reserved_segments, created_at, updated_at FROM namespaces WHERE name = $1`, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Namespace{}, fmt.Errorf("%w: no namespace %q", ErrNotFound, name)
 	}
@@ -209,13 +195,17 @@ func (s *Store) PutNamespace(name string, request PutNamespaceRequest) (Namespac
 		return Namespace{}, false, err
 	}
 	defer transaction.Rollback()
+	if err := lockWrites(transaction); err != nil {
+		return Namespace{}, false, err
+	}
 	if len(segments) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(segments)), ",")
+		placeholders := make([]string, len(segments))
 		arguments := []any{name}
-		for _, segment := range segments {
+		for index, segment := range segments {
+			placeholders[index] = "$" + strconv.Itoa(index+2)
 			arguments = append(arguments, segment)
 		}
-		rows, err := transaction.Query(`SELECT namespace || '/' || path FROM short_names WHERE namespace = ? AND first_segment IN (`+placeholders+`) ORDER BY path`, arguments...)
+		rows, err := transaction.Query(`SELECT namespace || '/' || path FROM short_names WHERE namespace = $1 AND first_segment IN (`+strings.Join(placeholders, ", ")+`) ORDER BY path`, arguments...)
 		if err != nil {
 			return Namespace{}, false, err
 		}
@@ -234,7 +224,7 @@ func (s *Store) PutNamespace(name string, request PutNamespaceRequest) (Namespac
 		}
 	}
 	now := s.now().Unix()
-	result, err := transaction.Exec(`INSERT INTO namespaces (name, description, reserved_segments, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	result, err := transaction.Exec(`INSERT INTO namespaces (name, description, reserved_segments, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (name) DO NOTHING`, name, strings.TrimSpace(request.Description), string(encoded), now, now)
 	if err != nil {
 		return Namespace{}, false, err
@@ -244,7 +234,7 @@ func (s *Store) PutNamespace(name string, request PutNamespaceRequest) (Namespac
 		return Namespace{}, false, err
 	}
 	if created == 0 {
-		if _, err := transaction.Exec(`UPDATE namespaces SET description = ?, reserved_segments = ?, updated_at = ? WHERE name = ?`,
+		if _, err := transaction.Exec(`UPDATE namespaces SET description = $1, reserved_segments = $2, updated_at = $3 WHERE name = $4`,
 			strings.TrimSpace(request.Description), string(encoded), now, name); err != nil {
 			return Namespace{}, false, err
 		}
@@ -274,7 +264,7 @@ func getShortNameBy(database queryRower, where string, arguments ...any) (ShortN
 
 // GetShortName answers one short name by id.
 func (s *Store) GetShortName(id string) (ShortName, error) {
-	name, err := getShortNameBy(s.db, `id = ?`, id)
+	name, err := getShortNameBy(s.db, `id = $1`, id)
 	if errors.Is(err, ErrNotFound) {
 		return ShortName{}, fmt.Errorf("%w: no short name %q", ErrNotFound, id)
 	}
@@ -311,8 +301,8 @@ func (s *Store) ListShortNames(filter ShortNameFilter) ([]ShortName, error) {
 		column, value string
 	}{{"namespace", filter.Namespace}, {"entity_type", filter.EntityType}, {"entity_id", filter.EntityID}} {
 		if condition.value != "" {
-			conditions = append(conditions, condition.column+" = ?")
 			arguments = append(arguments, condition.value)
+			conditions = append(conditions, condition.column+" = $"+strconv.Itoa(len(arguments)))
 		}
 	}
 	if !filter.IncludeSuperseded {
@@ -322,7 +312,7 @@ func (s *Store) ListShortNames(filter ShortNameFilter) ([]ShortName, error) {
 	if len(conditions) > 0 {
 		query += ` WHERE ` + strings.Join(conditions, " AND ")
 	}
-	query += ` ORDER BY namespace, path LIMIT ? OFFSET ?`
+	query += ` ORDER BY namespace, path LIMIT $` + strconv.Itoa(len(arguments)+1) + ` OFFSET $` + strconv.Itoa(len(arguments)+2)
 	arguments = append(arguments, filter.Limit, filter.Offset)
 	rows, err := s.db.Query(query, arguments...)
 	if err != nil {
@@ -345,7 +335,7 @@ func (s *Store) Resolve(namespace, path string) (Resolution, error) {
 	if namespace == "" || path == "" {
 		return Resolution{}, fmt.Errorf("%w: namespace and path are both required", ErrInvalid)
 	}
-	name, err := getShortNameBy(s.db, `namespace = ? AND path = ?`, namespace, path)
+	name, err := getShortNameBy(s.db, `namespace = $1 AND path = $2`, namespace, path)
 	if errors.Is(err, ErrNotFound) {
 		return Resolution{}, fmt.Errorf("%w: nothing is called %s/%s", ErrNotFound, namespace, path)
 	}
@@ -355,7 +345,7 @@ func (s *Store) Resolve(namespace, path string) (Resolution, error) {
 	if name.SupersededAt == 0 {
 		return Resolution{ShortName: name, Current: name}, nil
 	}
-	current, err := getShortNameBy(s.db, `namespace = ? AND entity_type = ? AND entity_id = ? AND superseded_at = 0`, name.Namespace, name.EntityType, name.EntityID)
+	current, err := getShortNameBy(s.db, `namespace = $1 AND entity_type = $2 AND entity_id = $3 AND superseded_at = 0`, name.Namespace, name.EntityType, name.EntityID)
 	if err != nil {
 		// Superseding always leaves a current name, so a missing one is a broken
 		// database, not an answer.
@@ -392,6 +382,9 @@ func (s *Store) CreateShortName(request CreateShortNameRequest) (ShortName, bool
 		return ShortName{}, false, err
 	}
 	defer transaction.Rollback()
+	if err := lockWrites(transaction); err != nil {
+		return ShortName{}, false, err
+	}
 	namespace, err := getNamespace(transaction, request.Namespace)
 	if errors.Is(err, ErrNotFound) {
 		return ShortName{}, false, fmt.Errorf("%w: no namespace %q", ErrInvalid, request.Namespace)
@@ -406,7 +399,7 @@ func (s *Store) CreateShortName(request CreateShortNameRequest) (ShortName, bool
 	}
 
 	now := s.now().Unix()
-	holder, err := getShortNameBy(transaction, `namespace = ? AND path = ?`, request.Namespace, request.Path)
+	holder, err := getShortNameBy(transaction, `namespace = $1 AND path = $2`, request.Namespace, request.Path)
 	switch {
 	case err == nil:
 		if holder.EntityType != request.EntityType || holder.EntityID != request.EntityID {
@@ -422,10 +415,10 @@ func (s *Store) CreateShortName(request CreateShortNameRequest) (ShortName, bool
 		if err := supersedeCurrent(transaction, request, holder.ID, now); err != nil {
 			return ShortName{}, false, err
 		}
-		if _, err := transaction.Exec(`UPDATE short_names SET superseded_at = 0, superseded_by = '' WHERE id = ?`, holder.ID); err != nil {
+		if _, err := transaction.Exec(`UPDATE short_names SET superseded_at = 0, superseded_by = '' WHERE id = $1`, holder.ID); err != nil {
 			return ShortName{}, false, err
 		}
-		revived, err := getShortNameBy(transaction, `id = ?`, holder.ID)
+		revived, err := getShortNameBy(transaction, `id = $1`, holder.ID)
 		if err != nil {
 			return ShortName{}, false, err
 		}
@@ -434,19 +427,22 @@ func (s *Store) CreateShortName(request CreateShortNameRequest) (ShortName, bool
 		return ShortName{}, false, err
 	}
 
-	var lastSequence int64
-	if err := transaction.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM short_names`).Scan(&lastSequence); err != nil {
+	// The id the identity column hands out next is not known before the
+	// insert, and the record's old name must name it as its replacement, so
+	// the number is taken first and given to the insert.
+	var sequence int64
+	if err := transaction.QueryRow(`SELECT nextval(pg_get_serial_sequence('short_names', 'seq'))`).Scan(&sequence); err != nil {
 		return ShortName{}, false, err
 	}
-	id := fmt.Sprintf("short_name_%06d", lastSequence+1)
+	id := postgresstorage.FormatRecordID("short_name", sequence)
 	if err := supersedeCurrent(transaction, request, id, now); err != nil {
 		return ShortName{}, false, err
 	}
-	if _, err := transaction.Exec(`INSERT INTO short_names (seq, id, namespace, path, first_segment, entity_type, entity_id, created_by, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		lastSequence+1, id, request.Namespace, request.Path, segments[0], request.EntityType, request.EntityID, request.CreatedBy, request.Reason, now); err != nil {
+	if _, err := transaction.Exec(`INSERT INTO short_names (seq, namespace, path, first_segment, entity_type, entity_id, created_by, reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		sequence, request.Namespace, request.Path, segments[0], request.EntityType, request.EntityID, request.CreatedBy, request.Reason, now); err != nil {
 		return ShortName{}, false, err
 	}
-	created, err := getShortNameBy(transaction, `id = ?`, id)
+	created, err := getShortNameBy(transaction, `id = $1`, id)
 	if err != nil {
 		return ShortName{}, false, err
 	}
@@ -456,7 +452,7 @@ func (s *Store) CreateShortName(request CreateShortNameRequest) (ShortName, bool
 // supersedeCurrent marks the record's current name, if any, as replaced by
 // replacementID.
 func supersedeCurrent(transaction *sql.Tx, request CreateShortNameRequest, replacementID string, now int64) error {
-	_, err := transaction.Exec(`UPDATE short_names SET superseded_at = ?, superseded_by = ? WHERE namespace = ? AND entity_type = ? AND entity_id = ? AND superseded_at = 0`,
+	_, err := transaction.Exec(`UPDATE short_names SET superseded_at = $1, superseded_by = $2 WHERE namespace = $3 AND entity_type = $4 AND entity_id = $5 AND superseded_at = 0`,
 		now, replacementID, request.Namespace, request.EntityType, request.EntityID)
 	return err
 }

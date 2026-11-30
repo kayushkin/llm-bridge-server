@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/mattn/go-sqlite3"
 )
 
 // MessageLogFilter narrows a message log listing. Empty fields match anything.
@@ -40,37 +38,24 @@ type ChannelLogCounts struct {
 // GET /message-log without include_edits lists for the channel.
 func MessageLogCountsByChannel(database *sql.DB, platform string) (map[string]ChannelLogCounts, error) {
 	rows, err := database.Query(`SELECT channel_id, count(*), count(redacted_at), max(sent_at) FROM message_log
-		WHERE platform = ? AND replaces_event_id = '' AND channel_id != '' GROUP BY channel_id`, platform)
+		WHERE platform = $1 AND replaces_event_id = '' AND channel_id != '' GROUP BY channel_id`, platform)
 	if err != nil {
 		return nil, fmt.Errorf("count message log by channel: %w", err)
 	}
 	defer rows.Close()
 	out := map[string]ChannelLogCounts{}
 	for rows.Next() {
-		var channelID, lastSentAt string
+		var channelID string
+		var last time.Time
 		var counts ChannelLogCounts
-		if err := rows.Scan(&channelID, &counts.LoggedMessageCount, &counts.DeletedMessageCount, &lastSentAt); err != nil {
+		if err := rows.Scan(&channelID, &counts.LoggedMessageCount, &counts.DeletedMessageCount, &last); err != nil {
 			return nil, fmt.Errorf("scan message log counts: %w", err)
 		}
-		// max() drops the column's DATETIME type, so the driver hands back
-		// the stored text; parse it with the formats the driver writes.
-		last, err := parseStoredTime(lastSentAt)
-		if err != nil {
-			return nil, fmt.Errorf("newest sent_at of channel %s: %w", channelID, err)
-		}
+		last = last.UTC()
 		counts.LastLoggedMessageAt = &last
 		out[channelID] = counts
 	}
 	return out, rows.Err()
-}
-
-func parseStoredTime(value string) (time.Time, error) {
-	for _, format := range sqlite3.SQLiteTimestampFormats {
-		if t, err := time.ParseInLocation(format, value, time.UTC); err == nil {
-			return t.UTC(), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("unrecognized stored time %q", value)
 }
 
 // MessageCountsByRoom counts the logged messages of every room, edits left
@@ -117,7 +102,7 @@ func ParseMessageRef(ref string) (int64, bool) {
 
 // GetLoggedMessage reads one row of the message log by its id.
 func GetLoggedMessage(database *sql.DB, id int64) (LoggedMessage, error) {
-	rows, err := database.Query(`SELECT `+loggedMessageColumns+` FROM message_log WHERE id = ?`, id)
+	rows, err := database.Query(`SELECT `+loggedMessageColumns+` FROM message_log WHERE id = $1`, id)
 	if err != nil {
 		return LoggedMessage{}, err
 	}
@@ -140,17 +125,13 @@ func GetLoggedMessage(database *sql.DB, id int64) (LoggedMessage, error) {
 // keeps only what came before it, so a room bridged after the log began keeps
 // the history between the two.
 func EarliestLiveMessageInRoom(database *sql.DB, roomID string) (time.Time, bool, error) {
-	var earliest sql.NullString
-	if err := database.QueryRow(`SELECT MIN(sent_at) FROM message_log WHERE room_id = ? AND source = ?`,
+	var earliest sql.NullTime
+	if err := database.QueryRow(`SELECT MIN(sent_at) FROM message_log WHERE room_id = $1 AND source = $2`,
 		roomID, MessageLogSourceMatrix).Scan(&earliest); err != nil {
 		return time.Time{}, false, err
 	}
 	if !earliest.Valid {
 		return time.Time{}, false, nil
 	}
-	parsed, err := parseStoredTime(earliest.String)
-	if err != nil {
-		return time.Time{}, false, err
-	}
-	return parsed, true, nil
+	return earliest.Time.UTC(), true, nil
 }

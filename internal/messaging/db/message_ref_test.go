@@ -20,7 +20,7 @@ func TestAMessageRefReadsBackOnlyAsMessageRefWroteIt(t *testing.T) {
 }
 
 func TestGetLoggedMessageReadsOneRowWithItsRef(t *testing.T) {
-	database, err := Initialize(t.TempDir() + "/multichat.db")
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}

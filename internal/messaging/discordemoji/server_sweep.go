@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/bridgedatabases"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
 )
 
@@ -87,7 +88,7 @@ type accountServer struct {
 const serversPerPage = 200
 
 func (s *ServerSweeper) sweep(database *sql.DB, bridgeDatabasePath string) error {
-	bridge, err := sql.Open("sqlite3", "file:"+bridgeDatabasePath+"?mode=ro")
+	bridge, err := bridgedatabases.OpenReadOnly(bridgeDatabasePath)
 	if err != nil {
 		return fmt.Errorf("open DISCORD_DB %s: %w", bridgeDatabasePath, err)
 	}

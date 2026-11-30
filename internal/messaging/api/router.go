@@ -1,26 +1,26 @@
 package api
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/contactlinks"
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/people"
-	"io"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/kayushkin/llm-bridge/servicesettings"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/bridgedatabases"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/contactlinks"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/people"
+
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordbridge"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordemoji"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/shortnamer"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 type Router struct {
@@ -177,22 +177,12 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) setupRoutes() {
-	r.mux.HandleFunc("/auth/login", r.loginHandler)
 	r.mux.HandleFunc("/health", r.healthHandler)
-	r.mux.HandleFunc("/schema", r.schemaHandler)
 	r.mux.HandleFunc("/contacts", r.contactsHandler)
-	r.mux.HandleFunc("/contacts/add", r.addContactHandler)
-	r.mux.HandleFunc("/stats", r.statsHandler)
 	r.mux.HandleFunc("/search", r.searchHandler)
-	r.mux.HandleFunc("/alerts", r.alertsHandler)
-	r.mux.HandleFunc("/ai/summarize", r.summarizeHandler)
-	r.mux.HandleFunc("/ai/escalation-scan", r.escalationScanHandler)
 	r.mux.HandleFunc("/tags", r.tagsHandler)
 	r.mux.HandleFunc("/contacts/tags", r.contactTagsHandler)
 	r.mux.HandleFunc("/contacts/tags/bulk", r.bulkContactTagsHandler)
-	r.mux.HandleFunc("/ai/auto-tag", r.autoTagHandler)
-	r.mux.HandleFunc("/loads", r.loadsHandler)
-	r.mux.HandleFunc("/loads/search", r.loadsSearchHandler)
 	r.mux.HandleFunc("/conversations", r.conversationsHandler)
 	r.mux.HandleFunc("/conversations/new", r.newConversationHandler)
 	r.mux.HandleFunc("/conversations/tags", r.conversationTagsHandler)
@@ -236,31 +226,6 @@ func (r *Router) healthHandler(w http.ResponseWriter, req *http.Request) {
 	r.writeJSON(w, map[string]string{"status": "ok"})
 }
 
-func (r *Router) schemaHandler(w http.ResponseWriter, req *http.Request) {
-	rows, err := r.db.Query(`SELECT name, type, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name`)
-	if err != nil {
-		r.writeError(w, 500, err.Error())
-		return
-	}
-	defer rows.Close()
-
-	type SchemaItem struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
-		SQL  string `json:"sql"`
-	}
-	var items []SchemaItem
-	for rows.Next() {
-		var item SchemaItem
-		if err := rows.Scan(&item.Name, &item.Type, &item.SQL); err != nil {
-			r.writeError(w, 500, err.Error())
-			return
-		}
-		items = append(items, item)
-	}
-	r.writeJSON(w, items)
-}
-
 func (r *Router) contactsHandler(w http.ResponseWriter, req *http.Request) {
 	if r.matrix == nil {
 		r.writeError(w, 503, "Matrix client not configured")
@@ -276,7 +241,7 @@ func (r *Router) contactsHandler(w http.ResponseWriter, req *http.Request) {
 	tgPhones := map[string]string{}    // phone -> telegram display name
 	tgIDToPhone := map[string]string{} // telegram ID -> phone
 	if r.tgDBPath != "" {
-		if tgDB, err := sql.Open("sqlite3", r.tgDBPath+"?mode=ro"); err == nil {
+		if tgDB, err := bridgedatabases.OpenReadOnly(r.tgDBPath); err == nil {
 			rows, _ := tgDB.Query("SELECT id, displayname, phone FROM puppet WHERE phone IS NOT NULL AND phone != ''")
 			if rows != nil {
 				for rows.Next() {
@@ -328,7 +293,7 @@ func (r *Router) contactsHandler(w http.ResponseWriter, req *http.Request) {
 
 	// Resolve meta contacts to facebook/instagram using meta bridge DB
 	if r.metaDBPath != "" {
-		if metaDB, err := sql.Open("sqlite3", r.metaDBPath+"?mode=ro"); err == nil {
+		if metaDB, err := bridgedatabases.OpenReadOnly(r.metaDBPath); err == nil {
 			// Map login ID → platform
 			loginPlatform := map[string]string{}
 			rows, _ := metaDB.Query(`SELECT id, json_extract(metadata, '$.platform') FROM user_login`)
@@ -376,100 +341,7 @@ func (r *Router) contactsHandler(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	// Add local contacts from the database
-	rows, err := r.db.Query(`SELECT id, display_name, platform, identifier FROM local_contacts ORDER BY display_name`)
-	if err == nil {
-		for rows.Next() {
-			var id int64
-			var displayName, platform, identifier string
-			if err := rows.Scan(&id, &displayName, &platform, &identifier); err == nil {
-				localContact := matrix.Contact{
-					UserID:      fmt.Sprintf("local_%d", id),
-					DisplayName: displayName,
-					Platform:    platform,
-					TelegramID:  identifier, // Using TelegramID field to store the identifier
-					Platforms:   []string{platform},
-				}
-				merged = append(merged, localContact)
-			}
-		}
-		rows.Close()
-	}
-
 	r.writeJSON(w, merged)
-}
-
-func (r *Router) addContactHandler(w http.ResponseWriter, req *http.Request) {
-	if req.Method != "POST" {
-		r.writeError(w, 405, "Method not allowed")
-		return
-	}
-
-	var body struct {
-		DisplayName string `json:"display_name"`
-		Platform    string `json:"platform"`
-		Identifier  string `json:"identifier"`
-	}
-
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		r.writeError(w, 400, "Invalid JSON")
-		return
-	}
-
-	if body.DisplayName == "" || body.Platform == "" || body.Identifier == "" {
-		r.writeError(w, 400, "display_name, platform, and identifier are required")
-		return
-	}
-
-	// For now, store it in the local SQLite DB only
-	_, err := r.db.Exec(`
-		CREATE TABLE IF NOT EXISTS local_contacts (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			display_name TEXT NOT NULL,
-			platform TEXT NOT NULL,
-			identifier TEXT NOT NULL,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(platform, identifier)
-		);
-		CREATE TABLE IF NOT EXISTS tags (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL UNIQUE,
-			color TEXT NOT NULL DEFAULT '#f5d40c',
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE TABLE IF NOT EXISTS contact_tags (
-			contact_user_id TEXT NOT NULL,
-			tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-			PRIMARY KEY (contact_user_id, tag_id)
-		);
-	`)
-	if err != nil {
-		r.writeError(w, 500, "Failed to create contacts table")
-		return
-	}
-
-	// Insert the contact
-	result, err := r.db.Exec(`
-		INSERT OR REPLACE INTO local_contacts (display_name, platform, identifier)
-		VALUES (?, ?, ?)
-	`, body.DisplayName, body.Platform, body.Identifier)
-	if err != nil {
-		r.writeError(w, 500, "Failed to add contact")
-		return
-	}
-
-	id, _ := result.LastInsertId()
-
-	// Return the new contact
-	contact := map[string]interface{}{
-		"id":           id,
-		"display_name": body.DisplayName,
-		"platform":     body.Platform,
-		"identifier":   body.Identifier,
-		"user_id":      fmt.Sprintf("local_%d", id), // Create a synthetic user_id for consistency
-	}
-
-	r.writeJSON(w, contact)
 }
 
 func (r *Router) conversationsHandler(w http.ResponseWriter, req *http.Request) {
@@ -496,7 +368,7 @@ func (r *Router) listConversations() ([]matrix.Conversation, error) {
 	// Build meta platform map from bridge DB
 	var metaPlatforms matrix.MetaPlatformMap
 	if r.metaDBPath != "" {
-		if metaDB, err := sql.Open("sqlite3", r.metaDBPath+"?mode=ro"); err == nil {
+		if metaDB, err := bridgedatabases.OpenReadOnly(r.metaDBPath); err == nil {
 			metaPlatforms = make(matrix.MetaPlatformMap)
 			// Map login ID → platform
 			loginPlatform := map[string]string{}
@@ -616,11 +488,6 @@ func (r *Router) conversationSubHandler(w http.ResponseWriter, req *http.Request
 		r.conversationVisibilityHandler(w, req, roomID)
 	case action == "short-name":
 		r.roomShortNameHandler(w, req, roomID)
-	case action == "loads":
-		r.conversationLoadsHandler(w, req, roomID)
-	case strings.HasPrefix(action, "loads/"):
-		loadID := strings.TrimPrefix(action, "loads/")
-		r.conversationLoadDeleteHandler(w, req, roomID, loadID)
 	default:
 		r.writeError(w, 404, "Not found")
 	}
@@ -741,7 +608,7 @@ func (r *Router) loadMetaPlatforms() matrix.MetaPlatformMap {
 	if r.metaDBPath == "" {
 		return nil
 	}
-	metaDB, err := sql.Open("sqlite3", r.metaDBPath+"?mode=ro")
+	metaDB, err := bridgedatabases.OpenReadOnly(r.metaDBPath)
 	if err != nil {
 		return nil
 	}
@@ -786,89 +653,6 @@ func (r *Router) loadMetaPlatforms() matrix.MetaPlatformMap {
 
 // --- New features: stats, search, alerts, AI summary, unified contacts, escalation ---
 
-func (r *Router) statsHandler(w http.ResponseWriter, req *http.Request) {
-	convos, err := r.matrix.ListConversations(r.loadMetaPlatforms(), nil)
-	if err != nil {
-		r.writeError(w, 500, err.Error())
-		return
-	}
-	platformCounts := map[string]int{}
-	activeToday := 0
-	todayStart := time.Date(time.Now().Year(), time.Now().Month(), time.Now().Day(), 0, 0, 0, 0, time.UTC).UnixMilli()
-	for _, c := range convos {
-		platformCounts[c.Platform]++
-		if c.LastActivity >= todayStart {
-			activeToday++
-		}
-	}
-	total := len(convos)
-	var breakdown []map[string]interface{}
-	for p, count := range platformCounts {
-		pct := 0
-		if total > 0 {
-			pct = count * 100 / total
-		}
-		breakdown = append(breakdown, map[string]interface{}{"platform": p, "count": count, "percentage": pct})
-	}
-	sort.Slice(breakdown, func(i, j int) bool { return breakdown[i]["count"].(int) > breakdown[j]["count"].(int) })
-	var mostActive []map[string]interface{}
-	for i, c := range convos {
-		if i >= 5 || c.LastActivity == 0 {
-			break
-		}
-		mostActive = append(mostActive, map[string]interface{}{"name": c.Name, "platform": c.Platform, "room_id": c.RoomID})
-	}
-	r.writeJSON(w, map[string]interface{}{
-		"total_conversations": total, "active_today": activeToday,
-		"platforms_connected": len(platformCounts), "platform_breakdown": breakdown, "most_active": mostActive,
-	})
-}
-
-func (r *Router) summarizeHandler(w http.ResponseWriter, req *http.Request) {
-	if req.Method != "POST" {
-		r.writeError(w, 405, "Method not allowed")
-		return
-	}
-	var body struct {
-		RoomID string `json:"room_id"`
-	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.RoomID == "" {
-		r.writeError(w, 400, "room_id required")
-		return
-	}
-	msgs, err := r.matrix.GetMessages(body.RoomID, 50)
-	if err != nil {
-		r.writeError(w, 500, err.Error())
-		return
-	}
-	var convo strings.Builder
-	for _, m := range msgs {
-		if m.Body != "" {
-			convo.WriteString(fmt.Sprintf("%s: %s\n", m.SenderName, m.Body))
-		}
-	}
-	if convo.Len() == 0 {
-		r.writeJSON(w, map[string]interface{}{"summary": "No messages found.", "topics": []string{}, "sentiment": "neutral"})
-		return
-	}
-	openaiKey := r.openAIAPIKey
-	anthropicKey := r.anthropicAPIKey
-	var result map[string]interface{}
-	if openaiKey != "" {
-		result, err = callOpenAI(openaiKey, convo.String(), "Analyze the following conversation. Provide: 1) concise summary (2-3 sentences) 2) key topics as tags 3) sentiment (positive/negative/neutral/urgent). Respond ONLY with JSON: {\"summary\": \"...\", \"topics\": [\"...\"], \"sentiment\": \"...\"}")
-	} else if anthropicKey != "" {
-		result, err = callClaude(anthropicKey, convo.String(), "Analyze the following conversation. Provide: 1) concise summary (2-3 sentences) 2) key topics as tags 3) sentiment (positive/negative/neutral/urgent). Respond ONLY with JSON: {\"summary\": \"...\", \"topics\": [\"...\"], \"sentiment\": \"...\"}")
-	} else {
-		r.writeError(w, 500, "No AI API key configured")
-		return
-	}
-	if err != nil {
-		r.writeError(w, 500, err.Error())
-		return
-	}
-	r.writeJSON(w, result)
-}
-
 func (r *Router) searchHandler(w http.ResponseWriter, req *http.Request) {
 	q := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("q")))
 	if q == "" {
@@ -909,304 +693,16 @@ func (r *Router) searchHandler(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}
-	// Also search loads by reference number
-	type LoadResult struct {
-		Load              Load     `json:"load"`
-		ConversationIDs   []string `json:"conversation_ids"`
-		ConversationNames []string `json:"conversation_names"`
-	}
-	var loadResults []LoadResult
-	loadRows, err := r.db.Query(`SELECT id, reference_number, shipper, consignee, origin_city, origin_state, destination_city, destination_state, status, rate, weight, pickup_date, delivery_date, equipment_type, created_at FROM loads WHERE LOWER(reference_number) LIKE ? OR LOWER(shipper) LIKE ? OR LOWER(consignee) LIKE ?`, "%"+q+"%", "%"+q+"%", "%"+q+"%")
-	if err == nil {
-		for loadRows.Next() {
-			var l Load
-			loadRows.Scan(&l.ID, &l.ReferenceNumber, &l.Shipper, &l.Consignee, &l.OriginCity, &l.OriginState, &l.DestinationCity, &l.DestinationState, &l.Status, &l.Rate, &l.Weight, &l.PickupDate, &l.DeliveryDate, &l.EquipmentType, &l.CreatedAt)
-			lr := LoadResult{Load: l}
-			// Find conversations this load is attached to
-			clRows, _ := r.db.Query(`SELECT conversation_id FROM conversation_loads WHERE load_id = ?`, l.ID)
-			if clRows != nil {
-				for clRows.Next() {
-					var cid string
-					clRows.Scan(&cid)
-					lr.ConversationIDs = append(lr.ConversationIDs, cid)
-					// Find conversation name
-					for _, c := range convos {
-						if c.RoomID == cid {
-							lr.ConversationNames = append(lr.ConversationNames, c.Name)
-							break
-						}
-					}
-				}
-				clRows.Close()
-			}
-			loadResults = append(loadResults, lr)
-		}
-		loadRows.Close()
-	}
-
 	groups := make([]Group, 0, len(groupMap))
 	total := 0
 	for _, g := range groupMap {
 		groups = append(groups, *g)
 		total += len(g.Results)
 	}
-	r.writeJSON(w, map[string]interface{}{"groups": groups, "total": total, "query": q, "load_results": loadResults})
-}
-
-func (r *Router) alertsHandler(w http.ResponseWriter, req *http.Request) {
-	// POST to add/remove custom keywords
-	if req.Method == "POST" {
-		var body struct {
-			Action   string `json:"action"` // "add", "remove", or "set-severity"
-			Keyword  string `json:"keyword"`
-			Severity string `json:"severity"` // "high", "medium", "low"
-		}
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.Keyword == "" {
-			r.writeError(w, 400, "keyword required")
-			return
-		}
-		r.db.Exec(`CREATE TABLE IF NOT EXISTS alert_keywords (keyword TEXT NOT NULL UNIQUE, severity TEXT NOT NULL DEFAULT 'low')`)
-		r.db.Exec(`ALTER TABLE alert_keywords ADD COLUMN severity TEXT NOT NULL DEFAULT 'low'`) // migrate old schema
-		r.db.Exec(`ALTER TABLE alert_keywords ADD COLUMN severity TEXT NOT NULL DEFAULT 'low'`)
-		switch body.Action {
-		case "remove":
-			r.db.Exec(`DELETE FROM alert_keywords WHERE keyword = ?`, strings.ToLower(body.Keyword))
-		case "set-severity":
-			sev := body.Severity
-			if sev != "high" && sev != "medium" && sev != "low" {
-				sev = "low"
-			}
-			r.db.Exec(`INSERT INTO alert_keywords (keyword, severity) VALUES (?, ?) ON CONFLICT(keyword) DO UPDATE SET severity = ?`, strings.ToLower(body.Keyword), sev, sev)
-		default: // "add"
-			sev := body.Severity
-			if sev == "" {
-				sev = "low"
-			}
-			r.db.Exec(`INSERT INTO alert_keywords (keyword, severity) VALUES (?, ?) ON CONFLICT(keyword) DO UPDATE SET severity = ?`, strings.ToLower(body.Keyword), sev, sev)
-		}
-		r.writeJSON(w, map[string]string{"status": "ok"})
-		return
-	}
-
-	hours := 24
-	if h := req.URL.Query().Get("hours"); h != "" {
-		if v, err := strconv.Atoi(h); err == nil {
-			hours = v
-		}
-	}
-	// Default keywords + custom from DB
-	keywords := []string{"complaint", "urgent", "late", "damaged", "delay", "escalate", "cancel", "problem", "issue", "wrong", "broken", "failed", "missing", "angry", "refund"}
-	// Keyword → severity map
-	kwSeverity := map[string]string{
-		"urgent": "high", "escalate": "high", "angry": "high",
-		"complaint": "medium", "failed": "medium", "refund": "medium",
-	}
-	r.db.Exec(`CREATE TABLE IF NOT EXISTS alert_keywords (keyword TEXT NOT NULL UNIQUE, severity TEXT NOT NULL DEFAULT 'low')`)
-	r.db.Exec(`ALTER TABLE alert_keywords ADD COLUMN severity TEXT NOT NULL DEFAULT 'low'`) // migrate old schema
-	r.db.Exec(`ALTER TABLE alert_keywords ADD COLUMN severity TEXT NOT NULL DEFAULT 'low'`)
-	rows, err := r.db.Query(`SELECT keyword, severity FROM alert_keywords`)
-	if err == nil {
-		for rows.Next() {
-			var kw, sev string
-			rows.Scan(&kw, &sev)
-			kwSeverity[kw] = sev
-			found := false
-			for _, existing := range keywords {
-				if existing == kw {
-					found = true
-					break
-				}
-			}
-			if !found {
-				keywords = append(keywords, kw)
-			}
-		}
-		rows.Close()
-	}
-	cutoff := time.Now().Add(-time.Duration(hours) * time.Hour).UnixMilli()
-	convos, _ := r.matrix.ListConversations(r.loadMetaPlatforms(), nil)
-	type Alert struct {
-		RoomID   string `json:"room_id"`
-		RoomName string `json:"room_name"`
-		Platform string `json:"platform"`
-		Keyword  string `json:"keyword"`
-		Body     string `json:"body"`
-		Sender   string `json:"sender_name"`
-		Time     int64  `json:"timestamp"`
-		Severity string `json:"severity"`
-	}
-	var alerts []Alert
-	for _, c := range convos {
-		msgs, err := r.matrix.GetMessages(c.RoomID, 30)
-		if err != nil {
-			continue
-		}
-		for _, m := range msgs {
-			if m.Timestamp < cutoff {
-				continue
-			}
-			lower := strings.ToLower(m.Body)
-			for _, kw := range keywords {
-				if strings.Contains(lower, kw) {
-					sev := "low"
-					if s, ok := kwSeverity[kw]; ok {
-						sev = s
-					}
-					alerts = append(alerts, Alert{RoomID: c.RoomID, RoomName: c.Name, Platform: c.Platform, Keyword: kw, Body: m.Body, Sender: m.SenderName, Time: m.Timestamp, Severity: sev})
-					break
-				}
-			}
-		}
-	}
-	sevCounts := map[string]int{"high": 0, "medium": 0, "low": 0}
-	for _, a := range alerts {
-		sevCounts[a.Severity]++
-	}
-	if alerts == nil {
-		alerts = []Alert{}
-	}
-	// Build keyword list with severities
-	type KWInfo struct {
-		Keyword  string `json:"keyword"`
-		Severity string `json:"severity"`
-	}
-	var kwList []KWInfo
-	for _, kw := range keywords {
-		sev := "low"
-		if s, ok := kwSeverity[kw]; ok {
-			sev = s
-		}
-		kwList = append(kwList, KWInfo{Keyword: kw, Severity: sev})
-	}
-	r.writeJSON(w, map[string]interface{}{"alerts": alerts, "total": len(alerts), "hours_scanned": hours, "keywords_used": keywords, "keywords_detail": kwList, "cutoff_time": cutoff, "severity_counts": sevCounts})
-}
-
-func (r *Router) escalationScanHandler(w http.ResponseWriter, req *http.Request) {
-	if req.Method != "POST" {
-		r.writeError(w, 405, "Method not allowed")
-		return
-	}
-	openaiKey := r.openAIAPIKey
-	if openaiKey == "" {
-		r.writeError(w, 500, "No AI API key configured")
-		return
-	}
-	convos, _ := r.matrix.ListConversations(r.loadMetaPlatforms(), nil)
-	limit := 10
-	if len(convos) < limit {
-		limit = len(convos)
-	}
-	var escalations []map[string]interface{}
-	for _, c := range convos[:limit] {
-		msgs, err := r.matrix.GetMessages(c.RoomID, 20)
-		if err != nil || len(msgs) == 0 {
-			continue
-		}
-		var convo strings.Builder
-		for _, m := range msgs {
-			if m.Body != "" {
-				convo.WriteString(fmt.Sprintf("%s: %s\n", m.SenderName, m.Body))
-			}
-		}
-		if convo.Len() == 0 {
-			continue
-		}
-		result, err := callOpenAI(openaiKey, convo.String(), "You are analyzing business conversations for a logistics company. Does this conversation need manager attention? Look for: angry customers, missed deadlines, risky promises, compliance issues. Respond ONLY with JSON: {\"needs_attention\": true/false, \"reason\": \"...\", \"severity\": \"high/medium/low\"}")
-		if err != nil {
-			continue
-		}
-		if needs, ok := result["needs_attention"].(bool); ok && needs {
-			result["room_id"] = c.RoomID
-			result["room_name"] = c.Name
-			result["platform"] = c.Platform
-			escalations = append(escalations, result)
-		}
-	}
-	r.writeJSON(w, map[string]interface{}{"escalations": escalations, "total": len(escalations), "rooms_scanned": limit})
+	r.writeJSON(w, map[string]interface{}{"groups": groups, "total": total, "query": q})
 }
 
 // --- AI API helpers ---
-
-func callOpenAI(apiKey, conversation, systemPrompt string) (map[string]interface{}, error) {
-	body := map[string]interface{}{
-		"model": "gpt-4o-mini", "max_tokens": 500, "temperature": 0.3,
-		"messages": []map[string]interface{}{{"role": "user", "content": systemPrompt + "\n\nConversation:\n" + conversation}},
-	}
-	jsonData, _ := json.Marshal(body)
-	req, _ := http.NewRequest("POST", "https://api.openai.com/v1/chat/completions", bytes.NewBuffer(jsonData))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("OpenAI returned %d: %s", resp.StatusCode, string(b))
-	}
-	var oai struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	json.NewDecoder(resp.Body).Decode(&oai)
-	if len(oai.Choices) == 0 {
-		return nil, fmt.Errorf("no choices")
-	}
-	text := strings.TrimSpace(oai.Choices[0].Message.Content)
-	text = strings.TrimPrefix(text, "```json")
-	text = strings.TrimPrefix(text, "```")
-	text = strings.TrimSuffix(text, "```")
-	text = strings.TrimSpace(text)
-	var result map[string]interface{}
-	if err := json.Unmarshal([]byte(text), &result); err != nil {
-		return map[string]interface{}{"summary": text, "topics": []string{}, "sentiment": "neutral"}, nil
-	}
-	return result, nil
-}
-
-func callClaude(apiKey, conversation, systemPrompt string) (map[string]interface{}, error) {
-	body := map[string]interface{}{
-		"model": "claude-sonnet-4-20250514", "max_tokens": 500,
-		"messages": []map[string]interface{}{{"role": "user", "content": systemPrompt + "\n\nConversation:\n" + conversation}},
-	}
-	jsonData, _ := json.Marshal(body)
-	req, _ := http.NewRequest("POST", "https://api.anthropic.com/v1/messages", bytes.NewBuffer(jsonData))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", apiKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("Claude returned %d: %s", resp.StatusCode, string(b))
-	}
-	var cr struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	json.NewDecoder(resp.Body).Decode(&cr)
-	if len(cr.Content) == 0 {
-		return nil, fmt.Errorf("no content")
-	}
-	text := strings.TrimSpace(cr.Content[0].Text)
-	text = strings.TrimPrefix(text, "```json")
-	text = strings.TrimPrefix(text, "```")
-	text = strings.TrimSuffix(text, "```")
-	text = strings.TrimSpace(text)
-	var result map[string]interface{}
-	if err := json.Unmarshal([]byte(text), &result); err != nil {
-		return map[string]interface{}{"summary": text, "topics": []string{}, "sentiment": "neutral"}, nil
-	}
-	return result, nil
-}
 
 // --- Tags ---
 
@@ -1250,16 +746,15 @@ func (r *Router) tagsHandler(w http.ResponseWriter, req *http.Request) {
 		if body.Color == "" {
 			body.Color = "#f5d40c"
 		}
-		result, err := r.db.Exec(`INSERT INTO tags (name, color) VALUES (?, ?)`, body.Name, body.Color)
+		id, err := db.CreateTag(r.db, body.Name, body.Color)
+		if errors.Is(err, db.ErrTagExists) {
+			r.writeError(w, 409, "Tag already exists")
+			return
+		}
 		if err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") {
-				r.writeError(w, 409, "Tag already exists")
-				return
-			}
 			r.writeError(w, 500, err.Error())
 			return
 		}
-		id, _ := result.LastInsertId()
 		r.writeJSON(w, map[string]interface{}{"id": id, "name": body.Name, "color": body.Color})
 
 	case "DELETE":
@@ -1295,7 +790,7 @@ func (r *Router) contactTagsHandler(w http.ResponseWriter, req *http.Request) {
 			r.writeError(w, 400, "contact required")
 			return
 		}
-		rows, err := r.db.Query(`SELECT t.id, t.name, t.color FROM tags t JOIN contact_tags ct ON t.id = ct.tag_id WHERE ct.contact_user_id = ? ORDER BY t.name`, contactID)
+		rows, err := r.db.Query(`SELECT t.id, t.name, t.color FROM tags t JOIN contact_tags ct ON t.id = ct.tag_id WHERE ct.contact_user_id = $1 ORDER BY t.name`, contactID)
 		if err != nil {
 			r.writeError(w, 500, err.Error())
 			return
@@ -1326,7 +821,7 @@ func (r *Router) contactTagsHandler(w http.ResponseWriter, req *http.Request) {
 			r.writeError(w, 400, "contact_user_id and tag_id required")
 			return
 		}
-		_, err := r.db.Exec(`INSERT OR IGNORE INTO contact_tags (contact_user_id, tag_id) VALUES (?, ?)`, body.ContactUserID, body.TagID)
+		_, err := r.db.Exec(`INSERT INTO contact_tags (contact_user_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, body.ContactUserID, body.TagID)
 		if err != nil {
 			r.writeError(w, 500, err.Error())
 			return
@@ -1340,122 +835,12 @@ func (r *Router) contactTagsHandler(w http.ResponseWriter, req *http.Request) {
 			r.writeError(w, 400, "contact and tag required")
 			return
 		}
-		r.db.Exec(`DELETE FROM contact_tags WHERE contact_user_id = ? AND tag_id = ?`, contactID, tagID)
+		r.db.Exec(`DELETE FROM contact_tags WHERE contact_user_id = $1 AND tag_id = $2`, contactID, tagID)
 		r.writeJSON(w, map[string]string{"status": "removed"})
 
 	default:
 		r.writeError(w, 405, "Method not allowed")
 	}
-}
-
-// loginHandler validates token and sets a cookie
-func (r *Router) loginHandler(w http.ResponseWriter, req *http.Request) {
-	if req.Method != "POST" {
-		r.writeError(w, 405, "Method not allowed")
-		return
-	}
-	var body struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		r.writeError(w, 400, "Invalid body")
-		return
-	}
-	authToken := r.apiToken
-	if authToken == "" || body.Token != authToken {
-		r.writeError(w, 401, "Invalid token")
-		return
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     "multichat_token",
-		Value:    body.Token,
-		Path:     "/",
-		MaxAge:   86400 * 30, // 30 days
-		HttpOnly: false,      // frontend needs to read it
-		SameSite: http.SameSiteLaxMode,
-		Secure:   true,
-	})
-	r.writeJSON(w, map[string]string{"status": "ok"})
-}
-
-// autoTagHandler analyzes a conversation and suggests tags
-func (r *Router) autoTagHandler(w http.ResponseWriter, req *http.Request) {
-	if req.Method != "POST" {
-		r.writeError(w, 405, "Method not allowed")
-		return
-	}
-
-	var body struct {
-		RoomID string `json:"room_id"`
-	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.RoomID == "" {
-		r.writeError(w, 400, "room_id required")
-		return
-	}
-
-	openaiKey := r.openAIAPIKey
-	if openaiKey == "" {
-		r.writeError(w, 500, "No AI API key configured")
-		return
-	}
-
-	// Get messages
-	msgs, err := r.matrix.GetMessages(body.RoomID, 50)
-	if err != nil {
-		r.writeError(w, 500, err.Error())
-		return
-	}
-
-	var convo strings.Builder
-	for _, m := range msgs {
-		if m.Body != "" {
-			convo.WriteString(fmt.Sprintf("%s: %s\n", m.SenderName, m.Body))
-		}
-	}
-	if convo.Len() == 0 {
-		r.writeJSON(w, map[string]interface{}{"suggested_tags": []string{}, "new_tags": []string{}})
-		return
-	}
-
-	// Get existing tags
-	rows, err := r.db.Query(`SELECT name FROM tags ORDER BY name`)
-	var existingTags []string
-	if err == nil {
-		for rows.Next() {
-			var name string
-			rows.Scan(&name)
-			existingTags = append(existingTags, name)
-		}
-		rows.Close()
-	}
-
-	tagList := "none yet"
-	if len(existingTags) > 0 {
-		tagList = strings.Join(existingTags, ", ")
-	}
-
-	prompt := fmt.Sprintf(`You are analyzing a business conversation from a logistics/freight brokerage company.
-
-Existing tags in the system: [%s]
-
-Based on the conversation below, suggest which existing tags apply AND suggest new tags if the conversation covers topics not covered by existing tags.
-
-Focus on logistics-relevant categories like: freight type (LTL, FTL, Partial), equipment (Refrigerated, Flatbed, Dry Van, Power Only), service (Expedited, White Glove, Last Mile), status (Active, Pending, Closed), priority (Urgent, Routine), or any other relevant business category.
-
-Respond ONLY with JSON: {"existing_tags": ["tag1", "tag2"], "new_tags": ["suggested new tag 1"]}
-
-If no tags apply, return empty arrays.
-
-Conversation:
-%s`, tagList, convo.String())
-
-	result, err := callOpenAI(openaiKey, convo.String(), prompt)
-	if err != nil {
-		r.writeError(w, 500, err.Error())
-		return
-	}
-
-	r.writeJSON(w, result)
 }
 
 // bulkContactTagsHandler returns ALL contact→tag mappings in one call

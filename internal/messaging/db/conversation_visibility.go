@@ -10,25 +10,6 @@ import (
 // when they left it to the auto-hide rule and it has more members than the
 // threshold. conversation_visibility holds only the rooms the operator chose
 // for by hand; a room with no row follows the rule.
-const conversationVisibilitySchema = `
-CREATE TABLE IF NOT EXISTS conversation_visibility (
-	room_id    TEXT PRIMARY KEY,
-	visibility TEXT NOT NULL CHECK (visibility IN ('hidden', 'shown')),
-	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS conversation_visibility_settings (
-	id                               INTEGER PRIMARY KEY CHECK (id = 1),
-	auto_hide_enabled                INTEGER NOT NULL,
-	auto_hide_member_count_threshold INTEGER NOT NULL
-);
-`
-
-func createConversationVisibilitySchema(database *sql.DB) error {
-	if _, err := database.Exec(conversationVisibilitySchema); err != nil {
-		return fmt.Errorf("create conversation visibility schema: %w", err)
-	}
-	return nil
-}
 
 // ConversationVisibility is the operator's choice for one room: "hidden",
 // "shown", or "auto" to follow the auto-hide rule.
@@ -72,11 +53,11 @@ func SetConversationVisibility(database *sql.DB, roomID string, visibility Conve
 	}
 	switch visibility {
 	case ConversationVisibilityAuto:
-		_, err := database.Exec(`DELETE FROM conversation_visibility WHERE room_id = ?`, roomID)
+		_, err := database.Exec(`DELETE FROM conversation_visibility WHERE room_id = $1`, roomID)
 		return err
 	case ConversationVisibilityHidden, ConversationVisibilityShown:
-		_, err := database.Exec(`INSERT INTO conversation_visibility (room_id, visibility) VALUES (?, ?)
-			ON CONFLICT(room_id) DO UPDATE SET visibility = excluded.visibility, updated_at = CURRENT_TIMESTAMP`,
+		_, err := database.Exec(`INSERT INTO conversation_visibility (room_id, visibility) VALUES ($1, $2)
+			ON CONFLICT(room_id) DO UPDATE SET visibility = excluded.visibility, updated_at = now()`,
 			roomID, string(visibility))
 		return err
 	default:
@@ -123,7 +104,7 @@ func SaveConversationVisibilitySettings(database *sql.DB, settings ConversationV
 	if settings.AutoHideMemberCountThreshold < 1 {
 		return fmt.Errorf("%w, not %d", ErrInvalidConversationVisibilitySettings, settings.AutoHideMemberCountThreshold)
 	}
-	_, err := database.Exec(`INSERT INTO conversation_visibility_settings (id, auto_hide_enabled, auto_hide_member_count_threshold) VALUES (1, ?, ?)
+	_, err := database.Exec(`INSERT INTO conversation_visibility_settings (id, auto_hide_enabled, auto_hide_member_count_threshold) VALUES (1, $1, $2)
 		ON CONFLICT(id) DO UPDATE SET auto_hide_enabled = excluded.auto_hide_enabled,
 			auto_hide_member_count_threshold = excluded.auto_hide_member_count_threshold`,
 		settings.AutoHideEnabled, settings.AutoHideMemberCountThreshold)

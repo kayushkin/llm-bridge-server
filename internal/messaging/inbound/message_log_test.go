@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 )
 
@@ -21,7 +21,7 @@ func TestTheLogWriterKeepsMessagesAndReactionsAndMarksWhicheverARedactionHits(t 
 		w.Write([]byte(`{"displayname":"Jade"}`)) // every profile lookup
 	}))
 	defer synapse.Close()
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

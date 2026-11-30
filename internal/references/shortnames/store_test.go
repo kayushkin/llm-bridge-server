@@ -9,15 +9,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 )
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := Open(t.TempDir())
+	module, err := Module()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	store := New(postgrestest.NewDatabase(t, module).Open(module))
 	clock := time.Unix(1_800_000_000, 0)
 	store.now = func() time.Time { clock = clock.Add(time.Second); return clock }
 	if _, _, err := store.PutNamespace("messages", PutNamespaceRequest{Description: "chats", ReservedSegments: []string{"search", "contacts"}}); err != nil {

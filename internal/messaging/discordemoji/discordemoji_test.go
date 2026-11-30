@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 )
 
 // The two bridge tables this package touches, as mautrix-discord creates them.
@@ -42,7 +45,7 @@ func openBridge(t *testing.T) *sql.DB {
 
 func openBridgeAt(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	bridge, err := sql.Open("sqlite3", path)
+	bridge, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +58,7 @@ func openBridgeAt(t *testing.T, path string) *sql.DB {
 
 func openMultichat(t *testing.T) *sql.DB {
 	t.Helper()
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

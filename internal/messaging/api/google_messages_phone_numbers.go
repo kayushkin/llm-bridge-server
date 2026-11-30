@@ -1,11 +1,12 @@
 package api
 
 import (
-	"database/sql"
 	"fmt"
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/bridgedatabases"
 )
 
 // GoogleMessagesPhoneNumber is the phone number mautrix-gmessages records for
@@ -48,7 +49,7 @@ func (r *Router) googleMessagesPhoneNumbersHandler(w http.ResponseWriter, req *h
 }
 
 func readGoogleMessagesPhoneNumbers(path, serverName string) ([]GoogleMessagesPhoneNumber, error) {
-	database, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	database, err := bridgedatabases.OpenReadOnly(path)
 	if err != nil {
 		return nil, fmt.Errorf("open GMESSAGES_DB %s: %w", path, err)
 	}

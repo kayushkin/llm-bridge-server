@@ -6,19 +6,22 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 )
 
 // A live Discord row gets the Discord message id the bridge mapped its event
 // to, keeps it after the bridge forgets the message, and shares it with the
 // other parts of the same Discord message; an archive row keeps its own.
 func TestLiveDiscordRowsCarryTheirDiscordMessageID(t *testing.T) {
-	multichat, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	multichat, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bridgePath := filepath.Join(t.TempDir(), "mautrix-discord.db")
-	writer, err := sql.Open("sqlite3", bridgePath)
+	writer, err := sql.Open("sqlite", bridgePath)
 	if err != nil {
 		t.Fatal(err)
 	}

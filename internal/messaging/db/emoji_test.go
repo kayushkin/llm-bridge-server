@@ -1,15 +1,13 @@
 package db
 
 import (
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestEmojiFavoritesKeepTheirOrderAndRefuseUnknownCustomEmoji(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +33,7 @@ func TestEmojiFavoritesKeepTheirOrderAndRefuseUnknownCustomEmoji(t *testing.T) {
 }
 
 func TestEmojiSettingsDefaultAndValidate(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +57,7 @@ func TestEmojiSettingsDefaultAndValidate(t *testing.T) {
 
 // A refresh replaces a server's emoji whole and leaves other servers alone.
 func TestReplaceDiscordServerEmojiDropsDeletedEmoji(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +77,7 @@ func TestReplaceDiscordServerEmojiDropsDeletedEmoji(t *testing.T) {
 
 // A seen emoji can be a favorite without being in the catalog.
 func TestASeenEmojiCanBeAFavorite(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +90,7 @@ func TestASeenEmojiCanBeAFavorite(t *testing.T) {
 // The Nitro status is the latest check that answered, with the error of a
 // later one that failed.
 func TestDiscordNitroStatus(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,28 +114,5 @@ func TestDiscordNitroStatus(t *testing.T) {
 	}
 	if last, _ := LastDiscordNitroCheckAt(database); !last.Equal(day.Add(48 * time.Hour)) {
 		t.Fatalf("last check at %v", last)
-	}
-}
-
-// A database from before the Nitro check loses the switch's column.
-func TestTheOldSwitchColumnIsDropped(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "multichat.db")
-	old, err := sql.Open("sqlite3", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := old.Exec(`CREATE TABLE emoji_settings (id INTEGER PRIMARY KEY CHECK (id = 1), skin_tone TEXT NOT NULL DEFAULT '',
-		quick_reaction_count INTEGER NOT NULL DEFAULT 5, offer_other_servers_emoji INTEGER NOT NULL DEFAULT 0);
-		INSERT INTO emoji_settings VALUES (1, '🏽', 7, 1);`); err != nil {
-		t.Fatal(err)
-	}
-	old.Close()
-	database, err := Initialize(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	if s, err := ReadEmojiSettings(database); err != nil || s != (EmojiSettings{SkinTone: "🏽", QuickReactionCount: 7}) {
-		t.Fatalf("settings kept: %+v %v", s, err)
 	}
 }

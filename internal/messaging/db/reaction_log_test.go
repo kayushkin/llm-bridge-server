@@ -1,14 +1,13 @@
 package db
 
 import (
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 )
 
 func TestReactionsAreGroupedByKeyAndARemovedOneIsLeftOut(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +50,7 @@ func TestReactionsAreGroupedByKeyAndARemovedOneIsLeftOut(t *testing.T) {
 }
 
 func TestArchiveRowsAreKeyedByDiscordIDAndCarryDiscordReactions(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}

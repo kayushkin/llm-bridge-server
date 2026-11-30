@@ -4,21 +4,22 @@
 // message_log_started_at; this reaches past it. Running it again adds nothing.
 //
 //	set -a; . ~/.config/multichat/multichat.env; set +a
-//	SYNAPSE_URL=http://localhost:8008 multichat-backfill-room -db ~/repos/multichat/multichat.db -room '!abc:chat.kayushkin.com' -room '!def:chat.kayushkin.com'
+//	SYNAPSE_URL=http://localhost:8008 multichat-backfill-room -postgres-url "$LLMBRIDGE_POSTGRES_URL" -room '!abc:chat.kayushkin.com' -room '!def:chat.kayushkin.com'
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"strings"
 
-	"github.com/kayushkin/llm-bridge/servicesettings"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/inbound"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 // roomList collects every -room flag.
@@ -34,18 +35,13 @@ func (rooms *roomList) Set(room string) error {
 }
 
 func main() {
-	databasePath := flag.String("db", "", "multichat's SQLite database (the unit's MULTICHAT_DB)")
+	postgresURL := flag.String("postgres-url", "", "the Postgres this server keeps the messaging module in (its LLMBRIDGE_POSTGRES_URL)")
 	var rooms roomList
 	flag.Var(&rooms, "room", "a Matrix room id to backfill; repeat for more")
 	flag.Parse()
-	if *databasePath == "" || len(rooms) == 0 {
+	if *postgresURL == "" || len(rooms) == 0 {
 		flag.Usage()
 		os.Exit(2)
-	}
-	// SQLite creates a missing file; a backfill into a new empty database
-	// would look like success.
-	if _, err := os.Stat(*databasePath); err != nil {
-		log.Fatal(err)
 	}
 	settings, err := config.NewRoomBackfillCommandSettingsRegistry(servicesettings.ProcessEnvironment())
 	if err != nil {
@@ -54,7 +50,7 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatal(err)
 	}
-	database, err := db.Initialize(*databasePath)
+	database, err := db.OpenModule(context.Background(), *postgresURL)
 	if err != nil {
 		log.Fatal(err)
 	}

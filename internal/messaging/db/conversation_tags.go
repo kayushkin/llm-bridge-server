@@ -7,35 +7,8 @@ import (
 )
 
 // Tags are multichat's own labels. contact_tags puts one on a person's
-// identity; conversation_tags puts one on a Matrix room. SQLite here runs
-// without foreign keys, so deleting a tag must clear both by hand
-// (DeleteTagAndAssignments).
-const tagSchema = `
-CREATE TABLE IF NOT EXISTS tags (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	name TEXT NOT NULL UNIQUE,
-	color TEXT NOT NULL DEFAULT '#f5d40c',
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS contact_tags (
-	contact_user_id TEXT NOT NULL,
-	tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-	PRIMARY KEY (contact_user_id, tag_id)
-);
-CREATE TABLE IF NOT EXISTS conversation_tags (
-	room_id TEXT NOT NULL,
-	tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-	PRIMARY KEY (room_id, tag_id)
-);
-`
-
-func createTagSchema(database *sql.DB) error {
-	if _, err := database.Exec(tagSchema); err != nil {
-		return fmt.Errorf("create tag schema: %w", err)
-	}
-	return nil
-}
+// identity; conversation_tags puts one on a Matrix room. Deleting a tag
+// clears both in one transaction (DeleteTagAndAssignments).
 
 // Tag is one row of tags.
 type Tag struct {
@@ -56,20 +29,20 @@ func AssignConversationTag(database *sql.DB, roomID string, tagID int64) error {
 		return ErrInvalidRoomID
 	}
 	var exists int
-	if err := database.QueryRow(`SELECT COUNT(*) FROM tags WHERE id = ?`, tagID).Scan(&exists); err != nil {
+	if err := database.QueryRow(`SELECT COUNT(*) FROM tags WHERE id = $1`, tagID).Scan(&exists); err != nil {
 		return err
 	}
 	if exists == 0 {
 		return fmt.Errorf("%w: %d", ErrUnknownTag, tagID)
 	}
-	_, err := database.Exec(`INSERT OR IGNORE INTO conversation_tags (room_id, tag_id) VALUES (?, ?)`, roomID, tagID)
+	_, err := database.Exec(`INSERT INTO conversation_tags (room_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, roomID, tagID)
 	return err
 }
 
 // RemoveConversationTag takes a tag off a room. Removing one the room does not
 // have is not an error.
 func RemoveConversationTag(database *sql.DB, roomID string, tagID int64) error {
-	_, err := database.Exec(`DELETE FROM conversation_tags WHERE room_id = ? AND tag_id = ?`, roomID, tagID)
+	_, err := database.Exec(`DELETE FROM conversation_tags WHERE room_id = $1 AND tag_id = $2`, roomID, tagID)
 	return err
 }
 
@@ -102,13 +75,29 @@ func DeleteTagAndAssignments(database *sql.DB, tagID int64) error {
 	}
 	defer transaction.Rollback()
 	for _, statement := range []string{
-		`DELETE FROM contact_tags WHERE tag_id = ?`,
-		`DELETE FROM conversation_tags WHERE tag_id = ?`,
-		`DELETE FROM tags WHERE id = ?`,
+		`DELETE FROM contact_tags WHERE tag_id = $1`,
+		`DELETE FROM conversation_tags WHERE tag_id = $1`,
+		`DELETE FROM tags WHERE id = $1`,
 	} {
 		if _, err := transaction.Exec(statement, tagID); err != nil {
 			return err
 		}
 	}
 	return transaction.Commit()
+}
+
+// ErrTagExists is a tag name already taken.
+var ErrTagExists = errors.New("a tag with this name already exists")
+
+// CreateTag makes a tag and answers its id.
+func CreateTag(database *sql.DB, name, color string) (int64, error) {
+	var id int64
+	err := database.QueryRow(`INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id`, name, color).Scan(&id)
+	if isUniqueViolation(err) {
+		return 0, ErrTagExists
+	}
+	if err != nil {
+		return 0, fmt.Errorf("create tag %q: %w", name, err)
+	}
+	return id, nil
 }

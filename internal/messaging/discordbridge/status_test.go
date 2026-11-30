@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
 )
 
@@ -93,7 +95,7 @@ const secretToken = "the-discord-token-under-test"
 func throwawayBridge(t *testing.T) *sql.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "mautrix-discord.db")
-	writer, err := sql.Open("sqlite3", path)
+	writer, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}

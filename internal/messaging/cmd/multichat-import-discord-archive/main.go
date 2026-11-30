@@ -16,12 +16,13 @@
 // history from before the live log began; -include-message names confirmed
 // gaps that must be recovered after that cutoff.
 //
-//	multichat-import-discord-archive -db ~/repos/multichat/multichat.db \
+//	multichat-import-discord-archive -postgres-url "$LLMBRIDGE_POSTGRES_URL" \
 //	  -discord-db ~/multichat/discord-data/mautrix-discord.db -archive messages.raw.jsonl
 package main
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -67,24 +68,24 @@ type bridgedChannel struct {
 }
 
 func main() {
-	databasePath := flag.String("db", "", "multichat's SQLite database (the unit's MULTICHAT_DB)")
+	postgresURL := flag.String("postgres-url", "", "the Postgres this server keeps the messaging module in (its LLMBRIDGE_POSTGRES_URL)")
 	discordDatabasePath := flag.String("discord-db", "", "the mautrix-discord bridge database (the unit's DISCORD_DB)")
 	archivePath := flag.String("archive", "", "JSONL file of raw Discord message objects")
 	var includeAfterLiveLog stringList
 	flag.Var(&includeAfterLiveLog, "include-message", "Discord message id to import even when it falls after the live-log cutoff; repeat only for confirmed gaps")
 	flag.Parse()
-	if *databasePath == "" || *discordDatabasePath == "" || *archivePath == "" {
+	if *postgresURL == "" || *discordDatabasePath == "" || *archivePath == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
-	for _, path := range []string{*databasePath, *discordDatabasePath, *archivePath} {
-		// SQLite creates a missing file; an import into a new empty
-		// database would look like success.
+	for _, path := range []string{*discordDatabasePath, *archivePath} {
+		// SQLite creates a missing file; a read from a new empty bridge
+		// database would look like no history.
 		if _, err := os.Stat(path); err != nil {
 			log.Fatal(err)
 		}
 	}
-	database, err := db.Initialize(*databasePath)
+	database, err := db.OpenModule(context.Background(), *postgresURL)
 	if err != nil {
 		log.Fatal(err)
 	}

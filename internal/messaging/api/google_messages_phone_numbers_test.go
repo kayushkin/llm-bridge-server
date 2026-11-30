@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
 
 func TestReadGoogleMessagesPhoneNumbersReadsTheGhostTable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gmessages.db")
-	database, err := sql.Open("sqlite3", path)
+	database, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}

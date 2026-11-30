@@ -11,25 +11,6 @@ import (
 // — a group that texts and also talks on Discord. conversation_links holds the
 // link's own id; conversation_link_rooms puts each room in at most one link.
 // The rooms stay separate: a link changes only how the rooms are listed.
-const conversationLinkSchema = `
-CREATE TABLE IF NOT EXISTS conversation_links (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS conversation_link_rooms (
-	room_id TEXT PRIMARY KEY,
-	link_id INTEGER NOT NULL REFERENCES conversation_links(id),
-	linked_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS conversation_link_rooms_link_id ON conversation_link_rooms(link_id);
-`
-
-func createConversationLinkSchema(database *sql.DB) error {
-	if _, err := database.Exec(conversationLinkSchema); err != nil {
-		return fmt.Errorf("create conversation link schema: %w", err)
-	}
-	return nil
-}
 
 // ConversationLink is one link and its rooms, sorted by room id.
 type ConversationLink struct {
@@ -72,7 +53,7 @@ func LinkConversations(database *sql.DB, roomIDs []string) (ConversationLink, er
 	existingLinkIDs := map[int64]bool{}
 	for roomID := range distinct {
 		var linkID int64
-		err := transaction.QueryRow(`SELECT link_id FROM conversation_link_rooms WHERE room_id = ?`, roomID).Scan(&linkID)
+		err := transaction.QueryRow(`SELECT link_id FROM conversation_link_rooms WHERE room_id = $1`, roomID).Scan(&linkID)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -89,16 +70,12 @@ func LinkConversations(database *sql.DB, roomIDs []string) (ConversationLink, er
 		linkID = existing
 	}
 	if linkID == 0 {
-		result, err := transaction.Exec(`INSERT INTO conversation_links DEFAULT VALUES`)
-		if err != nil {
-			return ConversationLink{}, err
-		}
-		if linkID, err = result.LastInsertId(); err != nil {
+		if err := transaction.QueryRow(`INSERT INTO conversation_links DEFAULT VALUES RETURNING id`).Scan(&linkID); err != nil {
 			return ConversationLink{}, err
 		}
 	}
 	for roomID := range distinct {
-		if _, err := transaction.Exec(`INSERT OR IGNORE INTO conversation_link_rooms (room_id, link_id) VALUES (?, ?)`, roomID, linkID); err != nil {
+		if _, err := transaction.Exec(`INSERT INTO conversation_link_rooms (room_id, link_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, roomID, linkID); err != nil {
 			return ConversationLink{}, err
 		}
 	}
@@ -129,24 +106,24 @@ func UnlinkConversation(database *sql.DB, roomID string) error {
 	}
 	defer transaction.Rollback()
 	var linkID int64
-	err = transaction.QueryRow(`SELECT link_id FROM conversation_link_rooms WHERE room_id = ?`, roomID).Scan(&linkID)
+	err = transaction.QueryRow(`SELECT link_id FROM conversation_link_rooms WHERE room_id = $1`, roomID).Scan(&linkID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := transaction.Exec(`DELETE FROM conversation_link_rooms WHERE room_id = ?`, roomID); err != nil {
+	if _, err := transaction.Exec(`DELETE FROM conversation_link_rooms WHERE room_id = $1`, roomID); err != nil {
 		return err
 	}
 	var remaining int
-	if err := transaction.QueryRow(`SELECT COUNT(*) FROM conversation_link_rooms WHERE link_id = ?`, linkID).Scan(&remaining); err != nil {
+	if err := transaction.QueryRow(`SELECT COUNT(*) FROM conversation_link_rooms WHERE link_id = $1`, linkID).Scan(&remaining); err != nil {
 		return err
 	}
 	if remaining < 2 {
 		for _, statement := range []string{
-			`DELETE FROM conversation_link_rooms WHERE link_id = ?`,
-			`DELETE FROM conversation_links WHERE id = ?`,
+			`DELETE FROM conversation_link_rooms WHERE link_id = $1`,
+			`DELETE FROM conversation_links WHERE id = $1`,
 		} {
 			if _, err := transaction.Exec(statement, linkID); err != nil {
 				return err

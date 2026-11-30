@@ -1,7 +1,6 @@
 package contactlinks
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/bridgedatabases"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/people"
 )
@@ -67,7 +67,7 @@ func IdentitiesByPhoneNumber(databases BridgeDatabases, serverName string) (map[
 		if source.path == "" {
 			continue
 		}
-		database, err := sql.Open("sqlite3", "file:"+source.path+"?mode=ro")
+		database, err := bridgedatabases.OpenReadOnly(source.path)
 		if err != nil {
 			return nil, fmt.Errorf("open %s %s: %w", source.name, source.path, err)
 		}

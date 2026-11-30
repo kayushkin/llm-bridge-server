@@ -13,52 +13,6 @@ import (
 // tagged person that came after the operator's last word. Its settings are
 // one row; a room the operator opened or dismissed keeps a mark saying how
 // far it was read, so the list can tell a newer message from one already seen.
-const awaitingReplySchema = `
-CREATE TABLE IF NOT EXISTS awaiting_reply_settings (
-	id                     INTEGER PRIMARY KEY CHECK (id = 1),
-	tag_ids                TEXT NOT NULL,     -- JSON array of tags.id
-	max_group_member_count INTEGER NOT NULL,  -- members including the operator
-	max_message_age_days   INTEGER NOT NULL,
-	clear_when_opened      INTEGER NOT NULL,
-	clear_when_replied     INTEGER NOT NULL,
-	updated_at             DATETIME NOT NULL,
-	count_every_known_person INTEGER NOT NULL DEFAULT 0,
-	any_size_person_tags     TEXT NOT NULL DEFAULT '[]', -- JSON array of people-store tags
-	never_count_person_tags  TEXT NOT NULL DEFAULT '[]'  -- JSON array of people-store tags
-);
-CREATE TABLE IF NOT EXISTS awaiting_reply_room_clears (
-	room_id         TEXT PRIMARY KEY,
-	cleared_through DATETIME NOT NULL,  -- sent_at of the newest message the operator was shown
-	cleared_at      DATETIME NOT NULL,
-	reason          TEXT NOT NULL       -- one of AwaitingReplyClearReasons
-);
-`
-
-func createAwaitingReplySchema(database *sql.DB) error {
-	if _, err := database.Exec(awaitingReplySchema); err != nil {
-		return fmt.Errorf("create awaiting reply schema: %w", err)
-	}
-	// Added 2026-11-07: count everyone people-store knows, and let people
-	// with chosen people-store tags count in groups of any size.
-	for _, column := range []struct{ name, definition string }{
-		{"count_every_known_person", "INTEGER NOT NULL DEFAULT 0"},
-		{"any_size_person_tags", "TEXT NOT NULL DEFAULT '[]'"},
-		// Added 2026-11-07: people-store tags whose people never count.
-		{"never_count_person_tags", "TEXT NOT NULL DEFAULT '[]'"},
-	} {
-		present, err := tableHasColumn(database, "awaiting_reply_settings", column.name)
-		if err != nil {
-			return err
-		}
-		if present {
-			continue
-		}
-		if _, err := database.Exec(`ALTER TABLE awaiting_reply_settings ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
-			return fmt.Errorf("add awaiting_reply_settings.%s: %w", column.name, err)
-		}
-	}
-	return nil
-}
 
 // AwaitingReplySettings decide who and what the awaiting-reply list counts.
 type AwaitingReplySettings struct {
@@ -164,7 +118,7 @@ func SaveAwaitingReplySettings(database *sql.DB, settings AwaitingReplySettings,
 		}
 		seen[tagID] = true
 		var exists int
-		if err := database.QueryRow(`SELECT COUNT(*) FROM tags WHERE id = ?`, tagID).Scan(&exists); err != nil {
+		if err := database.QueryRow(`SELECT COUNT(*) FROM tags WHERE id = $1`, tagID).Scan(&exists); err != nil {
 			return AwaitingReplySettings{}, fmt.Errorf("check tag %d: %w", tagID, err)
 		}
 		if exists == 0 {
@@ -187,7 +141,7 @@ func SaveAwaitingReplySettings(database *sql.DB, settings AwaitingReplySettings,
 		return AwaitingReplySettings{}, err
 	}
 	if _, err := database.Exec(`INSERT INTO awaiting_reply_settings (id, tag_ids, count_every_known_person, max_group_member_count, any_size_person_tags, never_count_person_tags, max_message_age_days, clear_when_opened, clear_when_replied, updated_at)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT(id) DO UPDATE SET tag_ids = excluded.tag_ids, count_every_known_person = excluded.count_every_known_person,
 			max_group_member_count = excluded.max_group_member_count, any_size_person_tags = excluded.any_size_person_tags,
 			never_count_person_tags = excluded.never_count_person_tags,
@@ -260,7 +214,7 @@ func ClearAwaitingReplyRoom(database *sql.DB, roomID string, clearedThrough time
 	if clearedThrough.IsZero() {
 		return AwaitingReplyRoomClear{}, fmt.Errorf("%w: cleared_through is required", ErrInvalidAwaitingReplyClear)
 	}
-	if _, err := database.Exec(`INSERT INTO awaiting_reply_room_clears (room_id, cleared_through, cleared_at, reason) VALUES (?, ?, ?, ?)
+	if _, err := database.Exec(`INSERT INTO awaiting_reply_room_clears (room_id, cleared_through, cleared_at, reason) VALUES ($1, $2, $3, $4)
 		ON CONFLICT(room_id) DO UPDATE SET cleared_through = excluded.cleared_through, cleared_at = excluded.cleared_at, reason = excluded.reason
 		WHERE excluded.cleared_through > awaiting_reply_room_clears.cleared_through`,
 		roomID, clearedThrough.UTC(), now.UTC(), reason); err != nil {
@@ -312,7 +266,7 @@ func idsWithTags(database *sql.DB, queryTemplate string, tagIDs []int64) (map[st
 	for i, tagID := range tagIDs {
 		args[i] = tagID
 	}
-	rows, err := database.Query(fmt.Sprintf(queryTemplate, placeholders(len(tagIDs))), args...)
+	rows, err := database.Query(fmt.Sprintf(queryTemplate, numberedPlaceholders(1, len(tagIDs))), args...)
 	if err != nil {
 		return nil, fmt.Errorf("ids with tags %v: %w", tagIDs, err)
 	}
@@ -338,19 +292,19 @@ func MessagesFromSendersOrInRoomsSince(database *sql.DB, senderUserIDs, roomIDs 
 	var who []string
 	args := []any{since.UTC()}
 	if len(senderUserIDs) > 0 {
-		who = append(who, "sender_user_id IN ("+placeholders(len(senderUserIDs))+")")
+		who = append(who, "sender_user_id IN ("+numberedPlaceholders(len(args)+1, len(senderUserIDs))+")")
 		for _, id := range senderUserIDs {
 			args = append(args, id)
 		}
 	}
 	if len(roomIDs) > 0 {
-		who = append(who, "room_id IN ("+placeholders(len(roomIDs))+")")
+		who = append(who, "room_id IN ("+numberedPlaceholders(len(args)+1, len(roomIDs))+")")
 		for _, id := range roomIDs {
 			args = append(args, id)
 		}
 	}
 	rows, err := database.Query(`SELECT `+loggedMessageColumns+` FROM message_log
-		WHERE sent_at > ? AND replaces_event_id = '' AND redacted_at IS NULL AND (`+strings.Join(who, " OR ")+`)
+		WHERE sent_at > $1 AND replaces_event_id = '' AND redacted_at IS NULL AND (`+strings.Join(who, " OR ")+`)
 		ORDER BY sent_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("messages from senders or in rooms: %w", err)
@@ -379,26 +333,19 @@ func NewestMessageSentAtByRoomFrom(database *sql.DB, senderUserIDs []string, sin
 		args = append(args, id)
 	}
 	rows, err := database.Query(`SELECT room_id, max(sent_at) FROM message_log
-		WHERE sent_at > ? AND replaces_event_id = '' AND sender_user_id IN (`+placeholders(len(senderUserIDs))+`)
+		WHERE sent_at > $1 AND replaces_event_id = '' AND sender_user_id IN (`+numberedPlaceholders(2, len(senderUserIDs))+`)
 		GROUP BY room_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("newest message by room: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var roomID, sentAt string
+		var roomID string
+		var sentAt time.Time
 		if err := rows.Scan(&roomID, &sentAt); err != nil {
 			return nil, err
 		}
-		parsed, err := parseStoredTime(sentAt)
-		if err != nil {
-			return nil, fmt.Errorf("newest sent_at of room %s: %w", roomID, err)
-		}
-		newest[roomID] = parsed
+		newest[roomID] = sentAt.UTC()
 	}
 	return newest, rows.Err()
-}
-
-func placeholders(count int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
 }

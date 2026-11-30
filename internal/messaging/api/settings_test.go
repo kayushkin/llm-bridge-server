@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
 )
 
 // Secret values no other test uses, so a /settings body that contains one is

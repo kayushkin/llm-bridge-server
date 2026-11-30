@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 )
 
 // The guild and portal columns the import reads, as in mautrix-discord's
@@ -27,14 +30,14 @@ INSERT INTO portal VALUES ('600', '999', NULL, 1, NULL, NULL, '', '!dm:chat.exam
 
 func TestImportAddsArchiveRowsBeforeTheLiveLogOnce(t *testing.T) {
 	directory := t.TempDir()
-	bridge, err := sql.Open("sqlite3", filepath.Join(directory, "bridge.db"))
+	bridge, err := sql.Open("sqlite", filepath.Join(directory, "bridge.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := bridge.Exec(bridgeSchema); err != nil {
 		t.Fatal(err)
 	}
-	database, err := db.Initialize(filepath.Join(directory, "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,14 +112,14 @@ func TestImportAddsArchiveRowsBeforeTheLiveLogOnce(t *testing.T) {
 // whole fetch is kept, the weeks after message_log_started_at included.
 func TestARoomTheLiveLogNeverSawKeepsItsWholeHistory(t *testing.T) {
 	directory := t.TempDir()
-	bridge, err := sql.Open("sqlite3", filepath.Join(directory, "bridge.db"))
+	bridge, err := sql.Open("sqlite", filepath.Join(directory, "bridge.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := bridge.Exec(bridgeSchema); err != nil {
 		t.Fatal(err)
 	}
-	database, err := db.Initialize(filepath.Join(directory, "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

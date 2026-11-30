@@ -13,14 +13,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/bridgedatabases"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
-	_ "github.com/mattn/go-sqlite3"
 )
 
 // Open opens the bridge database read-only. The bridge runs in WAL mode as
 // root; SQLite reads a world-readable WAL database without writing to it.
 func Open(path string) (*sql.DB, error) {
-	database, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	database, err := bridgedatabases.OpenReadOnly(path)
 	if err != nil {
 		return nil, fmt.Errorf("open DISCORD_DB %s: %w", path, err)
 	}

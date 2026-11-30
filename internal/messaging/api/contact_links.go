@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/bridgedatabases"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/contactlinks"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
@@ -193,7 +193,7 @@ func (r *Router) metaUserPlatforms() map[string]string {
 	if r.metaDBPath == "" {
 		return result
 	}
-	metaDB, err := sql.Open("sqlite3", r.metaDBPath+"?mode=ro")
+	metaDB, err := bridgedatabases.OpenReadOnly(r.metaDBPath)
 	if err != nil {
 		return result
 	}

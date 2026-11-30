@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kayushkin/llm-bridge/servicesettings"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/botaccounts"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 type fakeBots struct {

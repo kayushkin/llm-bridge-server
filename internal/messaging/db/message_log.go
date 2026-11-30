@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,43 +20,8 @@ import (
 // remove the row: it sets redacted_at and names the redaction event.
 //
 // event_id and discord_message_id are NULL when absent, so that UNIQUE holds
-// only among rows that have one; they read back as "".
-const messageLogColumnDefinitions = `(
-	id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-	event_id             TEXT UNIQUE,                    -- Matrix event id; NULL for archive rows
-	discord_message_id   TEXT UNIQUE,                    -- Discord message id; set for archive rows only (live rows: discord_message_parts)
-	source               TEXT NOT NULL,                  -- "matrix" or "discord-archive"
-	room_id              TEXT NOT NULL,
-	room_name            TEXT NOT NULL,
-	platform             TEXT NOT NULL,                  -- one of matrix.KnownPlatforms
-	network_id           TEXT NOT NULL,                  -- from the room's m.bridge state; on Discord the server id
-	network_name         TEXT NOT NULL,
-	channel_id           TEXT NOT NULL,                  -- from m.bridge; on Discord the channel id
-	channel_name         TEXT NOT NULL,
-	channel_external_url TEXT NOT NULL,
-	sender_user_id       TEXT NOT NULL,                  -- the bridge puppet
-	sender_display_name  TEXT NOT NULL,
-	message_type         TEXT NOT NULL,                  -- msgtype: m.text, m.image, ...; "" for archive rows
-	body                 TEXT NOT NULL,                  -- plain text; for archive rows the Discord markdown
-	format               TEXT NOT NULL DEFAULT '',       -- org.matrix.custom.html, discord-markdown or ""
-	formatted_body       TEXT NOT NULL DEFAULT '',       -- the Matrix HTML when format is org.matrix.custom.html
-	media_url            TEXT NOT NULL DEFAULT '',       -- mxc:// URI of an image, file or video
-	media_mimetype       TEXT NOT NULL DEFAULT '',
-	reply_to_event_id    TEXT NOT NULL DEFAULT '',       -- m.relates_to.m.in_reply_to.event_id
-	content_json         TEXT NOT NULL,                  -- the event content exactly as Synapse sent it; for archive rows the Discord message object
-	replaces_event_id    TEXT NOT NULL DEFAULT '',       -- set on an edit: the message it edits
-	sent_at              DATETIME NOT NULL,              -- origin_server_ts, or the Discord timestamp
-	logged_at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	redacted_at          DATETIME,                       -- when the redaction was sent; NULL while not deleted
-	redaction_event_id   TEXT NOT NULL DEFAULT '',
-	redacted_by_user_id  TEXT NOT NULL DEFAULT ''        -- who sent the redaction; on Discord the bridge, not the person who deleted
-)`
-
-const messageLogSchema = `CREATE TABLE IF NOT EXISTS message_log ` + messageLogColumnDefinitions + `;
-CREATE INDEX IF NOT EXISTS idx_message_log_room_sent ON message_log(room_id, sent_at);
-CREATE INDEX IF NOT EXISTS idx_message_log_redacted ON message_log(redacted_at) WHERE redacted_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_message_log_replaces ON message_log(replaces_event_id) WHERE replaces_event_id != '';
-`
+// only among rows that have one; they read back as "". The table is built by
+// migrations/0001_create_messaging.sql.
 
 // Sources of a message log row.
 const (
@@ -69,22 +35,6 @@ const (
 // MessageFormatDiscordMarkdown is the format of an archive row's body: raw
 // Discord markdown, custom emoji as <:name:id>.
 const MessageFormatDiscordMarkdown = "discord-markdown"
-
-func createMessageLogSchema(database *sql.DB) error {
-	if err := migrateMessageLogToRowIDs(database); err != nil {
-		return err
-	}
-	if _, err := database.Exec(messageLogSchema); err != nil {
-		return fmt.Errorf("message log schema: %w", err)
-	}
-	if _, err := database.Exec(discordMessagePartsSchema); err != nil {
-		return fmt.Errorf("Discord message parts schema: %w", err)
-	}
-	if _, err := database.Exec(reactionLogSchema); err != nil {
-		return fmt.Errorf("reaction log schema: %w", err)
-	}
-	return nil
-}
 
 // LoggedMessage is one row of the message log.
 type LoggedMessage struct {
@@ -172,7 +122,7 @@ func LogMessage(database *sql.DB, m LoggedMessage) error {
 		network_name, channel_id, channel_name, channel_external_url, sender_user_id, sender_display_name, message_type,
 		body, format, formatted_body, media_url, media_mimetype, reply_to_event_id, content_json, replaces_event_id,
 		sent_at, redacted_at, redaction_event_id, redacted_by_user_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
 		ON CONFLICT(event_id) DO NOTHING`,
 		m.EventID, MessageLogSourceMatrix, m.RoomID, m.RoomName, m.Platform, m.NetworkID,
 		m.NetworkName, m.ChannelID, m.ChannelName, m.ChannelExternalURL, m.SenderUserID, m.SenderDisplayName, m.MessageType,
@@ -198,7 +148,7 @@ func LogArchivedDiscordMessage(database *sql.DB, m LoggedMessage) (bool, error) 
 		network_id, network_name, channel_id, channel_name, channel_external_url, sender_user_id, sender_display_name,
 		message_type, body, format, formatted_body, media_url, media_mimetype, reply_to_event_id, content_json,
 		replaces_event_id, sent_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 		ON CONFLICT(discord_message_id) DO NOTHING`,
 		m.DiscordMessageID, MessageLogSourceDiscordArchive, m.RoomID, m.RoomName, m.Platform,
 		m.NetworkID, m.NetworkName, m.ChannelID, m.ChannelName, m.ChannelExternalURL, m.SenderUserID, m.SenderDisplayName,
@@ -218,8 +168,8 @@ func LogArchivedDiscordMessage(database *sql.DB, m LoggedMessage) (bool, error) 
 // whether the message was in the log; a redaction of a message logged before
 // the log existed has nothing to mark.
 func MarkMessageRedacted(database *sql.DB, eventID, redactionEventID, redactedByUserID string, redactedAt time.Time) (bool, error) {
-	result, err := database.Exec(`UPDATE message_log SET redacted_at = ?, redaction_event_id = ?, redacted_by_user_id = ?
-		WHERE event_id = ? AND redacted_at IS NULL`, redactedAt.UTC(), redactionEventID, redactedByUserID, eventID)
+	result, err := database.Exec(`UPDATE message_log SET redacted_at = $1, redaction_event_id = $2, redacted_by_user_id = $3
+		WHERE event_id = $4 AND redacted_at IS NULL`, redactedAt.UTC(), redactionEventID, redactedByUserID, eventID)
 	if err != nil {
 		return false, fmt.Errorf("mark %s redacted: %w", eventID, err)
 	}
@@ -234,8 +184,8 @@ func MarkMessageRedacted(database *sql.DB, eventID, redactionEventID, redactedBy
 // message or as a reaction.
 func MessageLogHasEvent(database *sql.DB, eventID string) (bool, error) {
 	var one int
-	err := database.QueryRow(`SELECT 1 FROM message_log WHERE event_id = ?
-		UNION ALL SELECT 1 FROM reaction_log WHERE event_id = ? LIMIT 1`, eventID, eventID).Scan(&one)
+	err := database.QueryRow(`SELECT 1 FROM message_log WHERE event_id = $1
+		UNION ALL SELECT 1 FROM reaction_log WHERE event_id = $2 LIMIT 1`, eventID, eventID).Scan(&one)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -279,24 +229,25 @@ func scanLoggedMessage(rows *sql.Rows) (LoggedMessage, error) {
 func ListLoggedMessages(database *sql.DB, filter MessageLogFilter) ([]LoggedMessage, error) {
 	var where []string
 	var args []any
+	// add takes a clause with one "$" where its argument goes.
 	add := func(clause string, arg any) {
-		where = append(where, clause)
 		args = append(args, arg)
+		where = append(where, strings.Replace(clause, "$", "$"+strconv.Itoa(len(args)), 1))
 	}
 	if filter.Platform != "" {
-		add("platform = ?", filter.Platform)
+		add("platform = $", filter.Platform)
 	}
 	if filter.NetworkID != "" {
-		add("network_id = ?", filter.NetworkID)
+		add("network_id = $", filter.NetworkID)
 	}
 	if filter.RoomID != "" {
-		add("room_id = ?", filter.RoomID)
+		add("room_id = $", filter.RoomID)
 	}
 	if filter.SenderUserID != "" {
-		add("sender_user_id = ?", filter.SenderUserID)
+		add("sender_user_id = $", filter.SenderUserID)
 	}
 	if filter.Query != "" {
-		add("instr(lower(body), lower(?)) > 0", filter.Query)
+		add("strpos(lower(body), lower($)) > 0", filter.Query)
 	}
 	if filter.DeletedOnly {
 		where = append(where, "redacted_at IS NOT NULL")
@@ -305,14 +256,14 @@ func ListLoggedMessages(database *sql.DB, filter MessageLogFilter) ([]LoggedMess
 		where = append(where, "replaces_event_id = ''")
 	}
 	if !filter.Before.IsZero() {
-		add("sent_at < ?", filter.Before.UTC())
+		add("sent_at < $", filter.Before.UTC())
 	}
 	query := `SELECT ` + loggedMessageColumns + ` FROM message_log`
 	if len(where) > 0 {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
-	query += " ORDER BY sent_at DESC, id DESC LIMIT ?"
 	args = append(args, filter.Limit)
+	query += " ORDER BY sent_at DESC, id DESC LIMIT $" + strconv.Itoa(len(args))
 	rows, err := database.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list message log: %w", err)
@@ -342,9 +293,8 @@ func EditsOf(database *sql.DB, eventIDs []string) (map[string][]LoggedMessage, e
 	if len(args) == 0 {
 		return out, nil
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
 	rows, err := database.Query(`SELECT `+loggedMessageColumns+` FROM message_log
-		WHERE replaces_event_id IN (`+placeholders+`) ORDER BY sent_at, id`, args...)
+		WHERE replaces_event_id IN (`+numberedPlaceholders(1, len(args))+`) ORDER BY sent_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("edits: %w", err)
 	}
@@ -374,7 +324,7 @@ const messageLogStartedAtKey = "message_log_started_at"
 // history.
 func MessageLogStartedAt(database *sql.DB) (time.Time, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := database.Exec(`INSERT INTO matrix_sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,
+	if _, err := database.Exec(`INSERT INTO matrix_sync_state (key, value) VALUES ($1, $2) ON CONFLICT(key) DO NOTHING`,
 		messageLogStartedAtKey, now); err != nil {
 		return time.Time{}, fmt.Errorf("record message log start: %w", err)
 	}
@@ -385,7 +335,7 @@ func MessageLogStartedAt(database *sql.DB) (time.Time, error) {
 // recording anything: a log that has never run is an error.
 func RecordedMessageLogStartedAt(database *sql.DB) (time.Time, error) {
 	var value string
-	err := database.QueryRow(`SELECT value FROM matrix_sync_state WHERE key = ?`, messageLogStartedAtKey).Scan(&value)
+	err := database.QueryRow(`SELECT value FROM matrix_sync_state WHERE key = $1`, messageLogStartedAtKey).Scan(&value)
 	if err == sql.ErrNoRows {
 		return time.Time{}, fmt.Errorf("the message log has never run: no %s in matrix_sync_state", messageLogStartedAtKey)
 	}

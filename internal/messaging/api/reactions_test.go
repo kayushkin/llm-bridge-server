@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db/messagingtest"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 )
 
@@ -39,7 +42,7 @@ func TestPostAndTakeBackAReaction(t *testing.T) {
 	}))
 	defer synapse.Close()
 	router := routerForSettingsTests(t)
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +130,7 @@ func TestReactingWithACatalogEmojiTeachesTheBridge(t *testing.T) {
 	}))
 	defer synapse.Close()
 	router := routerForSettingsTests(t)
-	database, err := db.Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +138,7 @@ func TestReactingWithACatalogEmojiTeachesTheBridge(t *testing.T) {
 	router.matrix = matrix.NewClient(synapse.URL, secretValues["MATRIX_TOKEN"])
 	router.discordEmojiTeacher.CDNBaseURL = synapse.URL
 	router.discordDBPath = filepath.Join(t.TempDir(), "mautrix-discord.db")
-	bridge, err := sql.Open("sqlite3", router.discordDBPath)
+	bridge, err := sql.Open("sqlite", router.discordDBPath)
 	if err != nil {
 		t.Fatal(err)
 	}

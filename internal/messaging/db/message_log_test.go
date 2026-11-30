@@ -1,13 +1,12 @@
 package db
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestADeletedMessageKeepsItsTextAndEdits(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +71,7 @@ func TestADeletedMessageKeepsItsTextAndEdits(t *testing.T) {
 }
 
 func TestTheMessageLogStartIsRecordedOnce(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +87,7 @@ func TestTheMessageLogStartIsRecordedOnce(t *testing.T) {
 }
 
 func TestMessageLogCountsByChannelCountsMessagesNotEdits(t *testing.T) {
-	database, err := Initialize(filepath.Join(t.TempDir(), "multichat.db"))
+	database, err := openTestDatabase(t)
 	if err != nil {
 		t.Fatal(err)
 	}

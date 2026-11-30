@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -15,26 +14,6 @@ import (
 // reaction's own Matrix event id. Removing a reaction is redacting it, which
 // sets redacted_at like a deleted message. (The older message_reactions table
 // belongs to an earlier design and is not used.)
-const reactionLogSchema = `
-CREATE TABLE IF NOT EXISTS reaction_log (
-	event_id             TEXT PRIMARY KEY,               -- the m.reaction event
-	target_event_id      TEXT NOT NULL,                  -- the message reacted to
-	room_id              TEXT NOT NULL,
-	platform             TEXT NOT NULL,
-	sender_user_id       TEXT NOT NULL,
-	sender_display_name  TEXT NOT NULL,
-	reaction_key         TEXT NOT NULL,                  -- unicode emoji, or mxc:// URI of a custom emoji
-	shortcode            TEXT NOT NULL DEFAULT '',       -- com.beeper.reaction.shortcode, e.g. ":this:"
-	content_json         TEXT NOT NULL,
-	sent_at              DATETIME NOT NULL,
-	logged_at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	redacted_at          DATETIME,
-	redaction_event_id   TEXT NOT NULL DEFAULT '',
-	redacted_by_user_id  TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_reaction_log_target ON reaction_log(target_event_id);
-`
-
 // LoggedReaction is one row of the reaction log.
 type LoggedReaction struct {
 	EventID           string
@@ -57,7 +36,7 @@ type LoggedReaction struct {
 func LogReaction(database *sql.DB, r LoggedReaction) error {
 	_, err := database.Exec(`INSERT INTO reaction_log (event_id, target_event_id, room_id, platform, sender_user_id,
 		sender_display_name, reaction_key, shortcode, content_json, sent_at, redacted_at, redaction_event_id,
-		redacted_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING`,
+		redacted_by_user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT(event_id) DO NOTHING`,
 		r.EventID, r.TargetEventID, r.RoomID, r.Platform, r.SenderUserID, r.SenderDisplayName, r.Key, r.Shortcode,
 		r.ContentJSON, r.SentAt.UTC(), nullableTime(r.RedactedAt), r.RedactionEventID, r.RedactedByUserID)
 	if err != nil {
@@ -69,8 +48,8 @@ func LogReaction(database *sql.DB, r LoggedReaction) error {
 // MarkReactionRedacted records that a logged reaction was removed, and
 // reports whether it was in the log.
 func MarkReactionRedacted(database *sql.DB, eventID, redactionEventID, redactedByUserID string, redactedAt time.Time) (bool, error) {
-	result, err := database.Exec(`UPDATE reaction_log SET redacted_at = ?, redaction_event_id = ?, redacted_by_user_id = ?
-		WHERE event_id = ? AND redacted_at IS NULL`, redactedAt.UTC(), redactionEventID, redactedByUserID, eventID)
+	result, err := database.Exec(`UPDATE reaction_log SET redacted_at = $1, redaction_event_id = $2, redacted_by_user_id = $3
+		WHERE event_id = $4 AND redacted_at IS NULL`, redactedAt.UTC(), redactionEventID, redactedByUserID, eventID)
 	if err != nil {
 		return false, fmt.Errorf("mark reaction %s redacted: %w", eventID, err)
 	}
@@ -104,9 +83,8 @@ func ReactionsTo(database *sql.DB, eventIDs []string, own OwnSenders) (map[strin
 	if len(args) == 0 {
 		return out, nil
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
 	rows, err := database.Query(`SELECT event_id, target_event_id, reaction_key, shortcode, sender_user_id, sender_display_name
-		FROM reaction_log WHERE target_event_id IN (`+placeholders+`) AND redacted_at IS NULL ORDER BY sent_at, event_id`, args...)
+		FROM reaction_log WHERE target_event_id IN (`+numberedPlaceholders(1, len(args))+`) AND redacted_at IS NULL ORDER BY sent_at, event_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reactions: %w", err)
 	}
@@ -152,7 +130,7 @@ func LoggedReactionByEventID(database *sql.DB, eventID string) (LoggedReaction, 
 	var redactedAt sql.NullTime
 	err := database.QueryRow(`SELECT event_id, target_event_id, room_id, platform, sender_user_id, sender_display_name,
 		reaction_key, shortcode, content_json, sent_at, redacted_at, redaction_event_id, redacted_by_user_id
-		FROM reaction_log WHERE event_id = ?`, eventID).Scan(&r.EventID, &r.TargetEventID, &r.RoomID, &r.Platform,
+		FROM reaction_log WHERE event_id = $1`, eventID).Scan(&r.EventID, &r.TargetEventID, &r.RoomID, &r.Platform,
 		&r.SenderUserID, &r.SenderDisplayName, &r.Key, &r.Shortcode, &r.ContentJSON, &r.SentAt, &redactedAt,
 		&r.RedactionEventID, &r.RedactedByUserID)
 	if err == sql.ErrNoRows {

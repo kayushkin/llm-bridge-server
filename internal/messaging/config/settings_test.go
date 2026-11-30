@@ -363,7 +363,7 @@ func TestEveryEnvironmentVariableTheCodeReadsIsDeclared(t *testing.T) {
 	// The walk starts two directories above this package, which is the
 	// repository root. If the package moves, the walk would read the wrong tree
 	// and pass.
-	for _, command := range []string{"server", "multichat-send", "multichat-mcp"} {
+	for _, command := range []string{"multichat-send", "multichat-mcp"} {
 		if _, err := os.Stat(filepath.Join(repositoryRoot, "cmd", command, "main.go")); err != nil {
 			t.Fatalf("the scan starts somewhere that is not the repository root: %v", err)
 		}
