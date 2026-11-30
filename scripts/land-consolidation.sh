@@ -805,14 +805,15 @@ copy_configuration() { # <target>
   chmod 700 "$1"
 }
 
-# job_programs_deploy_installs prints the name of each program deploy.sh
-# installs into the programs folder (scripts/job-programs.txt).
+# job_programs_deploy_installs prints the name of each program and script
+# deploy.sh installs into the programs folder (scripts/job-programs.txt and
+# scripts/job-scripts.txt).
 job_programs_deploy_installs() {
   local package
   while IFS= read -r package; do
     case "$package" in ''|'#'*) continue ;; esac
     basename "$package"
-  done < "$SCRIPT_REPOSITORY/scripts/job-programs.txt"
+  done < <(cat "$SCRIPT_REPOSITORY/scripts/job-programs.txt" "$SCRIPT_REPOSITORY/scripts/job-scripts.txt")
 }
 
 # backup_programs keeps the programs deploy.sh will replace, so rollback can

@@ -17,18 +17,25 @@
 #      every other login to still exist, as scripts/bridge-status.sh reports it.
 #   5. Keeps the newest three backups and their `before-` tags, and removes older ones.
 #
-# Any failure files a noteboard todo naming what failed and how to roll back,
+# Any failure files a todo naming what failed and how to roll back,
 # and exits non-zero so the scheduler run shows `error`.
 #
 # --dry-run pulls and reports which services have a new image, and touches no
 # running container.
 #
-# Needs MULTICHAT_COMPOSE_DIR, MATRIX_BACKUP_DIR and NOTEBOARD_URL, and
-# membership of the docker group.
+# Needs MULTICHAT_COMPOSE_DIR, MATRIX_BACKUP_DIR and membership of the docker
+# group, and LLM_BRIDGE_URL and LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN for the todo,
+# an issue at <bridge>/issues/items, posted with the token as a bearer header.
+# It calls bridge-status.sh from its own folder, so the two are installed side
+# by side (scripts/job-scripts.txt).
 set -euo pipefail
 : "${MULTICHAT_COMPOSE_DIR:?MULTICHAT_COMPOSE_DIR is not set}"
 : "${MATRIX_BACKUP_DIR:?MATRIX_BACKUP_DIR is not set}"
-: "${NOTEBOARD_URL:?NOTEBOARD_URL is not set}"
+todo_headers=$(mktemp)  # mode 600; the token never reaches a command line
+: "${LLM_BRIDGE_URL:?LLM_BRIDGE_URL is not set: where llm-bridge-server answers}"
+: "${LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN:?LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN is not set: the bridge answers 401 without it}"
+todo_url=${LLM_BRIDGE_URL%/}/issues/items
+printf 'Authorization: Bearer %s\n' "$LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN" > "$todo_headers"
 dry_run=no
 case "${1:-}" in
   "") ;;
@@ -41,7 +48,7 @@ stamp=$(date -u +%Y-%m-%dT%H%MZ)
 backup_dir="$MATRIX_BACKUP_DIR/matrix-update-$stamp"
 keep_backups=3
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+trap 'rm -f "$log" "$todo_headers"' EXIT
 exec > >(tee -a "$log") 2>&1
 
 compose() { docker compose --project-directory "$MULTICHAT_COMPOSE_DIR" "$@"; }
@@ -85,7 +92,7 @@ $(tail -c 6000 "$log")
 \`\`\`"
   jq -n --arg title "Matrix stack update failed ($stamp): $reason" --arg body "$body" \
     '{type: "todo", title: $title, body: $body, tags: ["multichat", "matrix-stack-update"], priority: 1}' |
-    curl -sfS -X POST "$NOTEBOARD_URL/api/items" -H 'Content-Type: application/json' -d @- | jq -r '"filed noteboard todo \(.id)"'
+    curl -sfS -X POST "$todo_url" -H @"$todo_headers" -H 'Content-Type: application/json' -d @- | jq -r '"filed todo \(.id)"'
 }
 
 fail() {

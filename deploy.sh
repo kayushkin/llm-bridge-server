@@ -81,6 +81,9 @@ BACKUP_CHAT_LINKS_DROPIN=""
 # since each calls the server's routes. The ones they replace are kept here,
 # and a rollback puts them back and removes any this run added.
 PROGRAMS_LIST="$REPO_DIR/scripts/job-programs.txt"
+# The job scripts (scripts/job-scripts.txt) go into the same folder, copied
+# from this commit, and are kept and put back the same way.
+SCRIPTS_LIST="$REPO_DIR/scripts/job-scripts.txt"
 PROGRAMS_DIR="$HOME/bin"
 PROGRAMS_BACKUP_DIR="$HOME/.cache/llm-bridge-programs.backup-$STAMP"
 PROGRAMS_INSTALLED=""
@@ -142,8 +145,13 @@ job_programs() {
   grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$PROGRAMS_LIST"
 }
 
-# restore_programs puts back each job program this run replaced, and removes
-# each it installed where there was none.
+# job_scripts prints the path of every job script, one a line.
+job_scripts() {
+  grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$SCRIPTS_LIST"
+}
+
+# restore_programs puts back each job program and job script this run
+# replaced, and removes each it installed where there was none.
 restore_programs() {
   local package name
   while IFS= read -r package; do
@@ -153,8 +161,8 @@ restore_programs() {
     else
       rm -f "$PROGRAMS_DIR/$name"
     fi
-  done < <(job_programs)
-  echo "    job programs put back from $PROGRAMS_BACKUP_DIR"
+  done < <(job_programs; job_scripts)
+  echo "    job programs and scripts put back from $PROGRAMS_BACKUP_DIR"
 }
 
 # on_exit runs however the script ends. A step that failed after the stop used to
@@ -231,6 +239,13 @@ while IFS= read -r package; do
   PROGRAM_PACKAGES+=("./$package")
 done < <(job_programs)
 go build -o "$BUILD_DIR/programs/" "${PROGRAM_PACKAGES[@]}"
+# The job scripts are copied, not built; a missing one or a syntax error stops
+# the deploy here, before anything is touched.
+while IFS= read -r script; do
+  [ -f "$REPO_DIR/$script" ] || { echo "ERROR: $SCRIPTS_LIST names $script, which is not a file here; the service was not touched"; exit 1; }
+  bash -n "$REPO_DIR/$script" || { echo "ERROR: $script does not parse; the service was not touched"; exit 1; }
+  cp "$REPO_DIR/$script" "$BUILD_DIR/programs/$(basename "$script")"
+done < <(job_scripts)
 echo "    built: $(ls -lh "$BUILD_DIR/$BIN_NAME" | awk '{print $5}'), and $(find "$BUILD_DIR/programs" -type f | wc -l) job programs"
 
 # Checked before the backup, and so before the stop and the install: an unidentifiable
@@ -415,12 +430,12 @@ mkdir -p "$PROGRAMS_BACKUP_DIR" "$PROGRAMS_DIR"
 while IFS= read -r package; do
   name="$(basename "$package")"
   if [ -f "$PROGRAMS_DIR/$name" ]; then cp -p "$PROGRAMS_DIR/$name" "$PROGRAMS_BACKUP_DIR/$name"; fi
-done < <(job_programs)
+done < <(job_programs; job_scripts)
 PROGRAMS_INSTALLED=1
 while IFS= read -r package; do
   install -m 755 "$BUILD_DIR/programs/$(basename "$package")" "$PROGRAMS_DIR/$(basename "$package")"
-done < <(job_programs)
-echo "    $(job_programs | wc -l) programs installed; the ones replaced are in $PROGRAMS_BACKUP_DIR"
+done < <(job_programs; job_scripts)
+echo "    $(job_programs | wc -l) programs and $(job_scripts | wc -l) scripts installed; the ones replaced are in $PROGRAMS_BACKUP_DIR"
 
 echo "==> Installing service file..."
 # The committed unit file uses __USER__ / __HOME__ placeholders so the repo
