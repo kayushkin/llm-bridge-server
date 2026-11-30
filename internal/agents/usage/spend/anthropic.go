@@ -212,7 +212,7 @@ func dailyFromBuckets(buckets []rawUsageBucket, fetchedAt int64, onUnknownModel 
 // so the branch leaks over HTTP and not merely into a log. No real Anthropic
 // admin key is this short, so the branch fires on a truncated, placeholder or
 // misconfigured key, which is also when someone is most likely to be looking at
-// the spend page. All-stars is the answer auth-store.MaskSecret, aiauth.MaskKey
+// the spend page. All-stars is the answer auth-store.MaskSecret, models.MaskKey
 // and apiauth.MaskToken already give for the same case; usage-store was the one
 // site on this box that dissented.
 func (c *AnthropicKeyCollector) adminKeyHint() (string, error) {

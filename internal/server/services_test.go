@@ -72,7 +72,7 @@ func servicesTestServer(t *testing.T) (*Server, string, string) {
 		HealthcheckURL:  healthcheck.URL,
 	}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, nil, nil, nil, cfg)
+	srv := New(st, nil, nil, nil, nil, nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 	return srv, openDB, closedDB
 }

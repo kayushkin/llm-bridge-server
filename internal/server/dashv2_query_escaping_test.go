@@ -82,7 +82,7 @@ func serverWithLogStore(t *testing.T, logStoreURL string) (*Server, *store.Store
 		BridgePrefsPath: filepath.Join(dir, "prefs.json"),
 	}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, nil, nil, nil, cfg)
+	srv := New(st, nil, nil, nil, nil, nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 	enableLogStoreAt(t, srv, logStoreURL)
 	return srv, st

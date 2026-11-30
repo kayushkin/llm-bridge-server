@@ -627,11 +627,10 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /bundles/bundles/by-name/{name}":               bundleStoreRoute,
 	"POST /bundles/resolve":                             bundleStoreRoute,
 
-	// memory-store's library routes.
 	// prediction-store, mounted in this process. Its ledger has no owner on a
 	// row, so any caller could rewrite, resolve or purge anyone's prediction;
-	// until rows carry an owning principal it is the operator's, as
-	// memory-store is. An administrator's session agent token reaches it.
+	// until rows carry an owning principal it is the operator's.
+	// An administrator's session agent token reaches it.
 	"GET /predictions/health":                      predictionStoreRoute,
 	"GET /predictions/vocabulary":                  predictionStoreRoute,
 	"GET /predictions/categories":                  predictionStoreRoute,
@@ -786,14 +785,6 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /principals/identity-bindings/{id}":                  identityBindingOperatorRoute,
 	"POST /principals/identity-bindings":                      operatorRoute("decides who an outside identity signs in as"),
 	"POST /principals/identity-bindings/{id}/unlink":          operatorRoute("stops an outside identity signing in, and ends its login sessions"),
-	"POST /memories":                                          operatorRoute("memory-store is not partitioned by principal"),
-	"GET /memories/{id}":                                      operatorRoute("memory-store is not partitioned by principal"),
-	"DELETE /memories/{id}":                                   operatorRoute("memory-store is not partitioned by principal"),
-	"POST /memories/search":                                   operatorRoute("memory-store is not partitioned by principal"),
-	"GET /memories/recent":                                    operatorRoute("memory-store is not partitioned by principal"),
-	"POST /memories/decay":                                    operatorRoute("memory-store is not partitioned by principal"),
-	"POST /memories/compact":                                  operatorRoute("memory-store is not partitioned by principal"),
-	"POST /memories/context":                                  operatorRoute("memory-store is not partitioned by principal"),
 }
 
 // IssuesMountPrefix is where kanban-store is mounted, with the remainder

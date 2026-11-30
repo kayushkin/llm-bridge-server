@@ -24,7 +24,7 @@ For the whole system — which repo owns what, and how the pieces talk — read 
 
 **It owns** these records, in Postgres, in its own module `bridge_core` (`internal/store`, the setting `database.postgres_url`): sessions, signals, folders, briefs, buttons, sign-ins, peers and their messages, machine readings and its stored settings; bridge preferences stay in their file. Every session event is in the `session_log` module, the only copy. Change them only through this server's routes. `llm-bridge-server import-bridge-database -sqlite <file>` copies the SQLite database these records were kept in until 2026-11 (`~/.llm-bridge/bridge.db`) into the module, every table but `events`, which stays in the archived file.
 
-**It embeds** six stores as Go libraries. Each keeps its own database and lives in its own repo, so a change to what they store is made there:
+**It embeds** five stores as Go libraries. Each keeps its own database and lives in its own repo, so a change to what they store is made there:
 
 | Store | Holds | Required |
 |---|---|---|
@@ -33,7 +33,6 @@ For the whole system — which repo owns what, and how the pieces talk — read 
 | harness-store | Machines, instances and their credential bindings | no |
 | hook-store | Hooks the bridge wires into a harness | no |
 | snapshot-store | File contents before and after each Edit or Write | no |
-| memory-store | Agent memories | no |
 
 A store that will not open is logged and its routes are not mounted.
 
@@ -549,19 +548,6 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `DELETE` | `/prompt-sections/{id}` | Delete a section | operator |
 | `PUT` | `/prompt-sections/{id}` | Change a section | operator |
 | `GET` | `/prompt-sections/{id}/revisions` | A section's history | operator |
-
-### memory-store, mounted in this process
-
-| Method | Route | What it does | Who may call |
-|---|---|---|---|
-| `POST` | `/memories` | Save a memory | operator |
-| `POST` | `/memories/compact` | Compact old memories | operator |
-| `POST` | `/memories/context` | Memories to put in a prompt | operator |
-| `POST` | `/memories/decay` | Lower importance with age | operator |
-| `GET` | `/memories/recent` | Recent memories | operator |
-| `POST` | `/memories/search` | Search | operator |
-| `DELETE` | `/memories/{id}` | Delete one | operator |
-| `GET` | `/memories/{id}` | One memory | operator |
 
 ### prediction-store, mounted in this process
 

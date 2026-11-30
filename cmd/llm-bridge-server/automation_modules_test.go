@@ -64,7 +64,7 @@ func newSchedulerBootWithoutIncomingMessages(t *testing.T, settings map[string]s
 	cfg := schedulerBootConfig(t, settings)
 	cfg.PostgresURL = database.URL()
 	return &schedulerBoot{
-		server:   server.New(storetest.New(t), nil, nil, nil, nil, nil, nil, cfg),
+		server:   server.New(storetest.New(t), nil, nil, nil, nil, nil, cfg),
 		settings: settings,
 		url:      database.URL(),
 	}

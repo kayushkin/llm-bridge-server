@@ -7,19 +7,17 @@ import (
 	"os"
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents"
-	"github.com/kayushkin/llm-bridge-server/internal/agents/memories"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
 
-// agentsRegistryStores are agent-store, memory-store and model-store, opened
+// agentsRegistryStores are agent-store and model-store, opened
 // in Postgres before the server is built, since server.New takes them.
 type agentsRegistryStores struct {
-	agents   *agents.Store
-	memories *memories.Store
-	models   *models.Store
-	pools    []*sql.DB
+	agents *agents.Store
+	models *models.Store
+	pools  []*sql.DB
 }
 
 func (stores *agentsRegistryStores) close() {
@@ -28,8 +26,8 @@ func (stores *agentsRegistryStores) close() {
 	}
 }
 
-// openAgentsRegistryModules provisions, migrates and opens the modules agents,
-// memories and models, and stops the server if any step fails: every session's
+// openAgentsRegistryModules provisions, migrates and opens the modules agents
+// and models, and stops the server if any step fails: every session's
 // model is resolved through model-store and every session's prompt through
 // agent-store, so a server without them cannot start a session. agent-store
 // scans and renders prompt files under this process's home directory, as the
@@ -60,9 +58,8 @@ func openAgentsRegistryModules(ctx context.Context, cfg *config.Config) *agentsR
 		stores.close()
 		log.Fatalf("agent-store: %v", err)
 	}
-	stores.memories = memories.New(open("memory-store", memories.Module))
 	stores.models = models.New(open("model-store", models.Module))
-	log.Printf("postgres: agent-store (prompt files under %s), memory-store and model-store open; model-store's own routes at /models/", homeDirectory)
+	log.Printf("postgres: agent-store (prompt files under %s) and model-store open; model-store's own routes at /models/", homeDirectory)
 	return stores
 }
 
@@ -71,12 +68,6 @@ func openAgentsRegistryModules(ctx context.Context, cfg *config.Config) *agentsR
 func importAgentStoreCmd(args []string) {
 	importAgentsStoreCmd("import-agents", args, agents.Module, func(ctx context.Context, db *sql.DB, path string) (any, error) {
 		return agents.ImportStandaloneDatabase(ctx, db, path)
-	})
-}
-
-func importMemoryStoreCmd(args []string) {
-	importAgentsStoreCmd("import-memories", args, memories.Module, func(ctx context.Context, db *sql.DB, path string) (any, error) {
-		return memories.ImportStandaloneDatabase(ctx, db, path)
 	})
 }
 

@@ -131,7 +131,7 @@ func TestEveryEnvironmentVariableTheServerReadsIsDeclared(t *testing.T) {
 	otherPrograms := map[string]bool{
 		filepath.Join("internal", "repositories", "gitactivity", "cmd", "work-graph-hook"): true,
 		// aiauth's own command line, which a person runs to sign in to a provider.
-		filepath.Join("internal", "agents", "aiauth", "cmd", "aiauth"): true,
+		filepath.Join("internal", "agents", "models", "cmd", "aiauth"): true,
 	}
 
 	repositoryRoot := filepath.Join("..", "..")

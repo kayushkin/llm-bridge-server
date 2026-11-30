@@ -5,7 +5,7 @@ import "fmt"
 // The rules and descriptions of the routes agents_registry_routes.go mounts.
 // They are kept here and added to RouteAccessRules, routeDescriptions and the
 // README's group order at start, so the shared tables gain them in one place.
-// agent-store's and memory-store's own routes keep their rules in
+// agent-store's own routes keep their rules in
 // request_authorization.go, where they were before the move.
 
 // modelStoreRouteRule is the rule of every model-store route.

@@ -167,10 +167,10 @@ func TestTheGitLogStraddlesItsWindow(t *testing.T) {
 // function does with a file whose commit is recent and whose mtime is not — a
 // rebase, a checkout, a `git restore`, any history rewrite.
 //
-// ⚠️ This is a characterization test, not an endorsement. memory-store's copy of
-// `FindRecentlyModified` re-filters the git result by mtime and would drop this
-// file; tool-store's does not and keeps it. Same function name, same three
-// arguments, different answers. Which is right is a product question — whether a
+// ⚠️ This is a characterization test, not an endorsement. The standalone
+// memory-store repo's copy of `FindRecentlyModified` re-filters the git result
+// by mtime and would drop this file; tool-store's does not and keeps it. Same
+// function name, same three arguments, different answers. Which is right is a product question — whether a
 // recently-committed, long-untouched file counts as "recently modified" — and card
 // `319a55bf` leaves it open deliberately. The test is here so that answering it
 // has to redden something instead of passing silently.

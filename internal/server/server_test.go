@@ -46,7 +46,7 @@ func testServerWithoutSessionLog(t *testing.T) (*Server, *store.Store) {
 		BridgePrefsPath: filepath.Join(dir, "prefs.json"),
 	}
 	testAuthorizationConfig(cfg)
-	return New(st, nil, nil, nil, nil, testModelStore(t), nil, cfg), st
+	return New(st, nil, nil, nil, testModelStore(t), nil, cfg), st
 }
 
 // testServerWithLogStore is testServer with the session log's routes and the
@@ -105,7 +105,7 @@ func testServerWithInstanceAndLogStore(t *testing.T, harness msg.Harness, logSto
 	}
 	testAuthorizationConfig(cfg)
 
-	srv := New(st, nil, nil, hs, nil, testModelStore(t), nil, cfg)
+	srv := New(st, nil, hs, nil, testModelStore(t), nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 	enableLogStoreAt(t, srv, logStoreURL)
 	return srv, st, inst.ID
@@ -871,7 +871,7 @@ func TestModels_NotRegistered(t *testing.T) {
 	st := newTestBridgeStore(t)
 	cfg := &config.Config{ImagesDir: filepath.Join(dir, "images"), BridgePrefsPath: filepath.Join(dir, "prefs.json")}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, nil, nil, nil, cfg)
+	srv := New(st, nil, nil, nil, nil, nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 
 	resp := doJSON(t, srv, "GET", "/models", nil)
@@ -1033,7 +1033,7 @@ func TestNew_ReconcilesFolderRegistryFromSourceMappings(t *testing.T) {
 	}
 
 	testAuthorizationConfig(cfg)
-	_ = New(st, nil, nil, nil, nil, nil, nil, cfg)
+	_ = New(st, nil, nil, nil, nil, nil, cfg)
 
 	got, err := st.ListFolders()
 	if err != nil {

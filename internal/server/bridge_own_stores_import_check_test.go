@@ -123,7 +123,7 @@ func TestTheImportedBridgeOwnStoresAnswerAsTheLiveServer(t *testing.T) {
 	}
 	cfg := &config.Config{ImagesDir: filepath.Join(directory, "images"), BridgePrefsPath: filepath.Join(directory, "prefs.json")}
 	testAuthorizationConfig(cfg)
-	srv := New(bridgeStore, nil, nil, machines.New(harnessDB), hooks.New(hookDB), nil, snapshotStore, cfg)
+	srv := New(bridgeStore, nil, machines.New(harnessDB), hooks.New(hookDB), nil, snapshotStore, cfg)
 	operationStore := operationstore.New(operationDB)
 	coordinator, err := operations.NewCoordinator(operationStore, operations.Config{WorkerCount: 1, LeaseDuration: time.Minute, LeaseOwner: "import check"})
 	if err != nil {

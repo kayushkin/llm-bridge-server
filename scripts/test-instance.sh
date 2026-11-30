@@ -27,7 +27,7 @@
 #   modules, each under the prefix its package is named for: the access
 #   stores (/principals/, /grants/, /sign-in/, /permissions/), the agent stores
 #   (/tools/, /skills/, /bundles/, agent-store at the root, /models/,
-#   memory-store at the root, /usage/, /evaluations/), the task stores
+#   /usage/, /evaluations/), the task stores
 #   (/notes/, /issues/ with each issue at /issues/items/, /projects/, /predictions/), the repository stores
 #   (/repos/, /git-activity/), file-store at /file-storage/ (bytes under
 #   data/file-store), /session-log/, /mail/, /scheduler/ and /rules/, and the
@@ -56,11 +56,12 @@
 # copies each one's SQLite file into the server's module, once (import_command_of,
 # keeping every id), then removes the unit and leaves the file where it was,
 # unused. reference-store kept no records, so only its unit goes.
-# agent-store, memory-store, model-store, harness-store, hook-store,
-# snapshot-store, the operations queue and the bridge's own database
-# (bridge.db, every table but its events) ran inside the server with SQLite
-# files under data/; their files are imported the same way. snapshot-store's
-# blobs stay in data/snapshots.git.
+# agent-store, model-store, harness-store, hook-store, snapshot-store, the
+# operations queue and the bridge's own database (bridge.db, every table but
+# its events) ran inside the server with SQLite files under data/; their files
+# are imported the same way. snapshot-store's blobs stay in data/snapshots.git.
+# memory-store ran there too, until the server dropped it on 2026-11-29: its
+# data/memory.db is left where it was, unread.
 #
 # Demo login lets anyone who can reach the server sign in as any person, with
 # no password. That is acceptable here only because the server listens on
@@ -76,7 +77,7 @@ STORES=()
 RETIRED_STORES=(principal-store grant-store tool-store permission-store kanban-store reference-store log-store)
 # Stores the server embedded with a SQLite file of its own under data/, and
 # now keeps in Postgres. They had no unit, so there is none to remove.
-EMBEDDED_STORES=(agent-store memory-store model-store harness-store hook-store snapshot-store operations bridge-database)
+EMBEDDED_STORES=(agent-store model-store harness-store hook-store snapshot-store operations bridge-database)
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 POSTGRES_BIN="${BRIDGE_TEST_POSTGRES_BIN:-/usr/lib/postgresql/18/bin}"
 # The login the server provisions its Postgres modules as, and its database.
@@ -222,7 +223,6 @@ retired_store_database() { # <store>
     reference-store)  ;;
     log-store)        echo "$ROOT/data/log-store.db" ;;
     agent-store)      echo "$ROOT/data/agents.db" ;;
-    memory-store)     echo "$ROOT/data/memory.db" ;;
     model-store)      echo "$ROOT/data/models.db" ;;
     harness-store)    echo "$ROOT/data/harness.db" ;;
     hook-store)       echo "$ROOT/data/hooks.db" ;;
@@ -246,7 +246,6 @@ import_command_of() { # <store>
     kanban-store)     echo import-issues ;;
     log-store)        echo import-session-log ;;
     agent-store)      echo import-agents ;;
-    memory-store)     echo import-memories ;;
     model-store)      echo import-models ;;
     harness-store)    echo import-machines ;;
     hook-store)       echo import-hooks ;;

@@ -28,7 +28,7 @@ func testServerWithHookStore(t *testing.T) (*Server, *hooks.Store) {
 		BridgePrefsPath: filepath.Join(dir, "prefs.json"),
 	}
 	testAuthorizationConfig(cfg)
-	srv := New(st, nil, nil, nil, hks, nil, nil, cfg)
+	srv := New(st, nil, nil, hks, nil, nil, cfg)
 	enableTestSessionEvents(t, srv, st)
 	return srv, hks
 }

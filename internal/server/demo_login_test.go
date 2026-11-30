@@ -216,7 +216,7 @@ func demoLoginTestServer(t *testing.T, principalStoreURL string, kanban *fakeKan
 		BridgePrefsPath: filepath.Join(directory, "prefs.json"),
 	}
 	testAuthorizationConfig(cfg)
-	server := New(bridgeStore, nil, nil, nil, nil, testModelStore(t), nil, cfg)
+	server := New(bridgeStore, nil, nil, nil, testModelStore(t), nil, cfg)
 	enableTestSessionEvents(t, server, bridgeStore)
 	useFakePrincipalStore(server, principalStoreURL)
 	if kanban != nil {
@@ -586,7 +586,7 @@ func TestNewRefusesAServerThatCouldNotIdentifyACaller(t *testing.T) {
 			}()
 			directory := t.TempDir()
 			bridgeStore := newTestBridgeStore(t)
-			New(bridgeStore, nil, nil, nil, nil, testModelStore(t), nil, &config.Config{
+			New(bridgeStore, nil, nil, nil, testModelStore(t), nil, &config.Config{
 				ImagesDir:           filepath.Join(directory, "images"),
 				BridgePrefsPath:     filepath.Join(directory, "prefs.json"),
 				DemoLoginSigningKey: credentials.signingKey,

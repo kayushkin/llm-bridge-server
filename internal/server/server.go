@@ -40,7 +40,6 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/bundles"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/hooks"
-	"github.com/kayushkin/llm-bridge-server/internal/agents/memories"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelcredentials"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelrouting"
@@ -79,7 +78,6 @@ type Server struct {
 	mux           *httproutes.RecordingMux
 	store         *store.Store
 	agentStore    *agents.Store
-	memoryStore   *memories.Store
 	harnessStore  *machines.Store
 	hookStore     *hooks.Store
 	modelStore    *models.Store
@@ -276,7 +274,7 @@ type Server struct {
 	sessionFiles           *sessionfiles.Service
 }
 
-func New(st *store.Store, as *agents.Store, ms *memories.Store, hs *machines.Store, hks *hooks.Store, mds *models.Store, ss *snapshots.Store, cfg *config.Config) *Server {
+func New(st *store.Store, as *agents.Store, hs *machines.Store, hks *hooks.Store, mds *models.Store, ss *snapshots.Store, cfg *config.Config) *Server {
 	authClient := authstoreclient.New("", "", "llm-bridge-server")
 	hub := sessions.NewSessionHub(st)
 	// The chat-page response cache and the SSE hub both need session-row mutation
@@ -289,7 +287,6 @@ func New(st *store.Store, as *agents.Store, ms *memories.Store, hs *machines.Sto
 		userInterfaceBuild:   ui.Build(),
 		store:                st,
 		agentStore:           as,
-		memoryStore:          ms,
 		harnessStore:         hs,
 		hookStore:            hks,
 		modelStore:           mds,
@@ -545,11 +542,6 @@ func (s *Server) routes() {
 	// the canonical context files change.
 	if s.agentStore != nil {
 		agents.RegisterHandlersWithHookSet(s.mux, s.agentStore, s.agentStoreHandlerHooks())
-	}
-
-	// Memory-store routes (mounted from memory-store library)
-	if s.memoryStore != nil {
-		memories.RegisterHandlers(s.mux, s.memoryStore)
 	}
 
 	// Instance routes only available if harness-store is loaded

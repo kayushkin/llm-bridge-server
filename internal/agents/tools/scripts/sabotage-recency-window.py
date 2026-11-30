@@ -17,7 +17,7 @@ The two windows are mutated SEPARATELY. Moved together, a pass cannot say which
 strategy its test actually holds — and on this file that matters more than usual,
 because the two strategies do not filter on the same clock. `git log --since`
 selects on COMMIT time; the mtime walk selects on the file's mtime. tool-store's
-git path never re-checks mtime (memory-store's does), so the two windows are
+git path never re-checks mtime (the standalone memory-store repo's does), so the two windows are
 genuinely independent cuts and one test cannot pin both.
 
 Run with --diffs at least once and read each applied edit against its label. A
@@ -97,7 +97,7 @@ CASES = [
          expected_unnoticed="the two differ only for a file whose mtime is EXACTLY cutoff at the "
                             "instant of comparison, and no fixture can hold a wall-clock instant "
                             "still. Carried from card 319a55bf, which measured the identical row "
-                            "as equivalent in memory-store's copy of this walk. FALSIFY: produce a "
+                            "as equivalent in the standalone memory-store repo's copy of this walk. FALSIFY: produce a "
                             "file whose mtime equals time.Now().Add(-since) at the moment the walk "
                             "reaches it."),
 ]
