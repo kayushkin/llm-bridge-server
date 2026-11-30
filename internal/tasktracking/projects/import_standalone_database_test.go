@@ -28,7 +28,7 @@ func standaloneDatabase(t *testing.T, statements ...string) string {
 }
 
 var standaloneRows = []string{
-	`INSERT INTO id_sequences VALUES ('project', 6), ('suggestion', 3), ('session_filing', 9), ('goal', 4)`,
+	`INSERT INTO id_sequences VALUES ('project', 6), ('suggestion', 3), ('session_filing', 9), ('goal', 4), ('decision', 4)`,
 	// project_000004 names a parent made after it.
 	`INSERT INTO projects VALUES ('project_000004', 'Inbox', 'project', 'project_000005', 'One inbox.', 'Mail reads in one place.', 'building', 0.25, 'agent', 100, 200, 0)`,
 	`INSERT INTO projects VALUES ('project_000005', 'Communication', 'stream', NULL, '', '', 'keeping_up', NULL, '', 50, 50, 0)`,
@@ -43,6 +43,8 @@ var standaloneRows = []string{
 	`INSERT INTO goals VALUES ('goal_000002', 'project_000004', 'goal_000003', 'Read Signal', '', 'reached', 0, 0, 'agent', 125, 150, 'agent', 150, 'it reads')`,
 	`INSERT INTO goal_changes VALUES (5, 'goal_000002', 'state', 'open', 'reached', 'agent', 150)`,
 	`INSERT INTO goal_links VALUES (6, 'goal_000003', 'session', 'br_1', 'a chat', '', 'agent', 135)`,
+	`INSERT INTO decisions VALUES ('decision_000002', 'Which library?', 'signal-cli', 'maintained', 'orchestrator', 'br_1', 'br_1', 'project_000004', 'goal_000003', '', '', 'stands', 160, 'agent', 161, '', 0, '')`,
+	`INSERT INTO decisions VALUES ('decision_000003', 'Deploy now?', 'Yes', '', 'person', '', 'br_2', '', '', 'signal', 'sig_1', 'reversed', 170, 'project-store decision capture', 171, 'agent', 180, 'too soon')`,
 	`INSERT INTO session_filings VALUES ('session_filing_000003', 'br_2', '', 'none', '', '[]', '', 0, '', '', 'nothing_to_file', 0, '', 'project-store session filer', 90, '', 0)`,
 }
 
@@ -54,7 +56,8 @@ func TestImportCopiesEveryRecordWithItsId(t *testing.T) {
 	}
 	want := ImportCounts{Projects: 3, Links: 2, Changes: 1, Suggestions: 1, SessionFilings: 2, LastProjectNumber: 5,
 		LastSuggestionNumber: 2, LastSessionFilingNumber: 8, LastLinkID: 9, LastChangeID: 3,
-		Goals: 2, GoalChanges: 1, GoalLinks: 1, LastGoalNumber: 3, LastGoalChangeID: 5, LastGoalLinkID: 6}
+		Goals: 2, GoalChanges: 1, GoalLinks: 1, LastGoalNumber: 3, LastGoalChangeID: 5, LastGoalLinkID: 6,
+		Decisions: 2, LastDecisionNumber: 3}
 	if counts != want {
 		t.Errorf("counts = %+v, want %+v", counts, want)
 	}
@@ -109,6 +112,17 @@ func TestImportCopiesEveryRecordWithItsId(t *testing.T) {
 	statement := "Read Slack"
 	if goal, err := store.CreateGoal("project_000004", GoalFields{Statement: &statement}, ""); err != nil || goal.ID != "goal_000004" {
 		t.Errorf("the first goal after the import is %q (%v), want goal_000004: id_sequences had handed out 3", goal.ID, err)
+	}
+
+	if decision, err := store.Decision("decision_000002"); err != nil || decision.ProjectID != "project_000004" || decision.GoalID != "goal_000003" || decision.DecidedBy != "br_1" || decision.DecidedAt != 160 {
+		t.Errorf("decision_000002 came across as %+v (%v)", decision, err)
+	}
+	if decision, err := store.Decision("decision_000003"); err != nil || decision.ProjectID != "" || decision.GoalID != "" || decision.State != DecisionReversed ||
+		decision.SourceRef != "sig_1" || decision.ReversedBecause != "too soon" {
+		t.Errorf("decision_000003 came across as %+v (%v)", decision, err)
+	}
+	if recorded, err := store.RecordDecision(Decision{Question: "Next?", Answer: "Yes", DeciderKind: DeciderPerson, SessionID: "br_3"}); err != nil || recorded.ID != "decision_000004" {
+		t.Errorf("the first decision after the import is %q (%v), want decision_000004: id_sequences had handed out 3", recorded.ID, err)
 	}
 
 	if _, err := ImportStandaloneDatabase(context.Background(), store.database, standaloneDatabase(t, standaloneRows...)); err == nil {

@@ -14,7 +14,7 @@ Postgres module `projects` (role `projects_module`), built by the migrations in
 the same paths behind the prefix. The server's `database.postgres_url`
 (`LLMBRIDGE_POSTGRES_URL`) names the Postgres; with it empty the routes answer
 503 `project_store_off`. Ids keep their form: `project_000001`, `goal_000001`,
-`suggestion_000001` and `session_filing_000001` are `FormatRecordID` over the
+`suggestion_000001`, `session_filing_000001` and `decision_000001` are `FormatRecordID` over the
 row's identity number, and only an id of exactly that form names a record.
 
 Every route is an operator route: the service token, an administrator, or an

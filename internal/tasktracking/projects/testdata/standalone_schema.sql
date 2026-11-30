@@ -148,3 +148,39 @@ CREATE TABLE IF NOT EXISTS goal_links (
     UNIQUE (goal_id, entity_type, entity_ref)
 );
 CREATE INDEX IF NOT EXISTS goal_links_by_entity ON goal_links (entity_type, entity_ref);
+-- A decision: a question that had to be settled for work to go on, what was
+-- decided and who decided it. One is written when an orchestrator decides
+-- (it records the decision before it acts on it) and when the capture pass
+-- finds a question a person answered in a chat. A decision is never rewritten:
+-- one that turns out wrong is reversed, and stays on the log as reversed.
+CREATE TABLE IF NOT EXISTS decisions (
+    id               TEXT PRIMARY KEY,            -- decision_000001
+    question         TEXT NOT NULL,               -- what had to be decided
+    answer           TEXT NOT NULL,               -- what was decided
+    why              TEXT NOT NULL DEFAULT '',    -- the decider's reason
+    decider_kind     TEXT NOT NULL,               -- person | orchestrator | project_orchestrator
+    -- Who decided: a principal-store id for a person, the deciding session's
+    -- llm-bridge-server id for an orchestrator. '' when the source of a
+    -- person's decision does not say who.
+    decided_by       TEXT NOT NULL DEFAULT '',
+    session_id       TEXT NOT NULL DEFAULT '',    -- the session the question arose in; '' when none
+    project_id       TEXT NOT NULL DEFAULT '',    -- the project it was decided for; '' when none was named
+    goal_id          TEXT NOT NULL DEFAULT '',    -- the goal it serves; '' when none
+    -- Where a captured decision was read from in llm-bridge-server: an
+    -- answered question signal or an answered loose end, by its id there.
+    source_type      TEXT NOT NULL DEFAULT '',    -- '' | signal | loose_end
+    source_ref       TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL,               -- stands | reversed
+    decided_at       INTEGER NOT NULL,
+    recorded_by      TEXT NOT NULL DEFAULT '',
+    created_at       INTEGER NOT NULL,
+    reversed_by      TEXT NOT NULL DEFAULT '',
+    reversed_at      INTEGER NOT NULL DEFAULT 0,
+    reversed_because TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS decisions_by_session ON decisions (session_id, decided_at);
+CREATE INDEX IF NOT EXISTS decisions_by_project ON decisions (project_id, decided_at);
+CREATE INDEX IF NOT EXISTS decisions_by_goal ON decisions (goal_id, decided_at);
+-- One decision per source: the capture pass never records an answer twice, and
+-- never records one an orchestrator already recorded as its own.
+CREATE UNIQUE INDEX IF NOT EXISTS decisions_by_source ON decisions (source_type, source_ref) WHERE source_type != '';

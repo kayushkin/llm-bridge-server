@@ -308,6 +308,12 @@ func (bridge projectStoreBridge) SessionBrief(_ context.Context, sessionID strin
 	return bridge.server.store.GetSessionBriefView(sessionID)
 }
 
+// AnsweredQuestionSignals is GET /signals?kind=question&state=answered, as
+// the internal service, whose list nothing narrows.
+func (bridge projectStoreBridge) AnsweredQuestionSignals(_ context.Context, limit int) ([]msg.Signal, error) {
+	return bridge.server.store.ListSignals(store.SignalFilter{Kind: msg.SignalKindQuestion, State: msg.SignalStateAnswered, Limit: limit})
+}
+
 // OneShot is POST /oneshot, with the same checks of the request.
 func (bridge projectStoreBridge) OneShot(ctx context.Context, request msg.OneShotRequest) (msg.OneShotResponse, error) {
 	response, refusal := bridge.server.oneShot.RoutedOneShot(ctx, request)

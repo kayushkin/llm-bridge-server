@@ -105,8 +105,9 @@ type SchedulerJobs interface {
 }
 
 // Bridge is llm-bridge-server as this store reads it, as its internal
-// service: the code its routes run, so a session, a brief and a model call
-// are what GET /sessions/{id}, GET /session-briefs and POST /oneshot answer.
+// service: the code its routes run, so a session, a brief, a model call and a
+// signal are what GET /sessions/{id}, GET /session-briefs, POST /oneshot and
+// GET /signals answer.
 // A session it does not have is ErrNotFound.
 type Bridge interface {
 	// Session is one session's record.
@@ -122,6 +123,9 @@ type Bridge interface {
 	SessionBrief(ctx context.Context, sessionID string) (msg.SessionBriefView, error)
 	// OneShot is one routed model call for a model-store role.
 	OneShot(ctx context.Context, request msg.OneShotRequest) (msg.OneShotResponse, error)
+	// AnsweredQuestionSignals is GET /signals?kind=question&state=answered:
+	// the newest limit of them, newest first by when each was raised.
+	AnsweredQuestionSignals(ctx context.Context, limit int) ([]msg.Signal, error)
 }
 
 // BridgeSession is the part of a session's record this store reads.

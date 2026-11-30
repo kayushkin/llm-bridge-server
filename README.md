@@ -687,6 +687,11 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/projects/decisions` | The decision log, newest first, by `session_id`, `project_id` (with `include_sub_projects`), `goal_id`, decider, `state` and `since` | operator |
+| `POST` | `/projects/decisions` | Record a decision: the question, the answer, why, and who decided, a person or an orchestrator | operator |
+| `POST` | `/projects/decisions/capture/run` | One pass that records each answered question signal and answered loose end as a person's decision, once | operator |
+| `GET` | `/projects/decisions/{decision_id}` | One decision | operator |
+| `POST` | `/projects/decisions/{decision_id}/reverse` | Mark a decision reversed, with who and why; it stays on the log | operator |
 | `GET` | `/projects/digest` | Every live project's rollup as plain text for an agent | operator |
 | `GET` | `/projects/goal-links` | Which goals a record serves, by `entity_type` and `entity_ref` | operator |
 | `GET` | `/projects/goals` | Every project's goals, each project's together; `state`, `project_id` | operator |
@@ -1460,6 +1465,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/git-activity/commits/{mention...}` | One commit by a `<repo>@<sha>` mention, with its repo and maker | operator |
 | `GET` | `/git-activity/health` | `{"status":"ok"}` | operator |
 | `GET` | `/git-activity/ref-updates` | Ref updates by `repo_store_id`, `session_id`, `ref`, `since_unix_nano` and `limit`, newest first | operator |
+| `GET` | `/git-activity/repos/{repo_store_id}/branch-overlaps` | A repo's unmerged branches, the files each changes, and which pairs, or which branch and the default branch, would conflict; `format=text` for an agent | operator |
 | `GET` | `/git-activity/repos/{repo_store_id}/graph` | A repo's commit graph with each commit's maker and each branch's sessions | operator |
 | `GET` | `/git-activity/session-repos` | How many refs each session moved in each repo since `since_unix_nano` | operator |
 

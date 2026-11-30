@@ -14,3 +14,4 @@ packages:
       - "suggestions.go"
       - "session_filings.go"
       - "goals.go"
+      - "decisions.go"

@@ -73,7 +73,9 @@ func enableRepositoryModulesOnTestDatabase(t *testing.T, server *Server) testRep
 	modules := testRepositoryModules{repoStoreDB: database.Open(repoModule), workGraphStoreDB: database.Open(workGraphModule), fileStoreDB: database.Open(fileModule)}
 	repos := repos.New(modules.repoStoreDB)
 	modules.repos = repos
-	server.EnableRepositories(repos, nil, "no gh in tests", gitactivity.New(modules.workGraphStoreDB))
+	if err := server.EnableRepositories(repos, nil, "no gh in tests", gitactivity.New(modules.workGraphStoreDB)); err != nil {
+		t.Fatal(err)
+	}
 	files, err := files.New(modules.fileStoreDB, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
