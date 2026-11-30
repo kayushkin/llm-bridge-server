@@ -98,8 +98,13 @@ func (c *Client) effective(ctx context.Context, principalID, relation, resourceT
 		return nil, fmt.Errorf("read grant-store response: %w", err)
 	}
 	switch {
-	case response.StatusCode == http.StatusNotFound:
+	case response.StatusCode == http.StatusNotFound && isGrantStoreError(body):
 		return nil, fmt.Errorf("%w: grant-store answered GET %s with 404: %s", ErrPrincipalUnknown, requestURL, strings.TrimSpace(string(body)))
+	case response.StatusCode == http.StatusNotFound:
+		// A router's plain "404 page not found": the base URL does not point
+		// at a grant-store serving this route, so nothing is known about the
+		// principal.
+		return nil, fmt.Errorf("GET %s answered 404 without grant-store's JSON error, so it is not a grant-store route (check the grant-store URL): %s", requestURL, strings.TrimSpace(string(body)))
 	case response.StatusCode/100 != 2:
 		return nil, fmt.Errorf("grant-store answered GET %s with %s: %s", requestURL, response.Status, strings.TrimSpace(string(body)))
 	}
@@ -108,6 +113,16 @@ func (c *Client) effective(ctx context.Context, principalID, relation, resourceT
 		return nil, fmt.Errorf("grant-store answered GET %s with a body that is not a list of grants: %w", requestURL, err)
 	}
 	return grants, nil
+}
+
+// isGrantStoreError reports whether body is grant-store's own error answer,
+// {"error":"…"}. On the effective route grant-store writes a 404 that way only
+// for a principal principal-store does not know.
+func isGrantStoreError(body []byte) bool {
+	var answer struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &answer) == nil && answer.Error != ""
 }
 
 // GrantInput is the body of grant-store's POST /grants.
