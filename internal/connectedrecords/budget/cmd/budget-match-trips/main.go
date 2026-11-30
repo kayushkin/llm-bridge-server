@@ -66,8 +66,8 @@ func main() {
 		log.Fatalf("BUDGET_TRIPS_HOME_MARKERS names no marker")
 	}
 	client := &http.Client{Timeout: 60 * time.Second}
-	var journeys []journey
-	if err := call(client, http.MethodGet, strings.TrimRight(settings.String("location_store_url"), "/")+"/journeys?limit=5000", nil, &journeys); err != nil {
+	journeys, err := readEveryJourney(client, strings.TrimRight(settings.String("location_store_url"), "/"))
+	if err != nil {
 		log.Fatalf("read journeys: %v", err)
 	}
 	budget := strings.TrimRight(settings.String("budget_store_url"), "/")
@@ -97,6 +97,26 @@ func main() {
 		total += answer.Suggested
 	}
 	log.Printf("%d suggestions across %d journeys", total, len(journeys))
+}
+
+// journeyPage is location-store's largest page of GET /journeys; it answers a
+// larger limit with a 400.
+const journeyPage = 1000
+
+// readEveryJourney reads location-store's journeys a page at a time until a
+// short page, so none is left unread however many there are.
+func readEveryJourney(client *http.Client, locationStore string) ([]journey, error) {
+	var journeys []journey
+	for offset := 0; ; offset += journeyPage {
+		var page []journey
+		if err := call(client, http.MethodGet, fmt.Sprintf("%s/journeys?limit=%d&offset=%d", locationStore, journeyPage, offset), nil, &page); err != nil {
+			return nil, err
+		}
+		journeys = append(journeys, page...)
+		if len(page) < journeyPage {
+			return journeys, nil
+		}
+	}
 }
 
 func call(client *http.Client, method, url string, body []byte, into any) error {
