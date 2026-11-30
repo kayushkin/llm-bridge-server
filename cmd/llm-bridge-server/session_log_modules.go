@@ -9,7 +9,6 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 	"github.com/kayushkin/llm-bridge-server/internal/sessionlog"
-	logstack "github.com/kayushkin/llm-bridge-server/internal/sessionlog/logstack"
 	sessionlogserver "github.com/kayushkin/llm-bridge-server/internal/sessionlog/server"
 	sessionlogstore "github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -44,9 +43,8 @@ func openSessionLogStore(ctx context.Context, url string, asynchronousCommit boo
 // /session-log/, the bridge's session routes answered from it, and every event
 // the harness manager writes stored in it, in this process, with the
 // session row or runner spawn the event describes written in the same
-// transaction. It must run before any session starts or resumes. Result
-// statistics go to logstack at session_log.logstack_url, or nowhere when that
-// is empty. The returned function closes the pools.
+// transaction. It must run before any session starts or resumes. The
+// returned function closes the pools.
 func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Server, bridge *store.Store) (func(), error) {
 	sessionLogStore, err := openSessionLogStore(ctx, cfg.PostgresURL, cfg.Settings.Boolean(config.SettingSessionLogAsynchronousCommit))
 	if err != nil {
@@ -61,16 +59,7 @@ func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Serve
 		sessionLogStore.Close()
 		return nil, err
 	}
-	var forwarder *logstack.Forwarder
-	if logstackURL := cfg.Settings.String(config.SettingSessionLogLogstackURL); logstackURL == "" {
-		log.Printf("log-store: %s is empty, so no result statistics go to logstack", config.SettingSessionLogLogstackURL)
-	} else {
-		forwarder = logstack.NewForwarder(logstackURL)
-		// Probe logstack before serving: a URL pointing at the wrong service
-		// is otherwise invisible until it has dropped thousands of results.
-		forwarder.Preflight()
-	}
-	logServer := sessionlogserver.New(sessionLogStore, forwarder)
+	logServer := sessionlogserver.New(sessionLogStore)
 	srv.EnableSessionLog(logServer, logServer)
 	log.Printf("postgres: log-store open, served at /session-log/ and as the session event log")
 	singleCopy, err := sessionlog.OpenSingleCopy(ctx, bridge, logServer)

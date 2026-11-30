@@ -31,8 +31,6 @@ log-store (github.com/kayushkin/log-store) and runs inside the bridge, as the
   copies every table of a standalone log-store's SQLite file, with every event
   id, body and time, by COPY in one transaction. It refuses a module that holds
   any row, and a file whose projection backfills have not finished.
-- **Logstack:** result statistics go to logstack at `session_log.logstack_url`
-  (`LLMBRIDGE_SESSION_LOG_LOGSTACK_URL`); empty forwards nothing.
 
 The standalone service's command, unit, deploy script and settings
 (`LOG_STORE_LISTEN_ADDR`, `LOG_STORE_DB_PATH`, `LOG_STORE_LOGSTACK_URL`, and its

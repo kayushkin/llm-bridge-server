@@ -68,7 +68,7 @@ func TestImportedStandaloneLogStoreAnswers(t *testing.T) {
 	}
 	s := store.New(writer, reader)
 	defer s.Close()
-	srv := New(s, nil)
+	srv := New(s)
 
 	requests, err := os.Open(*logStoreComparisonRequests)
 	if err != nil {

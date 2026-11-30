@@ -77,7 +77,7 @@ func TestImportedBridgeDatabaseAnswersTheCoreRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logServer := sessionlogserver.New(sessionlogstore.New(sessionLogWriter, sessionLogReader), nil)
+	logServer := sessionlogserver.New(sessionlogstore.New(sessionLogWriter, sessionLogReader))
 	if err := st.GrantSessionLogWrites(ctx, sessionLogModule.Role); err != nil {
 		t.Fatal(err)
 	}

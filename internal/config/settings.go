@@ -75,6 +75,7 @@ var RetiredStoredSettingKeys = []string{
 	"session_actions.review_model",
 	"file_store.maximum_file_bytes",
 	"file_store.inline_content_types",
+	"session_log.logstack_url",
 }
 
 // RenamedStoredSettingKeys maps an old stored key to the key that carries its

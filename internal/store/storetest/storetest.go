@@ -84,11 +84,11 @@ func (database *Database) OpenSessionLogPools(asynchronousCommit bool) (writer, 
 }
 
 // OpenSessionLog opens the session log module on the database as the server
-// runs it, with no logstack forwarder.
+// runs it.
 func (database *Database) OpenSessionLog(asynchronousCommit bool) *sessionlogserver.Server {
 	database.t.Helper()
 	writer, reader := database.OpenSessionLogPools(asynchronousCommit)
-	return sessionlogserver.New(sessionlogstore.New(writer, reader), nil)
+	return sessionlogserver.New(sessionlogstore.New(writer, reader))
 }
 
 // RecordArchivedEventNumbering records highest as the highest id the archived

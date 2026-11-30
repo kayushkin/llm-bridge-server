@@ -11,8 +11,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
 )
 
-// newTestServer wires a Server over a throwaway store. No forwarder: none of
-// the read paths touch it, and a nil one keeps logstack out of a unit test.
+// newTestServer wires a Server over a throwaway store.
 // newTestStore opens the store on a Postgres database of the test's own, with
 // the module provisioned and migrated, as the server opens it.
 func newTestStore(t *testing.T) *store.Store {
@@ -35,7 +34,7 @@ func newTestStore(t *testing.T) *store.Store {
 func newTestServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
 	s := newTestStore(t)
-	return New(s, nil), s
+	return New(s), s
 }
 
 func harnessBody(t *testing.T, harnessSessionID string) []byte {

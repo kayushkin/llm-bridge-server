@@ -14,25 +14,22 @@ import (
 	"unicode/utf8"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessionlog/client"
-	ls "github.com/kayushkin/llm-bridge-server/internal/sessionlog/logstack"
 	"github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
 type Server struct {
 	store        *store.Store
-	forwarder    *ls.Forwarder
 	mux          *http.ServeMux
 	materializer *turnMaterializer
 }
 
-// New builds the server over s. forwarder sends result statistics to logstack;
-// nil sends none.
-func New(s *store.Store, forwarder *ls.Forwarder) *Server {
+// New builds the server over s.
+func New(s *store.Store) *Server {
 	// The turn index records dual-emit candidates by the rule in dedup.go. Set before
 	// anything is served, so no event is indexed without it.
 	s.SetDedupCandidates(dedupCandidateOf, dedupCandidateVersion)
-	srv := &Server{store: s, forwarder: forwarder, mux: http.NewServeMux()}
+	srv := &Server{store: s, mux: http.NewServeMux()}
 	srv.materializer = newTurnMaterializer(srv)
 	srv.mux.HandleFunc("POST /api/v1/events", srv.handleIngestEvent)
 	srv.mux.HandleFunc("GET /api/v1/sessions/search", srv.handleSearch)
@@ -65,9 +62,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
-// ingestEventBody stores one event as it was sent, places it in its turn, and
-// forwards a result event to logstack. body is stored verbatim, never
-// re-serialized.
+// ingestEventBody stores one event as it was sent and places it in its turn.
+// body is stored verbatim, never re-serialized.
 func (s *Server) ingestEventBody(ctx context.Context, body []byte) (int64, error) {
 	// Postgres keeps text only in UTF-8, so a body that is not would fail the
 	// insert every time it was sent.
@@ -89,17 +85,13 @@ func (s *Server) ingestEventBody(ctx context.Context, body []byte) (int64, error
 }
 
 // appendEvent stores one event and does what a stored event sets off here:
-// its turn's stored page goes stale, and a result's statistics go to
-// logstack. ev is the event the body says, for the forwarder.
+// its turn's stored page goes stale. ev is the event the body says.
 func (s *Server) appendEvent(ctx context.Context, ev *msg.Event, event store.EventToAppend) (store.AppendedEvent, error) {
 	appended, err := s.store.AppendEvent(ctx, event)
 	if err != nil || appended.AlreadyStored {
 		return appended, err
 	}
 	s.materializer.noteEvent(event.SessionID, msg.EventType(event.Type))
-	if s.forwarder != nil && ev.Type == msg.EventResult && ev.Result != nil {
-		s.forwarder.Forward(*ev)
-	}
 	return appended, nil
 }
 
@@ -121,7 +113,7 @@ func (s *Server) AppendEvent(ev *msg.Event, event store.EventToAppend) (store.Ap
 // events.
 func (s *Server) Store() *store.Store { return s.store }
 
-// handleIngestEvent accepts a single msg.Event, stores it verbatim, and forwards result events to logstack.
+// handleIngestEvent accepts a single msg.Event and stores it verbatim.
 func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -627,37 +619,16 @@ func (s *Server) handleAggregates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// healthResponse is what GET /health answers.
-//
-// It carries the logstack forwarder's record because the forwarder is the one
-// part of this service that can fail completely and continuously without
-// affecting any response it gives: ingest still returns 200, events are still
-// stored, and every forwarded event is dropped. Reporting only liveness here
-// is what let 287,106 consecutive forwarding failures go unnoticed for five
-// weeks.
+// healthResponse is what GET /health answers: the process is serving.
 type healthResponse struct {
-	Status             string              `json:"status"`
-	LogstackForwarding ls.ForwardingHealth `json:"logstack_forwarding"`
+	Status string `json:"status"`
 }
 
-const (
-	// statusOK means the process is serving and its forwarder is not failing.
-	statusOK = "ok"
-	// statusDegraded means the service answers, but something it is
-	// responsible for is not working. It is deliberately not "error": the
-	// store is fine and refusing traffic would be the wrong response.
-	statusDegraded = "degraded"
-)
+// statusOK means the process is serving.
+const statusOK = "ok"
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	forwarding := s.forwarder.Health()
-
-	status := statusOK
-	if forwarding.Degraded() {
-		status = statusDegraded
-	}
-
-	writeJSON(w, healthResponse{Status: status, LogstackForwarding: forwarding})
+	writeJSON(w, healthResponse{Status: statusOK})
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
