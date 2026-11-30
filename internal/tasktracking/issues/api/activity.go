@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -405,10 +404,15 @@ func (a *API) columnCards(w http.ResponseWriter, r *http.Request, columnID strin
 		mapDBErr(w, err)
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	if offset < 0 {
-		offset = 0
+	limit, err := optionalNonNegativeIntegerParameter(r, "limit")
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	offset, err := optionalNonNegativeIntegerParameter(r, "offset")
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
 	}
 
 	filter, err := cardFilterFromQuery(r)

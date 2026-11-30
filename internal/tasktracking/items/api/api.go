@@ -98,8 +98,16 @@ func (a *API) Health(w http.ResponseWriter, r *http.Request) {
 // ListItems is GET /items.
 func (a *API) ListItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, err := positiveIntParam(r, "limit")
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	offset, err := positiveIntParam(r, "offset")
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
 	listed, err := a.List(items.ListParams{
 		Type:           q.Get("type"),
 		Tag:            q.Get("tag"),
@@ -479,7 +487,11 @@ func (a *API) Tags(w http.ResponseWriter, r *http.Request) {
 // Search is GET /search.
 func (a *API) Search(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
+	limit, err := positiveIntParam(r, "limit")
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
 	found, err := a.SearchItems(items.SearchParams{
 		Query:       q.Get("q"),
 		Type:        q.Get("type"),

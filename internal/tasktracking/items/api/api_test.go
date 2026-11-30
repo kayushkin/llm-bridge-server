@@ -478,3 +478,33 @@ func TestADeleteThatFailsForAnyOtherReasonIsStillAServerError(t *testing.T) {
 			w.Code, w.Body.String())
 	}
 }
+
+// The item list and search read limit and offset with the error thrown away, so
+// ?limit=abc or ?limit=-5 quietly became the default page of 100 and the caller
+// could not tell its value had been ignored. Both now refuse it, as /revisions
+// already did.
+func TestListAndSearchRefuseALimitThatIsNotAWholeNumber(t *testing.T) {
+	a, cleanup := setup(t)
+	defer cleanup()
+	h := a.Handler()
+
+	for _, path := range []string{
+		"/items?limit=abc", "/items?limit=-5", "/items?offset=abc", "/items?offset=-1",
+		"/search?q=plumber&limit=abc", "/search?q=plumber&limit=-5",
+	} {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 400 {
+			t.Errorf("GET %s = %d, want 400 (body %s)", path, w.Code, strings.TrimSpace(w.Body.String()))
+		}
+	}
+	for _, path := range []string{"/items", "/items?limit=5&offset=0", "/search?q=plumber&limit=5"} {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Errorf("GET %s = %d, want 200 (body %s)", path, w.Code, strings.TrimSpace(w.Body.String()))
+		}
+	}
+}

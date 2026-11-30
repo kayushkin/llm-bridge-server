@@ -148,6 +148,27 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// optionalNonNegativeIntegerParameter reads an optional non-negative integer
+// query parameter. Absent means 0, which every caller reads as "unset". A value
+// that is present but not a non-negative integer is the caller's mistake and is
+// returned as an error rather than quietly becoming 0: on a limit, 0 means the
+// default page or the whole column, so a swallowed ?limit=abc answered 200 with
+// a page the caller never asked for.
+func optionalNonNegativeIntegerParameter(r *http.Request, name string) (int, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer, got %q", name, raw)
+	}
+	if value < 0 {
+		return 0, fmt.Errorf("%s must not be negative, got %d", name, value)
+	}
+	return value, nil
+}
+
 func mapDBErr(w http.ResponseWriter, err error) {
 	writeRefusal(w, dbRefusal(err))
 }
@@ -514,9 +535,10 @@ func (a *API) boardCards(w http.ResponseWriter, r *http.Request, boardID string)
 		// A board with 6,466 cards on it answered 12 MB per read, on a page that
 		// polls every fifteen seconds. limit caps each column; the column's own
 		// endpoint fetches the rest a page at a time.
-		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		limit, err := optionalNonNegativeIntegerParameter(r, "limit")
 		if err != nil {
-			limit = 0
+			writeError(w, 400, err.Error())
+			return
 		}
 		filter, err := cardFilterFromQuery(r)
 		if err != nil {
@@ -1370,7 +1392,11 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "q is required")
 		return
 	}
-	limit, _ := strconv.Atoi(q.Get("limit"))
+	limit, err := optionalNonNegativeIntegerParameter(r, "limit")
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
 	items, err := a.issueContent.Search(query, limit)
 	if err != nil {
 		writeError(w, 502, err.Error())

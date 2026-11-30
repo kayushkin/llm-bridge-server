@@ -186,8 +186,16 @@ func (s *Handlers) Evaluate(w http.ResponseWriter, r *http.Request) {
 // ListAudit answers its route.
 func (s *Handlers) ListAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, err := optionalNonNegativeIntegerParameter(r, "limit")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	offset, err := optionalNonNegativeIntegerParameter(r, "offset")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 	entries, err := s.store.ListAudit(r.Context(), ListAuditFilter{
 		BridgeID:   q.Get("bridge_id"),
 		InstanceID: q.Get("instance_id"),
@@ -215,6 +223,27 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 		// Response already started — log and move on.
 		fmt.Printf("[permission-store] write json: %v\n", err)
 	}
+}
+
+// optionalNonNegativeIntegerParameter reads an optional non-negative integer
+// query parameter. Absent means 0, which every caller reads as "unset". A value
+// that is present but not a non-negative integer is the caller's mistake and is
+// returned as an error rather than quietly becoming 0, which a limit reads as
+// the default page: a swallowed ?limit=abc answered 200 with a page the caller
+// never asked for.
+func optionalNonNegativeIntegerParameter(r *http.Request, name string) (int, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer, got %q", name, raw)
+	}
+	if value < 0 {
+		return 0, fmt.Errorf("%s must not be negative, got %d", name, value)
+	}
+	return value, nil
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {
