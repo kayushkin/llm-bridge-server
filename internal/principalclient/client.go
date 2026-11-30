@@ -151,7 +151,16 @@ func (c *Client) Get(ctx context.Context, principalID string) (Principal, error)
 // member of. principal-store answers only for a human; asking about any
 // other kind is an error from the store, passed on.
 func (c *Client) GroupIDsOf(ctx context.Context, principalID string) ([]string, error) {
+	return c.groupIDsOf(ctx, principalID, false)
+}
+
+// groupIDsOf is GroupIDsOf, with disabled groups too when includeDisabled is
+// set: a disabled group keeps its members.
+func (c *Client) groupIDsOf(ctx context.Context, principalID string, includeDisabled bool) ([]string, error) {
 	requestURL := c.url + "/principals/" + url.PathEscape(principalID) + "/groups"
+	if includeDisabled {
+		requestURL += "?include_disabled=true"
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build GET %s: %w", requestURL, err)

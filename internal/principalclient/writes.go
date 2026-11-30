@@ -9,10 +9,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -44,9 +46,49 @@ func (c *Client) AddMember(ctx context.Context, groupID, memberID string) error 
 	return c.write(ctx, http.MethodPut, "/principals/"+url.PathEscape(groupID)+"/members/"+url.PathEscape(memberID), nil, nil)
 }
 
-// RemoveMember takes a principal out of a group.
+// RemoveMember takes a principal out of a group. Not a member is not an
+// error, as already a member is not one for AddMember: principal-store answers
+// that DELETE 404, and a person may have taken the member out by hand.
+//
+// principal-store's 404 also means a missing group or member, and its words
+// are not a contract, so a 404 counts as done only after reading back that the
+// group exists as a group and the member, which must exist, is not in it.
 func (c *Client) RemoveMember(ctx context.Context, groupID, memberID string) error {
-	return c.write(ctx, http.MethodDelete, "/principals/"+url.PathEscape(groupID)+"/members/"+url.PathEscape(memberID), nil, nil)
+	err := c.write(ctx, http.MethodDelete, "/principals/"+url.PathEscape(groupID)+"/members/"+url.PathEscape(memberID), nil, nil)
+	var refusal *writeRefusal
+	if !errors.As(err, &refusal) || refusal.status != http.StatusNotFound || !refusal.storeAnswered {
+		return err
+	}
+	group, groupErr := c.Get(ctx, groupID)
+	if groupErr != nil {
+		return fmt.Errorf("%w; reading the group back: %v", err, groupErr)
+	}
+	if group.Kind != KindGroup {
+		return fmt.Errorf("%w; %s is a %s, not a group", err, groupID, group.Kind)
+	}
+	groupIDs, membershipErr := c.groupIDsOf(ctx, memberID, true)
+	if membershipErr != nil {
+		return fmt.Errorf("%w; reading %s's groups back: %v", err, memberID, membershipErr)
+	}
+	if slices.Contains(groupIDs, groupID) {
+		return err
+	}
+	return nil
+}
+
+// writeRefusal is principal-store answering a write with a status that is not
+// 2xx. storeAnswered says the body is principal-store's own {"error":…}, not
+// Go's plain "404 page not found" for a route that does not exist.
+type writeRefusal struct {
+	method, path  string
+	status        int
+	statusText    string
+	body          string
+	storeAnswered bool
+}
+
+func (refusal *writeRefusal) Error() string {
+	return fmt.Sprintf("principal-store answered %s %s with %s: %s", refusal.method, refusal.path, refusal.statusText, refusal.body)
 }
 
 // write sends one request and decodes a 2xx answer into answer when it is not
@@ -77,7 +119,12 @@ func (c *Client) write(ctx context.Context, method, path string, body any, answe
 		return fmt.Errorf("read principal-store's answer to %s %s: %w", method, path, err)
 	}
 	if response.StatusCode/100 != 2 {
-		return fmt.Errorf("principal-store answered %s %s with %s: %s", method, path, response.Status, strings.TrimSpace(string(data)))
+		var parsed struct {
+			Error string `json:"error"`
+		}
+		storeAnswered := json.Unmarshal(data, &parsed) == nil && parsed.Error != ""
+		return &writeRefusal{method: method, path: path, status: response.StatusCode, statusText: response.Status,
+			body: strings.TrimSpace(string(data)), storeAnswered: storeAnswered}
 	}
 	if answer != nil {
 		if err := json.Unmarshal(data, answer); err != nil {
