@@ -38,6 +38,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 )
 
 // dumpNameLayout names each dump's folder; names sort in time order.
@@ -434,7 +435,9 @@ func (c connection) forDatabase(database string) (connection, error) {
 // going to the log. A failure names the tool and its exit.
 func run(ctx context.Context, connection connection, log io.Writer, tool string, arguments ...string) error {
 	command := exec.CommandContext(ctx, tool, arguments...)
-	command.Env = os.Environ()
+	// pg_dump and pg_restore need none of the server's secrets; the password
+	// they need goes in PGPASSWORD below.
+	command.Env = childprocessenv.EnvironmentWithoutServerSecrets()
 	if connection.password != "" {
 		command.Env = append(command.Env, "PGPASSWORD="+connection.password)
 	}
