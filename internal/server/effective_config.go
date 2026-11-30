@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -517,8 +518,12 @@ func (s *Server) noteRunAsGrants(ctx context.Context, sess *store.Session, setti
 func (s *Server) handleSessionEffectiveConfig(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	sess, err := s.store.GetSession(sessionID)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		writeJSONError(w, http.StatusNotFound, "session_not_found", fmt.Sprintf("no session %s", sessionID))
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "read_session", fmt.Sprintf("read session %s: %v", sessionID, err))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)

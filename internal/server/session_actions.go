@@ -54,7 +54,7 @@ const (
 func (s *Server) handleOfferSessionAction(w http.ResponseWriter, r *http.Request) {
 	session, err := s.store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	var offer msg.SessionActionOffer
@@ -121,7 +121,7 @@ func (s *Server) handleOfferSessionAction(w http.ResponseWriter, r *http.Request
 func (s *Server) handleListSessionActions(w http.ResponseWriter, r *http.Request) {
 	session, err := s.store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	actions, err := s.store.ListSessionActions(session.SessionID)
@@ -139,7 +139,7 @@ func (s *Server) handleListSessionActions(w http.ResponseWriter, r *http.Request
 func (s *Server) handleRunSessionAction(w http.ResponseWriter, r *http.Request) {
 	session, err := s.store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	actionID := r.PathValue("action_id")

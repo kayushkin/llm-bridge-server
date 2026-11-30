@@ -148,7 +148,7 @@ func (s *Server) handleGenerateImagesIntoSession(w http.ResponseWriter, r *http.
 	}
 	session, err := s.store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	request, failure := decodeImageGenerationRequest(r)

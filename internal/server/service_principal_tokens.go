@@ -282,7 +282,7 @@ func (s *Server) handleRecordSessionStarter(w http.ResponseWriter, r *http.Reque
 	}
 	session, err := s.store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	if session.PrincipalID == "" || request.PrincipalID == "" || request.PrincipalID == session.PrincipalID {

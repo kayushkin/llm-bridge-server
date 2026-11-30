@@ -53,7 +53,7 @@ func (s *Server) handleGetSnapshots(w http.ResponseWriter, r *http.Request) {
 
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 	// A session that never reached its harness has no harness id and so cannot

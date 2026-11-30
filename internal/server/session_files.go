@@ -38,7 +38,7 @@ func (s *Server) handleShareSessionFile(w http.ResponseWriter, r *http.Request) 
 	sessionID := r.PathValue("id")
 	session, err := s.store.GetSession(sessionID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, sessionID, err)
 		return
 	}
 	filename := r.URL.Query().Get("filename")
@@ -253,7 +253,7 @@ func (s *Server) shareFileIntoSession(session *store.Session, content io.Reader,
 func (s *Server) handleListSessionFiles(w http.ResponseWriter, r *http.Request) {
 	session, err := s.store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	files, err := s.store.ListSessionFiles(session.SessionID)
@@ -276,7 +276,7 @@ func (s *Server) handleSessionFileContent(w http.ResponseWriter, r *http.Request
 	}
 	session, err := s.store.GetSession(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, r.PathValue("id"), err)
 		return
 	}
 	file, err := s.store.GetSessionFile(session.SessionID, r.PathValue("file_id"))

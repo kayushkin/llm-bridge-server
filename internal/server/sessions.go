@@ -237,7 +237,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sess, err := s.store.GetSession(id)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, id, err)
 		return
 	}
 	writeJSON(w, sess)
@@ -757,7 +757,7 @@ func (s *Server) handleRenameSession(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 	s.broadcastDisplayNameChanged(bridgeID, sess.DisplayName)
@@ -768,7 +768,7 @@ func (s *Server) handleStopSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 	if err := s.stopSession(bridgeID); err != nil {
@@ -809,7 +809,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -960,7 +960,7 @@ func (s *Server) writeRefusalIfOverBudget(w http.ResponseWriter, bridgeID string
 func (s *Server) handleSessionEvents(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	if _, err := s.store.GetSession(bridgeID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1076,7 +1076,7 @@ func (s *Server) handleInterruptSession(w http.ResponseWriter, r *http.Request) 
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1119,7 +1119,7 @@ func (s *Server) handleResumeSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1178,7 +1178,7 @@ func (s *Server) handleCompactSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1202,7 +1202,7 @@ func (s *Server) handleForkSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	parent, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 
@@ -1323,7 +1323,7 @@ func (s *Server) handleConfigSession(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 

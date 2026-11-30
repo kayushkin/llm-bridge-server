@@ -39,7 +39,7 @@ func (s *Server) handleSwitchMode(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 

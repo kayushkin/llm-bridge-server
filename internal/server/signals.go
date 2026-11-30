@@ -200,7 +200,7 @@ func (s *Server) resolveSignalsForRequest(bridgeID, requestID string, decision p
 func (s *Server) handleListSessionSignals(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	if _, err := s.store.GetSession(bridgeID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 	filter, err := signalFilterFromQuery(r)

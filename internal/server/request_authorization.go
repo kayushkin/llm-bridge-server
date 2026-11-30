@@ -38,6 +38,7 @@ package server
 import (
 	"context"
 	"crypto/subtle"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1162,6 +1163,9 @@ func (s *Server) postingAgentOfRequest(r *http.Request, pattern string, rule rou
 		return requestCaller{}, &requestCredentialError{http.StatusInternalServerError, "route_rule_invalid", err.Error()}
 	}
 	session, err := s.store.GetSession(pathSessionID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return requestCaller{}, &requestCredentialError{http.StatusInternalServerError, "read_session", fmt.Sprintf("read session %s: %v", pathSessionID, err)}
+	}
 	if err != nil || session.SessionID != tokenSessionID {
 		return requestCaller{}, &requestCredentialError{http.StatusNotFound, "session_not_found", "session not found"}
 	}

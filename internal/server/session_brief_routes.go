@@ -26,7 +26,7 @@ import (
 func (s *Server) handleGetSessionBrief(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	if _, err := s.store.GetSession(sessionID); err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, sessionID, err)
 		return
 	}
 	view, err := s.store.GetSessionBriefView(sessionID)

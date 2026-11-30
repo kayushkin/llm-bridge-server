@@ -74,7 +74,7 @@ func (s *Server) handleCreateSessionSignal(w http.ResponseWriter, r *http.Reques
 	bridgeID := r.PathValue("id")
 	sess, err := s.store.GetSession(bridgeID)
 	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+		writeSessionReadError(w, bridgeID, err)
 		return
 	}
 
