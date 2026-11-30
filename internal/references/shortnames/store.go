@@ -4,7 +4,7 @@
 // never reads the record. Two rules hold every write: a path, once given, is
 // never handed to another record; and a record has one current name per
 // namespace, its older names still resolving.
-package shortnamestore
+package shortnames
 
 import (
 	"database/sql"

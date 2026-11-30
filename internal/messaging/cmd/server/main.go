@@ -10,16 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kayushkin/bus"
 	"github.com/kayushkin/llm-bridge/servicesettings"
-	"github.com/kayushkin/multichat/internal/api"
-	"github.com/kayushkin/multichat/internal/botaccounts"
-	"github.com/kayushkin/multichat/internal/config"
-	"github.com/kayushkin/multichat/internal/db"
-	"github.com/kayushkin/multichat/internal/discordbridge"
-	"github.com/kayushkin/multichat/internal/inbound"
-	"github.com/kayushkin/multichat/internal/matrix"
-	"github.com/kayushkin/multichat/internal/people"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/api"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/botaccounts"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordbridge"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/people"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -267,26 +265,12 @@ func main() {
 		}()
 	}
 
-	// Inbound: /sync -> messaging.inbound. Scheduler jobs with an
-	// event_trigger on that subject start agent sessions from it; the
-	// auto-reactor reacts to it here. Gated on NATS_URL because the bus is the
-	// contract; with it set, a bus that cannot be reached is fatal rather than
-	// a silent "inbound disabled". config.Load has already refused NATS_URL
-	// without the Matrix client.
-	var busClient *bus.Client
-	if natsURL := loaded.NATSURL; natsURL != "" {
-		busClient, err = bus.Connect(bus.Options{URL: natsURL, Name: "multichat"})
-		if err != nil {
-			log.Fatalf("NATS: %v", err)
-		}
-		if err := busClient.EnsureStreams(); err != nil {
-			log.Fatalf("NATS streams: %v", err)
-		}
-		log.Printf("NATS connected: %s", natsURL)
-		go (&inbound.SyncWorker{Matrix: matrixClient, Database: database, Bus: busClient}).Run()
-		go (&inbound.AutoReactor{Database: database, Bus: busClient, Matrix: matrixClient}).Run()
-	} else {
-		log.Println("NATS_URL not set: inbound messaging (sync worker, auto-reactor) is off")
+	// Inbound: this binary no longer links a NATS client, and the messages
+	// people send are kept by llm-bridge-server, which runs the sync worker
+	// and the auto-reactor in its own process. This standalone binary runs
+	// neither.
+	if loaded.NATSURL != "" {
+		log.Println("NATS_URL is set, but this build has no NATS client: the sync worker and the auto-reactor run in llm-bridge-server")
 	}
 
 	// Bot accounts: message-store's accounts of kind bot, each with a
@@ -300,12 +284,7 @@ func main() {
 			Tokens:       botaccounts.AuthStoreTokens{BaseURL: loaded.AuthStoreURL, Token: loaded.AuthStoreToken, HTTPClient: httpClient},
 			NewGateway:   botaccounts.NewDiscordGateway,
 			RefreshEvery: 10 * time.Minute, RetryEvery: 30 * time.Second, RetryAtMost: 10 * time.Minute,
-			PublishAttempts: 5, Sleep: time.Sleep, Now: time.Now,
-		}
-		if busClient != nil {
-			bots.Publisher = busClient
-		} else {
-			log.Println("bot accounts: NATS_URL not set, so what people send the bots is logged and not published")
+			DeliveryAttempts: 5, Sleep: time.Sleep, Now: time.Now,
 		}
 		router.SetBotAccounts(bots)
 		go bots.Run()

@@ -34,9 +34,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kayushkin/multichat/internal/discordbridge"
-	"github.com/kayushkin/multichat/internal/discordemoji"
-	"github.com/kayushkin/multichat/internal/discordhistory"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordbridge"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordemoji"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordhistory"
 )
 
 type discordIDList []string

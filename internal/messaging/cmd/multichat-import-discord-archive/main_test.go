@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kayushkin/multichat/internal/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
 )
 
 // The guild and portal columns the import reads, as in mautrix-discord's

@@ -32,9 +32,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kayushkin/multichat/internal/db"
-	"github.com/kayushkin/multichat/internal/discordbridge"
-	"github.com/kayushkin/multichat/internal/matrix"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordbridge"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 )
 
 type stringList []string

@@ -1,4 +1,4 @@
-package gmessageswebbridge
+package googlemessagesweb
 
 import (
 	"database/sql"

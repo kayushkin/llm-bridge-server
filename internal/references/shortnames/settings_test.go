@@ -1,4 +1,4 @@
-package shortnamestore
+package shortnames
 
 import (
 	"go/ast"

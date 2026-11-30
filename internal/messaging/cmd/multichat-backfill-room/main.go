@@ -15,10 +15,10 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge/servicesettings"
-	"github.com/kayushkin/multichat/internal/config"
-	"github.com/kayushkin/multichat/internal/db"
-	"github.com/kayushkin/multichat/internal/inbound"
-	"github.com/kayushkin/multichat/internal/matrix"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/db"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/inbound"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 )
 
 // roomList collects every -room flag.

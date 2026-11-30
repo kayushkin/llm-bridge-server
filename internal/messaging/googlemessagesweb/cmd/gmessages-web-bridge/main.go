@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	bridge "github.com/kayushkin/gmessages-web-bridge"
+	bridge "github.com/kayushkin/llm-bridge-server/internal/messaging/googlemessagesweb"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 

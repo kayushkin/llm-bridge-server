@@ -10,28 +10,28 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge/servicesettings"
-	shortnamestore "github.com/kayushkin/short-name-store"
+	"github.com/kayushkin/llm-bridge-server/internal/references/shortnames"
 )
 
 func main() {
-	settings, err := shortnamestore.NewSettingsRegistry(servicesettings.ProcessEnvironment())
+	settings, err := shortnames.NewSettingsRegistry(servicesettings.ProcessEnvironment())
 	if err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
-	addr := settings.String(shortnamestore.SettingListenAddress)
+	addr := settings.String(shortnames.SettingListenAddress)
 
-	store, err := shortnamestore.Open(settings.String(shortnamestore.SettingDataDirectory))
+	store, err := shortnames.Open(settings.String(shortnames.SettingDataDirectory))
 	if err != nil {
 		log.Fatalf("open store: %v", err)
 	}
 	defer store.Close()
 
 	mux := http.NewServeMux()
-	shortnamestore.RegisterHandlers(mux, store)
-	shortnamestore.RegisterSettingsHandler(mux, settings)
+	shortnames.RegisterHandlers(mux, store)
+	shortnames.RegisterSettingsHandler(mux, settings)
 
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

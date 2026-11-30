@@ -1,4 +1,4 @@
-package shortnamestore
+package shortnames
 
 // Namespace is a page that has short names under it.
 type Namespace struct {

@@ -15,8 +15,8 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge/servicesettings"
-	"github.com/kayushkin/multichat/internal/client"
-	"github.com/kayushkin/multichat/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/client"
+	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
