@@ -23,10 +23,10 @@
 #                    background drop-in, restarts the unit and starts the
 #                    paused units
 #   switch-callers   service principals and their tokens, scheduler jobs,
-#   switch-callers   service principals and their tokens, scheduler jobs,
 #                    tool rows, nginx, other units' drop-ins, other programs'
-#                    settings files (deploy.sh, run by start, installs the
-#                    job programs into bin)
+#                    settings files, nginx sites a repository renders from
+#                    those files (deploy.sh, run by start, installs the job
+#                    programs into bin)
 #   verify           read-only: the bridge, every route group, row counts,
 #                    units, and callers still naming an absorbed port
 #   rollback         back to the standalone services; says what it costs
@@ -67,7 +67,7 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE NGINX_SITE_INSTALL VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
 # RETIRED_KEYS name settings a newer script no longer reads, each with what
 # took its place, so a settings file that still sets one is refused rather
 # than half followed.
@@ -679,6 +679,18 @@ check_callers() {
   fi
 }
 
+# check_nginx_site_installers: each NGINX_SITE_INSTALL names a script that
+# switch-callers can run.
+check_nginx_site_installers() {
+  local record installer
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    installer="${FIELDS[0]}/${FIELDS[1]%% *}"
+    if [ -x "$installer" ]; then ok "nginx site installer $installer"; else block "nginx site installer $installer is missing or not executable"; fi
+  done < <(records NGINX_SITE_INSTALL)
+}
+
 # is_absorbed_repository: a repository the branch absorbed (FROZEN_REPOSITORY)
 # or one retired already (SKIP_REPOSITORY) is not a caller to switch.
 is_absorbed_repository() { # <name>
@@ -739,6 +751,7 @@ phase_check() {
   step "known blockers"; check_known_blockers
   step "scheduler job rewrites"; check_scheduler_job_rewrites
   step "deploy freeze"; check_freeze
+  step "nginx site installers"; check_nginx_site_installers
   step "callers"; check_callers
   say ""
   say "$FINDINGS_BLOCKING blocking, $FINDINGS_WARNING warnings"
@@ -1332,6 +1345,17 @@ restore_caller_files() {
   done < <(records CALLER_FILE_WRITE)
 }
 
+# install_nginx_site runs a repository's own site installer, which renders its
+# nginx site from a template and the settings file CALLER_FILE_WRITE wrote,
+# tests nginx and reloads it. The repository's deploy runs the same
+# installer, so a later deploy renders the same site; an NGINX_REPLACE edit
+# of a site a deploy reinstalls would be undone by the next deploy.
+install_nginx_site() { # <repository directory> <command, relative to it, with its arguments>
+  local -a command
+  read -ra command <<< "$2"
+  ( cd "$1" && "./${command[0]}" "${command[@]:1}" )
+}
+
 phase_switch_callers() {
   local record
   say "Callers for $(setting LANDING_NAME)"
@@ -1384,6 +1408,11 @@ phase_switch_callers() {
     split_fields "$record"
     plan_or_do "write ${FIELDS[0]} (mode ${FIELDS[1]}), read by its program at its next start or run" write_caller_file "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
   done < <(records CALLER_FILE_WRITE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "in ${FIELDS[0]}, run ${FIELDS[1]}: it renders the nginx site from the settings files written above, tests nginx and reloads it" install_nginx_site "${FIELDS[0]}" "${FIELDS[1]}"
+  done < <(records NGINX_SITE_INSTALL)
   [ -n "$CONFIRMED" ] && mark_done switch-callers
   finish_plan
 }
@@ -1570,6 +1599,14 @@ phase_rollback() {
       split_fields "$record"
       plan_or_do "restart ${FIELDS[1]} (${FIELDS[0]}), so it drops the settings switch-callers gave it" unit_command "${FIELDS[0]}" restart "${FIELDS[1]}"
     done < <(records DROP_IN_WRITE)
+    # The saved sites are back already; render each repository's site again
+    # from the settings file put back, so the two agree whatever was deployed
+    # since the backup.
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      plan_or_do "in ${FIELDS[0]}, run ${FIELDS[1]} again, so its nginx site follows the settings file put back" install_nginx_site "${FIELDS[0]}" "${FIELDS[1]}"
+    done < <(records NGINX_SITE_INSTALL)
   fi
   plan_or_do "start $(setting BRIDGE_UNIT) on the old binary" unit_command "$(setting BRIDGE_UNIT_SCOPE)" start "$(setting BRIDGE_UNIT)"
   while IFS= read -r record; do
