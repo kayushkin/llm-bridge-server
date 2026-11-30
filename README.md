@@ -1458,6 +1458,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/git-activity/commits/{mention...}` | One commit by a `<repo>@<sha>` mention, with its repo and maker | operator |
 | `GET` | `/git-activity/health` | `{"status":"ok"}` | operator |
 | `GET` | `/git-activity/ref-updates` | Ref updates by `repo_store_id`, `session_id`, `ref`, `since_unix_nano` and `limit`, newest first | operator |
+| `GET` | `/git-activity/repos/{repo_store_id}/branch-overlaps` | A repo's unmerged branches, the files each changes, and which pairs, or which branch and the default branch, would conflict; `format=text` for an agent | operator |
 | `GET` | `/git-activity/repos/{repo_store_id}/graph` | A repo's commit graph with each commit's maker and each branch's sessions | operator |
 | `GET` | `/git-activity/session-repos` | How many refs each session moved in each repo since `since_unix_nano` | operator |
 

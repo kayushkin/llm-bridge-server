@@ -82,8 +82,16 @@ type repoRegistry interface {
 // EnableRepositories serves repo-store and work-graph-store from their
 // modules. syncer is nil when this server cannot run gh, and then
 // POST /repos/repos/{id}/pull-requests/sync answers 503 with
-// syncerOffReason. main calls it once, before the server listens.
-func (s *Server) EnableRepositories(repoStore *repos.Store, syncer *repos.PullRequestSyncer, syncerOffReason string, workGraph *gitactivity.Store) {
+// syncerOffReason. main calls it once, before the server listens. It
+// refuses branch-overlaps bounds below 1.
+func (s *Server) EnableRepositories(repoStore *repos.Store, syncer *repos.PullRequestSyncer, syncerOffReason string, workGraph *gitactivity.Store) error {
+	maximumBranches := s.settings.Integer(config.SettingGitActivityBranchOverlapsMaximumBranches)
+	maximumFilesListed := s.settings.Integer(config.SettingGitActivityBranchOverlapsMaximumFilesListed)
+	if maximumBranches < 1 || maximumFilesListed < 1 {
+		return fmt.Errorf("%s (%d) and %s (%d) must each be at least 1",
+			config.SettingGitActivityBranchOverlapsMaximumBranches, maximumBranches,
+			config.SettingGitActivityBranchOverlapsMaximumFilesListed, maximumFilesListed)
+	}
 	repoStoreMux := http.NewServeMux()
 	repos.RegisterHandlers(repoStoreMux, repoStore)
 	if syncer != nil {
@@ -93,11 +101,13 @@ func (s *Server) EnableRepositories(repoStore *repos.Store, syncer *repos.PullRe
 	}
 	workGraphStoreMux := http.NewServeMux()
 	workGraphRepos := gitactivity.RepoStoreModule{Store: repoStore}
-	gitactivity.RegisterHandlers(workGraphStoreMux, &gitactivity.Handlers{Store: workGraph, RepoStore: workGraphRepos})
+	gitactivity.RegisterHandlers(workGraphStoreMux, &gitactivity.Handlers{Store: workGraph, RepoStore: workGraphRepos,
+		BranchOverlapsMaximumBranches: maximumBranches, BranchOverlapsMaximumFilesListed: maximumFilesListed})
 	s.repoRegistryForDeploys = repoStore
 	s.repositories.Store(&repositoryStores{repoStore: repoStoreMux, workGraphStore: workGraphStoreMux, repos: repoStore, workGraph: workGraph, workGraphRepos: workGraphRepos})
 	s.referenceReadable.repos.Store(repoStore)
 	s.referenceReadable.workGraph.Store(workGraph)
+	return nil
 }
 
 // EnableFiles serves file-store from its module, and makes the session
@@ -263,6 +273,7 @@ func (s *Server) registerRepositoriesAndReferencesRoutes() {
 	s.mux.HandleFunc("GET /git-activity/health", workGraphStore)
 	s.mux.HandleFunc("GET /git-activity/ref-updates", workGraphStore)
 	s.mux.HandleFunc("GET /git-activity/repos/{repo_store_id}/graph", workGraphStore)
+	s.mux.HandleFunc("GET /git-activity/repos/{repo_store_id}/branch-overlaps", workGraphStore)
 	s.mux.HandleFunc("GET /git-activity/activity", workGraphStore)
 	s.mux.HandleFunc("GET /git-activity/session-repos", workGraphStore)
 	s.mux.HandleFunc("GET /git-activity/commits/{mention...}", workGraphStore)

@@ -93,7 +93,9 @@ func enableRepositoriesAndReferences(ctx context.Context, cfg *config.Config, sr
 		log.Printf("repo-store: %s; stored pull requests stay readable, and no repo can be synced", syncerOffReason)
 	}
 	workGraph := gitactivity.New(workGraphStoreDB)
-	srv.EnableRepositories(repoStore, syncer, syncerOffReason, workGraph)
+	if err := srv.EnableRepositories(repoStore, syncer, syncerOffReason, workGraph); err != nil {
+		return fail(fmt.Errorf("work-graph-store: %w", err))
+	}
 	if pullRequestSyncEnabled {
 		interval := settings.Duration(config.SettingReposPullRequestSyncInterval)
 		if interval <= 0 {
