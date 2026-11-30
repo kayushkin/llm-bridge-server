@@ -103,6 +103,21 @@ read_settings() { # <file>
   done
   case "${SETTING[BRIDGE_UNIT_SCOPE]}" in user|system) ;; *) fail "BRIDGE_UNIT_SCOPE is user or system" ;; esac
   case "${SETTING[STANDALONE_UNIT_SCOPE]}" in user|system) ;; *) fail "STANDALONE_UNIT_SCOPE is user or system" ;; esac
+  case "${SETTING[STANDALONE_SERVICES_ON_THIS_HOST]:-yes}" in yes|no) ;; *) fail "STANDALONE_SERVICES_ON_THIS_HOST is yes or no" ;; esac
+  case "${SETTING[POSTGRES_UNIT_SCOPE]:-system}" in user|system) ;; *) fail "POSTGRES_UNIT_SCOPE is user or system" ;; esac
+}
+
+# standalone_services_here: no when the host runs none of the standalone
+# services and its sources are copies brought from the host being landed (a
+# rehearsal). Then no store unit is looked for, stopped or started again, and
+# the bridge unit is stopped only once it exists.
+standalone_services_here() { [ "${SETTING[STANDALONE_SERVICES_ON_THIS_HOST]:-yes}" = yes ]; }
+
+# as_owner_of_scope <scope> <command…>: runs the command as root for system
+# units' files, and as this user for user units' files.
+as_owner_of_scope() {
+  local scope="$1"; shift
+  if [ "$scope" = system ]; then sudo -n "$@"; else "$@"; fi
 }
 
 setting() { printf '%s' "${SETTING[$1]:-}"; }
@@ -425,7 +440,9 @@ check_tools() {
   for tool in bash sqlite3 psql jq curl systemctl df stat awk sed grep; do
     if command -v "$tool" >/dev/null 2>&1; then ok "$tool is installed"; else block "$tool is not installed"; fi
   done
-  if [ "$(setting BRIDGE_UNIT_SCOPE)" = system ] || [ "$(setting STANDALONE_UNIT_SCOPE)" = system ]; then
+  if [ "$(setting BRIDGE_UNIT_SCOPE)" = system ] || { standalone_services_here && [ "$(setting STANDALONE_UNIT_SCOPE)" = system ]; } ||
+    { [ -n "$(setting POSTGRES_UNIT)" ] && [ "${SETTING[POSTGRES_UNIT_SCOPE]:-system}" = system ]; } ||
+    { [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ] && [ -z "$(setting POSTGRES_SUPERUSER_URL_FILE)" ]; }; then
     if sudo -n true 2>/dev/null; then ok "sudo works without a password"; else block "sudo -n fails, and system units need it"; fi
   fi
   if [ -n "${LLM_BRIDGE_SESSION_ID:-}" ]; then
@@ -515,7 +532,7 @@ check_store_sources() {
       block "$STORE_NAME: sqlite3 cannot read $path"
     fi
   done < <(source_entries)
-  if [ -n "$STORE_UNIT" ]; then
+  if [ -n "$STORE_UNIT" ] && standalone_services_here; then
     if unit_exists "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT"; then
       ok "$STORE_NAME: unit $STORE_UNIT is $(unit_state "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT")"
     else
@@ -769,7 +786,7 @@ backup_store() {
   local flag path copy scope
   [ -n "$STORE_SOURCES" ] || return 0
   scope="$(setting STANDALONE_UNIT_SCOPE)"
-  if [ -n "$STORE_UNIT" ] && [ "$(unit_state "$scope" "$STORE_UNIT")" = active ]; then
+  if [ -n "$STORE_UNIT" ] && standalone_services_here && [ "$(unit_state "$scope" "$STORE_UNIT")" = active ]; then
     if [ -n "$CONFIRMED" ]; then fail "$STORE_UNIT is running: a copy now would miss its later writes; run stop-standalone first"; fi
     say "  note: $STORE_UNIT is running now; stop-standalone must come first"
   fi
@@ -800,12 +817,20 @@ backup_configuration() {
 }
 
 copy_configuration() { # <target>
+  local scope
+  scope="$(setting BRIDGE_UNIT_SCOPE)"
   mkdir -p "$1"
-  sudo -n cp -a "$(setting BRIDGE_DROP_IN_DIRECTORY)" "$1/bridge-drop-ins" || return 1
-  if [ -n "$(setting BRIDGE_BINARY)" ] && [ -f "$(setting BRIDGE_BINARY)" ]; then sudo -n cp -a "$(setting BRIDGE_BINARY)" "$1/bridge-binary" || return 1; fi
+  # A bridge never started on this host (a rehearsal's first run) has no
+  # drop-in folder yet; an empty copy says so to rollback.
+  if [ -d "$(setting BRIDGE_DROP_IN_DIRECTORY)" ] || as_owner_of_scope "$scope" test -d "$(setting BRIDGE_DROP_IN_DIRECTORY)"; then
+    as_owner_of_scope "$scope" cp -a "$(setting BRIDGE_DROP_IN_DIRECTORY)" "$1/bridge-drop-ins" || return 1
+  else
+    mkdir -p "$1/bridge-drop-ins" || return 1
+  fi
+  if [ -n "$(setting BRIDGE_BINARY)" ] && [ -f "$(setting BRIDGE_BINARY)" ]; then as_owner_of_scope "$scope" cp -a "$(setting BRIDGE_BINARY)" "$1/bridge-binary" || return 1; fi
   if [ -n "$(setting NGINX_SITES_DIRECTORY)" ] && [ -d "$(setting NGINX_SITES_DIRECTORY)" ]; then sudo -n cp -aL "$(setting NGINX_SITES_DIRECTORY)" "$1/nginx-sites" || return 1; fi
   if [ -n "$(setting CALLER_UNIT_DIRECTORY)" ] && [ -d "$(setting CALLER_UNIT_DIRECTORY)" ]; then cp -a "$(setting CALLER_UNIT_DIRECTORY)" "$1/caller-units" || return 1; fi
-  sudo -n chown -R "$(id -u):$(id -g)" "$1"
+  if [ "$scope" = system ] || [ -d "$1/nginx-sites" ]; then sudo -n chown -R "$(id -u):$(id -g)" "$1" || return 1; fi
   chmod 700 "$1"
 }
 
@@ -859,14 +884,30 @@ phase_stop_standalone() {
     [ "$FINDINGS_BLOCKING" -eq 0 ] || { check_healthcheck; fail "healthcheck would start these units again; take them out first"; }
   fi
   say "Stopping the $GROUP group for $(setting LANDING_NAME)"
+  if [ "$GROUP" = after ] && ! standalone_services_here; then
+    say "  this host runs no standalone service (STANDALONE_SERVICES_ON_THIS_HOST=no): its sources are copies, so no store unit stops"
+    [ -n "$CONFIRMED" ] && mark_done "stop-$GROUP"
+    finish_plan
+    return
+  fi
   if [ "$GROUP" = before ]; then
     while IFS= read -r record; do
       [ -n "$record" ] || continue
       split_fields "$record"
       plan_or_do "pause ${FIELDS[0]} (${FIELDS[1]})" unit_command "${FIELDS[1]}" stop "${FIELDS[0]}"
     done < <(records PAUSE_UNIT)
-    say "  The bridge stops next. Every bridge session ends, this one too if it runs inside one."
-    plan_or_do "stop $(setting BRIDGE_UNIT) ($(setting BRIDGE_UNIT_SCOPE))" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
+    if standalone_services_here || unit_exists "$(setting BRIDGE_UNIT_SCOPE)" "$(setting BRIDGE_UNIT)"; then
+      say "  The bridge stops next. Every bridge session ends, this one too if it runs inside one."
+      plan_or_do "stop $(setting BRIDGE_UNIT) ($(setting BRIDGE_UNIT_SCOPE))" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
+    else
+      say "  no unit $(setting BRIDGE_UNIT) on this host yet, so no bridge to stop"
+    fi
+    if ! standalone_services_here; then
+      say "  this host runs no standalone service (STANDALONE_SERVICES_ON_THIS_HOST=no): its sources are copies, so no store unit stops"
+      [ -n "$CONFIRMED" ] && mark_done "stop-$GROUP"
+      finish_plan
+      return
+    fi
     while IFS= read -r record; do
       [ -n "$record" ] || continue
       split_fields "$record"
@@ -930,7 +971,7 @@ run_import() {
 import_store() {
   [ -n "$STORE_COMMAND" ] || return 0
   if is_done "import-$STORE_NAME"; then say "  done before: $STORE_NAME ($(cat "$(state_directory)/done/import-$STORE_NAME"))"; return 0; fi
-  if [ -n "$CONFIRMED" ] && [ -n "$STORE_UNIT" ] && [ "$(unit_state "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT")" = active ]; then
+  if [ -n "$CONFIRMED" ] && [ -n "$STORE_UNIT" ] && standalone_services_here && [ "$(unit_state "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT")" = active ]; then
     fail "$STORE_UNIT still runs; stop it before importing $STORE_NAME"
   fi
   plan_or_do "import $STORE_NAME with $STORE_COMMAND into schema(s) $STORE_SCHEMAS" run_import
@@ -993,8 +1034,8 @@ write_postgres_configuration() {
       split_fields "$record"
       printf "%s = '%s'\n" "${FIELDS[0]}" "${FIELDS[1]}"
     done < <(records POSTGRES_SETTING)
-  } | write_root_file "$(setting POSTGRES_CONFIGURATION_FILE)" 644 || return 1
-  sudo -n systemctl restart "$(setting POSTGRES_UNIT)" || return 1
+  } | write_user_or_root_file "${SETTING[POSTGRES_UNIT_SCOPE]:-system}" "$(setting POSTGRES_CONFIGURATION_FILE)" 644 || return 1
+  unit_command "${SETTING[POSTGRES_UNIT_SCOPE]:-system}" restart "$(setting POSTGRES_UNIT)" || return 1
   local deadline=$((SECONDS + 60))
   until postgres_query 'SELECT 1' >/dev/null 2>&1; do
     [ "$SECONDS" -lt "$deadline" ] || { say "Postgres does not answer after its restart"; return 1; }
@@ -1006,12 +1047,19 @@ write_postgres_configuration() {
 }
 
 # grant_createdb lets the login the bridge uses create databases, which only
-# a superuser may grant, so it runs as the cluster's postgres account.
+# a superuser may grant: as the superuser POSTGRES_SUPERUSER_URL_FILE names
+# (a cluster this user runs), or else as the cluster's postgres account.
 grant_createdb() {
-  local login
+  local login superuser_url_file
   login="$(postgres_query 'SELECT current_user')" || return 1
   [[ "$login" =~ ^[a-z_][a-z0-9_]*$ ]] || { say "the login name $login is not a plain name"; return 1; }
-  sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB"
+  superuser_url_file="$(setting POSTGRES_SUPERUSER_URL_FILE)"
+  if [ -n "$superuser_url_file" ]; then
+    [ -r "$superuser_url_file" ] || { say "cannot read POSTGRES_SUPERUSER_URL_FILE $superuser_url_file"; return 1; }
+    psql -X -q -v ON_ERROR_STOP=1 -d "$(head -n 1 "$superuser_url_file")" -c "ALTER ROLE $login CREATEDB"
+  else
+    sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB"
+  fi
 }
 
 remove_refused_variables() { # <drop-in file name>
@@ -1659,10 +1707,12 @@ restore_configuration() {
   local saved
   saved="$(state_directory)/configuration-before"
   [ -d "$saved" ] || { say "no saved configuration in $saved"; return 1; }
-  sudo -n rm -rf "$(setting BRIDGE_DROP_IN_DIRECTORY)" || return 1
-  sudo -n cp -a "$saved/bridge-drop-ins" "$(setting BRIDGE_DROP_IN_DIRECTORY)" || return 1
-  sudo -n chown -R root:root "$(setting BRIDGE_DROP_IN_DIRECTORY)"
-  if [ -f "$saved/bridge-binary" ]; then sudo -n install -m 755 "$saved/bridge-binary" "$(setting BRIDGE_BINARY)" || return 1; fi
+  local scope
+  scope="$(setting BRIDGE_UNIT_SCOPE)"
+  as_owner_of_scope "$scope" rm -rf "$(setting BRIDGE_DROP_IN_DIRECTORY)" || return 1
+  as_owner_of_scope "$scope" cp -a "$saved/bridge-drop-ins" "$(setting BRIDGE_DROP_IN_DIRECTORY)" || return 1
+  if [ "$scope" = system ]; then sudo -n chown -R root:root "$(setting BRIDGE_DROP_IN_DIRECTORY)" || return 1; fi
+  if [ -f "$saved/bridge-binary" ]; then as_owner_of_scope "$scope" install -m 755 "$saved/bridge-binary" "$(setting BRIDGE_BINARY)" || return 1; fi
   if [ -d "$saved/nginx-sites" ]; then
     local site
     for site in "$saved/nginx-sites"/*; do
@@ -1710,6 +1760,7 @@ restore_programs() {
 
 start_store_unit() {
   [ -n "$STORE_UNIT" ] || return 0
+  standalone_services_here || return 0
   plan_or_do "enable and start $STORE_UNIT" unit_command "$(setting STANDALONE_UNIT_SCOPE)" enable --now "$STORE_UNIT"
 }
 
@@ -1744,8 +1795,10 @@ phase_rollback() {
     plan_or_do "reload the $(setting STANDALONE_UNIT_SCOPE) unit files" unit_command "$(setting STANDALONE_UNIT_SCOPE)" daemon-reload
   fi
   each_store start_store_unit
+  standalone_services_here || say "  this host runs no standalone service (STANDALONE_SERVICES_ON_THIS_HOST=no), so no store unit starts again"
   while IFS= read -r record; do
     [ -n "$record" ] || continue
+    standalone_services_here || continue
     split_fields "$record"
     plan_or_do "enable and start ${FIELDS[0]}" unit_command "$(setting STANDALONE_UNIT_SCOPE)" enable --now "${FIELDS[0]}"
   done < <(records UNIT_TO_STOP)
@@ -1766,7 +1819,11 @@ phase_rollback() {
       plan_or_do "in ${FIELDS[0]}, run ${FIELDS[1]} again, so its nginx site follows the settings file put back" install_nginx_site "${FIELDS[0]}" "${FIELDS[1]}"
     done < <(records NGINX_SITE_INSTALL)
   fi
-  plan_or_do "start $(setting BRIDGE_UNIT) on the old binary" unit_command "$(setting BRIDGE_UNIT_SCOPE)" start "$(setting BRIDGE_UNIT)"
+  if standalone_services_here || [ -f "$(state_directory)/configuration-before/bridge-binary" ]; then
+    plan_or_do "start $(setting BRIDGE_UNIT) on the old binary" unit_command "$(setting BRIDGE_UNIT_SCOPE)" start "$(setting BRIDGE_UNIT)"
+  else
+    say "  no bridge ran on this host before the landing (backup kept no binary), so none starts again"
+  fi
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
