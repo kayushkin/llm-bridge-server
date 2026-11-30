@@ -6,8 +6,11 @@
 //	message-import-skype -log skype-log.txt.gz -time-zone America/Chicago -self me_x \
 //	    -people skype-people.json -dry-run
 //
-// -people is a JSON object from Skype name to people-store id. The store's
-// address is MESSAGE_STORE_URL.
+// -people is a JSON object from Skype name to people-store id. message-store
+// answers inside llm-bridge-server, at its /messages address, reached through
+// recordsaccess's three settings: LLM_BRIDGE_URL,
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID
+// (whose messages are imported).
 package main
 
 import (
@@ -23,6 +26,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/importclient"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages/internal/skypelog"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -54,7 +58,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
 		os.Exit(1)
 	}
-	if err := run(*logPath, *timeZone, *self, *peoplePath, *earliestYear, settings.String(messages.SettingStoreURL), *dryRun, os.Stdout); err != nil {
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
+		os.Exit(1)
+	}
+	if err := run(*logPath, *timeZone, *self, *peoplePath, *earliestYear, access.StoreURL(recordsaccess.MessagesPath), *dryRun, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
 		os.Exit(1)
 	}

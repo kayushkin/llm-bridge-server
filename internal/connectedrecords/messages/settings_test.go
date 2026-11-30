@@ -64,3 +64,23 @@ func TestEveryEnvironmentVariableTheServiceReadsIsDeclared(t *testing.T) {
 		t.Fatalf("the scan read %d files; it is not looking at the service", filesRead)
 	}
 }
+
+// TestTheImportersReachEveryStoreThroughTheBridge holds the importers to
+// llm-bridge-server's address, its credential and the records' owner, never a
+// standalone store's address.
+func TestTheImportersReachEveryStoreThroughTheBridge(t *testing.T) {
+	declared := map[string]bool{}
+	for _, definition := range ImporterSettingDefinitions() {
+		declared[definition.EnvironmentVariable] = true
+	}
+	for _, variable := range []string{"LLM_BRIDGE_URL", "LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN", "LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID"} {
+		if !declared[variable] {
+			t.Errorf("the importers do not declare %s", variable)
+		}
+	}
+	for _, variable := range []string{"MESSAGE_STORE_URL", "PHOTO_STORE_URL", "JOURNAL_STORE_URL", "PEOPLE_STORE_URL", "MULTICHAT_URL", "MULTICHAT_TOKEN"} {
+		if declared[variable] {
+			t.Errorf("the importers still declare %s, which reached a standalone store", variable)
+		}
+	}
+}

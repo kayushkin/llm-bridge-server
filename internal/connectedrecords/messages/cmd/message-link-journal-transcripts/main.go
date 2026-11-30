@@ -5,7 +5,11 @@
 //
 //	message-link-journal-transcripts -source skype -source discord-package -source facebook-messenger
 //
-// The addresses are JOURNAL_STORE_URL and MESSAGE_STORE_URL.
+// journal-store and message-store answer inside llm-bridge-server, at its
+// /journal and /messages addresses, reached through recordsaccess's three
+// settings: LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
+// LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID (whose transcripts and conversation
+// days are linked).
 package main
 
 import (
@@ -21,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/messages"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -52,8 +57,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
 		os.Exit(1)
 	}
-	linker := &linker{journalURL: strings.TrimRight(settings.String(messages.SettingJournalStoreURL), "/"),
-		storeURL: strings.TrimRight(settings.String(messages.SettingStoreURL), "/"), http: &http.Client{Timeout: 5 * time.Minute}}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", importerName, err)
+		os.Exit(1)
+	}
+	linker := &linker{journalURL: access.StoreURL(recordsaccess.JournalPath),
+		storeURL: access.StoreURL(recordsaccess.MessagesPath), http: &http.Client{Timeout: 5 * time.Minute}}
 	failed := false
 	for _, source := range journalSources {
 		if err := linker.link(source, *dryRun, *showUnmatched, os.Stdout); err != nil {

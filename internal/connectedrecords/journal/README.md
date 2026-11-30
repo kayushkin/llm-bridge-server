@@ -78,10 +78,14 @@ go test ./internal/connectedrecords/journal/...
 ## Importing
 
 Every importer writes private entries, takes `-dry-run` to ask the store what
-it would do without writing, and `-h` for its flags. They are HTTP clients:
-by default they call the standalone store's old address,
-`http://127.0.0.1:8322`, and a URL flag (`-store-url` or `-journal-store-url`)
-points them elsewhere.
+it would do without writing, and `-h` for its flags. They are HTTP clients of
+llm-bridge-server: journal-store and every other store they read answer there
+under their own prefix (`/journal/`, `/messages/`, `/calendar/`, `/people/`).
+Each reads three settings from the environment: `LLM_BRIDGE_URL` (default
+`http://localhost:8160`), `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN` (an
+administrator's service principal token, sent as the bearer) and
+`LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID` (the principal whose journal it
+writes, sent as `owner_principal_id` on every call).
 
 ```sh
 journal-import-files -time-zone Europe/Lisbon -dry-run <directory>
