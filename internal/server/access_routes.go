@@ -288,6 +288,7 @@ func (s *Server) registerAccessRoutes() {
 
 	// sign-in-store.
 	s.mux.HandleFunc("GET /sign-in/health", s.signInStoreRoute((*signin.Handlers).Health))
+	s.mux.HandleFunc("GET /sign-in/settings", s.handleSignInStoreSettings)
 	s.mux.HandleFunc("POST /sign-in/link-requests", s.signInStoreRoute((*signin.Handlers).RequestLink))
 	s.mux.HandleFunc("POST /sign-in/redeem", s.signInStoreRoute((*signin.Handlers).Redeem))
 	s.mux.HandleFunc("GET /sign-in/session", s.signInStoreRoute((*signin.Handlers).CurrentSession))

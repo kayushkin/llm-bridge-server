@@ -520,6 +520,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /permissions/audit":         {routeGroupPermissionStore, "Verdicts given, newest first"},
 	// sign-in-store, mounted in this process.
 	"GET /sign-in/health":                            {routeGroupSignInStore, "`{\"status\":\"ok\"}`"},
+	"GET /sign-in/settings":                          {routeGroupSignInStore, "Sign-in's settings under standalone sign-in-store's keys (`sign_in_page_url`, `cookie_domain`, …), as its GET /settings answered"},
 	"POST /sign-in/link-requests":                    {routeGroupSignInStore, "Send a sign-in link to a person's own chat; the same answer whether or not they have an account"},
 	"POST /sign-in/redeem":                           {routeGroupSignInStore, "Spend a link's secret and open a session cookie"},
 	"GET /sign-in/session":                           {routeGroupSignInStore, "Who the browser's `sign_in_session` cookie signs in as"},

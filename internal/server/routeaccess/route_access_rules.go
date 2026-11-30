@@ -698,6 +698,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /permissions/audit":         permissionStoreOperatorRoute,
 	// sign-in-store, mounted in this process.
 	"GET /sign-in/health":                            OpenRoute("says sign-in-store answers, nothing about anyone"),
+	"GET /sign-in/settings":                          OpenRoute("the sign-in page address and cookie domain every signed-out page shows, and ids; no secret, and sites that check sign-in read it with no credential, as standalone sign-in-store served it"),
 	"POST /sign-in/link-requests":                    signInStoreBrowserRoute,
 	"POST /sign-in/redeem":                           signInStoreBrowserRoute,
 	"GET /sign-in/session":                           signInStoreBrowserRoute,

@@ -777,6 +777,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sign-in/session` | Who the browser's `sign_in_session` cookie signs in as | anyone |
 | `GET` | `/sign-in/sessions` | Sign-in sessions, newest first | operator |
 | `POST` | `/sign-in/sessions/{id}/revoke` | End a sign-in session, as the calling administrator | operator |
+| `GET` | `/sign-in/settings` | Sign-in's settings under standalone sign-in-store's keys (`sign_in_page_url`, `cookie_domain`, …), as its GET /settings answered | anyone |
 | `GET` | `/sign-in/sign-in-links` | Sign-in links made, newest first | operator |
 | `POST` | `/sign-in/sign-in-links` | Make a one-time sign-in link for a principal, as the calling administrator | operator |
 | `POST` | `/sign-in/sign-out` | End the browser's session | anyone |
