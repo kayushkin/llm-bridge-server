@@ -655,3 +655,70 @@ func TestCheckSaysWhetherAJobStillHoldsTheTextItsRewriteWasWrittenAgainst(t *tes
 		}
 	}
 }
+
+// importOneMadeUpStore sets the made-up host up to import one store, skills,
+// whose copy holds 5 seed_file_versions and 2 skills, with an importer that
+// prints importerReport and a Postgres that then holds 2 of each. It runs
+// `import --yes` and answers the output and the store's done record.
+func importOneMadeUpStore(t *testing.T, importerReport string) (string, string) {
+	t.Helper()
+	requirePrograms(t, "bash", "sqlite3", "jq")
+	root, settings := madeUpHost(t)
+	onlyRecords(t, settings)
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(content)+"\nSTORE=skills :: skill-store.service :: before :: import-skills :: "+
+		filepath.Join(root, "data", "skill-store.db")+" ::  :: skills :: 18301 :: \n", 0o600)
+	makeSQLite(t, filepath.Join(root, "backups", "skills", "skill-store.db"), "CREATE TABLE skills (id INTEGER); CREATE TABLE seed_file_versions (id INTEGER);"+
+		" INSERT INTO skills VALUES (1), (2); INSERT INTO seed_file_versions VALUES (1), (2), (3), (4), (5);")
+	writeFile(t, filepath.Join(root, "bin", "llm-bridge-server"), "#!/bin/sh\necho 'a line on stderr' >&2\ncat <<'REPORT'\n"+importerReport+"\nREPORT\n", 0o755)
+	writeFile(t, filepath.Join(root, "stubs", "psql"), `#!/bin/sh
+# Stand-in psql for a Postgres that holds the skills schema, 2 rows a table.
+query=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = -c ]; then query="$2"; shift; fi
+  shift
+done
+case "$query" in
+  *to_regclass*) echo t ;;
+  *nspowner*) echo skills ;;
+  *"count(*)"*) echo 2 ;;
+  *) echo "stand-in psql got a query it does not know: $query" >&2; exit 1 ;;
+esac
+`, 0o755)
+	output, err := runLanding(t, root, "import", settings, "--yes")
+	if err != nil {
+		t.Fatalf("import: %v\n%s", err, output)
+	}
+	done, err := os.ReadFile(filepath.Join(root, "state", "done", "import-skills"))
+	if err != nil {
+		t.Fatalf("no done record: %v\n%s", err, output)
+	}
+	return output, string(done)
+}
+
+// import-skills drops repeated seed file versions and says how many in its
+// JSON; the count check takes those as meant, and only those.
+func TestImportCountsRowsTheImporterReportsDroppingOnPurpose(t *testing.T) {
+	output, done := importOneMadeUpStore(t, "{\n  \"seed_file_versions\": 2,\n  \"rows_dropped_on_purpose\": {\n    \"seed_file_versions\": 3\n  }\n}")
+	if !strings.Contains(output, "= 2 + 3 the import dropped on purpose") || !strings.Contains(done, "counts equal") {
+		t.Fatalf("the declared drop was not accepted (done: %s)\n%s", done, output)
+	}
+}
+
+func TestImportStillFlagsRowsTheImporterDidNotReportDropping(t *testing.T) {
+	for name, report := range map[string]string{
+		"too few declared": "{\n  \"rows_dropped_on_purpose\": {\n    \"seed_file_versions\": 2\n  }\n}",
+		"none declared":    "{\n  \"seed_file_versions\": 2\n}",
+		"no JSON at all":   "imported",
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, done := importOneMadeUpStore(t, report)
+			if !strings.Contains(output, "DIFFERS: 2 in Postgres") || !strings.Contains(done, "counts DIFFER") {
+				t.Fatalf("a drop the importer did not account for passed (done: %s)\n%s", done, output)
+			}
+		})
+	}
+}

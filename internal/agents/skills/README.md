@@ -32,11 +32,23 @@ grant-store hold skill ids, and runners hold version ids from the manifest.
 
 ## Moving a standalone store in
 
-`ImportStandaloneDatabase` copies every row of a standalone `skill-store.db`
+`ImportStandaloneDatabase` copies the rows of a standalone `skill-store.db`
 into an empty module, keeping every id, time, NULL and byte, in one
 transaction, and numbers on after the highest id the standalone store handed
 out. It copies rows only: point the server's data and install directories at
 the standalone store's folders so the imported rows find their files.
+
+It drops repeats from `seed_file_versions`. Runners built before the base64 fix
+sent a binary seed file back damaged on every reconcile, and the standalone
+store recorded each flip as a new version: one file held tens of thousands of
+rows of two contents. For each (skill, relpath) the import keeps the first row
+of each distinct content, the newest row (what the manifest hands a runner),
+and any row `machine_seed_state.last_pushed_version_id` points at. Nothing else
+holds a version id: runners fetch `/versions/{id}/content` only for ids from
+the current manifest. It tells contents apart by their bytes, and stops on a
+row whose bytes do not hash to its recorded sha256. Its JSON lists each file's
+rows read, distinct contents, kept and dropped, and `rows_dropped_on_purpose`,
+which the landing script's count check subtracts.
 
 ## Seed sources
 
