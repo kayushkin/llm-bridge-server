@@ -43,6 +43,25 @@ func TestModelStoreRoutesServeTheRegistryUnderThePrefix(t *testing.T) {
 	}
 }
 
+// The standalone server's removed routes still answer 410 with its reason
+// under the prefix, because kayushkin.com's model page relays them.
+func TestModelStoreRemovedRoutesAnswerGoneUnderThePrefix(t *testing.T) {
+	gated := newGatedTestServer(t, nil)
+	for _, route := range []struct{ method, path, reason string }{
+		{"GET", "/models/api/credentials", "credentials moved to auth-store"},
+		{"POST", "/models/api/credentials/toggle", "credentials moved to auth-store"},
+		{"POST", "/models/api/models/test", "live model testing was removed"},
+	} {
+		response := gated.requestAsServiceWithJSON(t, route.method, route.path, map[string]any{})
+		if route.method == "GET" {
+			response = gated.requestAsService(t, route.method, route.path)
+		}
+		if response.Code != http.StatusGone || !strings.Contains(response.Body.String(), route.reason) {
+			t.Errorf("%s %s = %d %s, want 410 naming %q", route.method, route.path, response.Code, response.Body, route.reason)
+		}
+	}
+}
+
 // A runner reaches agent-store's four seed routes in this process with its
 // bearer token, and no other agent-store route through /api/agent-store/.
 func TestAgentStoreSeedRoutesAnswerARunnerInProcess(t *testing.T) {

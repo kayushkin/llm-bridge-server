@@ -18,9 +18,13 @@ import (
 //	GET  /api/roles/{role}         the role's first model, resolved
 //	GET  /api/roles/{role}/models  every model in the role's list, in the order to try them
 //	GET  /api/health               liveness
+//	GET  /api/credentials          410: credentials moved to auth-store
+//	POST /api/credentials/toggle   410: credentials moved to auth-store
+//	POST /api/models/test          410: live model testing was removed
 //
-// The standalone server's 410 answers for its removed credential and test
-// routes are not carried over: nothing calls those paths under the prefix.
+// The three 410 routes answer as the standalone server did, because a caller
+// still names them (kayushkin.com's model page relays all three) and should
+// read why they are gone rather than a 404 that looks like a wrong address.
 type Handlers struct {
 	store *Store
 }
@@ -135,6 +139,18 @@ func (h *Handlers) Health(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, map[string]any{"ok": true})
 }
 
+// CredentialsGone answers GET /api/credentials and POST
+// /api/credentials/toggle with the standalone server's 410.
+func (h *Handlers) CredentialsGone(w http.ResponseWriter, r *http.Request) {
+	httpError(w, "credentials moved to auth-store on :8303; this route is gone", http.StatusGone)
+}
+
+// ModelTestGone answers POST /api/models/test with the standalone server's
+// 410.
+func (h *Handlers) ModelTestGone(w http.ResponseWriter, r *http.Request) {
+	httpError(w, "live model testing was removed with the legacy server; this route is gone", http.StatusGone)
+}
+
 // Register mounts every route on mux under prefix, which is "" for a mux of
 // the registry's own and "/models" in the bridge.
 func (h *Handlers) Register(mux *http.ServeMux, prefix string) {
@@ -145,6 +161,9 @@ func (h *Handlers) Register(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc("GET "+prefix+"/api/roles/{role}", h.GetRole)
 	mux.HandleFunc("GET "+prefix+"/api/roles/{role}/models", h.GetRoleModels)
 	mux.HandleFunc("GET "+prefix+"/api/health", h.Health)
+	mux.HandleFunc("GET "+prefix+"/api/credentials", h.CredentialsGone)
+	mux.HandleFunc("POST "+prefix+"/api/credentials/toggle", h.CredentialsGone)
+	mux.HandleFunc("POST "+prefix+"/api/models/test", h.ModelTestGone)
 }
 
 func httpError(w http.ResponseWriter, message string, code int) {

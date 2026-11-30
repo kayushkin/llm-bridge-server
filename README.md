@@ -796,8 +796,11 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/models/api/credentials` | 410: credentials moved to auth-store, as the standalone answered | operator |
+| `POST` | `/models/api/credentials/toggle` | 410: credentials moved to auth-store, as the standalone answered | operator |
 | `GET` | `/models/api/health` | `{"ok":true}` | operator |
 | `GET` | `/models/api/models` | Every model with its health and aliases, by priority then id | operator |
+| `POST` | `/models/api/models/test` | 410: live model testing was removed, as the standalone answered | operator |
 | `POST` | `/models/api/models/toggle` | Switch a model on or off: `{"model","enabled"}` | operator |
 | `GET` | `/models/api/roles` | Each role's first model, each role's list, and the canonical roles | operator |
 | `POST` | `/models/api/roles` | Set a role's first model (`model`) or its whole list (`models`) | operator |
