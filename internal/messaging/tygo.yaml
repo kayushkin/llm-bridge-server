@@ -1,0 +1,39 @@
+# TypeScript types generated from multichat's Go wire types. The Go structs
+# are the source of truth; ts/ is a render of them. Regenerate with
+# ./generate-ts.sh after changing a wire type. Rendered: the message log,
+# the auto-reaction rules, the Discord
+# bridge status (bridge-ui's Discord page), conversation links and
+# conversation visibility (its Conversations page) and the awaiting-reply
+# list (its Waiting on you page); ts/index.ts re-exports them all.
+# multichat has no frontend of its own; bridge-ui reads these. tygo keeps one entry per Go
+# package, so each package renders to one file.
+packages:
+  - path: "github.com/kayushkin/multichat/internal/db"
+    output_path: "ts/db.ts"
+    type_mappings:
+      "time.Time": "string"
+    optional_type: "null"
+    include_files:
+      - "message_log.go"
+      - "emoji.go"
+      - "conversation_links.go"
+      - "auto_reactions.go"
+      - "conversation_visibility.go"
+      - "awaiting_reply.go"
+  - path: "github.com/kayushkin/multichat/internal/discordbridge"
+    output_path: "ts/discord_status.ts"
+    type_mappings:
+      "time.Time": "string"
+    optional_type: "null"
+    include_files:
+      - "status.go"
+  - path: "github.com/kayushkin/multichat/internal/awaitingreply"
+    output_path: "ts/awaiting_reply.ts"
+    type_mappings:
+      "time.Time": "string"
+      "db.AwaitingReplySettings": "AwaitingReplySettings"
+    optional_type: "null"
+    include_files:
+      - "types.go"
+    frontmatter: |
+      import type { AwaitingReplySettings } from './db'
