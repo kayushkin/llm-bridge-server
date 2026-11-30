@@ -1,7 +1,7 @@
 // The agent prompt carried by a card.
 //
-// A card is a noteboard item, and noteboard items have a fixed set of columns —
-// there is no field to put this in, and kanban-store has no cards table at all.
+// A card is an issue, and an issue has a fixed set of fields — there is no
+// field to put this in, and the boards keep only where a card sits.
 // Adding one would mean a schema migration on a live database whose migrate()
 // is CREATE TABLE IF NOT EXISTS with no version table and no ALTER path. So the
 // prompt lives inside the body, fenced by markers, the same way email-classifier
@@ -106,7 +106,7 @@ export function suggestAgentPrompt(args: {
     ``,
     `## When you are done`,
     `1. Do the work described above.`,
-    `2. PATCH $LLM_BRIDGE_GATEWAY_URL/issues/items/${cardID} (header Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN) with {"status":"done"} and a body update saying what you did.`,
+    `2. PATCH $LLM_BRIDGE_GATEWAY_URL/issues/cards/${cardID} (header Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN) with {"status":"done"} and a body update saying what you did.`,
     `3. Exit cleanly. The kanban-curator moves the card to Done once this session ends.`,
     `4. If it is blocked or unclear, leave a body update explaining why and exit — the card stays where it is and a human will pick it up.`,
   )
