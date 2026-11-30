@@ -380,3 +380,20 @@ func (store *Store) ProjectAndDescendantIDs(projectID string) ([]string, error) 
 	}
 	return ids, nil
 }
+
+// DecisionCaptureRecordedBy is recorded_by on a decision the capture wrote.
+const DecisionCaptureRecordedBy = "project-store decision capture"
+
+// DecisionCaptureReport says what one pass read and wrote.
+type DecisionCaptureReport struct {
+	// Since is unix seconds: the start of the window.
+	Since int64 `json:"since"`
+	// AnsweredSignals and AnsweredLooseEnds count what the bridge held in the
+	// window.
+	AnsweredSignals   int `json:"answered_signals"`
+	AnsweredLooseEnds int `json:"answered_loose_ends"`
+	// AlreadyRecorded counts those a decision cited before this pass.
+	AlreadyRecorded int `json:"already_recorded"`
+	// Recorded are the decisions this pass wrote.
+	Recorded []Decision `json:"recorded"`
+}

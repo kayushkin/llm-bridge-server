@@ -15,4 +15,3 @@ packages:
       - "session_filings.go"
       - "goals.go"
       - "decisions.go"
-      - "decision_capture.go"
