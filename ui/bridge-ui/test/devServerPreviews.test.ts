@@ -4,6 +4,8 @@ import {
   previewsMentioned,
   previewsOfSession,
   previewUrl,
+  SESSION_HEADER_PREVIEW_LINK_LIMIT,
+  sessionHeaderPreviewLinks,
   workingDirectoryLabel,
   type DevServerPreview,
 } from '../src/devServerPreviews'
@@ -66,5 +68,28 @@ describe('previewsOfSession', () => {
     const theirs = { ...preview(3000, 9101), sessions: [session('br_3')] }
     const unknown = preview(8080, 9102)
     expect(previewsOfSession([mine, theirs, unknown], 'br_2')).toEqual([mine])
+  })
+})
+
+describe('sessionHeaderPreviewLinks', () => {
+  it('names each server while they fit, leaving out one with no preview port', () => {
+    const own = [preview(5173, 9100), preview(3000), preview(8080, 9101)]
+    expect(sessionHeaderPreviewLinks(own)).toEqual({ kind: 'each', previews: [own[0], own[2]] })
+  })
+
+  it('draws nothing for a session that runs no server', () => {
+    expect(sessionHeaderPreviewLinks([])).toEqual({ kind: 'each', previews: [] })
+  })
+
+  it('gives only the number once there are more than the header names', () => {
+    // What a test suite does: seven listeners at once, as on 2026-11-24.
+    const own = [33143, 33693, 35999, 36417, 36535, 36569, 36645].map((port, index) => preview(port, 9100 + index))
+    expect(own.length).toBeGreaterThan(SESSION_HEADER_PREVIEW_LINK_LIMIT)
+    expect(sessionHeaderPreviewLinks(own)).toEqual({ kind: 'count', count: 7 })
+  })
+
+  it('does not count a server with no preview port toward the limit', () => {
+    const own = [preview(5173, 9100), preview(3000, 9101), preview(4000)]
+    expect(sessionHeaderPreviewLinks(own)).toEqual({ kind: 'each', previews: [own[0], own[1]] })
   })
 })

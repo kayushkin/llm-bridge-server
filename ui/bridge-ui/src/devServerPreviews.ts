@@ -83,3 +83,22 @@ export function workingDirectoryLabel(workingDirectory: string): string {
 export function previewsOfSession(previews: readonly DevServerPreview[], sessionId: string): DevServerPreview[] {
   return previews.filter(preview => preview.sessions?.some(session => session.session_id === sessionId))
 }
+
+/** How many of a session's servers its header names one by one. The header is
+ *  a single row in which only the session's name gives way, so every link past
+ *  this takes its width from the name: seven at once left one letter of it. */
+export const SESSION_HEADER_PREVIEW_LINK_LIMIT = 2
+
+/** What a session's header draws for the servers it runs: a link for each
+ *  when they fit, and otherwise only how many there are, for one link to the
+ *  Previews page, which lists them all. */
+export type SessionHeaderPreviewLinks =
+  | { kind: 'each'; previews: DevServerPreview[] }
+  | { kind: 'count'; count: number }
+
+/** The header's links for a session's own servers that have a preview port. */
+export function sessionHeaderPreviewLinks(own: readonly DevServerPreview[]): SessionHeaderPreviewLinks {
+  const shown = own.filter(preview => preview.preview_port)
+  if (shown.length > SESSION_HEADER_PREVIEW_LINK_LIMIT) return { kind: 'count', count: shown.length }
+  return { kind: 'each', previews: shown }
+}
