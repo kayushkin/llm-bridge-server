@@ -18,14 +18,17 @@ import (
 )
 
 // fakeKanbanCards serves GET /api/cards/{id} for the cards given, each with
-// its noteboard item's tags, and 404 for any other card.
+// its noteboard item's tags, and for any other card the 404 kanban-store's
+// cardDetail writes for a card on no board: JSON {"error":"not found"}.
 func fakeKanbanCards(t *testing.T, tagsByCard map[string][]string) *kanbanclient.Client {
 	t.Helper()
 	kanban := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cardID, ok := strings.CutPrefix(r.URL.Path, "/api/cards/")
 		tags, known := tagsByCard[cardID]
+		w.Header().Set("Content-Type", "application/json")
 		if !ok || !known {
-			http.Error(w, `{"error":"card not found"}`, http.StatusNotFound)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found"}` + "\n"))
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"card_id": cardID, "item": map[string]any{"id": cardID, "tags": tags}})
@@ -167,6 +170,19 @@ func TestCreateSessionChecksItsCard(t *testing.T) {
 	if unknown.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "unknown_card") {
 		t.Fatalf("unknown card: status %d %s, want 400 unknown_card", unknown.StatusCode, body)
 	}
+
+	// A 404 kanban-store did not write — a kanban-store URL pointing at the
+	// wrong service — is this server's wiring, not the caller's card.
+	wrongService := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(wrongService.Close)
+	cardsClient := srv.kanbanClient
+	srv.kanbanClient = kanbanclient.New(wrongService.URL)
+	misrouted := create("card-billing")
+	body, _ = io.ReadAll(misrouted.Body)
+	if misrouted.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), "kanban_store_unavailable") {
+		t.Fatalf("plain 404 from the wrong service: status %d %s, want 502 kanban_store_unavailable", misrouted.StatusCode, body)
+	}
+	srv.kanbanClient = cardsClient
 
 	known := create("card-billing")
 	if known.StatusCode != http.StatusCreated {

@@ -226,17 +226,43 @@ func (c *Client) get(ctx context.Context, endpoint, what string) ([]byte, error)
 		return nil, fmt.Errorf("kanban-store %s: %w", what, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := readKanbanAnswer(resp.Body, what)
 	if err != nil {
-		return nil, fmt.Errorf("read %s response: %w", what, err)
+		return nil, err
 	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("%w: kanban-store %s: status 404: %s", ErrNotFound, what, strings.TrimSpace(string(body)))
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("kanban-store %s: status %d: %s", what, resp.StatusCode, strings.TrimSpace(string(body)))
+	if err := notFoundOrOtherFailure(resp.StatusCode, body, endpoint, what); err != nil {
+		return nil, err
 	}
 	return body, nil
+}
+
+// notFoundOrOtherFailure turns an answer that is not a 200 into its error. A
+// 404 is ErrNotFound only when kanban-store wrote it: every route this client
+// calls answers a missing card or board as {"error":"…"}, while a router's
+// plain "404 page not found" means the URL is not a kanban-store route, which
+// says nothing about the card. Without that check a kanban-store URL pointing
+// at the wrong service made POST /sessions answer 400 unknown_card, blaming
+// the caller for this server's wiring.
+func notFoundOrOtherFailure(statusCode int, body []byte, endpoint, what string) error {
+	switch {
+	case statusCode == http.StatusOK:
+		return nil
+	case statusCode == http.StatusNotFound && isKanbanStoreError(body):
+		return fmt.Errorf("%w: kanban-store %s: status 404: %s", ErrNotFound, what, strings.TrimSpace(string(body)))
+	case statusCode == http.StatusNotFound:
+		return fmt.Errorf("kanban-store %s: GET %s answered 404 without kanban-store's JSON error, so it is not a kanban-store route (check the kanban-store URL): %s", what, endpoint, strings.TrimSpace(string(body)))
+	default:
+		return fmt.Errorf("kanban-store %s: status %d: %s", what, statusCode, strings.TrimSpace(string(body)))
+	}
+}
+
+// isKanbanStoreError reports whether body is kanban-store's own error answer,
+// {"error":"…"}, the only shape its handlers and principal gate write.
+func isKanbanStoreError(body []byte) bool {
+	var answer struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &answer) == nil && answer.Error != ""
 }
 
 // ErrNotFound is kanban-store answering 404: the card or board is not one it
@@ -386,11 +412,13 @@ func (c *Client) getAsPrincipal(ctx context.Context, endpoint, principalID, what
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case response.StatusCode == http.StatusNotFound, response.StatusCode == http.StatusForbidden:
-		return nil, fmt.Errorf("%w: kanban-store %s: status %d: %s", ErrNotFound, what, response.StatusCode, strings.TrimSpace(string(body)))
-	case response.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("kanban-store %s: status %d: %s", what, response.StatusCode, strings.TrimSpace(string(body)))
+	if response.StatusCode == http.StatusForbidden && isKanbanStoreError(body) {
+		// kanban-store's gate: a board the principal may not view reads as
+		// one that does not exist.
+		return nil, fmt.Errorf("%w: kanban-store %s: status 403: %s", ErrNotFound, what, strings.TrimSpace(string(body)))
+	}
+	if err := notFoundOrOtherFailure(response.StatusCode, body, endpoint, what); err != nil {
+		return nil, err
 	}
 	return body, nil
 }

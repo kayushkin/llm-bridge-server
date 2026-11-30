@@ -2,6 +2,8 @@ package kanbanclient
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -291,5 +293,68 @@ func TestLookupsCarryTheServiceToken(t *testing.T) {
 	}
 	if got := <-seen; got != "" {
 		t.Fatalf("with no token configured the header must be absent, got %q", got)
+	}
+}
+
+// kanban-store answers a missing card or board 404 with its own JSON error,
+// on every route this client calls (internal/api writes no other 404 body).
+// A router's plain-text 404 means the URL is not a kanban-store route, which
+// says nothing about the card, so it must not read as ErrNotFound.
+func TestOnlyKanbanStoresOwn404IsNotFound(t *testing.T) {
+	for _, answer := range []struct {
+		name, contentType, body string
+		notFound                bool
+	}{
+		{"kanban-store's own answer", "application/json", `{"error":"not found"}` + "\n", true},
+		{"a router's answer for a route it does not serve", "text/plain; charset=utf-8", "404 page not found\n", false},
+		{"a JSON body that is not kanban-store's error", "application/json", `{"message":"no such route"}`, false},
+	} {
+		t.Run(answer.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", answer.contentType)
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(answer.body))
+			}))
+			defer server.Close()
+			client := New(server.URL)
+			for call, err := range map[string]error{
+				"CardTags": func() error { _, err := client.CardTags(context.Background(), "card-1"); return err }(),
+				"BoardTaxonomy as a principal": func() error {
+					_, _, err := client.BoardTaxonomy(context.Background(), "board-1", "principal_000001")
+					return err
+				}(),
+			} {
+				if err == nil {
+					t.Fatalf("%s: a 404 answered no error", call)
+				}
+				if got := errors.Is(err, ErrNotFound); got != answer.notFound {
+					t.Errorf("%s: errors.Is(err, ErrNotFound) = %v, want %v: %v", call, got, answer.notFound, err)
+				}
+				if !strings.Contains(err.Error(), strings.TrimSpace(answer.body)) {
+					t.Errorf("%s: the error does not carry the answer's body: %v", call, err)
+				}
+			}
+		})
+	}
+}
+
+// An answer longer than 1 MiB is read whole. Until 2026-11-30 the plain GET
+// path cut every answer at 1 MiB without a word, so a card whose body, links
+// or reverse lookup outgrew it failed to parse as "unexpected end of JSON".
+func TestAnAnswerLongerThanOneMebibyteIsReadWhole(t *testing.T) {
+	longBody := strings.Repeat("x", 2<<20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"card_id": "card-1", "item": map[string]any{"id": "card-1", "title": "long", "body": longBody},
+		}})
+	}))
+	defer server.Close()
+	card, err := New(server.URL).LinkedCardForSession(context.Background(), "br_1")
+	if err != nil {
+		t.Fatalf("LinkedCardForSession: %v", err)
+	}
+	if card == nil || len(card.Body) != len(longBody) {
+		t.Fatalf("card body = %d bytes, want %d", len(card.Body), len(longBody))
 	}
 }

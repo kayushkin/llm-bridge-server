@@ -16,7 +16,9 @@ func TestBoardTaxonomyReadsAsThePrincipalWithoutTheServiceToken(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/boards/board-1/classification":
 			if sawToken == "" && sawPrincipal != "principal_000004" {
+				// kanban-store's gate writes every refusal as its JSON error.
 				w.WriteHeader(http.StatusForbidden)
+				w.Write([]byte(`{"error":"board board-1 needs can_view"}`))
 				return
 			}
 			w.Write([]byte(`{"board_id":"board-1","taxonomy_revision":3,"taxonomy":{"name":"t","axes":[{"id":"classification_axis_000001","name":"a","values":[{"id":"classification_value_000002","name":"b"},{"id":"classification_value_000003","name":"retired","archived":true}]}]},"policy":null,"supported_modes":["off"],"caller_actions":["read"]}`))
@@ -24,6 +26,7 @@ func TestBoardTaxonomyReadsAsThePrincipalWithoutTheServiceToken(t *testing.T) {
 			w.Write([]byte(`{"board_id":"board-bare","taxonomy":null,"taxonomy_revision":0,"policy":null,"supported_modes":["off"],"caller_actions":["read"]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":"not found"}`))
 		}
 	}))
 	defer server.Close()
