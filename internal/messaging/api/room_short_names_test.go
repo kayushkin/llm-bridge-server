@@ -15,7 +15,7 @@ func routerWithShortNameStore(t *testing.T, handler http.HandlerFunc) *Router {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	router := routerWithoutAuth(t)
-	router.shortNameStoreURL = server.URL
+	router.shortNames = InProcessService{BaseURL: server.URL, Client: server.Client()}
 	return router
 }
 

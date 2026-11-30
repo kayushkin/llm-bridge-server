@@ -33,7 +33,7 @@ var discordSignupStoreRoutes = map[string][]string{
 
 func (r *Router) discordSignupStoreHandler(w http.ResponseWriter, req *http.Request) {
 	if r.discordSignupStoreURL == "" {
-		r.writeError(w, 503, "multichat does not reach discord-signup-store: DISCORD_SIGNUP_STORE_URL is not set")
+		r.writeError(w, 503, "multichat does not reach discord-signup-store: messaging.discord_signup_store_url is not set")
 		return
 	}
 	// The escaped path, so a segment keeps its own encoding on the way through.

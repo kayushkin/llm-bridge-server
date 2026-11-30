@@ -1,15 +1,8 @@
 package shortnamer
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"strings"
 )
 
 // The short-name-store contract is ~/repos/short-name-store/CONTRACT.md. This
@@ -74,93 +67,4 @@ type Store interface {
 	AllShortNames(ctx context.Context, namespace string) ([]ShortName, error)
 	// CreateShortName writes one name. A 409 is ErrPathTaken.
 	CreateShortName(ctx context.Context, name NewShortName) (ShortName, error)
-}
-
-// StoreClient calls short-name-store at BaseURL.
-type StoreClient struct {
-	BaseURL    string
-	HTTPClient *http.Client
-}
-
-func (c StoreClient) Namespace(ctx context.Context, name string) (Namespace, error) {
-	var namespace Namespace
-	status, err := c.do(ctx, http.MethodGet, "/namespaces/"+url.PathEscape(name), nil, &namespace)
-	if status == http.StatusNotFound {
-		return Namespace{}, fmt.Errorf("%w: %s: %w", ErrNamespaceMissing, name, err)
-	}
-	return namespace, err
-}
-
-// storePageSize is the contract's largest limit.
-const storePageSize = 1000
-
-func (c StoreClient) AllShortNames(ctx context.Context, namespace string) ([]ShortName, error) {
-	var all []ShortName
-	for offset := 0; ; offset += storePageSize {
-		var page []ShortName
-		query := url.Values{"namespace": {namespace}, "include_superseded": {"true"},
-			"limit": {fmt.Sprint(storePageSize)}, "offset": {fmt.Sprint(offset)}}
-		if _, err := c.do(ctx, http.MethodGet, "/short-names?"+query.Encode(), nil, &page); err != nil {
-			return nil, err
-		}
-		all = append(all, page...)
-		if len(page) < storePageSize {
-			return all, nil
-		}
-	}
-}
-
-func (c StoreClient) CreateShortName(ctx context.Context, name NewShortName) (ShortName, error) {
-	var created ShortName
-	status, err := c.do(ctx, http.MethodPost, "/short-names", name, &created)
-	if status == http.StatusConflict {
-		return ShortName{}, fmt.Errorf("%w: %w", ErrPathTaken, err)
-	}
-	return created, err
-}
-
-// do calls the store and decodes a 2xx answer into into. Any other answer is
-// an error carrying the store's own message, with the status beside it.
-func (c StoreClient) do(ctx context.Context, method, path string, body, into any) (int, error) {
-	if c.BaseURL == "" {
-		return 0, errors.New("SHORT_NAME_STORE_URL is not set")
-	}
-	var reader io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return 0, err
-		}
-		reader = bytes.NewReader(encoded)
-	}
-	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, reader)
-	if err != nil {
-		return 0, err
-	}
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	response, err := c.HTTPClient.Do(request)
-	if err != nil {
-		return 0, fmt.Errorf("short-name-store %s %s: %w", method, path, err)
-	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
-	if err != nil {
-		return response.StatusCode, fmt.Errorf("short-name-store %s %s: read: %w", method, path, err)
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		message := strings.TrimSpace(string(data))
-		var answer struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(data, &answer) == nil && answer.Error != "" {
-			message = answer.Error
-		}
-		return response.StatusCode, fmt.Errorf("short-name-store %s %s: %d %s", method, path, response.StatusCode, message)
-	}
-	if err := json.Unmarshal(data, into); err != nil {
-		return response.StatusCode, fmt.Errorf("short-name-store %s %s: decode: %w", method, path, err)
-	}
-	return response.StatusCode, nil
 }

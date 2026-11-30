@@ -23,8 +23,8 @@ func (r *Router) awaitingReplyHandler(w http.ResponseWriter, req *http.Request) 
 		r.writeError(w, 503, "Matrix client not configured")
 		return
 	}
-	if !r.people.Configured() {
-		r.writeError(w, 503, "PEOPLE_STORE_URL is not set: the awaiting-reply list counts people, and people-store owns them")
+	if r.people == nil {
+		r.writeError(w, 503, "the people records are not open in this server: the awaiting-reply list counts people, and they own them")
 		return
 	}
 	now := time.Now().UTC()

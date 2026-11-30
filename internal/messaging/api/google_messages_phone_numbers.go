@@ -27,11 +27,11 @@ func (r *Router) googleMessagesPhoneNumbersHandler(w http.ResponseWriter, req *h
 		return
 	}
 	if r.bridgeDatabases.GoogleMessages == "" {
-		r.writeError(w, 503, "GMESSAGES_DB is not set, so the Google Messages bridge's database cannot be read")
+		r.writeError(w, 503, "messaging.google_messages_bridge_database_path is not set, so the Google Messages bridge's database cannot be read")
 		return
 	}
 	if r.matrix == nil {
-		r.writeError(w, 503, "Matrix client not configured (SYNAPSE_URL and MATRIX_TOKEN), so the server name is unknown")
+		r.writeError(w, 503, "Matrix client not configured (messaging.synapse_url and messaging.matrix_token), so the server name is unknown")
 		return
 	}
 	ownUserID, err := r.matrix.WhoAmI()
@@ -51,19 +51,19 @@ func (r *Router) googleMessagesPhoneNumbersHandler(w http.ResponseWriter, req *h
 func readGoogleMessagesPhoneNumbers(path, serverName string) ([]GoogleMessagesPhoneNumber, error) {
 	database, err := bridgedatabases.OpenReadOnly(path)
 	if err != nil {
-		return nil, fmt.Errorf("open GMESSAGES_DB %s: %w", path, err)
+		return nil, fmt.Errorf("open messaging.google_messages_bridge_database_path %s: %w", path, err)
 	}
 	defer database.Close()
 	rows, err := database.Query(`SELECT id, json_extract(metadata, '$.phone') FROM ghost WHERE json_extract(metadata, '$.phone') IS NOT NULL AND json_extract(metadata, '$.phone') != ''`)
 	if err != nil {
-		return nil, fmt.Errorf("read phone numbers from GMESSAGES_DB %s: %w", path, err)
+		return nil, fmt.Errorf("read phone numbers from messaging.google_messages_bridge_database_path %s: %w", path, err)
 	}
 	defer rows.Close()
 	numbers := []GoogleMessagesPhoneNumber{}
 	for rows.Next() {
 		var id, phoneNumber string
 		if err := rows.Scan(&id, &phoneNumber); err != nil {
-			return nil, fmt.Errorf("read phone numbers from GMESSAGES_DB: %w", err)
+			return nil, fmt.Errorf("read phone numbers from messaging.google_messages_bridge_database_path: %w", err)
 		}
 		numbers = append(numbers, GoogleMessagesPhoneNumber{UserID: "@gmessages_" + id + ":" + serverName, PhoneNumber: phoneNumber})
 	}

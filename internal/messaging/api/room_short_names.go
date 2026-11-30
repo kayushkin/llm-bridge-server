@@ -43,8 +43,8 @@ func (r *Router) roomShortNamesHandler(w http.ResponseWriter, req *http.Request)
 		r.writeError(w, 405, "Method not allowed")
 		return
 	}
-	if r.shortNameStoreURL == "" {
-		r.writeError(w, 503, "multichat does not reach short-name-store: SHORT_NAME_STORE_URL is not set")
+	if r.shortNames.Client == nil {
+		r.writeError(w, 503, "the short names module is not open in this server")
 		return
 	}
 	all := []json.RawMessage{}
@@ -55,7 +55,7 @@ func (r *Router) roomShortNamesHandler(w http.ResponseWriter, req *http.Request)
 			"limit":       {strconv.Itoa(shortNameListPageSize)},
 			"offset":      {strconv.Itoa(len(all))},
 		}
-		response, err := r.httpClient.Get(r.shortNameStoreURL + "/short-names?" + query.Encode())
+		response, err := r.shortNames.Client.Get(r.shortNames.BaseURL + "/short-names?" + query.Encode())
 		if err != nil {
 			r.writeError(w, 502, "short-name-store: "+err.Error())
 			return
@@ -91,8 +91,8 @@ func (r *Router) resolveRoomShortNameHandler(w http.ResponseWriter, req *http.Re
 		r.writeError(w, 405, "Method not allowed")
 		return
 	}
-	if r.shortNameStoreURL == "" {
-		r.writeError(w, 503, "multichat does not reach short-name-store: SHORT_NAME_STORE_URL is not set")
+	if r.shortNames.Client == nil {
+		r.writeError(w, 503, "the short names module is not open in this server")
 		return
 	}
 	path := req.URL.Query().Get("path")
@@ -101,7 +101,7 @@ func (r *Router) resolveRoomShortNameHandler(w http.ResponseWriter, req *http.Re
 		return
 	}
 	query := url.Values{"namespace": {shortnamer.NamespaceMessages}, "path": {path}}
-	response, err := r.httpClient.Get(r.shortNameStoreURL + "/short-names/resolve?" + query.Encode())
+	response, err := r.shortNames.Client.Get(r.shortNames.BaseURL + "/short-names/resolve?" + query.Encode())
 	if err != nil {
 		r.writeError(w, 502, "short-name-store: "+err.Error())
 		return
@@ -119,8 +119,8 @@ func (r *Router) roomShortNameHandler(w http.ResponseWriter, req *http.Request, 
 		r.writeError(w, 405, "Method not allowed")
 		return
 	}
-	if r.shortNameStoreURL == "" {
-		r.writeError(w, 503, "multichat does not reach short-name-store: SHORT_NAME_STORE_URL is not set")
+	if r.shortNames.Client == nil {
+		r.writeError(w, 503, "the short names module is not open in this server")
 		return
 	}
 	var body struct {
@@ -147,7 +147,7 @@ func (r *Router) roomShortNameHandler(w http.ResponseWriter, req *http.Request, 
 		r.writeError(w, 500, err.Error())
 		return
 	}
-	response, err := r.httpClient.Post(r.shortNameStoreURL+"/short-names", "application/json", bytes.NewReader(encoded))
+	response, err := r.shortNames.Client.Post(r.shortNames.BaseURL+"/short-names", "application/json", bytes.NewReader(encoded))
 	if err != nil {
 		r.writeError(w, 502, "short-name-store: "+err.Error())
 		return

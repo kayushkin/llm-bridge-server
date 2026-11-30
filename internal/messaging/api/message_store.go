@@ -47,8 +47,8 @@ var errMessageStoreNotFound = errors.New("not found")
 var errAccountSendRefused = errors.New("refused")
 
 func (r *Router) messageStoreHandler(w http.ResponseWriter, req *http.Request) {
-	if r.messageStoreURL == "" {
-		r.writeError(w, 503, "multichat does not reach message-store: MESSAGE_STORE_URL is not set")
+	if r.messageStore.Client == nil {
+		r.writeError(w, 503, "message-store is not open in this server")
 		return
 	}
 	rest := strings.Trim(strings.TrimPrefix(req.URL.Path, messageStoreMount), "/")
@@ -93,11 +93,11 @@ func pathSegmentsMatch(pattern string, segments []string) bool {
 // superseded id with a 301 to the row that holds it now, which the client
 // follows, so the caller gets that row.
 func (r *Router) forwardMessageStoreRead(w http.ResponseWriter, req *http.Request, rest string) {
-	address := r.messageStoreURL + "/" + rest
+	address := r.messageStore.BaseURL + "/" + rest
 	if req.URL.RawQuery != "" {
 		address += "?" + req.URL.RawQuery
 	}
-	response, err := r.httpClient.Get(address)
+	response, err := r.messageStore.Client.Get(address)
 	if err != nil {
 		r.writeError(w, 502, "message-store: "+err.Error())
 		return
@@ -127,7 +127,7 @@ type messageStoreConversation struct {
 
 func (r *Router) sendAsAccountHandler(w http.ResponseWriter, req *http.Request, accountID, conversationID string) {
 	if r.bots == nil {
-		r.writeError(w, 503, "multichat holds no bot accounts: MESSAGE_STORE_URL is not set")
+		r.writeError(w, 503, "multichat holds no bot accounts: message-store is not open in this server, or background work is off")
 		return
 	}
 	var request struct {
@@ -270,12 +270,12 @@ func (r *Router) messageStoreJSON(method, path string, body, out any) error {
 		}
 		reader = bytes.NewReader(encoded)
 	}
-	request, err := http.NewRequest(method, r.messageStoreURL+path, reader)
+	request, err := http.NewRequest(method, r.messageStore.BaseURL+path, reader)
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, err := r.httpClient.Do(request)
+	response, err := r.messageStore.Client.Do(request)
 	if err != nil {
 		return fmt.Errorf("message-store: %w", err)
 	}

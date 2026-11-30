@@ -31,12 +31,12 @@ func (r *Router) contactLinker() contactlinks.Linker {
 // requireContactLinking answers 503 naming what is missing and returns false
 // when linking cannot work.
 func (r *Router) requireContactLinking(w http.ResponseWriter) bool {
-	if !r.people.Configured() {
-		r.writeError(w, 503, "PEOPLE_STORE_URL is not set; people and their linked accounts live there")
+	if r.people == nil {
+		r.writeError(w, 503, "the people records are not open in this server; people and their linked accounts live there")
 		return false
 	}
 	if r.matrix == nil {
-		r.writeError(w, 503, "the Matrix client is not configured (SYNAPSE_URL and MATRIX_TOKEN)")
+		r.writeError(w, 503, "the Matrix client is not configured (messaging.synapse_url and messaging.matrix_token)")
 		return false
 	}
 	return true
@@ -65,7 +65,7 @@ func decodeStrictJSON(req *http.Request, into any) error {
 // checkContactUserID refuses anything that is not someone else's bridge puppet.
 func checkContactUserID(field, userID string) error {
 	if matrix.PlatformOfUserID(userID) == "" {
-		return fmt.Errorf("%s must be a bridge puppet id such as @gmessages_1.630:chat.kayushkin.com, got %q", field, userID)
+		return fmt.Errorf("%s must be a bridge puppet id such as @gmessages_1.630:chat.example.org, got %q", field, userID)
 	}
 	if matrix.SelfUserIDs[userID] {
 		return fmt.Errorf("%s %s is our own account, not a contact", field, userID)

@@ -10,7 +10,7 @@ import (
 )
 
 func TestAwaitingReplySettingsAndClearsRoutes(t *testing.T) {
-	router := routerForSettingsTests(t)
+	router := routerForTests(t)
 	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
@@ -18,7 +18,6 @@ func TestAwaitingReplySettingsAndClearsRoutes(t *testing.T) {
 	router.db = database
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec

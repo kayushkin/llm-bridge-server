@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kayushkin/llm-bridge/servicesettings"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 )
 
 type sentEvent struct {
@@ -73,11 +73,7 @@ func (f *fakeMatrix) UploadMedia(ctx context.Context, userID, filename, mimeType
 
 func newTestBridge(t *testing.T) (*Bridge, *Store, *fakeMatrix) {
 	t.Helper()
-	store, err := OpenStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { store.Close() })
+	store := newTestStore(t)
 	matrix := newFakeMatrix()
 	return NewBridge(store, matrix, "@admin:test"), store, matrix
 }
@@ -217,7 +213,7 @@ func TestAClaimNobodyAnsweredBecomesUnconfirmedWithANotice(t *testing.T) {
 	conversation, _, _ := store.Conversation("c")
 	bridge.QueueOperatorMessage(ctx, conversation.RoomID, "$r", "m.text", "x")
 	items, _ := store.ClaimQueuedOutbox()
-	if _, err := store.database.Exec(`UPDATE outbox SET updated_at = 0 WHERE outbox_id = ?`, items[0].OutboxID); err != nil {
+	if _, err := store.database.Exec(`UPDATE outbox SET updated_at = 0 WHERE outbox_id = $1`, items[0].OutboxID); err != nil {
 		t.Fatal(err)
 	}
 	if err := bridge.ReportStaleClaims(ctx); err != nil {
@@ -261,48 +257,10 @@ func TestTheAppserviceQueuesOnlyTheOperatorsMessagesAndRefusesAWrongToken(t *tes
 	}
 }
 
-func TestTheRegistryRefusesToStartWithoutItsSecrets(t *testing.T) {
-	_, err := NewSettingsRegistry(servicesettings.MapEnvironment(map[string]string{"HOME": "/home/x"}))
-	if err == nil {
-		t.Fatal("started with no tokens set")
-	}
-	_, err = NewSettingsRegistry(servicesettings.MapEnvironment(map[string]string{"GMESSAGES_WEB_BRIDGE_ADDR": ":1"}))
-	if err == nil || !strings.Contains(err.Error(), "GMESSAGES_WEB_BRIDGE_ADDR") {
-		t.Fatalf("an undeclared variable was not refused by name: %v", err)
-	}
-}
-
 func TestTheEmbeddedExtensionHasAVersion(t *testing.T) {
 	version, err := ExtensionVersion(ExtensionFiles())
 	if err != nil || version == "" {
 		t.Fatalf("version %q, %v", version, err)
-	}
-}
-
-func TestAnOldDatabaseLosesTheReadWhileUnreadColumnAndKeepsItsConversations(t *testing.T) {
-	directory := t.TempDir()
-	store, err := OpenStore(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.database.Exec(`DROP TABLE conversations; CREATE TABLE conversations (conversation_id TEXT PRIMARY KEY, name TEXT NOT NULL, room_id TEXT NOT NULL DEFAULT '', read_while_unread INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-		INSERT INTO conversations VALUES ('a', 'Kat', '!kat', 1, 1, 1)`); err != nil {
-		t.Fatal(err)
-	}
-	store.Close()
-	store, err = OpenStore(directory)
-	if err != nil {
-		t.Fatalf("reopen an old database: %v", err)
-	}
-	defer store.Close()
-	conversations, err := store.ListConversations()
-	if err != nil || len(conversations) != 1 || conversations[0].RoomID != "!kat" {
-		t.Fatalf("conversations %+v, %v", conversations, err)
-	}
-	var left int
-	store.database.QueryRow(`SELECT count(*) FROM pragma_table_info('conversations') WHERE name = 'read_while_unread'`).Scan(&left)
-	if left != 0 {
-		t.Fatal("the read_while_unread column is still there")
 	}
 }
 
@@ -409,4 +367,14 @@ func TestAnImagePartThatIsNotAnImagePostsANoticeAndUploadsNothing(t *testing.T) 
 	if body, _ := matrix.sent[0].Content["body"].(string); !strings.Contains(body, "text/html") {
 		t.Fatalf("notice %q does not say what came instead", body)
 	}
+}
+
+// newTestStore gives a test a google_messages_web module of its own.
+func newTestStore(t *testing.T) *Store {
+	t.Helper()
+	module, err := Module()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewStore(postgrestest.NewDatabase(t, module).Open(module))
 }

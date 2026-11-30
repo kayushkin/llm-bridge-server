@@ -12,7 +12,7 @@ import (
 
 // shortNamerMaxTokens caps one model reply: 40 names of a path and a few
 // words each come to about 3,000 tokens.
-const shortNamerMaxTokens = 12000
+const ShortNamerMaxTokens = 12000
 
 // assignShortNamesHandler serves POST /short-names/assign[?dry_run=true]: it
 // names every conversation with no current name in short-name-store's
@@ -34,22 +34,22 @@ func (r *Router) assignShortNamesHandler(w http.ResponseWriter, req *http.Reques
 	}
 	var missing []string
 	if r.matrix == nil {
-		missing = append(missing, "SYNAPSE_URL and MATRIX_TOKEN")
+		missing = append(missing, "messaging.synapse_url and messaging.matrix_token")
 	}
-	if r.shortNameStoreURL == "" {
-		missing = append(missing, "SHORT_NAME_STORE_URL")
+	if r.shortNameAssigner.Store == nil {
+		missing = append(missing, "the short names module")
 	}
 	if r.discordDBPath == "" {
-		missing = append(missing, "DISCORD_DB")
+		missing = append(missing, "messaging.discord_bridge_database_path")
 	}
-	if !r.people.Configured() {
-		missing = append(missing, "PEOPLE_STORE_URL")
+	if r.people == nil {
+		missing = append(missing, "the people records")
 	}
-	if r.llmBridgeURL == "" {
-		missing = append(missing, "LLM_BRIDGE_URL")
+	if r.shortNameAssigner.Model == nil {
+		missing = append(missing, "the one-shot model router")
 	}
 	if len(missing) > 0 {
-		r.writeError(w, 503, "short names need "+strings.Join(missing, ", ")+", which are not set")
+		r.writeError(w, 503, "short names need "+strings.Join(missing, ", ")+", which this server does not have")
 		return
 	}
 

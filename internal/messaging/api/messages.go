@@ -70,7 +70,7 @@ func (r *Router) sendDirectMessageHandler(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if body.UserID == "" {
-		r.writeError(w, 400, "user_id is required (a bridge puppet id such as @whatsapp_15551234567:chat.kayushkin.com)")
+		r.writeError(w, 400, "user_id is required (a bridge puppet id such as @whatsapp_15551234567:chat.example.org)")
 		return
 	}
 	if body.Body == "" {
@@ -123,7 +123,7 @@ func (r *Router) sendDirectMessageHandler(w http.ResponseWriter, req *http.Reque
 // user id files the DM and what was sent with message-store.
 func (r *Router) sendAsBot(w http.ResponseWriter, accountID, userID, channelID, body string, files []botaccounts.File) {
 	if r.bots == nil {
-		r.writeError(w, 503, "multichat holds no bot accounts: MESSAGE_STORE_URL is not set")
+		r.writeError(w, 503, "multichat holds no bot accounts: message-store is not open in this server, or background work is off")
 		return
 	}
 	if (userID == "") == (channelID == "") {

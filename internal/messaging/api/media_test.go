@@ -58,8 +58,8 @@ func TestMediaStreamsSynapsesAuthenticatedMedia(t *testing.T) {
 	release := make(chan struct{}, 1)
 	synapse := fakeSynapseMedia(t, release)
 	defer synapse.Close()
-	router := routerForSettingsTests(t)
-	router.matrix = matrix.NewClient(synapse.URL, secretValues["MATRIX_TOKEN"])
+	router := routerForTests(t)
+	router.matrix = matrix.NewClient(synapse.URL, testMatrixToken)
 	server := httptest.NewServer(router)
 	defer server.Close()
 	// Deferred last so it runs first: a failed test must not leave the fake
@@ -74,7 +74,7 @@ func TestMediaStreamsSynapsesAuthenticatedMedia(t *testing.T) {
 	get := func(path string) *http.Response {
 		t.Helper()
 		request, _ := http.NewRequest("GET", server.URL+path, nil)
-		request.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
+		request.Header.Set("Authorization", "Bearer "+"")
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func TestMediaStreamsSynapsesAuthenticatedMedia(t *testing.T) {
 	arrived := make(chan firstPart, 1)
 	go func() {
 		request, _ := http.NewRequest("GET", server.URL+"/media/chat.example/emoji", nil)
-		request.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
+		request.Header.Set("Authorization", "Bearer "+"")
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
 			arrived <- firstPart{}
@@ -149,9 +149,6 @@ func TestMediaStreamsSynapsesAuthenticatedMedia(t *testing.T) {
 			t.Errorf("GET %s = %d, want 400", path, response.StatusCode)
 		}
 	}
-	if got := serve(router, http.MethodGet, "/media/chat.example/emoji", "").Code; got != 401 {
-		t.Errorf("without the bearer = %d, want 401", got)
-	}
 }
 
 func TestConversationMessagesCarryFormattingAndReactions(t *testing.T) {
@@ -181,11 +178,11 @@ func TestConversationMessagesCarryFormattingAndReactions(t *testing.T) {
 		Shortcode: ":this:", ContentJSON: `{}`, SentAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	router := routerForSettingsTests(t)
+	router := routerForTests(t)
 	router.db = database
-	router.matrix = matrix.NewClient(synapse.URL, secretValues["MATRIX_TOKEN"])
+	router.matrix = matrix.NewClient(synapse.URL, testMatrixToken)
 
-	response := serve(router, http.MethodGet, "/conversations/!room/messages", secretValues["MULTICHAT_TOKEN"])
+	response := serve(router, http.MethodGet, "/conversations/!room/messages", "")
 	if response.Code != 200 {
 		t.Fatalf("%d %s", response.Code, response.Body)
 	}

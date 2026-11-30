@@ -35,8 +35,8 @@ func TestSendFile(t *testing.T) {
 		}
 	}))
 	defer synapse.Close()
-	router := routerForSettingsTests(t)
-	router.matrix = matrix.NewClient(synapse.URL, secretValues["MATRIX_TOKEN"])
+	router := routerForTests(t)
+	router.matrix = matrix.NewClient(synapse.URL, testMatrixToken)
 
 	post := func(fileName, contentType string, data []byte, caption string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -55,7 +55,6 @@ func TestSendFile(t *testing.T) {
 		form.Close()
 		req := httptest.NewRequest(http.MethodPost, "/conversations/"+url.PathEscape("!room:chat.example")+"/send-file", &body)
 		req.Header.Set("Content-Type", form.FormDataContentType())
-		req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec

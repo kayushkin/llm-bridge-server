@@ -3,14 +3,17 @@
 //
 //	multichat-send -name "Alex Morgan" -platform whatsapp "running 10 min late"
 //	multichat-send -person person_000012 -platform whatsapp "by people-store id"
-//	multichat-send -user-id @telegram_12345:chat.kayushkin.com "same, by puppet id"
+//	multichat-send -user-id @telegram_12345:chat.example.org "same, by puppet id"
 //	echo "body from stdin" | multichat-send -name "…" -platform telegram
 //
 // Settings come from the environment, all required, and are declared in
 // config.SendCommandSettingDefinitions:
 //
-//	MULTICHAT_URL     multichat's base URL (http://localhost:8402)
-//	AUTH_STORE_URL    auth-store, which holds the API token as provider "multichat"
+//	MULTICHAT_URL     where llm-bridge-server serves multichat, with its prefix
+//	                  (http://localhost:8160/messaging)
+//	AUTH_STORE_URL    auth-store, which holds the bearer as provider "multichat":
+//	                  a bridge credential of an administrator (a service
+//	                  principal token)
 //	AUTH_STORE_TOKEN  auth-store's own bearer
 package main
 

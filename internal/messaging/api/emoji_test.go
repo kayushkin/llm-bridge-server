@@ -14,7 +14,7 @@ import (
 )
 
 func TestEmojiFavoritesAndSettingsRoutes(t *testing.T) {
-	router := routerForSettingsTests(t)
+	router := routerForTests(t)
 	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +22,6 @@ func TestEmojiFavoritesAndSettingsRoutes(t *testing.T) {
 	router.db = database
 	put := func(path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec
@@ -47,13 +46,12 @@ func TestEmojiFavoritesAndSettingsRoutes(t *testing.T) {
 			t.Errorf("PUT %s %s: %d %s", c.path, c.body, rec.Code, rec.Body)
 		}
 	}
-	// No DISCORD_DB: GET /emoji says so rather than answering an empty catalog.
+	// No messaging.discord_bridge_database_path: GET /emoji says so rather than answering an empty catalog.
 	req := httptest.NewRequest(http.MethodGet, "/emoji", nil)
-	req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "DISCORD_DB") {
-		t.Fatalf("GET /emoji without DISCORD_DB: %d %s", rec.Code, rec.Body)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "messaging.discord_bridge_database_path") {
+		t.Fatalf("GET /emoji without messaging.discord_bridge_database_path: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -66,7 +64,7 @@ func TestNitroCheckIsOncePerDay(t *testing.T) {
 		w.Write([]byte(`{"id":"42","premium_type":3}`))
 	}))
 	defer discord.Close()
-	router := routerForSettingsTests(t)
+	router := routerForTests(t)
 	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +83,6 @@ func TestNitroCheckIsOncePerDay(t *testing.T) {
 	}
 	post := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, nil)
-		req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec

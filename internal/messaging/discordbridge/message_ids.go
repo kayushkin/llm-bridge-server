@@ -28,13 +28,13 @@ func MessagePartsOf(bridge *sql.DB, eventIDs []string) ([]db.DiscordMessagePart,
 		rows, err := bridge.Query(`SELECT mxid, dcid, COALESCE(dc_attachment_id, '') FROM message
 			WHERE mxid IN (`+strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+`) AND dcid IS NOT NULL AND dcid != ''`, args...)
 		if err != nil {
-			return nil, fmt.Errorf("read Discord message ids from DISCORD_DB: %w", err)
+			return nil, fmt.Errorf("read Discord message ids from messaging.discord_bridge_database_path: %w", err)
 		}
 		for rows.Next() {
 			var part db.DiscordMessagePart
 			if err := rows.Scan(&part.EventID, &part.DiscordMessageID, &part.DiscordAttachmentID); err != nil {
 				rows.Close()
-				return nil, fmt.Errorf("read Discord message ids from DISCORD_DB: %w", err)
+				return nil, fmt.Errorf("read Discord message ids from messaging.discord_bridge_database_path: %w", err)
 			}
 			parts = append(parts, part)
 		}
@@ -42,7 +42,7 @@ func MessagePartsOf(bridge *sql.DB, eventIDs []string) ([]db.DiscordMessagePart,
 			return nil, err
 		}
 		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("read Discord message ids from DISCORD_DB: %w", err)
+			return nil, fmt.Errorf("read Discord message ids from messaging.discord_bridge_database_path: %w", err)
 		}
 	}
 	return parts, nil

@@ -59,7 +59,7 @@ func routerWithMessageStore(t *testing.T) (*Router, *fakeMessageStore, *fakeBots
 	server := httptest.NewServer(store.handler(t))
 	t.Cleanup(server.Close)
 	router := routerWithoutAuth(t)
-	router.messageStoreURL = server.URL
+	router.messageStore = InProcessService{BaseURL: server.URL, Client: server.Client()}
 	bots := &fakeBots{}
 	router.SetBotAccounts(bots)
 	return router, store, bots
@@ -147,7 +147,7 @@ func TestWithoutMessageStoreTheRoutesSayWhy(t *testing.T) {
 	router := routerWithoutAuth(t)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest("GET", "/message-store/accounts", nil))
-	if recorder.Code != 503 || !strings.Contains(recorder.Body.String(), "MESSAGE_STORE_URL") {
+	if recorder.Code != 503 || !strings.Contains(recorder.Body.String(), "message-store is not open") {
 		t.Fatalf("%d %s", recorder.Code, recorder.Body)
 	}
 }

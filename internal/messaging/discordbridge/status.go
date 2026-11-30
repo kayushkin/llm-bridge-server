@@ -1,5 +1,5 @@
 // Package discordbridge reads the mautrix-discord bridge's own SQLite
-// database (DISCORD_DB) to report what the bridge is doing: whether its
+// database (messaging.discord_bridge_database_path) to report what the bridge is doing: whether its
 // account is logged in, which Discord servers it bridges, and each bridged
 // channel's Matrix room. It opens the file read-only and never calls Discord.
 //
@@ -22,7 +22,7 @@ import (
 func Open(path string) (*sql.DB, error) {
 	database, err := bridgedatabases.OpenReadOnly(path)
 	if err != nil {
-		return nil, fmt.Errorf("open DISCORD_DB %s: %w", path, err)
+		return nil, fmt.Errorf("open messaging.discord_bridge_database_path %s: %w", path, err)
 	}
 	return database, nil
 }

@@ -50,16 +50,16 @@ func IdentitiesByPhoneNumber(databases BridgeDatabases, serverName string) (map[
 		path, name, query string
 		userID            func(id string) string
 	}{
-		{databases.GoogleMessages, "GMESSAGES_DB",
+		{databases.GoogleMessages, "messaging.google_messages_bridge_database_path",
 			`SELECT id, json_extract(metadata, '$.phone') FROM ghost WHERE json_extract(metadata, '$.phone') IS NOT NULL`,
 			func(id string) string { return "@gmessages_" + id + ":" + serverName }},
-		{databases.WhatsApp, "WHATSAPP_DB",
+		{databases.WhatsApp, "messaging.whatsapp_bridge_database_path",
 			`SELECT lid, pn FROM whatsmeow_lid_map`,
 			func(id string) string { return "@whatsapp_lid-" + id + ":" + serverName }},
-		{databases.Signal, "SIGNAL_DB",
+		{databases.Signal, "messaging.signal_bridge_database_path",
 			`SELECT aci_uuid, e164_number FROM signalmeow_recipients WHERE aci_uuid IS NOT NULL AND e164_number != ''`,
 			func(id string) string { return "@signal_" + id + ":" + serverName }},
-		{databases.Telegram, "TELEGRAM_DB",
+		{databases.Telegram, "messaging.telegram_bridge_database_path",
 			`SELECT CAST(id AS TEXT), phone FROM puppet WHERE phone IS NOT NULL AND phone != ''`,
 			func(id string) string { return "@telegram_" + id + ":" + serverName }},
 	}

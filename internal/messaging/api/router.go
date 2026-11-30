@@ -20,12 +20,11 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/discordemoji"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/shortnamer"
-	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 type Router struct {
-	// bots is nil when multichat holds no bot accounts (MESSAGE_STORE_URL
-	// unset); POST /messages/send with an account_id is then a 503.
+	// bots is nil when multichat holds no bot accounts; POST /messages/send
+	// with an account_id is then a 503.
 	bots       BotAccounts
 	db         *sql.DB
 	matrix     *matrix.Client
@@ -33,15 +32,15 @@ type Router struct {
 	tgDBPath   string // path to mautrix-telegram SQLite DB (for phone lookups)
 	metaDBPath string // path to mautrix-meta SQLite DB (for FB vs IG distinction)
 	// discordDBPath is the mautrix-discord SQLite file GET /discord/status
-	// reads; empty makes that route a 503 naming DISCORD_DB.
+	// reads; empty makes that route a 503 naming its setting.
 	discordDBPath string
 	// discordConfigPath is the bridge's config.yaml, read for its bot's id and
 	// command prefix when a send has to open a room for a Discord DM.
 	discordConfigPath string
-	// people reaches people-store, which owns every person and the accounts
-	// attached to them; bridgeDatabases are where the phone-number matcher
+	// people is the people records of this server, as the owner of these
+	// chat accounts; bridgeDatabases are where the phone-number matcher
 	// reads numbers.
-	people          people.Client
+	people          people.Directory
 	bridgeDatabases contactlinks.BridgeDatabases
 	// discordEmojiRefresher fetches the bridged servers' custom emoji;
 	// discordEmojiTeacher adds one to the bridge before we react with it.
@@ -50,66 +49,73 @@ type Router struct {
 	discordNitroChecker   discordemoji.NitroChecker
 	discordServerSweeper  *discordemoji.ServerSweeper
 
-	// llmBridgeURL is where the short-name pass asks a model to name chats.
-	// Empty makes POST /short-names/assign a 503 naming the missing setting.
-	llmBridgeURL string
-	httpClient   *http.Client
+	// httpClient reaches the services outside this process: Synapse's media,
+	// discord-signup-store, auth-store and Discord.
+	httpClient *http.Client
 
-	// apiToken is the bearer every route but /auth/login and /health asks
-	// for. Empty turns authentication off: see ServeHTTP.
-	apiToken        string
-	openAIAPIKey    string
-	anthropicAPIKey string
-
-	// shortNameAssigner names chats in short-name-store at shortNameStoreURL.
+	// shortNameAssigner names chats in the short names module.
 	shortNameAssigner *shortnamer.Assigner
-	shortNameStoreURL string
+	// shortNames answers the short names module's own routes, which the
+	// Messages pages' room-name routes pass through unchanged.
+	shortNames InProcessService
 
-	// messageStoreURL is where message-store answers the /message-store/
-	// routes (message_store.go). Empty makes them a 503 naming MESSAGE_STORE_URL.
-	messageStoreURL string
+	// messageStore answers message-store's routes, as the owner of these
+	// chat accounts (message_store.go).
+	messageStore InProcessService
 
 	// discordSignupStoreURL is where discord-signup-store answers the
 	// /discord-signup-store/ routes. Empty makes them a 503.
 	discordSignupStoreURL string
-
-	// settings is what GET /settings describes: every environment variable
-	// the server reads.
-	settings *servicesettings.Registry
 }
 
-// SettingsPath is where servicesettings.Handler is mounted, under the /api
-// prefix main strips.
-const SettingsPath = "/settings"
+// InProcessService is a service of this server reached through its own HTTP
+// handler, with no socket: BaseURL is the address a request names and Client
+// carries it to the handler.
+type InProcessService struct {
+	BaseURL string
+	Client  *http.Client
+}
 
-// NewRouter panics on a nil settings registry, at boot: the registry is an
-// argument rather than an option so that no caller can build a router without
-// GET /settings.
-func NewRouter(db *sql.DB, matrixClient *matrix.Client, loaded config.Config, settings *servicesettings.Registry) *Router {
-	if settings == nil {
-		panic("multichat: a settings registry is required; GET /settings describes the service from it")
-	}
+// Options are what a router reads and reaches.
+type Options struct {
+	Database *sql.DB
+	Matrix   *matrix.Client
+	Config   config.Config
+	// People is the people records of the owner of these chat accounts.
+	People people.Directory
+	// ShortNames and ShortNamesService are the short names module, in Go
+	// for the short-name pass and through its handler for the Messages
+	// pages' routes.
+	ShortNames        shortnamer.Store
+	ShortNamesService InProcessService
+	// ShortNamerModel answers the short-name pass's model calls.
+	ShortNamerModel shortnamer.Model
+	// MessageStore is message-store, as the owner of these chat accounts.
+	MessageStore InProcessService
+}
+
+// NewRouter builds multichat's routes, rooted at /.
+func NewRouter(options Options) *Router {
+	loaded := options.Config
 	r := &Router{
-		db:                db,
-		matrix:            matrixClient,
+		db:                options.Database,
+		matrix:            options.Matrix,
 		mux:               http.NewServeMux(),
 		tgDBPath:          loaded.TelegramBridgeDatabasePath,
 		metaDBPath:        loaded.MetaBridgeDatabasePath,
 		discordDBPath:     loaded.DiscordBridgeDatabasePath,
 		discordConfigPath: loaded.DiscordBridgeConfigPath,
-		people:            people.Client{BaseURL: loaded.PeopleStoreURL, HTTPClient: &http.Client{Timeout: 10 * time.Second}},
+		people:            options.People,
 		bridgeDatabases: contactlinks.BridgeDatabases{
 			GoogleMessages: loaded.GoogleMessagesBridgeDatabasePath,
 			WhatsApp:       loaded.WhatsAppBridgeDatabasePath,
 			Signal:         loaded.SignalBridgeDatabasePath,
 			Telegram:       loaded.TelegramBridgeDatabasePath,
 		},
-		llmBridgeURL:    strings.TrimRight(loaded.LLMBridgeServerURL, "/"),
-		httpClient:      &http.Client{Timeout: 10 * time.Second},
-		apiToken:        loaded.APIToken,
-		openAIAPIKey:    loaded.OpenAIAPIKey,
-		anthropicAPIKey: loaded.AnthropicAPIKey,
-		settings:        settings,
+		httpClient:            &http.Client{Timeout: 10 * time.Second},
+		shortNames:            options.ShortNamesService,
+		messageStore:          options.MessageStore,
+		discordSignupStoreURL: strings.TrimRight(loaded.DiscordSignupStoreURL, "/"),
 	}
 	r.discordEmojiRefresher = discordemoji.Refresher{
 		HTTPClient:        r.httpClient,
@@ -125,54 +131,15 @@ func NewRouter(db *sql.DB, matrixClient *matrix.Client, loaded config.Config, se
 	}
 	r.discordNitroChecker = discordemoji.NitroChecker{HTTPClient: r.httpClient, DiscordAPIBaseURL: discordemoji.DiscordAPIBaseURL}
 	r.discordEmojiTeacher = discordemoji.Teacher{HTTPClient: r.httpClient, CDNBaseURL: discordemoji.DiscordCDNBaseURL, Now: time.Now}
-	r.shortNameStoreURL = loaded.ShortNameStoreURL
-	r.messageStoreURL = strings.TrimRight(loaded.MessageStoreURL, "/")
-	r.discordSignupStoreURL = strings.TrimRight(loaded.DiscordSignupStoreURL, "/")
-	r.shortNameAssigner = &shortnamer.Assigner{
-		Store: shortnamer.StoreClient{BaseURL: loaded.ShortNameStoreURL, HTTPClient: r.httpClient},
-		Model: shortnamer.OneShotModel{
-			BridgeURL:          r.llmBridgeURL,
-			ServiceTokenHeader: shortnamer.BridgeServiceTokenHeader,
-			ServiceToken:       loaded.LLMBridgeServiceToken,
-			ModelRole:          loaded.ShortNamerModelRole,
-			MaxTokens:          shortNamerMaxTokens,
-			// One call names 40 rooms, and the bridge may try a second model.
-			HTTPClient: &http.Client{Timeout: 5 * time.Minute},
-		},
-		ModelRole: loaded.ShortNamerModelRole,
-	}
+	r.shortNameAssigner = &shortnamer.Assigner{Store: options.ShortNames, Model: options.ShortNamerModel, ModelRole: loaded.ShortNamerModelRole}
 	r.setupRoutes()
 	return r
 }
 
+// ServeHTTP answers a route. Who may call it is this server's to decide
+// before the request arrives (routeaccess, class operator only), so the
+// router checks no credential of its own.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-	if req.Method == "OPTIONS" {
-		return
-	}
-
-	// Token auth — skip for login and health
-	if req.URL.Path != "/auth/login" && req.URL.Path != "/health" {
-		authToken := r.apiToken
-		if authToken != "" {
-			token := ""
-			if auth := req.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-				token = strings.TrimPrefix(auth, "Bearer ")
-			}
-			if token == "" {
-				if c, err := req.Cookie("multichat_token"); err == nil {
-					token = c.Value
-				}
-			}
-			if token != authToken {
-				r.writeError(w, 401, "Unauthorized")
-				return
-			}
-		}
-	}
-
 	r.mux.ServeHTTP(w, req)
 }
 
@@ -217,9 +184,6 @@ func (r *Router) setupRoutes() {
 	r.mux.HandleFunc("/media/", r.mediaHandler)
 	r.mux.HandleFunc("/short-names/assign", r.assignShortNamesHandler)
 	r.setupContactLinkRoutes()
-	// Behind the same bearer as every other route. Nothing is Editable, so
-	// PUT /settings/{key} is not mounted and answers 404.
-	r.mux.Handle(SettingsPath, servicesettings.Handler(r.settings, SettingsPath))
 }
 
 func (r *Router) healthHandler(w http.ResponseWriter, req *http.Request) {
@@ -419,7 +383,7 @@ func (r *Router) listConversations() ([]matrix.Conversation, error) {
 	return r.matrix.ListConversations(metaPlatforms, discordPortals)
 }
 
-// discordPortals reads the Discord bridge's rooms from DISCORD_DB: each
+// discordPortals reads the Discord bridge's rooms from messaging.discord_bridge_database_path: each
 // room's channel, and which are DMs. nil when no bridge database is set.
 func (r *Router) discordPortals() (map[string]matrix.DiscordPortal, error) {
 	if r.discordDBPath == "" {
@@ -432,7 +396,7 @@ func (r *Router) discordPortals() (map[string]matrix.DiscordPortal, error) {
 	defer bridge.Close()
 	portals, err := discordbridge.PortalsByRoomID(bridge)
 	if err != nil {
-		return nil, fmt.Errorf("read Discord rooms from DISCORD_DB: %w", err)
+		return nil, fmt.Errorf("read Discord rooms from messaging.discord_bridge_database_path: %w", err)
 	}
 	return portals, nil
 }

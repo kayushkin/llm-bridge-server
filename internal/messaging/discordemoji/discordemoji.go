@@ -92,10 +92,10 @@ type discordEmoji struct {
 // refreshed.
 func (r Refresher) Refresh(database, bridgeDatabase *sql.DB, now time.Time) error {
 	if r.AuthStoreURL == "" || r.AuthStoreToken == "" {
-		return fmt.Errorf("%w: AUTH_STORE_URL and AUTH_STORE_TOKEN are needed to fetch the Discord bot token", ErrNotConfigured)
+		return fmt.Errorf("%w: auth_store.url and auth_store.token are needed to fetch the Discord bot token", ErrNotConfigured)
 	}
 	if r.BotCredentialID == "" {
-		return fmt.Errorf("%w: DISCORD_EMOJI_BOT_CREDENTIAL_ID names no auth-store credential", ErrNotConfigured)
+		return fmt.Errorf("%w: messaging.discord_emoji_bot_credential_id names no auth-store credential", ErrNotConfigured)
 	}
 	botToken, err := r.resolveBotToken()
 	if err != nil {
@@ -229,7 +229,7 @@ func fetchServerEmoji(client *http.Client, apiBaseURL, authorization, serverID s
 func OpenBridgeDatabaseForWriting(path string) (*sql.DB, error) {
 	database, err := bridgedatabases.OpenReadWrite(path)
 	if err != nil {
-		return nil, fmt.Errorf("open DISCORD_DB %s for writing: %w", path, err)
+		return nil, fmt.Errorf("open messaging.discord_bridge_database_path %s for writing: %w", path, err)
 	}
 	return database, nil
 }

@@ -2,8 +2,10 @@
 // session can read and send messages on WhatsApp, Telegram, Signal and Meta.
 //
 // Registered in tool-store as "multichat" (kind mcp). tool-store provisions
-// MULTICHAT_TOKEN from auth-store at spawn; the multichat URL is an argument
-// on the tool row. Tool names reach the harness as mcp__multichat__<name>,
+// MULTICHAT_TOKEN from auth-store at spawn, a bridge credential of an
+// administrator (a service principal token); the URL is an argument on the
+// tool row: where llm-bridge-server serves multichat, its /messaging prefix
+// included (http://localhost:8160/messaging). Tool names reach the harness as mcp__multichat__<name>,
 // which is what a permission-store rule matches on.
 package main
 
@@ -21,7 +23,7 @@ import (
 )
 
 func main() {
-	multichatURL := flag.String("url", "", "multichat base URL, e.g. http://localhost:8402 (required)")
+	multichatURL := flag.String("url", "", "where llm-bridge-server serves multichat, e.g. http://localhost:8160/messaging (required)")
 	flag.Parse()
 	if *multichatURL == "" {
 		log.Fatal("multichat-mcp: -url is required")

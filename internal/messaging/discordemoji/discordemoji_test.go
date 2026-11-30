@@ -116,7 +116,7 @@ func TestRefreshListsEveryBridgedServersEmoji(t *testing.T) {
 
 func TestRefreshWithoutACredentialIsNotConfigured(t *testing.T) {
 	err := Refresher{AuthStoreURL: "http://x", AuthStoreToken: "t"}.Refresh(nil, nil, time.Now())
-	if err == nil || !strings.Contains(err.Error(), "DISCORD_EMOJI_BOT_CREDENTIAL_ID") {
+	if err == nil || !strings.Contains(err.Error(), "messaging.discord_emoji_bot_credential_id") {
 		t.Fatalf("err = %v", err)
 	}
 }

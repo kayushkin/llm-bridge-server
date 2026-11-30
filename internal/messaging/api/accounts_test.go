@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/botaccounts"
-	"github.com/kayushkin/llm-bridge-server/internal/messaging/config"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/matrix"
-	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 type fakeBots struct {
@@ -37,11 +35,7 @@ func (f *fakeBots) Send(accountID, userID, channelID, body string, files []botac
 
 func routerWithoutAuth(t *testing.T) *Router {
 	t.Helper()
-	settings, err := config.NewSettingsRegistry(servicesettings.MapEnvironment(map[string]string{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return NewRouter(nil, nil, config.Config{}, settings)
+	return NewRouter(Options{})
 }
 
 func post(router *Router, path, body string) *httptest.ResponseRecorder {

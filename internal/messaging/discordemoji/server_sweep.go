@@ -90,7 +90,7 @@ const serversPerPage = 200
 func (s *ServerSweeper) sweep(database *sql.DB, bridgeDatabasePath string) error {
 	bridge, err := bridgedatabases.OpenReadOnly(bridgeDatabasePath)
 	if err != nil {
-		return fmt.Errorf("open DISCORD_DB %s: %w", bridgeDatabasePath, err)
+		return fmt.Errorf("open messaging.discord_bridge_database_path %s: %w", bridgeDatabasePath, err)
 	}
 	account, err := readDiscordLogin(bridge)
 	if err != nil {

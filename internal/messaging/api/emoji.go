@@ -72,7 +72,7 @@ func (r *Router) emojiHandler(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if r.discordDBPath == "" {
-		r.writeError(w, 503, "DISCORD_DB is not set, so the Discord bridge's emoji cannot be read")
+		r.writeError(w, 503, "messaging.discord_bridge_database_path is not set, so the Discord bridge's emoji cannot be read")
 		return
 	}
 	catalog, err := r.emojiCatalog()
@@ -92,7 +92,7 @@ func (r *Router) refreshDiscordEmojiHandler(w http.ResponseWriter, req *http.Req
 		return
 	}
 	if r.discordDBPath == "" {
-		r.writeError(w, 503, "DISCORD_DB is not set, so the bridged Discord servers cannot be listed")
+		r.writeError(w, 503, "messaging.discord_bridge_database_path is not set, so the bridged Discord servers cannot be listed")
 		return
 	}
 	bridge, err := discordbridge.Open(r.discordDBPath)
@@ -225,7 +225,7 @@ func (r *Router) discordNitroCheckHandler(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if r.discordDBPath == "" {
-		r.writeError(w, 503, "DISCORD_DB is not set, so the Discord account cannot be read")
+		r.writeError(w, 503, "messaging.discord_bridge_database_path is not set, so the Discord account cannot be read")
 		return
 	}
 	now := time.Now()
@@ -277,7 +277,7 @@ func (r *Router) discordServerSweepHandler(w http.ResponseWriter, req *http.Requ
 		return
 	}
 	if r.discordDBPath == "" {
-		r.writeError(w, 503, "DISCORD_DB is not set, so the Discord account cannot be read")
+		r.writeError(w, 503, "messaging.discord_bridge_database_path is not set, so the Discord account cannot be read")
 		return
 	}
 	started := r.discordServerSweeper.Start(r.db, r.discordDBPath)

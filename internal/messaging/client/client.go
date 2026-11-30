@@ -16,7 +16,11 @@ import (
 )
 
 type Client struct {
-	BaseURL    string // e.g. http://localhost:8402 — the /api prefix is added here
+	// BaseURL is where llm-bridge-server serves multichat's routes, its
+	// /messaging prefix included: http://localhost:8160/messaging.
+	BaseURL string
+	// Token is a bridge credential of an administrator, sent as a bearer: a
+	// service principal token, or a session agent token.
 	Token      string
 	HTTPClient *http.Client
 }
@@ -38,7 +42,7 @@ func (c *Client) do(method, path string, body any, into any) error {
 		}
 		reader = bytes.NewReader(data)
 	}
-	req, err := http.NewRequest(method, c.BaseURL+"/api"+path, reader)
+	req, err := http.NewRequest(method, c.BaseURL+path, reader)
 	if err != nil {
 		return err
 	}

@@ -41,19 +41,18 @@ func TestPostAndTakeBackAReaction(t *testing.T) {
 		}
 	}))
 	defer synapse.Close()
-	router := routerForSettingsTests(t)
+	router := routerForTests(t)
 	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	router.db = database
-	router.matrix = matrix.NewClient(synapse.URL, secretValues["MATRIX_TOKEN"])
+	router.matrix = matrix.NewClient(synapse.URL, testMatrixToken)
 	room := "!room:chat.example"
 	base := "/conversations/" + url.PathEscape(room) + "/reactions"
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec
@@ -129,13 +128,13 @@ func TestReactingWithACatalogEmojiTeachesTheBridge(t *testing.T) {
 		}
 	}))
 	defer synapse.Close()
-	router := routerForSettingsTests(t)
+	router := routerForTests(t)
 	database, err := messagingtest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	router.db = database
-	router.matrix = matrix.NewClient(synapse.URL, secretValues["MATRIX_TOKEN"])
+	router.matrix = matrix.NewClient(synapse.URL, testMatrixToken)
 	router.discordEmojiTeacher.CDNBaseURL = synapse.URL
 	router.discordDBPath = filepath.Join(t.TempDir(), "mautrix-discord.db")
 	bridge, err := sql.Open("sqlite", router.discordDBPath)
@@ -153,7 +152,6 @@ func TestReactingWithACatalogEmojiTeachesTheBridge(t *testing.T) {
 	post := func(key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/conversations/"+url.PathEscape("!room:chat.example")+"/reactions",
 			strings.NewReader(`{"event_id":"$message","key":"`+key+`"}`))
-		req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec
@@ -179,7 +177,6 @@ func TestReactingWithACatalogEmojiTeachesTheBridge(t *testing.T) {
 
 	// GET /emoji now says the bridge knows it.
 	req := httptest.NewRequest(http.MethodGet, "/emoji", nil)
-	req.Header.Set("Authorization", "Bearer "+secretValues["MULTICHAT_TOKEN"])
 	got := httptest.NewRecorder()
 	router.ServeHTTP(got, req)
 	if got.Code != 200 || !strings.Contains(got.Body.String(), `"bridge_mxc":"mxc://chat.example/parrot"`) || !strings.Contains(got.Body.String(), `"quick_reaction_count":5`) {

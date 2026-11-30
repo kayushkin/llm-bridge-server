@@ -7,7 +7,7 @@ import (
 )
 
 // WhoAmI returns the Matrix user id behind this client's access token
-// (@admin:chat.kayushkin.com in production). It never changes for the life of
+// (@admin:<server name> for the bridges here). It never changes for the life of
 // a token, so the first answer is kept on the client; a failed call is not
 // kept, so a Synapse that was briefly down is asked again next time.
 func (c *Client) WhoAmI() (string, error) {

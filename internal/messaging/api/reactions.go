@@ -66,7 +66,7 @@ func (r *Router) postReactionHandler(w http.ResponseWriter, req *http.Request, r
 	shortcode := ""
 	if discordEmojiID, custom := strings.CutPrefix(body.Key, db.DiscordEmojiReactionKeyPrefix); custom {
 		if r.discordDBPath == "" {
-			r.writeError(w, 503, "DISCORD_DB is not set, so the Discord bridge cannot relay custom emoji "+body.Key)
+			r.writeError(w, 503, "messaging.discord_bridge_database_path is not set, so the Discord bridge cannot relay custom emoji "+body.Key)
 			return
 		}
 		emoji, err := db.DiscordCustomEmojiByID(r.db, discordEmojiID)

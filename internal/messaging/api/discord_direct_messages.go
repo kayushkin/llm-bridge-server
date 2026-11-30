@@ -38,7 +38,7 @@ func (r *Router) discordDirectMessageRoom(puppetUserID string) (roomID string, o
 	defer bridge.Close()
 	portal, found, err := discordbridge.DirectMessagePortalWith(bridge, discordUserID)
 	if err != nil {
-		return "", false, fmt.Errorf("read the Discord DM with %s from DISCORD_DB: %w", puppetUserID, err)
+		return "", false, fmt.Errorf("read the Discord DM with %s from messaging.discord_bridge_database_path: %w", puppetUserID, err)
 	}
 	if !found {
 		return "", false, fmt.Errorf("%w: the Discord bridge knows no DM with %s; send them the first message from Discord", errDiscordDirectMessageHasNoRoom, puppetUserID)
@@ -47,7 +47,7 @@ func (r *Router) discordDirectMessageRoom(puppetUserID string) (roomID string, o
 		return portal.RoomID, false, nil
 	}
 	if r.discordConfigPath == "" {
-		return "", false, fmt.Errorf("%w: the Discord DM with %s has no room, and DISCORD_CONFIG is unset, so the bridge bot cannot be asked for one", errDiscordDirectMessageHasNoRoom, puppetUserID)
+		return "", false, fmt.Errorf("%w: the Discord DM with %s has no room, and messaging.discord_bridge_config_path is unset, so the bridge bot cannot be asked for one", errDiscordDirectMessageHasNoRoom, puppetUserID)
 	}
 	bridgeConfig, err := discordbridge.ReadBridgeConfig(r.discordConfigPath)
 	if err != nil {
@@ -152,7 +152,7 @@ func (r *Router) openDiscordDirectMessageHandler(w http.ResponseWriter, req *htt
 		return
 	}
 	if r.matrix == nil || r.discordDBPath == "" {
-		r.writeError(w, 503, "Matrix client or DISCORD_DB not configured")
+		r.writeError(w, 503, "Matrix client or messaging.discord_bridge_database_path not configured")
 		return
 	}
 	var body struct {

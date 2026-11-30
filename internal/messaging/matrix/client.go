@@ -332,7 +332,9 @@ type Message struct {
 	ReplacesEventID string `json:"replaces_event_id"`
 }
 
-// SelfUserIDs are Matrix user IDs that represent the multichat owner
+// SelfUserIDs are Matrix user IDs that represent the multichat owner: the
+// Matrix account multichat acts as and our own puppet on each platform. The
+// service fills it once at start, before the routes answer.
 var SelfUserIDs = map[string]bool{}
 
 // TelegramPhones fetches phone numbers from the mautrix-telegram bridge DB
@@ -450,7 +452,7 @@ func (c *Client) GetRoomMembers(roomID string) ([]RoomMember, error) {
 	for _, m := range resp.Chunk {
 		// Skip bridge bots and the admin user
 		local := strings.Split(m.StateKey, ":")[0]
-		if strings.HasSuffix(local, "bot") || m.StateKey == "@admin:chat.kayushkin.com" {
+		if strings.HasSuffix(local, "bot") || SelfUserIDs[m.StateKey] {
 			continue
 		}
 
@@ -552,7 +554,7 @@ func (c *Client) conversationOf(roomID string) (room listedRoom, listed bool, er
 	// Collect non-bot, non-self member IDs
 	for _, m := range memberResp.Chunk {
 		local := strings.Split(m.StateKey, ":")[0]
-		if !strings.HasSuffix(local, "bot") && m.StateKey != "@admin:chat.kayushkin.com" && !SelfUserIDs[m.StateKey] {
+		if !strings.HasSuffix(local, "bot") && !SelfUserIDs[m.StateKey] {
 			conv.Members = append(conv.Members, ConversationMember{UserID: m.StateKey, DisplayName: stripBridgeSuffix(m.Content.DisplayName)})
 		}
 	}
@@ -893,7 +895,7 @@ func (c *Client) BridgeChannelID(roomID string) (string, error) {
 // state ("dm" for a direct message on the mautrix-go bridges and the Google
 // Messages for web bridge) and its channel id, each "" when no m.bridge event
 // sets it. Each bridge writes m.bridge under a state key of its own
-// ("chat.kayushkin.com/whatsapp", "fi.mau.discord://…"), so the whole state is
+// ("<server name>/whatsapp", "fi.mau.discord://…"), so the whole state is
 // read rather than one key guessed.
 func (c *Client) bridgeRoomTypeAndChannel(roomID string) (roomType, channelID string, err error) {
 	data, err := c.request("GET", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/state", nil)

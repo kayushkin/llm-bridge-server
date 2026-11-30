@@ -2,18 +2,13 @@ package googlemessagesweb
 
 import (
 	"database/sql"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
-
-//go:embed schema.sql
-var schemaSQL string
 
 // Outbox states.
 const (
@@ -24,51 +19,30 @@ const (
 	OutboxStateUnconfirmed = "unconfirmed"
 )
 
-// Store is the service's SQLite database.
+// Store is the module's records.
 type Store struct {
 	database *sql.DB
 }
 
-// OpenStore opens (and creates) gmessages-web-bridge.db in dataDirectory.
-func OpenStore(dataDirectory string) (*Store, error) {
-	if dataDirectory == "" {
-		return nil, errors.New("no data directory: set GMESSAGES_WEB_BRIDGE_DATA_DIR")
-	}
-	if err := os.MkdirAll(dataDirectory, 0o700); err != nil {
-		return nil, fmt.Errorf("create data directory: %w", err)
-	}
-	path := filepath.Join(dataDirectory, "gmessages-web-bridge.db")
-	database, err := sql.Open("sqlite3", path+"?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=on")
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+// ModuleSchema is the Postgres schema the records live in.
+const ModuleSchema = "google_messages_web"
+
+// Module is the Postgres schema and role the records live in.
+func Module() (postgresstorage.Module, error) {
+	migrations, err := postgresstorage.MigrationsFromFiles(migrationFiles, "migrations")
 	if err != nil {
-		return nil, err
+		return postgresstorage.Module{}, err
 	}
-	database.SetMaxOpenConns(1)
-	if _, err := database.Exec(schemaSQL); err != nil {
-		database.Close()
-		return nil, fmt.Errorf("apply schema: %w", err)
-	}
-	// The extension reads every conversation as soon as it changes, unread or
-	// not, so the per-conversation permission it once needed is gone.
-	if err := dropColumnIfPresent(database, "conversations", "read_while_unread"); err != nil {
-		database.Close()
-		return nil, err
-	}
-	return &Store{database: database}, nil
+	return postgresstorage.Module{Schema: ModuleSchema, Role: "google_messages_web_module", Migrations: migrations}, nil
 }
 
-// dropColumnIfPresent removes a column an older schema made.
-func dropColumnIfPresent(database *sql.DB, table, column string) error {
-	var present int
-	if err := database.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&present); err != nil {
-		return fmt.Errorf("read columns of %s: %w", table, err)
-	}
-	if present == 0 {
-		return nil
-	}
-	if _, err := database.Exec(`ALTER TABLE ` + table + ` DROP COLUMN ` + column); err != nil {
-		return fmt.Errorf("drop %s.%s: %w", table, column, err)
-	}
-	return nil
+// NewStore keeps the records in database, the module's pool, provisioned and
+// migrated.
+func NewStore(database *sql.DB) *Store {
+	return &Store{database: database}
 }
 
 // Close closes the database.
@@ -91,7 +65,7 @@ func (s *Store) UpsertConversation(conversationID, name string) (Conversation, b
 		return Conversation{}, false, err
 	}
 	if !found {
-		_, err := s.database.Exec(`INSERT INTO conversations (conversation_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)`, conversationID, name, now(), now())
+		_, err := s.database.Exec(`INSERT INTO conversations (conversation_id, name, created_at, updated_at) VALUES ($1, $2, $3, $4)`, conversationID, name, now(), now())
 		if err != nil {
 			return Conversation{}, false, err
 		}
@@ -100,7 +74,7 @@ func (s *Store) UpsertConversation(conversationID, name string) (Conversation, b
 	if existing.Name == name {
 		return existing, false, nil
 	}
-	if _, err := s.database.Exec(`UPDATE conversations SET name = ?, updated_at = ? WHERE conversation_id = ?`, name, now(), conversationID); err != nil {
+	if _, err := s.database.Exec(`UPDATE conversations SET name = $1, updated_at = $2 WHERE conversation_id = $3`, name, now(), conversationID); err != nil {
 		return Conversation{}, false, err
 	}
 	existing.Name = name
@@ -110,7 +84,7 @@ func (s *Store) UpsertConversation(conversationID, name string) (Conversation, b
 // Conversation reads one conversation.
 func (s *Store) Conversation(conversationID string) (Conversation, bool, error) {
 	var c Conversation
-	err := s.database.QueryRow(`SELECT conversation_id, name, room_id FROM conversations WHERE conversation_id = ?`, conversationID).Scan(&c.ConversationID, &c.Name, &c.RoomID)
+	err := s.database.QueryRow(`SELECT conversation_id, name, room_id FROM conversations WHERE conversation_id = $1`, conversationID).Scan(&c.ConversationID, &c.Name, &c.RoomID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Conversation{}, false, nil
 	}
@@ -138,7 +112,7 @@ func (s *Store) ListConversations() ([]Conversation, error) {
 // ConversationByRoom finds the conversation a Matrix room belongs to.
 func (s *Store) ConversationByRoom(roomID string) (Conversation, bool, error) {
 	var c Conversation
-	err := s.database.QueryRow(`SELECT conversation_id, name, room_id FROM conversations WHERE room_id = ? AND room_id != ''`, roomID).Scan(&c.ConversationID, &c.Name, &c.RoomID)
+	err := s.database.QueryRow(`SELECT conversation_id, name, room_id FROM conversations WHERE room_id = $1 AND room_id != ''`, roomID).Scan(&c.ConversationID, &c.Name, &c.RoomID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Conversation{}, false, nil
 	}
@@ -147,7 +121,7 @@ func (s *Store) ConversationByRoom(roomID string) (Conversation, bool, error) {
 
 // SetConversationRoom records the room made for a conversation.
 func (s *Store) SetConversationRoom(conversationID, roomID string) error {
-	_, err := s.database.Exec(`UPDATE conversations SET room_id = ?, updated_at = ? WHERE conversation_id = ?`, roomID, now(), conversationID)
+	_, err := s.database.Exec(`UPDATE conversations SET room_id = $1, updated_at = $2 WHERE conversation_id = $3`, roomID, now(), conversationID)
 	return err
 }
 
@@ -164,7 +138,7 @@ type Puppet struct {
 func (s *Store) PuppetFor(conversationID, senderLabel string) (Puppet, bool, error) {
 	var p Puppet
 	var registered int
-	err := s.database.QueryRow(`SELECT user_id, conversation_id, sender_label, display_name, registered FROM puppets WHERE conversation_id = ? AND sender_label = ?`, conversationID, senderLabel).
+	err := s.database.QueryRow(`SELECT user_id, conversation_id, sender_label, display_name, registered FROM puppets WHERE conversation_id = $1 AND sender_label = $2`, conversationID, senderLabel).
 		Scan(&p.UserID, &p.ConversationID, &p.SenderLabel, &p.DisplayName, &registered)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Puppet{}, false, nil
@@ -179,7 +153,7 @@ func (s *Store) SavePuppet(p Puppet) error {
 	if p.Registered {
 		registered = 1
 	}
-	_, err := s.database.Exec(`INSERT INTO puppets (user_id, conversation_id, sender_label, display_name, registered) VALUES (?, ?, ?, ?, ?)
+	_, err := s.database.Exec(`INSERT INTO puppets (user_id, conversation_id, sender_label, display_name, registered) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT(user_id) DO UPDATE SET display_name = excluded.display_name, registered = excluded.registered`,
 		p.UserID, p.ConversationID, p.SenderLabel, p.DisplayName, registered)
 	return err
@@ -188,7 +162,7 @@ func (s *Store) SavePuppet(p Puppet) error {
 // IsRoomMember reports whether this service already joined userID to roomID.
 func (s *Store) IsRoomMember(roomID, userID string) (bool, error) {
 	var one int
-	err := s.database.QueryRow(`SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?`, roomID, userID).Scan(&one)
+	err := s.database.QueryRow(`SELECT 1 FROM room_members WHERE room_id = $1 AND user_id = $2`, roomID, userID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -197,7 +171,7 @@ func (s *Store) IsRoomMember(roomID, userID string) (bool, error) {
 
 // AddRoomMember records that userID joined roomID.
 func (s *Store) AddRoomMember(roomID, userID string) error {
-	_, err := s.database.Exec(`INSERT OR IGNORE INTO room_members (room_id, user_id) VALUES (?, ?)`, roomID, userID)
+	_, err := s.database.Exec(`INSERT INTO room_members (room_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, roomID, userID)
 	return err
 }
 
@@ -206,7 +180,7 @@ func (s *Store) KnownMessageIDs(messageIDs []string) (map[string]bool, error) {
 	known := map[string]bool{}
 	for _, id := range messageIDs {
 		var one int
-		err := s.database.QueryRow(`SELECT 1 FROM messages WHERE message_id = ?`, id).Scan(&one)
+		err := s.database.QueryRow(`SELECT 1 FROM messages WHERE message_id = $1`, id).Scan(&one)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -224,7 +198,7 @@ func (s *Store) RecordMessage(messageID, conversationID, eventID string, outgoin
 	if outgoing {
 		outgoingInteger = 1
 	}
-	_, err := s.database.Exec(`INSERT INTO messages (message_id, conversation_id, event_id, outgoing, sender_user_id, timestamp_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.database.Exec(`INSERT INTO messages (message_id, conversation_id, event_id, outgoing, sender_user_id, timestamp_ms, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		messageID, conversationID, eventID, outgoingInteger, senderUserID, timestampMilliseconds, now())
 	return err
 }
@@ -246,7 +220,7 @@ type OutboxItem struct {
 // EnqueueOutbox queues a Matrix message for the extension to type. A second
 // call for the same event changes nothing.
 func (s *Store) EnqueueOutbox(roomID, conversationID, matrixEventID, body string) error {
-	_, err := s.database.Exec(`INSERT OR IGNORE INTO outbox (room_id, conversation_id, matrix_event_id, body, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.database.Exec(`INSERT INTO outbox (room_id, conversation_id, matrix_event_id, body, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
 		roomID, conversationID, matrixEventID, body, OutboxStateQueued, now(), now())
 	return err
 }
@@ -258,7 +232,10 @@ func (s *Store) ClaimQueuedOutbox() ([]OutboxItem, error) {
 		return nil, err
 	}
 	defer transaction.Rollback()
-	rows, err := transaction.Query(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state, created_at, updated_at FROM outbox WHERE state = ? ORDER BY outbox_id`, OutboxStateQueued)
+	// FOR UPDATE holds each queued row until the claim commits, so a second
+	// claim waits and then finds it claimed: an item is never handed out
+	// twice, since typing it twice sends the text twice.
+	rows, err := transaction.Query(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state, created_at, updated_at FROM outbox WHERE state = $1 ORDER BY outbox_id FOR UPDATE`, OutboxStateQueued)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +253,7 @@ func (s *Store) ClaimQueuedOutbox() ([]OutboxItem, error) {
 		return nil, err
 	}
 	for i := range items {
-		if _, err := transaction.Exec(`UPDATE outbox SET state = ?, updated_at = ? WHERE outbox_id = ?`, OutboxStateClaimed, now(), items[i].OutboxID); err != nil {
+		if _, err := transaction.Exec(`UPDATE outbox SET state = $1, updated_at = $2 WHERE outbox_id = $3`, OutboxStateClaimed, now(), items[i].OutboxID); err != nil {
 			return nil, err
 		}
 		items[i].State = OutboxStateClaimed
@@ -287,7 +264,7 @@ func (s *Store) ClaimQueuedOutbox() ([]OutboxItem, error) {
 // OutboxItemByID reads one outbox item.
 func (s *Store) OutboxItemByID(outboxID int64) (OutboxItem, bool, error) {
 	var item OutboxItem
-	err := s.database.QueryRow(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state, error, message_id, created_at, updated_at FROM outbox WHERE outbox_id = ?`, outboxID).
+	err := s.database.QueryRow(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state, error, message_id, created_at, updated_at FROM outbox WHERE outbox_id = $1`, outboxID).
 		Scan(&item.OutboxID, &item.RoomID, &item.ConversationID, &item.MatrixEventID, &item.Body, &item.State, &item.Error, &item.MessageID, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OutboxItem{}, false, nil
@@ -297,7 +274,7 @@ func (s *Store) OutboxItemByID(outboxID int64) (OutboxItem, bool, error) {
 
 // FinishOutbox records how a claimed item ended. Only a claimed item can end.
 func (s *Store) FinishOutbox(outboxID int64, state, errorText, messageID string) error {
-	result, err := s.database.Exec(`UPDATE outbox SET state = ?, error = ?, message_id = ?, updated_at = ? WHERE outbox_id = ? AND state = ?`,
+	result, err := s.database.Exec(`UPDATE outbox SET state = $1, error = $2, message_id = $3, updated_at = $4 WHERE outbox_id = $5 AND state = $6`,
 		state, errorText, messageID, now(), outboxID, OutboxStateClaimed)
 	if err != nil {
 		return err
@@ -318,7 +295,7 @@ func (s *Store) FinishOutbox(outboxID int64, state, errorText, messageID string)
 func (s *Store) UnmatchedOutboxItemWithBody(conversationID, body string) (OutboxItem, bool, error) {
 	var item OutboxItem
 	err := s.database.QueryRow(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state FROM outbox
-		WHERE conversation_id = ? AND body = ? AND message_id = '' AND state IN (?, ?) ORDER BY outbox_id LIMIT 1`,
+		WHERE conversation_id = $1 AND body = $2 AND message_id = '' AND state IN ($3, $4) ORDER BY outbox_id LIMIT 1`,
 		conversationID, body, OutboxStateClaimed, OutboxStateUnconfirmed).
 		Scan(&item.OutboxID, &item.RoomID, &item.ConversationID, &item.MatrixEventID, &item.Body, &item.State)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -329,13 +306,13 @@ func (s *Store) UnmatchedOutboxItemWithBody(conversationID, body string) (Outbox
 
 // MatchOutboxToPageMessage records that an outbox item did go out as messageID.
 func (s *Store) MatchOutboxToPageMessage(outboxID int64, messageID string) error {
-	_, err := s.database.Exec(`UPDATE outbox SET state = ?, message_id = ?, error = '', updated_at = ? WHERE outbox_id = ?`, OutboxStateSent, messageID, now(), outboxID)
+	_, err := s.database.Exec(`UPDATE outbox SET state = $1, message_id = $2, error = '', updated_at = $3 WHERE outbox_id = $4`, OutboxStateSent, messageID, now(), outboxID)
 	return err
 }
 
 // ClaimedOutboxOlderThan lists claimed items the extension never finished.
 func (s *Store) ClaimedOutboxOlderThan(cutoffMilliseconds int64) ([]OutboxItem, error) {
-	rows, err := s.database.Query(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state, created_at, updated_at FROM outbox WHERE state = ? AND updated_at < ?`, OutboxStateClaimed, cutoffMilliseconds)
+	rows, err := s.database.Query(`SELECT outbox_id, room_id, conversation_id, matrix_event_id, body, state, created_at, updated_at FROM outbox WHERE state = $1 AND updated_at < $2`, OutboxStateClaimed, cutoffMilliseconds)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +330,7 @@ func (s *Store) ClaimedOutboxOlderThan(cutoffMilliseconds int64) ([]OutboxItem, 
 
 // FirstTimeForTransaction records a transaction id and reports whether it is new.
 func (s *Store) FirstTimeForTransaction(transactionID string) (bool, error) {
-	result, err := s.database.Exec(`INSERT OR IGNORE INTO appservice_transactions (transaction_id, received_at) VALUES (?, ?)`, transactionID, now())
+	result, err := s.database.Exec(`INSERT INTO appservice_transactions (transaction_id, received_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, transactionID, now())
 	if err != nil {
 		return false, err
 	}
@@ -363,6 +340,6 @@ func (s *Store) FirstTimeForTransaction(transactionID string) (bool, error) {
 
 // ForgetTransaction removes a transaction id so Synapse's retry is handled.
 func (s *Store) ForgetTransaction(transactionID string) error {
-	_, err := s.database.Exec(`DELETE FROM appservice_transactions WHERE transaction_id = ?`, transactionID)
+	_, err := s.database.Exec(`DELETE FROM appservice_transactions WHERE transaction_id = $1`, transactionID)
 	return err
 }

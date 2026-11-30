@@ -4,7 +4,7 @@
 // message_log_started_at; this reaches past it. Running it again adds nothing.
 //
 //	set -a; . ~/.config/multichat/multichat.env; set +a
-//	SYNAPSE_URL=http://localhost:8008 multichat-backfill-room -postgres-url "$LLMBRIDGE_POSTGRES_URL" -room '!abc:chat.kayushkin.com' -room '!def:chat.kayushkin.com'
+//	SYNAPSE_URL=http://localhost:8008 multichat-backfill-room -postgres-url "$LLMBRIDGE_POSTGRES_URL" -room '!abc:chat.example.org' -room '!def:chat.example.org'
 package main
 
 import (

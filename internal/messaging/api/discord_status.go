@@ -19,11 +19,11 @@ func (r *Router) discordStatusHandler(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	if r.discordDBPath == "" {
-		r.writeError(w, 503, "DISCORD_DB is not set, so the Discord bridge's database cannot be read")
+		r.writeError(w, 503, "messaging.discord_bridge_database_path is not set, so the Discord bridge's database cannot be read")
 		return
 	}
 	if r.matrix == nil {
-		r.writeError(w, 503, "Matrix client not configured (SYNAPSE_URL and MATRIX_TOKEN), so joined rooms cannot be read")
+		r.writeError(w, 503, "Matrix client not configured (messaging.synapse_url and messaging.matrix_token), so joined rooms cannot be read")
 		return
 	}
 	bridge, err := discordbridge.Open(r.discordDBPath)
@@ -34,7 +34,7 @@ func (r *Router) discordStatusHandler(w http.ResponseWriter, req *http.Request) 
 	defer bridge.Close()
 	status, err := discordbridge.ReadStatus(bridge)
 	if err != nil {
-		r.writeError(w, 500, "DISCORD_DB "+r.discordDBPath+": "+err.Error())
+		r.writeError(w, 500, "messaging.discord_bridge_database_path "+r.discordDBPath+": "+err.Error())
 		return
 	}
 	joinedRoomIDs, err := r.matrix.JoinedRoomIDs()
