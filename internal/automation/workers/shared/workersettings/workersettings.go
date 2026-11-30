@@ -59,6 +59,7 @@ func (binary JobBinary) NewSettingsRegistry(environment servicesettings.Environm
 const (
 	SettingBridgeURL                   = "llm_bridge_url"
 	SettingBridgeServicePrincipalToken = "llm_bridge_service_principal_token"
+	SettingSessionPrincipalToken       = "llm_bridge_principal_token"
 	SettingStartSessionsAsPrincipalID  = "start_sessions_as_principal_id"
 	SettingDashURL                     = "dash_url"
 	SettingEmailBoardID                = "email_board_id"
@@ -136,10 +137,22 @@ func CheckStartSessionsAsPrincipalID(principalID string) error {
 	return nil
 }
 
+// SessionPrincipalTokenEnvironmentVariable is where llm-bridge-server puts the
+// token of a session's principal in the session's agent's environment.
+const SessionPrincipalTokenEnvironmentVariable = "LLM_BRIDGE_PRINCIPAL_TOKEN"
+
+// sessionPrincipalTokenDefinition is the token an agent session holds for its
+// own principal. ask declares it, because agents run ask from their shells,
+// where no service principal token is set.
+func sessionPrincipalTokenDefinition() servicesettings.Definition {
+	return servicesettings.Definition{Key: SettingSessionPrincipalToken, EnvironmentVariable: SessionPrincipalTokenEnvironmentVariable, Kind: msg.ServiceSettingKindSecret, ValueType: msg.ServiceSettingValueTypeString,
+		Description: "The token llm-bridge-server gives an agent session for the session's own principal. ask sends it as the bearer when LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN is unset, which is how an agent running ask from its shell calls the bridge. The bridge accepts it off the store proxies only for an administrator, from this host; a new session then runs as that principal unless LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID names another."}
+}
+
 // Ask is workers/ask: it opens or continues a session with an alert or
 // question for the user. Agents and other jobs run it from their own shells.
 var Ask = JobBinary{Name: "ask", settingDefinitions: func() []servicesettings.Definition {
-	return append(bridgeDefinitions(), startSessionsAsDefinition())
+	return append(bridgeDefinitions(), startSessionsAsDefinition(), sessionPrincipalTokenDefinition())
 }}
 
 // Autoworker is workers/autoworker: it dispatches an unattended worker when a
