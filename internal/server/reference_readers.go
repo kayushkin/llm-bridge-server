@@ -403,11 +403,11 @@ func (s *Server) InProcessReferenceReaders() references.InProcessServices {
 			kind := budget.RecordKind(route)
 			readers[row.Type] = references.InProcessReader{
 				Record: s.ownedRecordReader("budget-store", false, budget.ErrNotFound, func(ctx context.Context, scope ownership.Scope, id string) (any, error) {
-					module := s.budgetStore.Load()
+					module := s.budgetRoutes.Module()
 					if module == nil {
 						return nil, errors.New("budget-store is not open on this server")
 					}
-					return module.store.RecordInScope(ctx, scope, kind, id)
+					return module.Store.RecordInScope(ctx, scope, kind, id)
 				}),
 			}
 		case "possession-store":

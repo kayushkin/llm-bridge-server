@@ -51,6 +51,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations/operationroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/budget/budgetroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/filestorage/files"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/httproutes"
@@ -195,9 +196,10 @@ type Server struct {
 	// EnablePhotosAndLocations has run (photos_locations_routes.go); nil
 	// answers them 503.
 	photosAndLocations atomic.Pointer[photosAndLocationsStores]
-	// budgetStore answers /budget/ once EnableBudget has run
-	// (budget_store_routes.go); nil answers it 503.
-	budgetStore atomic.Pointer[budgetStoreModule]
+	// budgetRoutes answers /budget/ once EnableBudget has run
+	// (budget_store_routes.go, internal/connectedrecords/budget/budgetroutes);
+	// until then it answers 503.
+	budgetRoutes budgetroutes.Routes
 	// possessions answers /possessions/ once EnablePossessions has run
 	// (possessions_routes.go); nil answers it 503.
 	possessions atomic.Pointer[possessionStores]

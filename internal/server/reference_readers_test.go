@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/budget/budgetroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 )
@@ -31,7 +32,7 @@ var referenceMountPrefixes = map[string]string{
 	"message-store":     messagesMountPrefix,
 	"activity-store":    onlineActivityMountPrefix,
 	"time-ledger-store": timeLedgerMountPrefix,
-	"budget-store":      budgetMountPrefix,
+	"budget-store":      budgetroutes.MountPrefix,
 	"scheduler":         schedulerMountPrefix,
 	"photo-store":       photosMountPrefix,
 	"location-store":    locationsMountPrefix,

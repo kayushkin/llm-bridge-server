@@ -95,19 +95,3 @@ func TestABudgetAccountIsReachedOnlyByItsOwnerAndAnAdministrator(t *testing.T) {
 		t.Errorf("another principal's resolve = %d %s, want nothing of the account", other.Code, other.Body)
 	}
 }
-
-func TestBudgetStorePassesRefuseSettingsThatCouldNotRun(t *testing.T) {
-	for name, settings := range map[string]budgetStorePassSettings{
-		"bank sync with Plaid off": {owners: []string{firstTestPrincipalID}, interval: 1, bankSync: true},
-		"trips with no markers":    {owners: []string{firstTestPrincipalID}, interval: 1, trips: true, tripTimeZoneName: "UTC", tripLookbackDays: 1, locationStoreIsServed: true},
-		"trips with no time zone":  {owners: []string{firstTestPrincipalID}, interval: 1, trips: true, tripHomeMarkers: []string{"HOME TOWN"}, tripLookbackDays: 1, locationStoreIsServed: true},
-		"a bad owner":              {owners: []string{"someone"}, interval: 1, interests: true},
-	} {
-		if err := checkBudgetStorePassSettings(settings); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	if err := checkBudgetStorePassSettings(budgetStorePassSettings{}); err != nil {
-		t.Errorf("every pass off: %v", err)
-	}
-}

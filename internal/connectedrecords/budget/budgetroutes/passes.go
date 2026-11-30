@@ -1,6 +1,6 @@
-package server
+package budgetroutes
 
-// budget-store's passes, run in this process when their settings say so
+// budget-store's passes, run in the server's process when their settings say so
 // (internal/config/budget_store_settings.go). Each is off by default, since
 // each writes into someone's books: bank sync brings in every linked bank's
 // transactions through Plaid and pairs transfers, recurring bill detection
@@ -26,10 +26,20 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/budget"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/ownership"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
-// budgetStorePassSettings is what the passes read at start.
-type budgetStorePassSettings struct {
+// PassDependencies is what the passes read from the server that runs them.
+type PassDependencies struct {
+	// Settings is the server's declared settings, read at start.
+	Settings *servicesettings.Registry
+	// Locations is location-store, or nil while the server does not serve
+	// it. Trip matching reads the owner's journeys there.
+	Locations func() *locations.Store
+}
+
+// passSettings is what the passes read at start.
+type passSettings struct {
 	owners                []string
 	interval              time.Duration
 	bankSync              bool
@@ -44,13 +54,13 @@ type budgetStorePassSettings struct {
 	locationStoreIsServed bool
 }
 
-func (settings budgetStorePassSettings) anyOn() bool {
+func (settings passSettings) anyOn() bool {
 	return settings.bankSync || settings.recurringBills || settings.interests || settings.trips
 }
 
-// checkBudgetStorePassSettings refuses a combination that could not run.
+// checkPassSettings refuses a combination that could not run.
 // With every pass off nothing is checked.
-func checkBudgetStorePassSettings(settings budgetStorePassSettings) error {
+func checkPassSettings(settings passSettings) error {
 	if !settings.anyOn() {
 		return nil
 	}
@@ -88,39 +98,39 @@ func checkBudgetStorePassSettings(settings budgetStorePassSettings) error {
 	return nil
 }
 
-// readBudgetStorePassSettings reads the settings and checks them.
-func (s *Server) readBudgetStorePassSettings(module *budgetStoreModule) (budgetStorePassSettings, error) {
-	settings := budgetStorePassSettings{
-		owners:                s.settings.StringList(config.SettingBudgetPassesOwnerPrincipalIDs),
-		interval:              s.settings.Duration(config.SettingBudgetPassesInterval),
-		bankSync:              s.settings.Boolean(config.SettingBudgetBankSyncEnabled),
-		recurringBills:        s.settings.Boolean(config.SettingBudgetRecurringBillDetectionEnabled),
-		interests:             s.settings.Boolean(config.SettingBudgetInterestMatchingEnabled),
-		trips:                 s.settings.Boolean(config.SettingBudgetTripMatchingEnabled),
-		tripHomeMarkers:       s.settings.StringList(config.SettingBudgetTripMatchingHomeMarkers),
-		tripTimeZoneName:      s.settings.String(config.SettingBudgetTripMatchingTimeZone),
-		tripLookbackDays:      s.settings.Integer(config.SettingBudgetTripMatchingLookbackDays),
-		plaidIsOn:             module.store.PlaidIsOn(),
-		locationStoreIsServed: s.photosAndLocations.Load() != nil,
+// readPassSettings reads the settings and checks them.
+func readPassSettings(module *Module, dependencies PassDependencies) (passSettings, error) {
+	settings := passSettings{
+		owners:                dependencies.Settings.StringList(config.SettingBudgetPassesOwnerPrincipalIDs),
+		interval:              dependencies.Settings.Duration(config.SettingBudgetPassesInterval),
+		bankSync:              dependencies.Settings.Boolean(config.SettingBudgetBankSyncEnabled),
+		recurringBills:        dependencies.Settings.Boolean(config.SettingBudgetRecurringBillDetectionEnabled),
+		interests:             dependencies.Settings.Boolean(config.SettingBudgetInterestMatchingEnabled),
+		trips:                 dependencies.Settings.Boolean(config.SettingBudgetTripMatchingEnabled),
+		tripHomeMarkers:       dependencies.Settings.StringList(config.SettingBudgetTripMatchingHomeMarkers),
+		tripTimeZoneName:      dependencies.Settings.String(config.SettingBudgetTripMatchingTimeZone),
+		tripLookbackDays:      dependencies.Settings.Integer(config.SettingBudgetTripMatchingLookbackDays),
+		plaidIsOn:             module.Store.PlaidIsOn(),
+		locationStoreIsServed: dependencies.Locations() != nil,
 	}
 	if settings.tripTimeZoneName != "" {
 		if location, err := time.LoadLocation(settings.tripTimeZoneName); err == nil {
 			settings.tripTimeZone = location
 		}
 	}
-	return settings, checkBudgetStorePassSettings(settings)
+	return settings, checkPassSettings(settings)
 }
 
-// StartBudgetStorePasses checks the pass settings and, when any pass is on,
-// runs rounds until ctx ends. It refuses settings that could not run, so the
-// server does not start with a pass that would only fail. main calls it
-// after EnableBudget.
-func (s *Server) StartBudgetStorePasses(ctx context.Context) error {
-	module := s.budgetStore.Load()
+// StartPasses checks the pass settings and, when any pass is on, runs rounds
+// until ctx ends. It refuses settings that could not run, so the server does
+// not start with a pass that would only fail. The server calls it after
+// Enable.
+func (routes *Routes) StartPasses(ctx context.Context, dependencies PassDependencies) error {
+	module := routes.module.Load()
 	if module == nil {
 		return errors.New("budget-store passes: EnableBudget must run first")
 	}
-	settings, err := s.readBudgetStorePassSettings(module)
+	settings, err := readPassSettings(module, dependencies)
 	if err != nil {
 		return err
 	}
@@ -137,7 +147,7 @@ func (s *Server) StartBudgetStorePasses(ctx context.Context) error {
 		settings.bankSync, settings.recurringBills, settings.interests, settings.trips, settings.interval, len(settings.owners))
 	go func() {
 		for {
-			s.runBudgetStorePassRound(ctx, module.store, settings)
+			runPassRound(ctx, module.Store, settings, dependencies)
 			select {
 			case <-ctx.Done():
 				return
@@ -148,24 +158,24 @@ func (s *Server) StartBudgetStorePasses(ctx context.Context) error {
 	return nil
 }
 
-// runBudgetStorePassRound runs every pass that is on for every owner. A pass
+// runPassRound runs every pass that is on for every owner. A pass
 // that fails is logged and the round goes on: one owner's failure must not
 // stop another's work, and the next round tries again.
-func (s *Server) runBudgetStorePassRound(ctx context.Context, store *budget.Store, settings budgetStorePassSettings) {
+func runPassRound(ctx context.Context, store *budget.Store, settings passSettings, dependencies PassDependencies) {
 	for _, owner := range settings.owners {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := s.runBudgetStorePassesForOwner(ctx, store, settings, owner); err != nil {
+		if err := runPassesForOwner(ctx, store, settings, dependencies, owner); err != nil {
 			log.Printf("[budget-store-passes] ERROR owner %s: %v", owner, err)
 		}
 	}
 }
 
-// runBudgetStorePassesForOwner runs, in owner's books, each pass that is on,
+// runPassesForOwner runs, in owner's books, each pass that is on,
 // in the order the standalone store's scheduler jobs ran them: the bank sync
 // first, so the others see the new transactions.
-func (s *Server) runBudgetStorePassesForOwner(ctx context.Context, store *budget.Store, settings budgetStorePassSettings, owner string) error {
+func runPassesForOwner(ctx context.Context, store *budget.Store, settings passSettings, dependencies PassDependencies, owner string) error {
 	books, err := store.OpenLedger(ctx, owner)
 	if err != nil {
 		return err
@@ -178,7 +188,7 @@ func (s *Server) runBudgetStorePassesForOwner(ctx context.Context, store *budget
 	}()
 	prefix := "[budget-store-passes] " + owner
 	if settings.bankSync {
-		if err := runBudgetBankSync(ctx, books, prefix); err != nil {
+		if err := runBankSync(ctx, books, prefix); err != nil {
 			errs = append(errs, fmt.Errorf("bank sync: %w", err))
 		}
 	}
@@ -199,7 +209,7 @@ func (s *Server) runBudgetStorePassesForOwner(ctx context.Context, store *budget
 		}
 	}
 	if settings.trips {
-		suggested, journeys, err := s.runBudgetTripMatching(ctx, books, settings, owner)
+		suggested, journeys, err := runTripMatching(ctx, books, settings, dependencies, owner)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trip matching: %w", err))
 		} else {
@@ -209,11 +219,11 @@ func (s *Server) runBudgetStorePassesForOwner(ctx context.Context, store *budget
 	return errors.Join(errs...)
 }
 
-// runBudgetBankSync syncs every linked bank, then pairs transfers and
+// runBankSync syncs every linked bank, then pairs transfers and
 // applies payee rules, as the standalone store's scheduler job did. A bank
 // that failed is kept as its item's last_error, which GET
 // /budget/plaid/items shows; the log names only how many failed.
-func runBudgetBankSync(ctx context.Context, books *budget.Ledger, prefix string) error {
+func runBankSync(ctx context.Context, books *budget.Ledger, prefix string) error {
 	synced, err := books.SyncPlaid(ctx)
 	if err != nil {
 		return err
@@ -236,25 +246,25 @@ func runBudgetBankSync(ctx context.Context, books *budget.Ledger, prefix string)
 	return nil
 }
 
-// budgetTripJourneyPage is how many journeys one read of location-store
+// tripJourneyPage is how many journeys one read of location-store
 // takes: its most.
-const budgetTripJourneyPage = 1000
+const tripJourneyPage = 1000
 
-// runBudgetTripMatching reads owner's journeys that ended in the lookback
+// runTripMatching reads owner's journeys that ended in the lookback
 // from location-store, narrowed to owner, and suggests the spending dated
 // during each. Answers how many links it suggested and how many journeys it
 // read.
-func (s *Server) runBudgetTripMatching(ctx context.Context, books *budget.Ledger, settings budgetStorePassSettings, owner string) (int, int, error) {
-	photosAndLocations := s.photosAndLocations.Load()
-	if photosAndLocations == nil {
+func runTripMatching(ctx context.Context, books *budget.Ledger, settings passSettings, dependencies PassDependencies, owner string) (int, int, error) {
+	locationStore := dependencies.Locations()
+	if locationStore == nil {
 		return 0, 0, errors.New("location-store is not served here")
 	}
 	since := time.Now().In(settings.tripTimeZone).AddDate(0, 0, -settings.tripLookbackDays)
 	sinceDay := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, settings.tripTimeZone)
 	var journeys []budget.TripJourney
-	for offset := 0; ; offset += budgetTripJourneyPage {
-		page, err := photosAndLocations.locations.ListTrips(ctx, ownership.OwnedBy(owner), locations.TripFilter{
-			TimeFilter: locations.TimeFilter{From: sinceDay.Unix(), Limit: budgetTripJourneyPage, Offset: offset},
+	for offset := 0; ; offset += tripJourneyPage {
+		page, err := locationStore.ListTrips(ctx, ownership.OwnedBy(owner), locations.TripFilter{
+			TimeFilter: locations.TimeFilter{From: sinceDay.Unix(), Limit: tripJourneyPage, Offset: offset},
 			Kind:       locations.TripKindJourney,
 		})
 		if err != nil {
@@ -263,7 +273,7 @@ func (s *Server) runBudgetTripMatching(ctx context.Context, books *budget.Ledger
 		for _, trip := range page {
 			journeys = append(journeys, budget.TripJourney{ID: trip.ID, StartedAt: trip.StartedAt, EndedAt: trip.EndedAt})
 		}
-		if len(page) < budgetTripJourneyPage {
+		if len(page) < tripJourneyPage {
 			break
 		}
 	}

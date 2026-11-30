@@ -85,7 +85,7 @@ func (s *Server) EnablePossessions(module PossessionsModule) error {
 	if s.photosAndLocations.Load() == nil {
 		return errors.New("possession-store: EnablePhotosAndLocations must run first, since possession-store reads photos and checks places there")
 	}
-	if s.budgetStore.Load() == nil {
+	if s.budgetRoutes.Module() == nil {
 		return errors.New("possession-store: EnableBudget must run first, since possession-store records eBay orders and checks transactions there")
 	}
 	if s.harnessStore == nil {

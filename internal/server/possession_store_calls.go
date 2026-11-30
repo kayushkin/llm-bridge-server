@@ -182,7 +182,7 @@ var (
 
 // inOwnersBooks runs work on the ledger of the owner ctx names.
 func (budget possessionBudgetStore) inOwnersBooks(ctx context.Context, work func(*budget.Ledger) error) error {
-	module := budget.server.budgetStore.Load()
+	module := budget.server.budgetRoutes.Module()
 	if module == nil {
 		return errors.New("budget-store is not open on this server: EnableBudget was never called")
 	}
@@ -190,7 +190,7 @@ func (budget possessionBudgetStore) inOwnersBooks(ctx context.Context, work func
 	if err != nil {
 		return err
 	}
-	ledger, err := module.store.OpenLedger(ctx, owner)
+	ledger, err := module.Store.OpenLedger(ctx, owner)
 	if err != nil {
 		return fmt.Errorf("budget-store, opening %s's books: %w", owner, err)
 	}
@@ -204,7 +204,7 @@ func (budget possessionBudgetStore) inOwnersBooks(ctx context.Context, work func
 // RecordExists is GET /transactions/{id} in the owner's books answering 200
 // rather than 404.
 func (budgetStore possessionBudgetStore) RecordExists(ctx context.Context, id string) (bool, error) {
-	module := budgetStore.server.budgetStore.Load()
+	module := budgetStore.server.budgetRoutes.Module()
 	if module == nil {
 		return false, errors.New("budget-store is not open on this server: EnableBudget was never called")
 	}
@@ -212,7 +212,7 @@ func (budgetStore possessionBudgetStore) RecordExists(ctx context.Context, id st
 	if err != nil {
 		return false, err
 	}
-	_, err = module.store.RecordInScope(ctx, ownership.OwnedBy(owner), budget.RecordKindTransaction, id)
+	_, err = module.Store.RecordInScope(ctx, ownership.OwnedBy(owner), budget.RecordKindTransaction, id)
 	if errors.Is(err, budget.ErrNotFound) {
 		return false, nil
 	}
