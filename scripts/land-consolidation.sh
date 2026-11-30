@@ -560,8 +560,14 @@ switch_sign_in_callers() {
 check_sign_in_way_in() {
   local -a command
   local record target bridge_setting=""
+  local word
   read -ra command <<< "$(setting SIGN_IN_LINK_COMMAND)"
   if command -v "${command[0]}" >/dev/null 2>&1; then ok "SIGN_IN_LINK_COMMAND runs ${command[0]}"; else block "SIGN_IN_LINK_COMMAND names ${command[0]}, which is not a program here"; fi
+  # A program it hands on to by absolute path (sudo … /path/program) must exist too.
+  for word in "${command[@]:1}"; do
+    [[ "$word" == /* ]] || continue
+    if [ -x "$word" ]; then ok "SIGN_IN_LINK_COMMAND runs $word"; else block "SIGN_IN_LINK_COMMAND names $word, which is not an executable file"; fi
+  done
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     if target="$(sign_in_switch_target "$record")"; then
