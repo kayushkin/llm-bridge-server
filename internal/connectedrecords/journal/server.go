@@ -598,7 +598,7 @@ func respondStoreError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrInvalidEntry):
+	case errors.Is(err, ErrInvalidEntry), errors.Is(err, ErrInvalidParameter):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrConflict):
 		writeErr(w, http.StatusConflict, err.Error())

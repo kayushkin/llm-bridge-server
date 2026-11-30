@@ -452,12 +452,23 @@ func (importer *importer) apply(plans []wanted) error {
 // ownedTimelines are the person timelines that hold an owned item, so that a
 // stale one there is found even when no plan reaches that timeline now.
 func (importer *importer) loadPersonTimelinesWithOwnedItems() error {
-	var timelines []struct {
+	type timelineEntry struct {
 		ID       string `json:"id"`
 		AboutRef string `json:"about_ref"`
 	}
-	if err := mustGet(importer.journalURL+"/entries?kind=timeline&limit=1000", &timelines); err != nil {
-		return err
+	// journal-store answers at most timelinePageSize entries a page; read
+	// pages until a short one so no timeline is missed.
+	const timelinePageSize = 500
+	var timelines []timelineEntry
+	for offset := 0; ; offset += timelinePageSize {
+		var page []timelineEntry
+		if err := mustGet(fmt.Sprintf("%s/entries?kind=timeline&limit=%d&offset=%d", importer.journalURL, timelinePageSize, offset), &page); err != nil {
+			return err
+		}
+		timelines = append(timelines, page...)
+		if len(page) < timelinePageSize {
+			break
+		}
 	}
 	for _, timeline := range timelines {
 		if timeline.AboutRef == "" {

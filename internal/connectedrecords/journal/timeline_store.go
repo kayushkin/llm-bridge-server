@@ -317,7 +317,11 @@ func (s *Store) OverlayTimelineItems(ctx context.Context, scope ownership.Scope,
 	if to > 0 {
 		query += ` AND occurred_at < ` + args.add(to)
 	}
-	query += ` ORDER BY occurred_at, seq LIMIT ` + args.add(overlayLimit(limit)) + ` OFFSET ` + args.add(max(offset, 0))
+	limit, err := overlayLimit(limit)
+	if err != nil {
+		return nil, err
+	}
+	query += ` ORDER BY occurred_at, seq LIMIT ` + args.add(limit) + ` OFFSET ` + args.add(max(offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
 	if err != nil {
 		return nil, err
@@ -332,11 +336,10 @@ const (
 	maximumOverlayLimit = 2000
 )
 
-func overlayLimit(limit int) int {
-	if limit <= 0 {
-		return defaultOverlayLimit
-	}
-	return min(limit, maximumOverlayLimit)
+// overlayLimit is pageLimit for the overlay: a limit over
+// maximumOverlayLimit is an error, never a quietly shorter page.
+func overlayLimit(limit int) (int, error) {
+	return limitWithin(limit, defaultOverlayLimit, maximumOverlayLimit)
 }
 
 // PatchTimelineItem changes the fields the patch names on a live item in scope.
@@ -434,10 +437,14 @@ func (s *Store) ListTimelineItemRevisions(ctx context.Context, scope ownership.S
 	if _, err := getTimelineItemRow(ctx, s.db, scope, id, false); err != nil {
 		return nil, err
 	}
+	limit, err := pageLimit(limit)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT revision_id, reason, replaced_at, item_seq, owner_principal_id, timeline_seq,
 		occurred_at, ends_at, precision, title, body, sources, created_at, updated_at, deleted_at
 		FROM timeline_item_revisions WHERE item_seq = $1 ORDER BY revision_id DESC LIMIT $2 OFFSET $3`,
-		mustTimelineItemNumber(id), pageLimit(limit), max(offset, 0))
+		mustTimelineItemNumber(id), limit, max(offset, 0))
 	if err != nil {
 		return nil, err
 	}

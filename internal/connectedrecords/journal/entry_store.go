@@ -498,11 +498,15 @@ func (s *Store) ListRevisions(ctx context.Context, scope ownership.Scope, id str
 	if err != nil {
 		return nil, err
 	}
+	limit, err = pageLimit(limit)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT revision_id, reason, replaced_at, entry_seq, owner_principal_id, kind, title,
 		body, written_at, visibility, published_at, slug, tags, about_ref, source, source_ref, source_hash, created_at,
 		updated_at, deleted_at
 		FROM entry_revisions WHERE entry_seq = $1 ORDER BY revision_id DESC LIMIT $2 OFFSET $3`,
-		mustNumber(entry.ID), pageLimit(limit), max(offset, 0))
+		mustNumber(entry.ID), limit, max(offset, 0))
 	if err != nil {
 		return nil, err
 	}
@@ -528,11 +532,22 @@ const (
 	maximumPageLimit = 500
 )
 
-func pageLimit(limit int) int {
-	if limit <= 0 {
-		return defaultPageLimit
+// pageLimit turns a caller's limit into a page size: no limit (zero) is
+// defaultPageLimit, and one over maximumPageLimit is an error. Shrinking it to
+// the maximum would hand a caller that pages until a short page fewer rows
+// than it asked for, and it would stop early.
+func pageLimit(limit int) (int, error) {
+	return limitWithin(limit, defaultPageLimit, maximumPageLimit)
+}
+
+func limitWithin(limit, defaultLimit, maximum int) (int, error) {
+	switch {
+	case limit == 0:
+		return defaultLimit, nil
+	case limit < 0 || limit > maximum:
+		return 0, fmt.Errorf("%w: limit must be between 1 and %d, got %d", ErrInvalidParameter, maximum, limit)
 	}
-	return min(limit, maximumPageLimit)
+	return limit, nil
 }
 
 // List returns entries in scope matching the filter, newest written first.
@@ -588,8 +603,12 @@ func (s *Store) List(ctx context.Context, scope ownership.Scope, filter Filter) 
 	if expression != "" {
 		where = append(where, "search_document @@ to_tsquery('simple', "+args.add(expression)+")")
 	}
+	limit, err := pageLimit(filter.Limit)
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT ` + entryColumns + ` FROM entries WHERE ` + strings.Join(where, " AND ") +
-		` ORDER BY written_at DESC, seq DESC LIMIT ` + args.add(pageLimit(filter.Limit)) + ` OFFSET ` + args.add(max(filter.Offset, 0))
+		` ORDER BY written_at DESC, seq DESC LIMIT ` + args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
 	if err != nil {
 		return nil, err
@@ -603,13 +622,17 @@ func (s *Store) ListPublished(ctx context.Context, scope ownership.Scope, tag st
 	if err := checkScope(scope); err != nil {
 		return nil, err
 	}
+	limit, err := pageLimit(limit)
+	if err != nil {
+		return nil, err
+	}
 	var args arguments
 	query := `SELECT ` + entryColumns + ` FROM entries WHERE ` + args.scope(scope, "owner_principal_id") +
 		` AND visibility = ` + args.add(VisibilityPublished) + ` AND deleted_at = 0`
 	if tag != "" {
 		query += ` AND tags @> jsonb_build_array(` + args.add(tag) + `::text)`
 	}
-	query += ` ORDER BY published_at DESC, seq DESC LIMIT ` + args.add(pageLimit(limit)) + ` OFFSET ` + args.add(max(offset, 0))
+	query += ` ORDER BY published_at DESC, seq DESC LIMIT ` + args.add(limit) + ` OFFSET ` + args.add(max(offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
 	if err != nil {
 		return nil, err
@@ -652,6 +675,10 @@ func (s *Store) Backlinks(ctx context.Context, scope ownership.Scope, ref string
 	if err := checkScope(scope); err != nil {
 		return nil, err
 	}
+	limit, err := pageLimit(limit)
+	if err != nil {
+		return nil, err
+	}
 	var args arguments
 	ownerCondition := args.scope(scope, "owner_principal_id")
 	refPlaceholder := args.add(ref)
@@ -659,7 +686,7 @@ func (s *Store) Backlinks(ctx context.Context, scope ownership.Scope, ref string
 		WHERE ` + ownerCondition + ` AND deleted_at = 0 AND (seq IN (SELECT entry_seq FROM mentions WHERE entity_ref = ` + refPlaceholder + `)
 			OR seq IN (SELECT i.timeline_seq FROM timeline_items i JOIN timeline_item_mentions m ON m.item_seq = i.seq
 				WHERE i.deleted_at = 0 AND m.entity_ref = ` + refPlaceholder + `))
-		ORDER BY written_at DESC, seq DESC LIMIT ` + args.add(pageLimit(limit)) + ` OFFSET ` + args.add(max(offset, 0))
+		ORDER BY written_at DESC, seq DESC LIMIT ` + args.add(limit) + ` OFFSET ` + args.add(max(offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
 	if err != nil {
 		return nil, err

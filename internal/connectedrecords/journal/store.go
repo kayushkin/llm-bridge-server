@@ -34,6 +34,9 @@ import (
 var (
 	ErrNotFound     = errors.New("not found")
 	ErrInvalidEntry = errors.New("invalid entry")
+	// ErrInvalidParameter is a read asked for in a way the store will not
+	// answer, such as a page larger than its maximum.
+	ErrInvalidParameter = errors.New("invalid parameter")
 	// ErrConflict is a write that would break a uniqueness rule: two
 	// published entries with one slug, or a checklist line already linked.
 	ErrConflict = errors.New("conflict")
