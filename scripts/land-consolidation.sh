@@ -23,8 +23,10 @@
 #                    background drop-in, restarts the unit and starts the
 #                    paused units
 #   switch-callers   service principals and their tokens, scheduler jobs,
-#                    tool rows, nginx, other units' drop-ins (deploy.sh, run
-#                    by start, installs the job programs into bin)
+#   switch-callers   service principals and their tokens, scheduler jobs,
+#                    tool rows, nginx, other units' drop-ins, other programs'
+#                    settings files (deploy.sh, run by start, installs the
+#                    job programs into bin)
 #   verify           read-only: the bridge, every route group, row counts,
 #                    units, and callers still naming an absorbed port
 #   rollback         back to the standalone services; says what it costs
@@ -65,7 +67,7 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE SCHEDULER_JOB_SET_COMMAND "
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE SCHEDULER_JOB_REWRITE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE CALLER_FILE_WRITE VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE "
 # RETIRED_KEYS name settings a newer script no longer reads, each with what
 # took its place, so a settings file that still sets one is refused rather
 # than half followed.
@@ -735,6 +737,7 @@ phase_check() {
   step "bridge drop-ins"; check_drop_ins
   step "secrets"; check_secrets
   step "known blockers"; check_known_blockers
+  step "scheduler job rewrites"; check_scheduler_job_rewrites
   step "deploy freeze"; check_freeze
   step "callers"; check_callers
   say ""
@@ -1147,6 +1150,44 @@ require_imported() {
   is_done "import-$STORE_NAME" || fail "$STORE_NAME is not imported; the server must not start before every store of the before group is in"
 }
 
+# A SCHEDULER_JOB_REWRITE record (<job id> :: <field>, field prompt or
+# command) names two host-local files in SCHEDULER_JOB_REWRITE_DIRECTORY:
+# scheduler_job_<000000>.<field>.before, the text the job holds today, and
+# .after, what switch-callers writes. They are files, not settings lines,
+# because a prompt runs to pages and may name host details the repository must
+# not hold.
+rewrite_file_of() { # <job id> <field> <before|after>
+  printf '%s/scheduler_job_%06d.%s.%s' "$(setting SCHEDULER_JOB_REWRITE_DIRECTORY)" "$1" "$2" "$3"
+}
+
+# check_scheduler_job_rewrites finds each rewrite's files and, while the
+# standalone scheduler answers, says whether the job still holds the text the
+# rewrite was written against. A job edited since needs its .after written
+# again; switch-callers refuses to overwrite it.
+check_scheduler_job_rewrites() {
+  local record id field before after job live
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    id="${FIELDS[0]}" field="${FIELDS[1]}"
+    case "$field" in prompt|command) ;; *) block "scheduler_job_$(printf '%06d' "$id"): field is prompt or command, not '$field'"; continue ;; esac
+    before="$(rewrite_file_of "$id" "$field" before)" after="$(rewrite_file_of "$id" "$field" after)"
+    if [ ! -f "$before" ] || [ ! -f "$after" ]; then block "scheduler_job_$(printf '%06d' "$id"): no $before or $after"; continue; fi
+    if [ -z "$(setting SCHEDULER_JOBS_URL)" ]; then ok "scheduler_job_$(printf '%06d' "$id") $field: both files are there"; continue; fi
+    if ! job="$(curl -sS --fail --max-time 10 "$(setting SCHEDULER_JOBS_URL)/$id" 2>/dev/null)"; then
+      warn "scheduler_job_$(printf '%06d' "$id"): the standalone scheduler does not answer, so its $field is unchecked"
+      continue
+    fi
+    # The x keeps a trailing newline that command substitution would drop.
+    live="$(jq -j --arg field "$field" '.[$field] // ""' <<< "$job"; printf x)"
+    if [ "$live" = "$(cat "$before"; printf x)" ]; then
+      ok "scheduler_job_$(printf '%06d' "$id") $field still matches the text its rewrite was written against"
+    else
+      block "scheduler_job_$(printf '%06d' "$id") $field changed since $before was taken; write its .after again from the live text"
+    fi
+  done < <(records SCHEDULER_JOB_REWRITE)
+}
+
 # ---------------------------------------------------------------------------
 # switch-callers
 
@@ -1205,11 +1246,29 @@ create_scheduler_job() { # <name> <schedule> <command>
   bridge POST /scheduler/api/jobs "$body" >/dev/null
 }
 
-# set_scheduler_job_command replaces a shell job's whole command.
-set_scheduler_job_command() { # <id> <command>
-  local body
-  body="$(jq -n --arg command "$2" '{command: $command}')" || return 1
-  bridge PATCH "/scheduler/api/jobs/$1" "$body" >/dev/null
+# rewrite_scheduler_job writes a job's .after text into its field, but only
+# while the job holds the .before text: a job someone edited since is refused,
+# not overwritten. One that holds the .after text already is left alone.
+rewrite_scheduler_job() { # <id> <field>
+  local job before after live
+  before="$(rewrite_file_of "$1" "$2" before)" after="$(rewrite_file_of "$1" "$2" after)"
+  job="$(bridge GET "/scheduler/api/jobs/$1")" || return 1
+  live="$(jq -j --arg field "$2" '.[$field] // ""' <<< "$job"; printf x)"
+  if [ "$live" = "$(cat "$after"; printf x)" ]; then say "    scheduler_job_$(printf '%06d' "$1") holds the new $2 already (done before?)"; return 0; fi
+  if [ "$live" != "$(cat "$before"; printf x)" ]; then
+    say "    scheduler_job_$(printf '%06d' "$1")'s $2 is neither $before nor $after; someone edited it, so it is left alone"
+    return 1
+  fi
+  bridge PATCH "/scheduler/api/jobs/$1" "$(jq -n --arg field "$2" --rawfile text "$after" '{($field): $text}')" >/dev/null
+}
+
+# rewrite_summary <id> <field>: how many lines the rewrite takes out and puts
+# in, for the plan.
+rewrite_summary() {
+  local differences
+  differences="$(diff "$(rewrite_file_of "$1" "$2" before)" "$(rewrite_file_of "$1" "$2" after)" 2>/dev/null)"
+  printf '%s lines out, %s in; diff -u %s %s' "$(grep -c '^<' <<< "$differences")" "$(grep -c '^>' <<< "$differences")" \
+    "$(rewrite_file_of "$1" "$2" before)" "$(rewrite_file_of "$1" "$2" after)"
 }
 
 update_tool_row() { # <id> <jq filter using $token> <token file>
@@ -1236,6 +1295,40 @@ write_caller_drop_in() { # <scope> <unit> <file name> <content with \n>
   unit_command "$1" daemon-reload && unit_command "$1" restart "$2"
 }
 
+# caller_file_copy_of <path>: where the file stood before switch-callers first
+# wrote it, kept in the state folder; <copy>.absent marks one that did not exist.
+caller_file_copy_of() { printf '%s/caller-files-before/%s' "$(state_directory)" "$(printf '%s' "$1" | tr '/' '%')"; }
+
+# write_caller_file writes a settings file another program reads when it next
+# starts or runs (healthcheck's unit, deploy-gate), and restarts nothing. The
+# first write keeps the file as it stood, or notes that there was none, so
+# rollback can put it back.
+write_caller_file() { # <path> <mode> <content with \n>
+  local copy
+  copy="$(caller_file_copy_of "$1")"
+  if [ ! -e "$copy" ] && [ ! -e "$copy.absent" ]; then
+    ( umask 077; mkdir -p "$(dirname "$copy")" ) || return 1
+    if [ -f "$1" ]; then cp -p "$1" "$copy" || return 1; else : > "$copy.absent" || return 1; fi
+  fi
+  mkdir -p "$(dirname "$1")" || return 1
+  ( umask 077; printf '%b\n' "$3" > "$1" ) || return 1
+  chmod "$2" "$1"
+}
+
+# restore_caller_files puts back each file switch-callers wrote: the copy it
+# kept, or no file when there was none.
+restore_caller_files() {
+  local record copy
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    copy="$(caller_file_copy_of "${FIELDS[0]}")"
+    if [ -f "$copy" ]; then cp -p "$copy" "${FIELDS[0]}" || return 1
+    elif [ -e "$copy.absent" ]; then rm -f "${FIELDS[0]}" || return 1
+    fi
+  done < <(records CALLER_FILE_WRITE)
+}
+
 phase_switch_callers() {
   local record
   say "Callers for $(setting LANDING_NAME)"
@@ -1258,8 +1351,8 @@ phase_switch_callers() {
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
-    plan_or_do "set the command of scheduler_job_$(printf '%06d' "${FIELDS[0]}") to: ${FIELDS[1]}" set_scheduler_job_command "${FIELDS[0]}" "${FIELDS[1]}"
-  done < <(records SCHEDULER_JOB_SET_COMMAND)
+    plan_or_do "rewrite scheduler_job_$(printf '%06d' "${FIELDS[0]}")'s ${FIELDS[1]} ($(rewrite_summary "${FIELDS[0]}" "${FIELDS[1]}"))" rewrite_scheduler_job "${FIELDS[0]}" "${FIELDS[1]}"
+  done < <(records SCHEDULER_JOB_REWRITE)
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
@@ -1283,6 +1376,11 @@ phase_switch_callers() {
     split_fields "$record"
     plan_or_do "write drop-in ${FIELDS[2]} for ${FIELDS[1]} (${FIELDS[0]}) and restart it" write_caller_drop_in "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]}"
   done < <(records DROP_IN_WRITE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "write ${FIELDS[0]} (mode ${FIELDS[1]}), read by its program at its next start or run" write_caller_file "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+  done < <(records CALLER_FILE_WRITE)
   [ -n "$CONFIRMED" ] && mark_done switch-callers
   finish_plan
 }
@@ -1450,6 +1548,7 @@ phase_rollback() {
   plan_or_do "stop $(setting BRIDGE_UNIT)" unit_command "$(setting BRIDGE_UNIT_SCOPE)" stop "$(setting BRIDGE_UNIT)"
   plan_or_do "put back the bridge binary, its drop-ins, nginx and the caller units saved by backup, and remove the secrets file" restore_configuration
   plan_or_do "put back the programs deploy.sh replaced, as backup kept them" restore_programs
+  plan_or_do "put back the settings files switch-callers wrote, or remove those that did not exist" restore_caller_files
   plan_or_do "reload the unit files" daemon_reload
   if [ "$(setting STANDALONE_UNIT_SCOPE)" != "$(setting BRIDGE_UNIT_SCOPE)" ]; then
     plan_or_do "reload the $(setting STANDALONE_UNIT_SCOPE) unit files" unit_command "$(setting STANDALONE_UNIT_SCOPE)" daemon-reload
@@ -1460,6 +1559,15 @@ phase_rollback() {
     split_fields "$record"
     plan_or_do "enable and start ${FIELDS[0]}" unit_command "$(setting STANDALONE_UNIT_SCOPE)" enable --now "${FIELDS[0]}"
   done < <(records UNIT_TO_STOP)
+  # A unit switch-callers gave a drop-in still runs with its settings until it
+  # restarts; restart it now its drop-in is gone and the stores are back.
+  if is_done switch-callers; then
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      plan_or_do "restart ${FIELDS[1]} (${FIELDS[0]}), so it drops the settings switch-callers gave it" unit_command "${FIELDS[0]}" restart "${FIELDS[1]}"
+    done < <(records DROP_IN_WRITE)
+  fi
   plan_or_do "start $(setting BRIDGE_UNIT) on the old binary" unit_command "$(setting BRIDGE_UNIT_SCOPE)" start "$(setting BRIDGE_UNIT)"
   while IFS= read -r record; do
     [ -n "$record" ] || continue

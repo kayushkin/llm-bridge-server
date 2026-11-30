@@ -4,6 +4,10 @@ package landing
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,6 +98,9 @@ func madeUpHost(t *testing.T) (root, settings string) {
 		"[Service]\nEnvironment=LLMBRIDGE_PRINCIPAL_STORE_URL=http://127.0.0.1:18314\nEnvironment=LLMBRIDGE_DISCOVERY_PRINCIPAL_ID=principal_000001\n", 0o644)
 	// A caller's unit still names an absorbed port.
 	writeFile(t, filepath.Join(root, "units", "dash-test.service"), "[Service]\nEnvironment=NOTEBOARD_URL=http://localhost:18191\n", 0o644)
+	// A rewrite of one agent job's prompt, written against the text it holds.
+	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.before"), madeUpPromptBefore, 0o600)
+	writeFile(t, filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.after"), madeUpPromptAfter, 0o600)
 	writeFile(t, filepath.Join(root, "nginx", "site"), "location /api/principals/ { proxy_pass http://127.0.0.1:18314/; }\n", 0o644)
 
 	stubs := filepath.Join(root, "stubs")
@@ -315,5 +322,284 @@ func TestTheScriptIsShellcheckClean(t *testing.T) {
 	output, err := exec.Command("shellcheck", "-x", landingScript(t)).CombinedOutput()
 	if err != nil {
 		t.Fatalf("shellcheck found problems:\n%s", output)
+	}
+}
+
+// onlyRecords keeps the fixture's single settings and, of its records, only
+// the keys named, so a phase runs just those steps.
+func onlyRecords(t *testing.T, settings string, keep ...string) {
+	t.Helper()
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeatable := []string{"STORE=", "UNIT_TO_STOP=", "PAUSE_UNIT=", "BRIDGE_SETTING=", "SECRET=", "BACKGROUND_SETTING=", "SERVICE_PRINCIPAL=",
+		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "VERIFY_ROUTE=", "POSTGRES_SETTING=", "SCHEDULER_JOB_CREATE="}
+	var lines []string
+	for _, line := range strings.Split(string(content), "\n") {
+		dropped := false
+		for _, prefix := range repeatable {
+			if strings.HasPrefix(line, prefix) && !slicesContains(keep, strings.TrimSuffix(prefix, "=")) {
+				dropped = true
+			}
+		}
+		if !dropped {
+			lines = append(lines, line)
+		}
+	}
+	writeFile(t, settings, strings.Join(lines, "\n"), 0o600)
+}
+
+func slicesContains(values []string, value string) bool {
+	for _, candidate := range values {
+		if candidate == value {
+			return true
+		}
+	}
+	return false
+}
+
+// permissiveStubs replaces the read-only stand-ins with ones that let the
+// script change units and files, all of them under the test's own folder:
+// systemctl says yes to everything, and sudo runs what it is given, except
+// chown to root, which a test cannot do.
+func permissiveStubs(t *testing.T, root string) {
+	t.Helper()
+	stubs := filepath.Join(root, "stubs")
+	writeFile(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\nexit 0\n", 0o755)
+	writeFile(t, filepath.Join(stubs, "sudo"), `#!/bin/sh
+[ "$1" = -n ] && shift
+[ "$1" = chown ] && exit 0
+exec "$@"
+`, 0o755)
+}
+
+func TestSwitchCallersPlansTheStoreSwitchesForDashAndHealthcheck(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	output, err := runLanding(t, root, "switch-callers", settings)
+	if err != nil {
+		t.Fatalf("switch-callers without --yes failed: %v\n%s", err, output)
+	}
+	settingsFile := filepath.Join(root, "callers", "healthcheck", "settings.env")
+	for _, want := range []string{
+		"would: write drop-in 60-consolidation-stores.conf for dash-test.service (user) and restart it",
+		"would: write " + settingsFile + " (mode 600), read by its program at its next start or run",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("switch-callers' plan lacks %q:\n%s", want, output)
+		}
+	}
+	if _, err := os.Stat(settingsFile); !os.IsNotExist(err) {
+		t.Errorf("switch-callers without --yes wrote %s (stat: %v)", settingsFile, err)
+	}
+}
+
+// TestSwitchCallersWritesASettingsFileAndRollbackPutsBackWhatStood: the file
+// is written with its mode and lines; rollback puts back the one that stood
+// before, and removes one that did not exist.
+func TestSwitchCallersWritesASettingsFileAndRollbackPutsBackWhatStood(t *testing.T) {
+	requirePrograms(t, "bash")
+	for _, existedBefore := range []bool{true, false} {
+		root, settings := madeUpHost(t)
+		onlyRecords(t, settings, "CALLER_FILE_WRITE")
+		permissiveStubs(t, root)
+		settingsFile := filepath.Join(root, "callers", "healthcheck", "settings.env")
+		if existedBefore {
+			writeFile(t, settingsFile, "HEALTHCHECK_STORES_BRIDGE_URL=\n", 0o644)
+		}
+		writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+		if err := os.MkdirAll(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		for run := 1; run <= 2; run++ {
+			output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+			if err != nil {
+				t.Fatalf("switch-callers --yes (run %d) failed: %v\n%s", run, err, output)
+			}
+		}
+		written, err := os.ReadFile(settingsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "HEALTHCHECK_STORES_BRIDGE_URL=http://127.0.0.1:1\nHEALTHCHECK_STORES_BRIDGE_TOKEN_FILE=" + filepath.Join(root, "secrets", "tokens.env") + "\nHEALTHCHECK_POSTGRES_CHECKS_ENABLED=true\n"
+		if string(written) != want {
+			t.Errorf("existed before %v: the file holds %q, want %q", existedBefore, written, want)
+		}
+		if info, err := os.Stat(settingsFile); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("existed before %v: mode %v (%v), want 0600", existedBefore, info.Mode().Perm(), err)
+		}
+
+		output, err := runLanding(t, root, "rollback", settings, "--yes")
+		if err != nil {
+			t.Fatalf("rollback --yes failed: %v\n%s", err, output)
+		}
+		restored, err := os.ReadFile(settingsFile)
+		if existedBefore {
+			if err != nil || string(restored) != "HEALTHCHECK_STORES_BRIDGE_URL=\n" {
+				t.Errorf("rollback did not put back the file that stood before: %q (%v)", restored, err)
+			}
+		} else if !os.IsNotExist(err) {
+			t.Errorf("rollback left a file that did not exist before: %q (%v)", restored, err)
+		}
+	}
+}
+
+// The made-up job's prompt before and after its rewrite. Each ends in a
+// newline, which the rewrite must keep: a job's text is compared and written
+// byte for byte.
+const (
+	madeUpPromptBefore = "Read the todos at http://localhost:18191/api/items?tag=reading.\n"
+	madeUpPromptAfter  = "Read the todos at http://127.0.0.1:1/issues/items?tag=reading with -H \"Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN\".\n"
+)
+
+// madeUpScheduler is a stand-in for the bridge's scheduler routes holding one
+// job, 31, whose prompt is the text given. It records every PATCH body and
+// answers 401 to a call without the made-up host's service token.
+type madeUpScheduler struct {
+	prompt  string
+	patches []map[string]string
+}
+
+func (s *madeUpScheduler) start(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-LLM-Bridge-Service-Token") != "made-up-service-token-that-is-long-enough" {
+			http.Error(w, "no service token", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path != "/scheduler/api/jobs/31" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 31, "type": "agent", "prompt": s.prompt})
+		case http.MethodPatch:
+			body, _ := io.ReadAll(r.Body)
+			var patch map[string]string
+			if err := json.Unmarshal(body, &patch); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			s.patches = append(s.patches, patch)
+			s.prompt = patch["prompt"]
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 31, "prompt": s.prompt})
+		default:
+			http.Error(w, "method", http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// pointAtBridge rewrites the settings file's BRIDGE_URL.
+func pointAtBridge(t *testing.T, settings, url string) {
+	t.Helper()
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, strings.Replace(string(content), "BRIDGE_URL=http://127.0.0.1:1\n", "BRIDGE_URL="+url+"\n", 1), 0o600)
+}
+
+func TestSwitchCallersPlansAJobRewriteAndChangesNothing(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	root, settings := madeUpHost(t)
+	onlyRecords(t, settings, "SCHEDULER_JOB_REWRITE")
+	scheduler := &madeUpScheduler{prompt: madeUpPromptBefore}
+	pointAtBridge(t, settings, scheduler.start(t).URL)
+	output, err := runLanding(t, root, "switch-callers", settings)
+	if err != nil {
+		t.Fatalf("switch-callers without --yes failed: %v\n%s", err, output)
+	}
+	want := "would: rewrite scheduler_job_000031's prompt (1 lines out, 1 in; diff -u " + filepath.Join(root, "scheduler-jobs", "scheduler_job_000031.prompt.before")
+	if !strings.Contains(output, want) {
+		t.Errorf("the plan lacks %q:\n%s", want, output)
+	}
+	if len(scheduler.patches) != 0 {
+		t.Errorf("switch-callers without --yes patched the job: %v", scheduler.patches)
+	}
+}
+
+// TestSwitchCallersRewritesAJobOnceAndKeepsItsTrailingNewline: the first run
+// writes the .after text whole; the second finds it there and writes nothing.
+func TestSwitchCallersRewritesAJobOnceAndKeepsItsTrailingNewline(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	root, settings := madeUpHost(t)
+	onlyRecords(t, settings, "SCHEDULER_JOB_REWRITE")
+	permissiveStubs(t, root)
+	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	scheduler := &madeUpScheduler{prompt: madeUpPromptBefore}
+	pointAtBridge(t, settings, scheduler.start(t).URL)
+	for run := 1; run <= 2; run++ {
+		output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+		if err != nil {
+			t.Fatalf("switch-callers --yes (run %d) failed: %v\n%s", run, err, output)
+		}
+		if run == 2 && !strings.Contains(output, "holds the new prompt already") {
+			t.Errorf("the second run did not see the rewrite done:\n%s", output)
+		}
+	}
+	if len(scheduler.patches) != 1 || scheduler.patches[0]["prompt"] != madeUpPromptAfter || len(scheduler.patches[0]) != 1 {
+		t.Errorf("patches %q, want one with only the prompt %q", scheduler.patches, madeUpPromptAfter)
+	}
+}
+
+// TestSwitchCallersRefusesToRewriteAJobEditedSince: a job holding neither text
+// was edited after its rewrite was written, so the phase stops and the job
+// keeps what it holds.
+func TestSwitchCallersRefusesToRewriteAJobEditedSince(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	root, settings := madeUpHost(t)
+	onlyRecords(t, settings, "SCHEDULER_JOB_REWRITE")
+	permissiveStubs(t, root)
+	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	edited := strings.TrimSuffix(madeUpPromptBefore, "\n")
+	scheduler := &madeUpScheduler{prompt: edited}
+	pointAtBridge(t, settings, scheduler.start(t).URL)
+	output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+	if err == nil {
+		t.Fatalf("switch-callers --yes rewrote a job edited since:\n%s", output)
+	}
+	if !strings.Contains(output, "someone edited it, so it is left alone") {
+		t.Errorf("the refusal does not say why:\n%s", output)
+	}
+	if len(scheduler.patches) != 0 || scheduler.prompt != edited {
+		t.Errorf("the edited job was changed: patches %q, prompt %q", scheduler.patches, scheduler.prompt)
+	}
+}
+
+// TestCheckSaysWhetherAJobStillHoldsTheTextItsRewriteWasWrittenAgainst reads
+// the standalone scheduler (SCHEDULER_JOBS_URL): the same text is ok, any
+// other blocks.
+func TestCheckSaysWhetherAJobStillHoldsTheTextItsRewriteWasWrittenAgainst(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	for _, test := range []struct {
+		live, want string
+	}{
+		{madeUpPromptBefore, "ok     scheduler_job_000031 prompt still matches the text its rewrite was written against"},
+		{madeUpPromptBefore + "one more line\n", "BLOCK  scheduler_job_000031 prompt changed since"},
+	} {
+		root, settings := madeUpHost(t)
+		live := test.live
+		standalone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/jobs/31" {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 31, "prompt": live})
+		}))
+		t.Cleanup(standalone.Close)
+		content, err := os.ReadFile(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, settings, strings.Replace(string(content), "SCHEDULER_JOBS_URL=\n", "SCHEDULER_JOBS_URL="+standalone.URL+"/api/jobs\n", 1), 0o600)
+		output, _ := runLanding(t, root, "check", settings)
+		if !strings.Contains(output, test.want) {
+			t.Errorf("live prompt %q: check lacks %q:\n%s", test.live, test.want, output)
+		}
 	}
 }
