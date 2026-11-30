@@ -66,7 +66,8 @@ func (s *Server) resolveChatLinkSenders(ctx context.Context, link store.ChatLink
 
 // lookUpSender asks people-store who owns a platform account. An account
 // nobody owns, or one with no id or no identity kind, is an empty sender and
-// no error; people-store failing to answer is an error.
+// no error. people-store failing to answer is an error, and so is a 404 that
+// people-store did not write.
 func (c *chatLinks) lookUpSender(ctx context.Context, platform, platformUserID string) (store.ChatLinkMessageSender, error) {
 	kind := chatLinkIdentityKinds[platform]
 	if kind == "" || platformUserID == "" {
@@ -86,10 +87,16 @@ func (c *chatLinks) lookUpSender(ctx context.Context, platform, platformUserID s
 	if err != nil {
 		return store.ChatLinkMessageSender{}, err
 	}
-	switch response.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
+	switch {
+	case response.StatusCode == http.StatusOK:
+	case response.StatusCode == http.StatusNotFound && isPeopleStoreError(body):
 		return store.ChatLinkMessageSender{}, nil
+	case response.StatusCode == http.StatusNotFound:
+		// A router's plain "404 page not found": the URL is not a
+		// people-store route, which says nothing about who owns the account.
+		// Reading it as "nobody" would label the operator a stranger for good,
+		// since a read sender is never read again.
+		return store.ChatLinkMessageSender{}, fmt.Errorf("people-store answered 404 without its JSON error, so the URL is not a people-store route (check the people-store URL): %s", strings.TrimSpace(string(body)))
 	default:
 		return store.ChatLinkMessageSender{}, fmt.Errorf("people-store answered %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -107,4 +114,14 @@ func (c *chatLinks) lookUpSender(ctx context.Context, platform, platformUserID s
 		return store.ChatLinkMessageSender{}, fmt.Errorf("people-store answered 200 with no person: %s", strings.TrimSpace(string(body)))
 	}
 	return store.ChatLinkMessageSender{PersonID: answer.Person.ID, PrincipalID: answer.Person.PrincipalID, PersonDisplayName: answer.Person.DisplayName}, nil
+}
+
+// isPeopleStoreError reports whether body is people-store's own error answer,
+// {"error":"…"}. GET /identities/resolve writes its 404 that way, and only
+// when no person has the handle.
+func isPeopleStoreError(body []byte) bool {
+	var answer struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &answer) == nil && answer.Error != ""
 }

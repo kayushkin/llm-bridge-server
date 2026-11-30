@@ -46,12 +46,16 @@ func (f *fakeMultichat) handler(w http.ResponseWriter, r *http.Request) {
 }
 
 // fakePeopleStore answers GET /identities/resolve from persons, by Discord
-// user id; down makes it answer 500.
+// user id, as people-store does: 200 {identity, person}, or 404 with its JSON
+// error when nobody has the handle. down makes it answer 500; notPeopleStore
+// makes it answer every path with Go's plain "404 page not found", as a URL
+// pointing at some other service does.
 type fakePeopleStore struct {
-	mu      sync.Mutex
-	persons map[string]string // discord user id → person JSON
-	down    bool
-	asked   int
+	mu             sync.Mutex
+	persons        map[string]string // discord user id → person JSON
+	down           bool
+	notPeopleStore bool
+	asked          int
 }
 
 func (f *fakePeopleStore) handler(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +64,10 @@ func (f *fakePeopleStore) handler(w http.ResponseWriter, r *http.Request) {
 	f.asked++
 	if f.down {
 		http.Error(w, `{"error":"database is locked"}`, http.StatusInternalServerError)
+		return
+	}
+	if f.notPeopleStore {
+		http.NotFound(w, r)
 		return
 	}
 	if r.URL.Path != "/identities/resolve" || r.URL.Query().Get("kind") != "discord" {
@@ -78,6 +86,12 @@ func (f *fakePeopleStore) setDown(down bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.down = down
+}
+
+func (f *fakePeopleStore) setNotPeopleStore(notPeopleStore bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notPeopleStore = notPeopleStore
 }
 
 // The made-up people the tests know: the operator (whose principal the
@@ -320,6 +334,31 @@ func TestChatLinkDeliveryWaitsWhilePeopleStoreIsDown(t *testing.T) {
 	c.srv.sweepChatLinks(ctx)
 	if c.people.asked != asked {
 		t.Errorf("a sender already read was read again")
+	}
+}
+
+// A 404 people-store did not write says the URL is wrong, not that nobody
+// owns the account. Read as "nobody", it would label the operator a stranger
+// for good, since a sender once read is never read again.
+func TestChatLinkDeliveryWaitsWhenThePeopleStoreURLIsNotPeopleStore(t *testing.T) {
+	c := newChatLinkTest(t)
+	link := c.createLink(t)
+	ctx := context.Background()
+	c.people.setNotPeopleStore(true)
+	c.receiveFrom(t, "discord:40", "it is me", testOperatorDiscordUserID)
+	c.srv.sweepChatLinks(ctx)
+	if len(c.sentSoFar()) != 0 {
+		t.Fatalf("delivered on a router's 404: %+v", c.sentSoFar())
+	}
+	pending, _ := c.st.ChatLinkMessagesInState(link.ID, msg.ChatLinkInbound, msg.ChatLinkMessagePending)
+	if len(pending) != 1 || !strings.Contains(pending[0].Error, "not a people-store route") || !pending[0].SenderResolvedAt.IsZero() {
+		t.Fatalf("the failure is not on the row: %+v", pending)
+	}
+
+	c.people.setNotPeopleStore(false)
+	c.srv.sweepChatLinks(ctx)
+	if sent := c.sentSoFar(); len(sent) != 1 || !strings.Contains(sent[0].Message, "Dana (the operator) wrote to you") {
+		t.Fatalf("after the URL was right: %+v", sent)
 	}
 }
 
