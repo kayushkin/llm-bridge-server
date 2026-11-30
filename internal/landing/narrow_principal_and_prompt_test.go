@@ -97,7 +97,7 @@ func TestSwitchCallersMakesANarrowPrincipalAndRunsAJobsSessionsAsIt(t *testing.T
 	root, settings := madeUpHost(t)
 	onlyRecords(t, settings, "NARROW_SERVICE_PRINCIPAL", "SCHEDULER_JOB_SESSION_PRINCIPAL")
 	permissiveStubs(t, root)
-	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	markStartedAndSignedInThroughBridge(t, root)
 	bridge := &madeUpBridge{}
 	pointAtBridge(t, settings, bridge.start(t).URL)
 
@@ -138,7 +138,7 @@ func TestSwitchCallersRewritesAHostPromptSectionOnlyFromItsBeforeText(t *testing
 	root, settings := madeUpHost(t)
 	onlyRecords(t, settings, "PROMPT_SECTION_REWRITE")
 	permissiveStubs(t, root)
-	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	markStartedAndSignedInThroughBridge(t, root)
 	bridge := &madeUpBridge{sectionBody: madeUpSectionBefore}
 	pointAtBridge(t, settings, bridge.start(t).URL)
 

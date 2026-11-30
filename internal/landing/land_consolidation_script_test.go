@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func repositoryRoot(t *testing.T) string {
@@ -82,6 +83,21 @@ func madeUpHost(t *testing.T) (root, settings string) {
 	makeSQLite(t, filepath.Join(root, "data", "repo-store.db"), "CREATE TABLE repos (id INTEGER);")
 
 	writeFile(t, filepath.Join(root, "bin", "llm-bridge-server"), "#!/bin/sh\nexit 0\n", 0o755)
+	// The way back in: a stand-in make-link that asks the bridge when its
+	// settings file says so, as sign-in-store's does, and logs each link.
+	writeFile(t, filepath.Join(root, "bin", "sign-in-store"), `#!/bin/sh
+[ "$1" = make-link ] && [ "$2" = principal_000001 ] || exit 2
+settings="`+filepath.Join(root, "callers", "sign-in-store", "make-link.env")+`"
+if [ -f "$settings" ] && grep -q '^SIGN_IN_STORE_MAKE_LINK_BRIDGE_URL=.' "$settings"; then path=bridge; note="made through llm-bridge-server at http://127.0.0.1:1, as principal_000001"
+else path=standalone; note="made in this service's database"; fi
+echo "$path" >> "`+filepath.Join(root, "sign-in-links-made")+`"
+echo "sign_in_link_000007 for principal_000001, works once until 2026-12-07T00:00:00Z:"
+echo "https://sign-in.example.test/signin#made-up-secret-$path"
+echo "make-link: $note" >&2
+`, 0o755)
+	// The operator's terminal: the answer they type, then whatever the
+	// script shows them.
+	writeFile(t, filepath.Join(root, "terminal"), "signed-in\n", 0o600)
 	writeFile(t, filepath.Join(root, "secrets", "postgres-url"), "postgres:///bridge?host=/nowhere\n", 0o600)
 	writeFile(t, filepath.Join(root, "secrets", "tokens.env"), "LLMBRIDGE_SERVICE_TOKEN=made-up-service-token-that-is-long-enough\n", 0o600)
 	writeFile(t, filepath.Join(root, "secrets", "multichat.env"), "MATRIX_TOKEN=made-up-matrix-token\n", 0o600)
@@ -158,7 +174,8 @@ func runLanding(t *testing.T, root string, arguments ...string) (string, error) 
 		}
 		environment = append(environment, variable)
 	}
-	command.Env = append(environment, "PATH="+filepath.Join(root, "stubs")+":"+os.Getenv("PATH"))
+	command.Env = append(environment, "PATH="+filepath.Join(root, "stubs")+":"+os.Getenv("PATH"),
+		"LAND_CONSOLIDATION_OPERATOR_TERMINAL="+filepath.Join(root, "terminal"))
 	var output bytes.Buffer
 	command.Stdout = &output
 	command.Stderr = &output
@@ -342,7 +359,7 @@ func onlyRecords(t *testing.T, settings string, keep ...string) {
 	}
 	repeatable := []string{"STORE=", "UNIT_TO_STOP=", "PAUSE_UNIT=", "BRIDGE_SETTING=", "SECRET=", "BACKGROUND_SETTING=", "SERVICE_PRINCIPAL=",
 		"NARROW_SERVICE_PRINCIPAL=", "SCHEDULER_JOB_SESSION_PRINCIPAL=", "PROMPT_SECTION_REWRITE=",
-		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "NGINX_SITE_INSTALL=", "VERIFY_ROUTE=", "POSTGRES_SETTING=", "SCHEDULER_JOB_CREATE="}
+		"SCHEDULER_JOB_DISABLE=", "SCHEDULER_JOB_REPLACE=", "SCHEDULER_JOB_REWRITE=", "TOOL_ROW_UPDATE=", "NGINX_REPLACE=", "DROP_IN_WRITE=", "CALLER_FILE_WRITE=", "NGINX_SITE_INSTALL=", "SIGN_IN_SWITCH=", "VERIFY_ROUTE=", "POSTGRES_SETTING=", "SCHEDULER_JOB_CREATE="}
 	var lines []string
 	for _, line := range strings.Split(string(content), "\n") {
 		dropped := false
@@ -365,6 +382,24 @@ func slicesContains(values []string, value string) bool {
 		}
 	}
 	return false
+}
+
+// markStartedAndSignedInThroughBridge records that start ran and that the
+// operator then signed in through the bridge, so switch-callers goes straight
+// to its other steps.
+func markStartedAndSignedInThroughBridge(t *testing.T, root string) {
+	t.Helper()
+	started := filepath.Join(root, "state", "done", "start")
+	signedIn := filepath.Join(root, "state", "done", "sign-in-through-bridge")
+	writeFile(t, started, "2026-11-30T00:00:00Z\n", 0o644)
+	writeFile(t, signedIn, "2026-11-30T00:05:00Z\n", 0o644)
+	later := time.Now()
+	if err := os.Chtimes(started, later.Add(-time.Minute), later.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(signedIn, later, later); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // permissiveStubs replaces the read-only stand-ins with ones that let the
@@ -393,7 +428,7 @@ func TestSwitchCallersPlansTheStoreSwitchesForDashAndHealthcheck(t *testing.T) {
 	for _, want := range []string{
 		"would: write drop-in 60-consolidation-stores.conf for dash-test.service (user) and restart it",
 		"would: write " + settingsFile + " (mode 600), read by its program at its next start or run",
-		"would: in " + filepath.Join(root, "repos", "site") + ", run deploy/install-site.sh install: it renders the nginx site from the settings files written above, tests nginx and reloads it",
+		"would: sign-in first: in " + filepath.Join(root, "repos", "site") + ", run deploy/install-site.sh install, which renders its nginx site from the files written above and reloads nginx",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("switch-callers' plan lacks %q:\n%s", want, output)
@@ -417,7 +452,7 @@ func TestSwitchCallersWritesASettingsFileAndRollbackPutsBackWhatStood(t *testing
 		if existedBefore {
 			writeFile(t, settingsFile, "HEALTHCHECK_STORES_BRIDGE_URL=\n", 0o644)
 		}
-		writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+		markStartedAndSignedInThroughBridge(t, root)
 		if err := os.MkdirAll(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins"), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -466,7 +501,7 @@ func TestSwitchCallersRendersANginxSiteAfterItsSettingsFile(t *testing.T) {
 	permissiveStubs(t, root)
 	settingsFile := filepath.Join(root, "callers", "site", "nginx-site.env")
 	writeFile(t, settingsFile, "SITE_SIGN_IN_UPSTREAM=http://127.0.0.1:18328\n", 0o600)
-	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	markStartedAndSignedInThroughBridge(t, root)
 	if err := os.MkdirAll(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +617,7 @@ func TestSwitchCallersRewritesAJobOnceAndKeepsItsTrailingNewline(t *testing.T) {
 	root, settings := madeUpHost(t)
 	onlyRecords(t, settings, "SCHEDULER_JOB_REWRITE")
 	permissiveStubs(t, root)
-	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	markStartedAndSignedInThroughBridge(t, root)
 	scheduler := &madeUpScheduler{prompt: madeUpPromptBefore}
 	pointAtBridge(t, settings, scheduler.start(t).URL)
 	for run := 1; run <= 2; run++ {
@@ -607,7 +642,7 @@ func TestSwitchCallersRefusesToRewriteAJobEditedSince(t *testing.T) {
 	root, settings := madeUpHost(t)
 	onlyRecords(t, settings, "SCHEDULER_JOB_REWRITE")
 	permissiveStubs(t, root)
-	writeFile(t, filepath.Join(root, "state", "done", "start"), "2026-11-30T00:00:00Z\n", 0o644)
+	markStartedAndSignedInThroughBridge(t, root)
 	edited := strings.TrimSuffix(madeUpPromptBefore, "\n")
 	scheduler := &madeUpScheduler{prompt: edited}
 	pointAtBridge(t, settings, scheduler.start(t).URL)

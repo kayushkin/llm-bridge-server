@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -29,6 +30,8 @@ type accessTestServer struct {
 	server     *Server
 	stores     *access.Stores
 	instanceID string
+	// signInDatabase is the sign-in module's pool, for an import.
+	signInDatabase *sql.DB
 	// loginCookies holds a login cookie for the member and the
 	// administrator, made through demo login, which reads principal-store
 	// in process.
@@ -49,7 +52,8 @@ func newAccessTestServer(t *testing.T) *accessTestServer {
 		t.Fatal(err)
 	}
 	database := postgrestest.NewDatabase(t, modules...)
-	stores := access.StoresOnPools(database.Open(modules[0]), database.Open(modules[1]), database.Open(modules[2]), database.Open(modules[3]))
+	signInDatabase := database.Open(modules[2])
+	stores := access.StoresOnPools(database.Open(modules[0]), database.Open(modules[1]), signInDatabase, database.Open(modules[3]))
 	server.cfg.SignInPageURL = "https://sign-in.example.test/signin"
 	server.cfg.SignInCookieDomain = "example.test"
 	server.EnableAccess(stores)
@@ -64,7 +68,7 @@ func newAccessTestServer(t *testing.T) *accessTestServer {
 	if _, err := stores.Principals.Patch(ctx, accessTestAdministratorID, principals.Patch{IsAdministrator: &administrator}); err != nil {
 		t.Fatalf("make the administrator: %v", err)
 	}
-	test := &accessTestServer{server: server, stores: stores, instanceID: instanceID}
+	test := &accessTestServer{server: server, stores: stores, instanceID: instanceID, signInDatabase: signInDatabase}
 	test.memberCookie = loginCookieFrom(t, demoLogin(t, server, accessTestMemberID))
 	test.administratorCookie = loginCookieFrom(t, demoLogin(t, server, accessTestAdministratorID))
 	return test
