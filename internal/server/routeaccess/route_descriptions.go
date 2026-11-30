@@ -233,6 +233,7 @@ var routeDescriptions = map[string]routeDescription{
 
 	// Services page.
 	"GET /services":                  {routeGroupServices, "Each service healthcheck watches, its status, processes and open SQLite files"},
+	"GET /database/pools":            {routeGroupServices, "Every Postgres pool this server holds, by module: its bound, its open connections, and the sum of the bounds that max_connections must exceed"},
 	"GET /services/databases/schema": {routeGroupServices, "Tables of one open file (`?path=`)"},
 	"GET /services/databases/rows":   {routeGroupServices, "Newest rows of one table (`?path=&table=&filter=col:op:value`)"},
 

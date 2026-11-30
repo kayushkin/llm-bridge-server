@@ -439,6 +439,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 
 	// Operator.
 	"GET /services":                                        operatorRoute("host service inventory"),
+	"GET /database/pools":                                  operatorRoute("how this server uses Postgres: every module's pool and its connections"),
 	"GET /services/databases/schema":                       operatorRoute("host database schemas"),
 	"GET /services/databases/rows":                         operatorRoute("host database rows"),
 	"POST /bridge/permission-mode":                         operatorRoute("global permission mode"),

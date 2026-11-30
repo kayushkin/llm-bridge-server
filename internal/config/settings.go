@@ -274,6 +274,7 @@ func SettingDefinitions() []servicesettings.Definition {
 	definitions = append(definitions, taskTrackingSettingDefinitions()...)
 	definitions = append(definitions, repositoriesAndReferencesSettingDefinitions()...)
 	definitions = append(definitions, sessionLogSettingDefinitions()...)
+	definitions = append(definitions, postgresDumpSettingDefinitions()...)
 	definitions = append(definitions, kanbanStoreSettingDefinitions()...)
 	definitions = append(definitions, usageAndEvalSettingDefinitions()...)
 	definitions = append(definitions, mailSettingDefinitions()...)

@@ -18,6 +18,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/predictions"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
 )
 
@@ -117,16 +118,27 @@ func main() {
 		case "import-principals", "import-grants", "import-sign-in", "import-permissions":
 			importAccessStoreCmd(os.Args[1], os.Args[2:])
 			return
+		case "postgres-dump":
+			postgresDumpCmd(os.Args[2:])
+			return
+		case "postgres-restore-check":
+			postgresRestoreCheckCmd(os.Args[2:])
+			return
 		case "make-sign-in-link":
 			makeSignInLinkCmd(os.Args[2:])
 			return
 		case "-h", "--help":
-			fmt.Fprintln(os.Stderr, "usage: llm-bridge-server [mint-enroll [-ttl 15m] | import-bridge-database -sqlite <file> | import-predictions -sqlite <file> | import-principals|import-grants|import-sign-in|import-permissions -sqlite <file> | make-sign-in-link <principal id> | import-noteboard -sqlite <file> | import-projects -sqlite <file> | import-issues -sqlite <file> | import-session-log -sqlite <file> | import-tools -sqlite <file> | import-skills -sqlite <file> | import-bundles -sqlite <file> | import-agents|import-models -sqlite <file> | import-usage|import-evaluations -sqlite <file> | import-repos -sqlite <file> | import-git-activity -sqlite <file> | import-files -sqlite <file> -blobs <directory> [-carry copy|link] | import-people|import-calendar|import-journal|import-messages|import-time-ledger -sqlite <file> -owner <principal id> | import-online-activity -sqlite <file> -attachments <directory> -owner <principal id> | import-mail -accounts-sqlite <file> [-local-mail-sqlite <file>] | import-scheduler -sqlite <file> [-newest-runs-per-job <n>] | import-rules -sqlite <file> | import-photos -sqlite <file> -thumbnails <directory> -owner <principal id> [-carry copy|link] | import-locations -sqlite <file> -owner <principal id> | import-budget -sqlite <file> -owner <principal id> | import-possessions -sqlite <file> -originals <directory> -owner <principal id> [-carry copy|link] | import-machines|import-hooks|import-snapshots|import-operations -sqlite <file> | import-messaging|import-google-messages-web|import-short-names -sqlite <file>]")
+			fmt.Fprintln(os.Stderr, "usage: llm-bridge-server [mint-enroll [-ttl 15m] | import-bridge-database -sqlite <file> | import-predictions -sqlite <file> | import-principals|import-grants|import-sign-in|import-permissions -sqlite <file> | make-sign-in-link <principal id> | postgres-dump | postgres-restore-check [-exclude-schemas a,b] | import-noteboard -sqlite <file> | import-projects -sqlite <file> | import-issues -sqlite <file> | import-session-log -sqlite <file> | import-tools -sqlite <file> | import-skills -sqlite <file> | import-bundles -sqlite <file> | import-agents|import-models -sqlite <file> | import-usage|import-evaluations -sqlite <file> | import-repos -sqlite <file> | import-git-activity -sqlite <file> | import-files -sqlite <file> -blobs <directory> [-carry copy|link] | import-people|import-calendar|import-journal|import-messages|import-time-ledger -sqlite <file> -owner <principal id> | import-online-activity -sqlite <file> -attachments <directory> -owner <principal id> | import-mail -accounts-sqlite <file> [-local-mail-sqlite <file>] | import-scheduler -sqlite <file> [-newest-runs-per-job <n>] | import-rules -sqlite <file> | import-photos -sqlite <file> -thumbnails <directory> -owner <principal id> [-carry copy|link] | import-locations -sqlite <file> -owner <principal id> | import-budget -sqlite <file> -owner <principal id> | import-possessions -sqlite <file> -originals <directory> -owner <principal id> [-carry copy|link] | import-machines|import-hooks|import-snapshots|import-operations -sqlite <file> | import-messaging|import-google-messages-web|import-short-names -sqlite <file>]")
 			os.Exit(0)
 		}
 	}
 
 	cfg := config.Load()
+	maximumConnectionsPerPool := cfg.Settings.Integer(config.SettingPostgresMaximumConnectionsPerPool)
+	if maximumConnectionsPerPool < 1 {
+		log.Fatalf("refusing to start: %s is %d; each pool needs at least one connection", config.SettingPostgresMaximumConnectionsPerPool, maximumConnectionsPerPool)
+	}
+	postgresstorage.SetMaximumConnectionsPerPool(maximumConnectionsPerPool)
 
 	// Every request to this server is authorized before it reaches a handler,
 	// so the credentials and store addresses that authorization needs are

@@ -396,6 +396,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/database/pools` | Every Postgres pool this server holds, by module: its bound, its open connections, and the sum of the bounds that max_connections must exceed | operator |
 | `GET` | `/services` | Each service healthcheck watches, its status, processes and open SQLite files | operator |
 | `GET` | `/services/databases/rows` | Newest rows of one table (`?path=&table=&filter=col:op:value`) | operator |
 | `GET` | `/services/databases/schema` | Tables of one open file (`?path=`) | operator |

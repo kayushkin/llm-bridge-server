@@ -124,7 +124,9 @@ done
 case "$query" in
   *server_version_num*) echo 180007 ;;
   *rolsuper*) echo "false true" ;;
-  *pg_settings*) echo "shared_buffers = 16384 8kB" ;;
+  *"current_setting('shared_buffers')"*) echo 128MB ;;
+  *"current_setting('max_connections')"*) echo 300 ;;
+  *rolcreatedb*) echo false ;;
   "SELECT 1") echo 1 ;;
   *information_schema.tables*) echo 0 ;;
   *) echo "stand-in psql got a query it does not know: $query" >&2; exit 1 ;;
@@ -170,6 +172,9 @@ func TestCheckReportsWhatBlocksAMadeUpHostAndChangesNothing(t *testing.T) {
 		"ok     principals: " + filepath.Join(root, "data", "principal-store.db"),
 		"ok     people: unit people-store.service is inactive",
 		"BLOCK  healthcheck still checks noteboard",
+		"WARN   Postgres shared_buffers is 128MB; the settings file wants 2GB (configure writes it)",
+		"ok     Postgres max_connections = 300",
+		"WARN   the login may not create databases, which postgres-restore-check needs; configure grants it",
 		"WARN   notes: 1 rows hold a NUL character; import-noteboard writes U+FFFD in its place",
 		"WARN   drop-in principal-gating.conf sets LLMBRIDGE_PRINCIPAL_STORE_URL, which this build refuses; configure takes it out",
 		"ok     secret LLMBRIDGE_MESSAGING_MATRIX_TOKEN comes from MATRIX_TOKEN in " + filepath.Join(root, "secrets", "multichat.env"),
@@ -237,6 +242,25 @@ func TestAChangingPhaseWithoutYesOnlyPrintsItsPlan(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("backup without --yes wrote %d entries into the backup folder", len(entries))
+	}
+}
+
+// configure plans the Postgres settings and the CREATEDB grant beside the
+// bridge's own drop-ins.
+func TestConfigurePlansThePostgresSettings(t *testing.T) {
+	requirePrograms(t, "bash", "sqlite3")
+	root, settings := madeUpHost(t)
+	output, err := runLanding(t, root, "configure", settings)
+	if err != nil {
+		t.Fatalf("configure without --yes failed: %v\n%s", err, output)
+	}
+	for _, want := range []string{
+		"would: write 2 Postgres settings into " + filepath.Join(root, "postgres-conf", "bridge.conf") + " and restart postgresql@18-main.service",
+		"would: let the Postgres login create databases",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("configure's plan lacks %q:\n%s", want, output)
+		}
 	}
 }
 

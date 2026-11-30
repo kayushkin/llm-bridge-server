@@ -65,7 +65,7 @@ block() { printf '  BLOCK  %s\n' "$*"; FINDINGS_BLOCKING=$((FINDINGS_BLOCKING + 
 
 declare -A SETTING=()
 declare -A SETTING_LIST=()
-REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE VERIFY_ROUTE FROZEN_REPOSITORY "
+REPEATABLE_KEYS=" STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY BRIDGE_SETTING SECRET BACKGROUND_SETTING SERVICE_PRINCIPAL SCHEDULER_JOB_DISABLE SCHEDULER_JOB_REPLACE TOOL_ROW_UPDATE NGINX_REPLACE DROP_IN_WRITE VERIFY_ROUTE FROZEN_REPOSITORY POSTGRES_SETTING SCHEDULER_JOB_CREATE SCHEDULER_JOB_SET_COMMAND "
 # RETIRED_KEYS name settings a newer script no longer reads, each with what
 # took its place, so a settings file that still sets one is refused rather
 # than half followed.
@@ -471,9 +471,28 @@ check_postgres() {
     "true "*) warn "the login is a superuser; the server should sign in as a login that only creates roles" ;;
     *) block "the login may not create roles, which provisioning each module needs" ;;
   esac
-  say "  Postgres settings (recommended for the imports in brackets):"
-  postgres_query "SELECT name || ' = ' || setting || coalesce(unit, '') FROM pg_settings WHERE name IN ('shared_buffers','max_connections','max_wal_size','maintenance_work_mem','work_mem','effective_cache_size','checkpoint_timeout','listen_addresses') ORDER BY name" | sed 's/^/           /'
-  say "           [shared_buffers 2GB, effective_cache_size 8GB, maintenance_work_mem 1GB, max_wal_size 8GB, checkpoint_timeout 15min, max_connections 200, listen_addresses localhost]"
+  check_postgres_settings
+  if [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ]; then
+    if [ "$(postgres_query "SELECT rolcreatedb::text FROM pg_roles WHERE rolname = current_user")" = true ]; then
+      ok "the login may create databases, which postgres-restore-check needs"
+    else
+      warn "the login may not create databases, which postgres-restore-check needs; configure grants it"
+    fi
+  fi
+}
+
+# check_postgres_settings compares each POSTGRES_SETTING with what Postgres
+# runs with now. A difference is a warning: configure writes them.
+check_postgres_settings() {
+  local record want have
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    want="${FIELDS[1]}"
+    [[ "${FIELDS[0]}" =~ ^[a-z_]+$ ]] || { block "POSTGRES_SETTING names ${FIELDS[0]}, which is not a setting name"; continue; }
+    have="$(postgres_query "SELECT current_setting('${FIELDS[0]}')" 2>/dev/null)" || { warn "Postgres has no setting ${FIELDS[0]}"; continue; }
+    if [ "$have" = "$want" ]; then ok "Postgres ${FIELDS[0]} = $have"; else warn "Postgres ${FIELDS[0]} is $have; the settings file wants $want (configure writes it)"; fi
+  done < <(records POSTGRES_SETTING)
 }
 
 check_store_sources() {
@@ -940,6 +959,40 @@ write_user_or_root_file() { # <scope> <path> <mode>; content on stdin
   fi
 }
 
+# write_postgres_configuration writes POSTGRES_SETTING into the cluster's
+# conf.d file, restarts the cluster (max_connections and shared_buffers take
+# effect only then), and reads each back.
+write_postgres_configuration() {
+  local record
+  [ -n "$(setting POSTGRES_UNIT)" ] || { say "POSTGRES_UNIT is not set, so the cluster cannot be restarted"; return 1; }
+  {
+    printf '# Written by land-consolidation.sh from the landing settings file (POSTGRES_SETTING).\n'
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      split_fields "$record"
+      printf "%s = '%s'\n" "${FIELDS[0]}" "${FIELDS[1]}"
+    done < <(records POSTGRES_SETTING)
+  } | write_root_file "$(setting POSTGRES_CONFIGURATION_FILE)" 644 || return 1
+  sudo -n systemctl restart "$(setting POSTGRES_UNIT)" || return 1
+  local deadline=$((SECONDS + 60))
+  until postgres_query 'SELECT 1' >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$deadline" ] || { say "Postgres does not answer after its restart"; return 1; }
+    sleep 2
+  done
+  FINDINGS_WARNING=0
+  check_postgres_settings
+  [ "$FINDINGS_WARNING" -eq 0 ] || { say "Postgres did not take every setting"; return 1; }
+}
+
+# grant_createdb lets the login the bridge uses create databases, which only
+# a superuser may grant, so it runs as the cluster's postgres account.
+grant_createdb() {
+  local login
+  login="$(postgres_query 'SELECT current_user')" || return 1
+  [[ "$login" =~ ^[a-z_][a-z0-9_]*$ ]] || { say "the login name $login is not a plain name"; return 1; }
+  sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB"
+}
+
 remove_refused_variables() { # <drop-in file name>
   local file refused
   file="$(setting BRIDGE_DROP_IN_DIRECTORY)/$1"
@@ -1000,6 +1053,12 @@ phase_configure() {
   plan_or_do "write the secrets file $(setting BRIDGE_SECRETS_FILE), mode 600 (the Postgres URL and $(records SECRET | grep -c .) secrets, never printed)" write_secrets_file
   plan_or_do "write the drop-in $(setting BRIDGE_SETTINGS_DROP_IN) with $(records BRIDGE_SETTING | grep -c .) settings" write_settings_drop_in
   plan_or_do "reload the unit files" daemon_reload
+  if [ -n "$(setting POSTGRES_CONFIGURATION_FILE)" ] && records POSTGRES_SETTING | grep -q .; then
+    plan_or_do "write $(records POSTGRES_SETTING | grep -c .) Postgres settings into $(setting POSTGRES_CONFIGURATION_FILE) and restart $(setting POSTGRES_UNIT) (the bridge is stopped, so nothing holds a connection)" write_postgres_configuration
+  fi
+  if [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ]; then
+    plan_or_do "let the Postgres login create databases, for postgres-restore-check's scratch database" grant_createdb
+  fi
   [ -n "$CONFIRMED" ] && mark_done configure
   finish_plan
 }
@@ -1137,6 +1196,22 @@ replace_in_scheduler_job() { # <id> <from> <to>
   bridge PATCH "/scheduler/api/jobs/$1" "$patch" >/dev/null
 }
 
+# create_scheduler_job makes a shell job unless one of that name exists.
+create_scheduler_job() { # <name> <schedule> <command>
+  local existing body
+  existing="$(bridge GET /scheduler/api/jobs | jq --arg name "$1" '[.[] | select(.name == $name)] | length')" || return 1
+  if [ "$existing" != 0 ]; then say "    a job named '$1' exists already (made before?)"; return 0; fi
+  body="$(jq -n --arg name "$1" --arg schedule "$2" --arg command "$3" '{name: $name, schedule: $schedule, type: "shell", command: $command, timeout_seconds: 21600}')" || return 1
+  bridge POST /scheduler/api/jobs "$body" >/dev/null
+}
+
+# set_scheduler_job_command replaces a shell job's whole command.
+set_scheduler_job_command() { # <id> <command>
+  local body
+  body="$(jq -n --arg command "$2" '{command: $command}')" || return 1
+  bridge PATCH "/scheduler/api/jobs/$1" "$body" >/dev/null
+}
+
 update_tool_row() { # <id> <jq filter using $token> <token file>
   local tool token updated
   tool="$(bridge GET "/tools/tools/$1")" || return 1
@@ -1183,6 +1258,16 @@ phase_switch_callers() {
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
+    plan_or_do "set the command of scheduler_job_$(printf '%06d' "${FIELDS[0]}") to: ${FIELDS[1]}" set_scheduler_job_command "${FIELDS[0]}" "${FIELDS[1]}"
+  done < <(records SCHEDULER_JOB_SET_COMMAND)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    plan_or_do "make the scheduler job '${FIELDS[0]}' (${FIELDS[1]}): ${FIELDS[2]}" create_scheduler_job "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+  done < <(records SCHEDULER_JOB_CREATE)
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
     plan_or_do "update tool-store row ${FIELDS[0]} with ${FIELDS[1]} (token from ${FIELDS[2]})" update_tool_row "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
   done < <(records TOOL_ROW_UPDATE)
   local nginx_changed=""
@@ -1222,6 +1307,26 @@ verify_units_stopped() {
   done < <(standalone_units_to_stop)
 }
 
+# verify_pool_bounds holds the most connections the bridge's pools may open
+# (GET /database/pools) to max_connections, less the superuser reserve and
+# POSTGRES_CONNECTIONS_FOR_OTHERS (psql, the dumps, anything else).
+verify_pool_bounds() {
+  local pools bound unbounded maximum reserved others
+  pools="$(bridge GET /database/pools 2>/dev/null)" || { block "GET /database/pools does not answer"; return; }
+  bound="$(jq -r '.maximum_open_connections' <<< "$pools")"
+  unbounded="$(jq -r '.unbounded' <<< "$pools")"
+  maximum="$(postgres_query 'SHOW max_connections')"
+  reserved="$(postgres_query 'SHOW superuser_reserved_connections')"
+  others="$(setting POSTGRES_CONNECTIONS_FOR_OTHERS)"
+  others="${others:-20}"
+  if [ "$unbounded" = true ]; then block "a pool of the bridge has no bound, so no max_connections is enough"; return; fi
+  if [ "$((bound + others))" -le "$((maximum - reserved))" ]; then
+    ok "the bridge's $(jq '.pools | length' <<< "$pools") pools may open $bound connections; with $others for others that fits max_connections $maximum less $reserved reserved"
+  else
+    block "the bridge's pools may open $bound connections, and with $others for others that is more than max_connections $maximum less $reserved reserved; raise max_connections or lower database.maximum_connections_per_pool"
+  fi
+}
+
 phase_verify() {
   local route status
   say "Landing verification for $(setting LANDING_NAME), read-only"
@@ -1240,6 +1345,7 @@ phase_verify() {
   if is_postgres_reachable; then
     ok "$(postgres_query "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()") connections to the database, of max_connections $(postgres_query 'SHOW max_connections')"
     ok "database size $(postgres_query 'SELECT pg_size_pretty(pg_database_size(current_database()))')"
+    verify_pool_bounds
   else
     block "Postgres does not answer"
   fi
