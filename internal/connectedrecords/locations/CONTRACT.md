@@ -53,9 +53,10 @@ The commands are HTTP clients of the routes. Each reads its own settings:
 
 | Variable | Default | What it is |
 |---|---|---|
-| `LOCATION_STORE_URL` | `http://127.0.0.1:8333` | the commands: where location-store answers |
+| `LLM_BRIDGE_URL` | `http://localhost:8160` | every command: where llm-bridge-server answers; location-store is at its `/locations`, photo-store at `/photos`, activity-store at `/online-activity` |
+| `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN` | (secret, required) | every command: an administrator's service principal token, sent as the bearer to the bridge only, never printed |
+| `LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID` | (required) | every command: whose locations, sent as `owner_principal_id` on every call to a store |
 | `LOCATION_STORE_GEONAMES_DIRECTORY` | (required) | `location-name-localities`: where it downloads the GeoNames files. It must name the directory llm-bridge-server's `locations.geonames_directory` names, which the store reads them from |
-| `PHOTO_STORE_URL` | `http://127.0.0.1:8329` | `location-import-photos`: where photo-store answers |
 | `DASH_URL` | `http://localhost:8101` | `location-match-calendar`: where dash answers, the one way to Google Calendar |
 | `DASH_TOKEN` | (secret, required) | `location-match-calendar` and `location-suggest-place-names`: dash's bearer token, sent only to `DASH_URL`, never printed. The store itself never holds it |
 | `LOCATION_STORE_OSM_EXTRACTS` | `~/.cache/osm` | `location-suggest-place-names`: OpenStreetMap extracts (`.osm.pbf`), comma-separated files or directories of them |
