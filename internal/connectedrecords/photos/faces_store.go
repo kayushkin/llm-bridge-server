@@ -205,8 +205,9 @@ func (s *Store) PhotosNotScanned(ctx context.Context, scope ownership.Scope, mod
 	if strings.TrimSpace(model) == "" {
 		return nil, fmt.Errorf("%w: model is required", ErrInvalid)
 	}
-	if limit <= 0 || limit > maximumLimit {
-		limit = maximumLimit
+	limit, err := pageLimit(limit, maximumLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
 	args := &arguments{}
 	rows, err := s.db.QueryContext(ctx, `SELECT seq FROM photos WHERE `+args.scope(scope, "owner_principal_id")+`
@@ -266,9 +267,9 @@ func (s *Store) Faces(ctx context.Context, scope ownership.Scope, filter FaceFil
 		}
 		where = append(where, "faces.seq > "+args.add(afterSeq))
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > maximumFaceLimit {
-		limit = maximumFaceLimit
+	limit, err := pageLimit(filter.Limit, maximumFaceLimit, maximumFaceLimit)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT faces.seq, faces.owner_principal_id, faces.photo_seq, faces.model, faces.box_left, faces.box_top,
 		faces.box_right, faces.box_bottom, faces.detection_score, faces.embedding, faces.created_at
@@ -589,9 +590,9 @@ func (s *Store) PhotoPeople(ctx context.Context, scope ownership.Scope, filter P
 	if filter.Status != "" {
 		where = append(where, "photo_people.status = "+args.add(filter.Status))
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > maximumFaceLimit {
-		limit = maximumFaceLimit
+	limit, err := pageLimit(filter.Limit, maximumFaceLimit, maximumFaceLimit)
+	if err != nil {
+		return nil, err
 	}
 	return queryPhotoPeople(ctx, s.db, `SELECT `+photoPersonColumnsJoinedToPhotos+` FROM photo_people JOIN photos ON photos.seq = photo_people.photo_seq
 		WHERE `+strings.Join(where, " AND ")+` ORDER BY photo_people.seq LIMIT `+args.add(limit)+` OFFSET `+args.add(max(filter.Offset, 0)), args.values...)

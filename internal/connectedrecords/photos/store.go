@@ -553,8 +553,9 @@ func (s *Store) Sightings(ctx context.Context, scope ownership.Scope, sourceMach
 	if err := checkScope(scope); err != nil {
 		return nil, err
 	}
-	if limit <= 0 || limit > 5000 {
-		limit = 1000
+	limit, err := pageLimit(limit, 1000, 5000)
+	if err != nil {
+		return nil, err
 	}
 	args := &arguments{}
 	where := []string{"p.deleted_at = 0", args.scope(scope, "s.owner_principal_id")}
@@ -642,6 +643,20 @@ const (
 	maximumLimit = 1000
 )
 
+// pageLimit is the number of rows a list route returns: requested, or
+// defaultRows when the caller sent none. A limit above maximumRows is an error
+// that names the maximum, never a quiet cap: a caller that pages until a short
+// page would read the capped page as the last one and stop with rows unread.
+func pageLimit(requested, defaultRows, maximumRows int) (int, error) {
+	if requested <= 0 {
+		return defaultRows, nil
+	}
+	if requested > maximumRows {
+		return 0, fmt.Errorf("%w: limit must be at most %d, got %d", ErrInvalid, maximumRows, requested)
+	}
+	return requested, nil
+}
+
 // likePatternEscaper makes a word match itself in a LIKE pattern.
 var likePatternEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
@@ -703,11 +718,10 @@ func (s *Store) List(ctx context.Context, scope ownership.Scope, filter Filter) 
 	if err != nil {
 		return nil, err
 	}
-	limit := filter.Limit
-	if limit <= 0 {
-		limit = defaultLimit
+	limit, err := pageLimit(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
-	limit = min(limit, maximumLimit)
 	query := `SELECT ` + photoColumns + ` FROM photos WHERE ` + where +
 		` ORDER BY taken_at, seq LIMIT ` + args.add(limit) + ` OFFSET ` + args.add(max(filter.Offset, 0))
 	rows, err := s.db.QueryContext(ctx, query, args.values...)
@@ -911,11 +925,12 @@ func (s *Store) Revisions(ctx context.Context, scope ownership.Scope, id string,
 	if err != nil {
 		return nil, err
 	}
-	if limit <= 0 {
-		limit = defaultLimit
+	limit, err = pageLimit(limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT revision_id, reason, replaced_at, row_json::text FROM photo_revisions WHERE photo_seq = $1
-		ORDER BY revision_id DESC LIMIT $2 OFFSET $3`, seq, min(limit, maximumLimit), max(offset, 0))
+		ORDER BY revision_id DESC LIMIT $2 OFFSET $3`, seq, limit, max(offset, 0))
 	if err != nil {
 		return nil, err
 	}

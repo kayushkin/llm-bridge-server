@@ -243,9 +243,9 @@ func (s *Store) FaceGroups(ctx context.Context, scope ownership.Scope, filter Fa
 	if filter.PersonID != "" {
 		where = append(where, "face_groups.person_id = "+args.add(filter.PersonID))
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > maximumLimit {
-		limit = 100
+	limit, err := pageLimit(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT face_groups.seq FROM face_groups
 		LEFT JOIN (SELECT face_group_members.group_seq, COUNT(DISTINCT faces.photo_seq) AS photo_count
