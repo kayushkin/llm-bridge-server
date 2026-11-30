@@ -222,11 +222,15 @@ go build -o "$BUILD_DIR/bridge-sessions" ./cmd/bridge-sessions
 # and reads this server's messages to and from connected servers.
 go build -o "$BUILD_DIR/bridge-peer" ./cmd/bridge-peer
 # The job programs, from the same commit as the server whose routes they call.
+# One go build for all of them, which builds in parallel and writes each
+# under its folder's last name.
 mkdir -p "$BUILD_DIR/programs"
+PROGRAM_PACKAGES=()
 while IFS= read -r package; do
   [ -d "$REPO_DIR/$package" ] || { echo "ERROR: $PROGRAMS_LIST names $package, which is not a folder here; the service was not touched"; exit 1; }
-  go build -o "$BUILD_DIR/programs/$(basename "$package")" "./$package"
+  PROGRAM_PACKAGES+=("./$package")
 done < <(job_programs)
+go build -o "$BUILD_DIR/programs/" "${PROGRAM_PACKAGES[@]}"
 echo "    built: $(ls -lh "$BUILD_DIR/$BIN_NAME" | awk '{print $5}'), and $(find "$BUILD_DIR/programs" -type f | wc -l) job programs"
 
 # Checked before the backup, and so before the stop and the install: an unidentifiable

@@ -1193,8 +1193,8 @@ check_scheduler_job_rewrites() {
 
 slug() { printf '%s' "$1" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9-'; }
 
-make_service_principal() { # <display name> <token file> <start sessions as: yes|no>
-  local name="$1" token_file="$2" start_as="$3" id_file principal_id response
+make_service_principal() { # <display name> <token file> <start sessions as: yes|no> [acts for the records' owner: yes|no]
+  local name="$1" token_file="$2" start_as="$3" records_owner="${4:-no}" id_file principal_id response
   id_file="$(state_directory)/principals/$(slug "$name")"
   mkdir -p "$(dirname "$id_file")"
   if [ -f "$id_file" ]; then
@@ -1218,6 +1218,9 @@ make_service_principal() { # <display name> <token file> <start sessions as: yes
       printf 'LLM_BRIDGE_URL=%s\n' "$(setting BRIDGE_URL)"
       printf 'LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=%s\n' "$(jq -r '.token' <<< "$response")"
       [ "$start_as" = yes ] && printf 'LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID=%s\n' "$(setting OPERATOR_PRINCIPAL_ID)"
+      # The connected-records programs write records owned by this principal
+      # (recordsaccess), not by the service principal that calls.
+      [ "$records_owner" = yes ] && printf 'LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID=%s\n' "$(setting RECORD_OWNER_PRINCIPAL_ID)"
     } > "$token_file" )
   chmod 600 "$token_file"
   say "    its token is in $token_file (mode 600)"
@@ -1336,7 +1339,7 @@ phase_switch_callers() {
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"
-    plan_or_do "service principal '${FIELDS[0]}', administrator$( [ "${FIELDS[2]}" = yes ] && printf ', may start sessions as %s' "$(setting OPERATOR_PRINCIPAL_ID)"), token into ${FIELDS[1]}" make_service_principal "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}"
+    plan_or_do "service principal '${FIELDS[0]}', administrator$( [ "${FIELDS[2]}" = yes ] && printf ', may start sessions as %s' "$(setting OPERATOR_PRINCIPAL_ID)"), token into ${FIELDS[1]}" make_service_principal "${FIELDS[0]}" "${FIELDS[1]}" "${FIELDS[2]}" "${FIELDS[3]:-no}"
   done < <(records SERVICE_PRINCIPAL)
   while IFS= read -r record; do
     [ -n "$record" ] || continue

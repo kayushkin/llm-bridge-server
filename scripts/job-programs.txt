@@ -25,13 +25,49 @@ internal/automation/workers/demo-mail-generator/cmd/demo-mail-generator
 internal/messaging/cmd/multichat-send
 internal/messaging/cmd/multichat-mcp
 
-# Connected records: importers and passes the scheduler runs.
-internal/connectedrecords/people/cmd/people-import-multichat
+# Connected records: every importer and pass, scheduled or run by hand. Each
+# reaches its store through the server as the records' owner (recordsaccess:
+# LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN,
+# LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID).
+internal/connectedrecords/budget/cmd/budget-match-trips
+internal/connectedrecords/budget/cmd/budget-suggest-categories
+internal/connectedrecords/calendar/cmd/calendar-store-sync-google
+internal/connectedrecords/journal/cmd/journal-import-facebook-posts
+internal/connectedrecords/journal/cmd/journal-import-files
+internal/connectedrecords/journal/cmd/journal-point-transcripts-at-messages
+internal/connectedrecords/journal/cmd/journal-timeline-calendar-events
+internal/connectedrecords/journal/cmd/journal-timeline-discord-events
+internal/connectedrecords/locations/cmd/location-group-journeys
+internal/connectedrecords/locations/cmd/location-import-activity
+internal/connectedrecords/locations/cmd/location-import-google
+internal/connectedrecords/locations/cmd/location-import-photo-sidecars
+internal/connectedrecords/locations/cmd/location-import-photos
+internal/connectedrecords/locations/cmd/location-match-calendar
+internal/connectedrecords/locations/cmd/location-name-localities
+internal/connectedrecords/locations/cmd/location-segment-phone-points
+internal/connectedrecords/locations/cmd/location-suggest-place-names
+internal/connectedrecords/messages/cmd/message-import-android
+internal/connectedrecords/messages/cmd/message-import-discord
+internal/connectedrecords/messages/cmd/message-import-discord-bot
+internal/connectedrecords/messages/cmd/message-import-facebook-messenger
 internal/connectedrecords/messages/cmd/message-import-multichat
+internal/connectedrecords/messages/cmd/message-import-skype
+internal/connectedrecords/messages/cmd/message-link-journal-transcripts
+internal/connectedrecords/onlineactivity/cmd/activity-import-google
+internal/connectedrecords/people/cmd/people-import-contacts
+internal/connectedrecords/people/cmd/people-import-multichat
+internal/connectedrecords/photos/cmd/photo-group-faces
+internal/connectedrecords/photos/cmd/photo-guess-face-groups
+internal/connectedrecords/photos/cmd/photo-import
+internal/connectedrecords/photos/cmd/photo-import-facebook
 internal/connectedrecords/photos/cmd/photo-import-messages
 internal/connectedrecords/photos/cmd/photo-match-people
-internal/connectedrecords/photos/cmd/photo-guess-face-groups
 internal/connectedrecords/possessions/cmd/possession-add-photos
+internal/connectedrecords/timeledger/cmd/time-ledger-attendance-by-kind
+internal/connectedrecords/timeledger/cmd/time-ledger-gather-evidence
+internal/connectedrecords/timeledger/cmd/time-ledger-import
+internal/connectedrecords/timeledger/cmd/time-ledger-review
+internal/connectedrecords/timeledger/cmd/time-ledger-weekly-summary
 
 # Repositories and models.
 internal/repositories/gitactivity/cmd/work-graph-hook
