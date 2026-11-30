@@ -20,6 +20,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/storeclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -37,7 +38,11 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
-	client := storeclient.New(settings.String(locations.SettingLocationStoreURL))
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	client := storeclient.New(access.StoreURL(recordsaccess.LocationsPath))
 	request := locations.JourneyGroupRequest{DryRun: *dryRun, AwayDistanceMeters: *awayKilometres * 1000,
 		MinimumAwaySeconds: int64(*minimumHours * 3600), HomeChangeDays: *homeChangeDays, ReturnBreakSeconds: int64(*returnBreakHours * 3600)}
 	var grouping locations.JourneyGrouping

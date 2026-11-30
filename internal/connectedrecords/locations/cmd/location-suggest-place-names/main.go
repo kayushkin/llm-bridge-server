@@ -30,6 +30,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/geonames"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/osmextract"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/storeclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -67,6 +68,10 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
 	if len(extracts) == 0 {
 		extracts = settings.StringList(locations.SettingOpenStreetMapExtracts)
 	}
@@ -83,7 +88,7 @@ func main() {
 		log.Fatalf("-to: %v", err)
 	}
 
-	client := storeclient.New(settings.String(locations.SettingLocationStoreURL))
+	client := storeclient.New(access.StoreURL(recordsaccess.LocationsPath))
 	var unnamed []locations.UnnamedPlace
 	if err := client.Do(http.MethodGet, "/unnamed-places?"+url.Values{"limit": {fmt.Sprint(*limit)}}.Encode(), nil, &unnamed); err != nil {
 		log.Fatal(err)

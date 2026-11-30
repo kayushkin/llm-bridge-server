@@ -11,6 +11,11 @@
 // An entry with several kinds counts once under each. An entry with no kind
 // counts under "(no kind)". An entry is a date of a series when the record it
 // came from (its live source link) is the source of more than one live entry.
+//
+// The time ledger is read under llm-bridge-server's address, with
+// recordsaccess's settings (LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN
+// and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID, whose ledger it reads).
+// event-store does not run in the bridge; its address is a flag.
 package main
 
 import (
@@ -23,6 +28,7 @@ import (
 	"sort"
 	"text/tabwriter"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger/internal/storeclient"
 )
@@ -36,19 +42,23 @@ const (
 )
 
 func main() {
-	ledgerURL := flag.String("time-ledger-store-url", "http://127.0.0.1:8344", "where time-ledger-store answers")
 	eventStoreURL := flag.String("event-store-url", "http://127.0.0.1:8308", "where event-store answers")
 	eventStatus := flag.String("event-status", "candidate", "which event-store suggestions to count per category")
 	flag.Parse()
+	access, err := timeledger.OpenCommandAccess("time-ledger-attendance-by-kind")
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	ledgerURL := access.StoreURL(recordsaccess.TimeLedgerPath)
 
-	listed, err := listAllEntries(*ledgerURL)
+	listed, err := listAllEntries(ledgerURL)
 	if err != nil {
 		log.Fatal(err)
 	}
 	entries := make([]timeledger.TimeEntry, 0, len(listed))
 	for _, item := range listed {
 		var entry timeledger.TimeEntry
-		if err := storeclient.Get(*ledgerURL+"/time-entries/"+url.PathEscape(item.ID), &entry); err != nil {
+		if err := storeclient.Get(ledgerURL+"/time-entries/"+url.PathEscape(item.ID), &entry); err != nil {
 			log.Fatalf("%s: %v", item.ID, err)
 		}
 		entries = append(entries, entry)

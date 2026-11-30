@@ -23,6 +23,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/dashcalendar"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/storeclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -39,6 +40,10 @@ func main() {
 		log.Fatalf("read settings: %v", err)
 	}
 	if err := settings.CheckRequired(); err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
 	fromTime, err := time.Parse(time.DateOnly, *from)
@@ -77,7 +82,7 @@ func main() {
 		log.Fatalf("-calendar %s: dash lists no such calendar", id)
 	}
 
-	client := storeclient.New(settings.String(locations.SettingLocationStoreURL))
+	client := storeclient.New(access.StoreURL(recordsaccess.LocationsPath))
 	var matching locations.CalendarMatching
 	if err := client.Do(http.MethodPost, "/calendar/match", request, &matching); err != nil {
 		log.Fatal(err)

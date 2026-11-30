@@ -24,6 +24,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/googletimeline"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -44,13 +45,17 @@ func main() {
 	if err := settings.CheckRequired(); err != nil {
 		log.Fatalf("read settings: %v", err)
 	}
+	access, err := recordsaccess.Open(settings)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
 	machine := *sourceMachine
 	if machine == "" {
 		if machine, err = os.Hostname(); err != nil {
 			log.Fatalf("no -source-machine and no host name: %v", err)
 		}
 	}
-	storeURL := settings.String(locations.SettingLocationStoreURL)
+	storeURL := access.StoreURL(recordsaccess.LocationsPath)
 
 	info, err := os.Stat(*path)
 	if err != nil {

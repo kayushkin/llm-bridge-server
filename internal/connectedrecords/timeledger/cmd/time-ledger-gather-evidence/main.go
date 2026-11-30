@@ -12,6 +12,10 @@
 // since people arrive late and leave early, and looks -instant-window past
 // the start of an entry with no end. It never links again what the operator
 // took off.
+//
+// Every store it reads is under llm-bridge-server's address, with
+// recordsaccess's settings (LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN
+// and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID, whose ledger it links).
 package main
 
 import (
@@ -21,6 +25,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/timeledger/internal/storeclient"
 )
@@ -45,15 +50,19 @@ type photo struct {
 }
 
 func main() {
-	ledgerURL := flag.String("time-ledger-store-url", "http://127.0.0.1:8344", "where time-ledger-store answers")
-	locationStoreURL := flag.String("location-store-url", "http://127.0.0.1:8333", "where location-store answers")
-	photoStoreURL := flag.String("photo-store-url", "http://127.0.0.1:8329", "where photo-store answers")
-	budgetStoreURL := flag.String("budget-store-url", "http://127.0.0.1:8340", "where budget-store answers")
 	days := flag.Int("days", 60, "read entries that ended in the last this many days")
 	longest := flag.Duration("longest", 24*time.Hour, "skip entries longer than this")
 	margin := flag.Duration("margin", 30*time.Minute, "how far before and after an entry to look")
 	instantWindow := flag.Duration("instant-window", 3*time.Hour, "how far past the start of an entry with no end to look")
 	flag.Parse()
+	access, err := timeledger.OpenCommandAccess(signer)
+	if err != nil {
+		log.Fatalf("read settings: %v", err)
+	}
+	ledgerURL := access.StoreURL(recordsaccess.TimeLedgerPath)
+	locationStoreURL := access.StoreURL(recordsaccess.LocationsPath)
+	photoStoreURL := access.StoreURL(recordsaccess.PhotosPath)
+	budgetStoreURL := access.StoreURL(recordsaccess.BudgetPath)
 
 	now := time.Now()
 	from := now.AddDate(0, 0, -*days).Unix()
@@ -62,7 +71,7 @@ func main() {
 		var entries []timeledger.TimeEntry
 		query := url.Values{"from": {fmt.Sprint(from)}, "ended_before": {fmt.Sprint(now.Unix())}, "limit": {fmt.Sprint(timeledger.MaxListLimit)},
 			"offset": {fmt.Sprint(offset)}}
-		if err := storeclient.Get(*ledgerURL+"/time-entries?"+query.Encode(), &entries); err != nil {
+		if err := storeclient.Get(ledgerURL+"/time-entries?"+query.Encode(), &entries); err != nil {
 			log.Fatal(err)
 		}
 		for _, entry := range entries {
@@ -76,7 +85,7 @@ func main() {
 				lookTo = entry.StartsAt + int64(instantWindow.Seconds())
 				window = fmt.Sprintf("from %s before it starts to %s after (it has no end)", margin, instantWindow)
 			}
-			made, err := gather(*ledgerURL, *locationStoreURL, *photoStoreURL, entry, lookFrom, lookTo, window)
+			made, err := gather(ledgerURL, locationStoreURL, photoStoreURL, entry, lookFrom, lookTo, window)
 			if err != nil {
 				log.Fatal(err)
 			}
@@ -87,7 +96,7 @@ func main() {
 		}
 	}
 	log.Printf("read %d entries; %d links added", entriesRead, linked)
-	changes, err := gatherTripSpending(*ledgerURL, *budgetStoreURL)
+	changes, err := gatherTripSpending(ledgerURL, budgetStoreURL)
 	if err != nil {
 		log.Fatal(err)
 	}
