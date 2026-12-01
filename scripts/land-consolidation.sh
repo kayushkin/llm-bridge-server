@@ -1190,6 +1190,7 @@ recheck_import_counts() {
 import_store() {
   [ -n "$STORE_COMMAND" ] || return 0
   if is_done "import-$STORE_NAME"; then
+    refuse_import_older_than_its_copy
     say "  done before: $STORE_NAME ($(cat "$(state_directory)/done/import-$STORE_NAME"))"
     if grep -q 'counts DIFFER' "$(state_directory)/done/import-$STORE_NAME"; then
       # Checked again, not imported again (the import refuses a module that
@@ -1449,6 +1450,21 @@ phase_start() {
 require_imported() {
   [ -n "$STORE_COMMAND" ] || return 0
   is_done "import-$STORE_NAME" || fail "$STORE_NAME is not imported; the server must not start before every store of the before group is in"
+  refuse_import_older_than_its_copy
+}
+
+# refuse_import_older_than_its_copy fails when the current store's import was
+# made from an earlier copy than the one backup holds now: a rollback let the
+# standalone store write again, and backup copied it again, so the module
+# misses those writes.
+refuse_import_older_than_its_copy() {
+  local flag path marker
+  while IFS=$'\t' read -r flag path; do
+    marker="$(state_directory)/done/backup-$STORE_NAME-$(basename "$path")"
+    if [ -f "$marker" ] && [ "$marker" -nt "$(state_directory)/done/import-$STORE_NAME" ]; then
+      fail "$STORE_NAME was imported from an earlier copy than backup holds now; drop the imported schemas (rollback --drop-imported-schemas --yes) and import again"
+    fi
+  done < <(source_entries)
 }
 
 # A SCHEDULER_JOB_REWRITE record (<job id> :: <field>, field prompt or
@@ -2019,7 +2035,8 @@ drop_imported_schemas() {
     [ -n "$record" ] || continue
     read_store "$record"
     for schema in ${STORE_SCHEMAS//,/ }; do
-      postgres_query "DROP SCHEMA IF EXISTS \"$schema\" CASCADE" || return 1
+      # Without the notices, which name every table the cascade drops.
+      postgres_query "SET client_min_messages = warning; DROP SCHEMA IF EXISTS \"$schema\" CASCADE" || return 1
     done
     rm -f "$(state_directory)/done/import-$STORE_NAME"
   done < <(records STORE)
@@ -2083,7 +2100,15 @@ phase_rollback() {
   fi
   if [ -n "$CONFIRMED" ]; then
     rm -f "$(state_directory)/done/"{stop-before,stop-after,configure,start,start-background-work,switch-callers,sign-in-callers-switched,sign-in-through-bridge}
+    # The standalone services run again from here, and write, so every copy
+    # backup made is stale: a landing tried again must copy again. An import
+    # kept (no --drop-imported-schemas) is older than that new copy, and the
+    # import and start phases refuse it.
+    rm -f "$(state_directory)/done/"backup-*
     mark_done rollback
+    if [ -z "$DROP_SCHEMAS" ]; then
+      say "The imported schemas stay. Before the landing is tried again: rollback --drop-imported-schemas --yes, since the copies are stale now."
+    fi
     say "The healthcheck entries taken out for the landing must go back in healthcheck's config by hand."
   fi
   say "  Last, the way in: a session made through the bridge is not in the standalone files, so the operator"

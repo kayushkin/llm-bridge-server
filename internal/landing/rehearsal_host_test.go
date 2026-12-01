@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rehearsalHost is the made-up host as a rehearsal sees it: no standalone
@@ -80,5 +81,47 @@ func TestBackupOnAHostWithoutStandaloneServicesCopiesWithoutSudo(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins", "principal-gating.conf")); err != nil {
 		t.Errorf("backup kept no copy of the bridge's drop-ins: %v", err)
+	}
+}
+
+// After a rollback the standalone stores write again and backup copies them
+// again; an import kept from the first try is older than that copy, and the
+// import phase refuses to call it done.
+func TestImportRefusesAnImportOlderThanItsCopy(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings, _ := rehearsalHost(t)
+	onlyRecords(t, settings, "STORE")
+	done := filepath.Join(root, "state", "done")
+	writeFile(t, filepath.Join(done, "import-principals"), "2026-12-01T00:00:00Z took 1 s; counts equal\n", 0o600)
+	writeFile(t, filepath.Join(done, "backup-principals-principal-store.db"), "2026-12-01T01:00:00Z 4096 bytes\n", 0o600)
+	older := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(done, "import-principals"), older, older); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runLanding(t, root, "import", settings, "--yes")
+	if err == nil {
+		t.Fatalf("import took an import older than its copy as done:\n%s", output)
+	}
+	if !strings.Contains(output, "principals was imported from an earlier copy than backup holds now") {
+		t.Errorf("import's refusal does not say why:\n%s", output)
+	}
+}
+
+// rollback --yes forgets every backup, since the standalone stores write
+// again from then on.
+func TestRollbackForgetsTheCopiesBackupMade(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings, _ := rehearsalHost(t)
+	onlyRecords(t, settings, "STORE")
+	writeFile(t, filepath.Join(root, "state", "done", "backup-principals-principal-store.db"), "2026-12-01T01:00:00Z 4096 bytes\n", 0o600)
+	if err := os.MkdirAll(filepath.Join(root, "state", "configuration-before", "bridge-drop-ins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runLanding(t, root, "rollback", settings, "--yes")
+	if err != nil {
+		t.Fatalf("rollback --yes: %v\n%s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(root, "state", "done", "backup-principals-principal-store.db")); !os.IsNotExist(err) {
+		t.Errorf("rollback kept the backup's done record (stat: %v):\n%s", err, output)
 	}
 }
