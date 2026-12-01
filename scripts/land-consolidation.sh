@@ -1510,7 +1510,7 @@ make_narrow_service_principal() { # <display name> <grants>
     [ -n "$grant" ] || continue
     IFS=/ read -r relation resource_type resource_id <<< "$grant"
     if jq -e --arg r "$relation" --arg t "$resource_type" --arg i "$resource_id" \
-        '[.[]? // .grants[]? | select(.relation == $r and .resource_type == $t and .resource_id == $i and (.revoked_at // 0) == 0)] | length > 0' <<< "$held" >/dev/null; then
+        '[(if type == "array" then . else .grants end)[] | select(.relation == $r and .resource_type == $t and .resource_id == $i and (.revoked_at // 0) == 0)] | length > 0' <<< "$held" >/dev/null; then
       continue
     fi
     bridge POST /grants/grants "$(jq -n --arg p "$principal_id" --arg r "$relation" --arg t "$resource_type" --arg i "$resource_id" \
