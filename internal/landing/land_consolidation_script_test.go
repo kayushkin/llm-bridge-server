@@ -147,7 +147,10 @@ esac
 # Stand-in psql for a Postgres 18 that holds nothing yet.
 query=""
 while [ $# -gt 0 ]; do
-  if [ "$1" = -c ]; then query="$2"; shift; fi
+  if [ "$1" = -c ]; then
+    case "$2" in "SET ROLE "*|"SET possessions."*|"BEGIN READ ONLY"|COMMIT) ;; *) query="$2" ;; esac
+    shift
+  fi
   shift
 done
 case "$query" in
@@ -710,16 +713,27 @@ func importOneMadeUpStore(t *testing.T, importerReport string) (string, string) 
 		" INSERT INTO skills VALUES (1), (2); INSERT INTO seed_file_versions VALUES (1), (2), (3), (4), (5);")
 	writeFile(t, filepath.Join(root, "bin", "llm-bridge-server"), "#!/bin/sh\necho 'a line on stderr' >&2\ncat <<'REPORT'\n"+importerReport+"\nREPORT\n", 0o755)
 	writeFile(t, filepath.Join(root, "stubs", "psql"), `#!/bin/sh
-# Stand-in psql for a Postgres that holds the skills schema, 2 rows a table.
-query=""
+# Stand-in psql for a Postgres that holds the skills schema, 2 rows a table,
+# behind row-level security by owner as budget's and possessions' tables are:
+# a count sees them only in a read-only transaction that turned on the
+# read-every-owner switches.
+query="" every_owner="" read_only=""
 while [ $# -gt 0 ]; do
-  if [ "$1" = -c ]; then query="$2"; shift; fi
+  if [ "$1" = -c ]; then
+    case "$2" in
+      *"possessions.every_owner = 'on'"*"budget_store.reads_every_owner = 'on'"*) every_owner=1 ;;
+      "BEGIN READ ONLY") read_only=1 ;;
+      "SET ROLE "*|COMMIT) ;;
+      *) query="$2" ;;
+    esac
+    shift
+  fi
   shift
 done
 case "$query" in
   *to_regclass*) echo t ;;
   *nspowner*) echo skills ;;
-  *"count(*)"*) echo 2 ;;
+  *"count(*)"*) if [ -n "$every_owner" ] && [ -n "$read_only" ]; then echo 2; else echo 0; fi ;;
   *) echo "stand-in psql got a query it does not know: $query" >&2; exit 1 ;;
 esac
 `, 0o755)

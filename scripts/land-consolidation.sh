@@ -329,6 +329,12 @@ sqlite_count() { # <file> <table>
   sqlite3 -readonly "$1" "SELECT count(*) FROM \"$2\";"
 }
 
+# The switches the stores whose tables force row-level security by owner read
+# to let one read see every owner's rows: possessions' owner_in_reach and
+# budget's finding_the_owner policy (which also asks for a read-only
+# transaction). A count without them is 0 for every such table.
+POSTGRES_READ_EVERY_OWNER_SETTINGS="SET possessions.every_owner = 'on'; SET budget_store.reads_every_owner = 'on'"
+
 # postgres_count <schemas comma list> <table> prints the sum of the table's
 # rows over the schemas that hold it, or "absent".
 postgres_count() {
@@ -339,7 +345,12 @@ postgres_count() {
     exists="$(postgres_query "SELECT to_regclass('\"$schema\".\"$table\"') IS NOT NULL")" || return 1
     [ "$exists" = t ] || continue
     owner="$(postgres_query "SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname='$schema'")" || return 1
-    count="$(psql -X -A -t -q -v ON_ERROR_STOP=1 -d "$(postgres_url)" -c "SET ROLE $owner" -c "SELECT count(*) FROM \"$schema\".\"$table\"" | tail -n 1)" || return 1
+    # Counted as the module's role, in a read-only transaction that turns on
+    # each owner-narrowed store's read-every-owner switch: their tables force
+    # row-level security, and without it the role sees no row at all.
+    count="$(psql -X -A -t -q -v ON_ERROR_STOP=1 -d "$(postgres_url)" -c "SET ROLE $owner" \
+      -c "$POSTGRES_READ_EVERY_OWNER_SETTINGS" -c "BEGIN READ ONLY" -c "SELECT count(*) FROM \"$schema\".\"$table\"" -c "COMMIT" | tail -n 1)" || return 1
+    [[ "$count" =~ ^[0-9]+$ ]] || { say "    $schema.$table: Postgres answered no count"; return 1; }
     total=$((total + count))
     found=1
   done
