@@ -376,8 +376,13 @@ import_rows_dropped_on_purpose() { # <table>
 # compare_counts compares every table of the current store's copies with its
 # schemas, and answers non-zero on a difference. A table the import reported
 # dropping rows of on purpose must hold exactly the copy's rows less those.
+#
+# compare_counts since-import is for after start: the bridge writes from then
+# on, and later imports add rows to an earlier module (photos to files), so a
+# count that moved is shown, with how far, but is not a difference. The
+# import's own check, recorded when it ran, is the verdict on the copy.
 compare_counts() {
-  local flag path copy table source_count target_count dropped differences=0
+  local mode="${1:-exact}" flag path copy table source_count target_count dropped differences=0
   while IFS=$'\t' read -r flag path; do
     copy="$(copy_path_of "$path")"
     if [ ! -f "$copy" ]; then
@@ -397,6 +402,8 @@ compare_counts() {
         differences=$((differences + 1))
       elif [ "$target_count" = "$source_count" ]; then
         printf '    %-40s %12s  = %s\n' "$table" "$source_count" "$target_count"
+      elif [ "$mode" = since-import ]; then
+        printf '    %-40s %12s  now %s in Postgres (%+d since the copy was taken)\n' "$table" "$source_count" "$target_count" "$((target_count - source_count))"
       elif ! dropped="$(import_rows_dropped_on_purpose "$table")"; then
         differences=$((differences + 1))
       elif [ "$dropped" -gt 0 ] && [ "$((target_count + dropped))" = "$source_count" ]; then
@@ -1171,9 +1178,32 @@ run_import() {
   mark_done "import-$STORE_NAME" "took $((SECONDS - started)) s; counts equal"
 }
 
+recheck_import_counts() {
+  step "row counts for $STORE_NAME, copy against Postgres, checked again"
+  if compare_counts; then
+    mark_done "import-$STORE_NAME" "$(cut -d' ' -f2- "$(state_directory)/done/import-$STORE_NAME" | sed 's/counts DIFFER/counts equal when checked again/')"
+  else
+    say "    the counts still differ"
+  fi
+}
+
 import_store() {
   [ -n "$STORE_COMMAND" ] || return 0
-  if is_done "import-$STORE_NAME"; then say "  done before: $STORE_NAME ($(cat "$(state_directory)/done/import-$STORE_NAME"))"; return 0; fi
+  if is_done "import-$STORE_NAME"; then
+    say "  done before: $STORE_NAME ($(cat "$(state_directory)/done/import-$STORE_NAME"))"
+    if grep -q 'counts DIFFER' "$(state_directory)/done/import-$STORE_NAME"; then
+      # Checked again, not imported again (the import refuses a module that
+      # holds rows): after the settings name a table left behind on purpose,
+      # or after a fault in the count itself. Only before start: after it,
+      # the bridge's own writes make a count differ.
+      if is_done start; then
+        say "    its counts differed, and the bridge has run since $(done_time start), so they cannot be checked again exactly"
+      else
+        plan_or_do "check $STORE_NAME's counts again, copy against Postgres" recheck_import_counts
+      fi
+    fi
+    return 0
+  fi
   if [ -n "$CONFIRMED" ] && [ -n "$STORE_UNIT" ] && standalone_services_here && [ "$(unit_state "$(setting STANDALONE_UNIT_SCOPE)" "$STORE_UNIT")" = active ]; then
     fail "$STORE_UNIT still runs; stop it before importing $STORE_NAME"
   fi
@@ -1844,7 +1874,12 @@ verify_store_counts() {
   [ -n "$STORE_COMMAND" ] || return 0
   if ! is_done "import-$STORE_NAME"; then warn "$STORE_NAME is not imported"; return; fi
   say "  $STORE_NAME"
-  if compare_counts; then ok "$STORE_NAME counts equal the copy (or the tables left behind on purpose)"; else block "$STORE_NAME counts differ from the copy"; fi
+  # The import's check, made before anything else wrote to the module, is
+  # the verdict on whether every row arrived; what moved since is shown.
+  if grep -q 'counts DIFFER' "$(state_directory)/done/import-$STORE_NAME"; then
+    block "$STORE_NAME: its import's own check found counts that differ from the copy ($(cat "$(state_directory)/done/import-$STORE_NAME")); read its output in $(state_directory)/imports/$STORE_NAME.out"
+  fi
+  if compare_counts since-import; then ok "$STORE_NAME: every table of the copy is in Postgres (or left behind on purpose)"; else block "$STORE_NAME: a table of the copy is missing from Postgres or cannot be counted"; fi
 }
 
 verify_units_stopped() {
