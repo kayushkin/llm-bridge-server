@@ -205,9 +205,9 @@ func TestCheckReportsWhatBlocksAMadeUpHostAndChangesNothing(t *testing.T) {
 		"ok     principals: " + filepath.Join(root, "data", "principal-store.db"),
 		"ok     people: unit people-store.service is inactive",
 		"BLOCK  healthcheck still checks noteboard",
-		"WARN   Postgres shared_buffers is 128MB; the settings file wants 2GB (configure writes it)",
+		"WARN   Postgres shared_buffers is 128MB; the settings file wants 2GB (configure-postgres writes it)",
 		"ok     Postgres max_connections = 300",
-		"WARN   the login lacks CREATEDB, BYPASSRLS or pg_signal_autovacuum_worker, which postgres-dump and postgres-restore-check need; configure grants them",
+		"WARN   the login lacks CREATEDB, BYPASSRLS or pg_signal_autovacuum_worker, which postgres-dump and postgres-restore-check need; configure-postgres grants them",
 		"WARN   notes: 1 rows hold a NUL character; import-noteboard writes U+FFFD in its place",
 		"WARN   drop-in principal-gating.conf sets LLMBRIDGE_PRINCIPAL_STORE_URL, which this build refuses; configure takes it out",
 		"ok     secret LLMBRIDGE_MESSAGING_MATRIX_TOKEN comes from MATRIX_TOKEN in " + filepath.Join(root, "secrets", "multichat.env"),
@@ -279,22 +279,66 @@ func TestAChangingPhaseWithoutYesOnlyPrintsItsPlan(t *testing.T) {
 	}
 }
 
-// configure plans the Postgres settings and the CREATEDB and BYPASSRLS grant beside the
-// bridge's own drop-ins.
-func TestConfigurePlansThePostgresSettings(t *testing.T) {
+// configure-postgres plans the Postgres settings and the dump rights, and
+// configure, which runs after the imports, no longer touches Postgres.
+func TestConfigurePostgresPlansThePostgresSettingsAndConfigureDoesNot(t *testing.T) {
 	requirePrograms(t, "bash", "sqlite3")
 	root, settings := madeUpHost(t)
-	output, err := runLanding(t, root, "configure", settings)
+	output, err := runLanding(t, root, "configure-postgres", settings)
 	if err != nil {
-		t.Fatalf("configure without --yes failed: %v\n%s", err, output)
+		t.Fatalf("configure-postgres without --yes failed: %v\n%s", err, output)
 	}
 	for _, want := range []string{
 		"would: write 2 Postgres settings into " + filepath.Join(root, "postgres-conf", "bridge.conf") + " and restart postgresql@18-main.service",
 		"would: let the Postgres login create databases and read past row-level security",
 	} {
 		if !strings.Contains(output, want) {
-			t.Errorf("configure's plan lacks %q:\n%s", want, output)
+			t.Errorf("configure-postgres's plan lacks %q:\n%s", want, output)
 		}
+	}
+	output, err = runLanding(t, root, "configure", settings)
+	if err != nil {
+		t.Fatalf("configure without --yes failed: %v\n%s", err, output)
+	}
+	if strings.Contains(output, "Postgres settings into") || strings.Contains(output, "row-level security") {
+		t.Errorf("configure still plans Postgres work, which must come before the imports:\n%s", output)
+	}
+}
+
+// configure-postgres restarts the cluster, so it refuses to run while the
+// bridge may still hold connections.
+func TestConfigurePostgresRefusesBeforeStopStandalone(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	output, err := runLanding(t, root, "configure-postgres", settings, "--yes")
+	if err == nil || !strings.Contains(output, "run stop-standalone first") {
+		t.Fatalf("configure-postgres --yes ran before stop-standalone: %v\n%s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(root, "postgres-conf", "bridge.conf")); !os.IsNotExist(err) {
+		t.Errorf("configure-postgres wrote the Postgres settings though it refused (stat: %v)", err)
+	}
+}
+
+// The imports must run on the settings the bridge will run on, so import
+// refuses until configure-postgres is done.
+func TestImportRefusesBeforeConfigurePostgres(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	output, err := runLanding(t, root, "import", settings, "--yes")
+	if err == nil || !strings.Contains(output, "run configure-postgres first") {
+		t.Fatalf("import --yes ran before configure-postgres: %v\n%s", err, output)
+	}
+}
+
+// After configure-postgres, a setting the cluster does not run with means
+// it lost one, and check blocks rather than warns.
+func TestCheckBlocksOnAPostgresSettingLostAfterConfigurePostgres(t *testing.T) {
+	requirePrograms(t, "bash", "sqlite3", "awk", "df")
+	root, settings := madeUpHost(t)
+	writeFile(t, filepath.Join(root, "state", "done", "configure-postgres"), "2026-12-01T00:00:00Z\n", 0o600)
+	output, _ := runLanding(t, root, "check", settings)
+	if !strings.Contains(output, "BLOCK  Postgres shared_buffers is 128MB, though configure-postgres wrote 2GB at 2026-12-01T00:00:00Z") {
+		t.Errorf("check did not block on a lost Postgres setting:\n%s", output)
 	}
 }
 
@@ -711,6 +755,7 @@ func importOneMadeUpStore(t *testing.T, importerReport string) (string, string) 
 		filepath.Join(root, "data", "skill-store.db")+" ::  :: skills :: 18301 :: \n", 0o600)
 	makeSQLite(t, filepath.Join(root, "backups", "skills", "skill-store.db"), "CREATE TABLE skills (id INTEGER); CREATE TABLE seed_file_versions (id INTEGER);"+
 		" INSERT INTO skills VALUES (1), (2); INSERT INTO seed_file_versions VALUES (1), (2), (3), (4), (5);")
+	writeFile(t, filepath.Join(root, "state", "done", "configure-postgres"), "2026-12-01T00:00:00Z\n", 0o600)
 	writeFile(t, filepath.Join(root, "bin", "llm-bridge-server"), "#!/bin/sh\necho 'a line on stderr' >&2\ncat <<'REPORT'\n"+importerReport+"\nREPORT\n", 0o755)
 	writeFile(t, filepath.Join(root, "stubs", "psql"), `#!/bin/sh
 # Stand-in psql for a Postgres that holds the skills schema, 2 rows a table,

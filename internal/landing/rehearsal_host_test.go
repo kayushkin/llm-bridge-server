@@ -93,6 +93,7 @@ func TestImportRefusesAnImportOlderThanItsCopy(t *testing.T) {
 	onlyRecords(t, settings, "STORE")
 	done := filepath.Join(root, "state", "done")
 	writeFile(t, filepath.Join(done, "import-principals"), "2026-12-01T00:00:00Z took 1 s; counts equal\n", 0o600)
+	writeFile(t, filepath.Join(done, "configure-postgres"), "2026-12-01T00:00:00Z\n", 0o600)
 	writeFile(t, filepath.Join(done, "backup-principals-principal-store.db"), "2026-12-01T01:00:00Z 4096 bytes\n", 0o600)
 	older := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(filepath.Join(done, "import-principals"), older, older); err != nil {

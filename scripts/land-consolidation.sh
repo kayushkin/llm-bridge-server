@@ -16,6 +16,12 @@
 #                    made the way it is made today (SIGN_IN_LINK_COMMAND),
 #                    then pauses the PAUSE_UNIT units and stops the bridge
 #                    itself; --group after stops what the deploy needed
+#   configure-postgres
+#                    write POSTGRES_SETTING into the cluster's conf.d file and
+#                    restart it, and grant the login the dump rights, so the
+#                    imports run on the settings the bridge will run on;
+#                    after stop-standalone (nothing may hold a connection)
+#                    and before import, which refuses to run without it
 #   import           run each import-… subcommand of one group in order, then
 #                    compare row counts with the copy it read
 #   configure        rewrite the bridge drop-ins this build refuses, and write
@@ -704,13 +710,15 @@ check_postgres() {
     if [ "$(postgres_query "SELECT (rolcreatedb AND (rolbypassrls OR rolsuper) AND pg_has_role(current_user, 'pg_signal_autovacuum_worker', 'member'))::text FROM pg_roles WHERE rolname = current_user")" = true ]; then
       ok "the login may create databases, read past row-level security and end autovacuum workers, which postgres-dump and postgres-restore-check need"
     else
-      warn "the login lacks CREATEDB, BYPASSRLS or pg_signal_autovacuum_worker, which postgres-dump and postgres-restore-check need; configure grants them"
+      warn "the login lacks CREATEDB, BYPASSRLS or pg_signal_autovacuum_worker, which postgres-dump and postgres-restore-check need; configure-postgres grants them"
     fi
   fi
 }
 
 # check_postgres_settings compares each POSTGRES_SETTING with what Postgres
-# runs with now. A difference is a warning: configure writes them.
+# runs with now. Before configure-postgres a difference is a warning, since
+# that phase writes them; after it, the cluster lost a setting it was given,
+# and that blocks.
 check_postgres_settings() {
   local record want have
   while IFS= read -r record; do
@@ -719,7 +727,9 @@ check_postgres_settings() {
     want="${FIELDS[1]}"
     [[ "${FIELDS[0]}" =~ ^[a-z_]+$ ]] || { block "POSTGRES_SETTING names ${FIELDS[0]}, which is not a setting name"; continue; }
     have="$(postgres_query "SELECT current_setting('${FIELDS[0]}')" 2>/dev/null)" || { warn "Postgres has no setting ${FIELDS[0]}"; continue; }
-    if [ "$have" = "$want" ]; then ok "Postgres ${FIELDS[0]} = $have"; else warn "Postgres ${FIELDS[0]} is $have; the settings file wants $want (configure writes it)"; fi
+    if [ "$have" = "$want" ]; then ok "Postgres ${FIELDS[0]} = $have"
+    elif is_done configure-postgres; then block "Postgres ${FIELDS[0]} is $have, though configure-postgres wrote $want at $(done_time configure-postgres)"
+    else warn "Postgres ${FIELDS[0]} is $have; the settings file wants $want (configure-postgres writes it)"; fi
   done < <(records POSTGRES_SETTING)
 }
 
@@ -1230,8 +1240,17 @@ check_import_order() {
   done < <(records STORE)
 }
 
+# postgres_configuration_wanted answers whether configure-postgres has
+# anything to do on this host.
+postgres_configuration_wanted() {
+  { [ -n "$(setting POSTGRES_CONFIGURATION_FILE)" ] && records POSTGRES_SETTING | grep -q .; } || [ "$(setting POSTGRES_GRANT_DUMP_RIGHTS)" = yes ]
+}
+
 phase_import() {
   check_import_order
+  if [ -n "$CONFIRMED" ] && postgres_configuration_wanted && ! is_done configure-postgres; then
+    fail "run configure-postgres first: the imports must run on the Postgres settings the bridge will run on, not the package defaults"
+  fi
   say "Imports of the $GROUP group for $(setting LANDING_NAME), in order"
   each_store import_store "$GROUP"
   finish_plan
@@ -1347,6 +1366,28 @@ write_secrets_file() {
 
 daemon_reload() { unit_command "$(setting BRIDGE_UNIT_SCOPE)" daemon-reload; }
 
+# phase_configure_postgres runs between stop-standalone and import, so every
+# import runs on the connections and memory the bridge will have.
+phase_configure_postgres() {
+  say "Postgres settings for $(setting LANDING_NAME)"
+  if [ -n "$CONFIRMED" ]; then
+    is_done stop-before || fail "run stop-standalone first: the cluster restarts, and nothing may hold a connection then"
+    if compgen -G "$(state_directory)/done/import-*" >/dev/null; then
+      say "  note: imports ran before this phase, on the settings Postgres had then"
+    fi
+  fi
+  if [ -n "$(setting POSTGRES_CONFIGURATION_FILE)" ] && records POSTGRES_SETTING | grep -q .; then
+    plan_or_do "write $(records POSTGRES_SETTING | grep -c .) Postgres settings into $(setting POSTGRES_CONFIGURATION_FILE) and restart $(setting POSTGRES_UNIT) (the bridge is stopped, so nothing holds a connection)" write_postgres_configuration
+  else
+    say "  no POSTGRES_SETTING and POSTGRES_CONFIGURATION_FILE, so Postgres keeps the settings it has"
+  fi
+  if [ "$(setting POSTGRES_GRANT_DUMP_RIGHTS)" = yes ]; then
+    plan_or_do "let the Postgres login create databases and read past row-level security, for postgres-dump and postgres-restore-check" grant_dump_rights
+  fi
+  [ -n "$CONFIRMED" ] && mark_done configure-postgres
+  finish_plan
+}
+
 phase_configure() {
   local file variable
   say "Bridge unit settings for $(setting LANDING_NAME)"
@@ -1362,12 +1403,6 @@ phase_configure() {
   plan_or_do "write the secrets file $(setting BRIDGE_SECRETS_FILE), mode 600 (the Postgres URL and $(records SECRET | grep -c .) secrets, never printed)" write_secrets_file
   plan_or_do "write the drop-in $(setting BRIDGE_SETTINGS_DROP_IN) with $(records BRIDGE_SETTING | grep -c .) settings" write_settings_drop_in
   plan_or_do "reload the unit files" daemon_reload
-  if [ -n "$(setting POSTGRES_CONFIGURATION_FILE)" ] && records POSTGRES_SETTING | grep -q .; then
-    plan_or_do "write $(records POSTGRES_SETTING | grep -c .) Postgres settings into $(setting POSTGRES_CONFIGURATION_FILE) and restart $(setting POSTGRES_UNIT) (the bridge is stopped, so nothing holds a connection)" write_postgres_configuration
-  fi
-  if [ "$(setting POSTGRES_GRANT_DUMP_RIGHTS)" = yes ]; then
-    plan_or_do "let the Postgres login create databases and read past row-level security, for postgres-dump and postgres-restore-check" grant_dump_rights
-  fi
   [ -n "$CONFIRMED" ] && mark_done configure
   finish_plan
 }
@@ -2210,6 +2245,7 @@ case "$PHASE" in
   backup) phase_backup ;;
   stop-standalone) phase_stop_standalone ;;
   import) phase_import ;;
+  configure-postgres) phase_configure_postgres ;;
   configure) phase_configure ;;
   start) phase_start ;;
   switch-callers) phase_switch_callers ;;
