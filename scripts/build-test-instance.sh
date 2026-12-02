@@ -40,8 +40,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/llm-bridge-mock" ./cmd/m
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/messaging-stand-in-synapse" ./internal/messaging/cmd/messaging-stand-in-synapse
 
 # The real harness wrappers. The machine supplies the agent programs
-# themselves (claude, codex) and their logins; scripts/test-instance.sh
-# use-machine-logins links them in. Each is built from its main clone beside
+# themselves (claude, codex); scripts/test-instance.sh
+# use-machine-agent-programs links them in, and the test home signs each in
+# on its own, never with the machine's login. Each is built from its main clone beside
 # this repo unless LLM_BRIDGE_CLAUDECODE_SOURCE or LLM_BRIDGE_CODEX_SOURCE names
 # another folder, such as a worktree of the branch under test.
 for wrapper in llm-bridge-claudecode llm-bridge-codex; do

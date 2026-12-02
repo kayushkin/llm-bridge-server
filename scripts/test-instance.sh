@@ -9,8 +9,10 @@
 #   scripts/test-instance.sh status
 #   scripts/test-instance.sh service-token      print the token for API calls
 #   scripts/test-instance.sh uninstall          stop it and delete the folder
-#   scripts/test-instance.sh use-machine-logins run real Claude Code and codex
-#                                               on this machine's own logins
+#   scripts/test-instance.sh use-machine-agent-programs
+#                                   run real Claude Code and codex: this
+#                                   machine's programs, with logins of the
+#                                   instance's own (never the machine's)
 #
 # <folder of binaries> holds llm-bridge-server, llm-bridge-runner,
 # llm-bridge-mock and the real harness wrappers, built for this machine. The
@@ -390,8 +392,8 @@ EOF
   for binary in llm-bridge-server llm-bridge-runner llm-bridge-mock "${STORES[@]}"; do
     install -m 755 "$binaries/$binary" "$ROOT/bin/$binary"
   done
-  # The real harness wrappers. They run only once use-machine-logins has put
-  # the agent programs and their logins in place.
+  # The real harness wrappers. They run only once use-machine-agent-programs
+  # has put the agent programs in place and each has signed in.
   for wrapper in llm-bridge-claudecode llm-bridge-codex; do
     if [ -x "$binaries/$wrapper" ]; then install -m 755 "$binaries/$wrapper" "$ROOT/bin/$wrapper"; fi
   done
@@ -495,15 +497,9 @@ status_instance() {
   done
   echo "  server:     $BASE   (front end: $BASE/ui/)"
   echo "  postgres:   127.0.0.1:$POSTGRES_PORT and $POSTGRES_SOCKET_DIR, database $POSTGRES_DATABASE as $POSTGRES_SERVER_LOGIN"
-  local real_home file
-  real_home="$(getent passwd "$(id -un)" | cut -d: -f6)"
-  for file in "${LOGIN_FILES[@]}"; do
-    [ -e "$ROOT/home/$file" ] || continue
-    if [ "$(stat -L -c %d:%i "$ROOT/home/$file")" = "$(stat -L -c %d:%i "$real_home/$file" 2>/dev/null)" ]; then
-      echo "  login:      $file shared with $real_home"
-    else
-      echo "  login:      WARNING: $file is no longer the same file as $real_home/$file; run use-machine-logins again"
-    fi
+  local program
+  for program in "${!LOGIN_FILE_OF[@]}"; do
+    echo "  login:      $program: $(login_state "$program")"
   done
   if curl -fsS -o /dev/null "$BASE/health" 2>/dev/null; then
     echo "  machines:   $(bridge_curl "$BASE/machines" | jq -r '[.[] | "\(.name) (\(.transport))"] | join(", ")')"
@@ -514,25 +510,51 @@ status_instance() {
   fi
 }
 
-# The login files the agent programs keep, relative to a home folder.
-LOGIN_FILES=(.claude/.credentials.json .codex/auth.json)
+# The login file each agent program keeps, relative to its home folder.
+declare -A LOGIN_FILE_OF=([claude]=.claude/.credentials.json [codex]=.codex/auth.json)
+# How to sign each program in inside the test home. The runner starts the
+# harnesses with HOME set to it, so this is the login they use.
+declare -A SIGN_IN_COMMAND_OF=([claude]="auth login" [codex]="login --device-auth")
 
-# use-machine-logins lets the test runner start real Claude Code and codex
-# sessions on the logins this machine's own user already has.
+machine_home() { getent passwd "$(id -un)" | cut -d: -f6; }
+
+# login_state <program> says whose login the test home holds for program.
+login_state() {
+  local file="${LOGIN_FILE_OF[$1]}" real_home
+  real_home="$(machine_home)"
+  if [ ! -e "$ROOT/home/$file" ]; then
+    echo "none; sign in with: HOME=$ROOT/home $ROOT/bin/$1 ${SIGN_IN_COMMAND_OF[$1]}"
+  elif [ -e "$real_home/$file" ] && [ "$(stat -L -c %d:%i "$ROOT/home/$file")" = "$(stat -L -c %d:%i "$real_home/$file")" ]; then
+    echo "WARNING: $file is this machine's own login file, so a test session can break the machine's login; run use-machine-agent-programs"
+  elif mountpoint -q "$ROOT/home/$file" 2>/dev/null; then
+    echo "WARNING: $file is a bind mount, probably of an old copy of this machine's login; unmount it as root"
+  else
+    echo "its own ($file)"
+  fi
+}
+
+# use-machine-agent-programs lets the test runner start real Claude Code and
+# codex sessions: it links this machine's claude, codex and node into the
+# test folder's bin, and leaves each one's login to the test home.
 #
-# The programs are linked into the test folder's bin. Each login file is a
-# HARD link (or, when the test folder is on a disk of its own, a bind mount
-# made as root), never a symbolic one: Claude Code opens its credentials with
-# O_NOFOLLOW and treats a symbolic link as no login at all (read in the 2.1.330
-# binary). It rewrites the file in place (O_TRUNC), so with a hard link both
-# installs read one file, and a token refreshed by either is the token both
-# use. Everything else -- history, projects, settings -- stays in the test
-# home, so the machine's own runner never discovers a test session. status
-# reports a login file whose link has come apart.
-use_machine_logins() {
+# The test instance never shares or copies the machine's login files. Both
+# programs refresh their sign-in with a refresh token that the provider
+# replaces on every use, so two installs holding one sign-in break each other:
+# whichever refreshes second holds a used token. Sharing the file (a hard
+# link or a bind mount) fails besides, because each program replaces the file
+# rather than rewriting it: on 2026-12-01 Claude Code wrote a refreshed token
+# to a new file, splitting a shared login in two, and codex refused to
+# replace a bind-mounted one.
+# A copy taken at start and never written back does not write the machine's
+# files, but a refresh made with the copy uses up the machine's refresh token
+# all the same. So the test home signs in on its own, once, through the
+# command status prints, and holds a sign-in the machine's own programs never
+# see. A login file of the machine's that an earlier version linked in is
+# unlinked here; one bind-mounted in must be unmounted as root first.
+use_machine_agent_programs() {
   load_settings
   local real_home program path wrapper file
-  real_home="$(getent passwd "$(id -un)" | cut -d: -f6)"
+  real_home="$(machine_home)"
   for program in claude codex node; do
     path="$(PATH="$real_home/.local/bin:$PATH" command -v "$program")" || fail "this machine has no $program"
     ln -sfn "$path" "$ROOT/bin/$program"
@@ -540,19 +562,18 @@ use_machine_logins() {
   for wrapper in llm-bridge-claudecode llm-bridge-codex; do
     [ -x "$ROOT/bin/$wrapper" ] || fail "$ROOT/bin/$wrapper is missing; install a folder built by build-test-instance.sh"
   done
-  for file in "${LOGIN_FILES[@]}"; do
-    [ -f "$real_home/$file" ] || fail "this machine has no login at $real_home/$file"
-    # Already the same file: a hard link from an earlier run, or a bind mount
-    # when the test folder lives on a disk of its own (a hard link cannot
-    # cross disks, and a copy would split the login in two).
-    if [ "$(stat -L -c %d:%i "$ROOT/home/$file" 2>/dev/null)" = "$(stat -L -c %d:%i "$real_home/$file")" ]; then
-      continue
+  for program in "${!LOGIN_FILE_OF[@]}"; do
+    file="${LOGIN_FILE_OF[$program]}"
+    if mountpoint -q "$ROOT/home/$file" 2>/dev/null; then
+      fail "$ROOT/home/$file is a bind mount; unmount it as root (umount $ROOT/home/$file), stop whatever mounts it at boot, and run this again"
     fi
-    [ "$(stat -L -c %d "$real_home")" = "$(stat -L -c %d "$ROOT/home")" ] ||
-      fail "$ROOT/home is on another disk than $real_home, so $file cannot be hard linked; bind-mount $real_home/$file onto $ROOT/home/$file as root first"
+    if [ -e "$ROOT/home/$file" ] && [ -e "$real_home/$file" ] &&
+      [ "$(stat -L -c %d:%i "$ROOT/home/$file")" = "$(stat -L -c %d:%i "$real_home/$file")" ]; then
+      step "unlinking $ROOT/home/$file, which was this machine's own login file ($real_home/$file is left as it is)"
+      rm "$ROOT/home/$file"
+    fi
     mkdir -p "$(dirname "$ROOT/home/$file")"
     chmod 700 "$(dirname "$ROOT/home/$file")"
-    ln -f "$real_home/$file" "$ROOT/home/$file"
   done
   # The agent programs must not update themselves from inside the test home.
   grep -q '^DISABLE_AUTOUPDATER=' "$ROOT/env/runner.env" || echo 'DISABLE_AUTOUPDATER=1' >> "$ROOT/env/runner.env"
@@ -598,6 +619,7 @@ case "${1:-}" in
   status)        status_instance ;;
   service-token) load_settings; service_token ;;
   uninstall)     uninstall_instance ;;
-  use-machine-logins) use_machine_logins ;;
-  *)             echo "usage: $0 install <folder of binaries> | status | service-token | uninstall | use-machine-logins" >&2; exit 2 ;;
+  use-machine-agent-programs) use_machine_agent_programs ;;
+  use-machine-logins) fail "use-machine-logins is gone: it shared this machine's login files, and a test session refreshing them can break the machine's own login. Run use-machine-agent-programs, then sign the test home in on its own (status prints how)" ;;
+  *)             echo "usage: $0 install <folder of binaries> | status | service-token | uninstall | use-machine-agent-programs" >&2; exit 2 ;;
 esac
