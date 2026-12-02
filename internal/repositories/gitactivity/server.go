@@ -152,6 +152,10 @@ type RepoActivity struct {
 	// DeletedBranches are refs sessions touched in the window that no longer
 	// exist, usually because they were merged and cleaned up.
 	DeletedBranches []string `json:"deleted_branches"`
+	// Error says why this repo's branches could not be read, such as a repo
+	// folder that no longer exists; empty when they were. The other repos in
+	// the answer are read all the same.
+	Error string `json:"error,omitempty"`
 }
 
 func (handlers *Handlers) activity(writer http.ResponseWriter, request *http.Request) {
@@ -200,15 +204,32 @@ func BuildActivity(ctx context.Context, store *Store, repoStore RepoDirectory, s
 	activity := []RepoActivity{}
 	for repoStoreID, refs := range touched {
 		repo, err := repoStore.Repo(ctx, repoStoreID)
+		if errors.Is(err, ErrNotFound) {
+			activity = append(activity, RepoActivity{Repo: Repo{ID: repoStoreID}, Branches: []Branch{}, DeletedBranches: []string{}, Error: err.Error()})
+			continue
+		}
 		if err != nil {
 			return nil, err
+		}
+		entry := RepoActivity{Repo: repo, Branches: []Branch{}, DeletedBranches: []string{}}
+		var readFailure *repositoryReadError
+		if err := checkRepositoryFolder(repo.Path); err != nil {
+			errors.As(err, &readFailure)
+			entry.Error = readFailure.reason
+			activity = append(activity, entry)
+			continue
 		}
 		defaultBranch := DefaultBranchOf(ctx, repo.Path)
 		branches, err := readBranches(ctx, store, repo, defaultBranch)
+		if errors.As(err, &readFailure) {
+			entry.Error = readFailure.reason
+			activity = append(activity, entry)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		entry := RepoActivity{Repo: repo, DefaultBranch: defaultBranch, Branches: []Branch{}, DeletedBranches: []string{}}
+		entry.DefaultBranch = defaultBranch
 		existing := map[string]bool{}
 		for _, branch := range branches {
 			existing[branch.Ref] = true
@@ -239,6 +260,10 @@ func ActivityText(activity []RepoActivity, hours int64) string {
 		return text.String()
 	}
 	for _, repo := range activity {
+		if repo.Error != "" {
+			fmt.Fprintf(&text, "\n%s (repo-store id %d)\n  ERROR: %s\n", repo.Repo.Name, repo.Repo.ID, repo.Error)
+			continue
+		}
 		fmt.Fprintf(&text, "\n%s (repo-store id %d, default branch %q)\n", repo.Repo.Name, repo.Repo.ID, repo.DefaultBranch)
 		for _, branch := range repo.Branches {
 			state := "merged"

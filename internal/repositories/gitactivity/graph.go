@@ -2,14 +2,17 @@ package gitactivity
 
 import (
 	"context"
-
+	"errors"
 	"fmt"
-	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
+	"io/fs"
+	"os"
 	"os/exec"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 )
 
 // Commit is one commit as git has it, with the session that made it when this
@@ -68,13 +71,42 @@ type Graph struct {
 	Truncated bool `json:"truncated"`
 }
 
+// repositoryReadError is a failure to read one repository's folder: the
+// folder is missing or not a directory, or git failed in it. It belongs to
+// that repository alone, so an answer about several repositories reports it
+// in the repository's own entry instead of failing as a whole.
+type repositoryReadError struct {
+	reason string
+}
+
+func (failure *repositoryReadError) Error() string { return failure.reason }
+
+// checkRepositoryFolder names the reason when a repository's folder cannot be
+// read, before git is asked anything in it.
+func checkRepositoryFolder(repositoryPath string) error {
+	if repositoryPath == "" {
+		return &repositoryReadError{reason: "repo-store holds no folder for this repo"}
+	}
+	information, err := os.Stat(repositoryPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &repositoryReadError{reason: fmt.Sprintf("the repo folder %s does not exist", repositoryPath)}
+	}
+	if err != nil {
+		return &repositoryReadError{reason: fmt.Sprintf("the repo folder %s cannot be read: %v", repositoryPath, err)}
+	}
+	if !information.IsDir() {
+		return &repositoryReadError{reason: fmt.Sprintf("the repo path %s is not a folder", repositoryPath)}
+	}
+	return nil
+}
+
 func git(ctx context.Context, repositoryPath string, arguments ...string) (string, error) {
 	command := exec.CommandContext(ctx, "git", append([]string{"-C", repositoryPath}, arguments...)...)
 	command.Env = childprocessenv.EnvironmentWithoutServerSecrets()
 	output, err := command.Output()
 	if err != nil {
 		if exitError, isExitError := err.(*exec.ExitError); isExitError {
-			return "", fmt.Errorf("git %s: %v: %s", strings.Join(arguments, " "), err, strings.TrimSpace(string(exitError.Stderr)))
+			return "", &repositoryReadError{reason: fmt.Sprintf("git %s in %s: %v: %s", strings.Join(arguments, " "), repositoryPath, err, strings.TrimSpace(string(exitError.Stderr)))}
 		}
 		return "", fmt.Errorf("git %s: %w", strings.Join(arguments, " "), err)
 	}
