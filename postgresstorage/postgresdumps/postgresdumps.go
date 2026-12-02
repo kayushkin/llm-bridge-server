@@ -258,8 +258,7 @@ type RestoreCheckResult struct {
 // in excludeSchemas, and compares every table's row count with the manifest.
 // The scratch database is dropped at the end, and one left by an earlier
 // check is dropped first. A mismatch is an error.
-func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []string) (RestoreCheckResult, error) {
-	var result RestoreCheckResult
+func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []string) (result RestoreCheckResult, checkError error) {
 	if err := settings.check(); err != nil {
 		return result, err
 	}
@@ -309,10 +308,13 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 	settings.logf("restoring %s into %s", newest, scratchName)
 	defer func() {
 		// A fresh context: the check's own may be what ended.
-		dropContext, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		dropContext, cancel := context.WithTimeout(context.Background(), scratchDropPatience+time.Minute)
 		defer cancel()
-		if _, dropError := administrator.ExecContext(dropContext, `DROP DATABASE IF EXISTS `+quotedScratch+` WITH (FORCE)`); dropError != nil {
+		if dropError := dropScratchDatabase(dropContext, administrator, quotedScratch); dropError != nil {
 			settings.logf("ERROR: the scratch database %s was not dropped: %v", scratchName, dropError)
+			// A scratch database left behind holds a second copy of the
+			// database; the check must not read as passed.
+			checkError = errors.Join(checkError, fmt.Errorf("the scratch database %s was not dropped: %w", scratchName, dropError))
 		} else {
 			settings.logf("scratch database %s dropped", scratchName)
 		}
@@ -364,6 +366,29 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 	}
 	settings.logf("restore check passed: %d tables, every count the same", result.TablesCompared)
 	return result, nil
+}
+
+// scratchDropPatience is how long dropScratchDatabase keeps trying. Right
+// after a restore, autovacuum workers analyze the new tables, and a login
+// that is not a superuser may not end them, so DROP DATABASE … WITH (FORCE)
+// fails until they finish (measured on a 5.6 GB restore: two workers).
+const scratchDropPatience = 15 * time.Minute
+
+// dropScratchDatabase drops the scratch database, trying again every few
+// seconds while something it may not end still holds it.
+func dropScratchDatabase(ctx context.Context, administrator *sql.DB, quotedScratch string) error {
+	deadline := time.Now().Add(scratchDropPatience)
+	for {
+		_, err := administrator.ExecContext(ctx, `DROP DATABASE IF EXISTS `+quotedScratch+` WITH (FORCE)`)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
 
 // requireReadingPastRowSecurity fails when a table has row-level security and
