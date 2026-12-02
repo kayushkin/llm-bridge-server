@@ -20,6 +20,9 @@
 // database whatever happened. It needs the login to have CREATEDB, and free
 // space for a second copy of the schemas it restores.
 //
+// The restore check's login should also hold pg_signal_autovacuum_worker,
+// to end the autovacuum workers that hold a fresh scratch database.
+//
 // Both need the login to read past row-level security (BYPASSRLS, or a
 // superuser) once any table has it: the connected-records stores force it
 // by owner, so pg_dump refuses such a table and a count reads 0, and the
@@ -299,7 +302,7 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 		return result, err
 	}
 	quotedScratch := pgx.Identifier{scratchName}.Sanitize()
-	if _, err := administrator.ExecContext(ctx, `DROP DATABASE IF EXISTS `+quotedScratch+` WITH (FORCE)`); err != nil {
+	if err := dropScratchDatabase(ctx, administrator, quotedScratch); err != nil {
 		return result, fmt.Errorf("dropping the scratch database an earlier check left: %w", err)
 	}
 	if _, err := administrator.ExecContext(ctx, `CREATE DATABASE `+quotedScratch); err != nil {
@@ -370,8 +373,10 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 
 // scratchDropPatience is how long dropScratchDatabase keeps trying. Right
 // after a restore, autovacuum workers analyze the new tables, and a login
-// that is not a superuser may not end them, so DROP DATABASE … WITH (FORCE)
-// fails until they finish (measured on a 5.6 GB restore: two workers).
+// that is not a superuser may end them only when it holds
+// pg_signal_autovacuum_worker (Postgres 18), so without that DROP DATABASE …
+// WITH (FORCE) fails until they finish (measured on a 5.6 GB restore: two
+// workers, still running 20 minutes on).
 const scratchDropPatience = 15 * time.Minute
 
 // dropScratchDatabase drops the scratch database, trying again every few
