@@ -31,6 +31,21 @@ type madeUpBridge struct {
 	jobPatches       []map[string]string
 	jobPrincipal     string
 	sectionWrites    []map[string]any
+	// filesRendered is whether the collection's rendered file holds the
+	// current render; fileDrifted, whether it was edited on disk since.
+	filesRendered bool
+	fileDrifted   bool
+	// sectionWriteRefusal, when set, is the 400 the bridge answers a
+	// section write with, having changed nothing.
+	sectionWriteRefusal string
+	// rendersAfterWrite is whether a section write renders the files.
+	rendersAfterWrite bool
+}
+
+// outputs is the collection's one rendered file as the bridge reports it.
+func (b *madeUpBridge) outputs() []map[string]any {
+	return []map[string]any{{"id": 1, "path": "/made-up-home/AGENTS.md", "enabled": true, "exists_on_disk": true,
+		"drifted": b.fileDrifted, "matches_render": b.filesRendered}}
 }
 
 func (b *madeUpBridge) start(t *testing.T) *httptest.Server {
@@ -75,17 +90,27 @@ func (b *madeUpBridge) start(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodGet && r.URL.Path == "/prompt-collections":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
 				"collection": map[string]any{"id": 1},
+				"outputs":    b.outputs(),
 				"sections": []map[string]any{
 					{"id": 6, "level": 2, "title": "Other", "body": "untouched", "tags": []string{"a"}, "position": 900, "enabled": true},
 					{"id": 7, "level": 2, "title": "Notes", "body": b.sectionBody, "tags": []string{"notes"}, "position": 1000, "enabled": true},
 				},
 			}})
 		case r.Method == http.MethodPut && r.URL.Path == "/prompt-sections/7":
+			if b.sectionWriteRefusal != "" {
+				http.Error(w, `{"error":"`+b.sectionWriteRefusal+`"}`, http.StatusBadRequest)
+				return
+			}
 			var write map[string]any
 			_ = json.Unmarshal(body, &write)
 			b.sectionWrites = append(b.sectionWrites, write)
 			b.sectionBody, _ = write["body"].(string)
-			_, _ = w.Write([]byte("{}"))
+			b.filesRendered = b.rendersAfterWrite
+			answer := map[string]any{"view": map[string]any{"outputs": b.outputs()}, "written_files": []any{}}
+			if !b.rendersAfterWrite {
+				answer["refused_reason"] = "not rendered: /made-up-home/AGENTS.md changed on disk"
+			}
+			_ = json.NewEncoder(w).Encode(answer)
 		default:
 			http.NotFound(w, r)
 		}
@@ -146,7 +171,7 @@ func TestSwitchCallersRewritesAHostPromptSectionOnlyFromItsBeforeText(t *testing
 	onlyRecords(t, settings, "PROMPT_SECTION_REWRITE")
 	permissiveStubs(t, root)
 	markStartedAndSignedInThroughBridge(t, root)
-	bridge := &madeUpBridge{sectionBody: madeUpSectionBefore}
+	bridge := &madeUpBridge{sectionBody: madeUpSectionBefore, filesRendered: true, rendersAfterWrite: true}
 	pointAtBridge(t, settings, bridge.start(t).URL)
 
 	check, _ := runLanding(t, root, "check", settings)
@@ -204,5 +229,90 @@ func TestSwitchCallersMakesAgainAPrincipalTheBridgeNoLongerHas(t *testing.T) {
 	}
 	if len(bridge.jobPatches) != 1 || bridge.jobPatches[0]["session_principal_id"] != "principal_000077" {
 		t.Errorf("job patches %v, want the job to run as the principal made again", bridge.jobPatches)
+	}
+}
+
+// promptRewriteHost is the made-up host with two prompt rewrites, sections 7
+// and 8, where the bridge holds only 7: a run that stops at 7 must name 8 as
+// not tried.
+func promptRewriteHost(t *testing.T, bridge *madeUpBridge) (root, settings string) {
+	t.Helper()
+	root, settings = madeUpHost(t)
+	onlyRecords(t, settings, "PROMPT_SECTION_REWRITE")
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(content)+"\nPROMPT_SECTION_REWRITE=8 :: body\n", 0o600)
+	writeFile(t, filepath.Join(root, "prompt-sections", "prompt_section_8.body.before"), "eight before", 0o600)
+	writeFile(t, filepath.Join(root, "prompt-sections", "prompt_section_8.body.after"), "eight after", 0o600)
+	permissiveStubs(t, root)
+	markStartedAndSignedInThroughBridge(t, root)
+	pointAtBridge(t, settings, bridge.start(t).URL)
+	return root, settings
+}
+
+// The rehearsal's failure: the bridge refuses a section write with 400. The
+// run stops there, shows what the bridge said, and names the sections
+// rewritten, failed and not tried, and how to go on.
+func TestSwitchCallersStopsAtARefusedPromptRewriteAndSaysWhatIsLeft(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	bridge := &madeUpBridge{sectionBody: madeUpSectionBefore, filesRendered: true, rendersAfterWrite: true,
+		sectionWriteRefusal: "nothing changed: collection 1 renders to a file this server may not write"}
+	root, settings := promptRewriteHost(t, bridge)
+	output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+	if err == nil {
+		t.Fatalf("switch-callers answered success after a refused section write:\n%s", output)
+	}
+	for _, want := range []string{
+		"the bridge refused prompt section 7:",
+		"nothing changed: collection 1 renders to a file this server may not write",
+		"Host prompt rewrites stopped at section 7.",
+		"rewritten (or already rewritten): none",
+		"not tried: 8",
+		"run switch-callers --yes again",
+		"ERROR: host prompt section 7 was not rewritten",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("switch-callers output lacks %q:\n%s", want, output)
+		}
+	}
+	if len(bridge.sectionWrites) != 0 {
+		t.Errorf("sections written: %v", bridge.sectionWrites)
+	}
+}
+
+// A file edited on disk since the last render makes the bridge save a section
+// and then refuse to render: the rewrite is not tried, and check blocks.
+func TestAPromptRewriteWaitsForADriftedFile(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	bridge := &madeUpBridge{sectionBody: madeUpSectionBefore, filesRendered: false, fileDrifted: true, rendersAfterWrite: true}
+	root, settings := promptRewriteHost(t, bridge)
+	if check, _ := runLanding(t, root, "check", settings); !strings.Contains(check, "BLOCK  prompt section 7: its collection renders to /made-up-home/AGENTS.md, which was edited since the last render") {
+		t.Errorf("check does not block a drifted file:\n%s", check)
+	}
+	output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+	if err == nil || !strings.Contains(output, "apply or dismiss those edits on dash /files first") || !strings.Contains(output, "Host prompt rewrites stopped at section 7.") {
+		t.Errorf("switch-callers did not stop before a drifted file (err %v):\n%s", err, output)
+	}
+	if len(bridge.sectionWrites) != 0 {
+		t.Errorf("a section was written over a drifted file: %v", bridge.sectionWrites)
+	}
+}
+
+// A write the bridge saved but did not render is reported as such, and a
+// run after it does not take the saved body as done while the files lag.
+func TestAPromptRewriteSavedButNotRenderedIsNotTakenAsDone(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	bridge := &madeUpBridge{sectionBody: madeUpSectionBefore, filesRendered: true, rendersAfterWrite: false}
+	root, settings := promptRewriteHost(t, bridge)
+	output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+	if err == nil || !strings.Contains(output, "prompt section 7 holds its new body, but the bridge did not render its files: not rendered: /made-up-home/AGENTS.md changed on disk") {
+		t.Fatalf("a saved but unrendered rewrite was not reported (err %v):\n%s", err, output)
+	}
+	output, err = runLanding(t, root, "switch-callers", settings, "--yes")
+	if err == nil || !strings.Contains(output, "prompt section 7 holds its new body in the database, but these files do not hold it:") ||
+		!strings.Contains(output, "/made-up-home/AGENTS.md (holds an older render)") {
+		t.Errorf("the second run took the unrendered section as done (err %v):\n%s", err, output)
 	}
 }

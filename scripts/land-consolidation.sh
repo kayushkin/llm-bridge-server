@@ -1638,6 +1638,27 @@ live_prompt_section() {
   bridge GET /prompt-collections | jq -e --argjson id "$1" '[.[].sections[] | select(.id == $id)] | first // empty'
 }
 
+# live_prompt_collection_of_section <id>: the collection view (collection,
+# sections, outputs, open drifts) that holds the section.
+live_prompt_collection_of_section() {
+  bridge GET /prompt-collections | jq -e --argjson id "$1" '[.[] | select(any(.sections[]; .id == $id))] | first // empty'
+}
+
+# prompt_outputs_not_rendered <collection view or render result>: one line per
+# enabled rendered file that does not hold the collection's current render.
+prompt_outputs_not_rendered() {
+  jq -r '(.view // .) | .outputs // [] | .[] | select(.enabled and (.matches_render | not))
+    | "\(.path) (\(if .exists_on_disk then (if .drifted then "edited on disk since the last render" else "holds an older render" end) else "does not exist" end))"' <<< "$1"
+}
+
+# prompt_outputs_drifted <collection view>: one line per enabled rendered file
+# edited on disk since the sections last accounted for it. The bridge saves a
+# section and then refuses to render over such a file, so a rewrite would
+# leave the section changed and its files not.
+prompt_outputs_drifted() {
+  jq -r '.outputs // [] | .[] | select(.enabled and .drifted) | .path' <<< "$1"
+}
+
 check_prompt_section_rewrites() {
   local record id before after section live
   records PROMPT_SECTION_REWRITE | grep -q . || return 0
@@ -1656,6 +1677,7 @@ check_prompt_section_rewrites() {
       continue
     fi
     live="$(jq -j '.body' <<< "$section"; printf x)"
+    check_prompt_section_files "$id"
     if [ "$live" = "$(cat "$before"; printf x)" ]; then
       ok "prompt section $id ($(jq -r .title <<< "$section")) still matches the text its rewrite was written against"
     elif [ "$live" = "$(cat "$after"; printf x)" ]; then
@@ -1666,21 +1688,102 @@ check_prompt_section_rewrites() {
   done < <(records PROMPT_SECTION_REWRITE)
 }
 
+# check_prompt_section_files <id>: the files the section's collection renders
+# to. A file that does not exist on this host is where the rehearsal's
+# rewrite failed: the database came from another machine, whose home the
+# bridge here may not write. A file edited on disk since the last render
+# makes the bridge refuse the render after saving the section.
+check_prompt_section_files() {
+  local collection line
+  collection="$( (live_prompt_collection_of_section "$1") 2>/dev/null)" || return 0
+  while IFS= read -r line; do
+    [ -n "$line" ] && block "prompt section $1: its collection renders to $line, which was edited since the last render; apply or dismiss that drift (dash /files) before switch-callers"
+  done < <(prompt_outputs_drifted "$collection")
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+      *"(does not exist)") warn "prompt section $1: its collection renders to ${line% (does not exist)}, which does not exist on this host; the bridge refuses the rewrite unless that file is inside its home" ;;
+    esac
+  done < <(prompt_outputs_not_rendered "$collection")
+}
+
 # rewrite_prompt_section writes a section's .after body through the bridge,
 # keeping its level, title, tags, position and enabled flag, but only while it
-# holds the .before body: a section someone edited since is refused.
+# holds the .before body: a section someone edited since is refused. It
+# succeeds only when the section holds the new body and every file its
+# collection renders to holds the new render; anything short of that is
+# named, with what the bridge answered.
 rewrite_prompt_section() { # <section id>
-  local section before after live
+  local section before after live collection answer line drifted
   before="$(prompt_rewrite_file_of "$1" before)" after="$(prompt_rewrite_file_of "$1" after)"
   section="$(live_prompt_section "$1")" || { say "    no collection holds prompt section $1"; return 1; }
+  collection="$(live_prompt_collection_of_section "$1")" || { say "    no collection holds prompt section $1"; return 1; }
   live="$(jq -j '.body' <<< "$section"; printf x)"
-  if [ "$live" = "$(cat "$after"; printf x)" ]; then say "    prompt section $1 holds its new body already (done before?)"; return 0; fi
+  if [ "$live" = "$(cat "$after"; printf x)" ]; then
+    if [ -n "$(prompt_outputs_not_rendered "$collection")" ]; then
+      say "    prompt section $1 holds its new body in the database, but these files do not hold it:"
+      prompt_outputs_not_rendered "$collection" | sed 's/^/      /'
+      say "    render collection $(jq -r .collection.id <<< "$collection") (POST /prompt-collections/$(jq -r .collection.id <<< "$collection")/render, or dash /files) once the cause is fixed"
+      return 1
+    fi
+    say "    prompt section $1 holds its new body already (done before?)"
+    return 0
+  fi
   if [ "$live" != "$(cat "$before"; printf x)" ]; then
     say "    prompt section $1's body is neither $before nor $after; someone edited it, so it is left alone"
     return 1
   fi
-  bridge PUT "/prompt-sections/$1" "$(jq --rawfile body "$after" \
-    '{level, title, body: $body, tags, position, enabled, note: "consolidation landing: the stores moved into llm-bridge-server"}' <<< "$section")" >/dev/null
+  drifted="$(prompt_outputs_drifted "$collection")"
+  if [ -n "$drifted" ]; then
+    say "    prompt section $1 is left alone: these files of its collection were edited since the last render, and the bridge would save the section and then refuse to render:"
+    printf '%s\n' "$drifted" | sed 's/^/      /'
+    say "    apply or dismiss those edits on dash /files first"
+    return 1
+  fi
+  if ! answer="$(bridge PUT "/prompt-sections/$1" "$(jq --rawfile body "$after" \
+    '{level, title, body: $body, tags, position, enabled, note: "consolidation landing: the stores moved into llm-bridge-server"}' <<< "$section")" 2>&1)"; then
+    say "    the bridge refused prompt section $1:"
+    printf '%s\n' "$answer" | sed 's/^/      | /'
+    return 1
+  fi
+  if [ -n "$(jq -r '.refused_reason // ""' <<< "$answer")" ]; then
+    say "    prompt section $1 holds its new body, but the bridge did not render its files: $(jq -r .refused_reason <<< "$answer")"
+    return 1
+  fi
+  if [ -n "$(prompt_outputs_not_rendered "$answer")" ]; then
+    say "    prompt section $1 holds its new body, but these files do not:"
+    while IFS= read -r line; do say "      $line"; done < <(prompt_outputs_not_rendered "$answer")
+    return 1
+  fi
+}
+
+# rewrite_prompt_sections rewrites each PROMPT_SECTION_REWRITE in order and
+# stops at the first that fails, saying which were rewritten, which failed,
+# and which were not tried, and how to go on: switch-callers again, which
+# skips every section that already holds its new body.
+rewrite_prompt_sections() {
+  local record id rewritten="" remaining="" failed=""
+  while IFS= read -r record; do
+    [ -n "$record" ] || continue
+    split_fields "$record"
+    id="${FIELDS[0]}"
+    if [ -n "$failed" ]; then remaining+=" $id"; continue; fi
+    if [ -z "$CONFIRMED" ]; then
+      say "  would: rewrite host prompt section $id's body ($(prompt_rewrite_summary "$id"))"
+      continue
+    fi
+    step "rewrite host prompt section $id's body ($(prompt_rewrite_summary "$id"))"
+    if rewrite_prompt_section "$id"; then rewritten+=" $id"; else failed="$id"; fi
+  done < <(records PROMPT_SECTION_REWRITE)
+  [ -n "$failed" ] || return 0
+  say ""
+  say "Host prompt rewrites stopped at section $failed."
+  say "  rewritten (or already rewritten):${rewritten:- none}"
+  say "  failed: $failed (see above)"
+  say "  not tried:${remaining:- none}"
+  say "  Fix what section $failed names, then run switch-callers --yes again: each step checks what an"
+  say "  earlier run did, and a section that already holds its new body and renders it is skipped."
+  fail "host prompt section $failed was not rewritten"
 }
 
 prompt_rewrite_summary() { # <section id>
@@ -1913,11 +2016,7 @@ phase_switch_callers() {
     split_fields "$record"
     plan_or_do "run scheduler_job_$(printf '%06d' "${FIELDS[0]}")'s sessions as '${FIELDS[1]}', not the operator" set_scheduler_job_session_principal "${FIELDS[0]}" "${FIELDS[1]}"
   done < <(records SCHEDULER_JOB_SESSION_PRINCIPAL)
-  while IFS= read -r record; do
-    [ -n "$record" ] || continue
-    split_fields "$record"
-    plan_or_do "rewrite host prompt section ${FIELDS[0]}'s body ($(prompt_rewrite_summary "${FIELDS[0]}"))" rewrite_prompt_section "${FIELDS[0]}"
-  done < <(records PROMPT_SECTION_REWRITE)
+  rewrite_prompt_sections
   while IFS= read -r record; do
     [ -n "$record" ] || continue
     split_fields "$record"

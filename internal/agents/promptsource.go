@@ -783,7 +783,7 @@ func (s *Store) inPromptTransaction(fn func(tx *sql.Tx) error) error {
 // collection is renumbered when the neighbors leave no room); else a non-zero
 // section.Position is taken as given; else the section goes last.
 func (s *Store) CreatePromptSection(collectionID int64, section *PromptSection, afterSectionID int64, note string) (*PromptRenderResult, error) {
-	if _, err := s.getPromptCollection(collectionID); err != nil {
+	if err := s.refuseCollectionRenderingOutsideHome(collectionID); err != nil {
 		return nil, err
 	}
 	section.CollectionID = collectionID
@@ -821,6 +821,9 @@ func (s *Store) UpdatePromptSection(sectionID int64, section *PromptSection, not
 	}
 	section.ID = sectionID
 	section.CollectionID = existing.CollectionID
+	if err := s.refuseCollectionRenderingOutsideHome(existing.CollectionID); err != nil {
+		return nil, err
+	}
 	if err := s.inPromptTransaction(func(tx *sql.Tx) error {
 		return updatePromptSection(tx, section, promptRevisionContext{Source: PromptRevisionSourceUI, Note: note})
 	}); err != nil {
@@ -832,6 +835,9 @@ func (s *Store) UpdatePromptSection(sectionID int64, section *PromptSection, not
 func (s *Store) DeletePromptSection(sectionID int64, note string) (*PromptRenderResult, error) {
 	existing, err := s.GetPromptSection(sectionID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseCollectionRenderingOutsideHome(existing.CollectionID); err != nil {
 		return nil, err
 	}
 	if err := s.inPromptTransaction(func(tx *sql.Tx) error {
@@ -936,6 +942,35 @@ func (s *Store) SetPromptCollectionOutputEnabled(outputID int64, enabled bool) (
 		return nil, err
 	}
 	return s.GetPromptCollectionView(collectionID)
+}
+
+// refuseCollectionRenderingOutsideHome refuses a change to a collection's
+// sections when one of its enabled outputs is outside the home directory,
+// before anything is written. A section change commits and then renders; were
+// the render refused only after the commit, the section would hold its new
+// text while its files held the old, and the caller would see a failure for a
+// change that half happened. A database imported from another machine has
+// such outputs.
+func (s *Store) refuseCollectionRenderingOutsideHome(collectionID int64) error {
+	collection, err := s.getPromptCollection(collectionID)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(`SELECT relative_path FROM prompt_collection_outputs WHERE collection_id=$1 AND enabled=1 ORDER BY id`, collectionID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var relativePath string
+		if err := rows.Scan(&relativePath); err != nil {
+			return err
+		}
+		if err := s.refuseWriteOutsideHome(filepath.Join(collection.RootPath, relativePath)); err != nil {
+			return fmt.Errorf("nothing changed: collection %d renders to a file this server may not write (%w)", collectionID, err)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) listPromptCollectionOutputs(c PromptCollection, rendered string) ([]PromptCollectionOutput, error) {
