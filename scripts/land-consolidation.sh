@@ -1295,9 +1295,9 @@ write_postgres_configuration() {
     [ "$SECONDS" -lt "$deadline" ] || { say "Postgres does not answer after its restart"; return 1; }
     sleep 2
   done
-  FINDINGS_WARNING=0
+  FINDINGS_WARNING=0 FINDINGS_BLOCKING=0
   check_postgres_settings
-  [ "$FINDINGS_WARNING" -eq 0 ] || { say "Postgres did not take every setting"; return 1; }
+  [ "$FINDINGS_WARNING" -eq 0 ] && [ "$FINDINGS_BLOCKING" -eq 0 ] || { say "Postgres did not take every setting"; return 1; }
 }
 
 # grant_dump_rights lets the login the bridge uses create databases (the

@@ -816,3 +816,66 @@ func TestImportStillFlagsRowsTheImporterDidNotReportDropping(t *testing.T) {
 		})
 	}
 }
+
+// configure-postgres writes the settings, restarts the cluster and reads each
+// back; it is done only when Postgres runs with every one, on a first run and
+// on a run after it was done before.
+func TestConfigurePostgresWritesTheSettingsAndReadsThemBack(t *testing.T) {
+	requirePrograms(t, "bash")
+	root, settings := madeUpHost(t)
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(content), "POSTGRES_UNIT_SCOPE=system", "POSTGRES_UNIT_SCOPE=user", 1)
+	text = strings.Replace(text, "POSTGRES_GRANT_DUMP_RIGHTS=yes", "POSTGRES_GRANT_DUMP_RIGHTS=no", 1)
+	writeFile(t, settings, text, 0o600)
+	permissiveStubs(t, root)
+	configuration := filepath.Join(root, "postgres-conf", "bridge.conf")
+	// A cluster that runs with shared_buffers 2GB once the conf.d file says so.
+	writeFile(t, filepath.Join(root, "stubs", "psql"), `#!/bin/sh
+query=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = -c ]; then query="$2"; shift; fi
+  shift
+done
+case "$query" in
+  "SELECT 1") echo 1 ;;
+  *"current_setting('shared_buffers')"*) if grep -q "shared_buffers = '2GB'" `+configuration+` 2>/dev/null; then echo 2GB; else echo 128MB; fi ;;
+  *"current_setting('max_connections')"*) echo 300 ;;
+  *) echo "stand-in psql got a query it does not know: $query" >&2; exit 1 ;;
+esac
+`, 0o755)
+	writeFile(t, filepath.Join(root, "state", "done", "stop-before"), "2026-12-01T00:00:00Z\n", 0o600)
+
+	output, err := runLanding(t, root, "configure-postgres", settings, "--yes")
+	if err != nil {
+		t.Fatalf("configure-postgres --yes: %v\n%s", err, output)
+	}
+	written, err := os.ReadFile(configuration)
+	if err != nil || !strings.Contains(string(written), "shared_buffers = '2GB'") || !strings.Contains(string(written), "max_connections = '300'") {
+		t.Fatalf("the conf.d file holds %q (%v)", written, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "state", "done", "configure-postgres")); err != nil {
+		t.Fatalf("configure-postgres is not recorded as done: %v\n%s", err, output)
+	}
+
+	// The cluster loses the setting; a second run must not pass on it.
+	writeFile(t, filepath.Join(root, "stubs", "psql"), `#!/bin/sh
+query=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = -c ]; then query="$2"; shift; fi
+  shift
+done
+case "$query" in
+  "SELECT 1") echo 1 ;;
+  *"current_setting('shared_buffers')"*) echo 128MB ;;
+  *"current_setting('max_connections')"*) echo 300 ;;
+  *) exit 1 ;;
+esac
+`, 0o755)
+	output, err = runLanding(t, root, "configure-postgres", settings, "--yes")
+	if err == nil || !strings.Contains(output, "Postgres did not take every setting") {
+		t.Errorf("a second run passed though the cluster runs without a setting (err %v):\n%s", err, output)
+	}
+}
