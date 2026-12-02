@@ -207,7 +207,7 @@ func TestCheckReportsWhatBlocksAMadeUpHostAndChangesNothing(t *testing.T) {
 		"BLOCK  healthcheck still checks noteboard",
 		"WARN   Postgres shared_buffers is 128MB; the settings file wants 2GB (configure writes it)",
 		"ok     Postgres max_connections = 300",
-		"WARN   the login may not create databases, which postgres-restore-check needs; configure grants it",
+		"WARN   the login lacks CREATEDB or BYPASSRLS, which postgres-dump and postgres-restore-check need; configure grants them",
 		"WARN   notes: 1 rows hold a NUL character; import-noteboard writes U+FFFD in its place",
 		"WARN   drop-in principal-gating.conf sets LLMBRIDGE_PRINCIPAL_STORE_URL, which this build refuses; configure takes it out",
 		"ok     secret LLMBRIDGE_MESSAGING_MATRIX_TOKEN comes from MATRIX_TOKEN in " + filepath.Join(root, "secrets", "multichat.env"),
@@ -279,7 +279,7 @@ func TestAChangingPhaseWithoutYesOnlyPrintsItsPlan(t *testing.T) {
 	}
 }
 
-// configure plans the Postgres settings and the CREATEDB grant beside the
+// configure plans the Postgres settings and the CREATEDB and BYPASSRLS grant beside the
 // bridge's own drop-ins.
 func TestConfigurePlansThePostgresSettings(t *testing.T) {
 	requirePrograms(t, "bash", "sqlite3")
@@ -290,7 +290,7 @@ func TestConfigurePlansThePostgresSettings(t *testing.T) {
 	}
 	for _, want := range []string{
 		"would: write 2 Postgres settings into " + filepath.Join(root, "postgres-conf", "bridge.conf") + " and restart postgresql@18-main.service",
-		"would: let the Postgres login create databases",
+		"would: let the Postgres login create databases and read past row-level security",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("configure's plan lacks %q:\n%s", want, output)

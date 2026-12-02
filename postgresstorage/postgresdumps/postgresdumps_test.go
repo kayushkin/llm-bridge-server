@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,5 +157,79 @@ func TestTheURLsPasswordStaysOffTheCommandLine(t *testing.T) {
 	}
 	if _, err := parseConnection("postgres:///?host=/run/postgresql"); err == nil {
 		t.Error("a URL naming no database was taken")
+	}
+}
+
+// A table that forces row-level security, as the connected-records stores'
+// do, dumped by a login that is not a superuser: without BYPASSRLS the dump
+// stops before it starts and says what to grant; with it, every row is
+// counted and restored.
+func TestADumpOfRowSecuredTablesNeedsALoginThatBypassesIt(t *testing.T) {
+	requirePostgresTools(t)
+	database := databaseWithRows(t)
+	administrator := database.OpenAsAdministrator()
+	suffix := strings.ToLower(strings.ReplaceAll(t.Name(), "Test", ""))[:12]
+	owner, login := "dump_owner_"+suffix, "dump_login_"+suffix
+	for _, statement := range []string{
+		`CREATE ROLE ` + owner,
+		`CREATE ROLE ` + login + ` LOGIN PASSWORD 'made-up-dump-password' CREATEDB`,
+		`CREATE SCHEMA owned_records AUTHORIZATION ` + owner,
+		`CREATE TABLE owned_records.things (id int PRIMARY KEY, owner_principal_id text NOT NULL)`,
+		`INSERT INTO owned_records.things SELECT n, 'principal_000001' FROM generate_series(1, 7) n`,
+		`ALTER TABLE owned_records.things OWNER TO ` + owner,
+		`ALTER TABLE owned_records.things ENABLE ROW LEVEL SECURITY`,
+		`ALTER TABLE owned_records.things FORCE ROW LEVEL SECURITY`,
+		`CREATE POLICY one_owner ON owned_records.things USING (owner_principal_id = current_setting('owned_records.owner', true))`,
+		`GRANT USAGE ON SCHEMA owned_records, notes_for_dump, log_for_dump TO ` + login,
+		`GRANT SELECT ON ALL TABLES IN SCHEMA owned_records, notes_for_dump, log_for_dump TO ` + login,
+		`GRANT SELECT ON ALL SEQUENCES IN SCHEMA log_for_dump TO ` + login,
+	} {
+		if _, err := administrator.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range []string{`DROP SCHEMA owned_records CASCADE`, `DROP OWNED BY ` + login, `DROP ROLE ` + login, `DROP ROLE ` + owner} {
+			_, _ = administrator.Exec(statement)
+		}
+	})
+	parsed, err := url.Parse(database.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.User = url.UserPassword(login, "made-up-dump-password")
+	loginURL := parsed.String()
+	var log bytes.Buffer
+	settings := Settings{PostgresURL: loginURL, Directory: t.TempDir(), Keep: 2, Log: &log}
+
+	_, err = Dump(context.Background(), settings)
+	if err == nil || !strings.Contains(err.Error(), "BYPASSRLS") || !strings.Contains(err.Error(), "owned_records.things") {
+		t.Fatalf("a dump by a login that cannot read past row security: want an error naming BYPASSRLS and the table, got %v\n%s", err, log.String())
+	}
+
+	if _, err := administrator.Exec(`ALTER ROLE ` + login + ` BYPASSRLS`); err != nil {
+		t.Fatal(err)
+	}
+	// A folder of its own: the refused dump's .partial may carry this
+	// second's name.
+	settings.Directory = t.TempDir()
+	dump, err := Dump(context.Background(), settings)
+	if err != nil {
+		t.Fatalf("dump with BYPASSRLS: %v\n%s", err, log.String())
+	}
+	encoded, err := os.ReadFile(filepath.Join(dump, manifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(encoded, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.RowCounts["owned_records.things"] != 7 {
+		t.Errorf("the manifest counts %d rows of the row-secured table, want 7", manifest.RowCounts["owned_records.things"])
+	}
+	result, err := RestoreCheck(context.Background(), settings, nil)
+	if err != nil {
+		t.Fatalf("restore check with BYPASSRLS: %v (%v)\n%s", err, result.Mismatches, log.String())
 	}
 }

@@ -19,6 +19,12 @@
 // server, counts every table again and compares, then drops the scratch
 // database whatever happened. It needs the login to have CREATEDB, and free
 // space for a second copy of the schemas it restores.
+//
+// Both need the login to read past row-level security (BYPASSRLS, or a
+// superuser) once any table has it: the connected-records stores force it
+// by owner, so pg_dump refuses such a table and a count reads 0, and the
+// restored tables, owned by the login, force it on the login too. Both check
+// this first and stop, naming the tables, rather than dump or count less.
 package postgresdumps
 
 import (
@@ -136,6 +142,14 @@ func Dump(ctx context.Context, settings Settings) (string, error) {
 	var snapshot string
 	if err := transaction.QueryRowContext(ctx, `SELECT pg_export_snapshot()`).Scan(&snapshot); err != nil {
 		return "", fmt.Errorf("exporting the snapshot: %w", err)
+	}
+	if err := requireReadingPastRowSecurity(ctx, transaction); err != nil {
+		return "", err
+	}
+	// Off, a count row-level security would narrow fails instead of
+	// answering fewer rows.
+	if _, err := transaction.ExecContext(ctx, `SET LOCAL row_security = off`); err != nil {
+		return "", fmt.Errorf("switching row security off for the counts: %w", err)
 	}
 	settings.logf("counting the rows of every table in snapshot %s", snapshot)
 	counts, err := countRows(ctx, transaction, nil)
@@ -282,6 +296,9 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 		return result, fmt.Errorf("the Postgres URL: %w", err)
 	}
 	defer administrator.Close()
+	if err := requireReadingPastRowSecurity(ctx, administrator); err != nil {
+		return result, err
+	}
 	quotedScratch := pgx.Identifier{scratchName}.Sanitize()
 	if _, err := administrator.ExecContext(ctx, `DROP DATABASE IF EXISTS `+quotedScratch+` WITH (FORCE)`); err != nil {
 		return result, fmt.Errorf("dropping the scratch database an earlier check left: %w", err)
@@ -347,6 +364,47 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 	}
 	settings.logf("restore check passed: %d tables, every count the same", result.TablesCompared)
 	return result, nil
+}
+
+// requireReadingPastRowSecurity fails when a table has row-level security and
+// the login can neither bypass it nor is a superuser, naming the login and a
+// few of the tables.
+func requireReadingPastRowSecurity(ctx context.Context, database querier) error {
+	var login string
+	var bypasses bool
+	if err := database.QueryRowContext(ctx, `SELECT rolname, rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&login, &bypasses); err != nil {
+		return fmt.Errorf("reading whether the login bypasses row-level security: %w", err)
+	}
+	if bypasses {
+		return nil
+	}
+	rows, err := database.QueryContext(ctx, `
+		SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relrowsecurity AND c.relkind IN ('r', 'p') ORDER BY 1`)
+	if err != nil {
+		return fmt.Errorf("listing the tables with row-level security: %w", err)
+	}
+	defer rows.Close()
+	var tables []string
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			return err
+		}
+		tables = append(tables, table)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(tables) == 0 {
+		return nil
+	}
+	shown := tables
+	if len(shown) > 5 {
+		shown = shown[:5]
+	}
+	return fmt.Errorf("the login %s cannot read past row-level security, which %d tables have (%s…): pg_dump would refuse them and their counts would read 0; a superuser grants it with ALTER ROLE %s BYPASSRLS",
+		login, len(tables), strings.Join(shown, ", "), pgx.Identifier{login}.Sanitize())
 }
 
 // querier is a transaction or a database.

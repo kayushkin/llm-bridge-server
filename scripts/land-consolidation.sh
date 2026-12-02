@@ -88,6 +88,7 @@ REPEATABLE_KEYS=" SIGN_IN_SWITCH STORE UNIT_TO_STOP PAUSE_UNIT SKIP_REPOSITORY B
 declare -A RETIRED_KEYS=(
   [PROGRAM_INSTALL]="deploy.sh builds and installs the job programs listed in scripts/job-programs.txt, so the settings file no longer names them"
   [REPOSITORY_DIRECTORY]="the programs it was the source of are built by deploy.sh from the repository it runs in"
+  [POSTGRES_GRANT_CREATEDB]="POSTGRES_GRANT_DUMP_RIGHTS=yes grants CREATEDB and BYPASSRLS together: postgres-dump refuses tables that force row-level security without the second"
 )
 REQUIRED_KEYS="LANDING_NAME STATE_DIRECTORY BACKUP_DIRECTORY LANDING_SERVER_BINARY BRIDGE_URL BRIDGE_UNIT BRIDGE_UNIT_SCOPE BRIDGE_DROP_IN_DIRECTORY BRIDGE_SETTINGS_DROP_IN BRIDGE_BACKGROUND_DROP_IN BRIDGE_SECRETS_FILE BRIDGE_START_COMMAND SERVICE_TOKEN_FILE SERVICE_TOKEN_VARIABLE OPERATOR_PRINCIPAL_ID RECORD_OWNER_PRINCIPAL_ID POSTGRES_URL_FILE POSTGRES_MAJOR_VERSION POSTGRES_DATA_DIRECTORY POSTGRES_SPACE_NEEDED_GIGABYTES STANDALONE_UNIT_SCOPE SIGN_IN_LINK_COMMAND"
 
@@ -648,7 +649,7 @@ check_tools() {
   done
   if [ "$(setting BRIDGE_UNIT_SCOPE)" = system ] || { standalone_services_here && [ "$(setting STANDALONE_UNIT_SCOPE)" = system ]; } ||
     { [ -n "$(setting POSTGRES_UNIT)" ] && [ "${SETTING[POSTGRES_UNIT_SCOPE]:-system}" = system ]; } ||
-    { [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ] && [ -z "$(setting POSTGRES_SUPERUSER_URL_FILE)" ]; }; then
+    { [ "$(setting POSTGRES_GRANT_DUMP_RIGHTS)" = yes ] && [ -z "$(setting POSTGRES_SUPERUSER_URL_FILE)" ]; }; then
     if sudo -n true 2>/dev/null; then ok "sudo works without a password"; else block "sudo -n fails, and system units need it"; fi
   fi
   if [ -n "${LLM_BRIDGE_SESSION_ID:-}" ]; then
@@ -699,11 +700,11 @@ check_postgres() {
     *) block "the login may not create roles, which provisioning each module needs" ;;
   esac
   check_postgres_settings
-  if [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ]; then
-    if [ "$(postgres_query "SELECT rolcreatedb::text FROM pg_roles WHERE rolname = current_user")" = true ]; then
-      ok "the login may create databases, which postgres-restore-check needs"
+  if [ "$(setting POSTGRES_GRANT_DUMP_RIGHTS)" = yes ]; then
+    if [ "$(postgres_query "SELECT (rolcreatedb AND (rolbypassrls OR rolsuper))::text FROM pg_roles WHERE rolname = current_user")" = true ]; then
+      ok "the login may create databases and read past row-level security, which postgres-dump and postgres-restore-check need"
     else
-      warn "the login may not create databases, which postgres-restore-check needs; configure grants it"
+      warn "the login lacks CREATEDB or BYPASSRLS, which postgres-dump and postgres-restore-check need; configure grants them"
     fi
   fi
 }
@@ -1280,19 +1281,22 @@ write_postgres_configuration() {
   [ "$FINDINGS_WARNING" -eq 0 ] || { say "Postgres did not take every setting"; return 1; }
 }
 
-# grant_createdb lets the login the bridge uses create databases, which only
-# a superuser may grant: as the superuser POSTGRES_SUPERUSER_URL_FILE names
-# (a cluster this user runs), or else as the cluster's postgres account.
-grant_createdb() {
+# grant_dump_rights lets the login the bridge uses create databases (the
+# restore check's scratch database) and read past row-level security (the
+# connected-records stores force it, and pg_dump refuses such a table
+# without it), which only a superuser may grant: as the superuser
+# POSTGRES_SUPERUSER_URL_FILE names (a cluster this user runs), or else as
+# the cluster's postgres account.
+grant_dump_rights() {
   local login superuser_url_file
   login="$(postgres_query 'SELECT current_user')" || return 1
   [[ "$login" =~ ^[a-z_][a-z0-9_]*$ ]] || { say "the login name $login is not a plain name"; return 1; }
   superuser_url_file="$(setting POSTGRES_SUPERUSER_URL_FILE)"
   if [ -n "$superuser_url_file" ]; then
     [ -r "$superuser_url_file" ] || { say "cannot read POSTGRES_SUPERUSER_URL_FILE $superuser_url_file"; return 1; }
-    psql -X -q -v ON_ERROR_STOP=1 -d "$(head -n 1 "$superuser_url_file")" -c "ALTER ROLE $login CREATEDB"
+    psql -X -q -v ON_ERROR_STOP=1 -d "$(head -n 1 "$superuser_url_file")" -c "ALTER ROLE $login CREATEDB BYPASSRLS"
   else
-    sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB"
+    sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB BYPASSRLS"
   fi
 }
 
@@ -1359,8 +1363,8 @@ phase_configure() {
   if [ -n "$(setting POSTGRES_CONFIGURATION_FILE)" ] && records POSTGRES_SETTING | grep -q .; then
     plan_or_do "write $(records POSTGRES_SETTING | grep -c .) Postgres settings into $(setting POSTGRES_CONFIGURATION_FILE) and restart $(setting POSTGRES_UNIT) (the bridge is stopped, so nothing holds a connection)" write_postgres_configuration
   fi
-  if [ "$(setting POSTGRES_GRANT_CREATEDB)" = yes ]; then
-    plan_or_do "let the Postgres login create databases, for postgres-restore-check's scratch database" grant_createdb
+  if [ "$(setting POSTGRES_GRANT_DUMP_RIGHTS)" = yes ]; then
+    plan_or_do "let the Postgres login create databases and read past row-level security, for postgres-dump and postgres-restore-check" grant_dump_rights
   fi
   [ -n "$CONFIRMED" ] && mark_done configure
   finish_plan
