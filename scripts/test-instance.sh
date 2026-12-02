@@ -522,12 +522,13 @@ machine_home() { getent passwd "$(id -un)" | cut -d: -f6; }
 login_state() {
   local file="${LOGIN_FILE_OF[$1]}" real_home
   real_home="$(machine_home)"
-  if [ ! -e "$ROOT/home/$file" ]; then
+  if mountpoint -q "$ROOT/home/$file" 2>/dev/null; then
+    echo "WARNING: $file is a bind mount, probably of this machine's login; unmount it as root"
+  elif [ ! -s "$ROOT/home/$file" ]; then
+    # An empty file is the stand-in an older disk helper left to bind onto.
     echo "none; sign in with: HOME=$ROOT/home $ROOT/bin/$1 ${SIGN_IN_COMMAND_OF[$1]}"
   elif [ -e "$real_home/$file" ] && [ "$(stat -L -c %d:%i "$ROOT/home/$file")" = "$(stat -L -c %d:%i "$real_home/$file")" ]; then
     echo "WARNING: $file is this machine's own login file, so a test session can break the machine's login; run use-machine-agent-programs"
-  elif mountpoint -q "$ROOT/home/$file" 2>/dev/null; then
-    echo "WARNING: $file is a bind mount, probably of an old copy of this machine's login; unmount it as root"
   else
     echo "its own ($file)"
   fi
