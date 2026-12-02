@@ -879,3 +879,18 @@ esac
 		t.Errorf("a second run passed though the cluster runs without a setting (err %v):\n%s", err, output)
 	}
 }
+
+// A backup folder the landing has yet to create sits on the disk of its
+// nearest existing parent. When that is Postgres's disk too, check must weigh
+// the copies and Postgres together, not each against the same free space.
+func TestCheckWeighsCopiesAndPostgresTogetherWhenTheBackupFolderIsNotMadeYet(t *testing.T) {
+	requirePrograms(t, "bash", "sqlite3", "awk", "df", "stat")
+	root, settings := madeUpHost(t)
+	if err := os.Remove(filepath.Join(root, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	output, _ := runLanding(t, root, "check", settings)
+	if !strings.Contains(output, "copies and Postgres share a disk") {
+		t.Fatalf("check weighed the copies and Postgres apart though both sit on one disk:\n%s", output)
+	}
+}

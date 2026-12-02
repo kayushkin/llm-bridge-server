@@ -461,10 +461,20 @@ bytes_of() { # <file>: size with its WAL, 0 when missing
 
 gigabytes() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1073741824 }'; }
 
-free_bytes_at() { # <path>: free bytes on the file system holding path
+# nearest_existing <path>: path, or its nearest folder that exists. A folder
+# the landing has yet to create lands on the file system of that one.
+nearest_existing() {
   local path="$1"
   while [ ! -e "$path" ] && [ "$path" != / ]; do path="$(dirname "$path")"; done
-  df -P -B1 "$path" 2>/dev/null | awk 'NR == 2 { print $4 }'
+  printf '%s' "$path"
+}
+
+free_bytes_at() { # <path>: free bytes on the file system holding path
+  df -P -B1 "$(nearest_existing "$1")" 2>/dev/null | awk 'NR == 2 { print $4 }'
+}
+
+device_of() { # <path>: the device number of the file system holding path
+  stat -c %d "$(nearest_existing "$1")" 2>/dev/null
 }
 
 # declared_variables prints every LLMBRIDGE_ variable this tree's server
@@ -802,7 +812,7 @@ check_disk() {
   needed="$(awk -v g="$(setting POSTGRES_SPACE_NEEDED_GIGABYTES)" 'BEGIN { printf "%d", g * 1073741824 }')"
   if [ -z "$postgres_free" ]; then
     block "cannot read the free space at $(setting POSTGRES_DATA_DIRECTORY)"
-  elif [ "$(stat -c %d "$(setting BACKUP_DIRECTORY)" 2>/dev/null)" = "$(stat -c %d "$(setting POSTGRES_DATA_DIRECTORY)" 2>/dev/null)" ]; then
+  elif [ "$(device_of "$(setting BACKUP_DIRECTORY)")" = "$(device_of "$(setting POSTGRES_DATA_DIRECTORY)")" ]; then
     needed=$((needed + SOURCE_BYTES_TOTAL + SOURCE_BYTES_TOTAL / 10))
     if [ "$postgres_free" -ge "$needed" ]; then ok "copies and Postgres share a disk with $(gigabytes "$postgres_free") GB free, enough for both"; else block "copies and Postgres share a disk with $(gigabytes "$postgres_free") GB free; together they need $(gigabytes "$needed") GB"; fi
   elif [ "$postgres_free" -ge "$needed" ]; then
