@@ -27,6 +27,7 @@ type madeUpBridge struct {
 	sectionBody      string
 	principalPatches []string
 	grantsCreated    []map[string]string
+	principalsMade   int
 	jobPatches       []map[string]string
 	jobPrincipal     string
 	sectionWrites    []map[string]any
@@ -44,6 +45,9 @@ func (b *madeUpBridge) start(t *testing.T) *httptest.Server {
 		body, _ := io.ReadAll(r.Body)
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/principals/principals":
+			b.principalsMade++
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "principal_000077"})
+		case r.Method == http.MethodGet && r.URL.Path == "/principals/principals/principal_000077" && b.principalsMade > 0:
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "principal_000077"})
 		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/principals/principals/"):
 			b.principalPatches = append(b.principalPatches, string(body))
@@ -116,6 +120,9 @@ func TestSwitchCallersMakesANarrowPrincipalAndRunsAJobsSessionsAsIt(t *testing.T
 			t.Fatalf("switch-callers --yes (run %d) failed: %v\n%s", run, err, output)
 		}
 	}
+	if bridge.principalsMade != 1 {
+		t.Errorf("the narrow principal was made %d times over two runs, want once", bridge.principalsMade)
+	}
 	if len(bridge.principalPatches) != 0 {
 		t.Errorf("the narrow principal was patched (%q); it must never be made an administrator", bridge.principalPatches)
 	}
@@ -173,5 +180,29 @@ func TestSwitchCallersRewritesAHostPromptSectionOnlyFromItsBeforeText(t *testing
 	}
 	if len(bridge.sectionWrites) != 1 {
 		t.Errorf("an edited section was written: %v", bridge.sectionWrites)
+	}
+}
+
+// A principal an earlier run recorded that this bridge does not have (the
+// imports were dropped and made again) is made again, not used.
+func TestSwitchCallersMakesAgainAPrincipalTheBridgeNoLongerHas(t *testing.T) {
+	requirePrograms(t, "bash", "jq", "curl")
+	root, settings := madeUpHost(t)
+	onlyRecords(t, settings, "NARROW_SERVICE_PRINCIPAL", "SCHEDULER_JOB_SESSION_PRINCIPAL")
+	permissiveStubs(t, root)
+	markStartedAndSignedInThroughBridge(t, root)
+	bridge := &madeUpBridge{}
+	pointAtBridge(t, settings, bridge.start(t).URL)
+	writeFile(t, filepath.Join(root, "state", "principals", "chat-replier"), "principal_000999\n", 0o600)
+
+	output, err := runLanding(t, root, "switch-callers", settings, "--yes")
+	if err != nil {
+		t.Fatalf("switch-callers --yes failed: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "principal_000999, recorded in") || bridge.principalsMade != 1 {
+		t.Errorf("a recorded principal the bridge does not have was not made again (made %d):\n%s", bridge.principalsMade, output)
+	}
+	if len(bridge.jobPatches) != 1 || bridge.jobPatches[0]["session_principal_id"] != "principal_000077" {
+		t.Errorf("job patches %v, want the job to run as the principal made again", bridge.jobPatches)
 	}
 }

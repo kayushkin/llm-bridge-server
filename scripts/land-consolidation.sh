@@ -1544,9 +1544,10 @@ make_narrow_service_principal() { # <display name> <grants>
   local name="$1" grants="$2" id_file principal_id grant relation resource_type resource_id held
   id_file="$(state_directory)/principals/$(slug "$name")"
   mkdir -p "$(dirname "$id_file")"
-  if [ -f "$id_file" ]; then
-    principal_id="$(cat "$id_file")"
-  else
+  local recorded=0
+  principal_id="$(principal_recorded "$id_file")" || recorded=$?
+  [ "$recorded" -le 1 ] || return 1
+  if [ "$recorded" -ne 0 ]; then
     principal_id="$(bridge POST /principals/principals "$(jq -n --arg name "$name" '{kind: "service", display_name: $name}')" | jq -r '.id')" || return 1
     [[ "$principal_id" == principal_* ]] || return 1
     printf '%s\n' "$principal_id" > "$id_file"
@@ -1648,13 +1649,43 @@ prompt_rewrite_summary() { # <section id>
     "$(prompt_rewrite_file_of "$1" before)" "$(prompt_rewrite_file_of "$1" after)"
 }
 
+# principal_recorded <id file> prints the principal an earlier run recorded
+# in id file, when this bridge still has it. A landing tried again after
+# rollback --drop-imported-schemas starts from fresh principals, so a
+# recorded id may name nobody; then the file goes and the principal is made
+# again.
+principal_recorded() {
+  local id_file="$1" principal_id status
+  [ -f "$id_file" ] || return 1
+  principal_id="$(cat "$id_file")"
+  status="$(bridge_status "/principals/principals/$principal_id")"
+  case "$status" in
+    200) printf '%s' "$principal_id" ;;
+    404) say "    $principal_id, recorded in $id_file, is not in this bridge's principals (imported again since?); making it again" >&2
+         rm -f "$id_file"; return 1 ;;
+    *) say "    GET /principals/principals/$principal_id answers $status, so whether $id_file still names a principal is unknown" >&2; return 2 ;;
+  esac
+}
+
+# token_file_acts_as <token file> <principal id>: whether the file's token
+# signs in to this bridge as that principal. A token issued before the
+# imports were dropped and made again names a token record that is gone.
+token_file_acts_as() {
+  local token answer
+  token="$(value_from_file "$1" LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN)" || return 1
+  [ -n "$token" ] || return 1
+  answer="$(curl -sS --fail --max-time 20 -H @- "$(setting BRIDGE_URL)/self" <<< "Authorization: Bearer $token" 2>/dev/null)" || return 1
+  [ "$(jq -r '.principal_id // ""' <<< "$answer")" = "$2" ]
+}
+
 make_service_principal() { # <display name> <token file> <start sessions as: yes|no> [acts for the records' owner: yes|no]
   local name="$1" token_file="$2" start_as="$3" records_owner="${4:-no}" id_file principal_id response
   id_file="$(state_directory)/principals/$(slug "$name")"
   mkdir -p "$(dirname "$id_file")"
-  if [ -f "$id_file" ]; then
-    principal_id="$(cat "$id_file")"
-  else
+  local recorded=0
+  principal_id="$(principal_recorded "$id_file")" || recorded=$?
+  [ "$recorded" -le 1 ] || return 1
+  if [ "$recorded" -ne 0 ]; then
     principal_id="$(bridge POST /principals/principals "$(jq -n --arg name "$name" '{kind: "service", display_name: $name}')" | jq -r '.id')" || return 1
     [[ "$principal_id" == principal_* ]] || return 1
     printf '%s\n' "$principal_id" > "$id_file"
@@ -1665,7 +1696,10 @@ make_service_principal() { # <display name> <token file> <start sessions as: yes
     fi
   fi
   say "    $name is $principal_id"
-  if [ -f "$token_file" ]; then say "    kept: its token file $token_file"; return 0; fi
+  if [ -f "$token_file" ]; then
+    if token_file_acts_as "$token_file" "$principal_id"; then say "    kept: its token file $token_file, which signs in as $principal_id"; return 0; fi
+    say "    its token file $token_file does not sign in as $principal_id; issuing a new token into it"
+  fi
   response="$(bridge POST /service-principal-tokens "$(jq -n --arg p "$principal_id" --arg d "consolidation landing: $name" '{principal_id: $p, description: $d}')")" || return 1
   mkdir -p "$(dirname "$token_file")"
   ( umask 077
