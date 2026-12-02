@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useBridgeConfig } from '../context'
+import { agentsByHarness, harnessGroupIcon } from '../agentsByHarness'
 
 interface AgentEntry {
   name: string
   display_name?: string
-  orchestrator: string
+  harness: string
   emoji?: string
   project?: string
   enabled: boolean
   is_default?: boolean
-  orch_emoji?: string
+  harness_emoji?: string
   status: string
   status_task?: string
   status_session_id?: string
@@ -122,11 +123,11 @@ export function BridgeAgents() {
     }
   }
 
-  const toggleSection = (orch: string) => {
+  const toggleSection = (harness: string) => {
     setCollapsed(prev => {
       const next = new Set(prev)
-      if (next.has(orch)) next.delete(orch)
-      else next.add(orch)
+      if (next.has(harness)) next.delete(harness)
+      else next.add(harness)
       return next
     })
   }
@@ -139,18 +140,8 @@ export function BridgeAgents() {
     </div>
   )
 
-  const grouped = agents.reduce<Record<string, AgentEntry[]>>((acc, a) => {
-    const key = a.orchestrator
-    if (!acc[key]) acc[key] = []
-    acc[key].push(a)
-    return acc
-  }, {})
-
-  const orchIcon = (orch: string) => {
-    const list = grouped[orch] ?? []
-    const def = list.find(a => a.is_default)
-    return (def ?? list[0])?.orch_emoji || (def ?? list[0])?.emoji || ''
-  }
+  const grouped = agentsByHarness(agents)
+  const harnessIcon = (harness: string) => harnessGroupIcon(grouped[harness] ?? [])
 
   return (
     <div className="bagents-container">
@@ -202,19 +193,19 @@ export function BridgeAgents() {
         </div>
       )}
 
-      {Object.entries(grouped).sort().map(([orch, orchAgents]) => {
-        const isCollapsed = collapsed.has(orch)
+      {Object.entries(grouped).sort().map(([harness, harnessAgents]) => {
+        const isCollapsed = collapsed.has(harness)
         return (
-          <div key={orch} className={`bagents-section ${isCollapsed ? 'bagents-collapsed' : ''}`}>
-            <h3 className="bagents-section-title" onClick={() => toggleSection(orch)}>
-              <span className="bagents-section-icon">{orchIcon(orch)}</span>
-              {orch}
-              <span className="bagents-section-count">{orchAgents.length}</span>
+          <div key={harness} className={`bagents-section ${isCollapsed ? 'bagents-collapsed' : ''}`}>
+            <h3 className="bagents-section-title" onClick={() => toggleSection(harness)}>
+              <span className="bagents-section-icon">{harnessIcon(harness)}</span>
+              {harness}
+              <span className="bagents-section-count">{harnessAgents.length}</span>
             </h3>
             {!isCollapsed && (
               <div className="bagents-grid">
-                {orchAgents.map(a => (
-                  <div key={`${a.name}:${a.orchestrator}`} className={`bagents-card ${a.enabled ? 'bagents-card-enabled' : 'bagents-card-disabled'}`}>
+                {harnessAgents.map(a => (
+                  <div key={`${a.name}:${a.harness}`} className={`bagents-card ${a.enabled ? 'bagents-card-enabled' : 'bagents-card-disabled'}`}>
                     {editing === a.name ? (
                       <div className="bagents-edit-form">
                         <div className="bagents-edit-name">{a.emoji} {a.display_name || a.name}</div>
