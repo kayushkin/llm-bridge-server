@@ -329,49 +329,7 @@ export function loadMobilePane(): PaneKey {
   }
 }
 
-/** Whether the Turns pane's vibe legend is expanded.
- *
- *  Per PANE, not per turn and not per session: the legend explains a color scheme that
- *  is the same in every turn of every session, so a reader who has learnt it wants it
- *  shut everywhere and a reader who has not wants it open everywhere.
- *
- *  It lives here rather than in `threadPersistence.ts` for the same reason the two
- *  records above do — it is a property of what the pane is drawing, not of which session
- *  is open. */
-const VIBE_LEGEND_KEY = chatKey('vibe-legend-open')
-const MIGRATED_KEYS: readonly string[] = [PANES_HIDDEN_KEY, PANE_SIZES_KEY, MOBILE_PANE_KEY, VIBE_LEGEND_KEY]
-
-/** Collapsed. The rails and glyphs are meant to be legible without it — the legend is
- *  for the first read, not for every one. */
-export const DEFAULT_VIBE_LEGEND_OPEN = false
-
-export function loadVibeLegendOpen(): boolean {
-  const store = storage()
-  if (!store) return DEFAULT_VIBE_LEGEND_OPEN
-  try {
-    const raw = store.getItem(VIBE_LEGEND_KEY)
-    if (raw === null) return DEFAULT_VIBE_LEGEND_OPEN
-    // Compared against the two values this writes, not coerced. A row holding anything
-    // else was not written by this page, and truthiness would turn `"false"` into open.
-    if (raw === 'true') return true
-    if (raw === 'false') return false
-    return DEFAULT_VIBE_LEGEND_OPEN
-  } catch {
-    return DEFAULT_VIBE_LEGEND_OPEN
-  }
-}
-
-/** Written on both edges, including a close back to the default — for the reason
- *  `savePanesHidden` gives: shutting it again is a choice too. */
-export function saveVibeLegendOpen(open: boolean): void {
-  const store = storage()
-  if (!store) return
-  try {
-    store.setItem(VIBE_LEGEND_KEY, open ? 'true' : 'false')
-  } catch {
-    // A full or refused quota must not cost the user the click they just made.
-  }
-}
+const MIGRATED_KEYS: readonly string[] = [PANES_HIDDEN_KEY, PANE_SIZES_KEY, MOBILE_PANE_KEY]
 
 /** Written on every pick, including a pick of the default — for the reason
  *  `savePanesHidden` states: choosing Turns back is as much a choice as leaving it. */

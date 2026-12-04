@@ -45,6 +45,7 @@ import {
 } from './SessionSettings'
 import styles from './Chat.module.css'
 import LensChip from './LensChip'
+import VibeLegendSection from './VibeLegend'
 import { SessionProjectControl } from './SessionProjectControl'
 import { PANE_KEYS, type PaneDrawable, type PaneKey, type PanesHidden } from './panePersistence'
 import type { CSSProperties } from 'react'
@@ -494,6 +495,8 @@ export default function SessionHeader({
                     )}
                   </div>
                 )}
+
+                {markdown && <VibeLegendSection />}
 
                 <SessionDetailsPanel summary={summary} detail={managed} />
               </div>

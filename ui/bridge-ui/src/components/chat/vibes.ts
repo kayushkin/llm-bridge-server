@@ -4,8 +4,8 @@
  * one sentence in it that says "this drops every un-acked message" reads exactly like
  * the four sentences around it that say what was renamed. This module cuts that answer
  * into its top-level markdown blocks and gives each block a VIBE — a member of a closed
- * six-value set — so the pane can draw a colored rail and a gutter glyph beside the
- * unusual ones and leave an ordinary answer looking ordinary.
+ * six-value set — so the pane can color the turn's left rule beside the unusual ones,
+ * cap it with a glyph, and leave an ordinary answer looking ordinary.
  *
  * Adjacent blocks that agree form a RUN, and each block is told where it sits in one
  * (`data-vibe-run`). The rail is per-run, not per-block: one continuous stripe capped by
@@ -51,7 +51,7 @@ const VIBE_RANK: Record<Vibe, number> = Object.fromEntries(
  *  section should not turn blue for containing a code fence. See `assignVibes`. */
 const ATTENTION_VIBES: readonly Vibe[] = ['danger', 'warning', 'question', 'action']
 
-/** One glyph per vibe, for the gutter column. Kept beside the taxonomy rather than in
+/** One glyph per vibe, drawn at the top of a run. Kept beside the taxonomy rather than in
  *  the stylesheet so the set cannot grow a member with no glyph. */
 export const VIBE_GLYPH: Record<Vibe, string> = {
   danger: '🚨',

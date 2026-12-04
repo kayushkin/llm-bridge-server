@@ -734,28 +734,56 @@
 
 .vibeProse > div[data-vibe] {
   position: relative;
-  /* The gutter is a fixed column on EVERY block, descriptive included. An indent that
-     appeared only beside the unusual blocks would make the paragraph above a warning
-     jump left, which reads as the layout twitching rather than as an annotation.
-     18px holds the 6px rail plus the glyph overlaid on it; the glyph used to sit in a
-     column of its own and cost 26px. */
-  padding-left: 18px;
+  /* Both are 0 unless a rule below says otherwise. The pull moves the block's box out
+     to the turn's bar and the gutter puts the text back, so a tinted block is tinted
+     from the bar inward while its text stays in line with every other block's. */
+  margin-left: calc(-1 * var(--vibe-pull, 0px));
+  padding-left: var(--vibe-gutter, 0px);
 }
 
-/* The rail, as an absolutely-positioned pseudo-element rather than the `box-shadow: inset`
-   this used to be. Both avoid the reflow a `border-left` would cause — and reflow is a
-   real concern here, since a block's vibe is re-derived on every streamed token and a
-   paragraph can be `descriptive` at 40 characters and `question` at 60 — but only an
-   absolute box can be told to start ABOVE its own element, which is what bridges the
-   collapsed margin between two blocks of one run. */
+/* ONE bar, not two. An agent's turn already has a rule down its left edge
+   (`.bc-turns-assistant`, bridge-ui `styles.css`), and the rails used to be a second
+   stripe 18px inside it, beside every block, ordinary ones included. Now an ordinary
+   block draws nothing — the turn's rule is its rail — and a block that means something
+   draws its hue ON that rule, a little wider, for as long as the block runs.
+
+   The distance from a block to the turn's edge is the turn's, so it is read from the two
+   properties the turn sets where it sets its padding and border (`--bc-turn-pad-left`,
+   `--bc-turn-bar-width`), never copied here: three stylesheets set them to different
+   numbers. Only prose that sits directly in the turn (or in a Raw entry, which adds no
+   indent) is on the bar. Prose anywhere else — a brief's card, a person's note in Raw —
+   has no bar to share and takes the rule below this one. */
+:global(.bc-turns-assistant) > .vibeProse,
+:global(.bc-turns-assistant) > .entry > .vibeProse {
+  --vibe-pull: var(--bc-turn-pad-left, 0px);
+  --vibe-gutter: var(--bc-turn-pad-left, 0px);
+  --vibe-rail-left: calc(-1 * var(--bc-turn-bar-width, 0px));
+}
+
+/* Prose with no bar to share keeps a rail of its own in a gutter, but only when it holds
+   a block that draws one: an answer of ordinary paragraphs is not indented for a stripe
+   it does not have. The gutter is on EVERY block of such an answer, so the paragraph
+   above a warning does not sit left of it. `:where` keeps this as weak as a bare class,
+   so the rule above wins wherever both match. 18px holds the 6px rail and the glyph
+   drawn over it; a skin with a wider glyph sets `--vibe-own-gutter`. */
+.vibeProse:where(:has(> div[data-vibe]:not([data-vibe='descriptive']))) {
+  --vibe-gutter: var(--vibe-own-gutter, 18px);
+}
+
+/* The rail, as an absolutely-positioned pseudo-element rather than a `border-left`: a
+   border would reflow the text — and reflow is a real concern here, since a block's vibe
+   is re-derived on every streamed token and a paragraph can be `descriptive` at 40
+   characters and `question` at 60 — and only an absolute box can sit over the turn's
+   rule, or start ABOVE its own element, which is what bridges the collapsed margin
+   between two blocks of one run. It has no `content` here, so it draws nothing: the
+   five vibes that mean something give it one below. */
 .vibeProse > div[data-vibe]::after {
-  content: '';
   position: absolute;
-  left: 0;
+  left: var(--vibe-rail-left, 0px);
   top: 0;
   bottom: 0;
   width: 6px;
-  background: var(--vibe-hue, var(--border-subtle));
+  background: var(--vibe-hue);
   border-radius: 3px;
   pointer-events: none;
 }
@@ -787,12 +815,11 @@
    than once per block. `mid` and `end` get no glyph at all: they are the continuation of
    a stripe that has already announced itself.
 
-   It sits over the rail rather than beside it, which is what reclaimed the 8px, and it
-   is deliberately NOT given a background to mask the stripe behind it. Masking was tried
+   It starts at the rail's left edge and runs over it into the turn's padding, and is
+   deliberately NOT given a background to mask the stripe behind it. Masking was tried
    and looked worse: an opaque chip cuts a notch out of the top of every stripe, which
-   reads as the rail being broken rather than as a glyph capping it. The emoji is mostly
-   opaque and wider than the 6px rail, so letting the stripe run through behind it is what
-   makes it read as overlaid.
+   reads as the rail being broken rather than as a glyph capping it. It cannot hang to
+   the LEFT of the turn's rule instead: the list the turns sit in clips at that edge.
 
    11px because 9px was measured unreadable — at that size a glyph is a colored speck and
    the reader is getting the hue twice instead of a hue and a symbol.
@@ -803,7 +830,7 @@
 .vibeProse > div[data-vibe-run='start']::before,
 .vibeProse > div[data-vibe-run='solo']::before {
   position: absolute;
-  left: 0;
+  left: var(--vibe-rail-left, 0px);
   top: 0;
   z-index: 1;
   width: 14px;
@@ -812,15 +839,11 @@
   line-height: 1.5;
 }
 
-/* Descriptive is the default and must look like no annotation at all: the faintest
-   possible rail, no tint, and NO glyph. This is the block most of an ordinary answer is
-   made of, so a 📝 capping every prose run would be a mark that appears constantly and
-   distinguishes nothing — the absence of a glyph is what "ordinary" looks like. A
-   pseudo-element with no `content` generates no box, so dropping the declaration is the
-   whole of it. */
-.vibeProse > div[data-vibe='descriptive'] {
-  --vibe-hue: var(--border-subtle);
-}
+/* Descriptive is the default and must look like no annotation at all: no rail, no tint
+   and NO glyph. This is the block most of an ordinary answer is made of, so a mark on
+   every prose run would appear constantly and distinguish nothing — the absence of one
+   is what "ordinary" looks like. A pseudo-element with no `content` generates no box, so
+   giving it none is the whole of it. */
 
 /* The five that mean something. A 4% wash of the same hue the rail uses — enough to find
    when skimming, not enough to fight the text on top of it. */
@@ -830,6 +853,13 @@
 .vibeProse > div[data-vibe='action'],
 .vibeProse > div[data-vibe='info'] {
   background: color-mix(in srgb, var(--vibe-hue) 4%, transparent);
+}
+.vibeProse > div[data-vibe='danger']::after,
+.vibeProse > div[data-vibe='warning']::after,
+.vibeProse > div[data-vibe='question']::after,
+.vibeProse > div[data-vibe='action']::after,
+.vibeProse > div[data-vibe='info']::after {
+  content: '';
 }
 
 .vibeProse > div[data-vibe='danger'] {
@@ -885,21 +915,6 @@
   margin-bottom: 0;
 }
 
-/* ---- Vibe legend ---- */
-/* The corner row (`.paneCorner`) floats top-right of the Turns pane, above the scroller. Mirrors `.bc-jump-latest`'s
-   treatment (bridge-ui styles.css) so the pane's two floating controls read as a pair —
-   this one at the top because the other one moves, and two controls in the same corner
-   would overlap the moment new messages arrived. */
-.paneCorner {
-  position: absolute;
-  top: 8px;
-  right: 14px;
-  z-index: 2;
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  max-width: min(360px, 80%);
-}
 /* The lens chip in the header: two halves joined into one pill beside the view tabs.
    A pressed half is filled. */
 .lensChip {
@@ -927,41 +942,16 @@
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
+/* ---- Vibe legend ----
+   A section of the session's details (`VibeLegendSection`): two columns, the mark and
+   what it means. */
 .vibeLegend {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  max-width: min(300px, 70%);
-}
-.vibeLegendToggle {
-  white-space: nowrap;
-  padding: 2px 8px;
-  font-family: monospace;
-  font-size: 0.62rem;
-  letter-spacing: 0.5px;
-  color: var(--text-dim);
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  cursor: pointer;
-  opacity: 0.75;
-}
-.vibeLegendToggle:hover {
-  color: var(--text);
-  opacity: 1;
-}
-.vibeLegendBody {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 2px 8px;
+  gap: 3px 10px;
+  width: 100%;
   margin: 0;
-  padding: 8px 10px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 45%);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
 }
 /* Each row is its own grid item pair — `display: contents` keeps the dt/dd on the
    legend's two columns instead of the wrapper starting a grid of its own. */
@@ -980,9 +970,10 @@
 /* The legend has to SHOW the colors it is explaining, or it is a list of words. Each
    row carries its vibe as a data attribute and draws the same rail the prose does, from
    the same tokens — a legend with its own palette would be the second copy of the one
-   thing here that must not have two. */
+   thing here that must not have two. An ordinary block draws no rail of its own, only
+   the turn's rule, so its row shows that rule's own muted color. */
 .vibeLegendRow[data-vibe='descriptive'] .vibeLegendTerm {
-  --vibe-hue: var(--border-subtle);
+  --vibe-hue: color-mix(in srgb, var(--text) 30%, transparent);
 }
 .vibeLegendRow[data-vibe='danger'] .vibeLegendTerm {
   --vibe-hue: var(--error);

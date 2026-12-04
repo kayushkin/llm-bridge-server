@@ -15,6 +15,7 @@ import { readSessionDeeplink, writeSessionParam, initialSessionDeeplinkState, ty
 import { BridgeAttach } from '../BridgeAttach'
 import { GitPanel } from '../GitPanel'
 import { ChromeSheet } from '../minimal/ChromeSheet'
+import VibeLegendSection from './VibeLegend'
 import { useMinimalChrome, useRegisterMinimalChrome, MOBILE_BREAKPOINT } from '../minimal/MinimalChromeContext'
 import { MinimalTopBar } from '../minimal/MinimalTopBar'
 import { SessionDrawer } from '../minimal/SessionDrawer'
@@ -786,6 +787,8 @@ export function ThreadPane({
     <div className="bc-controls-bar">
       <SessionSettingsInline settings={settings} controls={controls} />
       <SessionSettingsPanel settings={settings} controls={controls} />
+      {/* The header's dropdown holds this on a desktop; the header is not drawn here. */}
+      {id && markdown && <VibeLegendSection />}
     </div>
   )
 

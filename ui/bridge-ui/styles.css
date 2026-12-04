@@ -722,12 +722,18 @@
   border-top: 1px dashed color-mix(in srgb, #a78bfa 30%, var(--border));
 }
 .bc-turns-item {
+  /* How wide the rule down the turn's left edge is, and how far the text sits in from
+     it. Named because the chat's prose reads them: a block that asks for attention draws
+     its hue over that rule (`.vibeProse`, Chat.module.css) and has to know where it is.
+     Every rule that changes the left border or the left padding of a turn sets these. */
+  --bc-turn-bar-width: 3px;
+  --bc-turn-pad-left: 10px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px 10px;
+  padding: 8px 10px 8px var(--bc-turn-pad-left);
   border-radius: 6px;
-  border-left: 3px solid transparent;
+  border-left: var(--bc-turn-bar-width) solid transparent;
   background: var(--bg-surface);
   min-width: 0;
 }
@@ -3352,14 +3358,20 @@
    transcript; the tint and the box are what tell them apart. */
 .bc-turns-body { padding: 10px 14px; gap: 8px; }
 .bc-turns-item {
+  --bc-turn-bar-width: 1px;
+  --bc-turn-pad-left: 12px;
   border-radius: var(--bc-radius-sm);
   border: 1px solid transparent;
   background: transparent;
-  padding: 6px 12px;
+  padding: 6px 12px 6px var(--bc-turn-pad-left);
 }
 .bc-turns-assistant {
+  --bc-turn-bar-width: 2px;
+  /* Wider than the other turns: the mark that heads a flagged run of prose sits on the
+     rule and reaches into this padding, and must stop short of the text. */
+  --bc-turn-pad-left: 18px;
   border-radius: 0;
-  border-left: 2px solid color-mix(in srgb, var(--text) 22%, transparent);
+  border-left: var(--bc-turn-bar-width) solid color-mix(in srgb, var(--text) 22%, transparent);
 }
 .bc-turns-user {
   width: fit-content;
@@ -3371,7 +3383,7 @@
 }
 /* A brief is a page of a service's text, not a chat bubble: let it take the row. */
 .bc-turns-user.bc-turns-brief { width: auto; max-width: min(94%, 920px); }
-.bc-turns-error { border: 1px solid color-mix(in srgb, #ef4444 30%, transparent); }
+.bc-turns-error { --bc-turn-bar-width: 1px; border: var(--bc-turn-bar-width) solid color-mix(in srgb, #ef4444 30%, transparent); }
 .bc-turns-actor { font-size: 0.62rem; letter-spacing: 0.16em; font-weight: 700; }
 .bc-turns-text { line-height: 1.6; font-size: 0.9em; }
 

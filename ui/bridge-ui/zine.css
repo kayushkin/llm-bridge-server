@@ -167,8 +167,9 @@
    sidebar, but turned counter-clockwise about the top, everything below the pivot
    moves right, into the space the note leaves free. */
 [data-theme="zine"] .bc-turns-assistant {
+  --bc-turn-bar-width: 3px;
   border: none;
-  border-left: 3px solid var(--zine-ink);
+  border-left: var(--bc-turn-bar-width) solid var(--zine-ink);
   border-radius: 0;
   background: transparent;
 }
@@ -766,8 +767,8 @@
    question, action, info, descriptive) and draws a rail and an emoji beside the
    ones that ask for attention. Here the emoji become stickers in the two inks,
    each vibe its own shape as well as its own color, the rails take the print's
-   inks, and the flat tint behind a flagged block becomes halftone dots. The
-   legend reuses the same stickers. */
+   inks over the turn's ink rule, and the flat tint behind a flagged block becomes
+   halftone dots. The legend in the session's details reuses the same stickers. */
 [data-theme="zine"] {
   --zine-vibe-hue-danger: var(--zine-pink-dark);
   --zine-vibe-hue-warning: var(--zine-orange);
@@ -790,16 +791,17 @@
 [data-theme="zine"] [class*="vibeLegendRow"][data-vibe='action'] [class*="vibeLegendTerm"] { --vibe-hue: var(--zine-vibe-hue-action); }
 [data-theme="zine"] [class*="vibeProse"] > div[data-vibe='info'],
 [data-theme="zine"] [class*="vibeLegendRow"][data-vibe='info'] [class*="vibeLegendTerm"] { --vibe-hue: var(--zine-vibe-hue-info); }
-[data-theme="zine"] [class*="vibeProse"] > div[data-vibe]::after { width: 4px; border-radius: 0; }
+[data-theme="zine"] [class*="vibeProse"] > div[data-vibe]::after { border-radius: 0; }
 [data-theme="zine"] [class*="vibeProse"] > div:is([data-vibe='danger'], [data-vibe='warning'], [data-vibe='question'], [data-vibe='action'], [data-vibe='info']) {
   /* two staggered grids, so the dots read as a tone and not as rows of leaders */
   background:
     radial-gradient(circle, color-mix(in srgb, var(--vibe-hue) 22%, transparent) 0.9px, transparent 1.3px) 0 0 / 6px 6px,
     radial-gradient(circle, color-mix(in srgb, var(--vibe-hue) 22%, transparent) 0.9px, transparent 1.3px) 3px 3px / 6px 6px;
 }
-/* the sticker sits centered on the rail and hangs into the turn's left padding */
+/* the sticker starts at the rail's left edge and covers it, into the turn's left padding;
+   prose with a rail of its own (a note, a brief) makes room for the wider sticker */
+[data-theme="zine"] [class*="vibeProse"] { --vibe-own-gutter: 22px; }
 [data-theme="zine"] [class*="vibeProse"] > div:is([data-vibe-run='start'], [data-vibe-run='solo'])::before {
-  left: -6px;
   top: 1px;
   width: 17px;
   height: 17px;
@@ -810,27 +812,6 @@
 [data-theme="zine"] [class*="vibeProse"] > div[data-vibe='question']:is([data-vibe-run='start'], [data-vibe-run='solo'])::before { content: var(--zine-vibe-question) / 'question'; }
 [data-theme="zine"] [class*="vibeProse"] > div[data-vibe='action']:is([data-vibe-run='start'], [data-vibe-run='solo'])::before { content: var(--zine-vibe-action) / 'action'; }
 [data-theme="zine"] [class*="vibeProse"] > div[data-vibe='info']:is([data-vibe-run='start'], [data-vibe-run='solo'])::before { content: var(--zine-vibe-info) / 'info'; }
-[data-theme="zine"] [class*="vibeLegendToggle"] {
-  padding: 3px 12px 3px 8px;
-  border: none;
-  border-radius: 0;
-  background: color-mix(in srgb, var(--zine-orange) 30%, var(--zine-cream));
-  color: var(--zine-ink-dark);
-  font-family: 'Archivo Black', sans-serif;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 1;
-  transform: rotate(1.5deg);
-  clip-path: polygon(0 12%, 4% 0, 96% 6%, 100% 0, 98% 50%, 100% 100%, 3% 94%, 0 100%, 2% 50%);
-}
-[data-theme="zine"] [class*="vibeLegendToggle"]:hover { background: color-mix(in srgb, var(--zine-orange) 50%, var(--zine-cream)); }
-[data-theme="zine"] [class*="vibeLegendBody"] {
-  border: 2px solid var(--zine-ink);
-  border-radius: 3px;
-  background: var(--zine-cream);
-  box-shadow: 3px 3px 0 var(--zine-ink);
-  font-family: 'Nunito', sans-serif;
-}
 [data-theme="zine"] [class*="vibeLegendTerm"] { font-family: 'Space Mono', monospace; color: var(--zine-ink-dark); }
 [data-theme="zine"] [class*="vibeLegendRow"] [aria-hidden='true'] {
   display: inline-block;
@@ -845,7 +826,8 @@
 [data-theme="zine"] [class*="vibeLegendRow"][data-vibe='question'] [aria-hidden='true'] { background-image: var(--zine-vibe-question); }
 [data-theme="zine"] [class*="vibeLegendRow"][data-vibe='action'] [aria-hidden='true'] { background-image: var(--zine-vibe-action); }
 [data-theme="zine"] [class*="vibeLegendRow"][data-vibe='info'] [aria-hidden='true'] { background-image: var(--zine-vibe-info); }
-[data-theme="zine"] [class*="vibeLegendRow"][data-vibe='descriptive'] [aria-hidden='true'] { height: 4px; background: var(--border-subtle); }
+[data-theme="zine"] [class*="vibeLegendRow"][data-vibe='descriptive'] [class*="vibeLegendTerm"] { --vibe-hue: var(--zine-ink); }
+[data-theme="zine"] [class*="vibeLegendRow"][data-vibe='descriptive'] [aria-hidden='true'] { height: 4px; background: var(--zine-ink); }
 
 /* ---------- composer: the send button is a rubber stamp ---------- */
 [data-theme="zine"] .bc-composer-btn {

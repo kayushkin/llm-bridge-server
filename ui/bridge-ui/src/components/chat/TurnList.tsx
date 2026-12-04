@@ -28,7 +28,6 @@ import { useBridgeHarnesses } from '../../useBridgeHarnesses'
 import { UsageLine } from './UsageLine'
 import { toBridgeUsage, formatHMS } from './bridgeAdapters'
 import { remarkVibes } from './vibes'
-import VibeLegend from './VibeLegend'
 import SessionStatusLine, {
   STATUS_SPACER_CLASSNAME,
   useStatusSlotContent,
@@ -767,20 +766,6 @@ export default function TurnList({
       onWheel={lingerSpacer ? clearLingerSpacer : undefined}
       onTouchMove={lingerSpacer ? clearLingerSpacer : undefined}
     >
-      {/* The key to the rails and gutter glyphs the prose carries. A pane-level sibling
-          for the same reason the compacting strip below is one, and drawn only in this
-          branch: the three early returns above have no prose to explain.
-
-          Gated on `markdown`, and on nothing else. TXT renders the source verbatim and
-          draws no rails, so a legend there would explain something not on screen. It is
-          NOT additionally gated on the Turns view: Raw renders the same prose through the
-          same `ProseBody`, so it carries the same rails and needs the same key. */}
-      {/* The pane's corner: the legend, when there are rails to explain. */}
-      {markdown && (
-        <div className={styles.paneCorner}>
-          <VibeLegend />
-        </div>
-      )}
       {/* The session the tool renderers fetch snapshots for.
           `EditRenderer` and `BashRenderer` read `GET /sessions/{id}/tools/{tool_id}/snapshots`
           to draw a real before/after diff, and they take the session id from this context
