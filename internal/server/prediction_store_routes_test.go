@@ -57,6 +57,7 @@ func TestPredictionStoreRoutesServeTheStoreUnderThePrefix(t *testing.T) {
 	enablePredictionStoreOnTestDatabase(t, gated.server)
 
 	created := gated.requestAsServiceWithJSON(t, "POST", "/predictions/predictions", map[string]any{
+		"title": "The cache halves start time",
 		"claim": "the cache halves start time", "resolution_criteria": "time ten starts before and after",
 		"category": "will-fix", "provenance": "inferred", "probability": 0.7, "tags": []string{"cache"},
 	})

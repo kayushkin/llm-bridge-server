@@ -13,7 +13,7 @@ import {
 
 const prediction: ReferenceType = {
   type: 'prediction', service: 'prediction-store', description: 'A prediction.', access: 'grant',
-  label_field: 'claim',
+  label_field: 'title',
   summary: [
     { field: 'probability', label: 'Odds', format: 'probability' },
     { field: 'status', label: 'Status', format: 'text' },
@@ -60,7 +60,7 @@ describe('referenceSummaryRows', () => {
 
 describe('the chip label and its link', () => {
   it('names the record by its label, or by its id when it has none', () => {
-    expect(referenceChipLabel({ type: 'prediction', service: 'p', label: ' it rains ' }, 'prediction_000001')).toBe('it rains')
+    expect(referenceChipLabel({ type: 'prediction', service: 'p', label: ' Rain today ' }, 'prediction_000001')).toBe('Rain today')
     expect(referenceChipLabel({ type: 'outfit', service: 'p', label: '' }, 'outfit_000001')).toBe('outfit_000001')
   })
   it('links to the record\'s own page, else the generic record page', () => {

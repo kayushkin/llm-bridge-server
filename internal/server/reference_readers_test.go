@@ -87,7 +87,7 @@ func TestEveryInProcessReaderAnswersWhatItsRouteAnswers(t *testing.T) {
 		"repo":       {"repo:webapp", "repo:nothing"},
 		"note":       {createdID(t, gated, "", "/notes/items", map[string]any{"type": "note", "title": "Printer"}, "id"), "00000000-0000-0000-0000-000000000000"},
 		"project":    {createdID(t, gated, "", "/projects/projects", map[string]any{"name": "Inbox", "goal": "One inbox."}, "id"), "project_000099"},
-		"prediction": {createdID(t, gated, "", "/predictions/predictions", map[string]any{"claim": "it rains", "resolution_criteria": "look outside", "category": "will-fix", "provenance": "inferred", "probability": 0.7}, "id"), "prediction_000099"},
+		"prediction": {createdID(t, gated, "", "/predictions/predictions", map[string]any{"title": "Rain today", "claim": "it rains", "resolution_criteria": "look outside", "category": "will-fix", "provenance": "inferred", "probability": 0.7}, "id"), "prediction_000099"},
 		"scheduler_job": {"scheduler_job_" + createdID(t, gated, "", "/scheduler/api/jobs", map[string]any{"name": "disk check", "schedule": "*/5 * * * *", "command": "echo disk"}, "id"),
 			"scheduler_job_000099"},
 		"person":         {createdID(t, gated, firstTestPrincipalID, "/people/persons", map[string]any{"display_name": "Sam"}, "id"), "person_000099"},

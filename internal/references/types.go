@@ -236,8 +236,9 @@ func buildTypes() []ReferenceType {
 			Type: "prediction", Service: "prediction-store", Glyph: "🎲",
 			Description: "A prediction with its odds and how it resolved.",
 			Search:      "/predictions?q=", SearchResults: "predictions", Get: "/predictions/{id}", IDPatterns: []string{`prediction_\d{6,}`},
-			LabelField: "claim",
-			Summary:    []SummaryField{{"probability", "Odds", FormatProbability}, text("status", "Status"), text("outcome", "Outcome"), seconds("due_at", "Due")},
+			// The title its author wrote names it; the claim says it in full.
+			LabelField: "title",
+			Summary:    []SummaryField{text("claim", "Claim"), {"probability", "Odds", FormatProbability}, text("status", "Status"), text("outcome", "Outcome"), seconds("due_at", "Due")},
 			Page:       "/predictions?id={id}",
 			Access:     AccessByGrant,
 		},

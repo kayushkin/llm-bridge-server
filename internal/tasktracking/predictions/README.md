@@ -33,11 +33,12 @@ go test ./internal/tasktracking/predictions/
 BRIDGE=http://localhost:8160
 AUTH="Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN"   # an administrator's session
 
-# state a claim — resolution_criteria, category, provenance and a ladder
-# probability are all required
+# state a claim — title, resolution_criteria, category, provenance and a
+# ladder probability are all required
 curl -s -X POST "$BRIDGE/predictions/predictions" -H "$AUTH" \
   -H 'Content-Type: application/json' \
-  -d '{"claim":"The 502s are auth-store token refresh, not nginx",
+  -d '{"title":"The 502s come from auth-store token refresh",
+       "claim":"The 502s are auth-store token refresh, not nginx",
        "resolution_criteria":"journalctl -u auth-store --since 14:00 | grep refresh, against the 502 timestamps in /var/log/nginx/error.log. Resolves true if every 502 sits inside a refresh window, false if any 502 falls outside one",
        "category":"root-cause","provenance":"inferred","probability":0.6,
        "due_at":1788400000,"tags":["ops"],"author":"claude"}'

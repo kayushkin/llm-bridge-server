@@ -24,7 +24,7 @@ func TestAnInProcessTypeIsReadByItsReader(t *testing.T) {
 					if id != "prediction_000001" {
 						return nil, ErrRecordNotFound
 					}
-					return json.RawMessage(`{"id":"prediction_000001","claim":"it rains"}`), nil
+					return json.RawMessage(`{"id":"prediction_000001","title":"Rain today","claim":"it rains"}`), nil
 				},
 				Search: func(context.Context, string, InProcessAsker) (json.RawMessage, error) {
 					return json.RawMessage(`[]`), nil
@@ -55,7 +55,7 @@ func TestAnInProcessTypeIsReadByItsReader(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("errors: %+v", errs)
 	}
-	if m := results["prediction_000001"]; len(m) != 1 || m[0].Refused || m[0].Label != "it rains" {
+	if m := results["prediction_000001"]; len(m) != 1 || m[0].Refused || m[0].Label != "Rain today" {
 		t.Errorf("the prediction: %+v", m)
 	}
 	if m := results["prediction_000002"]; len(m) != 0 {

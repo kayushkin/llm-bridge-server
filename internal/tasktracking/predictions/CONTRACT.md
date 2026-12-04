@@ -33,6 +33,7 @@ it copied.
 |---|---|
 | `id` | `prediction_000142`: `prediction_` and `seq`, written by `postgresstorage.FormatRecordID`. Not stored; only the exact form names a row |
 | `seq` | the identity column. Postgres hands each number out once, so a purged number is never reused; links and estimates join on it |
+| `title` | a few words that name the claim, written by its author: what a chip in a chat and a row in a list show in place of the whole claim. Required on `POST`, one line, at most 80 characters. `''` only on a prediction written before the field existed (2026-12-04); `PATCH` gives it one |
 | `claim` | what you are asserting, in one sentence. Required |
 | `resolution_criteria` | what will settle it, and how. Required |
 | `category` | the kind of claim — one of the vocabulary below. A synonym resolves; anything else is a 400 |
@@ -97,6 +98,14 @@ odds after the answer is known is not an update, it is a rewrite.
 
 **`resolution_criteria` is required on every write path.** A claim that cannot
 resolve cannot be scored, and an unresolvable row is worse than no row.
+
+**`title` is required on `POST`, and cannot be blanked.** It is the
+prediction's name: reference-store reads it as the `prediction` type's label,
+so it is what a chat draws for `prediction_000142`. Write it as a headline for
+the claim, not the claim cut short: "Scheduler refuses unknown PATCH fields".
+A missing one, one over 80 characters or one with a line break is a **400**
+that says so. A `PATCH` that names `title` is held to the same rule; a `PATCH`
+of any other field leaves a prediction that has no title without one.
 
 **Probabilities must sit on the ladder.** Off-ladder is a 400 naming the two
 nearest rungs. `0.73` claims a precision nobody has, and refusing it keeps the
@@ -219,7 +228,7 @@ Each path is behind `/predictions`.
 | GET | `/predictions` | `status`, `category`, `tag`, `author`, `provenance`, `outcome`, `entity_type`, `entity_ref`, `q`, `overdue` (alias `due`), `since`, `until`, `include_deleted`, `expand`, `limit`, `offset` → `{"predictions":[…],"total":n}`, where `total` ignores limit/offset. Newest first. `expand=1` attaches estimates and links to each row |
 | POST | `/predictions` | **201** with the created row. Writes the opening estimate in the same transaction, and any `links` in the body |
 | GET | `/predictions/{id}` | with estimates and links. Readable when soft-deleted |
-| PATCH | `/predictions/{id}` | `claim`, `resolution_criteria`, `category`, `tags`, `provenance`, `author`, `due_at`, `resolution_note`. `probability`, `outcome` and `status` are each a **400** naming the route that does move them. `resolution_note` is a **400** on a row that has not resolved yet. A `due_at` that *changes* to a date already past is a **400**; resending the current one is not |
+| PATCH | `/predictions/{id}` | `title`, `claim`, `resolution_criteria`, `category`, `tags`, `provenance`, `author`, `due_at`, `resolution_note`. `probability`, `outcome` and `status` are each a **400** naming the route that does move them. `resolution_note` is a **400** on a row that has not resolved yet. A `due_at` that *changes* to a date already past is a **400**; resending the current one is not |
 | DELETE | `/predictions/{id}` | soft → `{"deleted":id}`; `?hard=true` → `{"purged":id}`, taking its estimates and links by cascade |
 | POST | `/predictions/{id}/restore` | undoes a soft delete; returns the row |
 | GET | `/predictions/{id}/estimates` | `{"estimates":[…]}`, oldest first |
@@ -293,8 +302,8 @@ previously get.
 ## Search
 
 `q` is read as a web search (`websearch_to_tsquery`, simple configuration: no
-stemming, no stop words, case folded) over `claim`, `resolution_criteria`,
-`tags` and `resolution_note`: every word must appear, `"quoted words"` must
+stemming, no stop words, case folded) over `title`, `claim`,
+`resolution_criteria`, `tags` and `resolution_note`: every word must appear, `"quoted words"` must
 appear together, `or` between two words lets either match, and `-word` must not
 appear. Every ASCII punctuation mark separates words, in the text and in the
 query, as the FTS5 tokenizer this store used before did, so `deploy` finds

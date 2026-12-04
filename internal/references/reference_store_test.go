@@ -86,7 +86,7 @@ func newStores(t *testing.T) *stores {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write([]byte(`{"id":"prediction_000001","claim":"it rains"}`))
+		w.Write([]byte(`{"id":"prediction_000001","title":"Rain today","claim":"it rains"}`))
 	})
 	// people-store keeps an owner on every person and shows a person only to
 	// its owner and an administrator: person_000007 and person_000008 are
@@ -220,7 +220,7 @@ func TestAnAdministratorSeesEverything(t *testing.T) {
 func TestGrantsOpenATypeOrOneRecordAndNothingElse(t *testing.T) {
 	server, _ := newTestServer(t)
 	results := resolveAs(t, server, PrincipalIDHeader, "principal_000002", "prediction_000001", "person_000007", "person_000008")
-	if m := results["prediction_000001"]; len(m) != 1 || m[0].Refused || m[0].Label != "it rains" {
+	if m := results["prediction_000001"]; len(m) != 1 || m[0].Refused || m[0].Label != "Rain today" {
 		t.Errorf("the type grant: %+v", m)
 	}
 	if m := results["person_000007"]; len(m) != 1 || m[0].Refused {

@@ -67,6 +67,7 @@ func do(t *testing.T, srv *httptest.Server, method, path string, body any) (int,
 
 func samplePayload() map[string]any {
 	return map[string]any{
+		"title":               "PATCH refuses an unknown field",
 		"claim":               "PATCH with an unknown field returns 400",
 		"resolution_criteria": "curl a PATCH with a misspelled key at a throwaway job; read the status",
 		"category":            "behavior",
@@ -412,5 +413,50 @@ func TestResolutionNoteAtCreationIsRefusedRatherThanDiscarded(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "resolve") {
 		t.Fatalf("error should name the resolve route, got %s", body)
+	}
+}
+
+func TestMissingTitleIsFourHundredAndNamesTheField(t *testing.T) {
+	srv, _ := newTestServer(t)
+	payload := samplePayload()
+	delete(payload, "title")
+	status, body := do(t, srv, "POST", "/predictions", payload)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", status, body)
+	}
+	if !strings.Contains(string(body), "title is required") {
+		t.Fatalf("the refusal should name the field, got: %s", body)
+	}
+}
+
+func TestTitleIsServedAndPatchable(t *testing.T) {
+	srv, _ := newTestServer(t)
+	status, body := do(t, srv, "POST", "/predictions", samplePayload())
+	if status != http.StatusCreated {
+		t.Fatalf("create: status = %d: %s", status, body)
+	}
+	var created Prediction
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if created.Title != "PATCH refuses an unknown field" {
+		t.Fatalf("title = %q, want the one sent", created.Title)
+	}
+
+	status, body = do(t, srv, "PATCH", "/predictions/"+created.ID, map[string]any{"title": "Scheduler refuses a misspelled PATCH key"})
+	if status != http.StatusOK {
+		t.Fatalf("patch title: status = %d: %s", status, body)
+	}
+	var patched Prediction
+	if err := json.Unmarshal(body, &patched); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if patched.Title != "Scheduler refuses a misspelled PATCH key" {
+		t.Fatalf("title = %q after patch", patched.Title)
+	}
+
+	status, body = do(t, srv, "PATCH", "/predictions/"+created.ID, map[string]any{"title": ""})
+	if status != http.StatusBadRequest {
+		t.Fatalf("blanking a title: status = %d, want 400: %s", status, body)
 	}
 }

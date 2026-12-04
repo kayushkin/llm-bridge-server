@@ -24,6 +24,7 @@ func NewHandlers(store *Store) *Handlers { return &Handlers{s: store} }
 // json tags on Patch. probability, outcome and status are deliberately absent
 // and are refused by name above, pointing at the route that does move them.
 var patchableFields = map[string]bool{
+	"title":               true,
 	"claim":               true,
 	"resolution_criteria": true,
 	"category":            true,

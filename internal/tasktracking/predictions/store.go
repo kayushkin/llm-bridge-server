@@ -50,8 +50,13 @@ func Module() (postgresstorage.Module, error) {
 
 // Prediction is one resolvable claim and the odds on it.
 type Prediction struct {
-	ID                 string   `json:"id"`
-	Seq                int64    `json:"seq"`
+	ID  string `json:"id"`
+	Seq int64  `json:"seq"`
+	// Title is a few words that name the claim, written by the author. It is
+	// what stands for the prediction where the whole claim does not fit: a chip
+	// in a chat, a row in a list. Empty only on a prediction written before the
+	// field existed.
+	Title              string   `json:"title"`
 	Claim              string   `json:"claim"`
 	ResolutionCriteria string   `json:"resolution_criteria"`
 	Category           string   `json:"category"`
@@ -127,6 +132,7 @@ type Filter struct {
 // must not move is the outcome itself, and this cannot move it. Correcting why
 // a row resolved is bookkeeping; changing whether it resolved true is cheating.
 type Patch struct {
+	Title              *string   `json:"title"`
 	Claim              *string   `json:"claim"`
 	ResolutionCriteria *string   `json:"resolution_criteria"`
 	Category           *string   `json:"category"`

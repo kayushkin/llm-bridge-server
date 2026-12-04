@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
 
 const predictionColumns = `
-	p.seq, p.claim, p.resolution_criteria, p.category, p.tags,
+	p.seq, p.title, p.claim, p.resolution_criteria, p.category, p.tags,
 	p.provenance, p.author, p.probability, p.initial_probability, p.due_at,
 	p.status, p.outcome, p.resolved_at, p.resolution_note,
 	p.created_at, p.updated_at, p.deleted_at`
@@ -20,7 +21,7 @@ const predictionColumns = `
 func scanPrediction(scan func(...any) error) (*Prediction, error) {
 	var p Prediction
 	var tags string
-	err := scan(&p.Seq, &p.Claim, &p.ResolutionCriteria, &p.Category, &tags,
+	err := scan(&p.Seq, &p.Title, &p.Claim, &p.ResolutionCriteria, &p.Category, &tags,
 		&p.Provenance, &p.Author, &p.Probability, &p.InitialProbability, &p.DueAt,
 		&p.Status, &p.Outcome, &p.ResolvedAt, &p.ResolutionNote,
 		&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt)
@@ -35,6 +36,34 @@ func scanPrediction(scan func(...any) error) (*Prediction, error) {
 		p.Brier = &brier
 	}
 	return &p, nil
+}
+
+// MaximumTitleLength is the most characters a title may hold. A title names
+// the claim; the claim itself says it in full.
+const MaximumTitleLength = 80
+
+// validateTitle returns title trimmed, or the reason it cannot name a
+// prediction: it is required, one line, and at most MaximumTitleLength
+// characters. Create holds every new prediction to it, and Patch a title that
+// is being written. It is not part of validateForWrite, because a prediction
+// written before titles existed has none, and its other fields must stay
+// editable without first being given one.
+func validateTitle(title string) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", fmt.Errorf(
+			"%w: title is required — a few words that name the claim, at most %d characters. It is what a chip in a chat and a row in a list show in place of the whole claim",
+			ErrInvalidPrediction, MaximumTitleLength)
+	}
+	if strings.ContainsAny(title, "\r\n") {
+		return "", fmt.Errorf("%w: title must be one line", ErrInvalidPrediction)
+	}
+	if length := utf8.RuneCountInString(title); length > MaximumTitleLength {
+		return "", fmt.Errorf(
+			"%w: title is %d characters and may be at most %d — name the claim in a few words and leave the detail to claim",
+			ErrInvalidPrediction, length, MaximumTitleLength)
+	}
+	return title, nil
 }
 
 // validateForWrite checks the fields every prediction must carry, whatever the
@@ -72,6 +101,11 @@ func validateForWrite(p *Prediction) error {
 
 // Create records a new prediction and its first estimate in one transaction.
 func (s *Store) Create(ctx context.Context, input *Prediction) (*Prediction, error) {
+	title, err := validateTitle(input.Title)
+	if err != nil {
+		return nil, err
+	}
+	input.Title = title
 	if err := validateForWrite(input); err != nil {
 		return nil, err
 	}
@@ -95,11 +129,11 @@ func (s *Store) Create(ctx context.Context, input *Prediction) (*Prediction, err
 		ts := now()
 		if err := tx.QueryRowContext(ctx, `
 			INSERT INTO predictions
-				(claim, resolution_criteria, category, tags, provenance, author,
+				(title, claim, resolution_criteria, category, tags, provenance, author,
 				 probability, initial_probability, due_at, created_at, updated_at)
-			VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $7, $8, $9, $9)
+			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $8, $9, $10, $10)
 			RETURNING seq`,
-			input.Claim, input.ResolutionCriteria, input.Category, tags, input.Provenance, author,
+			input.Title, input.Claim, input.ResolutionCriteria, input.Category, tags, input.Provenance, author,
 			input.Probability, input.DueAt, ts).Scan(&seq); err != nil {
 			return fmt.Errorf("inserting the prediction: %w", err)
 		}
@@ -307,6 +341,15 @@ func (s *Store) Patch(ctx context.Context, id string, patch Patch) (*Prediction,
 	if err != nil {
 		return nil, err
 	}
+	if patch.Title != nil {
+		// A title being written is held to the rule a new one is: it cannot be
+		// blanked, since nothing else names the prediction.
+		title, err := validateTitle(*patch.Title)
+		if err != nil {
+			return nil, err
+		}
+		current.Title = title
+	}
 	if patch.Claim != nil {
 		current.Claim = *patch.Claim
 	}
@@ -355,10 +398,10 @@ func (s *Store) Patch(ctx context.Context, id string, patch Patch) (*Prediction,
 		return nil, err
 	}
 	if _, err := s.db.ExecContext(ctx, `
-		UPDATE predictions SET claim = $1, resolution_criteria = $2, category = $3, tags = $4::jsonb,
-			provenance = $5, author = $6, due_at = $7, resolution_note = $8, updated_at = $9
-		WHERE seq = $10`,
-		current.Claim, current.ResolutionCriteria, current.Category, tags,
+		UPDATE predictions SET title = $1, claim = $2, resolution_criteria = $3, category = $4, tags = $5::jsonb,
+			provenance = $6, author = $7, due_at = $8, resolution_note = $9, updated_at = $10
+		WHERE seq = $11`,
+		current.Title, current.Claim, current.ResolutionCriteria, current.Category, tags,
 		current.Provenance, current.Author, current.DueAt, current.ResolutionNote, now(), current.Seq); err != nil {
 		return nil, err
 	}

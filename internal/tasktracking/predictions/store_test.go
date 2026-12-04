@@ -57,6 +57,7 @@ func mustCreate(t *testing.T, s *Store, p *Prediction) *Prediction {
 
 func samplePrediction() *Prediction {
 	return &Prediction{
+		Title:              "PATCH refuses an unknown field",
 		Claim:              "PATCH with an unknown field returns 400",
 		ResolutionCriteria: "curl a PATCH with a misspelled key against a throwaway job; read the status",
 		Category:           "behavior",
@@ -628,5 +629,122 @@ func TestTagsAreCountedMostUsedFirst(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "a=2,B=1,b=1" {
 		t.Fatalf("tags = %v, want a=2,B=1,b=1 (ties in byte order, blank tags dropped)", got)
+	}
+}
+
+func TestATitleIsRequiredAndSaysWhatItIsFor(t *testing.T) {
+	s := newTestStore(t)
+	p := samplePrediction()
+	p.Title = "   "
+	_, err := s.Create(testContext, p)
+	if !errors.Is(err, ErrInvalidPrediction) {
+		t.Fatalf("err = %v, want ErrInvalidPrediction", err)
+	}
+	if !strings.Contains(err.Error(), "title is required") || !strings.Contains(err.Error(), "name the claim") {
+		t.Fatalf("error should name the field and say what goes in it, got: %v", err)
+	}
+}
+
+func TestATitleIsTrimmedAndReadBack(t *testing.T) {
+	s := newTestStore(t)
+	p := samplePrediction()
+	p.Title = "  Scheduler refuses unknown PATCH fields \n"
+	created := mustCreate(t, s, p)
+	if created.Title != "Scheduler refuses unknown PATCH fields" {
+		t.Fatalf("title = %q, want it trimmed", created.Title)
+	}
+	listed, err := s.List(testContext, Filter{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(listed) != 1 || listed[0].Title != created.Title {
+		t.Fatalf("a list row must carry the title, got %+v", listed)
+	}
+}
+
+func TestATitleIsOneLineOfAtMostEightyCharacters(t *testing.T) {
+	s := newTestStore(t)
+
+	atTheLimit := samplePrediction()
+	// Counted in characters, not bytes: eighty two-byte letters fit.
+	atTheLimit.Title = strings.Repeat("é", MaximumTitleLength)
+	mustCreate(t, s, atTheLimit)
+
+	tooLong := samplePrediction()
+	tooLong.Title = strings.Repeat("a", MaximumTitleLength+1)
+	_, err := s.Create(testContext, tooLong)
+	if !errors.Is(err, ErrInvalidPrediction) || !strings.Contains(err.Error(), "81 characters") {
+		t.Fatalf("an 81-character title should be refused with its length, got: %v", err)
+	}
+
+	twoLines := samplePrediction()
+	twoLines.Title = "Scheduler refuses\nunknown PATCH fields"
+	_, err = s.Create(testContext, twoLines)
+	if !errors.Is(err, ErrInvalidPrediction) || !strings.Contains(err.Error(), "one line") {
+		t.Fatalf("a two-line title should be refused, got: %v", err)
+	}
+}
+
+func TestPatchRewritesATitleAndRefusesToBlankIt(t *testing.T) {
+	s := newTestStore(t)
+	created := mustCreate(t, s, samplePrediction())
+
+	renamed := "Scheduler answers 400 to a misspelled PATCH key"
+	patched, err := s.Patch(testContext, created.ID, Patch{Title: &renamed})
+	if err != nil {
+		t.Fatalf("patch title: %v", err)
+	}
+	if patched.Title != renamed {
+		t.Fatalf("title = %q, want %q", patched.Title, renamed)
+	}
+
+	blank := " "
+	if _, err := s.Patch(testContext, created.ID, Patch{Title: &blank}); !errors.Is(err, ErrInvalidPrediction) {
+		t.Fatalf("blanking a title should be refused, got: %v", err)
+	}
+	reread, err := s.Get(testContext, created.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if reread.Title != renamed {
+		t.Fatalf("a refused patch must leave the title alone, got %q", reread.Title)
+	}
+}
+
+// A prediction written before titles existed holds none. Its other fields must
+// stay editable without first giving it one, and such an edit must not invent
+// one either.
+func TestAPredictionWithNoTitleCanStillBeEdited(t *testing.T) {
+	s := newTestStore(t)
+	created := mustCreate(t, s, samplePrediction())
+	if _, err := s.db.Exec(`UPDATE predictions SET title = '' WHERE seq = $1`, mustNumberOf(t, created.ID)); err != nil {
+		t.Fatalf("clear title: %v", err)
+	}
+
+	claim := "PATCH with a misspelled field returns 400"
+	patched, err := s.Patch(testContext, created.ID, Patch{Claim: &claim})
+	if err != nil {
+		t.Fatalf("patching the claim of an untitled prediction: %v", err)
+	}
+	if patched.Claim != claim || patched.Title != "" {
+		t.Fatalf("claim = %q, title = %q; want the new claim and still no title", patched.Claim, patched.Title)
+	}
+
+	if _, err := s.Resolve(testContext, created.ID, "true", "it did"); err != nil {
+		t.Fatalf("resolving an untitled prediction: %v", err)
+	}
+}
+
+func TestSearchFindsAWordThatIsOnlyInTheTitle(t *testing.T) {
+	s := newTestStore(t)
+	p := samplePrediction()
+	p.Title = "Marmalade survives the restart"
+	mustCreate(t, s, p)
+	got, err := s.List(testContext, Filter{Query: "marmalade"})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("search over title returned %d rows, want 1", len(got))
 	}
 }
