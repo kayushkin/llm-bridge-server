@@ -7179,3 +7179,33 @@ pre.bc-shared-file-preview-body { white-space: pre-wrap; overflow-wrap: anywhere
   gap: 12px;
   flex-wrap: wrap;
 }
+
+/* ── The hover label ── one element for the whole page, drawn by TooltipLayer for
+   whichever element carrying data-tooltip the pointer rests on. Ink on paper turned
+   round (the text color as its ground), so it reads over any surface. It takes no
+   pointer events: the pointer passes through to what is under it. */
+.bc-tooltip {
+  position: fixed; left: 0; top: 0; z-index: 2000;
+  box-sizing: border-box;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px; line-height: 1.35; font-weight: 500;
+  white-space: pre-line; overflow-wrap: anywhere;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  /* It grows from the element it labels, not from its own middle. */
+  transform-origin: var(--bc-tooltip-origin-x, 50%) 100%;
+  animation: bc-tooltip-in 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.bc-tooltip[data-side="bottom"] { transform-origin: var(--bc-tooltip-origin-x, 50%) 0; }
+/* A label shown with no wait (a neighbor of one just read, or keyboard focus) gets
+   no entrance either: the point of skipping the wait is that it is there at once. */
+.bc-tooltip[data-instant] { animation: none; }
+@keyframes bc-tooltip-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes bc-tooltip-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .bc-tooltip { animation-name: bc-tooltip-fade; }
+}

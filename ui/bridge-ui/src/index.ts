@@ -372,3 +372,6 @@ export {
   logOutOfBridge,
 } from './bridgeSignIn'
 export type { BridgeSignIn } from './bridgeSignIn'
+// The hover label: spread `tooltip(text)` on an element in place of `title`.
+// BridgeLayout draws it, so a host page inside <Bridge> needs nothing else.
+export { tooltip, TOOLTIP_ATTRIBUTE } from './tooltip'

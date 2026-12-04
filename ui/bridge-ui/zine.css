@@ -1155,3 +1155,12 @@
   border: 2px dashed var(--zine-ink);
   background: var(--zine-cream);
 }
+
+/* The hover label: a navy caption strip with a pink offset, like a printed tab. */
+[data-theme="zine"] .bc-tooltip {
+  border-radius: 3px;
+  background: var(--zine-ink-dark);
+  color: var(--zine-cream);
+  font-weight: 700;
+  box-shadow: 2px 2px 0 var(--zine-pink);
+}

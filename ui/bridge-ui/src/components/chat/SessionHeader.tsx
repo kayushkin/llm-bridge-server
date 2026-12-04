@@ -49,6 +49,7 @@ import VibeLegendSection from './VibeLegend'
 import { SessionProjectControl } from './SessionProjectControl'
 import { PANE_KEYS, type PaneDrawable, type PaneKey, type PanesHidden } from './panePersistence'
 import type { CSSProperties } from 'react'
+import { tooltip } from '../../tooltip'
 
 type SessionControls = ReturnType<typeof useSessionControls>
 type Settings = ReturnType<typeof useSessionSettings>
@@ -270,7 +271,7 @@ export default function SessionHeader({
       onClick={() => setDetailsOpenFor(detailsOpen ? null : detailsKey)}
       aria-expanded={detailsOpen}
       aria-label="Session details and settings"
-      title="Session details and settings"
+      {...tooltip("Session details and settings")}
     >
       ⋯
     </button>
@@ -405,7 +406,7 @@ export default function SessionHeader({
             onClick={() => (isArchived ? unarchive(id) : archive(id))}
             aria-pressed={isArchived}
             aria-label={isArchived ? 'Reopen (unarchive)' : 'Mark done (archive)'}
-            title={isArchived ? 'Reopen (unarchive)' : 'Mark done (archive)'}
+            {...tooltip(isArchived ? 'Reopen (unarchive)' : 'Mark done (archive)')}
           >
             {isArchived ? '↺' : '✓'}
           </button>
@@ -422,7 +423,7 @@ export default function SessionHeader({
                     <button
                       className="bc-nav-arrow"
                       disabled={!hasPrev}
-                      title="Previous session"
+                      {...tooltip("Previous session")}
                       aria-label="Previous session"
                       onClick={() => hasPrev && select(orderedIds[idx - 1])}
                     >
@@ -431,7 +432,7 @@ export default function SessionHeader({
                     <button
                       className="bc-nav-arrow"
                       disabled={!hasNext}
-                      title="Next session"
+                      {...tooltip("Next session")}
                       aria-label="Next session"
                       onClick={() => hasNext && select(orderedIds[idx + 1])}
                     >
@@ -474,7 +475,7 @@ export default function SessionHeader({
                         className={`bc-ctrl-btn ${toolsOpen ? 'bc-ctrl-btn-active' : ''}`}
                         onClick={() => setToolsOpen((v) => !v)}
                         aria-pressed={toolsOpen}
-                        title="Tools, slash commands, sub-agents, skills & MCP servers for this session"
+                        {...tooltip("Tools, slash commands, sub-agents, skills & MCP servers for this session")}
                       >
                         🧰 Tools
                       </button>
@@ -484,11 +485,11 @@ export default function SessionHeader({
                         className="bc-ctrl-btn"
                         onClick={() => setPromptOpen(true)}
                         disabled={!info}
-                        title={
+                        {...tooltip(
                           info
                             ? "View this session's system prompt, model & working directory"
                             : 'No session info reported yet'
-                        }
+                        )}
                       >
                         📄 Prompt
                       </button>
@@ -544,7 +545,7 @@ function HarnessMark({
 }) {
   const label = info?.label || harness
   return (
-    <span className="bc-harness-chip" title={label} aria-label={label}>
+    <span className="bc-harness-chip" {...tooltip(label)} aria-label={label}>
       {info?.image ? (
         <img className="bc-harness-chip-img" src={`${basePath}${info.image}`} alt="" />
       ) : info?.emoji ? (
@@ -570,7 +571,7 @@ function HarnessMark({
  *  and "I asked and it is down" are different facts. */
 function MachineMark({ machine, reachable }: { machine: Machine; reachable: boolean | null }) {
   return (
-    <span className="bc-machine-chip" title={machineTitle(machine, reachable)}>
+    <span className="bc-machine-chip" {...tooltip(machineTitle(machine, reachable))}>
       <span className="bc-machine-chip-emoji" aria-hidden>{machine.emoji || '🖥'}</span>
       <span className={`bc-machine-chip-dot ${reachableClass(reachable)}`} aria-hidden />
     </span>
@@ -596,7 +597,7 @@ function StartedAsChip({ principalId, pending = false }: { principalId: string; 
     <span
       className="bc-started-as"
       data-principal-id={principalId}
-      title={`${pending ? 'Will be started as' : 'Started as'} ${name} (${principalId})${detail ? ` — ${detail}` : ''}. Its grants decide what the session is offered.`}
+      {...tooltip(`${pending ? 'Will be started as' : 'Started as'} ${name} (${principalId})${detail ? ` — ${detail}` : ''}. Its grants decide what the session is offered.`)}
     >
       <span className="bc-started-as-label">{pending ? 'starts as' : 'as'}</span> {name}
     </span>
@@ -605,7 +606,7 @@ function StartedAsChip({ principalId, pending = false }: { principalId: string; 
 
 function MachineChip({ machine, reachable }: { machine: Machine; reachable: boolean | null }) {
   return (
-    <span className="bc-machine-chip" title={machineTitle(machine, reachable)}>
+    <span className="bc-machine-chip" {...tooltip(machineTitle(machine, reachable))}>
       <span className="bc-machine-chip-emoji" aria-hidden>{machine.emoji || '🖥'}</span>
       <span className="bc-machine-chip-label">{machine.name}</span>
       <span className={`bc-machine-chip-dot ${reachableClass(reachable)}`} aria-hidden />
@@ -694,13 +695,13 @@ function SessionDetailsPanel({
       {routes.effectiveConfig && (
         <div className="bc-details-row" key="effective-config">
           <dt>settings</dt>
-          <dd><Link to={`${routes.effectiveConfig}?session=${encodeURIComponent(summary.sessionId)}`} title="What this session was given, setting by setting, and which layer decided each">effective config →</Link></dd>
+          <dd><Link to={`${routes.effectiveConfig}?session=${encodeURIComponent(summary.sessionId)}`} {...tooltip("What this session was given, setting by setting, and which layer decided each")}>effective config →</Link></dd>
         </div>
       )}
       {rows.map(([label, value, mono]) => (
         <div className="bc-details-row" key={label}>
           <dt>{label}</dt>
-          <dd className={mono ? 'bc-details-mono' : undefined} title={value}>{value}</dd>
+          <dd className={mono ? 'bc-details-mono' : undefined} {...tooltip(value)}>{value}</dd>
         </div>
       ))}
     </dl>
@@ -874,12 +875,13 @@ function PermissionControls({
         disabled={busy}
         onChange={(e) => void write({ mode: e.target.value })}
         aria-label="Permission mode"
-        title={[
+        {...tooltip([
           `Permission mode: ${mode}${disableNetwork ? ' · network disabled' : ''}`,
           PERM_MODE_TITLES[mode],
         ]
           .filter(Boolean)
-          .join('\n')}
+          .join('\n')
+        )}
       >
         {options.flatMap((m, i) => {
           const option = (
@@ -901,7 +903,7 @@ function PermissionControls({
       {supportsDisableNetwork && (
         <label
           className={styles.permissionNetwork}
-          title="Block outbound network access at the sandbox layer. Takes effect on the next session spawn."
+          {...tooltip("Block outbound network access at the sandbox layer. Takes effect on the next session spawn.")}
         >
           <input
             type="checkbox"
@@ -916,7 +918,7 @@ function PermissionControls({
       {mode === 'custom' && customSchema && (
         <div
           className={styles.permissionCustom}
-          title="Raw harness-specific approval and sandbox knobs."
+          {...tooltip("Raw harness-specific approval and sandbox knobs.")}
         >
           <select
             className="bc-ctrl-select"
@@ -1002,7 +1004,7 @@ function ViewTabs({
             }
             aria-pressed={visible}
             aria-label={tab.label}
-            title={`${tab.title}\nClick: show only this · Shift-click: ${visible ? 'hide' : 'add beside'} · key ${index + 1}`}
+            {...tooltip(`${tab.title}\nClick: show only this · Shift-click: ${visible ? 'hide' : 'add beside'} · key ${index + 1}`)}
           >
             <span className={styles.viewTabLabel} aria-hidden>{tab.label}</span>
             <span className={styles.viewTabShort} aria-hidden>{tab.short}</span>

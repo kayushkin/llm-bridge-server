@@ -64,6 +64,7 @@ import { connectedServerSessionKey, readableConnectionIds, thisServerLabel, type
 import { mergeSessionsNewestFirst, sessionDayHeading, shownServerTab, type MergedSessionEntry } from '../../sidebarServerTabs'
 import type { HarnessInfo } from '../../types'
 import styles from './Chat.module.css'
+import { tooltip } from '../../tooltip'
 
 /** The seven multi-select axes chat-core's FilterState supports. Each axis is a
  *  `string[]` (empty = no filter); `machine` matches SessionSummary.instanceId and is
@@ -862,7 +863,7 @@ export default function Sidebar({
               className={styles.folderHeaderMain}
               aria-expanded={!collapsed}
               onClick={() => toggleProjectGroupCollapsed(pg.key)}
-              title={pg.project ? `${pg.label} (${pg.project.id})` : 'Sessions not filed under any project'}
+              {...tooltip(pg.project ? `${pg.label} (${pg.project.id})` : 'Sessions not filed under any project')}
             >
               <span className="bc-folder-chevron">{collapsed ? '▸' : '▾'}</span>
               <span className="bc-folder-icon">{pg.project ? '▦' : '·'}</span>
@@ -874,7 +875,7 @@ export default function Sidebar({
                 type="button"
                 className={styles.projectGroupOpen}
                 onClick={() => onOpenProjects(pg.project?.id ?? null)}
-                title={`Open ${pg.label}`}
+                {...tooltip(`Open ${pg.label}`)}
                 aria-label={`Open project ${pg.label}`}
               >
                 ↗
@@ -1054,13 +1055,13 @@ export default function Sidebar({
                 onAfterOpenSession()
               }}
               disabled={!newTarget.ready}
-              title={
+              {...tooltip(
                 !newTarget.ready
                   ? 'Loading your last-used instance…'
                   : newInstance
                     ? `New chat in ${newInstance.name}${newHarness ? ` (${newHarness.label}` : ''}${newMachine ? ` on ${newMachine.name})` : newHarness ? ')' : ''}`
                     : 'New chat'
-              }
+              )}
             >
               <span className="bc-new-session-plus" aria-hidden>+</span>
               <span className="bc-new-session-label">New</span>
@@ -1103,7 +1104,7 @@ export default function Sidebar({
               onClick={() => setNewMenu((menu) => (menu?.at === 'new-button' ? null : { scope: { kind: 'all' }, at: 'new-button' }))}
               aria-haspopup="menu"
               aria-expanded={newMenuOpen}
-              title="Pick a harness / instance"
+              {...tooltip("Pick a harness / instance")}
               aria-label="Choose harness or environment"
             >
               <span className="bc-new-session-caret" aria-hidden>▾</span>
@@ -1117,7 +1118,7 @@ export default function Sidebar({
         <button
           className="bc-sidebar-collapse-btn"
           onClick={onToggleCollapse}
-          title="Collapse sessions"
+          {...tooltip("Collapse sessions")}
           aria-label="Collapse sessions"
         >
           ◂
@@ -1158,7 +1159,7 @@ export default function Sidebar({
           value={filter.search}
           onChange={(e) => set({ search: e.target.value })}
           placeholder="Search…"
-          title="Search session names and transcripts"
+          {...tooltip("Search session names and transcripts")}
           aria-label="Search session names and transcripts"
         />
         {/* "results" is the number of rows on screen. That is deliberately NOT the
@@ -1178,7 +1179,7 @@ export default function Sidebar({
           onClick={() => setFiltersOpen((v) => !v)}
           aria-expanded={filtersOpen}
           aria-haspopup="dialog"
-          title={filterBadgeCount > 0 ? `Filters and view: ${filterBadgeCount} on` : 'Filters and view'}
+          {...tooltip(filterBadgeCount > 0 ? `Filters and view: ${filterBadgeCount} on` : 'Filters and view')}
           aria-label="Filters"
         >
           ⏷
@@ -1192,7 +1193,7 @@ export default function Sidebar({
             className={`bc-sidebar-page-btn ${workGraphOpen ? 'bc-sidebar-page-btn-selected' : ''}`}
             onClick={onOpenWorkGraph}
             aria-current={workGraphOpen || undefined}
-            title="Work graph: each repo's commit graph, colored by the agent session that made each commit"
+            {...tooltip("Work graph: each repo's commit graph, colored by the agent session that made each commit")}
             aria-label="Work graph"
           >
             ⎇
@@ -1203,7 +1204,7 @@ export default function Sidebar({
             className={`bc-sidebar-page-btn ${projectsOpen ? 'bc-sidebar-page-btn-selected' : ''}`}
             onClick={() => onOpenProjects(null)}
             aria-current={projectsOpen || undefined}
-            title="Projects: what each is for, its open cards, branches, deploys and filed sessions"
+            {...tooltip("Projects: what each is for, its open cards, branches, deploys and filed sessions")}
             aria-label="Projects"
           >
             ▦
@@ -1222,7 +1223,7 @@ export default function Sidebar({
                   className={`bc-inst-chip bc-class-chip ${groupByServer ? 'bc-inst-chip-active' : ''}`}
                   onClick={toggleGroupByServer}
                   aria-pressed={groupByServer}
-                  title="A tab per server. Off, every server's sessions share one list, newest first"
+                  {...tooltip("A tab per server. Off, every server's sessions share one list, newest first")}
                 >
                   <span className="bc-class-chip-name">by server</span>
                 </button>
@@ -1234,11 +1235,11 @@ export default function Sidebar({
                   onClick={toggleGroupByProject}
                   aria-pressed={groupByProject}
                   disabled={mergedListOn}
-                  title={
+                  {...tooltip(
                     mergedListOn
                       ? 'Projects are this server’s, so the one list of every server is not grouped by them. Turn on “by server” to group this server’s tab'
                       : 'Group the list under projects instead of folders'
-                  }
+                  )}
                 >
                   <span className="bc-class-chip-name">by project</span>
                 </button>
@@ -1248,7 +1249,7 @@ export default function Sidebar({
                 className={`bc-inst-chip bc-class-chip ${hideArchived ? 'bc-inst-chip-active' : ''}`}
                 onClick={toggleHideArchived}
                 aria-pressed={hideArchived}
-                title="Leave archived sessions out of the list"
+                {...tooltip("Leave archived sessions out of the list")}
               >
                 <span className="bc-class-chip-name">hide archived</span>
               </button>
@@ -1340,7 +1341,7 @@ export default function Sidebar({
       ) : (<>
       {projectStore.enabled && groupByProject && !mergedListOn && projectStore.error && (
         <div className={styles.projectStoreErrorRow}>
-          <span className={styles.groupByProjectError} title={projectStore.error}>
+          <span className={styles.groupByProjectError} {...tooltip(projectStore.error)}>
             project-store did not answer, so the list shows folders: {projectStore.error}
           </span>
         </div>
@@ -1562,7 +1563,7 @@ function ChipRow({
           // sidebar is one page deep until the user pages. This tooltip used to read
           // "<label> · N session(s)", which sounds like a total for the box and is
           // wrong by thousands. Name the population the number actually describes.
-          title={`${o.label} · ${o.count} of the loaded session(s)`}
+          {...tooltip(`${o.label} · ${o.count} of the loaded session(s)`)}
         >
           {/* The harness mark, mirroring the session rows: the server's logo when the
               harness registers one, else its emoji, else nothing. bridge-ui's harness
@@ -1726,7 +1727,7 @@ const SessionRow = memo(function SessionRow({
               agents group. */}
           <StatusDot
             state={displayState}
-            title={backgroundWaiting ? `${displayState} (background session — not counted as needing you)` : displayState}
+            {...tooltip(backgroundWaiting ? `${displayState} (background session — not counted as needing you)` : displayState)}
             className={backgroundWaiting ? 'bc-status-dot-background-waiting' : undefined}
           />
         </span>
@@ -1735,7 +1736,7 @@ const SessionRow = memo(function SessionRow({
         {/* Harness mark: mirror bridge-ui SessionList — the server logo image when the
             harness registers one, else its emoji, else a neutral dot. Never the literal
             harness id. */}
-        <span className="bc-session-harness" title={harnessTitle}>
+        <span className="bc-session-harness" {...tooltip(harnessTitle)}>
           {harnessInfo?.image ? (
             <img src={`${basePath}${harnessInfo.image}`} alt="" />
           ) : (
@@ -1748,7 +1749,7 @@ const SessionRow = memo(function SessionRow({
           className="bc-session-label"
         />
         {starter && (
-          <span className="bc-session-starter" title={starter.title} aria-label={starter.title} data-principal-id={starter.principalId}>
+          <span className="bc-session-starter" {...tooltip(starter.title)} aria-label={starter.title} data-principal-id={starter.principalId}>
             {starter.initials}
           </span>
         )}
@@ -1767,7 +1768,7 @@ const SessionRow = memo(function SessionRow({
               ? `Hide the ${subagentCount} sessions ${name} spawned`
               : `Show the ${subagentCount} sessions ${name} spawned`
           }
-          title={`${subagentCount} subagent session${subagentCount === 1 ? '' : 's'}`}
+          {...tooltip(`${subagentCount} subagent session${subagentCount === 1 ? '' : 's'}`)}
           onClick={() => onToggleSubagents(session.sessionId)}
         >
           <span aria-hidden>{subagentsExpanded ? '▾' : '▸'}</span>
@@ -1780,7 +1781,7 @@ const SessionRow = memo(function SessionRow({
         className="bc-session-menu-btn"
         role="button"
         tabIndex={0}
-        title={isArchived ? 'Unarchive' : 'Archive'}
+        {...tooltip(isArchived ? 'Unarchive' : 'Archive')}
         aria-label={isArchived ? 'Unarchive' : 'Archive'}
         data-archived={isArchived ? 'true' : 'false'}
         onClick={(e) => {

@@ -7,6 +7,7 @@ import { PAGE_GROUPS, activeNavEntry, groupForPath, navEntriesFor, type HostPage
 import { useMinimalChrome } from './minimal/MinimalChromeContext'
 import { ShellNavigationContext } from './shellNavigation'
 import { AwaitingReplyAlerts } from './messages/AwaitingReplyAlerts'
+import { TooltipLayer } from './TooltipLayer'
 
 interface BridgeLayoutProps {
   /** If true, include the Conformance page. Default: true. */
@@ -118,6 +119,7 @@ export function BridgeLayout({ showConformance = true, showServiceInventory = tr
         <Outlet />
       </div>
       {config.multichatBasePath && <AwaitingReplyAlerts />}
+      <TooltipLayer />
     </div>
     </ShellNavigationContext.Provider>
   )

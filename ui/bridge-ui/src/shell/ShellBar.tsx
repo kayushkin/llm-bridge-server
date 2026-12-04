@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useBridgeTheme } from './theme'
+import { tooltip } from '../tooltip'
 import styles from './ShellBar.module.css'
 
 export interface ShellBrandProps {
@@ -41,7 +42,7 @@ export function ShellControls({ onLogout }: ShellControlsProps) {
   return (
     <>
       {theme === 'zine' && <LiveStamp />}
-      <button type="button" className={`${styles.control} ${styles.logout}`} onClick={onLogout} title="Log out">
+      <button type="button" className={`${styles.control} ${styles.logout}`} onClick={onLogout} {...tooltip('Log out')} aria-label="Log out">
         <LogoutIcon />
         <span className={styles.controlLabel}>Log out</span>
       </button>
