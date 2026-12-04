@@ -1,7 +1,7 @@
 import { useBridgeConfig } from '../../context'
 import { SessionPreviewLinks } from './SessionPreviewLinks'
 import { Link } from 'react-router-dom'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   useActiveSession,
   useSessionList,
@@ -28,7 +28,6 @@ import { useBridgeMachines } from '../../useBridgeMachines'
 import { usePrincipals } from '../../usePrincipals'
 import { useInstanceReachable } from '../../useInstanceReachable'
 import { formatCost } from '../../utils'
-import { CostBreakdown } from './CostBreakdown'
 import { EditableName } from './EditableName'
 import { StatusDot } from './StatusDot'
 import { statusActivityWord } from './sessionStatusWords'
@@ -38,11 +37,14 @@ import type { Machine } from '../../types'
 import { isArchivedFolder, toBridgeSessionInfo } from './bridgeAdapters'
 import { useSelectSession } from './useSelectSession'
 import {
-  ContextRing,
-  SessionSettingsInline,
+  ModelChip,
+  SessionSettingsError,
   SessionSettingsPanel,
   type useSessionSettings,
 } from './SessionSettings'
+import { SessionUsage } from './SessionUsage'
+import { HeaderIcon } from './HeaderIcon'
+import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
 import styles from './Chat.module.css'
 import LensChip from './LensChip'
 import VibeLegendSection from './VibeLegend'
@@ -65,8 +67,8 @@ interface SessionHeaderProps {
   togglePane: (key: PaneKey) => void
   /** Shows one pane and hides the rest: a plain click on a view tab. */
   showOnlyPane: (key: PaneKey) => void
-  /** How the Turns pane draws its text — the lens chip beside the view tabs. Raw is a
-   *  mode of that pane, not a pane (see `panePersistence.ts`'s note on `PaneKey`). */
+  /** How the Turns pane draws its text — the lens chip at the top of the ⋯ menu. Raw is
+   *  a mode of that pane, not a pane (see `panePersistence.ts`'s note on `PaneKey`). */
   raw: boolean
   setRaw: (v: boolean) => void
   markdown: boolean
@@ -79,46 +81,46 @@ interface SessionHeaderProps {
 
 /** The top bar: everything the active session is, doing, and set to, on one row.
  *
- *  ## What changed, and why it is one bar now
+ *  ## One row, at every width
  *
- *  There used to be two. This header carried identity (status, name, harness, machine,
- *  cost, permission mode, Tools, Prompt, Done, nav arrows, pane toggles) and a separate
- *  `bc-controls-bar` sat between the thread and the composer carrying model, effort,
- *  Compact and Fork. Two rows of chrome for one session, and the split was historical
- *  rather than meaningful — it came from bridge-ui's own layout, where the bar predates
- *  the header.
+ *  Left to right: the status mark; the harness and the machine as one sticker; the
+ *  project the session is filed under, as a folder and its name; the session name; a
+ *  link per server the session runs; the context ring with spend beside it and Compact;
+ *  the model with its effort level; the view tabs; Done; and the ⋯ menu.
  *
- *  Merging them bought back a row of vertical space for the transcript, which is the only
- *  thing on this page anybody is actually reading.
+ *  The row never wraps and nothing on it is squeezed. The name is the one part that
+ *  gives way as the header narrows, and when it is down to a few words the other parts
+ *  fold, by the header's own width (container queries in `Chat.module.css`, which has
+ *  the order and the reasons). Words go before controls: a part first loses its text
+ *  and keeps its icon, and a control leaves the row only when the same control is in a
+ *  menu one click away. So from a 520px pane up every control is on the row or behind
+ *  one click, and none is clipped.
  *
- *  ## What stays on the row, and what went behind the caret
+ *  It used to be different. The right-hand controls wrapped inside their own box as a
+ *  last resort, which in practice doubled or tripled the header's height from the
+ *  moment the name first shortened (dash's `e2e/chat-header-overflow.spec.ts` has the
+ *  history).
  *
- *  The row carries what is worth knowing WITHOUT asking: the status dot, the session
- *  name, cost, the model picker, Compact, the view toggles, and Done. Everything else
- *  moved into the details dropdown — the harness and machine by full name, the nav
- *  arrows, the permission controls, Tools, Prompt, Fork and effort — because each is
- *  either read once or set once, and a row that shows everything shows nothing.
+ *  ## What is behind the ⋯
  *
- *  Two things deliberately survived the cull in miniature. The machine keeps its emoji
- *  and its reachability DOT, without its name: the name is what made it wide, but the dot
- *  is the only thing on screen that says the host a session is pinned to has gone away,
- *  and burying that behind a click would mean a dead session looks healthy. The harness
- *  keeps its logo for the same reason in reverse — it is already only an image, it costs
- *  16px, and it is how you tell two otherwise identical sessions apart at a glance.
+ *  What is read once or set once: how the transcript's text is drawn (markdown or
+ *  plain, and raw), the project again, the previous and next session, the machine by
+ *  name and who the session runs as, permissions, effort, Fork, the terminal mode,
+ *  Tools and Prompt, the legend for the marks beside a reply, and every field the
+ *  server holds about the session. The menu scrolls inside the window; it does not
+ *  run past its bottom edge.
  *
- *  ## The row no longer wraps
+ *  ## What the sticker keeps
  *
- *  `.bc-header-row` is `flex-wrap: wrap` in bridge-ui's stylesheet, and every chip on it
- *  is `flex-shrink: 0` while `.bc-session-name` has no `min-width: 0`. Nothing could give,
- *  so a long name pushed the right-hand cluster onto a second line and the "one bar" was
- *  two again at any realistic width. `styles.headerRow` sets `nowrap` and `styles.headerName`
- *  makes the name the single shrinkable element, so narrowing truncates the name — the one
- *  thing on the row that survives being cut short — instead of reflowing the chrome.
+ *  The machine keeps its emoji and its reachability dot without its name: the dot is
+ *  the only thing on screen that says the host a session is pinned to has gone away.
+ *  On a narrow header the emoji goes and the dot stays. The harness keeps its logo,
+ *  which is how two otherwise identical sessions are told apart at a glance.
  *
- *  ## The context readout is a ring beside the cost
+ *  ## The phone
  *
- *  `ContextRing` sits in the row, grouped with the cost chip, rather than taking a strip
- *  of its own along the bottom edge. See the note on that component. */
+ *  None of this is drawn on a phone: `.bc-workspace-minimal` hides this header, and the
+ *  chrome sheet in `BridgeChat` carries the controls there. */
 export default function SessionHeader({
   panesHidden,
   paneDrawable,
@@ -214,25 +216,13 @@ export default function SessionHeader({
   const [detailsOpenFor, setDetailsOpenFor] = useState<string | null>(null)
   const detailsOpen = detailsOpenFor !== null && detailsOpenFor === detailsKey
   const detailsRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!detailsOpen) return
-    // Closes through the setter itself rather than a wrapper: a wrapper closes over the
-    // key and is rebuilt every render, which would re-subscribe these two listeners on
-    // every render of an open panel.
-    const onDocClick = (e: MouseEvent) => {
-      if (!detailsRef.current) return
-      if (!detailsRef.current.contains(e.target as Node)) setDetailsOpenFor(null)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDetailsOpenFor(null)
-    }
-    document.addEventListener('mousedown', onDocClick)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDocClick)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [detailsOpen])
+  const detailsPanelRef = useRef<HTMLDivElement | null>(null)
+  useCloseOnOutsideOrEscape(detailsRef, detailsOpen, () => setDetailsOpenFor(null))
+  // The menu holds more than a short window has room for under the header, so it is
+  // as tall as the window leaves it and scrolls inside that.
+  const detailsHeightLeft = useHeightLeftInWindow(detailsPanelRef, detailsOpen)
+  const detailsPanelStyle: CSSProperties | undefined =
+    detailsHeightLeft !== undefined ? { maxHeight: detailsHeightLeft } : undefined
 
   // Flatten the grouped list into display order for prev/next navigation. Cheap (session
   // count), never touches transcripts.
@@ -246,22 +236,27 @@ export default function SessionHeader({
   const hasPrev = idx > 0
   const hasNext = idx >= 0 && idx < orderedIds.length - 1
 
+  const viewTabsProps = { panesHidden, paneDrawable, togglePane, showOnlyPane }
+  // Both are drawn; the header's width decides which one shows (`Chat.module.css`).
   const viewControls = (
-    <ViewTabs
-      panesHidden={panesHidden}
-      paneDrawable={paneDrawable}
-      togglePane={togglePane}
-      showOnlyPane={showOnlyPane}
-    />
+    <>
+      <ViewTabs {...viewTabsProps} />
+      <ViewTabsMenu {...viewTabsProps} />
+    </>
   )
-  const lensChip = (
-    <LensChip
-      raw={raw}
-      setRaw={setRaw}
-      rawDisabled={panesHidden.turns}
-      markdown={markdown}
-      setMarkdown={setMarkdown}
-    />
+  // How the transcript's text is drawn, as the first section of the ⋯ menu. It was a
+  // chip on the row; it is set rarely, and the row needed the room.
+  const lensSection = (
+    <div className={styles.detailsSection}>
+      <span className={styles.detailsSectionLabel}>Show the text as</span>
+      <LensChip
+        raw={raw}
+        setRaw={setRaw}
+        rawDisabled={panesHidden.turns}
+        markdown={markdown}
+        setMarkdown={setMarkdown}
+      />
+    </div>
   )
 
   const detailsToggle = (
@@ -273,7 +268,7 @@ export default function SessionHeader({
       aria-label="Session details and settings"
       {...tooltip("Session details and settings")}
     >
-      ⋯
+      <HeaderIcon name="more" />
     </button>
   )
 
@@ -291,12 +286,12 @@ export default function SessionHeader({
 
     return (
       <div className="bc-header" data-harness={pendingHarness || undefined}>
-        <div className={`bc-header-row ${styles.headerRow}`}>
+        <div className={`bc-header-row ${styles.headerRow} ${styles.sessionHeaderRow}`}>
           <StatusDot state="placeholder" title={pending ? 'New chat — not started' : 'No session'} />
-          {pendingHarness && (
-            <HarnessMark harness={pendingHarness} info={pendingHarnessInfo} basePath={basePath} />
-          )}
-          {pendingMachine && <MachineMark machine={pendingMachine} reachable={machineReachable} />}
+          <HeaderIdentity
+            harness={pendingHarness ? { name: pendingHarness, info: pendingHarnessInfo, basePath } : undefined}
+            machine={pendingMachine ? { machine: pendingMachine, reachable: machineReachable } : undefined}
+          />
           {pending ? (
             <span className={`bc-session-name ${styles.headerName}`}>
               New chat{pendingInstance ? ` — ${pendingInstance.name}` : ''}
@@ -304,19 +299,25 @@ export default function SessionHeader({
           ) : (
             <span className={`bc-session-name bc-session-name-empty ${styles.headerName}`}>—</span>
           )}
+          <SessionSettingsError controls={controls} />
           <div className={`bc-header-right ${styles.headerCluster}`}>
             {/* Model is a PRE-START setting — the whole point of resolving it before a
                 session exists is that picking it after the first send is already too
                 late. */}
-            <SessionSettingsInline settings={settings} controls={controls} />
-            <div className={styles.headerDivider} />
+            <ModelChip settings={settings} />
             {viewControls}
-          {lensChip}
             <div className={styles.headerDivider} />
             <div className="bc-details-wrap" ref={detailsRef}>
               {detailsToggle}
               {detailsOpen && (
-                <div className={styles.detailsPanel} role="dialog" aria-label="Session details">
+                <div
+                  className={`bc-header-popup ${styles.detailsPanel}`}
+                  role="dialog"
+                  aria-label="Session details"
+                  ref={detailsPanelRef}
+                  style={detailsPanelStyle}
+                >
+                  {lensSection}
                   <SessionSettingsPanel settings={settings} controls={controls} />
                   {(pendingMachine || pending?.principalId) && (
                     <div className={styles.detailsSection}>
@@ -355,13 +356,15 @@ export default function SessionHeader({
 
   return (
     <div className="bc-header" style={headerStyle} data-harness={summary.harness || undefined}>
-      <div className={`bc-header-row ${styles.headerRow}`}>
+      <div className={`bc-header-row ${styles.headerRow} ${styles.sessionHeaderRow}`}>
         <StatusDot state={state} title={stateTitle} />
 
-        {summary.harness && (
-          <HarnessMark harness={summary.harness} info={harnessInfo} basePath={basePath} />
-        )}
-        {machine && <MachineMark machine={machine} reachable={machineReachable} />}
+        <HeaderIdentity
+          harness={summary.harness ? { name: summary.harness, info: harnessInfo, basePath } : undefined}
+          machine={machine ? { machine, reachable: machineReachable } : undefined}
+        />
+
+        <SessionProjectControl sessionId={summary.sessionId} placement="row" />
 
         <EditableName
           value={summary.displayName || summary.sessionId}
@@ -369,37 +372,40 @@ export default function SessionHeader({
           className={`bc-session-name ${styles.headerName}`}
         />
 
-        {/* The gate is spend OR a ceiling, not spend alone. A capped session that has not
-            been billed for anything yet is exactly the session whose ceiling is worth
-            reading, and a `totalUsd > 0` gate hides the chip on every one of them. */}
-        {/* What the session has used, as one group: the context ring, then spend. */}
-        <span className={styles.usageGroup}>
-          <ContextRing tokens={tokens} limit={limit} pct={pct} />
-          {/* Once the detail has loaded, the chip shows on every session, even at $0.00
-              with no ceiling: its drill-down is where a ceiling is set, and a session
-              is worth capping before it has spent anything. */}
-          {(totalUsd > 0 || spendCeiling || managed) && (
-            <CostBreakdown
-              aggregate={{ totalUsd, byModel, bySource: byQuerySource }}
-              ceiling={spendCeiling}
-              ceilingEditor={managed ? {
-                spendUSD: managed.spendUsd ?? 0,
-                maxBudgetUSD: maxBudgetUsd,
-                setCeiling,
-              } : undefined}
-            />
-          )}
-        </span>
-
         <SessionPreviewLinks sessionId={summary.sessionId} />
 
-        <SessionProjectControl sessionId={summary.sessionId} />
+        {/* What the session has used, as one group: the context ring, spend, Compact.
+
+            Spend shows on spend OR a ceiling OR a loaded session, not on spend alone: a
+            capped session that has not been billed for anything yet is exactly the
+            session whose ceiling is worth reading, and the pop-up is where a ceiling is
+            set, which is worth doing before a session has spent anything.
+
+            `autoCompactThresholdTokens` is not passed: no harness reports where it
+            compacts by itself, and a notch drawn from a number made up here would mark
+            a point where nothing happens. When a session reports one, pass it here. */}
+        <SessionUsage
+          tokens={tokens}
+          limit={limit}
+          pct={pct}
+          cost={{ totalUsd, byModel, bySource: byQuerySource }}
+          showCost={totalUsd > 0 || spendCeiling !== undefined || managed !== null}
+          ceiling={spendCeiling}
+          ceilingEditor={managed ? {
+            spendUSD: managed.spendUsd ?? 0,
+            maxBudgetUSD: maxBudgetUsd,
+            setCeiling,
+          } : undefined}
+          compact={settings.hasLiveSession && settings.capabilities.has('compact')
+            ? { run: () => void controls.compact().catch(() => {}), running: controls.compacting }
+            : undefined}
+        />
+
+        <SessionSettingsError controls={controls} />
 
         <div className={`bc-header-right ${styles.headerCluster}`}>
-          <SessionSettingsInline settings={settings} controls={controls} />
-          {/* No divider before the tabs: their strip has its own border. */}
+          <ModelChip settings={settings} />
           {viewControls}
-          {lensChip}
           <div className={styles.headerDivider} />
           <button
             className={`${styles.iconButton} ${styles.iconButtonDone}`}
@@ -408,12 +414,24 @@ export default function SessionHeader({
             aria-label={isArchived ? 'Reopen (unarchive)' : 'Mark done (archive)'}
             {...tooltip(isArchived ? 'Reopen (unarchive)' : 'Mark done (archive)')}
           >
-            {isArchived ? '↺' : '✓'}
+            <HeaderIcon name={isArchived ? 'reopen' : 'check'} />
           </button>
           <div className="bc-details-wrap" ref={detailsRef}>
             {detailsToggle}
             {detailsOpen && (
-              <div className={styles.detailsPanel} role="dialog" aria-label="Session details">
+              <div
+                className={`bc-header-popup ${styles.detailsPanel}`}
+                role="dialog"
+                aria-label="Session details"
+                ref={detailsPanelRef}
+                style={detailsPanelStyle}
+              >
+                {lensSection}
+
+                {/* The row's folder is the usual way to this; it folds away on a narrow
+                    header, and this line is there at every width. */}
+                <SessionProjectControl sessionId={summary.sessionId} placement="menu" />
+
                 {/* Navigation left the row because the sidebar is already a better way to
                     reach another session on a desktop — but it is kept rather than
                     deleted, because it is the only keyboard-reachable prev/next there is. */}
@@ -524,6 +542,28 @@ export default function SessionHeader({
         <SystemPromptModal info={toBridgeSessionInfo(info)} onClose={() => setPromptOpen(false)} />
       )}
     </div>
+  )
+}
+
+/** The harness and the machine as one sticker: the harness's logo, a hairline, the
+ *  machine's emoji and its reachability dot. They were two chips; as one they take
+ *  one border and one padding, and the harness tint colors the whole. Either half may
+ *  be missing (a harness not registered, an instance with no machine), and the hairline
+ *  is drawn only between two halves. Draws nothing with neither. */
+function HeaderIdentity({
+  harness,
+  machine,
+}: {
+  harness?: { name: string; info: { label?: string; image?: string; emoji?: string } | undefined; basePath: string }
+  machine?: { machine: Machine; reachable: boolean | null }
+}) {
+  if (!harness && !machine) return null
+  return (
+    <span className={`bc-header-identity ${styles.headerIdentity}`}>
+      {harness && <HarnessMark harness={harness.name} info={harness.info} basePath={harness.basePath} />}
+      {harness && machine && <span className={styles.headerIdentityRule} aria-hidden />}
+      {machine && <MachineMark machine={machine.machine} reachable={machine.reachable} />}
+    </span>
   )
 }
 
@@ -956,61 +996,125 @@ function PermissionControls({
 
 /** What each pane's tab says and what it is for. A table rather than branches inside the
  *  map, because the set is closed (`PANE_KEYS`) and TypeScript then refuses a pane added
- *  without an entry for it. `short` is what the tab shrinks to when the header is narrow;
- *  `key` is the number key that picks it (see `usePaneKeys` in BridgeChat). */
-const PANE_TABS: Record<PaneKey, { label: string; short: string; title: string }> = {
-  turns: { label: 'Turns', short: 'T', title: 'The conversation — one row per message' },
-  timeline: { label: 'Timeline', short: 'TL', title: 'Timeline — event-granular, turn → task grouped' },
-  kanban: { label: 'Cards', short: 'C', title: 'The kanban cards linked to this session' },
-  git: { label: 'Git', short: 'G', title: 'The working tree — branch, status, staged and unstaged diffs' },
-  attach: { label: 'Terminal', short: '>_', title: 'The session terminal — pty mode only' },
+ *  without an entry for it. The pane's key is also its icon's name (`HeaderIcon`). */
+const PANE_TABS: Record<PaneKey, { label: string; title: string }> = {
+  turns: { label: 'Turns', title: 'The conversation — one row per message' },
+  timeline: { label: 'Timeline', title: 'Timeline — event-granular, turn → task grouped' },
+  kanban: { label: 'Cards', title: 'The kanban cards linked to this session' },
+  git: { label: 'Git', title: 'The working tree — branch, status, staged and unstaged diffs' },
+  attach: { label: 'Terminal', title: 'The session terminal — pty mode only' },
 }
 
-/** The view tabs: one labeled tab per pane this session can draw. A click shows that pane
- *  alone; Shift-, Ctrl- or ⌘-click adds it beside the others (or takes it away), which is
- *  how two panes end up side by side. The number keys 1–5 do the same (BridgeChat).
+type ViewTabsProps = Pick<SessionHeaderProps, 'panesHidden' | 'togglePane' | 'showOnlyPane' | 'paneDrawable'>
+
+/** The panes this session can draw, in tab order. A tab for a pane it cannot draw is a
+ *  control that does nothing; it is absent rather than disabled, because "your session
+ *  is not in pty mode" is not something a greyed-out tab can say. */
+function drawablePanes(paneDrawable: PaneDrawable): PaneKey[] {
+  return PANE_KEYS.filter((key) => key !== 'attach' || paneDrawable.attach === true)
+}
+
+/** A click shows that pane alone; with Shift, Ctrl or ⌘ it adds the pane beside the
+ *  others or takes it away, which is how two panes end up side by side. */
+function paneClick(
+  event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
+  key: PaneKey,
+  { togglePane, showOnlyPane }: Pick<ViewTabsProps, 'togglePane' | 'showOnlyPane'>,
+): void {
+  if (event.shiftKey || event.ctrlKey || event.metaKey) togglePane(key)
+  else showOnlyPane(key)
+}
+
+/** The view tabs: one tab per pane this session can draw, each an icon, and the open
+ *  ones also their word. The number keys 1–5 do the same as a click (BridgeChat).
  *
- *  They replaced a row of emoji toggles (📋 ⏱ 🗂 🌿 ⌨) that nobody could read without
- *  hovering. How the Turns pane draws its text (markdown, plain, raw) is the lens chip
- *  beside them (`LensChip`).
+ *  A closed tab is an icon alone because five words were the widest thing on the row;
+ *  the word of the open view stays so the strip still says where you are, until the
+ *  header is too narrow for it too. Every tab keeps its word in its title and its name.
  *
  *  ⚠️ The group keeps the accessible name "Pane visibility" and each tab keeps its pane's
  *  label as its name and `aria-pressed` as its state: the e2e specs and screen readers
  *  both find them that way. */
-function ViewTabs({
-  panesHidden,
-  togglePane,
-  showOnlyPane,
-  paneDrawable,
-}: Pick<SessionHeaderProps, 'panesHidden' | 'togglePane' | 'showOnlyPane' | 'paneDrawable'>) {
-  const drawable = PANE_KEYS.filter(
-    // A tab for a pane this session cannot draw is a control that does nothing. Absent
-    // rather than disabled, because "your session is not in pty mode" is not something a
-    // greyed-out tab can say (bridge-ui hides it on the same test, `attachAvailable`).
-    (key) => key !== 'attach' || paneDrawable.attach === true,
-  )
+function ViewTabs({ panesHidden, togglePane, showOnlyPane, paneDrawable }: ViewTabsProps) {
   return (
-    <div className={`bc-pane-toggles ${styles.viewTabs}`} role="group" aria-label="Pane visibility">
-      {drawable.map((key, index) => {
+    <div className={`bc-pane-toggles ${styles.paneTabs}`} role="group" aria-label="Pane visibility">
+      {drawablePanes(paneDrawable).map((key, index) => {
         const visible = !panesHidden[key]
         const tab = PANE_TABS[key]
         return (
           <button
             key={key}
             type="button"
-            className={styles.viewTab}
-            onClick={(event) =>
-              event.shiftKey || event.ctrlKey || event.metaKey ? togglePane(key) : showOnlyPane(key)
-            }
+            className={styles.paneTab}
+            onClick={(event) => paneClick(event, key, { togglePane, showOnlyPane })}
             aria-pressed={visible}
             aria-label={tab.label}
-            {...tooltip(`${tab.title}\nClick: show only this · Shift-click: ${visible ? 'hide' : 'add beside'} · key ${index + 1}`)}
+            {...tooltip(`${tab.label}: ${tab.title}\nClick: show only this · Shift-click: ${visible ? 'hide' : 'add beside'} · key ${index + 1}`)}
           >
-            <span className={styles.viewTabLabel} aria-hidden>{tab.label}</span>
-            <span className={styles.viewTabShort} aria-hidden>{tab.short}</span>
+            <HeaderIcon name={key} small />
+            <span className={styles.paneTabLabel} aria-hidden>{tab.label}</span>
           </button>
         )
       })}
     </div>
+  )
+}
+
+/** The view tabs folded into one button, for a header too narrow for the strip: the
+ *  icon of the view on screen and a caret, opening a list of the same tabs with their
+ *  words. `Chat.module.css` shows this in place of `ViewTabs` by the header's width.
+ *  A pick does what the tab does, modifier keys included, and closes the list. */
+function ViewTabsMenu({ panesHidden, togglePane, showOnlyPane, paneDrawable }: ViewTabsProps) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  useCloseOnOutsideOrEscape(wrapRef, open, () => setOpen(false))
+
+  const drawable = drawablePanes(paneDrawable)
+  const shown = drawable.filter((key) => !panesHidden[key])
+  const shownWords = shown.map((key) => PANE_TABS[key].label).join(' and ')
+  const name = shown.length ? `Views: ${shownWords} shown` : 'Views: none shown'
+
+  return (
+    <span className={`bc-pane-menu ${styles.paneMenu}`} ref={wrapRef}>
+      <button
+        type="button"
+        className={styles.paneMenuToggle}
+        onClick={() => setOpen((wasOpen) => !wasOpen)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={name}
+        {...tooltip(`${name}. Choose a view`)}
+      >
+        <HeaderIcon name={shown[0] ?? drawable[0]} small />
+        {shown.length > 1 && <span className={styles.paneMenuCount} aria-hidden>{shown.length}</span>}
+        <HeaderIcon name="caret" small />
+      </button>
+      {open && (
+        <div className={`bc-header-popup ${styles.paneMenuList}`} role="menu" aria-label="Views">
+          {drawable.map((key, index) => {
+            const visible = !panesHidden[key]
+            const tab = PANE_TABS[key]
+            return (
+              <button
+                key={key}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={visible}
+                className={styles.paneMenuItem}
+                {...tooltip(`${tab.title}\nClick: show only this · Shift-click: ${visible ? 'hide' : 'add beside'} · key ${index + 1}`)}
+                onClick={(event) => {
+                  paneClick(event, key, { togglePane, showOnlyPane })
+                  setOpen(false)
+                }}
+              >
+                <HeaderIcon name={key} small />
+                <span>{tab.label}</span>
+                <kbd className={styles.paneMenuKey} aria-hidden>{index + 1}</kbd>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </span>
   )
 }

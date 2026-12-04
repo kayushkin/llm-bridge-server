@@ -323,23 +323,41 @@
 }
 
 /* ============================================================================
-   The compact top bar.
+   The session header: one row, at every width.
 
-   Everything a session is doing lives on ONE row now — status, name, cost, the
-   model picker, the view toggles, done — with the context readout as a strip
-   across the bottom edge and everything else behind the details dropdown.
+   Left to right: status, the harness-and-machine sticker, the project folder,
+   the session name, a link per server the session runs, the context ring with
+   spend and Compact, a refused setting when there is one, then the right-hand
+   cluster: model and effort, the view tabs, Done and the ⋯ menu.
 
-   The row used to wrap to two and three lines, and the cause was not the number
-   of controls: bridge-ui's `.bc-header-row` is `flex-wrap: wrap` and every chip
-   in it carries `flex-shrink: 0`, while `.bc-session-name` has no `min-width: 0`
-   at all. So nothing could give, and a long session name pushed the whole right
-   cluster onto a second line. `.headerName` below is what fixes that — it is the
-   one element allowed to shrink, and it truncates instead of wrapping.
+   ## How it stays one row
+
+   Every part has a fixed width except the name, which truncates. So the row
+   needs no wrapping to cope with being narrow, as long as the fixed parts still
+   fit beside a readable name; and they are made to fit by FOLDING, at four
+   widths of the header itself (the container queries at the end of this block).
+   A part loses its words before it loses its place, and a control leaves the row
+   only when the same control is one click away in a menu.
+
+   ## What this replaced, and what settled it
+
+   Until 2026-12-04 the right-hand cluster was `flex-wrap: wrap` inside a
+   `nowrap` row, as a last resort against clipping: once the name reached its
+   floor, a cluster that could not wrap ran past the row's edge and its last
+   controls (Done, the ⋯ menu) were cut off and unreachable. The wrap fixed the
+   clipping and cost the height: it engaged at the pixel the name first
+   truncated, so a 810px pane drew the header 80 to 109px tall and a 520px pane
+   up to 165px, where one row is 49px. Note `5edd3f42` kept the choice open
+   between a real breakpoint, compressible cluster contents, and accepting the
+   second line. The operator chose on 2026-12-04, from drawn mockups: one row,
+   with real breakpoints AND compressible contents, and the lens chip and the
+   project picker's words moved off the row to pay for it. Dash's
+   `e2e/chat-header-overflow.spec.ts` holds the result: one row, nothing
+   clipped, every control clickable, from a 520px pane up.
    ============================================================================ */
 
-/* The row itself. `flex-wrap: nowrap` is the point of the redesign: with a
-   shrinkable name there is always something to give, so wrapping is no longer
-   how the row copes with being narrow — truncating the name is.
+/* The row itself. `flex-wrap: nowrap`: narrowing truncates the name and then
+   folds parts; it never starts a second line.
 
    ⚠️ COMPOUNDED WITH `:global(.bc-header-row)` ON PURPOSE, and every rule in this
    file that overrides a bridge-ui class has to do the same. A bare `.headerRow`
@@ -351,10 +369,16 @@
    declaration was in the bundle, and the row still wrapped.
 
    The compound selector is (0,2,0) and wins on specificity rather than on
-   ordering, which is the only version of this that survives a bundler change. */
+   ordering, which is the only version of this that survives a bundler change.
+
+   `.headerRow` is also the Projects view's title row; what only the session
+   header needs is on `.sessionHeaderRow`. */
 :global(.bc-header-row).headerRow {
   flex-wrap: nowrap;
   gap: 6px;
+}
+:global(.bc-header-row).sessionHeaderRow {
+  gap: 8px;
 }
 
 /* The one shrinkable element on the row. `min-width: 0` is not optional: a flex
@@ -366,12 +390,10 @@
    nothing here collides with it. Compounding it anyway would suggest a conflict
    that does not exist. */
 .headerName {
-  /* grow 1, SHRINK 100, basis auto. The oversized shrink factor is what orders the
-     degradation: flex distributes shrinkage in proportion to these factors, so
-     against the cluster's factor of 1 the name absorbs ~99% of every pixel lost.
-     It reaches its 3ch floor first, and only then does the cluster start to give
-     and wrap. With both at 1 they would shrink together and the controls would
-     start wrapping while the name still had room to spare. */
+  /* grow 1, SHRINK 100, basis auto. Everything else on the row is `flex: none`
+     but the refused-setting chip (`.settingsError`, shrink 1), so the large
+     factor is what makes the name give way before that chip does: flex shares
+     shrinkage out in proportion to these factors. */
   flex: 1 100 auto;
   min-width: 3ch;
   overflow: hidden;
@@ -379,61 +401,75 @@
   white-space: nowrap;
 }
 
-/* The right-hand cluster: model picker, view emojis, markdown, done, details.
-   `flex-shrink: 0` so the controls never compress into each other — the name
-   absorbs every pixel of narrowing instead.
+/* The right-hand cluster: model, view tabs, Done, the ⋯ menu. One box so the
+   group stays together at the row's right edge (`margin-left: auto` from
+   bridge-ui's `.bc-header-right`).
 
-   ⚠️ `flex-wrap: wrap` here is NOT a contradiction of the `nowrap` on the row, and
-   removing it costs three controls. The row must not wrap, because that is what
-   used to push the whole cluster onto a second line the moment a name got long.
-   But `nowrap` on its own does not mean "always fits" — it means "never wrap",
-   and once the name has shrunk to its 3ch floor a fixed-width cluster simply
-   overflows the row and is CLIPPED. Measured at 800px: `scrollWidth` 603 against
-   `clientWidth` 496, with the markdown toggle, Done and the ⋯ sitting up to 84px
-   past the edge, invisible and unclickable — including the ⋯ that is the only way
-   to reach everything already behind it.
+   It does not wrap and does not shrink. A cluster that can shrink while its
+   contents cannot just lets them hang out of its box, past the row's edge,
+   which is the clipping this header had twice. The row copes with being narrow
+   by folding parts (below), never by squeezing this box.
 
-   Clipping is strictly worse than the wrapping it replaced: a wrapped control is
-   ugly, a clipped one is gone. So the cluster wraps INTERNALLY as a last resort.
-
-   ⚠️ "Last resort" is what this was designed to be and NOT what it measures as.
-   The wrap engages at the exact pixel the name first truncates — 1290px with a
-   98-character name, 780px with a short one — and the cluster's BOX does not get
-   narrower when it does (320px either side of the threshold), so the second line
-   costs a doubled header height and buys nothing. Flex distributes shrinkage in
-   PROPORTION, so `flex-shrink: 100` on the name (below) means it shrinks 100x
-   faster, NOT that it shrinks first: the cluster always absorbs a sub-pixel share
-   the moment anything shrinks at all, and a container whose contents sit exactly
-   at max-content wraps on any share whatsoever. Measured 2026-08-07 against the
-   deployed bundle; noteboard `5edd3f42`, which needs a design call (a real
-   breakpoint, compressible cluster contents, or accepting the second line).
-   `e2e/chat-header-overflow.spec.ts` pins the part that IS settled — nothing is
-   clipped and every control stays clickable at every width from 660 to 1000px.
-
-   `justify-content: flex-end` keeps the overflow row right-aligned under the rest
-   rather than leaving it stranded in the middle of the bar.
-
-   ⚠️ COMPOUNDED, and for a reason that cost a second round of this bug: bridge-ui's
-   `.bc-header-right` sets `flex-shrink: 0`, so a bare `.headerCluster` lost the
-   tie exactly as `.headerRow` did. And `flex-shrink: 0` is precisely what makes
-   `flex-wrap` dead code here — an item that cannot shrink keeps its max-content
-   width forever, so the container is never narrow enough for its own contents to
-   wrap. The rule was present, correct, and inert; the clipping simply moved to
-   769–899px.
-
-   `flex-shrink: 1` + `min-width: 0` is what lets the row squeeze the cluster at
-   all. The name still gives way first because it carries a far larger shrink
-   factor (see `.headerName`) — flex distributes shrinkage in proportion, so a
-   factor of 100 against 1 means the name is at its floor long before the controls
-   move. */
+   ⚠️ COMPOUNDED for the same reason as `.headerRow`: bridge-ui's
+   `.bc-header-right` sets `gap` and `display` at the same specificity from a
+   stylesheet emitted later. */
 :global(.bc-header-right).headerCluster {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 4px;
-  flex-shrink: 1;
-  min-width: 0;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+/* On the session header the icon buttons are line icons, which read fainter than
+   the emoji the base style was tuned for; they sit a step brighter here. */
+.sessionHeaderRow .iconButton {
+  color: var(--text-muted);
+  opacity: 0.9;
+}
+
+/* A line icon (`HeaderIcon`): drawn in the color of the text around it. */
+.headerIcon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.headerIconSmall {
+  width: 15px;
+  height: 15px;
+}
+
+/* The harness and the machine as one sticker (`HeaderIdentity`). The two chips
+   inside keep their classes, which the reachability dot's tests and the skins
+   find them by, and lose their own borders and padding to the sticker's. */
+.headerIdentity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 24px;
+  padding: 0 7px 0 6px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--bc-harness, var(--accent)) 36%, transparent);
+  background: color-mix(in srgb, var(--bc-harness, var(--accent)) 14%, transparent);
+}
+.headerIdentity :global(.bc-harness-chip),
+.headerIdentity :global(.bc-machine-chip) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  gap: 5px;
+}
+.headerIdentityRule {
+  width: 1px;
+  height: 12px;
+  background: color-mix(in srgb, var(--bc-harness, var(--accent)) 45%, transparent);
 }
 
 /* A hairline between groups of controls that do unrelated things, so a row of
@@ -489,17 +525,14 @@
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-/* The header is a size container so the view tabs can shorten by the header's own
-   width, not the window's: a narrow chat pane beside a wide sidebar needs the short
-   tabs as much as a narrow window does. */
+/* The header is a size container, so its parts fold by the header's own width and
+   not the window's: a narrow chat pane beside a wide sidebar needs the folded
+   form as much as a narrow window does. */
 :global(.bc-header) {
   container: session-header / inline-size;
 }
 
-/* The view tabs: short words in one joined strip, the pressed ones filled. The
-   strip is the header's widest control, so below 640px of header it drops to the
-   one- or two-letter forms. Not sooner: above that the name is what gives way as the
-   header narrows, and the controls keep one width (chat-header-overflow.spec.ts). */
+/* A strip of tabs. The Projects view's landing tabs use it. */
 .viewTabs {
   display: inline-flex;
   flex-shrink: 0;
@@ -507,40 +540,263 @@
   border-radius: 7px;
   overflow: hidden;
 }
-.viewTab {
+
+/* The session header's view tabs: icons in one joined strip, the open ones filled
+   and carrying their word. */
+/* ⚠️ Compounded with `:global(.bc-pane-toggles)`, here and where the strip folds
+   away: bridge-ui's own `.bc-pane-toggles` sets `display` and `gap` at the same
+   specificity from a stylesheet emitted later, and a bare class loses that tie. */
+:global(.bc-pane-toggles).paneTabs {
+  display: inline-flex;
+  flex: none;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.paneTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 0 6px;
   height: 24px;
   border: none;
   border-left: 1px solid var(--border);
   background: none;
-  color: var(--text-dim);
+  color: var(--text-muted);
   font-size: 0.64rem;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 0.12s, background 0.12s;
 }
-.viewTab:first-child { border-left: none; }
-.viewTab:hover { color: var(--text); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.viewTab[aria-pressed='true'] {
+.paneTab:first-child { border-left: none; }
+.paneTab:hover { color: var(--text); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.paneTab[aria-pressed='true'] {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
-.viewTabShort { display: none; }
-@container session-header (max-width: 640px) {
-  .viewTabLabel { display: none; }
-  .viewTabShort { display: inline; }
-  .viewTab { padding: 0 5px; }
+/* Only an open view shows its word. */
+.paneTabLabel { display: none; }
+.paneTab[aria-pressed='true'] .paneTabLabel { display: inline; }
+
+/* The tabs folded into one button with a list under it (`ViewTabsMenu`). Hidden
+   until the header is too narrow for the strip. */
+.paneMenu {
+  position: relative;
+  display: none;
+  flex: none;
+}
+.paneMenuToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 4px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--text);
+  cursor: pointer;
+}
+.paneMenuCount {
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.paneMenuList {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  display: grid;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 45%);
+}
+.paneMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+.paneMenuItem:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.paneMenuItem[aria-checked='true'] { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.paneMenuKey {
+  margin-left: auto;
+  font-family: monospace;
+  font-size: 0.68rem;
+  color: var(--text-dim);
 }
 
-/* The usage group: the context ring and the cost chip, side by side. */
+/* A link to a server the session runs (`SessionPreviewLinks`): an eye and the
+   port. `.previewLinkBadge` is the number of servers on the eye, shown only when
+   the words are folded away. */
+.previewLink {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--accent);
+  font-family: monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.previewLink:hover { background: var(--accent); color: var(--bg); }
+.previewLinkBadge,
+.previewLinkNarrowOnly { display: none; }
+
+/* The usage group (`SessionUsage`): the context ring, spend and Compact, side by
+   side, with the pop-up both open hanging under them. */
 .usageGroup {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.usageRingButton {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.usageRingButton > .contextRing { cursor: pointer; }
+/* The pop-up keeps bridge-ui's `.bc-cost-panel` look and rows; these are what it
+   needs to scroll inside the window and to hold the meter and Compact now. */
+:global(.bc-cost-panel).usagePanel {
+  z-index: 60;
+  min-width: 260px;
+  overflow-y: auto;
+}
+.usageCompactNow {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  margin-top: 8px;
+  font-size: 0.8rem;
 }
+/* The context window as a bar: filled to what is used, with the auto-compact
+   threshold as a notch across it when the session reports one. */
+.contextMeter {
+  position: relative;
+  height: 10px;
+  margin: 2px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.contextMeterFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--context-fill);
+  border-radius: 2px;
+  background: var(--bc-harness, var(--accent));
+}
+.contextMeterNotch {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: var(--context-notch);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+}
+
+/* Spend in its short form (`ShortMoneyMark`). The cent sign and the k or M are
+   set a little apart from the digits. */
+.shortMoney {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.shortMoneyCent { margin-left: 1px; }
+.shortMoneyUnit {
+  margin-left: 0.5px;
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+.shortMoneySlash {
+  margin: 0 1px;
+  opacity: 0.55;
+}
+
+/* The model and the effort level as one chip (`ModelChip`). The native select
+   lies over the whole chip, invisible, so the chip is the picker. */
+.modelChip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+.modelChip:hover { border-color: var(--accent); }
+.modelChip:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.modelChipName {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.modelChipSelect {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+/* One bar per effort level, each taller than the last, filled up to the level
+   in force. */
+.effortBars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 12px;
+}
+.effortBars i {
+  width: 3px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+}
+.effortBars i:nth-child(1) { height: 4px; }
+.effortBars i:nth-child(2) { height: 6px; }
+.effortBars i:nth-child(3) { height: 8px; }
+.effortBars i:nth-child(4) { height: 10px; }
+.effortBars i:nth-child(5) { height: 12px; }
+.effortBars i[data-filled] { background: var(--text); }
 
 /* Done is the one icon that earns a color: it is the only control on the row
    that changes what the session IS rather than how it is displayed. */
@@ -550,10 +806,11 @@
   border-color: color-mix(in srgb, #22c55e 45%, transparent);
 }
 
-/* The model picker. Narrower than bridge-ui's 180px `.bc-ctrl-select` because it
-   now carries a short name (`opus-4.6`) rather than a full one — and it keeps the
-   full name plus the running model on its title, so nothing is lost by the
-   shortening, it just moves to the tooltip.
+/* The model picker as a plain select (`ModelPicker`), which the phone's chrome
+   sheet draws; the desktop header draws `.modelChip`. Narrower than bridge-ui's
+   180px `.bc-ctrl-select` because it carries a short name (`opus-4.6`) rather
+   than a full one — and it keeps the full name plus the running model on its
+   title, so nothing is lost by the shortening, it just moves to the tooltip.
 
    Compounded for the same reason `.headerRow` is: every property here overrides
    one `.bc-ctrl-select` also sets, at the same specificity, from a stylesheet
@@ -577,7 +834,7 @@
   max-width: 190px;
   min-width: 0;
   overflow: hidden;
-  flex-shrink: 1;
+  flex: 0 1 auto;
 }
 .settingsError > span {
   display: block;
@@ -633,6 +890,13 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Where the harness compacts by itself: a tick across the ring's stroke. Drawn
+   only when the session reports the threshold. */
+.contextRingNotch {
+  stroke: var(--text);
+  stroke-width: 1.6;
+  stroke-linecap: butt;
+}
 .contextRingWarn { color: #f59e0b; }
 .contextRingWarn .contextRingArc { stroke: #f59e0b; }
 .contextRingCrit { color: #ef4444; }
@@ -640,9 +904,10 @@
 
 /* ---- The details dropdown ----
 
-   Home for everything the top bar no longer shows: the harness and machine by
-   full name, the nav arrows, the permission controls, Tools, Prompt, Fork and
-   Effort, plus the field-by-field session detail list that was already here.
+   Home for everything the top bar does not show: how the transcript's text is
+   drawn, the project, the harness and machine by full name, the nav arrows, the
+   permission controls, Tools, Prompt, Fork and Effort, the legend for the marks
+   beside a reply, plus the field-by-field session detail list.
 
    It is a panel of CONTROLS as well as facts, which is why it is not merely the
    old `SessionDetailsPanel` with more rows: the things inside it still write. */
@@ -653,6 +918,8 @@
   z-index: 60;
   min-width: 340px;
   max-width: 460px;
+  /* The header sets a tighter `max-height` in pixels when the menu opens: the room
+     the window leaves under the menu's top edge (`useHeightLeftInWindow`). */
   max-height: 70vh;
   overflow-y: auto;
   padding: 10px 12px;
@@ -891,23 +1158,23 @@
   margin-bottom: 0;
 }
 
-/* The lens chip in the header: two halves joined into one pill beside the view tabs.
+/* The lens chip, at the top of the header's ⋯ menu: two halves joined into one pill.
    A pressed half is filled. */
 .lensChip {
   display: inline-flex;
   flex-shrink: 0;
-  height: 24px;
+  height: 26px;
   border: 1px solid var(--border);
   border-radius: 7px;
   overflow: hidden;
   box-sizing: border-box;
 }
 .lensHalf {
-  padding: 0 3px;
+  padding: 0 9px;
   border: none;
   background: none;
   font-family: monospace;
-  font-size: 0.58rem;
+  font-size: 0.72rem;
   color: var(--text-dim);
   cursor: pointer;
 }
@@ -1971,28 +2238,214 @@
   white-space: nowrap;
 }
 
-/* ---- The session header's project filing control ---- */
+/* ---- The session header's project picker (`SessionProjectControl`) ----
+   On the row: a folder, the project's name and a caret, opening a list under
+   them. In the ⋯ menu: the same button with the list opening in the menu. */
 
-.projectFiling { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.8em; }
-.projectFilingLabel { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); }
-.projectFilingPrefix { white-space: nowrap; }
-.projectFilingSelect {
-  max-width: 220px;
-  padding: 1px 4px;
-  font: inherit;
-  color: var(--text);
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
+.projectPicker {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.projectPickerToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid transparent;
   border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
-.projectFiling:not([data-filed]) .projectFilingSelect { color: var(--text-muted); border-style: dashed; }
-.projectFilingError {
-  max-width: 260px;
+.projectPickerToggle:hover,
+.projectPickerToggleOpen {
+  border-color: var(--border);
+  color: var(--text);
+}
+.projectPickerToggleOpen { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+/* Filed nowhere: the folder is there to file it, and says so quietly. */
+.projectPickerToggle:not([data-filed]) { color: var(--text-dim); font-weight: 400; }
+.projectPickerToggleName {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.projectPickerToggleCaret {
+  display: inline-flex;
+  opacity: 0.6;
+}
+.projectPickerToggleCaret svg {
+  width: 11px;
+  height: 11px;
+}
+.projectPickerPanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 45%);
+}
+.projectPickerInline {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 260px;
+}
+.projectPickerSearch {
+  flex: none;
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+}
+.projectPickerList {
+  display: grid;
+  gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.projectPickerOption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+.projectPickerOption:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.projectPickerOption[aria-selected='true'] { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.projectPickerOption:disabled { opacity: 0.5; cursor: default; }
+.projectPickerTick {
+  flex: none;
+  width: 12px;
+  text-align: center;
+}
+.projectPickerName {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.projectPickerCount {
+  flex: none;
+  font-family: monospace;
+  font-size: 0.68rem;
+  color: var(--text-dim);
+}
+.projectPickerNone {
+  margin-top: 3px;
+  border-top: 1px dashed var(--border);
+  border-radius: 0 0 6px 6px;
+  color: var(--text-muted);
+}
+.projectPickerEmpty {
+  padding: 4px 8px;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+.projectFilingError {
+  flex: none;
+  max-width: 260px;
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
   color: var(--error);
+}
+
+/* ---- The session header folding, by its own width ----
+
+   ⚠️ These rules come after every rule they override in this file, on purpose:
+   each is a bare class against a bare class, so the later one wins. Keep this
+   block below the header's own styles and the project picker's.
+
+   The widths are the header's content box, which is its pane less its side
+   padding (24 to 28px by skin). The order, widest first; each step keeps what
+   the one before it folded:
+
+   below 1080px  the project folder loses its name and caret, and is a folder.
+   below 880px   the open view tab loses its word; the model chip loses its
+                 effort bars (the level is in the chip's title and the ⋯ menu);
+                 Compact leaves the row for the ring's pop-up; the sticker loses
+                 the machine's emoji and keeps its reachability dot.
+   below 740px   the view tabs become one button with a list; a preview link
+                 loses its port and is an eye, with the number of servers as a
+                 badge when there are several.
+   below 540px   the project folder goes (Project is a line in the ⋯ menu at
+                 every width); the model chip loses its name and is an icon; the
+                 hairline before Done goes.
+
+   Measured on 2026-12-04 with a name too long to fit and up to three preview
+   links: beside a harness logo the name keeps 150px or more at 1650, 810, 690
+   and 520px panes, in every skin; beside a harness with no logo, whose sticker
+   is its name in words, it keeps about 120px in the 520px pane. */
+/* The project rules name `.projectPicker`, the row's wrapper, because the ⋯
+   menu's Project line is the same toggle inside the same container and keeps
+   its name at every width. */
+@container session-header (max-width: 1080px) {
+  .projectPicker .projectPickerToggleName,
+  .projectPicker .projectPickerToggleMore,
+  .projectPicker .projectPickerToggleCaret { display: none; }
+}
+@container session-header (max-width: 880px) {
+  .paneTab[aria-pressed='true'] .paneTabLabel,
+  .effortBars,
+  .usageCompact,
+  .headerIdentityRule,
+  .headerIdentity :global(.bc-machine-chip-emoji) { display: none; }
+  :global(.bc-header-row).sessionHeaderRow { gap: 6px; }
+  .projectPicker .projectPickerToggle { padding: 0 2px; }
+}
+@container session-header (max-width: 740px) {
+  :global(.bc-pane-toggles).paneTabs,
+  .previewLinkWords,
+  .previewLinkWideOnly { display: none; }
+  .paneMenu { display: inline-flex; }
+  .previewLinkNarrowOnly { display: inline-flex; }
+  .previewLinkBadge {
+    display: inline-block;
+    min-width: 13px;
+    height: 13px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--bg);
+    font-size: 9px;
+    line-height: 13px;
+    text-align: center;
+  }
+}
+@container session-header (max-width: 540px) {
+  .projectPicker,
+  .modelChipName,
+  .headerCluster > .headerDivider { display: none; }
+  :global(.bc-header-right).headerCluster { gap: 4px; }
 }
 
 /* A bridge brief (TurnList BridgeBriefCard): a message a service wrote into the

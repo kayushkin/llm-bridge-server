@@ -12,6 +12,8 @@ import {
 } from '@kayushkin/chat-core'
 import type { NewSessionTarget } from './useNewSessionTarget'
 import { shownSettingValue, type PendingSettingPick } from './sessionSettingPick'
+import { EFFORT_LEVELS, effortBarsFilled, effortLabel } from '../../sessionHeader'
+import { HeaderIcon } from './HeaderIcon'
 import styles from './Chat.module.css'
 
 /** The session controls, as the parent resolved them. See the note on `useSessionSettings`. */
@@ -28,8 +30,11 @@ type SessionControls = ReturnType<typeof useSessionControls>
  *
  *  The split is by REACH, not by capability:
  *
- *  - `SessionSettingsInline` is what sits on the top bar: the model picker and Compact.
- *    Those are the two a person touches mid-conversation, so they cost a click of zero.
+ *  - `ModelChip` is what sits on the desktop top bar: the model picker, with the effort
+ *    level drawn on it as bars. Compact sits beside the context ring there, in
+ *    `SessionUsage`, and a refused setting is stated by `SessionSettingsError`.
+ *  - `SessionSettingsInline` is the same three as plain controls, for the phone's
+ *    chrome sheet, where the header is not drawn.
  *  - `SessionSettingsPanel` is what sits inside the header's details dropdown: effort
  *    and Fork. Both are set once and then left alone, so they cost a click of one.
  *
@@ -37,27 +42,6 @@ type SessionControls = ReturnType<typeof useSessionControls>
  *  never a per-harness list written here — a harness that does not advertise `model`
  *  simply gets no model picker.
  */
-
-/** Format a token count the way a person reads one: `142k`, `1M`, `1.5M`.
- *
- *  Not `toLocaleString` — `142,336 / 1,000,000` is nineteen characters and this has to
- *  fit on a strip beside a session name. The full, exact pair stays on the strip's
- *  `title`, so the rounding here costs nothing a hover cannot recover.
- *
- *  Rounds rather than truncates: a window at 999,600 tokens reading `999k` and then
- *  jumping to `1M` is the honest sequence, where truncation would show `999k` for the
- *  last four hundred tokens before the limit and make a nearly-full window look like it
- *  had room. */
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) {
-    const millions = n / 1_000_000
-    // One decimal below 10M, none above — `12.3M` is noise at that size, `1.5M` is not.
-    const text = millions >= 10 ? millions.toFixed(0) : millions.toFixed(1)
-    return `${text.replace(/\.0$/, '')}M`
-  }
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`
-  return String(n)
-}
 
 /** Everything both clusters need, resolved once.
  *
@@ -291,17 +275,13 @@ function ModelPicker({ settings }: { settings: Settings }) {
   )
 }
 
-/** The always-visible cluster on the top bar: the model picker, Compact, and — only when
- *  something has just been refused — the error chip.
+/** The model picker, Compact, and — only when something has just been refused — the
+ *  error chip, as plain controls. The phone's chrome sheet draws these (`BridgeChat`);
+ *  the desktop header draws `ModelChip`, `SessionUsage`'s Compact and
+ *  `SessionSettingsError` instead.
  *
- *  Compact is icon-only now, and the percentage that used to be baked into its label has
- *  moved to the context strip along the header's bottom edge. It was on the button because
- *  there was nowhere else to put it; there is now, and a button that reports a measurement
- *  AND performs an action was doing two jobs.
- *
- *  The error chip stays inline rather than moving into the dropdown with the rest of the
- *  overflow. A refused setting is not a detail to go looking for — without it the select
- *  silently snaps back to its old value and the user is told nothing. */
+ *  A refused setting is stated beside the control, not behind a menu: without it the
+ *  select silently snaps back to its old value and the user is told nothing. */
 export function SessionSettingsInline({
   settings,
   controls,
@@ -310,7 +290,7 @@ export function SessionSettingsInline({
   controls: SessionControls
 }) {
   const { capabilities, models, hasLiveSession, anySettings } = settings
-  const { compact, compacting, error } = controls
+  const { compact, compacting } = controls
 
   if (!anySettings) return null
 
@@ -342,32 +322,92 @@ export function SessionSettingsInline({
           unbounded sentence here would shove the rest of the cluster off the edge, but a
           bounded one reads as "something was refused, and roughly what" — and the full text
           is still on `title` and `aria-label` for the rest. */}
-      {error && (
-        <span
-          className={`bc-status-chip bc-status-chip-error ${styles.settingsError}`}
-          role="status"
-          title={error}
-          aria-label={`Control error: ${error}`}
-        >
-          <span className="bc-status-chip-label">⚠ {error}</span>
-        </span>
-      )}
+      <SessionSettingsError controls={controls} />
     </>
   )
 }
 
-const EFFORT_OPTIONS = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'xhigh', label: 'XHigh' },
-  { value: 'max', label: 'Max' },
-]
+/** A setting the server refused, stated on the row. Draws nothing while there is none. */
+export function SessionSettingsError({ controls }: { controls: SessionControls }) {
+  const { error } = controls
+  if (!error) return null
+  return (
+    <span
+      className={`bc-status-chip bc-status-chip-error ${styles.settingsError}`}
+      role="status"
+      title={error}
+      aria-label={`Control error: ${error}`}
+    >
+      <span className="bc-status-chip-label">⚠ {error}</span>
+    </span>
+  )
+}
 
-/** A reported level in the same words as the options; a level the list does not know
- *  is shown as the harness sent it. */
-function effortLabel(effort: string): string {
-  return EFFORT_OPTIONS.find((option) => option.value === effort)?.label ?? effort
+/** The model and the effort level as one chip on the desktop top bar: an icon, the
+ *  model's short name, and one bar per effort level, filled up to the level in force.
+ *
+ *  The whole chip is the model picker. A native `<select>` lies over it, invisible, so
+ *  a click anywhere on the chip opens the browser's own list and the control keeps the
+ *  name "Model" for a keyboard and a screen reader. The chip shows the picked model's
+ *  short name, or, with no override set, the one the harness reports it is running;
+ *  the title says which of the two it is. See `ModelPicker` for why the short name is
+ *  never the model's full label.
+ *
+ *  The bars only show the effort level; it is changed in the ⋯ menu, like before. No
+ *  bars are drawn for a level that is not known (`effortBarsFilled`). A harness with
+ *  neither a model list nor a known effort level gets no chip. */
+export function ModelChip({ settings }: { settings: Settings }) {
+  const { capabilities, models, modelValue, chooseModel, runningModel, effortValue, reportedEffort, anySettings } = settings
+  if (!anySettings) return null
+
+  const canPickModel = capabilities.has('model') && models.length > 0
+  const effort = capabilities.has('effort') ? effortValue || reportedEffort : ''
+  const barsFilled = effortBarsFilled(effort)
+  if (!canPickModel && barsFilled === null) return null
+
+  const running = matchRunningModel(models, runningModel)
+  const picked = models.find((m) => m.value === modelValue)
+  const name = modelValue ? picked?.shortName || modelValue : running.short
+  const placeholder = running.short ? `auto (${running.short})` : 'Model'
+  // The model line names what the harness reports running, as the old picker's did,
+  // even when an override is set: the chip shows the override, and a mismatch between
+  // the two is what a reader needs the title for.
+  const modelTitle = running.short
+    ? `Model — running ${running.full}${modelValue ? '' : ' (harness default, no override set)'}`
+    : modelValue
+      ? `Model — ${picked?.label ?? modelValue}`
+      : 'Model'
+  const title = barsFilled === null ? modelTitle : `${modelTitle}\nEffort: ${effortLabel(effort)}${effortValue ? '' : ' (harness default)'}`
+
+  return (
+    <span className={`bc-header-model ${styles.modelChip}`} title={title}>
+      <HeaderIcon name="model" small />
+      {canPickModel && <span className={styles.modelChipName}>{name || 'Model'}</span>}
+      {barsFilled !== null && (
+        <span className={`bc-header-effort ${styles.effortBars}`} role="img" aria-label={`Effort ${effortLabel(effort)}`}>
+          {EFFORT_LEVELS.map((level, index) => (
+            <i key={level.value} data-filled={index < barsFilled || undefined} />
+          ))}
+        </span>
+      )}
+      {canPickModel && (
+        <select
+          className={styles.modelChipSelect}
+          value={modelValue}
+          onChange={(e) => chooseModel(e.target.value)}
+          aria-label="Model"
+          title={title}
+        >
+          <option value="">{placeholder}</option>
+          {models.map((m) => (
+            <option key={m.value} value={m.value} title={m.label}>
+              {m.shortName || m.value}
+            </option>
+          ))}
+        </select>
+      )}
+    </span>
+  )
 }
 
 /** The overflow cluster, rendered inside the header's details dropdown: reasoning effort
@@ -425,7 +465,7 @@ export function SessionSettingsPanel({
           <option value="">
             {effortValue === '' && reportedEffort ? `Default (${effortLabel(reportedEffort)})` : 'Default'}
           </option>
-          {EFFORT_OPTIONS.map((option) => (
+          {EFFORT_LEVELS.map((option) => (
             <option key={option.value} value={option.value}>{option.label}</option>
           ))}
         </select>
@@ -494,10 +534,14 @@ export function ContextRing({
   tokens,
   limit,
   pct,
+  autoCompactPercent,
 }: {
   tokens: number
   limit: number
   pct: number
+  /** Where around the ring the harness compacts by itself, 0 to 100. Only from a
+   *  threshold the session reported (`autoCompactNotch`); absent, no notch is drawn. */
+  autoCompactPercent?: number
 }) {
   if (!(tokens > 0 && limit > 0)) return null
 
@@ -510,7 +554,7 @@ export function ContextRing({
   return (
     <span
       className={`${styles.contextRing}${tone ? ` ${styles[`contextRing${tone}`]}` : ''}`}
-      title={`Context window: ${tokens.toLocaleString()} / ${limit.toLocaleString()} tokens (${pctLabel}%)`}
+      title={`Context window: ${tokens.toLocaleString()} / ${limit.toLocaleString()} tokens (${pctLabel}%)${autoCompactPercent !== undefined ? `; compacts by itself at ${autoCompactPercent.toFixed(0)}%` : ''}`}
     >
       <svg viewBox="0 0 24 24" className={styles.contextRingSvg} aria-hidden>
         <circle cx="12" cy="12" r="10" className={styles.contextRingTrack} />
@@ -523,6 +567,18 @@ export function ContextRing({
           strokeDasharray={`${(fill / 100) * circumference} ${circumference}`}
           transform="rotate(-90 12 12)"
         />
+        {autoCompactPercent !== undefined && (
+          // A short tick across the ring's stroke, turned to the threshold's place.
+          <line
+            x1="12"
+            y1="0"
+            x2="12"
+            y2="4.6"
+            className={styles.contextRingNotch}
+            data-auto-compact-percent={autoCompactPercent}
+            transform={`rotate(${(autoCompactPercent / 100) * 360} 12 12)`}
+          />
+        )}
         <text x="12" y="12" className={styles.contextRingNumber}>{pctLabel}</text>
       </svg>
       <span

@@ -67,6 +67,8 @@ import { SessionActionEntry, SessionActionInText, SessionActionsContext } from '
 import { BridgeMachines, HistoryCharts, MachineStrip } from '../src/components/machines/BridgeMachines.tsx'
 import { machineStatsOverviewPoll, peerConnectionsPoll, serverDescriptionPoll } from '../src/useMachineStats.ts'
 import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
+import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
+import { ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
 import { machineStatsFixtureFetch, machineStatsFixtureHistory, machineStatsFixtureOverview } from '../test/fixtures/machineStatsFixture.ts'
 
 let failures = 0
@@ -2092,6 +2094,28 @@ console.log('\nSessionHeader: a panel re-checks the capability its button needs'
     check('CONTROL a repaired line is found and accepted',
       repairedLines.length === 1 && repairedLines.every(line => line.includes('toolsCapabilityHeld')))
   }
+}
+
+console.log('\nSession header: the context ring and short spend')
+{
+  // Nothing reports an auto-compact threshold today, so the ring must draw no notch
+  // unless it is handed one: a made-up notch marks a point where nothing happens.
+  const plain = renderToStaticMarkup(h(ContextRing, { tokens: 250000, limit: 1000000, pct: 25 }))
+  check('the ring draws no auto-compact notch when none is reported', !plain.includes('data-auto-compact-percent'), plain)
+  check('the ring\'s title is the context reading alone', plain.includes('title="Context window: 250,000 / 1,000,000 tokens (25%)"'), plain)
+  const notched = renderToStaticMarkup(h(ContextRing, { tokens: 250000, limit: 1000000, pct: 25, autoCompactPercent: 84 }))
+  check('the ring draws the notch at a reported threshold', notched.includes('data-auto-compact-percent="84"'), notched)
+  check('the ring\'s title then says where it compacts by itself', notched.includes('compacts by itself at 84%'), notched)
+  // Control: a ring with no reading draws nothing at all.
+  check('CONTROL the ring draws nothing without a reading', renderToStaticMarkup(h(ContextRing, { tokens: 0, limit: 0, pct: 0 })) === '')
+}
+{
+  const text = (usd) => renderToStaticMarkup(h(ShortMoneyMark, { usd })).replace(/<[^>]+>/g, '')
+  check('short spend under a dollar is whole cents', text(0.62) === '62¢', text(0.62))
+  check('short spend from a dollar up is whole dollars', text(12.06) === '$12', text(12.06))
+  check('short spend from a thousand up is in k', text(1234) === '$1.2k', text(1234))
+  const cents = renderToStaticMarkup(h(ShortMoneyMark, { usd: 0.05 }))
+  check('the cent sign is its own element for a skin to draw', /class="bc-short-money-cent[^"]*">¢</.test(cents), cents)
 }
 
 console.log('BridgePeers — the page before anything loads')

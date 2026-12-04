@@ -13,10 +13,10 @@ interface LensChipProps {
   setMarkdown: (markdown: boolean) => void
 }
 
-/** How the Turns pane draws its text, as one small chip in the header beside the view
- *  tabs: the left half flips markdown and plain text, the right half turns the raw audit
- *  view on and off. It is drawn as one joined chip, apart from the tabs, so it does not
- *  read as two more panes.
+/** How the Turns pane draws its text, as one joined chip at the top of the header's ⋯
+ *  menu: the left half flips markdown and plain text, the right half turns the raw audit
+ *  view on and off. It sat on the header row beside the view tabs until the row was
+ *  made to stay one line at every width; it is set rarely, so it went behind the menu.
  *
  *  The two halves stay separate buttons because they are different kinds of choice:
  *  markdown is a saved preference (`threadPersistence.ts`), raw is a look you take and
@@ -36,7 +36,7 @@ export default function LensChip({ raw, setRaw, rawDisabled, markdown, setMarkdo
         aria-label={markdown ? 'Rendering markdown' : 'Rendering plain text'}
         title={markdown ? 'Rendering markdown — click for plain text' : 'Plain text — click for markdown'}
       >
-        {markdown ? 'MD' : 'TXT'}
+        {markdown ? 'Markdown' : 'Plain text'}
       </button>
       <button
         type="button"
@@ -53,7 +53,7 @@ export default function LensChip({ raw, setRaw, rawDisabled, markdown, setMarkdo
             : 'Collapsed view — duplicates hidden. Click for raw: every entry, with source + eventId'
         }
       >
-        RAW
+        Raw
       </button>
     </span>
   )

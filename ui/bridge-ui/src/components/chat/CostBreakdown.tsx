@@ -45,7 +45,7 @@ export interface SpendCeiling {
 // ceilingTone grades spend against the ceiling for the chip's color.
 // Matches the context-tokens thresholds SessionHeader already uses, so the
 // two budget-ish readouts in the header change color on the same scale.
-function ceilingTone(spendUSD: number, maxBudgetUSD: number): '' | 'warn' | 'crit' {
+export function ceilingTone(spendUSD: number, maxBudgetUSD: number): '' | 'warn' | 'crit' {
   if (maxBudgetUSD <= 0) return ''
   const pct = (spendUSD / maxBudgetUSD) * 100
   if (pct >= 90) return 'crit'
@@ -243,7 +243,7 @@ export function CostBreakdown({ rows, fallbackTotalUSD = 0, fallbackTitle, aggre
 // two figures answer different questions and can hold different numbers:
 // this one is what the server compares, that one is what the session has
 // been billed for as best the client can tell.
-function CeilingPanelRows({ ceiling }: { ceiling?: SpendCeiling }) {
+export function CeilingPanelRows({ ceiling }: { ceiling?: SpendCeiling }) {
   if (!ceiling) return null
   const remaining = ceiling.maxBudgetUSD - ceiling.spendUSD
   return (
@@ -418,7 +418,7 @@ function latestApiSpend(rows: LogRow[]): APISpendTotalEvent | null {
   return null
 }
 
-function mapEntriesSortedDesc(m: Record<string, number> | undefined): Array<[string, number]> {
+export function mapEntriesSortedDesc(m: Record<string, number> | undefined): Array<[string, number]> {
   if (!m) return []
   return Object.entries(m).sort((a, b) => b[1] - a[1])
 }

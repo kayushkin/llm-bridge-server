@@ -1,26 +1,56 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { useProjectStore } from '../../useProjectStore'
-import { projectPathName, projectTree, sessionFilings } from '../../projects'
+import { projectPathName, projectTree, sessionFilings, sessionsFiledByProject } from '../../projects'
+import { projectPickerRows } from '../../sessionHeader'
+import { HeaderIcon } from './HeaderIcon'
+import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
 import styles from './Chat.module.css'
 
-// The session header's "Project: <name> ▾": which project the open session is
-// filed under in project-store, and a picker that files it, moves it, or takes
-// it out. Moving writes the new link before deleting the old one, so a refusal
-// leaves the session where it was; the refusal is shown verbatim. Drawn only
-// when the host proxies project-store.
+// Which project the open session is filed under in project-store, and the
+// picker that files it, moves it, or takes it out. It is drawn twice: in the
+// header row as a folder and the project's name before the session name, and
+// as a Project line in the header's ⋯ menu, which is there at every width
+// while the row's copy folds to the folder alone and then away. Either opens
+// the same list: a search box, every project with the number of sessions
+// filed under it, and "No project". Moving writes the new link before deleting
+// the old one, so a refusal leaves the session where it was; the refusal is
+// shown verbatim. Drawn only when the host proxies project-store.
 
 /** The picker's value for "filed nowhere". No project id is empty. */
 const NOT_FILED = ''
 
-export function SessionProjectControl({ sessionId }: { sessionId: string }): JSX.Element | null {
+export function SessionProjectControl({
+  sessionId,
+  placement,
+}: {
+  sessionId: string
+  /** `row`: the folder before the session name, its list in a pop-up under it.
+   *  `menu`: the Project line of the ⋯ menu, its list opening in the menu. */
+  placement: 'row' | 'menu'
+}): JSX.Element | null {
   const { enabled, loaded, projects, sessionLinks, moveSession } = useProjectStore()
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const close = () => {
+    setOpen(false)
+    setSearch('')
+  }
+  // The menu's list is part of the menu, which closes itself.
+  useCloseOnOutsideOrEscape(wrapRef, open && placement === 'row', close)
+  const heightLeft = useHeightLeftInWindow(panelRef, open && placement === 'row')
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const tree = useMemo(() => projectTree(projects), [projects])
   const filings = useMemo(() => sessionFilings(sessionLinks).get(sessionId) ?? [], [sessionLinks, sessionId])
+  const rows = useMemo(
+    () => projectPickerRows(tree, sessionsFiledByProject(sessionLinks), search),
+    [tree, sessionLinks, search],
+  )
 
   if (!enabled || !loaded) return null
 
@@ -30,40 +60,108 @@ export function SessionProjectControl({ sessionId }: { sessionId: string }): JSX
     ? `Filed under ${filedUnder.map((p) => `${projectPathName(p, projectsById)} (${p.id})`).join(', ')}. Pick another project to move it.`
     : 'File this session under a project'
 
-  const onChange = (next: string) => {
+  const choose = (next: string) => {
+    if (next === current) {
+      close()
+      return
+    }
     setSaving(true)
     setError(null)
     moveSession(sessionId, next === NOT_FILED ? null : next)
+      .then(close)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setSaving(false))
   }
 
-  return (
-    <span className={styles.projectFiling} data-filed={filedUnder.length > 0 || undefined}>
-      <label className={styles.projectFilingLabel} title={title}>
-        {filedUnder.length > 0 && <span className={styles.projectFilingPrefix}>Project:</span>}
-        <select
-          className={styles.projectFilingSelect}
-          value={current}
+  const list = open && (
+    <div
+      ref={panelRef}
+      className={placement === 'row' ? `bc-header-popup ${styles.projectPickerPanel}` : styles.projectPickerInline}
+      role="dialog"
+      aria-label="File this session under a project"
+      style={placement === 'row' && heightLeft !== undefined ? { maxHeight: heightLeft } : undefined}
+    >
+      <input
+        className={styles.projectPickerSearch}
+        type="search"
+        placeholder="Find a project…"
+        aria-label="Find a project"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        autoFocus={placement === 'row'}
+      />
+      <div className={styles.projectPickerList} role="listbox" aria-label="Projects">
+        {rows.map((row) => (
+          <button
+            key={row.project.id}
+            type="button"
+            role="option"
+            aria-selected={row.project.id === current}
+            className={styles.projectPickerOption}
+            style={{ paddingLeft: 8 + row.depth * 14 }}
+            disabled={saving}
+            title={`${projectPathName(row.project, projectsById)} (${row.project.id})`}
+            onClick={() => choose(row.project.id)}
+          >
+            <span className={styles.projectPickerTick} aria-hidden>{row.project.id === current ? '✓' : ''}</span>
+            <span className={styles.projectPickerName}>{row.name}</span>
+            <span className={styles.projectPickerCount} title={`${row.sessionCount} sessions filed here`}>{row.sessionCount}</span>
+          </button>
+        ))}
+        {rows.length === 0 && <div className={styles.projectPickerEmpty}>No project matches.</div>}
+        <button
+          type="button"
+          role="option"
+          aria-selected={current === NOT_FILED}
+          className={`${styles.projectPickerOption} ${styles.projectPickerNone}`}
           disabled={saving}
-          onChange={(e) => onChange(e.target.value)}
-          aria-label="Project this session is filed under"
+          onClick={() => choose(NOT_FILED)}
         >
-          <option value={NOT_FILED}>{filedUnder.length ? 'Not filed (take it out)' : 'File under project…'}</option>
-          {tree.map(({ project, depth }) => (
-            <option key={project.id} value={project.id}>
-              {'  '.repeat(depth)}
-              {project.name}
-            </option>
-          ))}
-        </select>
-        {filedUnder.length > 1 && <span className={styles.projectFilingPrefix}>+{filedUnder.length - 1}</span>}
-      </label>
+          <span className={styles.projectPickerTick} aria-hidden>{current === NOT_FILED ? '✓' : ''}</span>
+          <span className={styles.projectPickerName}>{filedUnder.length ? 'No project (take it out)' : 'No project'}</span>
+        </button>
+      </div>
       {error && (
-        <span className={styles.projectFilingError} role="alert" title={error}>
+        <div className={styles.projectFilingError} role="alert" title={error}>
           {error}
-        </span>
+        </div>
       )}
+    </div>
+  )
+
+  const name = filedUnder[0]?.name ?? 'No project'
+  const toggle = (
+    <button
+      type="button"
+      className={`${styles.projectPickerToggle}${open ? ` ${styles.projectPickerToggleOpen}` : ''}`}
+      data-filed={filedUnder.length > 0 || undefined}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-label={`Project this session is filed under: ${name}`}
+      title={title}
+      disabled={saving}
+      onClick={() => (open ? close() : setOpen(true))}
+    >
+      <HeaderIcon name="folder" small />
+      <span className={styles.projectPickerToggleName}>{name}</span>
+      {filedUnder.length > 1 && <span className={styles.projectPickerToggleMore}>+{filedUnder.length - 1}</span>}
+      <span className={styles.projectPickerToggleCaret}><HeaderIcon name="caret" small /></span>
+    </button>
+  )
+
+  if (placement === 'menu') {
+    return (
+      <div className={styles.detailsSection}>
+        <span className={styles.detailsSectionLabel}>Project</span>
+        {toggle}
+        {list}
+      </div>
+    )
+  }
+  return (
+    <span className={`bc-header-project ${styles.projectPicker}`} ref={wrapRef}>
+      {toggle}
+      {list}
     </span>
   )
 }

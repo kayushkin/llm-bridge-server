@@ -290,7 +290,8 @@
 }
 @keyframes zineCaret { 50% { opacity: 0; } }
 
-/* The header's view tabs: cassette labels in one strip, the playing ones pink. */
+/* The header's view tabs: cassette labels in one strip, each an icon, the playing ones
+   pink and carrying their word. */
 [data-theme="zine"] .bc-pane-toggles { border: 2px solid var(--zine-ink); border-radius: 3px; box-shadow: 2px 2px 0 var(--zine-ink); }
 [data-theme="zine"] .bc-pane-toggles button {
   font-family: 'Archivo Black', sans-serif;
@@ -298,14 +299,15 @@
   /* Archivo Black runs wide; a size down keeps the strip as wide as bridge-ui's own. */
   font-size: 0.58rem;
   letter-spacing: 0;
-  padding: 0 4px;
+  padding: 0 6px;
   color: var(--zine-ink);
   border-left-color: var(--zine-ink);
 }
 [data-theme="zine"] .bc-pane-toggles button[aria-pressed="true"] { background: var(--zine-pink-light); }
 [data-theme="zine"] .bc-pane-toggles button:hover { background: color-mix(in srgb, var(--zine-pink-light) 50%, transparent); }
 
-/* The context ring draws in pink ink; the lens chip is a small ink-edged label. */
+/* The context ring draws in pink ink; the lens chip, in the header's ⋯ menu, is a small
+   ink-edged label. */
 [data-theme="zine"] .bc-header circle[data-fill] { stroke: var(--zine-pink); }
 [data-theme="zine"] [aria-label="How the text is drawn"] { border: 1.5px solid var(--zine-ink); opacity: 1; }
 [data-theme="zine"] [aria-label="How the text is drawn"] button { color: var(--zine-ink); font-family: 'Space Mono', monospace; }
@@ -483,6 +485,80 @@
   padding: 1px 6px;
 }
 [data-theme="zine"] .bc-header circle[data-fill] { stroke-width: 3; }
+/* The cent sign is set in the headline face, in orange, a little raised; the k and
+   the M are small and quiet beside the digits. */
+[data-theme="zine"] .bc-header .bc-short-money-cent {
+  font-family: 'Archivo Black', sans-serif;
+  font-weight: 400;
+  font-size: 1.05em;
+  color: var(--zine-orange-dark);
+  transform: translateY(-0.12em);
+}
+[data-theme="zine"] .bc-header .bc-short-money-unit { color: var(--text-muted); opacity: 1; }
+/* The harness and the machine share one sticker. */
+[data-theme="zine"] .bc-header-identity { border-width: 1.5px; }
+/* The project before the name: quiet words until it is open. */
+[data-theme="zine"] .bc-header-project > button { border-width: 1.5px; border-radius: 3px; font-weight: 700; }
+[data-theme="zine"] .bc-header-project > button[aria-expanded="true"] {
+  border-color: var(--zine-ink);
+  background: var(--zine-pink-light);
+  color: var(--zine-ink-dark);
+}
+/* A server the session runs: an orange-edged label with an eye. */
+[data-theme="zine"] .bc-header-preview {
+  border: 1.5px solid var(--zine-orange-dark);
+  border-radius: 3px;
+  background: var(--zine-cream);
+  font-family: 'Space Mono', monospace;
+}
+[data-theme="zine"] .bc-header-preview:hover { background: var(--zine-orange-dark); color: var(--zine-cream); }
+/* The ring, spend and Compact sit in one soft-edged tray while there is room for it. */
+[data-theme="zine"] .bc-header-usage {
+  height: 28px;
+  padding: 0 4px 0 2px;
+  border: 1.5px solid color-mix(in srgb, var(--zine-ink) 22%, var(--zine-paper));
+  border-radius: 15px 4px 4px 15px;
+  background: color-mix(in srgb, var(--zine-cream) 70%, transparent);
+}
+@container session-header (max-width: 880px) {
+  [data-theme="zine"] .bc-header-usage { height: auto; padding: 0; border: 0; background: none; }
+}
+@container session-header (max-width: 540px) {
+  [data-theme="zine"] .bc-header .bc-cost { padding: 0 1px; border: 0; background: none; }
+}
+/* The model and its effort bars: an ink-edged label. */
+[data-theme="zine"] .bc-header-model {
+  border: 1.5px solid var(--zine-ink);
+  border-radius: 3px;
+  background: var(--zine-cream);
+  color: var(--zine-ink);
+  font-family: 'Space Mono', monospace;
+  font-weight: 700;
+}
+[data-theme="zine"] .bc-header-effort i { background: color-mix(in srgb, var(--zine-ink) 22%, var(--zine-cream)); }
+[data-theme="zine"] .bc-header-effort i[data-filled] { background: var(--zine-ink); }
+/* Done and the menu button are plain ink. */
+[data-theme="zine"] .bc-header-right > button,
+[data-theme="zine"] .bc-header-right > .bc-details-wrap > button,
+[data-theme="zine"] .bc-header-usage > button:not(.bc-cost) { color: var(--zine-ink); opacity: 1; }
+/* The view tabs folded into one button: the same cassette label, with its list. */
+[data-theme="zine"] .bc-pane-menu > button {
+  height: 26px;
+  border: 2px solid var(--zine-ink);
+  border-radius: 3px;
+  box-shadow: 2px 2px 0 var(--zine-ink);
+  background: var(--zine-pink-light);
+  color: var(--zine-ink);
+}
+/* What opens under the header: a card with a hard shadow. */
+[data-theme="zine"] .bc-header .bc-header-popup {
+  border: 2px solid var(--zine-ink);
+  border-radius: 5px;
+  box-shadow: 4px 4px 0 var(--zine-ink);
+  background: var(--zine-cream);
+}
+[data-theme="zine"] .bc-header .bc-header-popup [aria-selected="true"],
+[data-theme="zine"] .bc-header .bc-header-popup [aria-checked="true"] { background: var(--zine-pink-light); }
 
 /* ---------- sidebar ----------
    Folder headers are masking-tape labels; rows are ruled like a ledger; the open

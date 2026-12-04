@@ -1269,9 +1269,9 @@
   border-radius: 3px;
   font-weight: 500;
 }
-/* A link to the Previews page for a server an agent is running: on a Bash
-   call that names its local URL (BashRenderer), and in the session header
-   (SessionPreviewLinks). */
+/* A link to the Previews page for a server an agent is running, on a Bash
+   call that names its local URL (BashRenderer). The session header's links
+   are an eye and the port, styled in Chat.module.css (SessionPreviewLinks). */
 .bc-tool-preview-link {
   font-size: 0.65rem;
   padding: 0.1rem 0.4rem;
