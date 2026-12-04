@@ -847,6 +847,21 @@ func (s *Store) ReviewClassificationDecision(boardID, decisionID, reviewerPrinci
 	var result *model.ClassificationReviewResult
 	created := false
 	err := s.db.writeImmediately(func(run executor) error {
+		var err error
+		result, created, err = reviewClassificationDecisionIn(run, boardID, decisionID, reviewerPrincipalID, request)
+		return err
+	})
+	return result, created, err
+}
+
+// reviewClassificationDecisionIn is ReviewClassificationDecision's work on
+// run, a transaction that already holds the store's write lock. An accepted
+// labels suggestion calls it too, so the review and the suggestion's own
+// change of state commit together.
+func reviewClassificationDecisionIn(run executor, boardID, decisionID, reviewerPrincipalID string, request model.ClassificationReviewRequest) (*model.ClassificationReviewResult, bool, error) {
+	var result *model.ClassificationReviewResult
+	created := false
+	err := func() error {
 		encodedRequest, err := json.Marshal(request)
 		if err != nil {
 			return err
@@ -964,7 +979,7 @@ func (s *Store) ReviewClassificationDecision(boardID, decisionID, reviewerPrinci
 		created = true
 		result = &model.ClassificationReviewResult{Review: review, Labels: *after}
 		return nil
-	})
+	}()
 	return result, created, err
 }
 

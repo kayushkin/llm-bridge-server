@@ -1,9 +1,11 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	issuecontent "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuecontent"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/items"
@@ -75,6 +77,20 @@ func (content kanbanIssueContent) GetItem(id string) (issuecontent.Item, error) 
 		return nil, issueContentCallError("GET /items/{id}", id, err)
 	}
 	return opaqueItem(item)
+}
+
+// LockItemInTransaction locks an issue's content row inside a transaction of
+// the issues module and answers its version and the content as it is.
+func (content kanbanIssueContent) LockItemInTransaction(transaction *sql.Tx, id string) (time.Time, issuecontent.Item, error) {
+	item, err := content.issues.LockInTransaction(transaction, id)
+	if err != nil {
+		return time.Time{}, nil, issueContentCallError("locking an item", id, err)
+	}
+	opaque, err := opaqueItem(item)
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	return item.UpdatedAt, opaque, nil
 }
 
 func (content kanbanIssueContent) PatchItem(id string, patch map[string]any) (issuecontent.Item, error) {

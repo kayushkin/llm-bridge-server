@@ -213,6 +213,20 @@ func (p pool) writeImmediately(work func(executor) error) error {
 	})
 }
 
+// writeImmediatelyExposingTransaction is writeImmediately for work that must
+// also read or lock a row another store keeps in this same database: work
+// gets the transaction itself beside the executor over it, to hand to that
+// store. Everything either does commits or rolls back together.
+func (p pool) writeImmediatelyExposingTransaction(work func(transaction *sql.Tx, run executor) error) error {
+	return postgresstorage.InTransaction(context.Background(), p.database, func(transaction *sql.Tx) error {
+		run := postgresExecutor{transaction}
+		if _, err := run.Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`, writeLockKey); err != nil {
+			return fmt.Errorf("taking the store's write lock: %w", err)
+		}
+		return work(transaction, run)
+	})
+}
+
 // isUniqueViolation reports whether err is Postgres refusing a write for the
 // unique index named constraint.
 func isUniqueViolation(err error, constraint string) bool {

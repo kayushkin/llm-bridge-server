@@ -642,6 +642,15 @@ func (s *Store) ListRevisions(itemID string, limit, offset int) ([]*model.Revisi
 	return revisions, rows.Err()
 }
 
+// LockItemInTransaction reads a live item inside transaction, which the caller
+// began on this store's own database, and locks its row until that
+// transaction ends. A caller that must write something of its own only while
+// the item is still at one version reads the version here and writes in the
+// same transaction: no update of the item can land in between.
+func (s *Store) LockItemInTransaction(transaction *sql.Tx, id string) (*model.Item, error) {
+	return getItem(transaction, id, false, true)
+}
+
 func (s *Store) UpdateItem(id string, req *model.UpdateItemRequest) (*model.Item, error) {
 	var updated *model.Item
 	err := s.inTransaction(func(tx *sql.Tx) error {

@@ -21,6 +21,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/principalstore"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/referencestore"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/suggestiongeneration"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/timeaccounting"
 )
 
@@ -50,6 +51,13 @@ type API struct {
 	// files is file-store, which owns uploaded bytes. Nil until SetFileStore is
 	// called, and then every attachment route answers 503; see attachments.go.
 	files filestore.Files
+	// suggestionOperations runs the model that writes a suggestion. Nil until
+	// SetSuggestionGeneration is called, and then asking for one answers 503.
+	suggestionOperations suggestiongeneration.Operations
+	// cardContentLocker locks a card's content while a suggestion is
+	// accepted. Nil until SetCardContentLocker is called, and then accepting
+	// one answers 503; see suggestions.go.
+	cardContentLocker issuecontent.VersionLocker
 }
 
 // New builds the API over its store and the owners it asks. What the process
@@ -101,6 +109,11 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("/tickets", a.listTickets)
 	mux.HandleFunc("/ticket-channels", a.ticketChannels)
 	mux.HandleFunc("/ticket-lifecycle-states", a.ticketLifecycleStates)
+
+	// suggestions: one by id with its accept and dismiss (a card's list is
+	// under /cards/:id), and the vocabulary of kinds and states
+	mux.HandleFunc("/suggestions/", a.suggestionScoped)
+	mux.HandleFunc("/suggestion-kinds", a.suggestionKinds)
 
 	// note vocabulary: who a note may be written for
 	mux.HandleFunc("/note-visibilities", a.noteVisibilities)
@@ -836,6 +849,11 @@ func (a *API) cardScoped(w http.ResponseWriter, r *http.Request) {
 	case "ticket":
 		a.cardTicket(w, r, cardID)
 		return
+	case "suggestions":
+		if len(parts) == 2 {
+			a.cardSuggestions(w, r, cardID)
+			return
+		}
 	case "time-entries":
 		if len(parts) == 2 {
 			a.cardTimeEntries(w, r, cardID)

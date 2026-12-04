@@ -28,6 +28,8 @@ type Config struct {
 	// them. Read them at the time of use from Settings, never from here.
 	OneShotInstanceByProvider     map[string]string
 	OperationsCompletionModelRole string
+	// IssuesSuggestionsModelRole seeds issues.suggestions.model_role.
+	IssuesSuggestionsModelRole string
 	// SessionActionsReviewModelRole seeds session_actions.review_model_role.
 	SessionActionsReviewModelRole string
 	// ImageGenerationInstanceID seeds image_generation.instance_id.
@@ -382,6 +384,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		OperationsLeaseDuration:               settings.Duration("operations.lease_duration"),
 		OneShotInstanceByProvider:             settings.StringMap(SettingOneShotInstanceByProvider),
 		OperationsCompletionModelRole:         settings.ModelRole(SettingOperationsCompletionModelRole),
+		IssuesSuggestionsModelRole:            settings.ModelRole(SettingIssuesSuggestionsModelRole),
 		SessionActionsReviewModelRole:         settings.ModelRole(SettingSessionActionsReviewModelRole),
 		ImageGenerationInstanceID:             settings.String(SettingImageGenerationInstanceID),
 		SessionRenamerModelRole:               settings.ModelRole(SettingSessionRenamerModelRole),

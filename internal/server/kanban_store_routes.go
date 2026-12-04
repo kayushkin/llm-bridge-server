@@ -98,6 +98,10 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 	// enabled.
 	api.SetReferenceStore(kanbanReferenceTypes{server: s})
 	api.SetFileStore(kanbanFileStore{server: s})
+	// A suggestion is written by an operation of this server and accepted
+	// under a lock on the card's content, which the same module keeps.
+	api.SetSuggestionGeneration(issuesSuggestionOperations{server: s})
+	api.SetCardContentLocker(content)
 	if owners.MessageTriggersEnabled {
 		api.SetMessageSender(issuesmultichat.NewInProcess(inprocesshttp.BaseURL, s.multichatInProcessClient(60*time.Second)))
 	}
@@ -148,7 +152,8 @@ func (s *Server) serveKanbanStore(w http.ResponseWriter, r *http.Request, mountP
 	}
 	var caller issuesapi.Caller
 	if principalID, identified := requestcaller.PrincipalIdentityOfRequest(r); identified {
-		caller = issuesapi.Caller{PrincipalID: principalID}
+		verified, _ := requestcaller.FromRequest(r)
+		caller = issuesapi.Caller{PrincipalID: principalID, SessionAgentOfSessionID: verified.SessionAgentTokenOfSessionID}
 	} else if s.requestIsTheInternalServiceActingAsItself(r) {
 		caller = issuesapi.Caller{InternalService: true}
 	} else {

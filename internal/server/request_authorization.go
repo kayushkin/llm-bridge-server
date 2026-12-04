@@ -261,6 +261,7 @@ func (s *Server) authorizeAndServe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	caller.LoginSessionID = loginSessionID
+	caller.SessionAgentTokenOfSessionID = sessionAgentTokenSessionID
 	s.serveAsCaller(w, r, pattern, rule, caller)
 }
 

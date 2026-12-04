@@ -17,6 +17,9 @@ const (
 	testPrincipalIDHeader  = "X-Principal-Id"
 	testServiceTokenHeader = "X-Kanban-Store-Service-Token"
 	testServiceToken       = "service-token-that-is-at-least-32-characters"
+	// testSessionAgentHeader, beside a principal id, makes the caller the agent
+	// of the session it names, acting as that principal.
+	testSessionAgentHeader = "X-Test-Session-Agent-Of-Session"
 )
 
 func callerFromTestHeaders(handler http.Handler) http.Handler {
@@ -26,6 +29,8 @@ func callerFromTestHeaders(handler http.Handler) http.Handler {
 		r = r.Clone(r.Context())
 		r.Header.Del(testServiceTokenHeader)
 		r.Header.Del(testPrincipalIDHeader)
+		sessionID := r.Header.Get(testSessionAgentHeader)
+		r.Header.Del(testSessionAgentHeader)
 		switch {
 		case token != "":
 			if subtle.ConstantTimeCompare([]byte(token), []byte(testServiceToken)) != 1 {
@@ -34,7 +39,7 @@ func callerFromTestHeaders(handler http.Handler) http.Handler {
 			}
 			r = r.WithContext(api.ContextWithCaller(r.Context(), api.Caller{InternalService: true}))
 		case principalID != "":
-			r = r.WithContext(api.ContextWithCaller(r.Context(), api.Caller{PrincipalID: principalID}))
+			r = r.WithContext(api.ContextWithCaller(r.Context(), api.Caller{PrincipalID: principalID, SessionAgentOfSessionID: sessionID}))
 		}
 		handler.ServeHTTP(w, r)
 	})

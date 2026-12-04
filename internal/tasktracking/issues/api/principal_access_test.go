@@ -38,6 +38,19 @@ func (f *fakeGrantStore) give(principalID, relation, boardID string) {
 		grantstore.BoardGrant{PrincipalID: principalID, Relation: relation, BoardID: boardID})
 }
 
+// revoke takes away every grant a principal holds on a board.
+func (f *fakeGrantStore) revoke(principalID, boardID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kept := []grantstore.BoardGrant{}
+	for _, grant := range f.grantsByPrincipal[principalID] {
+		if grant.BoardID != boardID {
+			kept = append(kept, grant)
+		}
+	}
+	f.grantsByPrincipal[principalID] = kept
+}
+
 func (f *fakeGrantStore) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /principals/{id}/effective", func(w http.ResponseWriter, r *http.Request) {

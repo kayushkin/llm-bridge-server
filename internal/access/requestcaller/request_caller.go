@@ -49,6 +49,11 @@ type Caller struct {
 	// LoginSessionID is the login session whose cookie authenticated the
 	// request, and empty for every other credential.
 	LoginSessionID string
+	// SessionAgentTokenOfSessionID is set when the credential was a session
+	// agent token: the request acts as PrincipalID, the principal that
+	// session runs as, but the session's agent sent it, not the person. A
+	// route that takes only a person's own decision reads it to refuse.
+	SessionAgentTokenOfSessionID string
 	// Peer is set when another llm-bridge-server presented a peer token;
 	// principalID is then the peer principal the token acts as.
 	Peer *Peer

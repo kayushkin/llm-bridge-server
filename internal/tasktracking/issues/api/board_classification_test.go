@@ -48,6 +48,13 @@ type classificationFixture struct {
 func newClassificationFixture(t *testing.T) *classificationFixture {
 	t.Helper()
 	h, grants, _ := setupWithPrincipalEnforcement(t)
+	return newClassificationFixtureOn(t, h, grants)
+}
+
+// newClassificationFixtureOn builds the fixture on a handler the test set up
+// itself.
+func newClassificationFixtureOn(t *testing.T, h http.Handler, grants *fakeGrantStore) *classificationFixture {
+	t.Helper()
 	f := &classificationFixture{t: t, h: h, grants: grants}
 	f.boardID = mkBoard(t, h, "Support")
 	f.columnID = mkColumn(t, h, f.boardID, "Inbox", "")

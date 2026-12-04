@@ -59,6 +59,7 @@ var ModelRoleSettings = []string{
 	SettingSessionRenamerModelRole,
 	SettingOperationsCompletionModelRole,
 	SettingSessionActionsReviewModelRole,
+	SettingIssuesSuggestionsModelRole,
 }
 
 // RetiredStoredSettingKeys are service_settings rows an earlier build wrote
@@ -349,6 +350,7 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 		SettingOperationsCompletionModelRole: c.OperationsCompletionModelRole,
 		SettingOperationsGrantEnforcement:    c.OperationsGrantEnforcement,
 		SettingSessionActionsReviewModelRole: c.SessionActionsReviewModelRole,
+		SettingIssuesSuggestionsModelRole:    c.IssuesSuggestionsModelRole,
 		SettingImageGenerationInstanceID:     c.ImageGenerationInstanceID,
 		SettingServerName:                    c.ServerName,
 		SettingChatLinksReferencePageBaseURL: c.ChatLinksReferencePageBaseURL,

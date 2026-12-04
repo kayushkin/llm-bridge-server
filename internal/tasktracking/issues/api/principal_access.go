@@ -55,6 +55,10 @@ type Caller struct {
 	// PrincipalID is the principal a request acts as; empty for the internal
 	// service.
 	PrincipalID string
+	// SessionAgentOfSessionID is set when the credential was a session agent
+	// token: the request acts as PrincipalID, but an agent in that session
+	// sent it, not the person. A decision only a person may make is refused.
+	SessionAgentOfSessionID string
 }
 
 type callerContextKey struct{}
@@ -362,7 +366,7 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 		return strings.Split(strings.TrimPrefix(path, prefix), "/")
 	}
 	switch {
-	case path == "/entity-types", path == "/message-trigger-options",
+	case path == "/entity-types", path == "/message-trigger-options", path == "/suggestion-kinds",
 		path == "/ticket-channels", path == "/ticket-lifecycle-states", path == "/note-visibilities",
 		path == "/assignment-strategies", path == "/work-states":
 		// Vocabularies: what a channel or a lifecycle state may be. They name
@@ -463,6 +467,22 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 
 	case strings.HasPrefix(path, "/notes/"):
 		return a.requireOnCardOf(access, a.store.CardIDOfNote, segments("/notes/")[0], "deleting a note")
+
+	case strings.HasPrefix(path, "/suggestions/"):
+		// A suggestion is read by whoever may view its card and decided by
+		// whoever may edit it, on every board the card sits on.
+		cardID, err := a.store.CardIDOfSuggestion(segments("/suggestions/")[0])
+		if errors.Is(err, db.ErrNotFound) {
+			return refuseUnseen, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		needed := BoardAccessEdit
+		if reading {
+			needed = BoardAccessView
+		}
+		return a.requireOnCard(access, cardID, needed, r.Method+" "+path)
 
 	case strings.HasPrefix(path, "/message-triggers/"):
 		trigger, err := a.store.GetMessageTrigger(segments("/message-triggers/")[0])

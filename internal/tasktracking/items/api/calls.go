@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -25,6 +26,18 @@ func (a *API) Item(id string) (*model.Item, error) {
 		return nil, ErrNotFound
 	}
 	return item, nil
+}
+
+// LockInTransaction reads one live item inside transaction, which the caller
+// began on the database this API's store keeps its items in, and locks the
+// item's row until that transaction ends. ErrNotFound is an id that names no
+// live item.
+func (a *API) LockInTransaction(transaction *sql.Tx, id string) (*model.Item, error) {
+	item, err := a.store.LockItemInTransaction(transaction, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return item, err
 }
 
 // Patch changes an item as PATCH /items/{id} does. ifMatch is the

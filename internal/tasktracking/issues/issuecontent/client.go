@@ -9,6 +9,7 @@ package issuecontent
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,6 +39,15 @@ type Contents interface {
 	// QueryItems refuses a query noteboard will not run with
 	// *QueryRefusedError.
 	QueryItems(query ItemsQuery) (*ItemsQueryResult, error)
+}
+
+// VersionLocker locks a card's content inside a transaction of the issues
+// module, whose database keeps that content too. A write that must happen
+// only while the content is still at one version reads the version here and
+// writes in the same transaction, so no change to the content can land in
+// between. An id that names no content is an error IsNotFound reports.
+type VersionLocker interface {
+	LockItemInTransaction(transaction *sql.Tx, id string) (updatedAt time.Time, item Item, err error)
 }
 
 // Client is Notes over noteboard's HTTP routes.

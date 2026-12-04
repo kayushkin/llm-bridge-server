@@ -54,10 +54,12 @@ type fakeNoteboard struct {
 	versions int
 }
 
-// nextVersion is an updated_at no earlier write was given. Call it with mu held.
+// nextVersion is an updated_at no earlier write was given. Versions step by a
+// microsecond, which is as fine as the real store keeps them. Call it with mu
+// held.
 func (f *fakeNoteboard) nextVersion() string {
 	f.versions++
-	return fmt.Sprintf("2026-09-18T00:00:00.%09dZ", f.versions)
+	return fmt.Sprintf("2026-09-18T00:00:00.%06dZ", f.versions)
 }
 
 func newFakeNoteboard() *fakeNoteboard {

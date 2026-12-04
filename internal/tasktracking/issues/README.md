@@ -193,6 +193,20 @@ See [Board classification](#board-classification) for what these mean.
 | `POST` | `/boards/{id}/classification/decisions/{decision_id}/reviews` | Accept, correct or reject, by a person (`X-Principal-Id`; the service token is 403). 201 new, 200 a replay. `can_edit` |
 | `GET` | `/boards/{id}/cards/{card_id}/classification` | The card's labels on this board and their `revision`. `can_view` |
 
+### Suggestion routes
+
+See [Suggestions](#suggestions) for what these mean. Off until the server
+names a model role in `issues.suggestions.model_role`.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/suggestion-kinds` | The kinds (`summary`, `checklist`, `reply_draft`, `labels`), the shape each proposes, what accepting each does, and the states. Open to any signed-in caller |
+| `GET` | `/cards/{id}/suggestions` | The card's suggestions, newest first. `?kind=`, `?state=`, `?limit=` (1–200, default 50). Settles any still being written first. `can_view` on one of the card's boards |
+| `POST` | `/cards/{id}/suggestions` | `{"kind":…}`, and `"board_id"` when the card sits on more than one board. Submits the operation that writes it and answers **202** `{"suggestion":{…},"operation_id":…}`. `can_edit` on every board the card sits on |
+| `GET` | `/suggestions/{id}` | One suggestion (`suggestion_000001`), settled if its operation has ended. `can_view` |
+| `POST` | `/suggestions/{id}/accept` | `{"expected_item_updated_at":…, "proposal":{…}, "note":…}`, all optional. **A person only.** 201 the first time, 200 when the same person repeats it. `can_edit` on every board the card sits on |
+| `POST` | `/suggestions/{id}/dismiss` | `{"note":…}`. **A person only.** 201, then 200. `can_edit` on every board the card sits on |
+
 ### Columns
 
 | Method | Path | Notes |
@@ -884,6 +898,112 @@ Errors on these routes carry `code` beside `error`: a stable word such as
 `labels_revision_moved` or `supersedes_required`, and `current` where there is
 a state to send against. `PATCH /api/boards/{id}` refuses `taxonomy` with a
 400 naming the route above.
+
+### Suggestions
+
+A model proposes; a person disposes. A **suggestion** is one thing a model
+wrote for one card — a summary, a checklist, a reply draft, or labels — which
+does nothing until a person accepts it. It is distinct from a note an agent
+publishes as its finished report: that is work the person asked for, not a
+proposal awaiting a decision.
+
+**Off by default.** Nothing asks a model until an administrator stores a
+model-store role in the server setting `issues.suggestions.model_role`
+(`PUT /settings/issues.suggestions.model_role`). While it is empty, `POST
+/cards/{id}/suggestions` is a 503 `suggestion_generation_off`, and reading,
+accepting and dismissing still work. A suggestion is written only when someone
+asks for one: no board setting, rule or arrival starts one.
+
+**The record.** `id` (`suggestion_000001`), `card_id`, `board_id`, `kind`,
+`state`, `requested_by`, `organization_id`, `operation_id`,
+`source_item_updated_at`, `proposal`, and once decided `decided_by`,
+`decided_at`, `decision_note`, `accepted_proposal` and `effect`. For `labels`
+also `source_labels_revision` and `source_taxonomy_revision`. A failed one
+carries `failure_code` and `failure_message`. The model, its cost and its
+trace are **not** copied here: they stay on the operation `operation_id`
+names (`GET /operations/{id}` on the server).
+
+**States.** A row is never deleted, and `proposal` never changes once stored.
+
+```
+generating → proposed | failed
+proposed   → accepted | dismissed | superseded
+```
+
+A card has at most one `proposed` suggestion of a kind and at most one
+`generating`; two partial unique indexes hold that in the database. When a
+newer one of the same kind becomes `proposed`, the older one becomes
+`superseded` and names it in `superseded_by`. Asking again after a failure
+makes a new suggestion; nothing retries one in place. Asking while one of the
+same kind is still being written is a 409 `suggestion_already_generating`
+carrying it.
+
+**Who writes it.** The run is an llm-bridge-server operation submitted as the
+person who asked, under the board's `organization_id` (a board with none is a
+409 `board_has_no_organization`), with the idempotency key
+`issues-suggestion:<suggestion id>`. The three text kinds are an
+`llm.completion` held to the kind's JSON shape; `labels` is the board's own
+`board_classification.run`, so the proposal is a classification decision and
+the taxonomy, policy and budget rules of [Board
+classification](#board-classification) apply unchanged. The card's title,
+tags, body and notes go to the model marked as data, and the operation's
+stored input therefore holds that text. A submission the operations service
+refuses is a suggestion that `failed`, with the refusal as its reason and
+status.
+
+**No callback, no poller.** A `generating` suggestion is settled from its
+operation's receipt whenever it is listed, read, decided, or asked for again:
+a succeeded operation whose result fits the kind's shape makes it `proposed`,
+any other end makes it `failed` (`proposal_invalid` when the model's answer
+does not fit). An operation that cannot be read is a 502
+`operation_unreadable`, never a quiet stale answer. A suggestion with no
+operation recorded two minutes after it was asked for was cut off mid-request
+and fails with `operation_not_recorded`.
+
+**Accepting is one transaction.** `POST /suggestions/{id}/accept` locks the
+suggestion and the card's content row, checks the content is still the
+version the model read, makes the effect, records the events and marks the
+suggestion `accepted` — and commits them together or not at all. So a crash
+leaves either nothing or everything, and there is no half-made acceptance to
+reconcile.
+
+| Kind | `proposal` | Accepting it |
+|---|---|---|
+| `summary` | `{"text":…}` | writes an internal card note of kind `summary` |
+| `checklist` | `{"items":[…]}` | writes an internal card note of kind `checklist`, one `- [ ]` line per item |
+| `reply_draft` | `{"body":…}` | writes an internal card note of kind `reply_draft`. **It sends nothing**: no mail leaves from here |
+| `labels` | `{"decision_id":…,"selections":{…},"rationale":…}` | a classification review (`accept`) by the accepting person of that decision, on every axis the board's current policy has a person review, with `idempotency_key` the suggestion's id and `expected_labels_revision` the revision the proposal was made against |
+
+- **Stale content is a 412** `card_content_changed`, carrying `suggestion`
+  (still `proposed`) and `current`, the card's content as it is now. The same
+  when the request's `expected_item_updated_at` is not the card's version.
+  Nothing retries against the new content: dismiss it, or ask for a new one.
+- **Repeats make no second effect.** The same person accepting again is
+  answered 200 with the stored suggestion and its `effect`. Anyone else, and
+  any decision on a suggestion that is not `proposed`, is a 409
+  `suggestion_not_proposed` carrying the suggestion. Many presses at once
+  leave one note and one `suggestion_accepted` event.
+- **A text proposal may be edited** by sending `proposal` in the kind's
+  shape; what the person accepted is kept in `accepted_proposal`, beside the
+  model's own. A `labels` proposal is accepted as decided (400
+  `proposal_not_editable`); to set other labels, dismiss it and review the
+  decision with `correct`.
+- **A labels acceptance the classification rules refuse** is answered as the
+  review route answers it (`labels_revision_moved`, `supersedes_required`,
+  `no_assisted_axis`), and the suggestion stays `proposed`.
+- **`effect`** is the answer of the write the acceptance made, as it was
+  given: the note, or the classification review with the labels after it.
+- The card's timeline gains `suggestion_accepted` or `suggestion_dismissed`
+  (and `note_added` for a note). Neither kind can be written through `POST
+  /cards/{id}/events`.
+
+**Only a person decides.** Accept and dismiss are refused with 403
+`person_required` for the internal service, for a session's agent acting as
+its session's principal, and for a principal that is a group, a contact or a
+service. The caller's grants are read for that request, so edit access taken
+away after a proposal was shown no longer accepts it. This rule guards these
+two routes; it is not a wall around an administrator, whose own session could
+still write a note or a review through the routes that do that.
 
 ### Message triggers
 

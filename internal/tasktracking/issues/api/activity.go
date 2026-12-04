@@ -173,6 +173,9 @@ func (a *API) recordCardEvent(cardID string, req model.CreateCardEventRequest, a
 		// not check.
 		return nil, &Refusal{Status: 400, Message: "a time_logged event is written through POST /cards/{id}/time-entries, which checks who worked and which entry it replaces"}
 	}
+	if req.Kind == model.EventSuggestionAccepted || req.Kind == model.EventSuggestionDismissed {
+		return nil, &Refusal{Status: 400, Message: fmt.Sprintf("a %s event is written by POST /suggestions/{id}/accept or /dismiss, with the decision it records", req.Kind)}
+	}
 	state, _ := req.ResolveClockState()
 	if req.Actor != "" {
 		actor = req.Actor

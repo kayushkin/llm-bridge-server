@@ -1,15 +1,20 @@
-# Ticketing backend: contracts before code
+# Ticketing backend: contracts
 
-Status: proposed, 2026-10-19. Nothing here is built. It fixes the records and
-rules for the parts of the Echo ticketing plan that no store on this host owns
-yet, so the process boundary can be decided afterwards (see *Open decision*).
+Status, 2026-12-03: **section 1 (AI suggestions) is built**, in this module.
+Sections 2 to 4 are still proposed and nothing of them is built. The place
+these records live is decided (see *Where these records live*).
 
 The plan this answers is "LLM bridge and email ticketing update plan",
-2026-10-19. Its phases 3 and 5 need four things that kanban-store, noteboard,
-principal-store, grant-store and llm-bridge-server do not have: a ledger of AI
+2026-10-19. Its phases 3 and 5 needed four things no store had: a ledger of AI
 suggestions, scoped automation rules, support duty, and routing that can hold
-work. Mail intake and reply delivery (phase 4) wait on the private mail-store
-review and are out of scope here.
+work. Mail intake and reply delivery (phase 4) are the mail module's and are
+not specified here.
+
+**Names changed since this was first written.** Every store named below now
+runs inside llm-bridge-server on Postgres. kanban-store is this module,
+**issues**, and it also keeps what noteboard kept for a ticket: its content
+and the content's version, in its own `items` table. Where the text below
+says kanban-store or noteboard for a ticket, read issues.
 
 ## What already exists, and is reused rather than copied
 
@@ -54,44 +59,50 @@ precondition.
    `duty_claim_000001`, `routing_decision_000001`) and registered in this
    repo's entity-type registry, so cards can link to them.
 
-## 1. AI suggestions
+## 1. AI suggestions (built)
 
-A model proposes; a person disposes. Distinct from `echo-agent-notes`, which
-publishes an agent's finished report as a note: that is an investigation the
-person chose to publish, not a suggestion awaiting acceptance.
+A model proposes; a person disposes. Built on 2026-12-03 as the `suggestions`
+table and the routes `GET /suggestion-kinds`, `GET` and `POST
+/cards/{id}/suggestions`, `GET /suggestions/{id}`, `POST
+/suggestions/{id}/accept` and `POST /suggestions/{id}/dismiss`. The record,
+the states, every refusal and what each kind does when accepted are in the
+module's README under *Suggestions*; that is the contract, and this section
+only records how the build met the rules above and where it differs from the
+proposal.
 
-**Record `suggestion`**
-
-| Field | Meaning |
-|---|---|
-| `id` | `suggestion_000001` |
-| `card_id`, `board_id` | the ticket and the board whose grants govern it |
-| `kind` | served vocabulary: `summary`, `checklist`, `reply_draft`, `labels` |
-| `proposal` | JSON, shape per kind; for `labels`, axis and value ids from the board's current taxonomy revision |
-| `source_item_updated_at` | the noteboard version the model read |
-| `source_taxonomy_revision` | for `labels` |
-| `operation_id` | the llm-bridge-server operation that produced it; model, cost and trace live there |
-| `state` | `proposed` → `accepted` \| `dismissed` \| `superseded` \| `failed` |
-| `decided_by`, `decided_at`, `decision_note` | the person, never an agent principal |
-| `effect` | the owner's response to the acceptance call, stored verbatim |
-
-**Invariants**
-- Acceptance is a separate request by a human holding `can_edit` on the board
-  **at acceptance time**. Accepting applies the proposal with
-  `If-Match: source_item_updated_at`; a 412 leaves the suggestion `proposed`
-  and returns the owner's current item so the UI can show what changed.
-- `labels` acceptance becomes a kanban-store classification **review** by the
-  accepting person, with `idempotency_key = suggestion id`. A model's output
-  never becomes a review on its own, and never becomes a training example.
-- At most one `proposed` suggestion per `(card_id, kind)`. A new one marks
-  the old `superseded`. Retrying a failed generation makes a new row; it
-  never re-applies an accepted one.
-
-**Routes** (behind llm-bridge-server's login and CSRF)
-`GET /cards/{id}/suggestions` · `POST /cards/{id}/suggestions` (starts an
-operation; answers `{operation_id, suggestion_id}`) ·
-`POST /suggestions/{id}/accept {expected_item_updated_at}` ·
-`POST /suggestions/{id}/dismiss {note}`.
+- **States** are `generating → proposed | failed` and `proposed → accepted |
+  dismissed | superseded`. `generating` is new: the suggestion is stored
+  before its operation is submitted, so a refused or failed run is a row with
+  its reason, and a retry is a new row.
+- **Rule 1, effects through owner commands.** A text suggestion becomes a card
+  note through the note write the notes route uses; a `labels` suggestion
+  becomes a classification review through the review command, as the
+  accepting person. A `reply_draft` becomes an internal note and sends
+  nothing.
+- **Rule 2, authority at the effect.** The gate reads the caller's grants for
+  the accept request itself: edit access on every board the card sits on.
+  Only a person may accept or dismiss; the internal service and a session's
+  agent are refused.
+- **Rules 3 and 4, one effect and no stale write.** The content, the notes,
+  the reviews and the suggestions are all in this module's database, so an
+  acceptance is **one transaction** rather than a call with an idempotency
+  key: it locks the suggestion and the content row, compares the content's
+  version with the one the model read, and commits the effect, the events and
+  the state together. A crash leaves nothing or everything, so there is no
+  uncertain effect to reconcile and no effect ledger. A repeat by the same
+  person reads the stored answer. The `labels` review still carries
+  `idempotency_key = suggestion id` and `expected_labels_revision`.
+- **Rule 6, ids.** `suggestion_000001`. It is not yet a reference type, and
+  cards do not link to suggestions; a card's suggestions are read by card id.
+- **Not copied:** the model, its cost and its trace stay on the operation
+  `operation_id` names. The operation's stored input does hold the ticket
+  text the model was given.
+- **Generation** is an `llm.completion` operation for the text kinds and the
+  board's `board_classification.run` for `labels`, submitted as the person
+  who asked under the board's organization. No callback or poller: a
+  suggestion is settled from its operation's receipt when it is next read.
+- **Off until configured:** the server setting `issues.suggestions.model_role`
+  is empty by default, and nothing asks a model while it is.
 
 ## 2. Automation rules
 
@@ -173,21 +184,18 @@ chosen principal or `held`, and the kanban-store assignment response.
   revision activates, each as a new decision.
 - Every decision is explainable from its own row without rerunning it.
 
-## Open decision
+## Where these records live
 
-**Where these four records live.**
-- **(a) A new store, `ticket-store`**, with its own SQLite and the routes
-  above, called through llm-bridge-server's gateway like `/kanban/`. Clear
-  ownership; one more service to deploy and back up.
-- **(b) Tables in kanban-store.** It already holds events, triggers and
-  deliveries, so rules 3 and 4 come almost free. But it would then own business
-  policy beside placement, which the plan assigns to a separate owner.
+Decided on 2026-12-03: **in this module**, as tables in its Postgres schema,
+not in a separate ticket-store. When this was an open question the stores were
+separate services, and a ticket-store would have kept policy apart from
+placement. Since the stores moved into llm-bridge-server, a ticket's content,
+placement, events and classification share one database, and keeping the
+policy records beside them is what lets an effect and its check be one
+transaction. Rule-store (`internal/automation/rules`) stays what it is, rules
+about sessions; ticket rules about cards belong here.
 
-Recommendation: **(a)**, because the plan says ticketing owns policy and
-kanban-store owns placement, and (b) would make that split hard to undo.
-Whichever is chosen, the records and invariants above do not change.
-
-## What kanban-store would need to change
+## What this module still needs for sections 2 to 4
 
 1. An `actor` on `card_events` that can say `automation` with the rule
    revision id (loop prevention, rule 2 above).

@@ -27,6 +27,12 @@ func clockStateValue(s *model.ClockState) any {
 // design: there is no update path, because rewriting an event would silently
 // restate a card's history and every figure derived from it.
 func (s *Store) RecordCardEvent(e *model.CardEvent) (*model.CardEvent, error) {
+	return recordCardEventIn(s.db, e)
+}
+
+// recordCardEventIn is RecordCardEvent on run: the pool, or a transaction
+// whose other writes the event must commit with.
+func recordCardEventIn(run executor, e *model.CardEvent) (*model.CardEvent, error) {
 	if e.CardID == "" {
 		return nil, errors.New("card_id is required")
 	}
@@ -47,7 +53,7 @@ func (s *Store) RecordCardEvent(e *model.CardEvent) (*model.CardEvent, error) {
 	if len(stored.Detail) > 0 {
 		detail = string(stored.Detail)
 	}
-	_, err := s.db.Exec(
+	_, err := run.Exec(
 		`INSERT INTO card_events
 		   (id, card_id, board_id, kind, clock_state, actor, summary, from_column_id, to_column_id, note_id, supersedes_event_id, detail, occurred_at, recorded_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -170,6 +176,12 @@ func (s *Store) ListCardEventsForBoard(boardID string) (map[string][]model.CardE
 // ============================ Card notes ============================
 
 func (s *Store) CreateCardNote(cardID string, req *model.CreateCardNoteRequest) (*model.CardNote, error) {
+	return createCardNoteIn(s.db, cardID, req)
+}
+
+// createCardNoteIn is CreateCardNote on run: the pool, or a transaction whose
+// other writes the note must commit with.
+func createCardNoteIn(run executor, cardID string, req *model.CreateCardNoteRequest) (*model.CardNote, error) {
 	n := &model.CardNote{
 		ID:        uuid.NewString(),
 		CardID:    cardID,
@@ -189,7 +201,7 @@ func (s *Store) CreateCardNote(cardID string, req *model.CreateCardNoteRequest) 
 	if req.OccurredAt != nil {
 		n.CreatedAt = storedTime(*req.OccurredAt)
 	}
-	_, err := s.db.Exec(
+	_, err := run.Exec(
 		`INSERT INTO card_notes (id, card_id, board_id, kind, visibility, body, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, n.CardID, n.BoardID, n.Kind, string(n.Visibility), n.Body, n.Actor, n.CreatedAt,
 	)
