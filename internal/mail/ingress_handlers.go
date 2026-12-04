@@ -30,27 +30,37 @@ import (
 // nothing else.
 const IngressTokenHeader = "X-Mailstack-Ingress-Token"
 
-// handleDeliver answers POST /api/ingress/deliveries. Each delivery gets its
-// own result, in request order; a delivery that fails does not stop the
-// others, and only status failed is worth sending again.
-func (s *Server) handleDeliver(w http.ResponseWriter, r *http.Request) {
+// ingressCredentialOfRequest reads the live ingress credential a request
+// presents, or answers 401.
+func (s *Server) ingressCredentialOfRequest(w http.ResponseWriter, r *http.Request) (*localmail.Store, localmail.IngressCredential, bool) {
 	token := r.Header.Get(IngressTokenHeader)
 	if token == "" {
 		writeError(w, http.StatusUnauthorized, fmt.Errorf("%s is required", IngressTokenHeader))
-		return
+		return nil, localmail.IngressCredential{}, false
 	}
 	store, err := s.localMailStore()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
-		return
+		return nil, localmail.IngressCredential{}, false
 	}
 	credential, err := store.IngressCredentialByToken(r.Context(), token)
 	if errors.Is(err, localmail.ErrCredentialNotFound) {
 		writeError(w, http.StatusUnauthorized, errors.New("the ingress token names no live credential"))
-		return
+		return nil, localmail.IngressCredential{}, false
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
+		return nil, localmail.IngressCredential{}, false
+	}
+	return store, credential, true
+}
+
+// handleDeliver answers POST /api/ingress/deliveries. Each delivery gets its
+// own result, in request order; a delivery that fails does not stop the
+// others, and only status failed is worth sending again.
+func (s *Server) handleDeliver(w http.ResponseWriter, r *http.Request) {
+	store, credential, ok := s.ingressCredentialOfRequest(w, r)
+	if !ok {
 		return
 	}
 

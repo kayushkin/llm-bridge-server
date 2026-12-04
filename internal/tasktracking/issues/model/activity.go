@@ -59,14 +59,18 @@ func ClockStateNames() []string {
 type EventKind string
 
 const (
-	EventCardCreated     EventKind = "card_created"
-	EventCardAttached    EventKind = "card_attached"
-	EventCardDetached    EventKind = "card_detached"
-	EventCardMoved       EventKind = "card_moved"
-	EventCardHeld        EventKind = "card_held"
-	EventCardUnheld      EventKind = "card_unheld"
-	EventCardCompleted   EventKind = "card_completed"
-	EventEmailReceived   EventKind = "email_received"
+	EventCardCreated   EventKind = "card_created"
+	EventCardAttached  EventKind = "card_attached"
+	EventCardDetached  EventKind = "card_detached"
+	EventCardMoved     EventKind = "card_moved"
+	EventCardHeld      EventKind = "card_held"
+	EventCardUnheld    EventKind = "card_unheld"
+	EventCardCompleted EventKind = "card_completed"
+	EventEmailReceived EventKind = "email_received"
+	// EventEmailSent is a reply of ours leaving for the requester: the mail
+	// module records it when a message it sent, or the sent copy of one, is
+	// linked to the card. It hands the ball over, so it pauses the clock.
+	EventEmailSent       EventKind = "email_sent"
 	EventAgentDispatched EventKind = "agent_dispatched"
 	EventAgentFinished   EventKind = "agent_finished"
 	EventNoteAdded       EventKind = "note_added"
@@ -107,6 +111,7 @@ var defaultClockStateByEventKind = map[EventKind]ClockState{
 	EventCardUnheld:      ClockRunning,
 	EventCardCompleted:   ClockStopped,
 	EventEmailReceived:   ClockRunning,
+	EventEmailSent:       ClockPaused,
 	EventAgentDispatched: ClockRunning,
 	EventAgentFinished:   ClockRunning,
 	EventNoteAdded:       ClockRunning,

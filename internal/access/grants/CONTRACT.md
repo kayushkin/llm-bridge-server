@@ -67,6 +67,7 @@ Served by `GET /relations`, never hardcoded by a caller:
 | `works_with` | agent, instance, machine, skill, tool | **no** | advisory: what this principal usually works with. A card's dispatch picker reads it to put an assignee's instances first. Nothing refuses anything because of it |
 | `can_read_mail` | mail_account | yes (mailstack) | may read this mail account's folders, threads and messages; holding none reads only the messages a ticket the principal may view links. No `*` |
 | `can_import_mail` | mail_account | yes (mailstack) | may import into this mail account and change its messages; includes `can_read_mail`. No `*` |
+| `can_send_mail` | mail_account | yes (mailstack) | may authorize a reviewed reply draft to be sent from this mail account, retry one that did not leave, and state what became of an uncertain send; includes no right to read the mailbox. Holding none allows nothing. No `*` |
 | `can_use_messaging` | messaging_capability | yes (llm-bridge-server) | may call the multichat routes the capability names: `list_conversations` (`GET /messaging/conversations`), `read_messages` (`GET /messaging/conversations/{room_id}/messages`), `send_messages` (`POST /messaging/messages/send`). Those routes answer and send as the operator's Matrix login; an administrator needs no grant. For a narrow credential, such as a job that reads a chat strangers write. No `*` |
 
 **Enforced** means llm-bridge-server reads the relation at session start and

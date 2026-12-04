@@ -9,7 +9,11 @@ The plan this answers is "LLM bridge and email ticketing update plan",
 2026-10-19. Its phases 3 and 5 needed four things no store had: a ledger of AI
 suggestions, scoped automation rules, support duty, and routing that can hold
 work. Mail intake and reply delivery (phase 4) are the mail module's and are
-not specified here.
+specified in `internal/mail/docs/TICKET-MAIL-CONTRACTS.md`. The mail module
+asks this one four things in process (`api/in_process_calls.go`): what a
+person may do with a card, whether a card is on a board, which cards link a
+message, and to link a message to a card, which records `email_received` or
+`email_sent` once.
 
 **Names changed since this was first written.** Every store named below now
 runs inside llm-bridge-server on Postgres. kanban-store is this module,

@@ -425,6 +425,7 @@ const EVENT_KIND_LABELS: Record<string, string> = {
   card_unheld: 'Released',
   card_completed: 'Completed',
   email_received: 'Email arrived',
+  email_sent: 'Reply sent',
   agent_dispatched: 'Handed to an agent',
   agent_finished: 'Agent finished',
   note_added: 'Note',

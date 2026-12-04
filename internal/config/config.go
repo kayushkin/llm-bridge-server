@@ -34,6 +34,12 @@ type Config struct {
 	IssuesSupportRoutingEnabled bool
 	// IssuesSLAEnabled seeds issues.sla.enabled.
 	IssuesSLAEnabled bool
+	// MailTicketIntakeEnabled, MailReplyDraftsEnabled and MailOutboundEnabled
+	// seed mail.ticket_intake.enabled, mail.reply_drafts.enabled and
+	// mail.outbound.enabled.
+	MailTicketIntakeEnabled bool
+	MailReplyDraftsEnabled  bool
+	MailOutboundEnabled     bool
 	// SessionActionsReviewModelRole seeds session_actions.review_model_role.
 	SessionActionsReviewModelRole string
 	// ImageGenerationInstanceID seeds image_generation.instance_id.
@@ -391,6 +397,9 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		IssuesSuggestionsModelRole:            settings.ModelRole(SettingIssuesSuggestionsModelRole),
 		IssuesSupportRoutingEnabled:           settings.Boolean(SettingIssuesSupportRoutingEnabled),
 		IssuesSLAEnabled:                      settings.Boolean(SettingIssuesSLAEnabled),
+		MailTicketIntakeEnabled:               settings.Boolean(SettingMailTicketIntakeEnabled),
+		MailReplyDraftsEnabled:                settings.Boolean(SettingMailReplyDraftsEnabled),
+		MailOutboundEnabled:                   settings.Boolean(SettingMailOutboundEnabled),
 		SessionActionsReviewModelRole:         settings.ModelRole(SettingSessionActionsReviewModelRole),
 		ImageGenerationInstanceID:             settings.String(SettingImageGenerationInstanceID),
 		SessionRenamerModelRole:               settings.ModelRole(SettingSessionRenamerModelRole),

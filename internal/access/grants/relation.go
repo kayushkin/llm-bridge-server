@@ -56,6 +56,9 @@ const (
 	// both.
 	RelationCanReadMail   = "can_read_mail"
 	RelationCanImportMail = "can_import_mail"
+	// RelationCanSendMail lets a person authorize a reviewed reply to leave
+	// from one mailstack account. It includes neither of the two above.
+	RelationCanSendMail = "can_send_mail"
 	// RelationCanUseMessaging lets a principal that is not an administrator
 	// call the few multichat routes one messaging capability names.
 	RelationCanUseMessaging = "can_use_messaging"
@@ -187,6 +190,13 @@ var Relations = []RelationDefinition{
 		ResourceTypes:       []string{ResourceTypeMessagingCapability},
 		Enforced:            true,
 		Description:         "may call the multichat routes this messaging capability names (list_conversations, read_messages or send_messages), which answer and send as the operator's Matrix login; llm-bridge-server enforces it, an administrator needs none, and holding none reaches none",
+	},
+	{
+		Name:                RelationCanSendMail,
+		allResourcesRefusal: "mailstack reads a mail grant for one account at a time, and sending from every account at once is not a grant it serves",
+		ResourceTypes:       []string{ResourceTypeMailAccount},
+		Enforced:            true,
+		Description:         "may authorize a reviewed reply to be sent from this mailstack account, retry one that did not leave and say whether an uncertain one was sent, on a card the principal may edit; mailstack enforces it, an administrator needs none, it includes no right to read the account, and only a person uses it, never an agent's session",
 	},
 }
 

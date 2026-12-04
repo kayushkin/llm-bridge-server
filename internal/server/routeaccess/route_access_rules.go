@@ -460,6 +460,9 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	// its accounts, and no login; mailstack checks it and refuses anything
 	// else.
 	MailstackIngressDeliveryPattern: OpenRoute("pushed mail delivery, which mailstack checks against an ingress credential"),
+	// The same credential, bound to the same accounts, asks which of the
+	// messages it names the mailbox holds. It reads ids and changes nothing.
+	MailstackIngressReconciliationPattern: OpenRoute("a mail source's check of what the mailbox holds, which mailstack checks against an ingress credential"),
 
 	// Operator.
 	"GET /services":                                        operatorRoute("host service inventory"),
@@ -834,3 +837,8 @@ const MailMountPrefix = "/mail"
 // MailstackIngressDeliveryPattern is pushed delivery, answered by mailstack
 // against the ingress credential the sender presents.
 const MailstackIngressDeliveryPattern = "POST " + MailMountPrefix + "/api/ingress/deliveries"
+
+// MailstackIngressReconciliationPattern is a mail source asking, by the exact
+// ids it gave, which messages mailstack holds, answered against the same
+// ingress credential.
+const MailstackIngressReconciliationPattern = "POST " + MailMountPrefix + "/api/ingress/reconciliations"

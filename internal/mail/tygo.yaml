@@ -1,0 +1,30 @@
+# TypeScript types generated from ticket mail's Go wire types: the intake
+# ledger, reply drafts, outbound messages, and every request and answer of
+# their routes (ticketmail/wire.go). The Go structs are the source of truth;
+# ts/ is a render of them. Regenerate with ./generate-ts.sh after changing a
+# wire type. tygo keeps one entry per Go package, so each renders to one file.
+packages:
+  - path: "github.com/kayushkin/llm-bridge-server/internal/mail/localmail"
+    output_path: "ts/source-states.ts"
+    type_mappings:
+      "time.Time": "string"
+    include_files:
+      - "source_states.go"
+  - path: "github.com/kayushkin/llm-bridge-server/internal/mail/ticketmail"
+    output_path: "ts/ticket-mail.ts"
+    type_mappings:
+      "time.Time": "string"
+      "backend.Address": "MailAddress"
+      "localmail.SourceRef": "SourceRef"
+      "localmail.SourceState": "SourceState"
+    include_files:
+      - "records.go"
+      - "wire.go"
+    frontmatter: |
+      import type { SourceRef, SourceState } from "./source-states";
+
+      /** One mail address, as mail's backend.Address. */
+      export interface MailAddress {
+        name?: string;
+        email: string;
+      }

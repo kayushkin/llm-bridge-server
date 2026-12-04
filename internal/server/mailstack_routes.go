@@ -36,8 +36,10 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access"
 	"github.com/kayushkin/llm-bridge-server/internal/access/grants"
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/mail"
 	mailfilestore "github.com/kayushkin/llm-bridge-server/internal/mail/filestore"
+	issuesapi "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/api"
 )
 
 // errMailstackOff is a use of mailstack on a server that never enabled it.
@@ -105,7 +107,11 @@ func (s *Server) serveMailstack(w http.ResponseWriter, r *http.Request, caller *
 func (s *Server) handleMailstackAsCaller(w http.ResponseWriter, r *http.Request) {
 	var caller mail.Caller
 	if principalID, identified := requestcaller.PrincipalIdentityOfRequest(r); identified {
-		caller = mail.Caller{PrincipalID: principalID}
+		// An agent with its session's token acts as the session's
+		// principal and is not that person: mailstack refuses it wherever
+		// only a person may decide.
+		verified, _ := requestcaller.FromRequest(r)
+		caller = mail.Caller{PrincipalID: principalID, SessionAgentOfSessionID: verified.SessionAgentTokenOfSessionID}
 	} else if s.requestIsTheInternalServiceActingAsItself(r) {
 		caller = mail.Caller{InternalService: true}
 	} else {
@@ -117,10 +123,11 @@ func (s *Server) handleMailstackAsCaller(w http.ResponseWriter, r *http.Request)
 	s.serveMailstack(w, r, &caller)
 }
 
-// handleMailstackIngressDelivery answers pushed delivery with no caller:
-// mailstack checks the X-Mailstack-Ingress-Token the sender presents against
-// its ingress credentials, and that credential delivers into its accounts
-// and does nothing else.
+// handleMailstackIngressDelivery answers pushed delivery, and a source's
+// check of what was stored, with no caller: mailstack checks the
+// X-Mailstack-Ingress-Token the sender presents against its ingress
+// credentials, and that credential delivers into its accounts, asks what
+// they hold of the messages it names, and does nothing else.
 func (s *Server) handleMailstackIngressDelivery(w http.ResponseWriter, r *http.Request) {
 	s.serveMailstack(w, r, nil)
 }
@@ -190,3 +197,79 @@ func (d mailstackPeopleDirectory) MessagesVisibleThroughTickets(ctx context.Cont
 // by, its ref the message's locator "<account_id>:<id>": reference-store's
 // email type.
 const mailstackEmailEntityType = "email"
+
+// MailstackTicketMailSwitches are the three stored settings that turn on
+// mail that belongs to tickets, each read at the time of use.
+func (s *Server) MailstackTicketMailSwitches() (ticketIntake, replyDrafts, outbound func() bool) {
+	return func() bool { return s.settings.Boolean(config.SettingMailTicketIntakeEnabled) },
+		func() bool { return s.settings.Boolean(config.SettingMailReplyDraftsEnabled) },
+		func() bool { return s.settings.Boolean(config.SettingMailOutboundEnabled) }
+}
+
+// MailstackTickets is issues as mailstack asks it about cards: kanban-store
+// in this process, called in Go once EnableIssues has run. Until then every
+// call fails, and mailstack links nothing.
+func (s *Server) MailstackTickets() mail.Tickets { return mailstackTickets{server: s} }
+
+type mailstackTickets struct{ server *Server }
+
+func (t mailstackTickets) issues() (*issuesapi.API, error) {
+	handlers := t.server.kanbanStore.Load()
+	if handlers == nil || handlers.api == nil {
+		return nil, fmt.Errorf("%w, so no card can be read or linked", errKanbanStoreOff)
+	}
+	return handlers.api, nil
+}
+
+func (t mailstackTickets) CardAccess(ctx context.Context, principalID, cardID string) (mail.TicketCardAccess, error) {
+	issues, err := t.issues()
+	if err != nil {
+		return mail.TicketCardAccess{}, err
+	}
+	mayView, mayEdit, err := issues.CardAccessOfPrincipal(principalID, cardID)
+	if errors.Is(err, issuesapi.ErrPrincipalRefused) {
+		return mail.TicketCardAccess{}, fmt.Errorf("%w: %v", mail.ErrPrincipalUnknown, err)
+	}
+	if err != nil {
+		return mail.TicketCardAccess{}, err
+	}
+	return mail.TicketCardAccess{MayView: mayView, MayEdit: mayEdit}, nil
+}
+
+func (t mailstackTickets) CardExists(ctx context.Context, cardID string) (bool, error) {
+	issues, err := t.issues()
+	if err != nil {
+		return false, err
+	}
+	return issues.CardIsOnABoard(cardID)
+}
+
+func (t mailstackTickets) CardsLinkingMessage(ctx context.Context, locator string) ([]string, error) {
+	issues, err := t.issues()
+	if err != nil {
+		return nil, err
+	}
+	return issues.CardsLinkingEntity(mailstackEmailEntityType, locator)
+}
+
+func (t mailstackTickets) LinkMessageToCard(ctx context.Context, link mail.TicketMessageLink) (mail.TicketLinkReceipt, error) {
+	issues, err := t.issues()
+	if err != nil {
+		return mail.TicketLinkReceipt{}, err
+	}
+	caller := issuesapi.Caller{InternalService: true}
+	if link.ByPrincipalID != "" {
+		caller = issuesapi.Caller{PrincipalID: link.ByPrincipalID}
+	}
+	created, wasCreated, err := issues.LinkMailMessageToCard(caller, link.CardID, issuesapi.MailMessageLink{
+		Locator: link.Locator, Sent: link.Sent, OccurredAt: link.OccurredAt, Actor: link.Actor})
+	var refused *issuesapi.Refusal
+	if errors.As(err, &refused) && refused.Status < http.StatusInternalServerError {
+		// The owner's own answer, passed on with its status and words.
+		return mail.TicketLinkReceipt{}, &mail.TicketRefusal{Status: refused.Status, Message: refused.Message}
+	}
+	if err != nil {
+		return mail.TicketLinkReceipt{}, err
+	}
+	return mail.TicketLinkReceipt{LinkID: created.ID, Created: wasCreated}, nil
+}

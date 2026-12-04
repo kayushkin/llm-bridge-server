@@ -61,6 +61,12 @@ export const EventCardHeld: EventKind = "card_held";
 export const EventCardUnheld: EventKind = "card_unheld";
 export const EventCardCompleted: EventKind = "card_completed";
 export const EventEmailReceived: EventKind = "email_received";
+/**
+ * EventEmailSent is a reply of ours leaving for the requester: the mail
+ * module records it when a message it sent, or the sent copy of one, is
+ * linked to the card. It hands the ball over, so it pauses the clock.
+ */
+export const EventEmailSent: EventKind = "email_sent";
 export const EventAgentDispatched: EventKind = "agent_dispatched";
 export const EventAgentFinished: EventKind = "agent_finished";
 export const EventNoteAdded: EventKind = "note_added";

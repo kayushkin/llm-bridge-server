@@ -370,6 +370,15 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	if c.IssuesSLAEnabled {
 		seeds[SettingIssuesSLAEnabled] = "true"
 	}
+	for key, enabled := range map[string]bool{
+		SettingMailTicketIntakeEnabled: c.MailTicketIntakeEnabled,
+		SettingMailReplyDraftsEnabled:  c.MailReplyDraftsEnabled,
+		SettingMailOutboundEnabled:     c.MailOutboundEnabled,
+	} {
+		if enabled {
+			seeds[key] = "true"
+		}
+	}
 	if c.KeepAwakeGraceMinutes > 0 {
 		seeds[SettingKeepAwakeGraceMinutes] = strconv.Itoa(c.KeepAwakeGraceMinutes)
 	}

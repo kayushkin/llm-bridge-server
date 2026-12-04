@@ -105,6 +105,14 @@ func setupWithPrincipalEnforcement(t *testing.T) (http.Handler, *fakeGrantStore,
 // stand-in for the mounting server in front of it: nothing names the caller.
 func setupStoreHandlerWithPrincipalEnforcement(t *testing.T) (http.Handler, *fakeGrantStore, *db.Store) {
 	t.Helper()
+	issues, grants, store := setupAPIWithPrincipalEnforcement(t)
+	return issues.Handler(), grants, store
+}
+
+// setupAPIWithPrincipalEnforcement is the store itself, for the calls other
+// modules of the server make in Go.
+func setupAPIWithPrincipalEnforcement(t *testing.T) (*api.API, *fakeGrantStore, *db.Store) {
+	t.Helper()
 	grants := &fakeGrantStore{grantsByPrincipal: map[string][]grantstore.BoardGrant{}}
 	grantServer := httptest.NewServer(grants.handler())
 	t.Cleanup(grantServer.Close)
@@ -123,7 +131,7 @@ func setupStoreHandlerWithPrincipalEnforcement(t *testing.T) (http.Handler, *fak
 	// dispatches before the store above is closed.
 	t.Cleanup(a.WaitForMessageTriggers)
 	a.SetPrincipalEnforcement(api.PrincipalEnforcement{Grants: grantstore.New(grantServer.URL, "grant-store-token")})
-	return a.Handler(), grants, store
+	return a, grants, store
 }
 
 // requestAs sends a request with the given headers; asService sends the token,

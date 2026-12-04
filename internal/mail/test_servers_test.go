@@ -20,6 +20,9 @@ const (
 	// testNoCallerHeader set to anything sends the request with no caller at
 	// all, which the mounting server never does.
 	testNoCallerHeader = "X-Test-No-Caller"
+	// testSessionAgentHeader names the session whose agent sends the request
+	// with that session's token, acting as testPrincipalHeader's principal.
+	testSessionAgentHeader = "X-Test-Session-Agent"
 )
 
 // testCallerHandler is s's handler as the mounting server serves it.
@@ -31,7 +34,7 @@ func testCallerHandler(s *Server) http.Handler {
 		}
 		caller := Caller{InternalService: true}
 		if principalID := r.Header.Get(testPrincipalHeader); principalID != "" {
-			caller = Caller{PrincipalID: principalID}
+			caller = Caller{PrincipalID: principalID, SessionAgentOfSessionID: r.Header.Get(testSessionAgentHeader)}
 		}
 		s.Handler().ServeHTTP(w, r.WithContext(ContextWithCaller(r.Context(), caller)))
 	})

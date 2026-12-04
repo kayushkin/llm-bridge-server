@@ -685,7 +685,8 @@ keeps the clock state that was true when it happened.
 Everything that puts work in front of us runs the clock (`card_created`,
 `card_attached`, `email_received`, `agent_dispatched`, `agent_finished`,
 `note_added`, `card_unheld`, `waiting_ended`); everything that hands the ball over
-pauses it (`card_held`, `waiting_started`); only finishing stops it
+pauses it (`card_held`, `waiting_started`, and `email_sent`, a reply of ours
+leaving for the requester); only finishing stops it
 (`card_completed`, `card_detached`). A move takes its state from the destination
 column, because that is where a column's classification is for.
 

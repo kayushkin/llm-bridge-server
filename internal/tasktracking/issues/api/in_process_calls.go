@@ -1,10 +1,12 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/db"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuecontent"
@@ -329,3 +331,138 @@ func (a *API) ColumnCardsAndLinks(caller Caller, columnID string, limit, offset 
 	}
 	return column.BoardID, total, cards, nil
 }
+
+// MailMessageLink is one message of the mail module to link to a card as an
+// email entity, whose ref is the message's locator "<account_id>:<id>".
+type MailMessageLink struct {
+	Locator string
+	// Label is shown on the link; empty leaves it blank.
+	Label string
+	// Sent says the message is one of ours going out, which joins the
+	// timeline as email_sent; otherwise it is email_received, as POST
+	// /cards/{id}/links records an email link.
+	Sent bool
+	// OccurredAt is when the message was received or sent; zero is now.
+	OccurredAt time.Time
+	// Actor names who caused the link when the caller is the internal
+	// service; a principal's own id is used otherwise.
+	Actor string
+}
+
+// CardAccessOfPrincipal says whether principalID may view and may edit the
+// card, as the route table would decide for a request of theirs: edit means
+// edit on every board the card sits on. A card that is on no board, or on
+// none the principal may view, is neither. A principal principal-store does
+// not know or has disabled wraps ErrPrincipalRefused.
+func (a *API) CardAccessOfPrincipal(principalID, cardID string) (mayView, mayEdit bool, err error) {
+	if a.principalEnforcement == nil {
+		return false, false, errors.New("kanban-store has no grant-store configured, so no principal's access can be read")
+	}
+	access, administrator, refusal := a.boardAccessOfPrincipal(principalID)
+	if refusal != nil {
+		if refusal.status == http.StatusUnauthorized {
+			return false, false, fmt.Errorf("%w: %s", ErrPrincipalRefused, refusal.message)
+		}
+		return false, false, errors.New(refusal.message)
+	}
+	boardIDs, err := a.boardIDsOfCard(cardID)
+	if err != nil {
+		return false, false, fmt.Errorf("kanban-store: the boards of card %s: %w", cardID, err)
+	}
+	if len(boardIDs) == 0 {
+		return false, false, nil
+	}
+	if administrator {
+		return true, true, nil
+	}
+	level := levelOnCard(access, boardIDs)
+	return level >= BoardAccessView, level >= BoardAccessEdit, nil
+}
+
+// CardIsOnABoard reports whether the id names a card: an issue placed on at
+// least one board.
+func (a *API) CardIsOnABoard(cardID string) (bool, error) {
+	boardIDs, err := a.boardIDsOfCard(cardID)
+	if err != nil {
+		return false, fmt.Errorf("kanban-store: the boards of card %s: %w", cardID, err)
+	}
+	return len(boardIDs) > 0, nil
+}
+
+// CardsLinkingEntity is the id of every card that links the entity, oldest
+// link first, whoever may see them. It is for a module of this server that
+// decides by ids and shows nobody the cards.
+func (a *API) CardsLinkingEntity(entityType, entityRef string) ([]string, error) {
+	linked, err := a.store.ListCardsByEntity(entityType, entityRef)
+	if err != nil {
+		return nil, fmt.Errorf("kanban-store: the cards linking %s %s: %w", entityType, entityRef, err)
+	}
+	ids := make([]string, 0, len(linked))
+	for _, card := range linked {
+		ids = append(ids, card.CardID)
+	}
+	return ids, nil
+}
+
+// LinkMailMessageToCard links a message to a card as an email entity, once:
+// a card that already links it is answered with that link and created false,
+// and nothing joins the timeline a second time. The caller needs edit on the
+// card, as POST /cards/{id}/links does.
+func (a *API) LinkMailMessageToCard(caller Caller, cardID string, link MailMessageLink) (*model.CardLink, bool, error) {
+	access, err := a.authorizeCall(caller, a.onCard(cardID, BoardAccessEdit, "POST /cards/"+cardID+"/links"))
+	if err != nil {
+		return nil, false, err
+	}
+	if link.Locator == "" {
+		return nil, false, &Refusal{Status: http.StatusBadRequest, Message: "a mail link needs the message's locator"}
+	}
+	onBoard, err := a.CardIsOnABoard(cardID)
+	if err != nil {
+		return nil, false, &Refusal{Status: http.StatusInternalServerError, Message: err.Error()}
+	}
+	if !onBoard {
+		return nil, false, &Refusal{Status: http.StatusNotFound, Message: "not found"}
+	}
+	existing, err := a.store.ListCardLinks(cardID)
+	if err != nil {
+		return nil, false, &Refusal{Status: http.StatusInternalServerError, Message: err.Error()}
+	}
+	for index := range existing {
+		if existing[index].EntityType == mailMessageEntityType && existing[index].EntityRef == link.Locator {
+			return &existing[index], false, nil
+		}
+	}
+	request := &model.CreateCardLinkRequest{EntityType: mailMessageEntityType, EntityRef: link.Locator}
+	if link.Label != "" {
+		request.Label = &link.Label
+	}
+	created, err := a.store.CreateCardLink(cardID, request)
+	if err != nil {
+		return nil, false, &Refusal{Status: http.StatusInternalServerError, Message: err.Error()}
+	}
+	kind, state := model.EventEmailReceived, model.ClockRunning
+	if link.Sent {
+		kind, state = model.EventEmailSent, model.ClockPaused
+	}
+	actor := link.Actor
+	if access != nil {
+		actor = access.PrincipalID
+	} else if caller.PrincipalID != "" {
+		actor = caller.PrincipalID
+	}
+	occurred := created.CreatedAt
+	if !link.OccurredAt.IsZero() {
+		occurred = link.OccurredAt
+	}
+	if err := a.recordEventAndFireMessageTriggers(&model.CardEvent{
+		CardID: cardID, Kind: kind, ClockState: state, Actor: actor,
+		Summary: created.Label, OccurredAt: occurred,
+		Detail: json.RawMessage(fmt.Sprintf(`{"entity_type":%q,"entity_ref":%q}`, mailMessageEntityType, link.Locator)),
+	}); err != nil {
+		return nil, false, &Refusal{Status: http.StatusInternalServerError, Message: "the link was made, but its event was not recorded: " + err.Error()}
+	}
+	return created, true, nil
+}
+
+// mailMessageEntityType is the entity type a card links a mail message by.
+const mailMessageEntityType = "email"

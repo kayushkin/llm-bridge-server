@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/mail/accounts"
 	"github.com/kayushkin/llm-bridge-server/internal/mail/backend"
 	"github.com/kayushkin/llm-bridge-server/internal/mail/filestore"
 	"github.com/kayushkin/llm-bridge-server/internal/mail/localmail"
+	"github.com/kayushkin/llm-bridge-server/internal/mail/ticketmail"
 )
 
 // Server is mailstack's HTTP surface, mounted by llm-bridge-server, which
@@ -44,6 +46,24 @@ type Server struct {
 	// people is where a person's access is read. Nil refuses every request
 	// that names a principal; see principal_access.go.
 	people PeopleDirectory
+
+	// ticketMail keeps which message was linked to which card, and the
+	// replies people review and send; tickets is issues, the owner of cards.
+	// With either nil every ticket mail route answers 503; see
+	// ticket_mail.go.
+	ticketMail *ticketmail.Store
+	tickets    Tickets
+	// outboundTransport sends authorized replies. Nil, nothing can be
+	// authorized.
+	outboundTransport    OutboundTransport
+	outboundAttemptLease time.Duration
+	// intakeSettleDelay is how long a link may stay unfinished before a
+	// pass asks issues for it again.
+	intakeSettleDelay time.Duration
+	// The three switches, read at each use. A nil one is off.
+	ticketIntakeEnabled func() bool
+	replyDraftsEnabled  func() bool
+	outboundEnabled     func() bool
 }
 
 // ServerParts is what a Server is built from.
@@ -63,6 +83,21 @@ type ServerParts struct {
 	// People answers who a principal is and what it was granted; nil refuses
 	// every request that names a person.
 	People PeopleDirectory
+	// TicketMail and Tickets are the ledger of mail that belongs to tickets
+	// and issues, the owner of cards. With either nil, the ticket mail
+	// routes answer 503.
+	TicketMail *ticketmail.Store
+	Tickets    Tickets
+	// OutboundTransport sends authorized replies; nil, none is sent.
+	OutboundTransport OutboundTransport
+	// OutboundAttemptLease is how long the transport has to answer before
+	// an attempt is called uncertain; 0 is two minutes.
+	OutboundAttemptLease time.Duration
+	// TicketIntakeEnabled, ReplyDraftsEnabled and OutboundEnabled read the
+	// three switches at each use. A nil one is off.
+	TicketIntakeEnabled func() bool
+	ReplyDraftsEnabled  func() bool
+	OutboundEnabled     func() bool
 }
 
 // NewServer builds the server. It panics on a part that is required and
@@ -81,8 +116,19 @@ func NewServer(parts ServerParts) *Server {
 		localStore:                 parts.LocalMail,
 		files:                      parts.Files,
 		people:                     parts.People,
+		ticketMail:                 parts.TicketMail,
+		tickets:                    parts.Tickets,
+		outboundTransport:          parts.OutboundTransport,
+		outboundAttemptLease:       parts.OutboundAttemptLease,
+		intakeSettleDelay:          intakeSettleDelayDefault,
+		ticketIntakeEnabled:        parts.TicketIntakeEnabled,
+		replyDraftsEnabled:         parts.ReplyDraftsEnabled,
+		outboundEnabled:            parts.OutboundEnabled,
 		mux:                        http.NewServeMux(),
 		imapBackends:               map[string]*backend.Imap{},
+	}
+	if s.outboundAttemptLease == 0 {
+		s.outboundAttemptLease = outboundAttemptLeaseDefault
 	}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.Handle("GET /api/accounts", s.routeFor(ruleHandlerFilters, 0, s.handleListAccounts))
@@ -148,6 +194,37 @@ func NewServer(parts ServerParts) *Server {
 	s.mux.Handle("GET /api/ingress/receipts", s.routeFor(ruleServicesOnly, 0, s.handleListReceipts))
 	s.mux.Handle("GET /api/events", s.routeFor(ruleServicesOnly, 0, s.handleListEvents))
 	s.mux.Handle("POST /api/messages/{id}/purge", s.routeFor(ruleServicesOnly, 0, s.handlePurgeMessage))
+	// A source checks what the mailbox holds with the ingress credential it
+	// delivers with, so this too sits outside routeFor.
+	s.mux.HandleFunc("POST /api/ingress/reconciliations", s.handleIngressReconciliation)
+
+	// Mail that belongs to tickets; see ticket_mail.go. A route that reads
+	// or changes something of one card applies the caller's access to that
+	// card itself, through issues.
+	s.mux.Handle("GET /api/ticket-intake", s.routeFor(ruleServicesOnly, 0, s.handleTicketIntakeStatus))
+	s.mux.Handle("POST /api/ticket-intake/process", s.routeFor(ruleServicesOnly, 0, s.handleTicketIntakeProcess))
+	s.mux.Handle("GET /api/ticket-intake/drift", s.routeFor(ruleServicesOnly, 0, s.handleTicketIntakeDrift))
+	s.mux.Handle("GET /api/ticket-intake/messages", s.routeFor(ruleHandlerFilters, 0, s.handleListTicketIntake))
+	s.mux.Handle("GET /api/ticket-intake/messages/{id}", s.routeFor(ruleHandlerFilters, 0, s.handleGetTicketIntake))
+	s.mux.Handle("POST /api/ticket-intake/messages/{id}/link", s.routeFor(ruleHandlerFilters, 0, s.handleLinkTicketIntake))
+	s.mux.Handle("POST /api/ticket-intake/messages/{id}/dismiss", s.routeFor(ruleHandlerFilters, 0, s.handleDismissTicketIntake))
+	s.mux.Handle("POST /api/ticket-intake/messages/{id}/reopen", s.routeFor(ruleHandlerFilters, 0, s.handleReopenTicketIntake))
+	s.mux.Handle("POST /api/reply-drafts", s.routeFor(ruleHandlerFilters, 0, s.handleCreateReplyDraft))
+	s.mux.Handle("GET /api/reply-drafts", s.routeFor(ruleHandlerFilters, 0, s.handleListReplyDrafts))
+	s.mux.Handle("GET /api/reply-drafts/{id}", s.routeFor(ruleHandlerFilters, 0, s.handleGetReplyDraft))
+	s.mux.Handle("GET /api/reply-drafts/{id}/revisions", s.routeFor(ruleHandlerFilters, 0, s.handleListReplyDraftRevisions))
+	s.mux.Handle("POST /api/reply-drafts/{id}/revisions", s.routeFor(ruleHandlerFilters, 0, s.handleReviseReplyDraft))
+	s.mux.Handle("POST /api/reply-drafts/{id}/take-over", s.routeFor(ruleHandlerFilters, 0, s.handleTakeOverReplyDraft))
+	s.mux.Handle("POST /api/reply-drafts/{id}/discard", s.routeFor(ruleHandlerFilters, 0, s.handleDiscardReplyDraft))
+	s.mux.Handle("POST /api/reply-drafts/{id}/hand-off", s.routeFor(ruleHandlerFilters, 0, s.handleHandOffReplyDraft))
+	s.mux.Handle("POST /api/reply-drafts/{id}/authorize", s.routeFor(ruleHandlerFilters, 0, s.handleAuthorizeReplyDraft))
+	s.mux.Handle("GET /api/outbound", s.routeFor(ruleHandlerFilters, 0, s.handleListOutbound))
+	s.mux.Handle("POST /api/outbound/process", s.routeFor(ruleServicesOnly, 0, s.handleProcessOutbound))
+	s.mux.Handle("GET /api/outbound/{id}", s.routeFor(ruleHandlerFilters, 0, s.handleGetOutbound))
+	s.mux.Handle("POST /api/outbound/{id}/retry", s.routeFor(ruleHandlerFilters, 0, s.handleRetryOutbound))
+	s.mux.Handle("POST /api/outbound/{id}/cancel", s.routeFor(ruleHandlerFilters, 0, s.handleCancelOutbound))
+	s.mux.Handle("POST /api/outbound/{id}/reconcile", s.routeFor(ruleHandlerFilters, 0, s.handleReconcileOutbound))
+	s.mux.Handle("POST /api/outbound/{id}/lookup", s.routeFor(ruleHandlerFilters, 0, s.handleLookUpOutbound))
 	return s
 }
 

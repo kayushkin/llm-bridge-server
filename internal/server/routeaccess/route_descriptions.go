@@ -290,6 +290,7 @@ var routeDescriptions = map[string]routeDescription{
 	IssuesMountPrefix + "/":                                       {routeGroupLogin, "The boards and cards of issues (`/boards`, `/cards/…`, `/suggestions/…`, `/duty-claims/…`, `/routing-decisions/…`, `/sla-exports/…`, `/health`), as the caller; `/issues/items` is the content of issues"},
 	MailMountPrefix + "/":                                         {routeGroupLogin, "mailstack `/…`, in this process, as the caller, checked against their mail grants and tickets"},
 	MailstackIngressDeliveryPattern:                               {routeGroupLogin, "Pushed mail delivery into mailstack's local accounts, with an ingress credential and no login"},
+	MailstackIngressReconciliationPattern:                         {routeGroupLogin, "Which of the messages a mail source names mailstack holds, by provider message id and source revision, with an ingress credential and no login"},
 
 	// Runners and harness callbacks.
 	"GET /api/runner/ws":                         {routeGroupRunners, "A runner's WebSocket"},

@@ -20,6 +20,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/mail/backend"
 	"github.com/kayushkin/llm-bridge-server/internal/mail/localmail"
 	"github.com/kayushkin/llm-bridge-server/internal/mail/mailmodule"
+	"github.com/kayushkin/llm-bridge-server/internal/mail/ticketmail"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 )
@@ -33,6 +34,13 @@ type mailstackTestServer struct {
 }
 
 func newMailstackTestServer(t *testing.T) *mailstackTestServer {
+	t.Helper()
+	return newMailstackTestServerSendingThrough(t, nil)
+}
+
+// newMailstackTestServerSendingThrough is newMailstackTestServer with an
+// outbound transport, which main never wires: no transport exists yet.
+func newMailstackTestServerSendingThrough(t *testing.T, transport mail.OutboundTransport) *mailstackTestServer {
 	t.Helper()
 	test := &mailstackTestServer{kanbanTestServer: newKanbanTestServer(t)}
 	module, err := mailmodule.Module()
@@ -57,9 +65,12 @@ func newMailstackTestServer(t *testing.T) *mailstackTestServer {
 		t.Fatal(err)
 	}
 	local := localmail.New(db)
+	ticketIntakeEnabled, replyDraftsEnabled, outboundEnabled := test.server.MailstackTicketMailSwitches()
 	test.server.EnableMail(mail.NewServer(mail.ServerParts{
 		Accounts: mailAccounts, LocalMail: local, People: test.server.MailstackPeopleDirectory(test.stores),
-		Files: test.server.MailstackFileStore(),
+		Files:      test.server.MailstackFileStore(),
+		TicketMail: ticketmail.New(db), Tickets: test.server.MailstackTickets(), OutboundTransport: transport,
+		TicketIntakeEnabled: ticketIntakeEnabled, ReplyDraftsEnabled: replyDraftsEnabled, OutboundEnabled: outboundEnabled,
 	}))
 	outcomes, _, _, err := local.Import(context.Background(), "desk", []localmail.ImportedMessage{
 		importedTestMessage("SRC-1", "Printer jammed again"),

@@ -22,8 +22,10 @@ import (
 //     the answer, so a revoked grant stops the next read:
 //   - principal-store says whether the principal is an active human, and
 //     whether it is an administrator, which passes every check;
-//   - grant-store holds can_read_mail and can_import_mail on mail_account
-//     resources, the account ids here; can_import_mail includes can_read_mail;
+//   - grant-store holds can_read_mail, can_import_mail and can_send_mail on
+//     mail_account resources, the account ids here; can_import_mail includes
+//     can_read_mail, and can_send_mail includes neither: it lets a person
+//     authorize a reply to leave from the account and opens no mailbox;
 //   - kanban-store says which messages the person sees through a ticket: a
 //     card they may view that links the message as an email entity whose ref
 //     is the message's locator, "<account_id>:<id>".
@@ -49,6 +51,10 @@ type Caller struct {
 	// PrincipalID is the principal a request acts as; empty for the internal
 	// service.
 	PrincipalID string
+	// SessionAgentOfSessionID is set when the request came from an agent
+	// with its session's token: it acts as PrincipalID, and it is not that
+	// person. Where only a person may decide, it is refused.
+	SessionAgentOfSessionID string
 }
 
 type callerContextKey struct{}
@@ -105,8 +111,11 @@ type PeopleDirectory interface {
 const (
 	relationCanReadMail   = "can_read_mail"
 	relationCanImportMail = "can_import_mail"
-	resourceTypeMail      = "mail_account"
-	entityTypeEmail       = "email"
+	// relationCanSendMail lets a person authorize a reply to leave from the
+	// account. It includes nothing else: reading is its own grant.
+	relationCanSendMail = "can_send_mail"
+	resourceTypeMail    = "mail_account"
+	entityTypeEmail     = "email"
 )
 
 // Error codes of a refused person.
@@ -154,6 +163,11 @@ type principalAccess struct {
 	administrator bool
 	readAccounts  map[string]bool
 	importAccount map[string]bool
+	sendAccount   map[string]bool
+}
+
+func (a *principalAccess) maySendFromAccount(accountID string) bool {
+	return a.administrator || a.sendAccount[accountID]
 }
 
 func (a *principalAccess) mayReadAccount(accountID string) bool {
@@ -208,7 +222,7 @@ func (s *Server) accessOfPrincipal(ctx context.Context, principalID string) (*pr
 		return nil, refusal(http.StatusForbidden, errorCodePrincipalRefused, "principal %s is disabled", principalID)
 	}
 	access := &principalAccess{principalID: principalID, administrator: principal.IsAdministrator,
-		readAccounts: map[string]bool{}, importAccount: map[string]bool{}}
+		readAccounts: map[string]bool{}, importAccount: map[string]bool{}, sendAccount: map[string]bool{}}
 	if access.administrator {
 		return access, nil
 	}
@@ -226,6 +240,8 @@ func (s *Server) accessOfPrincipal(ctx context.Context, principalID string) (*pr
 			access.readAccounts[g.AccountID] = true
 		case relationCanImportMail:
 			access.importAccount[g.AccountID] = true
+		case relationCanSendMail:
+			access.sendAccount[g.AccountID] = true
 		}
 	}
 	return access, nil

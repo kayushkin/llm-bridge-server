@@ -16,6 +16,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/mail/apiauth"
 	"github.com/kayushkin/llm-bridge-server/internal/mail/localmail"
 	"github.com/kayushkin/llm-bridge-server/internal/mail/mailmodule"
+	"github.com/kayushkin/llm-bridge-server/internal/mail/ticketmail"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 )
 
@@ -51,7 +52,13 @@ func enableMail(ctx context.Context, cfg *config.Config, srv *server.Server, acc
 		ProviderConnectionsEnabled: providerConnections,
 		Files:                      srv.MailstackFileStore(),
 		People:                     srv.MailstackPeopleDirectory(accessStores),
+		// Mail that belongs to tickets. Each of its three parts is off
+		// until its stored setting is on, and no outbound transport is
+		// built in, so nothing is sent on any setting.
+		TicketMail: ticketmail.New(db),
+		Tickets:    srv.MailstackTickets(),
 	}
+	parts.TicketIntakeEnabled, parts.ReplyDraftsEnabled, parts.OutboundEnabled = srv.MailstackTicketMailSwitches()
 	if providerConnections {
 		parts.Tokens = apiauth.New(cfg.AuthStoreURL, cfg.AuthStoreToken)
 	}

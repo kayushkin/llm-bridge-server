@@ -1,0 +1,12 @@
+{
+  "name": "@kayushkin/ticket-mail-types",
+  "version": "0.1.0",
+  "description": "TypeScript types for ticket mail's wire format: the intake ledger, reply drafts, outbound messages, and the requests and answers of their routes. Generated from internal/mail/ticketmail and internal/mail/localmail — the Go packages are the source of truth.",
+  "type": "module",
+  "types": "./index.ts",
+  "exports": { ".": { "types": "./index.ts", "default": "./index.ts" } },
+  "files": ["index.ts", "ticket-mail.ts", "source-states.ts", "README.md"],
+  "license": "Apache-2.0",
+  "author": "kayushkin",
+  "repository": { "type": "git", "url": "git+https://github.com/kayushkin/llm-bridge-server.git", "directory": "internal/mail/ts" }
+}

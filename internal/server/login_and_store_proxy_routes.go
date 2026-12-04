@@ -20,4 +20,5 @@ func (s *Server) registerLoginAndStoreProxyRoutes() {
 	s.mux.HandleFunc(routeaccess.IssuesMountPrefix+"/", s.handleIssuesAsCaller)
 	s.mux.HandleFunc(routeaccess.MailMountPrefix+"/", s.handleMailstackAsCaller)
 	s.mux.HandleFunc(routeaccess.MailstackIngressDeliveryPattern, s.handleMailstackIngressDelivery)
+	s.mux.HandleFunc(routeaccess.MailstackIngressReconciliationPattern, s.handleMailstackIngressDelivery)
 }
