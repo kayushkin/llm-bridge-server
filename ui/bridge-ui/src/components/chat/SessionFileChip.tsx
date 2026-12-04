@@ -162,7 +162,7 @@ export function SessionFileChip({
     <span ref={wrapRef} className="ref-chip-wrap" data-ref-kind="session-file" data-ref-id={file.file_id}>
       <button
         type="button"
-        className={`${className ?? 'ref-chip'} ref-chip-session-file${open ? ' ref-chip-open' : ''}`}
+        className={`ref-chip${className ? ` ${className}` : ''} ref-chip-session-file${open ? ' ref-chip-open' : ''}`}
         onClick={toggle}
         aria-expanded={open}
         title={`${file.filename} (${file.file_id}) — click for where it came from`}

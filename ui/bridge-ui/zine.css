@@ -1206,3 +1206,90 @@
   font-weight: 700;
   box-shadow: 2px 2px 0 var(--zine-pink);
 }
+
+/* ---------- reference chips ---------- */
+/* A chip is a pill outline around ordinary text: ink line on cream, drawn
+   icons in ink over a pink shape, and a state word stamped in the code font
+   only when something is wrong (src/components/chat/ReferenceChip.tsx). */
+[data-theme="zine"] .ref-chip {
+  --ref-chip-edge: var(--border);
+  --ref-chip-icon-fill: var(--zine-pink-light);
+  --ref-chip-icon-mark: var(--zine-pink-dark);
+  border: 1.5px solid var(--border);
+  background: var(--zine-cream);
+}
+[data-theme="zine"] .ref-chip:hover { background: var(--zine-pink-light); border-color: var(--zine-ink); }
+[data-theme="zine"] .ref-chip:focus-visible { outline: 2px solid var(--zine-pink); outline-offset: 1px; }
+[data-theme="zine"] .ref-chip.ref-chip-open {
+  background: var(--zine-cream);
+  border-color: var(--zine-ink);
+  box-shadow: 2px 2px 0 var(--zine-ink);
+}
+[data-theme="zine"] .ref-chip-icon { color: var(--zine-ink); }
+[data-theme="zine"] .ref-chip-state { border-left: 1.5px solid var(--border-subtle); }
+[data-theme="zine"] .ref-chip-state-warning { color: var(--zine-orange-dark); }
+[data-theme="zine"] .ref-chip-state-needs-you { color: var(--zine-pink-dark); }
+[data-theme="zine"] .ref-chip-server { border-left: 1.5px solid var(--border-subtle); font-family: 'Space Mono', monospace; }
+[data-theme="zine"] .ref-chip.ref-chip-unreachable { border-style: dashed; background: transparent; }
+[data-theme="zine"] .ref-chip.ref-chip-unreachable:hover { background: color-mix(in srgb, var(--zine-pink-light) 45%, transparent); }
+[data-theme="zine"] .ref-chip.ref-chip-failed { border-style: dashed; border-color: var(--error); background: transparent; }
+
+/* the peek: a scrap of paper stuck on a little crooked, with a pink shadow */
+[data-theme="zine"] .ref-chip-peek {
+  --ref-chip-icon-fill: var(--zine-pink-light);
+  --ref-chip-icon-mark: var(--zine-pink-dark);
+  width: 310px;
+  padding: 9px 11px;
+  border: 2px solid var(--zine-ink);
+  border-radius: 3px;
+  background: var(--zine-cream);
+  box-shadow: 3px 3px 0 var(--zine-pink);
+  font-family: 'Nunito', system-ui, sans-serif;
+  font-size: 13px;
+  transform: rotate(-0.6deg);
+}
+[data-theme="zine"] .ref-chip-peek-title { font-weight: 800; color: var(--zine-ink-dark); }
+[data-theme="zine"] .ref-chip-peek-hint { border-top: 1.5px dashed var(--border); font-size: 11.5px; }
+[data-theme="zine"] .ref-chip-peek-hint kbd { border: 1.5px solid var(--border); background: var(--zine-paper); }
+
+/* the pinned panel: an ink box with a hard offset shadow and a printed strip
+   across its top */
+[data-theme="zine"] .ref-chip-panel {
+  --ref-chip-icon-fill: var(--zine-pink-light);
+  --ref-chip-icon-mark: var(--zine-pink-dark);
+  border: 2px solid var(--zine-ink);
+  border-radius: 4px;
+  background: var(--zine-cream);
+  box-shadow: 4px 4px 0 var(--zine-ink);
+  font-family: 'Nunito', system-ui, sans-serif;
+}
+[data-theme="zine"] .ref-chip-panel-head {
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 2px solid var(--zine-ink);
+  background: color-mix(in srgb, var(--zine-orange) 16%, var(--zine-paper));
+}
+[data-theme="zine"] .ref-chip-panel-type {
+  font-family: 'Archivo Black', sans-serif;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--zine-ink-dark);
+}
+[data-theme="zine"] .ref-chip-panel-id { font-size: 11px; }
+[data-theme="zine"] .ref-chip-panel-icon { color: var(--zine-ink); }
+[data-theme="zine"] .ref-chip-panel-icon:hover { background: var(--zine-pink-light); }
+[data-theme="zine"] .ref-chip-panel-open,
+[data-theme="zine"] .ref-chip-panel-btn {
+  border: 2px solid var(--zine-ink);
+  border-radius: 4px;
+  background: var(--zine-cream);
+  box-shadow: 2px 2px 0 var(--zine-ink);
+  color: var(--zine-ink-dark);
+  font-weight: 700;
+}
+[data-theme="zine"] .ref-chip-panel-open:hover,
+[data-theme="zine"] .ref-chip-panel-btn:hover { background: var(--zine-pink-light); border-color: var(--zine-ink); }
+[data-theme="zine"] .ref-chip-panel-open:active,
+[data-theme="zine"] .ref-chip-panel-btn:active { transform: translate(2px, 2px); box-shadow: none; }
+[data-theme="zine"] .ref-chip-panel-title { border-bottom: 1.5px dashed var(--border); color: var(--zine-ink-dark); font-weight: 800; }
+[data-theme="zine"] .ref-chip-panel-label { font-family: 'Space Mono', monospace; font-size: 0.92em; }

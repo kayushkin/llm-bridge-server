@@ -211,7 +211,6 @@ const TimelineItemRow = memo(function TimelineItemRow({
         <RefChip
           kind="session"
           refId={item.subagentSessionId}
-          className={styles.refChip}
           onActivate={onActivateSubagent}
         />
       )}

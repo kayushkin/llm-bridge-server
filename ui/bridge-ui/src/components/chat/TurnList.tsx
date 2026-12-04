@@ -133,7 +133,7 @@ function ProseLink({
   const shown = useSessionFileAtAddress(href ?? '')
   if (shown) {
     const words = plainTextOf(children).trim()
-    return <SessionFileChip file={shown.file} personName={shown.personName} label={words || shown.file.filename} className={styles.refChip} />
+    return <SessionFileChip file={shown.file} personName={shown.personName} label={words || shown.file.filename} />
   }
   return <a href={href} {...anchorProps}>{children}</a>
 }
@@ -1786,7 +1786,7 @@ const ProseBody = memo(function ProseBody({
     () =>
       ({
         'ref-chip': (props: RefChipProps) => (
-          <RefChip {...props} className={styles.refChip} onActivate={onActivateSessionRef} />
+          <RefChip {...props} onActivate={onActivateSessionRef} />
         ),
         // An agent that pastes a shared file's content address as a picture or a link
         // has named a record: draw the record's chip, not a bare picture or address.

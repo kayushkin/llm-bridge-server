@@ -90,6 +90,56 @@ export function referenceChipLabel(match: ResolvedRefMatch, refId: string): stri
   return match.label?.trim() ? match.label.trim() : refId
 }
 
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** An id as a chip or its panel's top strip shows it: a uuid by its first
+ *  eight characters, which is how people name one aloud; any other id whole,
+ *  since it is short and names its own type. Copy always copies the whole id. */
+export function shownReferenceId(refId: string): string {
+  return UUID_SHAPE.test(refId) ? refId.slice(0, 8) : refId
+}
+
+/** A record's text cut down to a line or two for the hover peek: line breaks
+ *  and runs of spaces become one space, and a long text ends at a word with an
+ *  ellipsis. */
+export function referencePeekExcerpt(text: string, maximumLength = 180): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim()
+  if (oneLine.length <= maximumLength) return oneLine
+  const cut = oneLine.slice(0, maximumLength)
+  const lastSpace = cut.lastIndexOf(' ')
+  return `${(lastSpace > maximumLength / 2 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`
+}
+
+/** A record type's name in words, as the panel's top strip shows it:
+ *  "scheduler_job" → "Scheduler job". */
+export function referenceTypeName(type: string): string {
+  const words = type.replace(/_/g, ' ').trim()
+  return words === '' ? '' : words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** The hover peek's lines for a record drawn from its type's summary fields:
+ *  the first few as "Label: value". A field that holds another record's id or
+ *  a web address is left out, since neither reads as a fact about the record
+ *  at a glance; the panel shows them. */
+export function referencePeekLines(rows: readonly ReferenceSummaryRow[], maximumLines = 3): string[] {
+  const lines: string[] = []
+  for (const row of rows) {
+    if (row.format === 'reference' || row.format === 'url') continue
+    const text = referencePeekExcerpt(row.text, 120)
+    if (text === '') continue
+    lines.push(row.label ? `${row.label}: ${text}` : text)
+    if (lines.length === maximumLines) break
+  }
+  return lines
+}
+
+/** A size in bytes, in words a person reads: "2.0 MB". */
+export function byteSizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} kB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 /** Where the chip's Open link goes: the record's own page, else the generic
  *  record page, else nowhere. A page on this site comes back as reference-store
  *  wrote it, from the root of the host's pages (`/principals?id=…`); draw it

@@ -4,18 +4,19 @@ import { useBridgeConfig } from '../../context';
 import type { FetchFn } from '../../types';
 import { parseEmailLocator } from '../../kanbanAxes';
 import type { MailMessage } from '../../types-mailstack';
-import { AnchoredPanel, RefRow, idTail, timeAgo, truncate, useAnchoredPanel } from './RefChip';
+import { RefRow, idTail, timeAgo } from './RefChip';
+import { ReferenceChip } from './ReferenceChip';
 
 /**
  * A reference chip for one email, named by its mailstack locator
  * (`<account_id>:<provider message id>`, the ref an `email` card link and a
- * ticket's source carry). The label is the message's subject; the panel shows
- * sender, date and snippet, and "Open in Mail" deep-links to the host's mail
- * page.
+ * ticket's source carry). The chip shows the message's subject; the panel
+ * shows sender, date and snippet, and Open goes to the message on the host's
+ * mail page.
  *
  * Unlike {@link RefChip} this reads the bridge config, not the chat context,
  * because mailstack is reached through the host's `mailBasePath`. A host that
- * carries no mail gets the locator as a plain chip with nothing to load.
+ * carries no mail gets the locator as a chip with nothing to load.
  *
  * mailstack fetches each message from its provider live, so a chip loads its
  * message once per page load and every chip for the same locator shares that
@@ -24,7 +25,6 @@ import { AnchoredPanel, RefRow, idTail, timeAgo, truncate, useAnchoredPanel } fr
 export function EmailRefChip({ locator, className }: { locator: string; className?: string }): JSX.Element {
   const { fetch: fetchFn, mailBasePath, mailPagePath } = useBridgeConfig();
   const navigate = useNavigate();
-  const { open, toggle, wrapRef, panelRef, panelStyle } = useAnchoredPanel();
   const parsed = parseEmailLocator(locator);
   const [message, setMessage] = useState<MailMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,54 +42,45 @@ export function EmailRefChip({ locator, className }: { locator: string; classNam
   }, [fetchFn, mailBasePath, locator]);
 
   const subject = message?.meta?.subject;
-  const label = subject ? truncate(subject, 40) : parsed ? idTail(parsed.messageID) : locator;
+  const label = subject || (parsed ? idTail(parsed.messageID) : locator);
   const sender = message?.meta?.from?.name || message?.meta?.from?.email;
+  const sent = message?.meta?.date ? timeAgo(message.meta.date) : '';
+  const mailPage = parsed && mailPagePath
+    ? `${mailPagePath}?account=${encodeURIComponent(parsed.accountID)}&message=${encodeURIComponent(parsed.messageID)}`
+    : '';
 
   return (
-    <span className="ref-chip-wrap" ref={wrapRef} data-ref-kind="email" data-ref-id={locator}>
-      <button
-        type="button"
-        className={`${className ?? 'ref-chip'} ref-chip-email${open ? ' ref-chip-open' : ''}${error ? ' ref-chip-error' : ''}`}
-        onClick={toggle}
-        aria-expanded={open}
-        title={error ? `email ${locator} — couldn’t load: ${error}` : `email — ${subject || locator}`}
-      >
-        {/* A message that would not load says so on the chip itself, so a
-            table of chips shows which failed without opening each one. */}
-        <span className="ref-chip-glyph" aria-hidden>{error ? '⚠' : '✉'}</span>
-        <span className="ref-chip-label">{label}</span>
-        <span className="ref-chip-caret-inline" aria-hidden>▾</span>
-      </button>
-      {open && (
-        <AnchoredPanel panelRef={panelRef} panelStyle={panelStyle} label="email details" refId={locator} refKind="email">
-          {!parsed && <div className="ref-chip-panel-error">Not a mailstack locator: {locator}</div>}
-          {parsed && !mailBasePath && <div className="ref-chip-panel-error">This host carries no mail service.</div>}
-          {parsed && mailBasePath && !message && !error && <div className="ref-chip-panel-loading">Loading email…</div>}
-          {/* Reported rather than hidden: a message can be gone upstream, or its
-              account can have lost its credentials, and a chip that quietly
-              shows an id would read as "this email has no subject". */}
-          {error && <div className="ref-chip-panel-error">Couldn’t load email: {error}</div>}
-          {message && <div className="ref-chip-panel-title">{subject || '(no subject)'}</div>}
-          {sender && <RefRow label="From" value={sender} />}
-          {message?.meta?.date && <RefRow label="Sent" value={timeAgo(message.meta.date)} />}
-          {parsed && <RefRow label="Account" value={parsed.accountID} />}
-          {message?.meta?.snippet && <div className="ref-chip-item-body">{message.meta.snippet}</div>}
-          {parsed && mailPagePath && (
-            <div className="ref-chip-panel-actions">
-              <button
-                type="button"
-                className="ref-chip-panel-btn"
-                onClick={() => navigate(
-                  `${mailPagePath}?account=${encodeURIComponent(parsed.accountID)}&message=${encodeURIComponent(parsed.messageID)}`,
-                )}
-              >
-                Open in Mail ↗
-              </button>
-            </div>
-          )}
-        </AnchoredPanel>
-      )}
-    </span>
+    <ReferenceChip
+      refId={locator}
+      kind="email"
+      typeName="Email"
+      glyph={error ? '⚠' : '✉'}
+      label={label}
+      // A message that would not load says so on the chip itself, so a table
+      // of chips shows which failed without opening each one.
+      note={error ? 'couldn’t load' : undefined}
+      appearance={error ? 'failed' : 'record'}
+      open={mailPage ? { onOpen: () => navigate(mailPage), label: 'Open in Mail' } : null}
+      className={`ref-chip-email${className ? ` ${className}` : ''}`}
+      panelLabel="email details"
+      peek={{
+        status: [sender, sent].filter(Boolean).join(' · ') || undefined,
+        content: message?.meta?.snippet || undefined,
+      }}
+    >
+      {!parsed && <div className="ref-chip-panel-error">Not a mailstack locator: {locator}</div>}
+      {parsed && !mailBasePath && <div className="ref-chip-panel-error">This host carries no mail service.</div>}
+      {parsed && mailBasePath && !message && !error && <div className="ref-chip-panel-loading">Loading email…</div>}
+      {/* Reported rather than hidden: a message can be gone upstream, or its
+          account can have lost its credentials, and a chip that quietly
+          shows an id would read as "this email has no subject". */}
+      {error && <div className="ref-chip-panel-error">Couldn’t load email: {error}</div>}
+      {message && <div className="ref-chip-panel-title">{subject || '(no subject)'}</div>}
+      {sender && <RefRow label="From" value={sender} />}
+      {sent && <RefRow label="Sent" value={sent} />}
+      {parsed && <RefRow label="Account" value={parsed.accountID} />}
+      {message?.meta?.snippet && <div className="ref-chip-item-body">{message.meta.snippet}</div>}
+    </ReferenceChip>
   );
 }
 

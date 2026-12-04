@@ -1,4 +1,4 @@
-import type { JSX, ReactNode } from 'react'
+import type { JSX, ReactNode, RefObject } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { isOffSiteHref } from '../referenceChips'
 
@@ -17,11 +17,26 @@ import { isOffSiteHref } from '../referenceChips'
  * Outside a router (a chip rendered on its own) there is no basename to add,
  * and the path is used as written.
  */
-export function PageLink({ href, className, children }: { href: string; className?: string; children: ReactNode }): JSX.Element {
+export function PageLink({
+  href,
+  className,
+  linkRef,
+  tabIndex,
+  ariaHidden,
+  children,
+}: {
+  href: string
+  className?: string
+  /** The anchor itself, for a caller that follows the link from a key press. */
+  linkRef?: RefObject<HTMLAnchorElement | null>
+  tabIndex?: number
+  ariaHidden?: boolean
+  children?: ReactNode
+}): JSX.Element {
   const inRouter = useInRouterContext()
   if (isOffSiteHref(href)) {
-    return <a className={className} href={href} target="_blank" rel="noreferrer">{children}</a>
+    return <a ref={linkRef} className={className} href={href} tabIndex={tabIndex} aria-hidden={ariaHidden} target="_blank" rel="noreferrer">{children}</a>
   }
-  if (!inRouter) return <a className={className} href={href}>{children}</a>
-  return <Link className={className} to={href}>{children}</Link>
+  if (!inRouter) return <a ref={linkRef} className={className} href={href} tabIndex={tabIndex} aria-hidden={ariaHidden}>{children}</a>
+  return <Link ref={linkRef} className={className} to={href} tabIndex={tabIndex} aria-hidden={ariaHidden}>{children}</Link>
 }

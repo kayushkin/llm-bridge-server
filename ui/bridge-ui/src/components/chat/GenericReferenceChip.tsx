@@ -1,21 +1,27 @@
 // The chip for a record whose type has no chip of its own, drawn from the
 // type's row in reference-store's list: its glyph and name on the chip, and in
-// the panel what the type is, the summary fields its row names, and a link to
-// its page (or the generic record page). And the chip for a record the
-// signed-in person may not see, which shows only that. Rules in
-// src/referenceChips.ts.
+// the panel what the type is and the summary fields its row names. Open goes
+// to the record's page, or the generic record page. And the chip for a record
+// the signed-in person may not see, which shows only that. Rules in
+// src/referenceChips.ts and src/referenceChipStates.ts.
 
 import type { JSX } from 'react'
 import { useReferenceTypes, type ResolvedRefMatch } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
 import {
+  byteSizeText,
   referenceChipLabel,
   referencePageHref,
+  referencePeekLines,
   referenceSummaryRows,
+  referenceTypeName,
+  shownReferenceId,
 } from '../../referenceChips'
-import { AnchoredPanel, RefChip, RefRow, truncate, useAnchoredPanel } from './RefChip'
+import { referenceChipState } from '../../referenceChipStates'
+import { RefChip, RefRow } from './RefChip'
+import { ReferenceChip } from './ReferenceChip'
+import { ReferenceChipIcon } from './ReferenceChipIcons'
 import { useRefChipServer } from './refChipServer'
-import { PageLink } from '../PageLink'
 
 export function GenericReferenceChip({
   refId,
@@ -26,91 +32,91 @@ export function GenericReferenceChip({
   match: ResolvedRefMatch
   className?: string
 }): JSX.Element {
-  const { open, toggle, wrapRef, panelRef, panelStyle } = useAnchoredPanel()
   const types = useReferenceTypes()
   const { routes } = useBridgeConfig()
   const server = useRefChipServer()
   const type = types?.get(match.type)
   const label = referenceChipLabel(match, refId)
   const rows = referenceSummaryRows(type, match.data)
+  const peekLines = referencePeekLines(rows)
+  const state = referenceChipState(match, Date.now())
   // A page link from a connected server names that server's page, which this
   // site does not serve, so a chip there links nowhere.
   const href = server ? '' : referencePageHref(match, refId, routes.reference)
+  const tooLargeBytes = match.data_too_large_bytes
   return (
-    <span className="ref-chip-wrap" ref={wrapRef} data-ref-kind={match.type} data-ref-id={refId}>
-      <button
-        type="button"
-        className={`${className ?? 'ref-chip'} ref-chip-item${open ? ' ref-chip-open' : ''}`}
-        onClick={toggle}
-        aria-expanded={open}
-        title={label === refId ? refId : `${label} (${refId})`}
-      >
-        <span className="ref-chip-glyph" aria-hidden>
-          {type?.glyph ?? '🔗'}
-        </span>
-        <span className="ref-chip-label">{truncate(label)}</span>
-        <span className="ref-chip-caret-inline" aria-hidden>
-          ▾
-        </span>
-      </button>
-      {open && (
-        <AnchoredPanel panelRef={panelRef} panelStyle={panelStyle} label="Reference details" refId={refId} refKind={match.type}>
-          <div className="ref-chip-panel-title">{label}</div>
-          {type?.description && <div className="ref-chip-panel-loading">{type.description}</div>}
-          <RefRow label="Id" value={refId} />
-          {rows.map((row) =>
-            row.format === 'reference' ? (
-              <div className="ref-chip-panel-row" key={row.label}>
-                <span className="ref-chip-panel-label">{row.label}</span>
-                <span className="ref-chip-panel-value">
-                  <RefChip kind="uuid" refId={row.text} />
-                </span>
-              </div>
-            ) : row.format === 'url' ? (
-              <div className="ref-chip-panel-row" key={row.label}>
-                <span className="ref-chip-panel-label">{row.label}</span>
-                <span className="ref-chip-panel-value">
-                  <a href={row.text} target="_blank" rel="noreferrer">
-                    {truncate(row.text, 48)}
-                  </a>
-                </span>
-              </div>
-            ) : (
-              <RefRow key={row.label} label={row.label || 'About'} value={row.text} />
-            ),
-          )}
-          {href && (
-            <div className="ref-chip-panel-actions">
-              <PageLink className="ref-chip-panel-btn" href={href}>
-                Open
-              </PageLink>
-            </div>
-          )}
-        </AnchoredPanel>
+    <ReferenceChip
+      refId={refId}
+      kind={match.type}
+      typeName={referenceTypeName(match.type)}
+      glyph={type?.glyph ?? '🔗'}
+      label={label === refId ? shownReferenceId(refId) : label}
+      state={state}
+      appearance={state?.word === 'deleted' ? 'finished' : 'record'}
+      open={href ? { href } : null}
+      className={className}
+      panelLabel="Reference details"
+      peek={{
+        content:
+          tooLargeBytes !== undefined
+            ? `Too large to show here (${byteSizeText(tooLargeBytes)}).`
+            : peekLines.length > 0
+              ? peekLines.map((line) => <div key={line}>{line}</div>)
+              : undefined,
+      }}
+    >
+      <div className="ref-chip-panel-title">{label}</div>
+      {type?.description && <div className="ref-chip-panel-loading">{type.description}</div>}
+      {tooLargeBytes !== undefined && (
+        <div className="ref-chip-panel-note">
+          This record is too large to show here ({byteSizeText(tooLargeBytes)}).{href ? ' Open it to read it.' : ''}
+        </div>
       )}
-    </span>
+      {rows.map((row) =>
+        row.format === 'reference' ? (
+          <div className="ref-chip-panel-row" key={row.label}>
+            <span className="ref-chip-panel-label">{row.label}</span>
+            <span className="ref-chip-panel-value">
+              <RefChip kind="uuid" refId={row.text} />
+            </span>
+          </div>
+        ) : row.format === 'url' ? (
+          <div className="ref-chip-panel-row" key={row.label}>
+            <span className="ref-chip-panel-label">{row.label}</span>
+            <span className="ref-chip-panel-value">
+              <a href={row.text} target="_blank" rel="noreferrer">
+                {row.text}
+              </a>
+            </span>
+          </div>
+        ) : (
+          <RefRow key={row.label} label={row.label || 'About'} value={row.text} />
+        ),
+      )}
+    </ReferenceChip>
   )
 }
 
-/** A record that exists and that the signed-in person may not see: the id
- *  and its type, and nothing about the record. */
+/** A record that exists and that the signed-in person may not see: its type
+ *  and id, and nothing about the record. */
 export function RefusedReferenceChip({ refId, match }: { refId: string; match: ResolvedRefMatch }): JSX.Element {
-  const types = useReferenceTypes()
-  const type = types?.get(match.type)
+  const typeWords = match.type.replace(/_/g, ' ')
+  const shownId = shownReferenceId(refId)
   return (
-    <span
-      className="ref-chip ref-chip-item ref-chip-refused"
-      data-ref-kind={match.type}
-      data-ref-id={refId}
-      title={`A ${match.type.replace(/_/g, ' ')} you do not have access to`}
+    <ReferenceChip
+      refId={refId}
+      kind={match.type}
+      typeName={referenceTypeName(match.type)}
+      glyph={<ReferenceChipIcon name="lock" />}
+      // A uuid says nothing of what it names, so its type goes before it; any
+      // other id names its own type.
+      label={shownId === refId ? refId : `${typeWords} ${shownId}`}
+      note="no access"
+      appearance="unreachable"
+      className="ref-chip-refused"
+      panelLabel="No access"
     >
-      <span className="ref-chip-glyph" aria-hidden>
-        🔒
-      </span>
-      <span className="ref-chip-label">
-        {type?.glyph ? `${type.glyph} ` : ''}
-        {refId}
-      </span>
-    </span>
+      <div className="ref-chip-panel-note">You do not have access to this {typeWords}.</div>
+    </ReferenceChip>
   )
 }

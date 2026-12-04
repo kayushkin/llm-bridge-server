@@ -150,30 +150,6 @@
   color: var(--text-dim);
 }
 
-/* Ref chip (chat-core RefChip) — linkified session id / noteboard item uuid.
-
-   Only `.refChip` is a module class: it is the one class chat-core takes as a
-   prop. Everything else the component emits is an unhashed `ref-chip-*` name, so
-   those rules are `:global` — the same arrangement the bridge-ui classes above
-   use. chat-core ships no CSS of its own; all of the chip's appearance is here. */
-.refChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 5px;
-  border: none;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-  font-family: monospace;
-  font-size: 0.85em;
-  line-height: 1.5;
-  cursor: pointer;
-}
-.refChip:hover {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
 /* ---- Error chip — informational api_error / terminal codes ---- */
 .errorChip {
   display: inline-flex;

@@ -67,7 +67,10 @@ describe('a connected server’s id that this server cannot look up', () => {
       expect(html).toContain('ref-chip-remote')
       expect(html).toContain(`data-ref-id="${refId}"`)
       expect(html).toContain('data-ref-server="laptop"')
-      expect(html).toContain('this server cannot look it up')
+      // Dashed and muted, with the server's name after the id; the peek and
+      // the panel say why it cannot be looked up.
+      expect(html).toContain('ref-chip-unreachable')
+      expect(html).toContain('<span class="ref-chip-server">laptop</span>')
     })
   }
 })

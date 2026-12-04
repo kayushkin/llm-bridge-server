@@ -5272,82 +5272,247 @@
  * inside the chat's CSS module until 2026-09-10, which worked only because the
  * chat's module happened to be in every bundle. */
 
-/* On a timeline task row the chip sits after `.bc-tl-detail`, which takes
-   `flex: 1` and would otherwise squeeze it to nothing on a long description. */
-.bc-tl-item .refChip,
-.bc-tl-item .ref-chip-wrap {
-  flex: none;
-}
-
-/* The wrapper is the positioning context for the dropdown, and `inline-flex`
-   keeps the chip and its caret on the same text baseline as the prose. */
+/* The wrapper holds the chip and what it opens. Inline, so the chip's name
+   wraps across lines like the words around it. */
 .ref-chip-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  vertical-align: baseline;
+  display: inline;
 }
 
-/* The chip itself, for a chip rendered outside the chat.
-
-   `RefChip` falls back to this class name when no caller gives it one, and
-   the chat does give it one — its own module class, which carries the pill.
-   Every chip on a page that is not the chat therefore had no rule at all and
-   drew as a bare transparent button. The pill lives here so a chip looks the
-   same wherever it is mounted; the chat's own class still overrides it,
-   because the fallback and the caller's class are never both applied.
-
-   The border is transparent rather than absent so a variant below can color
-   it without moving the text by a pixel. */
+/* The chip: a pill outline around the record's name, in the font and color of
+   the text it sits in, so a reply full of chips still reads as prose. `inline`
+   with a cloned box, so a long name breaks across lines and each line keeps
+   its own rounded outline. Every record chip is drawn by `ReferenceChip`; a
+   caller's own class is added to this one, never used in its place. */
 .ref-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 5px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-  font-family: monospace;
-  font-size: 0.85em;
-  line-height: 1.5;
+  --ref-chip-edge: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  --ref-chip-icon-fill: color-mix(in srgb, var(--accent) 38%, transparent);
+  --ref-chip-icon-mark: var(--accent);
+  display: inline;
+  padding: 0.06em 0.55em 0.1em 0.42em;
+  border: 1px solid var(--ref-chip-edge);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
   cursor: pointer;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .ref-chip:hover {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.ref-chip-label {
-  white-space: nowrap;
+.ref-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Its panel is pinned open. */
+.ref-chip.ref-chip-open {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .ref-chip-glyph {
+  margin-right: 0.3em;
   font-family: inherit;
+  white-space: nowrap;
 }
 
-/* An id from a connected server's transcript that this server cannot look
-   up (refChipServer.ts). Muted text on no fill, with a dashed edge, so it
-   never passes for one of this server's records, and no pointer: it opens
-   nothing. Built from the theme's own text and border colors, so it reads
-   in light, dark and the zine skin alike. */
-.ref-chip.ref-chip-remote {
-  background: transparent;
-  border: 1px dashed var(--border);
+/* A drawn icon (ReferenceChipIcons.tsx), sized to the text beside it. Its line
+   takes the text color and its flat shape `--ref-chip-icon-fill`. */
+.ref-chip-icon {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.15em;
+  overflow: visible;
+}
+
+/* Words after the name on a chip that cannot draw its record: "couldn't
+   load", "not found", "no access". */
+.ref-chip-note {
   color: var(--text-muted);
-  cursor: default;
 }
 
-.ref-chip.ref-chip-remote:hover {
-  background: transparent;
+/* The one state word, shown only when something is wrong with the record
+   (src/referenceChipStates.ts). Small capitals in the code font behind a
+   hairline, so it reads as a stamp on the name and not as part of it. */
+.ref-chip-state {
+  position: relative;
+  top: -0.08em;
+  margin-left: 0.55em;
+  padding-left: 0.55em;
+  border-left: 1px solid var(--ref-chip-edge, var(--border));
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.7em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
-/* A record the signed-in person may not see: the id and a lock, nothing more. */
-.ref-chip.ref-chip-refused {
+.ref-chip-state-error { color: var(--error); }
+.ref-chip-state-warning { color: var(--warning); }
+.ref-chip-state-needs-you { color: var(--accent); }
+
+/* A record that is finished or gone: a done todo, a deleted message. */
+.ref-chip-finished .ref-chip-label {
+  color: var(--text-dim);
+  text-decoration: line-through;
+}
+
+/* A record this server cannot or may not read: one on a connected server
+   (refChipServer.ts), one the signed-in person has no access to, one nothing
+   holds. Muted on no fill with a dashed edge, so it never passes for a record
+   that was read. */
+.ref-chip.ref-chip-unreachable {
+  border-style: dashed;
   background: transparent;
-  border: 1px dashed var(--border);
   color: var(--text-muted);
-  cursor: default;
+}
+
+/* A lookup that failed: the store was down or refused the read. */
+.ref-chip.ref-chip-failed {
+  border-style: dashed;
+  border-color: var(--error);
+  background: transparent;
+  color: var(--error);
+}
+
+.ref-chip-failed .ref-chip-note {
+  color: inherit;
+}
+
+/* The link the O key follows; the panel's Open is the one people see. */
+.ref-chip-page-link {
+  display: none;
+}
+
+/* A file path, a shared file or a picture named in the text: one unbreakable
+   chip in the code font, since a path is code (FileRefChip.tsx,
+   SessionFileChip.tsx). */
+.ref-chip-file,
+.ref-chip-image,
+.ref-chip-session-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0 0.5em;
+  vertical-align: baseline;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.85em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* On a timeline task row the chip sits after `.bc-tl-detail`, which takes
+   `flex: 1`. A timeline row is one line, so here the name is cut to the room
+   there is, and the state word is kept whole. */
+.bc-tl-item .ref-chip-wrap {
+  flex: 0 1 auto;
+  min-width: 6em;
+  max-width: 45%;
+}
+
+.bc-tl-item .ref-chip {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.bc-tl-item .ref-chip-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-tl-item .ref-chip-glyph,
+.bc-tl-item .ref-chip-state,
+.bc-tl-item .ref-chip-server {
+  flex: none;
+}
+
+/* The hover peek: what the chip already knows, shown when the pointer rests
+   on it or Tab reaches it. Portaled onto document.body like the panel, and it
+   takes no pointer events, so it can never sit between the pointer and the
+   text under it. */
+.ref-chip-peek {
+  --ref-chip-icon-fill: color-mix(in srgb, var(--accent) 38%, transparent);
+  --ref-chip-icon-mark: var(--accent);
+  position: fixed;
+  z-index: 310;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 35%);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.ref-chip-peek-title {
+  font-weight: 700;
+}
+
+.ref-chip-peek-status {
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+
+.ref-chip-peek-status .ref-chip-state {
+  top: 0;
+  margin: 0 0.6em 0 0;
+  padding-left: 0;
+  border-left: 0;
+  font-size: 0.85em;
+}
+
+.ref-chip-peek-content {
+  margin-top: 5px;
+  color: var(--text);
+}
+
+.ref-chip-peek-hint {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  color: var(--text-dim);
+  font-size: 0.72rem;
+}
+
+.ref-chip-peek-hint kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.95em;
+}
+
+.ref-chip-copy-notice {
+  margin-left: 0.6em;
+  color: var(--success);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ref-chip-copy-notice-failed {
+  color: var(--error);
 }
 
 /* The generic record page, /ref/<id>. */
@@ -5398,41 +5563,14 @@
   word-break: break-word;
 }
 
-/* The connected server a chip's record lives on, after its label: on the
-   neutral chip and on a session chip that loads through that server. */
+/* The connected server a chip's record lives on, after its name. */
 .ref-chip-server {
-  padding-left: 4px;
-  border-left: 1px solid currentColor;
-  font-family: inherit;
-  font-size: 0.85em;
-  opacity: 0.75;
-  white-space: nowrap;
-}
-
-/* Every chip body opens its panel and carries an inline caret glyph; session
-   chips additionally carry a ↗ button beside the body that opens the session
-   itself (chat-core renders it only when a navigation handler is wired). */
-.ref-chip-open-session {
-  margin-left: 2px;
-  padding: 0 3px;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
+  margin-left: 0.5em;
+  padding-left: 0.5em;
+  border-left: 1px solid var(--ref-chip-edge, var(--border));
   color: var(--text-muted);
-  font-size: 0.75em;
-  line-height: 1.5;
-  cursor: pointer;
-}
-
-.ref-chip-open-session:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
-}
-
-.ref-chip-caret-inline {
-  margin-left: 1px;
-  font-size: 0.7em;
-  opacity: 0.7;
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 
 /* The dropdown, PORTALED onto document.body and positioned from the chip's
@@ -5460,6 +5598,94 @@
   white-space: normal;
   text-align: left;
   cursor: default;
+  --ref-chip-icon-fill: color-mix(in srgb, var(--accent) 38%, transparent);
+  --ref-chip-icon-mark: var(--accent);
+}
+
+/* The panel's top strip, the same on every record chip: picture, type, id
+   with Copy, Open when the record has a page, Close. It stays in view while
+   the rows under it scroll. */
+.ref-chip-panel-head {
+  position: sticky;
+  /* A sticky box holds to the scroller's content edge, which the panel's
+     padding sets 8px in: pull it back so no row shows above the strip. */
+  top: -8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -8px -10px 8px;
+  padding: 5px 6px 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+}
+
+.ref-chip-panel-head .ref-chip-glyph {
+  margin-right: 0;
+}
+
+.ref-chip-panel-type {
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ref-chip-panel-id {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-chip-panel-head-space {
+  flex: 1 1 0;
+}
+
+.ref-chip-panel-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.ref-chip-panel-icon:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+}
+
+.ref-chip-panel-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ref-chip-panel-open:hover {
+  border-color: var(--accent);
 }
 
 .ref-chip-panel-title {
@@ -5706,24 +5932,10 @@
 }
 
 /* A session chip whose session has an open question (SessionChipOpenQuestions).
-   The `?` sits inside the pill in the warning colors the State row's
-   "question" badge uses, so the same fact looks the same in both places. The
-   question follows the chip in the text, and its answer form, once opened,
-   takes a block of its own in the flow: several chips with questions in one
-   message each push the text down rather than stack on top of each other. */
-.ref-chip-has-question {
-  border-color: var(--warning);
-}
-
-.ref-chip-question-marker {
-  margin-left: 2px;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--warning-bg);
-  color: var(--warning);
-  font-weight: 700;
-}
-
+   The chip says "waiting on you"; the question follows the chip in the text,
+   and its answer form, once opened, takes a block of its own in the flow:
+   several chips with questions in one message each push the text down rather
+   than stack on top of each other. */
 .ref-chip-open-questions {
   margin-left: 4px;
 }
@@ -6386,11 +6598,6 @@
 .bsv-source-stored { border-color: var(--accent); color: var(--accent); }
 .bsv-source-unset { opacity: 0.7; }
 
-/* An email chip whose message would not load: its id stands in for the
-   subject, and this marks it as a failure rather than a message with no
-   subject. */
-.ref-chip-error { border-color: #f59e0b; border-style: dashed; color: #f59e0b; background: color-mix(in srgb, #f59e0b 12%, transparent); }
-
 /* ===== BridgeEmailTickets, CardsForEmail ===== */
 .bet-container { max-width: 1200px; }
 .bet-title { font-size: 1.3em; font-weight: 600; margin: 0 0 4px; }
@@ -6454,8 +6661,8 @@
 }
 .bc-file-fold:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
 /* A shared file's chip: its name, then its id in a quieter tone. */
-.ref-chip-session-file { max-width: 100%; }
-.ref-chip-session-file .ref-chip-label { overflow: hidden; text-overflow: ellipsis; }
+.ref-chip-session-file .ref-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-chip-session-file .ref-chip-glyph { margin-right: 0; }
 .ref-chip-file-id { opacity: 0.7; white-space: nowrap; }
 .ref-chip-file-id::before { content: '· '; }
 .ref-chip-panel-session-file { display: flex; flex-direction: column; gap: 2px; }

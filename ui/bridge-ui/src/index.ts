@@ -278,6 +278,31 @@ export { SessionSignals, SignalRequestList } from './components/chat/SessionSign
 export type { SessionSignalsProps, SignalRequestListProps } from './components/chat/SessionSignals'
 export { RefChip, AnchoredPanel, useAnchoredPanel, RefRow, truncate, idTail, MultiMatchRefChip } from './components/chat/RefChip'
 export { GenericReferenceChip, RefusedReferenceChip } from './components/chat/GenericReferenceChip'
+// The one shell every record chip draws through, for a host that draws its own
+// stores' chips (`renderReferenceChip`): a pill around the record's name, a
+// state word only when something is wrong, the hover peek, and a panel whose
+// top strip has the id, Copy, Open and Close.
+export { ReferenceChip } from './components/chat/ReferenceChip'
+export type {
+  ReferenceChipProps,
+  ReferenceChipOpenTarget,
+  ReferenceChipPeek,
+  ReferenceChipAppearance,
+} from './components/chat/ReferenceChip'
+export { ReferenceChipIcon } from './components/chat/ReferenceChipIcons'
+export type { ReferenceChipIconName } from './components/chat/ReferenceChipIcons'
+export { useAnchoredPlacement } from './components/chat/anchoredPanel'
+export {
+  sessionChipState,
+  noteOrTodoChipState,
+  commitChipState,
+  commitDeployText,
+  recordIsDeleted,
+  referenceChipState,
+  NOT_LIVE_AFTER_SECONDS,
+} from './referenceChipStates'
+export type { ReferenceChipStateWord, ReferenceChipTone } from './referenceChipStates'
+export { shownReferenceId, referencePeekExcerpt, referenceTypeName } from './referenceChips'
 export { ReferenceMarkdown, TextWithReferenceChips, TextWithReferenceLinks } from './components/chat/ReferenceText'
 export type { ReferenceMarkdownProps } from './components/chat/ReferenceText'
 export { EmailRefChip } from './components/chat/EmailRefChip'

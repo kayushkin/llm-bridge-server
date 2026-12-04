@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { ReferenceType } from '@kayushkin/chat-core'
 import {
+  byteSizeText,
   isOffSiteHref,
   referenceChipLabel,
   referenceFieldAt,
   referencePageHref,
+  referencePeekExcerpt,
+  referencePeekLines,
   referenceRecordFields,
   referenceSummaryRows,
+  referenceTypeName,
   referenceValueText,
+  shownReferenceId,
   splitReferenceLinks,
 } from '../src/referenceChips'
 
@@ -96,5 +101,49 @@ describe('splitReferenceLinks', () => {
       '[site](https://example.com) and photo_000001',
     ])
     expect(splitReferenceLinks('')).toEqual([])
+  })
+})
+
+describe('what a chip shows of an id and a type', () => {
+  it('shows a uuid by its first eight characters and any other id whole', () => {
+    expect(shownReferenceId('5bb7f050-3e10-441b-a866-4ac785f04181')).toBe('5bb7f050')
+    expect(shownReferenceId('prediction_000571')).toBe('prediction_000571')
+    expect(shownReferenceId('dash@dbb9f7b')).toBe('dash@dbb9f7b')
+  })
+
+  it('names a type in words', () => {
+    expect(referenceTypeName('scheduler_job')).toBe('Scheduler job')
+    expect(referenceTypeName('todo')).toBe('Todo')
+    expect(referenceTypeName('')).toBe('')
+  })
+
+  it('writes a size in the unit a person reads', () => {
+    expect(byteSizeText(512)).toBe('512 bytes')
+    expect(byteSizeText(4096)).toBe('4.0 kB')
+    expect(byteSizeText(2_041_504)).toBe('1.9 MB')
+  })
+})
+
+describe('the hover peek', () => {
+  it('puts a record’s text on one line and cuts a long one at a word', () => {
+    expect(referencePeekExcerpt('first line\n\n  second   line')).toBe('first line second line')
+    const long = 'word '.repeat(60).trim()
+    const excerpt = referencePeekExcerpt(long, 40)
+    expect(excerpt.endsWith('…')).toBe(true)
+    expect(excerpt.length).toBeLessThanOrEqual(41)
+    expect(excerpt.slice(0, -1).endsWith('word')).toBe(true)
+  })
+
+  it('lists the first summary fields as facts, leaving out ids and web addresses', () => {
+    const rows = referenceSummaryRows(prediction, {
+      probability: 0.9, status: 'open', due_at: 1_788_300_000, source: 'https://example.com/a',
+    })
+    const lines = referencePeekLines(rows)
+    expect(lines[0]).toBe('Odds: 90%')
+    expect(lines[1]).toBe('Status: open')
+    expect(lines).toHaveLength(3)
+    expect(lines.some((line) => line.includes('example.com'))).toBe(false)
+    expect(referencePeekLines(rows, 1)).toEqual(['Odds: 90%'])
+    expect(referencePeekLines([{ label: '', text: 'no label here', format: 'text' }])).toEqual(['no label here'])
   })
 })

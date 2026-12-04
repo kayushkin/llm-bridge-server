@@ -92,7 +92,7 @@ export function ImageRefChip({
     <span ref={wrapRef} className="ref-chip-wrap" data-ref-kind="image" data-ref-id={image.key}>
       <button
         type="button"
-        className={`${className ?? 'ref-chip'} ref-chip-image${open ? ' ref-chip-open' : ''}`}
+        className={`ref-chip${className ? ` ${className}` : ''} ref-chip-image${open ? ' ref-chip-open' : ''}`}
         onClick={toggle}
         aria-expanded={open}
         title={`${image.name} — click to show`}
@@ -206,7 +206,7 @@ function FileRefChipWithMatches({
     <span ref={wrapRef} className="ref-chip-wrap" data-ref-kind="file" data-ref-id={mentionText}>
       <button
         type="button"
-        className={`${className ?? 'ref-chip'} ref-chip-file${open ? ' ref-chip-open' : ''}`}
+        className={`ref-chip${className ? ` ${className}` : ''} ref-chip-file${open ? ' ref-chip-open' : ''}`}
         onClick={toggle}
         aria-expanded={open}
         title={matches.length === 1 ? matches[0]!.path : `${matches.length} files match — click to choose`}
