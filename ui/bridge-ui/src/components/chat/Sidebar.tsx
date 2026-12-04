@@ -1104,8 +1104,8 @@ export default function Sidebar({
               onClick={() => setNewMenu((menu) => (menu?.at === 'new-button' ? null : { scope: { kind: 'all' }, at: 'new-button' }))}
               aria-haspopup="menu"
               aria-expanded={newMenuOpen}
-              {...tooltip("Pick a harness / instance")}
-              aria-label="Choose harness or environment"
+              {...tooltip("Pick a machine and a harness")}
+              aria-label="Choose machine and harness"
             >
               <span className="bc-new-session-caret" aria-hidden>▾</span>
             </button>

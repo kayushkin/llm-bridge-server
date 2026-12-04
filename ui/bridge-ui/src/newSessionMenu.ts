@@ -1,12 +1,17 @@
-// What the chat's New session menu lists: one heading per server, this
-// server first, then every server it is connected to, and under each the
-// instances that server would start a session on, grouped by harness.
+// What the chat's New session menu lists. Under "Recent", the targets used
+// before the one the New button holds. Then two panes: every machine on the
+// left, under the name of the server it belongs to (this server first, then
+// every server it is connected to), and the harnesses on the right. Picking a
+// machine and then a harness starts the session; any harness can be started on
+// any machine that has its wrapper, and the server makes the instance when the
+// machine has none.
 //
 // A connected server's instances, machines and harness registry are its own,
 // read through this server's proxy for the connection; nothing here mixes
 // them with this server's. The pure rules the menu draws from.
 
-import type { HarnessInfo, Instance } from '@kayushkin/llm-bridge-types'
+import type { HarnessInfo, Instance, Machine, MachineHarnesses } from '@kayushkin/llm-bridge-types'
+import type { MachineKind } from './machineStats'
 import { thisServerLabel, type ConnectedServerListing } from './serverListings'
 
 /** Which servers the menu shows: every one (the New button's caret), or one
@@ -59,6 +64,111 @@ export function newSessionMenuServers(
   }
 }
 
+// ── Machines: the left pane ─────────────────────────────────────────────────
+
+export interface NewSessionMachineRow {
+  machineId: string
+  name: string
+  /** The machine's own emoji from the registry, or null when it has none. */
+  emoji: string | null
+  /** Laptop, desktop or server, for its picture; null for a machine that has
+   *  never sent a reading. */
+  kind: MachineKind | null
+  /** Its runner is not connected now, so nothing can start there. */
+  off: boolean
+}
+
+/** One server's machines, in the order its registry lists them. `off` comes
+ *  from `GET /machines/harnesses`; with no answer from that route no machine
+ *  is called off, because nothing said so. */
+export function newSessionMachineRows(
+  machines: readonly Machine[],
+  machineHarnesses: readonly MachineHarnesses[] | null,
+  kindOfMachine: ReadonlyMap<string, MachineKind>,
+): NewSessionMachineRow[] {
+  const off = new Set((machineHarnesses ?? []).filter(entry => entry.runner_connected === false).map(entry => entry.machine_id))
+  return machines.map(machine => ({
+    machineId: machine.id,
+    name: machine.name,
+    emoji: machine.emoji || null,
+    kind: kindOfMachine.get(machine.id) ?? null,
+    off: off.has(machine.id),
+  }))
+}
+
+/** The machine the menu opens on for one server: the machine of the instance
+ *  the New button holds, when it is one of these and can start something; else
+ *  the first that can. Null when none can. */
+export function defaultNewSessionMachineId(
+  rows: readonly NewSessionMachineRow[],
+  lastInstance: Pick<Instance, 'machine_id'> | undefined,
+): string | null {
+  const usable = rows.filter(row => !row.off)
+  const last = lastInstance ? usable.find(row => row.machineId === lastInstance.machine_id) : undefined
+  return (last ?? usable[0])?.machineId ?? null
+}
+
+// ── Harnesses: the right pane ───────────────────────────────────────────────
+
+/** What a click on a harness row does: start on an instance that is there, or
+ *  ask the server for the instance first (it makes one). Null when the row is
+ *  dimmed, with the reason in `whyNot`. */
+export type NewSessionHarnessStart =
+  | { kind: 'instance'; instanceId: string }
+  | { kind: 'find-or-create-instance' }
+
+export interface NewSessionHarnessRow {
+  harness: string
+  start: NewSessionHarnessStart | null
+  whyNot: string | null
+}
+
+/** The harness rows for one machine of a server.
+ *
+ *  Listed: every harness with an enabled instance somewhere on that server,
+ *  in the registry's order (a harness the registry does not list comes last,
+ *  by id). Not every harness the registry knows: a server reports a wrapper
+ *  as installed for harnesses nobody uses, and those would bury the few that
+ *  are.
+ *
+ *  For each: dimmed when the machine's runner is not connected, or when the
+ *  machine is known not to have the wrapper. Else it starts on the machine's
+ *  enabled instance of that harness (the first by name). With no enabled
+ *  instance: dimmed when the only ones are switched off, since that switch is
+ *  the operator's; else the server is asked for the instance, when it said
+ *  what machines have (`machineHarnesses` not null) and so has the route. */
+export function newSessionHarnessRows(args: {
+  machine: Pick<Machine, 'id' | 'name'>
+  instances: readonly Instance[]
+  harnesses: readonly HarnessInfo[]
+  machineHarnesses: readonly MachineHarnesses[] | null
+}): NewSessionHarnessRow[] {
+  const { machine, instances, harnesses, machineHarnesses } = args
+  const state = machineHarnesses?.find(entry => entry.machine_id === machine.id)
+  const inUse = new Set(instances.filter(instance => instance.enabled).map(instance => instance.harness_type as string))
+  const registryOrder = harnesses.map(info => info.name).filter(name => inUse.has(name))
+  const unlisted = [...inUse].filter(name => !registryOrder.includes(name)).sort()
+  const labelOf = (name: string) => harnesses.find(info => info.name === name)?.label || name
+
+  return [...registryOrder, ...unlisted].map((harness): NewSessionHarnessRow => {
+    const dim = (whyNot: string): NewSessionHarnessRow => ({ harness, start: null, whyNot })
+    if (state?.runner_connected === false) return dim(`${machine.name} is not connected`)
+    if (state?.harnesses_known && !(state.harnesses as readonly string[]).includes(harness)) {
+      return dim(`${machine.name} does not have ${labelOf(harness)}`)
+    }
+    const here = instances
+      .filter(instance => instance.machine_id === machine.id && instance.harness_type === harness)
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const enabled = here.find(instance => instance.enabled)
+    if (enabled) return { harness, start: { kind: 'instance', instanceId: enabled.id }, whyNot: null }
+    if (here.length > 0) return dim(`${here[0].name} is switched off`)
+    if (machineHarnesses === null) return dim(`${machine.name} has no ${labelOf(harness)} instance`)
+    return { harness, start: { kind: 'find-or-create-instance' }, whyNot: null }
+  })
+}
+
+// ── A server whose machines cannot be read ──────────────────────────────────
+
 export interface NewSessionHarnessGroup {
   harness: string
   /** From the server's own harness registry. A harness the registry does not
@@ -68,7 +178,9 @@ export interface NewSessionHarnessGroup {
 }
 
 /** One server's enabled instances, grouped by harness and ordered by harness
- *  name. */
+ *  name. What the menu lists in place of the panes for a caller the machine
+ *  registry is not open to: a person held to their grants is told the
+ *  instances they may start on, and nothing about the machines behind them. */
 export function newSessionHarnessGroups(
   instances: readonly Instance[],
   harnessMap: ReadonlyMap<string, HarnessInfo>,
@@ -84,6 +196,43 @@ export function newSessionHarnessGroups(
     .map(([harness, list]) => ({ harness, available: harnessMap.get(harness)?.available ?? false, instances: list }))
     .sort((a, b) => a.harness.localeCompare(b.harness))
 }
+
+// ── Recent ──────────────────────────────────────────────────────────────────
+
+/** How many earlier targets the menu offers above the panes. */
+export const RECENT_TARGETS_IN_NEW_SESSION_MENU = 2
+
+/** The targets used before the one the New button holds, newest first: the
+ *  recent instances that still exist and are enabled, without the button's
+ *  own. */
+export function recentNewSessionInstances(
+  recentInstanceIds: readonly string[] | undefined,
+  buttonInstanceId: string | undefined,
+  instanceMap: ReadonlyMap<string, Instance>,
+): Instance[] {
+  const recent: Instance[] = []
+  for (const id of recentInstanceIds ?? []) {
+    if (id === buttonInstanceId) continue
+    const instance = instanceMap.get(id)
+    if (!instance?.enabled || recent.includes(instance)) continue
+    recent.push(instance)
+    if (recent.length === RECENT_TARGETS_IN_NEW_SESSION_MENU) break
+  }
+  return recent
+}
+
+/** Why a session cannot be started on this instance's machine now, or null:
+ *  its runner is not connected. */
+export function whyInstanceCannotStart(
+  instance: Pick<Instance, 'machine_id'>,
+  machineName: string,
+  machineHarnesses: readonly MachineHarnesses[] | null,
+): string | null {
+  const state = machineHarnesses?.find(entry => entry.machine_id === instance.machine_id)
+  return state?.runner_connected === false ? `${machineName} is not connected` : null
+}
+
+// ── Keys ────────────────────────────────────────────────────────────────────
 
 /** The item the arrow keys move to: the next or previous one, wrapping, or
  *  the first or last for Home and End. -1 when there is none. */

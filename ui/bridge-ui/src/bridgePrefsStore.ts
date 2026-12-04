@@ -1,3 +1,4 @@
+import { MaximumRecentInstanceIDs } from '@kayushkin/llm-bridge-types'
 import { sharedInstance } from './sharedInstance'
 import type { BridgePrefs, FetchFn } from './types'
 
@@ -39,14 +40,35 @@ export interface BridgePrefsBackend {
   save(partial: BridgePrefs, merged: BridgePrefs): Promise<void>
 }
 
+/** The recent instances after `picked` became the last instance: `picked`
+ *  first, then the earlier ones without it, at most `MaximumRecentInstanceIDs`.
+ *  A record from before the list was kept starts it from its last instance.
+ *
+ *  The server keeps this list when it takes a `last_instance_id`
+ *  (`msg.RecentInstanceIDsAfterPick` in llm-bridge); this is the same rule,
+ *  so the copy a page holds matches what the server saved, and a surface with
+ *  no server behind it keeps the list too. */
+export function recentInstanceIdsAfterPick(
+  recent: readonly string[] | undefined,
+  previousLast: string | undefined,
+  picked: string,
+): string[] {
+  const earlier = recent && recent.length > 0 ? recent : previousLast ? [previousLast] : []
+  return [picked, ...earlier.filter(id => id !== picked)].slice(0, MaximumRecentInstanceIDs)
+}
+
 /** `partial` folded onto `prev`. Field-by-field rather than a spread: the three
  *  map-valued fields merge by key, so writing one harness's defaults must not
- *  drop every other harness's. Pure — the store publishes the result, and the
- *  render checks call it directly. */
+ *  drop every other harness's. `recent_instance_ids` is never taken from
+ *  `partial`: it follows `last_instance_id`, as it does on the server. Pure —
+ *  the store publishes the result, and the render checks call it directly. */
 export function mergePrefs(prev: BridgePrefs, partial: BridgePrefs): BridgePrefs {
   const next: BridgePrefs = { ...prev }
   if (partial.last_harness) next.last_harness = partial.last_harness
-  if (partial.last_instance_id) next.last_instance_id = partial.last_instance_id
+  if (partial.last_instance_id) {
+    next.recent_instance_ids = recentInstanceIdsAfterPick(prev.recent_instance_ids, prev.last_instance_id, partial.last_instance_id)
+    next.last_instance_id = partial.last_instance_id
+  }
   if (partial.last_session) next.last_session = { ...next.last_session, ...partial.last_session }
   if (partial.last_instance) next.last_instance = { ...next.last_instance, ...partial.last_instance }
   if (partial.defaults) next.defaults = { ...next.defaults, ...partial.defaults }
@@ -84,7 +106,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 export function reconcilePrefs(prev: BridgePrefs, next: BridgePrefs): BridgePrefs {
   if (sameValue(prev, next)) return prev
   const out: BridgePrefs = { ...next }
-  for (const key of ['last_session', 'last_instance', 'defaults'] as const) {
+  for (const key of ['last_session', 'last_instance', 'defaults', 'recent_instance_ids'] as const) {
     const before = prev[key]
     const after = next[key]
     if (before && after && sameValue(before, after)) {

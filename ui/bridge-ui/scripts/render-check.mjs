@@ -2203,10 +2203,10 @@ console.log('A connected server’s session gets the full thread view')
     JSON.stringify({ basePath: remote.basePath, grant: remote.grantsBasePath }))
 }
 
-// The New session menu: a heading per server, this one first, every connected
-// server below it, and one that cannot be read greyed with its reason and
-// nothing to pick. Nothing has loaded in a static render, so each readable
-// server says it is reading its instances.
+// The New session menu: in its machine pane a heading per server, this one
+// first, every connected server below it, and one that cannot be read greyed
+// with its reason and nothing to pick. Nothing has loaded in a static render,
+// so each readable server says it is reading its machines.
 {
   console.log('\nNew session menu, grouped by server')
   const fetchNothing = async () => new Response('[]', { status: 200 })
@@ -2227,15 +2227,17 @@ console.log('A connected server’s session gets the full thread view')
     h(ConnectedServersContext.Provider, { value: connected },
       h(NewSessionMenu, { scope, onPick: () => {}, onClose: () => {} }))))
   const all = menu({ kind: 'all' })
-  const order = ['>main<', '>🖥 laptop<', '>🖥 desk<'].map(label => all.indexOf(label))
+  const order = ['>main<', '>laptop<', '>desk<'].map(label => all.indexOf(label))
   check('it heads each server by name, this server first', order.every(i => i >= 0) && order[0] < order[1] && order[1] < order[2], all.slice(0, 600))
   check('an offline server stays listed, greyed, with its reason and no item to pick',
     /bc-new-session-server-blocked[^>]*data-server="c-desk"/.test(all) && all.includes('the socket between the two servers is closed'), all.slice(0, 900))
   check('a server whose store has not mounted says it is connecting rather than listing anything',
     all.includes('Connecting to laptop…'), all.slice(0, 900))
-  check('this server, with nothing loaded yet, says it is reading its instances', all.includes('Reading its instances…'), all.slice(0, 600))
+  check('this server, with nothing loaded yet, says it is reading its machines', all.includes('Reading its machines…'), all.slice(0, 600))
+  check('the machines and the harnesses are two panes of one menu',
+    all.includes('data-pane="machines"') && all.includes('data-pane="harnesses"') && all.indexOf('data-pane="machines"') < all.indexOf('data-pane="harnesses"'), all.slice(0, 900))
   check('headings are not menu items, so the arrow keys skip them',
-    !/role="menuitem"[^>]*>[^<]*main/.test(all) && !all.includes('bc-new-session-other-servers'), all.slice(0, 600))
+    !/role="menuitem[a-z]*"[^>]*>[^<]*main/.test(all) && !all.includes('bc-new-session-other-servers'), all.slice(0, 600))
   const onlyDesk = menu({ kind: 'connected-server', connectionId: 'c-desk' })
   check("a folder's + shows only that server", onlyDesk.includes('desk') && !onlyDesk.includes('>main<') && !onlyDesk.includes('laptop'), onlyDesk)
   const onlyHere = menu({ kind: 'this-server' })
