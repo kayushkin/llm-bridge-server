@@ -94,7 +94,7 @@ const STORE_PATHS: Partial<BridgeProps> = SERVED_BY_THE_BRIDGE
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter basename={ROUTER_BASENAME}>
-      <BridgeThemeProvider storageKey="bridge-standalone-theme" defaultTheme="dark">
+      <BridgeThemeProvider storageKey="bridge-standalone-theme">
         <BridgeSignInGate basePath={BASE} title="Bridge">
           {({ fetch, logOut }) => (
             <Bridge

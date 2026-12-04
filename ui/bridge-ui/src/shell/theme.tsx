@@ -7,11 +7,21 @@ import type { ReactNode } from 'react'
 export type BridgeTheme = 'zine' | 'light' | 'dark'
 export const BRIDGE_THEMES: readonly BridgeTheme[] = ['zine', 'light', 'dark']
 
+/** The look every host shows until a person chooses another on the Settings
+ *  page. It is decided here and nowhere else, so no host can drift from it. */
+export const DEFAULT_BRIDGE_THEME: BridgeTheme = 'zine'
+
+/** How the Settings page names each look. */
+export const BRIDGE_THEME_LABEL: Record<BridgeTheme, string> = {
+  zine: 'Zine',
+  light: 'Light',
+  dark: 'Dark',
+}
+
 interface BridgeThemeContextValue {
   theme: BridgeTheme
-  /** The theme the switch in the top bar moves to next. */
-  nextTheme: BridgeTheme
-  cycleTheme: () => void
+  /** Shows `theme` now and remembers it in this browser. */
+  chooseTheme: (theme: BridgeTheme) => void
 }
 
 const BridgeThemeContext = createContext<BridgeThemeContextValue | null>(null)
@@ -20,37 +30,38 @@ function isBridgeTheme(value: string | null): value is BridgeTheme {
   return value !== null && (BRIDGE_THEMES as readonly string[]).includes(value)
 }
 
+/** The look for a browser whose storage key holds `storedChoice`: the look a
+ *  person chose there, and the default for a key that is empty or holds
+ *  anything that is not a look. */
+export function bridgeThemeOfStoredChoice(storedChoice: string | null): BridgeTheme {
+  return isBridgeTheme(storedChoice) ? storedChoice : DEFAULT_BRIDGE_THEME
+}
+
 export interface BridgeThemeProviderProps {
   /** The localStorage key that remembers a person's choice. Each host names
    *  its own, so two hosts on one origin do not share a choice by accident. */
   storageKey: string
-  /** The look until someone picks one. */
-  defaultTheme: BridgeTheme
   children: ReactNode
 }
 
 /** Sets `data-theme` on the document element, which is what theme.css and
  *  zine.css key on, and remembers the choice under `storageKey`. The key holds
- *  only a choice someone made, never the default, so changing a host's
- *  default reaches everyone who never picked. */
-export function BridgeThemeProvider({ storageKey, defaultTheme, children }: BridgeThemeProviderProps) {
-  const [theme, setTheme] = useState<BridgeTheme>(() => {
-    const stored = localStorage.getItem(storageKey)
-    return isBridgeTheme(stored) ? stored : defaultTheme
-  })
+ *  only a choice someone made, never the default, so changing the default
+ *  reaches everyone who never picked. */
+export function BridgeThemeProvider({ storageKey, children }: BridgeThemeProviderProps) {
+  const [theme, setTheme] = useState<BridgeTheme>(() => bridgeThemeOfStoredChoice(localStorage.getItem(storageKey)))
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
-  const nextTheme = BRIDGE_THEMES[(BRIDGE_THEMES.indexOf(theme) + 1) % BRIDGE_THEMES.length]
-  const cycleTheme = () => {
-    localStorage.setItem(storageKey, nextTheme)
-    setTheme(nextTheme)
+  const chooseTheme = (chosen: BridgeTheme) => {
+    localStorage.setItem(storageKey, chosen)
+    setTheme(chosen)
   }
 
   return (
-    <BridgeThemeContext.Provider value={{ theme, nextTheme, cycleTheme }}>
+    <BridgeThemeContext.Provider value={{ theme, chooseTheme }}>
       {children}
     </BridgeThemeContext.Provider>
   )
@@ -62,4 +73,11 @@ export function useBridgeTheme(): BridgeThemeContextValue {
     throw new Error('useBridgeTheme must be used within a BridgeThemeProvider')
   }
   return context
+}
+
+/** The same, for a page that a host may mount with no BridgeThemeProvider
+ *  because it sets the look itself: null there, so the page offers no choice
+ *  it could not carry out. */
+export function useBridgeThemeIfProvided(): BridgeThemeContextValue | null {
+  return useContext(BridgeThemeContext)
 }

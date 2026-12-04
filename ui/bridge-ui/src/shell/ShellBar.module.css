@@ -1,5 +1,5 @@
 /* dash's two ends of the bridge's top bar: the brand before the groups, the
-   theme and logout buttons after them. */
+   LIVE stamp and the logout button after them. */
 .brand {
   display: flex;
   align-items: center;

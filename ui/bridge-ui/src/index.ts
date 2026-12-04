@@ -349,11 +349,12 @@ export {
 } from './sessionDeeplink'
 export type { SessionDeeplinkState } from './sessionDeeplink'
 
-// The host shell: the theme switch, the top bar's brand and controls, a
-// sign-in card, and a sign-in gate for a host that signs people in to
-// llm-bridge-server itself (the standalone app). dash draws its own sign-in in
-// the same card and uses the rest as they are.
-export { BridgeThemeProvider, useBridgeTheme, BRIDGE_THEMES } from './shell/theme'
+// The host shell: the theme (zine unless a person chose light or dark on the
+// Settings page), the top bar's brand and controls, a sign-in card, and a
+// sign-in gate for a host that signs people in to llm-bridge-server itself (the
+// standalone app). dash draws its own sign-in in the same card and uses the
+// rest as they are.
+export { BridgeThemeProvider, useBridgeTheme, useBridgeThemeIfProvided, bridgeThemeOfStoredChoice, BRIDGE_THEMES, BRIDGE_THEME_LABEL, DEFAULT_BRIDGE_THEME } from './shell/theme'
 export type { BridgeTheme, BridgeThemeProviderProps } from './shell/theme'
 export { ShellBrand, ShellControls } from './shell/ShellBar'
 export type { ShellBrandProps, ShellControlsProps } from './shell/ShellBar'

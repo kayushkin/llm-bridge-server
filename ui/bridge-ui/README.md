@@ -202,8 +202,9 @@ npm run dev      # tsc --watch
 A minimal Vite app under `standalone/` runs the full UI on its own — useful for
 developing the library or driving a bare llm-bridge-server without a host app. It mounts
 `<Bridge>` at the root against `src/` directly (no prior build needed) and imports both
-`theme.css`, `styles.css` and `zine.css`, so it's fully styled out of the box; add
-`?theme=zine` (or `?theme=light`) to the URL to switch skins.
+`theme.css`, `styles.css` and `zine.css`, so it's fully styled out of the box. It opens
+in the zine theme, as every host does; the Settings page's Appearance section, last on
+the page, offers light and dark.
 
 ```bash
 npm install

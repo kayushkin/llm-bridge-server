@@ -34,17 +34,13 @@ export interface ShellControlsProps {
 }
 
 /** A host's controls, for `<Bridge navEnd>`: in the zine theme a "● LIVE"
- *  stamp with today's date, then the theme switch and log out. The switch
- *  shows the theme it moves to. */
+ *  stamp with today's date, then log out. The look is chosen on the Settings
+ *  page (its Appearance section), not here. */
 export function ShellControls({ onLogout }: ShellControlsProps) {
-  const { theme, nextTheme, cycleTheme } = useBridgeTheme()
-  const themeLabel = `Switch to the ${nextTheme} theme`
+  const { theme } = useBridgeTheme()
   return (
     <>
       {theme === 'zine' && <LiveStamp />}
-      <button type="button" className={styles.control} onClick={cycleTheme} aria-label={themeLabel} title={themeLabel}>
-        {nextTheme === 'light' ? <SunIcon /> : nextTheme === 'dark' ? <MoonIcon /> : <StarIcon />}
-      </button>
       <button type="button" className={`${styles.control} ${styles.logout}`} onClick={onLogout} title="Log out">
         <LogoutIcon />
         <span className={styles.controlLabel}>Log out</span>
@@ -67,31 +63,6 @@ function LiveStamp() {
 }
 
 const iconProps = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const
-
-function SunIcon() {
-  return (
-    <svg {...iconProps}>
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-    </svg>
-  )
-}
-
-function MoonIcon() {
-  return (
-    <svg {...iconProps}>
-      <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
-    </svg>
-  )
-}
-
-function StarIcon() {
-  return (
-    <svg {...iconProps}>
-      <path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" />
-    </svg>
-  )
-}
 
 function LogoutIcon() {
   return (

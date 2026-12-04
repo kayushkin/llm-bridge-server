@@ -15,6 +15,7 @@ import { SourceFoldersEditor } from './SourceFoldersEditor'
 import { PageLink } from './PageLink'
 import { bridgePageAvailableWithoutShellFlags } from '../pageAvailability'
 import { SETTINGS_SCOPE_INDEX, SETTINGS_SCOPE_LABEL, SettingsSection, saveResultOf, useSectionSave } from './settings/SettingsSection'
+import { BRIDGE_THEMES, BRIDGE_THEME_LABEL, DEFAULT_BRIDGE_THEME, useBridgeThemeIfProvided } from '../shell/theme'
 
 interface ModelInfo {
   id: string
@@ -35,6 +36,7 @@ const COMMON_TOOLS = [
 /** The global settings page. It holds the two widest scopes — global and
  *  per-harness — and an index saying where every narrower scope is edited, so a
  *  setting is looked for on the page of the thing it applies to and found there.
+ *  Its last section, folded shut, is the one browser setting kept here: the look.
  *  Every section is a SettingsSection: same frame, same scope and owner badges,
  *  same footer, and a refused save shown in the store's words. */
 export function BridgeSettings() {
@@ -101,7 +103,50 @@ export function BridgeSettings() {
           extension={renderHarnessExtension?.(h.name)}
         />
       ))}
+
+      <AppearanceSection />
     </div>
+  )
+}
+
+/** The look of every page, in this browser. Zine is the default and this is the
+ *  only place to leave it: last on the page and folded shut on purpose, so the
+ *  plain light and dark themes are there for whoever looks for them and in
+ *  nobody else's way. A host that mounts the pages with no BridgeThemeProvider
+ *  sets the look itself, so the section is not drawn there. */
+function AppearanceSection() {
+  const bridgeTheme = useBridgeThemeIfProvided()
+  const [expanded, setExpanded] = useState(false)
+  if (!bridgeTheme) return null
+  const { theme, chooseTheme } = bridgeTheme
+  return (
+    <SettingsSection
+      id="appearance"
+      title="Appearance"
+      scope="browser"
+      storedBy="this browser · localStorage"
+      help="How every page looks on this device. Another browser or phone keeps its own."
+      collapsible={{ expanded, onToggle: () => setExpanded(e => !e) }}
+      status={{ note: <span className="bss-help">Saved as you change it.</span> }}
+    >
+      <div className="bset-field">
+        <label htmlFor="bset-appearance-theme">Theme</label>
+        <select
+          id="bset-appearance-theme"
+          value={theme}
+          onChange={e => {
+            const chosen = BRIDGE_THEMES.find(candidate => candidate === e.target.value)
+            if (chosen) chooseTheme(chosen)
+          }}
+        >
+          {BRIDGE_THEMES.map(candidate => (
+            <option key={candidate} value={candidate}>
+              {BRIDGE_THEME_LABEL[candidate]}{candidate === DEFAULT_BRIDGE_THEME ? ' (default)' : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+    </SettingsSection>
   )
 }
 

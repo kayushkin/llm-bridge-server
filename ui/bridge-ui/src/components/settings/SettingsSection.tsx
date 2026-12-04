@@ -162,5 +162,5 @@ export const SETTINGS_SCOPE_INDEX: { scope: SettingsScope; where: string; route:
   { scope: 'board', where: 'Kanban → ⚙ Board settings: defaults, tag rules, classifier, ladder, working week, message triggers.', route: 'kanban' },
   { scope: 'principal', where: 'Principals: availability, time off, grants.', route: 'principals' },
   { scope: 'session', where: 'The chat header: model, effort, permission mode for one session.', route: 'chat' },
-  { scope: 'browser', where: 'Messages → Waiting on you → Alert settings: the sound and pop-ups for a new message, kept in this browser only.', route: 'messageWaiting' },
+  { scope: 'browser', where: 'Appearance, last on this page: the zine, light or dark theme. Messages → Waiting on you → Alert settings: the sound and pop-ups for a new message.', route: 'messageWaiting' },
 ]
