@@ -51,7 +51,7 @@
   transform: rotate(-6deg);
   transition: transform 0.25s cubic-bezier(0.34, 1.8, 0.64, 1);
 }
-.brand:hover .brandCrab { transform: rotate(8deg) scale(1.12); }
+@media (hover: hover) { .brand:hover .brandCrab { transform: rotate(8deg) scale(1.12); } }
 
 .live {
   display: flex;
@@ -71,6 +71,7 @@
 .liveDot { width: 7px; height: 7px; border-radius: 50%; background: var(--zine-pink); animation: liveBlink 1.4s steps(2, jump-none) infinite; }
 .liveDate { font-size: 0.82rem; letter-spacing: 0.04em; }
 @keyframes liveBlink { 50% { opacity: 0.15; } }
+@media (prefers-reduced-motion: reduce) { .liveDot { animation: none; } }
 @media (max-width: 640px) { .live { display: none; } }
 :global([data-theme="zine"]) .brandName {
   font-family: 'Archivo Black', sans-serif;

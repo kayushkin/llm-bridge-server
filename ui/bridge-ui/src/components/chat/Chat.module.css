@@ -1054,6 +1054,9 @@
 .statusPulseViolet {
   background: #a78bfa;
 }
+@media (prefers-reduced-motion: reduce) {
+  .statusPulse { animation: none; }
+}
 .statusCompacting {
   color: #a78bfa;
   text-transform: uppercase;

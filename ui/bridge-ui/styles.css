@@ -8,6 +8,10 @@
  * these at :root or a parent container to customize colors.
  */
 
+/* The one ease-out curve: quick off the mark, soft to land. For anything that
+   enters, lifts or slides. Not a theme variable; no host sets it. */
+:root { --bc-ease: cubic-bezier(0.22, 1, 0.36, 1); }
+
 /* ===== Shared bridge styles ===== */
 .bridge-error {
   background: #1a0a0a;
@@ -572,6 +576,14 @@
   0%, 100% { transform: scaleY(1); }
   50% { transform: scaleY(0.4); }
 }
+/* For a person who asked for less motion the dots hold still. Each state is
+   still told by its color and its glyph; only the loop goes. The tool and
+   Conformance spinners keep turning: a still spinner reads as a hang. */
+@media (prefers-reduced-motion: reduce) {
+  .bc-status-dot,
+  .bc-status-dot::before,
+  .bc-status-dot-blip { animation: none; }
+}
 .bc-session-name-empty { color: var(--text-dim); font-style: italic; }
 .bc-session-name { font-weight: 500; color: var(--text); }
 .bc-spacer { flex: 1; }
@@ -901,6 +913,9 @@
   0%, 100% { opacity: 0.3; }
   50% { opacity: 1; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .bc-turns-aside-dots { animation: none; }
+}
 .bc-turns-aside-text {
   white-space: pre-wrap;
   word-break: break-word;
@@ -1125,7 +1140,7 @@
   opacity: 0.95;
   transition: opacity 0.15s, transform 0.15s;
 }
-.bc-jump-latest:hover { opacity: 1; transform: translate(-50%, -1px); }
+@media (hover: hover) { .bc-jump-latest:hover { opacity: 1; transform: translate(-50%, -1px); } }
 .bc-jump-latest:active { transform: translateX(-50%); }
 
 /* Scrolled up, the pane's bottom edge cuts through whatever line happens to sit
@@ -2080,7 +2095,7 @@
 .bset-tool-chip {
   padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border);
   background: none; color: var(--text-muted); cursor: pointer; font-size: 0.8em;
-  transition: all 0.15s;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
 .bset-tool-chip:hover { border-color: var(--accent); }
 .bset-tool-disabled { background: #1a0a0a; border-color: #4a2a2a; color: #ef4444; text-decoration: line-through; }
@@ -2606,7 +2621,7 @@
   cursor: pointer;
   font-size: 0.75em;
   line-height: 1.3;
-  transition: all 0.15s;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, opacity 0.15s;
   opacity: 0.55;
 }
 .bc-inst-chip:hover { border-color: var(--accent); color: var(--text); }
@@ -2995,7 +3010,7 @@
   border: 1px solid var(--border);
   cursor: pointer;
   font-size: 0.82em;
-  transition: all 0.2s;
+  transition: border-color 0.2s, background 0.2s, color 0.2s, opacity 0.2s;
 }
 .bsk-toggle-off { background: var(--bg); color: var(--text-muted); }
 .bsk-toggle-off:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
@@ -3034,7 +3049,6 @@
              0 0 28px -4px color-mix(in srgb, var(--accent) 50%, transparent);
   --bc-shadow: 0 8px 30px -10px rgba(0, 0, 0, 0.55),
                inset 0 1px 0 color-mix(in srgb, white 6%, transparent);
-  --bc-ease: cubic-bezier(0.22, 1, 0.36, 1);
   background: var(--bg);
 }
 
@@ -3071,7 +3085,7 @@
   font-weight: 500;
   transition: box-shadow .25s var(--bc-ease), transform .25s var(--bc-ease);
 }
-.bc-new-session-btn:hover { box-shadow: var(--bc-halo); transform: translateY(-1px); }
+@media (hover: hover) { .bc-new-session-btn:hover { box-shadow: var(--bc-halo); transform: translateY(-1px); } }
 .bc-session-item-main { padding: 9px 14px; }
 .bc-session-row-grid .bc-session-item-main { padding: 6px 8px 6px 2px; }
 .bc-session-item:hover { background: color-mix(in srgb, white 4%, var(--bc-surface)); }
@@ -4060,7 +4074,7 @@
   border-right: 1px solid var(--border);
   z-index: 60;
   transform: translateX(-100%);
-  transition: transform 0.22s ease;
+  transition: transform 0.22s var(--bc-ease);
   display: flex;
   flex-direction: column;
   box-shadow: 4px 0 20px rgba(0, 0, 0, 0.25);
@@ -4114,7 +4128,7 @@
   border-top: 1px solid var(--border);
   border-radius: 14px 14px 0 0;
   transform: translateY(100%);
-  transition: transform 0.22s ease;
+  transition: transform 0.22s var(--bc-ease);
   max-height: 75dvh;
   max-height: 75svh;
   display: flex;
@@ -6528,7 +6542,7 @@ pre.bc-shared-file-preview-body { white-space: pre-wrap; overflow-wrap: anywhere
   background: color-mix(in srgb, var(--text) 6%, transparent);
   transition: border-color 120ms, transform 120ms, box-shadow 120ms;
 }
-.bc-image-grid-tile:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 3px 12px rgb(0 0 0 / 25%); }
+@media (hover: hover) { .bc-image-grid-tile:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 3px 12px rgb(0 0 0 / 25%); } }
 .bc-image-grid-tile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .bc-image-grid-caption { min-width: 0; font-size: 0.75em; }
 .bc-image-grid-caption .ref-chip-wrap { display: flex; min-width: 0; }
@@ -7198,7 +7212,7 @@ pre.bc-shared-file-preview-body { white-space: pre-wrap; overflow-wrap: anywhere
   pointer-events: none;
   /* It grows from the element it labels, not from its own middle. */
   transform-origin: var(--bc-tooltip-origin-x, 50%) 100%;
-  animation: bc-tooltip-in 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  animation: bc-tooltip-in 150ms var(--bc-ease);
 }
 .bc-tooltip[data-side="bottom"] { transform-origin: var(--bc-tooltip-origin-x, 50%) 0; }
 /* A label shown with no wait (a neighbor of one just read, or keyboard focus) gets

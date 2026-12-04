@@ -97,7 +97,7 @@
   font-size: 0.85rem;
 }
 [data-theme="zine"] .bridge-tab { color: var(--text-muted); transition: color 0.2s, transform 0.25s cubic-bezier(0.34, 1.8, 0.64, 1); }
-[data-theme="zine"] .bridge-tab:hover { color: var(--zine-ink-dark); transform: rotate(-3deg) translateY(-1px); }
+@media (hover: hover) { [data-theme="zine"] .bridge-tab:hover { color: var(--zine-ink-dark); transform: rotate(-3deg) translateY(-1px); } }
 /* the active tab: a pink marker underline, a little crooked, and a star */
 [data-theme="zine"] .bridge-tab-active {
   color: var(--zine-ink-dark);
@@ -691,7 +691,7 @@
 [data-theme="zine"] .bc-session-menu-btn { width: 20px; height: 20px; padding: 0; background: center / contain no-repeat url('./zine/archive-box.png'); }
 [data-theme="zine"] .bc-session-menu-btn[data-archived="true"] { background-image: url('./zine/archive-reopen.png'); }
 [data-theme="zine"] .bc-session-menu-btn svg { display: none; }
-[data-theme="zine"] .bc-session-menu-btn:hover { background-color: transparent; transform: rotate(-8deg) scale(1.15); }
+@media (hover: hover) { [data-theme="zine"] .bc-session-menu-btn:hover { background-color: transparent; transform: rotate(-8deg) scale(1.15); } }
 
 /* ---------- the top of the sidebar ----------
    New is a big orange stamp with its harness picker joined on; collapse is a small ink
@@ -709,7 +709,7 @@
 }
 [data-theme="zine"] .bc-new-session-btn { border-radius: 4px 0 0 4px; border-right-width: 1px; }
 [data-theme="zine"] .bc-new-session-caret-btn { border-radius: 0 4px 4px 0; border-left: 1px dashed var(--zine-cream); background: var(--zine-orange-dark); }
-[data-theme="zine"] .bc-new-session-btn:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--zine-ink); }
+@media (hover: hover) { [data-theme="zine"] .bc-new-session-btn:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--zine-ink); } }
 [data-theme="zine"] .bc-sidebar-collapse-btn,
 [data-theme="zine"] .bc-sidebar-page-btn {
   border: 2px solid var(--zine-ink);
@@ -844,7 +844,7 @@
 }
 [data-theme="zine"] .bc-composer-btn:disabled { background: color-mix(in srgb, var(--zine-orange) 40%, var(--zine-cream)); box-shadow: 1px 1px 0 var(--zine-ink); }
 [data-theme="zine"] .bc-composer-btn.bc-btn-stop { background: var(--zine-pink); transform: rotate(1.5deg); }
-[data-theme="zine"] .bc-composer-btn:not(:disabled):hover { transform: rotate(0) translate(-1px, -1px); box-shadow: 4px 4px 0 var(--zine-ink); }
+@media (hover: hover) { [data-theme="zine"] .bc-composer-btn:not(:disabled):hover { transform: rotate(0) translate(-1px, -1px); box-shadow: 4px 4px 0 var(--zine-ink); } }
 
 /* ---------- kanban ---------- */
 [data-theme="zine"] .bk-column {
@@ -864,7 +864,7 @@
 }
 [data-theme="zine"] .bk-card:nth-child(odd) { transform: rotate(-0.6deg); }
 [data-theme="zine"] .bk-card:nth-child(even) { transform: rotate(0.5deg); }
-[data-theme="zine"] .bk-card:hover { transform: rotate(0) translate(-2px, -3px); box-shadow: 5px 6px 0 var(--zine-pink); border-color: var(--zine-ink); }
+@media (hover: hover) { [data-theme="zine"] .bk-card:hover { transform: rotate(0) translate(-2px, -3px); box-shadow: 5px 6px 0 var(--zine-pink); border-color: var(--zine-ink); } }
 [data-theme="zine"] .bk-tag { background: var(--zine-pink-light); color: var(--zine-ink-dark); border-radius: 2px; }
 [data-theme="zine"] .bk-status-done { background: #D8EBD3; color: #2F7A4B; }
 
