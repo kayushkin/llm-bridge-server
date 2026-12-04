@@ -760,6 +760,9 @@ export default function TurnList({
     <div
       {...rootProps}
       ref={attachPane}
+      // Read by the stylesheet: a pane that is scrolled up fades its last line in
+      // view, where the pane's edge would otherwise slice it.
+      data-following-end={followingTheEnd ? 'true' : 'false'}
       // User-initiated scroll intent clears the status slot's linger spacer. Attached
       // only while the spacer is up, so the pane carries no live wheel handler the
       // rest of the time.

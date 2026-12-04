@@ -1101,10 +1101,14 @@
 .bc-thread-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .bc-thread { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 
+/* Bottom centre of the pane, not a corner: a host may hang a decoration on the
+   window's edge, and one drawn over the right corner hid this button. The
+   centring is a transform, so the hover lift below carries it too. */
 .bc-jump-latest {
   position: absolute;
-  right: 14px;
+  left: 50%;
   bottom: 14px;
+  transform: translateX(-50%);
   z-index: 2;
   display: inline-flex;
   align-items: center;
@@ -1121,8 +1125,17 @@
   opacity: 0.95;
   transition: opacity 0.15s, transform 0.15s;
 }
-.bc-jump-latest:hover { opacity: 1; transform: translateY(-1px); }
-.bc-jump-latest:active { transform: translateY(0); }
+.bc-jump-latest:hover { opacity: 1; transform: translate(-50%, -1px); }
+.bc-jump-latest:active { transform: translateX(-50%); }
+
+/* Scrolled up, the pane's bottom edge cuts through whatever line happens to sit
+   there, which reads as a message that was cut off. So the last 24px in view
+   fade out, only while the pane is not following the end: at the end the
+   transcript stops at its own padding and there is nothing to cut. */
+.bc-turns-pane[data-following-end='false'] > .bc-turns-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
 
 /* The top of a windowed pane — Thread or Timeline: what is above the window,
    and the two ways to bring it in. Sits in the scroll flow rather than
