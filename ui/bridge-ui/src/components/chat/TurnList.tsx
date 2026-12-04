@@ -38,6 +38,7 @@ import styles from './Chat.module.css'
 import { bridgeBriefKindLabel, parseBridgeBrief, type BridgeBrief, type BridgeBriefQuote } from '../../bridgeBrief'
 import { UntrustedText } from '../PeerMessageCards'
 import { useBeforePaintEffect } from '../../useBeforePaintEffect'
+import { followsTheEndAfterScroll } from '../../transcriptFollowing'
 import { SharedFileCard, SharedImageGrid, ToolResultImageStrip, galleryImageOfSharedFile, galleryImageOfToolResult } from './SharedFiles'
 import { SessionImagesProvider, type GalleryImage } from './ImageGallery'
 import { SessionFileChip, SessionFilesContext, useSessionFileShown, type SessionFileShown } from './SessionFileChip'
@@ -436,7 +437,28 @@ export default function TurnList({
   }, [entries])
 
   const listRef = useRef<VListHandle>(null)
-  const [atBottom, setAtBottom] = useState(true)
+  // Whether the reader is following the end of the transcript: new text, and the
+  // pane changing size, keep the end in view only while they are. The state draws
+  // the jump button; the ref is what the scroll and resize callbacks read, so
+  // neither is rebuilt when it flips.
+  const [followingTheEnd, setFollowingTheEndState] = useState(true)
+  const followingTheEndRef = useRef(true)
+  const setFollowingTheEnd = useCallback((follows: boolean) => {
+    if (followingTheEndRef.current === follows) return
+    followingTheEndRef.current = follows
+    setFollowingTheEndState(follows)
+  }, [])
+  // The element that scrolls: the list library's root, which it gives no handle to.
+  // Set by the pane's ref below, in the commit that draws the list.
+  const [scroller, setScroller] = useState<HTMLElement | null>(null)
+  const scrollerRef = useRef<HTMLElement | null>(null)
+  const previousScrollTop = useRef(0)
+  const attachPane = useCallback((pane: HTMLDivElement | null) => {
+    const found = pane?.querySelector<HTMLElement>(':scope > .bc-turns-body') ?? null
+    scrollerRef.current = found
+    previousScrollTop.current = found?.scrollTop ?? 0
+    setScroller(found)
+  }, [])
 
 
   // Linkify bare session ids and cue-prefixed noteboard uuids: a `ref-chip` mdast
@@ -576,13 +598,21 @@ export default function TurnList({
     ],
   )
 
+  // Read from the element, never from the list library's own numbers: its record
+  // of the pane's height is a frame behind when the pane has just changed size.
+  // `followsTheEndAfterScroll` has the measurement.
   const onScroll = useCallback(() => {
-    const h = listRef.current
-    if (!h) return
-    // Within ~120px of the end counts as "at bottom" so the jump button hides.
-    const distanceFromEnd = h.scrollSize - (h.scrollOffset + h.viewportSize)
-    setAtBottom(distanceFromEnd < 120)
-  }, [])
+    const element = scrollerRef.current
+    if (!element) return
+    const scrollTop = element.scrollTop
+    const follows = followsTheEndAfterScroll(followingTheEndRef.current, previousScrollTop.current, {
+      scrollTop,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+    })
+    previousScrollTop.current = scrollTop
+    setFollowingTheEnd(follows)
+  }, [setFollowingTheEnd])
 
   // virtua indexes the VList's direct children: an optional "Load older" button is
   // prepended before the turn items, so the last turn's child index is offset by it.
@@ -622,8 +652,8 @@ export default function TurnList({
   // useStickyBottomScroll. virtua doesn't stick on its own, so we drive scrollToIndex:
   //  - a session switch (settledSession changes) always jumps to the last turn once its
   //    turns have materialized, so a chat never opens scrolled to the top;
-  //  - afterwards we only re-pin when `atBottom`, so scrolling up to read isn't yanked
-  //    back down. `entries` changes on every folded event, so an in-place streaming
+  //  - afterwards we only re-pin while the reader is following the end, so scrolling
+  //    up to read isn't yanked back down. `entries` changes on every folded event, so an in-place streaming
   //    growth of the trailing turn (which leaves `turns` length unchanged) still sticks.
   //
   // Before paint, not after: when the page of history lands on top of the one cached
@@ -638,27 +668,35 @@ export default function TurnList({
     if (!h || items.length === 0 || lastChildIndex < 0) return
     if (settledSession.current !== sessionId) {
       settledSession.current = sessionId
+      // A different session opens at its end, whatever the reader was doing in the
+      // last one. The pane is not remounted on a switch, and a transcript that fits
+      // the pane fires no scroll event to say the reader is at its end.
+      setFollowingTheEnd(true)
       h.scrollToIndex(lastChildIndex, { align: 'end' })
       return
     }
-    if (atBottom) h.scrollToIndex(lastChildIndex, { align: 'end' })
-  }, [sessionId, lastChildIndex, entries, atBottom])
+    if (followingTheEnd) h.scrollToIndex(lastChildIndex, { align: 'end' })
+  }, [sessionId, lastChildIndex, entries, followingTheEnd, setFollowingTheEnd])
 
   // The pane changing size is not the transcript changing, so the effect above never
   // sees it. The "Waiting on you" banner below the pane is what does it most: a
-  // question arriving, or its card growing, takes height from this pane, virtua keeps
-  // the scroll offset, and the last lines sink under the banner until the next event
-  // lands. A reader at the bottom stays at the bottom; one scrolled up is left alone.
-  const paneRef = useRef<HTMLDivElement>(null)
+  // question arriving, its card growing, or the banner being opened again takes
+  // height from this pane, virtua keeps the scroll offset, and the last lines sink
+  // under the banner until the next event lands. A reader following the end keeps
+  // it in view; one scrolled up is left alone.
+  //
+  // Watches the scrolling element itself, so the status slot taking a line from it
+  // counts too. Reads the ref, so the observer is not rebuilt when the reader starts
+  // or stops following: a new observer reports at once, and that report used to pull
+  // a reader who had come within reach of the end the rest of the way down.
   useEffect(() => {
-    const pane = paneRef.current
-    if (!pane || !atBottom || lastChildIndex < 0) return
+    if (!scroller || lastChildIndex < 0) return
     const observer = new ResizeObserver(() => {
-      listRef.current?.scrollToIndex(lastChildIndex, { align: 'end' })
+      if (followingTheEndRef.current) listRef.current?.scrollToIndex(lastChildIndex, { align: 'end' })
     })
-    observer.observe(pane)
+    observer.observe(scroller)
     return () => observer.disconnect()
-  }, [atBottom, lastChildIndex])
+  }, [scroller, lastChildIndex])
 
   if (!sessionId) {
     // Two different situations arrive here as `sessionId === null`: nothing is selected,
@@ -722,7 +760,7 @@ export default function TurnList({
   return (
     <div
       {...rootProps}
-      ref={paneRef}
+      ref={attachPane}
       // User-initiated scroll intent clears the status slot's linger spacer. Attached
       // only while the spacer is up, so the pane carries no live wheel handler the
       // rest of the time.
@@ -805,7 +843,7 @@ export default function TurnList({
       ) : lingerSpacer ? (
         <div className={STATUS_SPACER_CLASSNAME} aria-hidden />
       ) : null}
-      {!atBottom && (
+      {!followingTheEnd && (
         <button className="bc-jump-latest" onClick={jumpToLatest} title="Jump to latest">
           ↓ New messages
         </button>
