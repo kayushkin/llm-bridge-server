@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Inber: a leaning stem with two gold joints; a side shoot leaves each joint and ends in a leaf, with a third leaf on top -->
+  <path d="M11.60 29.60L17.50 7.12M12.88 24.89L5.84 17.60M15.08 16.76L25.76 15.60" fill="none" stroke="#1F7443" stroke-width="3.0" stroke-linecap="round"/>
+  <path transform="translate(5.84 17.60) rotate(-134.0)" fill="#2B9152" d="M0 -4.5A4.5 4.5 0 0 0 0 4.5C2.48 4.5 4.73 2.02 6.52 0C4.73 -2.02 2.48 -4.5 0 -4.5Z"/>
+  <path transform="translate(25.76 15.60) rotate(-6.2)" fill="#2B9152" d="M0 -4.5A4.5 4.5 0 0 0 0 4.5C2.48 4.5 4.73 2.02 6.52 0C4.73 -2.02 2.48 -4.5 0 -4.5Z"/>
+  <path transform="translate(17.50 7.12) rotate(-75.9)" fill="#3FA75C" d="M0 -4.5A4.5 4.5 0 0 0 0 4.5C2.48 4.5 4.73 2.02 6.52 0C4.73 -2.02 2.48 -4.5 0 -4.5Z"/>
+  <circle cx="12.88" cy="24.89" r="2.6" fill="#F5C043" stroke="#1F7443" stroke-width="2.0"/>
+  <circle cx="15.08" cy="16.76" r="2.6" fill="#F5C043" stroke="#1F7443" stroke-width="2.0"/>
+</svg>

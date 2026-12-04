@@ -162,6 +162,8 @@ var routeDescriptions = map[string]routeDescription{
 	"PUT /machines/{id}":                                   {routeGroupMachines, "Change a machine (harness-store)"},
 	"PUT /machines/{id}/computer-use":                      {routeGroupMachines, "Switch computer use on or off for a machine's sessions (`{\"allowed\": bool}`)"},
 	"DELETE /machines/{id}":                                {routeGroupMachines, "Remove a machine (harness-store)"},
+	"GET /machines/harnesses":                              {routeGroupMachines, "For every machine, the harnesses whose wrapper it has, and whether its runner is connected"},
+	"POST /machines/{id}/harnesses/{harness}/instance":     {routeGroupMachines, "The instance to start that harness on that machine, made when the machine has the wrapper and no instance"},
 	"GET /machines/stats":                                  {routeGroupMachines, "Every machine with its newest health reading: CPU, memory, drives, batteries, uptime"},
 	"GET /machines/{id}/stats/history":                     {routeGroupMachines, "A machine's health readings over a time range, grouped into steps"},
 	"GET /machines/{id}/disk-usage":                        {routeGroupMachines, "A runner machine's drives, its scans, its deletion in progress and its recorded deletions"},

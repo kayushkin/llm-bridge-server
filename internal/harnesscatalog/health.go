@@ -41,7 +41,7 @@ var HarnessMetadata = map[msg.Harness]harnessMeta{
 	msg.HarnessClaudeCode: {Label: "Claude Code", Emoji: "💻", Image: "claude_code.png", Tint: "#d97757"},
 	msg.HarnessCodex:      {Label: "Codex", Emoji: "📖", Image: "codex.svg", Tint: "#10a37f"},
 	msg.HarnessOpenClaw:   {Label: "OpenClaw", Emoji: "🦀", Tint: "#dc2626"},
-	msg.HarnessInber:      {Label: "Inber", Emoji: "🌿", Tint: "#22c55e"},
+	msg.HarnessInber:      {Label: "Inber", Emoji: "🌿", Image: "inber.svg", Tint: "#22c55e"},
 	msg.HarnessHermes:     {Label: "Hermes", Emoji: "📨", Tint: "#eab308"},
 	msg.HarnessAider:      {Label: "Aider", Emoji: "🛠️", Image: "aider.png", Tint: "#f97316"},
 	msg.HarnessGoose:      {Label: "Goose", Emoji: "🪿", Image: "goose.png", Tint: "#84cc16"},

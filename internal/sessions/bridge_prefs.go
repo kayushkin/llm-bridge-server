@@ -101,6 +101,10 @@ func (s *BridgePrefsStore) set(prefs BridgePrefs) {
 		s.Data.LastHarness = prefs.LastHarness
 	}
 	if prefs.LastInstanceID != "" {
+		// The recent list is kept here and nowhere else: a caller's own
+		// recent_instance_ids is not read, so two pages writing a pick each
+		// cannot overwrite one another's history.
+		s.Data.RecentInstanceIDs = msg.RecentInstanceIDsAfterPick(s.Data.RecentInstanceIDs, s.Data.LastInstanceID, prefs.LastInstanceID)
 		s.Data.LastInstanceID = prefs.LastInstanceID
 	}
 	if prefs.LastInstance != nil {

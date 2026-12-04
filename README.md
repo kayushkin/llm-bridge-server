@@ -323,6 +323,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/instances/{id}/status` | Live sessions and credential state (harness-store) | operator |
 | `GET` | `/machines` | List machines (harness-store) | operator |
 | `POST` | `/machines` | Add a machine (harness-store) | operator |
+| `GET` | `/machines/harnesses` | For every machine, the harnesses whose wrapper it has, and whether its runner is connected | operator |
 | `GET` | `/machines/stats` | Every machine with its newest health reading: CPU, memory, drives, batteries, uptime | operator |
 | `DELETE` | `/machines/{id}` | Remove a machine (harness-store) | operator |
 | `GET` | `/machines/{id}` | One machine (harness-store) | operator |
@@ -336,6 +337,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/machines/{id}/disk-usage/scans` | Start a scan of one of a runner machine's drives (`{"drive":"C:"}`) | operator |
 | `POST` | `/machines/{id}/disk-usage/wsl-compaction/runs` | Shut a machine's WSL down and compact its disk files (`{"confirm_shutdown":true}`; 409 while a session there is working) | operator |
 | `POST` | `/machines/{id}/disk-usage/wsl-compaction/set-up` | Show the one UAC prompt at a Windows machine that sets up compacting its WSL disks | operator |
+| `POST` | `/machines/{id}/harnesses/{harness}/instance` | The instance to start that harness on that machine, made when the machine has the wrapper and no instance | operator |
 | `GET` | `/machines/{id}/stats/history` | A machine's health readings over a time range, grouped into steps | operator |
 
 ### Hooks

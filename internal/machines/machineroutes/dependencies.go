@@ -1,6 +1,8 @@
 package machineroutes
 
 import (
+	"sync"
+
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
@@ -19,4 +21,8 @@ type Dependencies struct {
 // Service answers the machine, instance and runner routes.
 type Service struct {
 	Dependencies
+
+	// instanceCreation is held while the find-or-create route looks for an
+	// instance and makes one, so two calls for one pair make one instance.
+	instanceCreation sync.Mutex
 }

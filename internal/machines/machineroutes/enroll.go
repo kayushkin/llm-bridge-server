@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 
@@ -143,14 +142,7 @@ func (s *Service) HandleEnrollRunner(w http.ResponseWriter, r *http.Request) {
 		if hasHarness[h] {
 			continue
 		}
-		inst := &msg.Instance{
-			ID:                    fmt.Sprintf("inst_%d", time.Now().UnixNano()),
-			HarnessType:           h,
-			Name:                  fmt.Sprintf("%s/%s", machine.Name, h),
-			MachineID:             machine.ID,
-			MaxConcurrentSessions: 1,
-			Enabled:               true,
-		}
+		inst := newDefaultInstance(machine, h)
 		if err := s.HarnessStore().CreateInstance(inst); err != nil {
 			http.Error(w, fmt.Sprintf("create default instance %s: %v", h, err), http.StatusInternalServerError)
 			return

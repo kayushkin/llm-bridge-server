@@ -33,6 +33,8 @@ func (s *Service) mountInstancesAndMachines(mux httproutes.Mux) {
 	mux.HandleFunc("PUT /machines/{id}", s.HandleUpdateMachine)
 	mux.HandleFunc("PUT /machines/{id}/computer-use", s.HandleSetMachineComputerUse)
 	mux.HandleFunc("DELETE /machines/{id}", s.HandleDeleteMachine)
+	mux.HandleFunc("GET /machines/harnesses", s.HandleListMachineHarnesses)
+	mux.HandleFunc("POST /machines/{id}/harnesses/{harness}/instance", s.HandleFindOrCreateInstanceOfHarnessOnMachine)
 	mux.HandleFunc("GET /machines/stats", s.HandleMachineStatsOverview)
 	mux.HandleFunc("GET /machines/{id}/stats/history", s.HandleMachineStatsHistory)
 	mux.HandleFunc("GET /machines/{id}/disk-usage", s.HandleMachineDiskUsage)
