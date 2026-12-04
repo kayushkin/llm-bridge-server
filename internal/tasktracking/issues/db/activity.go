@@ -53,13 +53,21 @@ func recordCardEventIn(run executor, e *model.CardEvent) (*model.CardEvent, erro
 	if len(stored.Detail) > 0 {
 		detail = string(stored.Detail)
 	}
-	_, err := run.Exec(
+	// What the event says about a ticket's lifecycle is read here, from the
+	// column as it is classified now, and never taken from the caller: a
+	// later reader cannot ask what a column meant on the day of the move.
+	lifecycle, err := lifecycleStateOfColumnIn(run, stored.ToColumnID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the lifecycle state of column %s: %w", stored.ToColumnID, err)
+	}
+	stored.LifecycleState = lifecycle
+	_, err = run.Exec(
 		`INSERT INTO card_events
-		   (id, card_id, board_id, kind, clock_state, actor, summary, from_column_id, to_column_id, note_id, supersedes_event_id, detail, occurred_at, recorded_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   (id, card_id, board_id, kind, clock_state, actor, summary, from_column_id, to_column_id, note_id, supersedes_event_id, detail, lifecycle_state, occurred_at, recorded_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		stored.ID, stored.CardID, stored.BoardID, string(stored.Kind), string(stored.ClockState),
 		stored.Actor, stored.Summary, stored.FromColumnID, stored.ToColumnID, stored.NoteID,
-		stored.SupersedesEventID, detail, stored.OccurredAt, stored.RecordedAt,
+		stored.SupersedesEventID, detail, string(stored.LifecycleState), stored.OccurredAt, stored.RecordedAt,
 	)
 	if err != nil {
 		// The only unique rule on this table besides the primary key is "one
@@ -70,6 +78,24 @@ func recordCardEventIn(run executor, e *model.CardEvent) (*model.CardEvent, erro
 		return nil, err
 	}
 	return &stored, nil
+}
+
+// lifecycleStateOfColumnIn is the ticket lifecycle state a column is
+// classified as: empty for no column, a column that is gone, or one nobody
+// classified.
+func lifecycleStateOfColumnIn(run executor, columnID string) (model.TicketLifecycleState, error) {
+	if columnID == "" {
+		return "", nil
+	}
+	var lifecycle sql.NullString
+	err := run.QueryRow(`SELECT lifecycle_state FROM columns WHERE id = ?`, columnID).Scan(&lifecycle)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return model.TicketLifecycleState(lifecycle.String), nil
 }
 
 // ErrEventAlreadySuperseded refuses a second successor for one event.
@@ -101,15 +127,16 @@ func (s *Store) SupersederOfCardEvent(eventID string) (*model.CardEvent, error) 
 }
 
 const cardEventColumns = `id, card_id, board_id, kind, clock_state, actor, summary,
-	from_column_id, to_column_id, note_id, supersedes_event_id, detail, occurred_at, recorded_at`
+	from_column_id, to_column_id, note_id, supersedes_event_id, detail, lifecycle_state, occurred_at, recorded_at`
 
 func scanCardEvent(r scanner) (model.CardEvent, error) {
 	var e model.CardEvent
-	var kind, state, detail string
+	var kind, state, detail, lifecycle string
 	if err := r.Scan(&e.ID, &e.CardID, &e.BoardID, &kind, &state, &e.Actor, &e.Summary,
-		&e.FromColumnID, &e.ToColumnID, &e.NoteID, &e.SupersedesEventID, &detail, &e.OccurredAt, &e.RecordedAt); err != nil {
+		&e.FromColumnID, &e.ToColumnID, &e.NoteID, &e.SupersedesEventID, &detail, &lifecycle, &e.OccurredAt, &e.RecordedAt); err != nil {
 		return e, err
 	}
+	e.LifecycleState = model.TicketLifecycleState(lifecycle)
 	e.Kind = model.EventKind(kind)
 	e.ClockState = model.ClockState(state)
 	if detail != "" {

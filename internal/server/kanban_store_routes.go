@@ -108,6 +108,12 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSupportRoutingEnabled) },
 		SettingName: config.SettingIssuesSupportRoutingEnabled,
 	})
+	// Contractual SLA likewise: off until its stored setting is on, and
+	// then a board promises nothing until a person publishes its policy.
+	api.SetSLA(issuesapi.SLA{
+		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSLAEnabled) },
+		SettingName: config.SettingIssuesSLAEnabled,
+	})
 	if owners.MessageTriggersEnabled {
 		api.SetMessageSender(issuesmultichat.NewInProcess(inprocesshttp.BaseURL, s.multichatInProcessClient(60*time.Second)))
 	}

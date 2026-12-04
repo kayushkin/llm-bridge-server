@@ -62,8 +62,14 @@ type API struct {
 	// Nil until SetSupportRouting is called, which reads as off; see
 	// routing.go.
 	supportRouting *SupportRouting
-	// now is the clock duty and routing read. Nil means time.Now.
+	// now is the clock duty, routing and SLA read. Nil means time.Now.
 	now func() time.Time
+	// sla is the server's switch for contractual SLA. Nil until SetSLA is
+	// called, which reads as off; see sla.go.
+	sla *SLA
+	// slaExportsInFlight counts export jobs started by startSLAExport that
+	// have not ended; WaitForSLAExports waits on it.
+	slaExportsInFlight sync.WaitGroup
 	// routingLocksByBoard holds one mutex per board, so one card at a time
 	// is evaluated and decided on a board; see routeCard.
 	routingLocksByBoard sync.Map
@@ -148,6 +154,8 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("/duty-claims/", a.dutyClaimByID)
 	mux.HandleFunc("/routing-decisions/", a.routingDecisionByID)
 	mux.HandleFunc("/routing-vocabulary", a.routingVocabulary)
+	mux.HandleFunc("/sla-exports/", a.slaExportRoutes)
+	mux.HandleFunc("/sla-vocabulary", a.slaVocabulary)
 
 	return mux
 }
@@ -356,6 +364,9 @@ func (a *API) boardsTree(w http.ResponseWriter, r *http.Request) {
 		return
 	case "routing":
 		a.boardRoutingRoutes(w, r, boardID, parts[2:])
+		return
+	case "sla":
+		a.boardSLARoutes(w, r, boardID, parts[2:])
 		return
 	}
 	writeError(w, 404, "not found")
@@ -930,6 +941,11 @@ func (a *API) cardScoped(w http.ResponseWriter, r *http.Request) {
 	case "routing":
 		a.cardRoutingRoutes(w, r, cardID, parts[2:])
 		return
+	case "sla":
+		if len(parts) == 2 {
+			a.cardSLA(w, r, cardID)
+			return
+		}
 	case "assignments":
 		if len(parts) == 2 {
 			a.cardAssignments(w, r, cardID)

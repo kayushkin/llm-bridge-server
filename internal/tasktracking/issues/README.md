@@ -236,6 +236,31 @@ is `true`, and a board routes nothing until a person activates a revision on it.
 | `GET` | `/cards/{id}/routing?board_id=` | The card's open hold on that board, if any, and its decisions, newest first. `can_edit` on the board |
 | `POST` | `/cards/{id}/routing/evaluate` | `{"board_id":…,"idempotency_key":…}`. Routes the card now under the active revision. 201 a new decision, 200 `"replayed":true` for a key already decided, 409 `routing_not_active`. `can_edit` on the board: it assigns only as the active revision would, on its activator's standing |
 
+### Contractual SLA routes
+
+See [Contractual SLA](#contractual-sla) for what these mean. All but
+`GET /sla-vocabulary` and `GET /boards/{id}/sla` are a 503 `sla_off` until the
+server setting `issues.sla.enabled` is `true`, and a board promises nothing
+until a person publishes a revision on it.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/sla-vocabulary` | Every value the records below can carry: weekdays, reopen rules, milestone kinds and states, no-target and not-governed reasons, pause reasons, start evidence, evidence gaps, export formats, states and error codes, and every bound. Open to any signed-in caller |
+| `GET` | `/boards/{id}/sla` | `{"board_id","enabled","policy","governs_new_tickets"}`: the policy with its `published_revision` and `last_publication`. Answers with the switch off, which is how a client learns it is off. `ETag: "sla-publication-<sequence>"`. `can_view` |
+| `GET` | `/boards/{id}/sla/revisions` | Every revision, newest first. `can_view` |
+| `POST` | `/boards/{id}/sla/revisions` | `{"definition":{…},"note":…}`. Writes the next revision and publishes nothing. 400 names what the definition leaves unstated. `can_administer` |
+| `GET` | `/boards/{id}/sla/revisions/{number}` | One revision. `can_view` |
+| `POST` | `/boards/{id}/sla/publish` | `{"revision":N,"note":…}` with **`If-Match: "sla-publication-<sequence>"`** (428 without, 412 stale; `"sla-publication-0"` for a policy never published). **A person only.** 409 `sla_revision_already_in_force` for the revision in force. `can_administer` |
+| `POST` | `/boards/{id}/sla/withdraw` | `{"note":…}`, the same `If-Match`. **A person only.** Tickets opened from then on are not governed; tickets opened before keep their revision. 409 `sla_not_published` when nothing is in force. `can_administer` |
+| `GET` | `/boards/{id}/sla/publications` | Every publication and withdrawal, newest first: the policy's history. `can_view` |
+| `POST` | `/boards/{id}/sla/preview` | `{"revision":N \| "definition":{…}, "starts_at":…}`: the deadline each priority would get for a clock starting then, with nothing paused. Stores nothing. `can_administer` |
+| `GET` | `/boards/{id}/sla/report` | `?opened_from=&opened_to=` (RFC 3339; default the last 30 days; at most 366 days) `&limit=` (1–200, default 50) `&offset=`. `provenance`, `totals` of the whole window, and one page of `tickets`, newest opened first. 422 `sla_report_too_large` over 2000 tickets. `can_view` |
+| `GET` | `/boards/{id}/sla/exports` | The caller's own export jobs on the board, newest first (`?limit=`, 1–200). The internal service and an administrator see everyone's. `can_view` |
+| `POST` | `/boards/{id}/sla/exports` | `{"opened_from":…,"opened_to":…,"format":"csv"\|"json"}`. **202** with the job, `queued`, and `Location: /sla-exports/{id}`. The internal service is 403 `principal_required`. `can_view` |
+| `GET` | `/sla-exports/{id}` | The job (`sla_export_000001`): state, error, provenance, ticket count, size and SHA-256. Only to the person who asked, while they may still view the board; anyone else gets the 404 of a job that is not there |
+| `GET` | `/sla-exports/{id}/content` | The content, as `text/csv` or `application/json`, with `ETag: "sha256-<hex>"`. The same rule, checked again at each download. 409 `sla_export_not_completed` for a job with none |
+| `GET` | `/cards/{id}/sla` | `{"card_id","as_of","boards":[…]}`: how the ticket stands on each board it sits on that the caller may view; `?board_id=` for one. 404 `not_a_ticket_on_a_board` for a card that is no ticket. `can_view` |
+
 ### Columns
 
 | Method | Path | Notes |
@@ -759,6 +784,10 @@ through kanban-store, so it gets no default. A card on several boards takes the
 
 ### Business hours
 
+These are the board's **operational** hours: they shape the budget clock's
+figures and nothing else. A promise made to requesters has its own versioned
+calendar; see [Contractual SLA](#contractual-sla).
+
 A board may declare a working week, and then reports the same elapsed figures a
 second way alongside the wall-clock ones — never instead of them:
 
@@ -1210,6 +1239,231 @@ of a finished column, is not routed again by itself; `POST
 /cards/{id}/routing/evaluate` does it. A `source_unavailable` decision is not
 retried. Routing is not automation: it adds no tags, moves no card and sends
 nothing.
+
+### Contractual SLA
+
+A board can publish a promise to the people who write in: a first response
+and a resolution within so many working hours, by priority, on a calendar
+with its own time zone, working intervals and holidays. Each ticket is then
+judged against the promise that was in force when it was opened.
+
+**This is not the board's operational timing.** The budget clock, the priority
+ladder's `budget_seconds` and the board's `business_hours`
+([Time accounting](#time-accounting)) say how long work was ours to do, and
+pause whenever anybody else has the ball. The SLA says what the requester was
+promised: it runs from when they wrote, on the policy's own calendar, and
+pauses only for what the policy's rules name. Both are worked out from the
+same event log and never from each other. Every SLA answer carries the
+operational figures beside it under `operational`, so a report shows both
+without mixing them, and changing a ladder or `business_hours` moves no SLA
+deadline.
+
+**Off three times over.** Nothing here is computed unless all of these hold:
+
+1. The server setting `issues.sla.enabled` is `true` (`PUT
+   /settings/issues.sla.enabled`). It is `false` by default.
+2. A person who administers the board has published a revision of its policy.
+3. The ticket was opened on the board at or after that publication.
+
+SLA writes nothing to a card, an event, an assignment or a ticket, and stores
+no deadline. Every answer is computed at the read. Turning the switch off
+changes no record, and turning it on again answers exactly what it would have.
+
+#### The policy, its revisions and its publications
+
+A board has one policy (`sla_policy_000001`). A **revision**
+(`sla_policy_revision_000001`) is one immutable definition:
+
+```json
+{
+  "calendar": {
+    "tzid": "America/Chicago",
+    "week": [
+      {"day": "MO", "intervals": [{"start": "09:00", "end": "12:00"}, {"start": "13:00", "end": "17:00"}]},
+      {"day": "SA", "intervals": [{"start": "22:00", "end": "24:00"}]}
+    ],
+    "holidays": [{"date": "2026-12-25", "name": "Christmas Day"}]
+  },
+  "targets": [
+    {"priority_value": 1, "first_response_seconds": 3600, "resolution_seconds": 28800},
+    {"priority_value": 2, "resolution_seconds": 86400}
+  ],
+  "first_response_evidence": [
+    {"event_kind": "note_added", "note_visibility": "requester"}
+  ],
+  "rules": {
+    "pause_resolution_while_waiting_on_requester": true,
+    "pause_resolution_while_card_held": true,
+    "arriving_mail_ends_requester_wait": true,
+    "arriving_mail_reopens_resolved": true,
+    "reopen": "resume"
+  }
+}
+```
+
+- **`calendar`**: `tzid` is an IANA zone and is required; an offset is refused.
+  A day lists one or more intervals by the wall clock of that zone, in order
+  and not overlapping; `24:00` ends an interval at midnight, and working time
+  that runs past midnight is two intervals, one on each day. A day left out
+  has no working time. A holiday is a date in the calendar's zone.
+- **Daylight saving.** An interval is every real instant whose wall-clock time
+  falls in it, so the office opens at 09:00 by the wall clock the morning
+  after a change. On the day clocks go forward, an interval over the skipped
+  hour is that much shorter; on the day they go back, one over the repeated
+  hour is that much longer.
+- **`targets`** are working seconds on the calendar, per `priority_value`, the
+  card's stored priority number. An absent target is no promise, never a
+  default. A priority the policy does not list, and an unranked card, have no
+  target.
+- **`first_response_evidence`** names the card event kinds that count as
+  answering the requester, since the event log's kinds are open and the mail
+  workstream adds its own. It is required when any target promises a first
+  response. `note_visibility` narrows `note_added` to notes written for that
+  reader. An event whose actor is the ticket's requester never counts, and
+  `card_created`, `card_attached` and `email_received` are refused as evidence.
+- **`rules`**: all five must be stated. None has a default.
+
+A revision is never changed. Publishing and withdrawing each add a
+**publication** (`sla_publication_000001`); a withdrawal is one with no
+revision. Publications are never changed or deleted, and their order is the
+policy's history. Publishing and withdrawing are a person's own act under
+their own sign-in (the internal service and a session's agent are 403
+`person_required`) on the policy as they read it (`If-Match`).
+
+#### Which revision governs a ticket
+
+A ticket on a board is **opened** at the later of two times the store wrote:
+when the card became a ticket and when the card was placed on that board
+(`opened_at`). The publication in force then, the newest at or before it,
+governs the ticket for good. So:
+
+- A new publication moves no deadline that exists. A ticket opened under
+  revision 1 is judged by revision 1 after revision 2 is published.
+- Nothing is backfilled. A ticket opened before the board's first publication,
+  or while the policy was withdrawn, answers `governed: false` with
+  `not_governed_reason: "no_policy_published_when_opened"` and no deadline.
+- The answer is derived from immutable rows each time, not stored, so it
+  cannot drift.
+
+Removing a card from a board and placing it again, or deleting the ticket and
+writing it again, opens it anew: `opened_at` moves, and with it which
+publication governs.
+
+#### How a ticket stands
+
+`GET /cards/{id}/sla` and each row of a report answer:
+
+```json
+{
+  "card_id": "…", "board_id": "…", "requester_principal_id": "principal_000080", "channel": "email",
+  "opened_at": "…", "governed": true,
+  "policy_revision_id": "sla_policy_revision_000001", "policy_revision": 1, "publication_id": "sla_publication_000001",
+  "started_at": "…", "start_evidence": "source_event", "start_event_id": "…",
+  "priority_value": 1,
+  "first_response": {"kind": "first_response", "state": "met", "cycle": 1, "started_at": "…",
+    "target_seconds": 3600, "counted_seconds": 1200, "remaining_seconds": 2400,
+    "due_at": "…", "reached_at": "…", "reached_by_event_id": "…"},
+  "resolution": {"kind": "resolution", "state": "paused", "cycle": 1, "started_at": "…",
+    "target_seconds": 28800, "counted_seconds": 7200, "remaining_seconds": 21600,
+    "paused_since": "…", "pause_reasons": ["waiting_on_requester"]},
+  "reopen_count": 0, "evidence_gaps": [], "events_recorded_through": "…",
+  "operational": {"clock_state": "paused", "elapsed_seconds": 9000, "budget_clock_seconds": 7200, "waiting_seconds": 1800, "logged_seconds": 0}
+}
+```
+
+- **The start.** When the ticket names the record it came from
+  (`source_entity_type`, `source_entity_ref`) and the card's log has the event
+  of that record arriving, dated at or before `opened_at`, the clocks start
+  when it arrived (`start_evidence: "source_event"`): mail that waited a day to
+  be filed has waited a day. Otherwise they start at `opened_at`
+  (`"ticket_opened"`).
+- **First response** is the first event at or after the start that the
+  revision counts as a response. Its clock never pauses.
+- **Resolution** runs while the ticket is neither resolved nor paused. Where
+  the ticket is comes from the events alone: every card event that puts the
+  card in a column now carries **`lifecycle_state`**, the column's ticket
+  lifecycle state as it was classified when the event was written, set by the
+  store and never by a caller. `resolved` and `closed` stop the clock.
+  `waiting_on_requester` pauses it when the rule says so, and so does a
+  person's hold on the card (`card_held` to `card_unheld`). A routing hold is
+  a different record and never pauses an SLA.
+- **Arriving mail** (an `email_received` event that runs the budget clock,
+  after the start) ends a requester wait, and reopens a ticket in a `resolved`
+  column, each when its rule says so. A `closed` ticket is reopened only by
+  being moved. A later move says where the ticket stands from then on, so a
+  ticket mail had reopened is resolved again when someone puts it in a
+  resolved column again.
+- **Reopening.** `reopen: "resume"` carries on the one clock: the time spent
+  resolved does not count and the ticket is judged once on all the time
+  counted. `"restart"` starts a new cycle with the whole target from the
+  reopening, and the earlier cycles keep their results in
+  `earlier_resolution_cycles`.
+- **States.** `running`, `paused` (no `due_at`: a stopped clock has no
+  deadline until it runs again), `overdue` (not reached, deadline passed),
+  `met`, `missed` (reached after the deadline), and `no_target` with a
+  `no_target_reason` of `card_unranked`, `priority_not_in_policy`,
+  `milestone_not_promised` or `card_content_missing`. A deadline that has
+  passed stays passed: a pause or a reopening afterwards does not undo it. A
+  `no_target` milestone still reports what happened (`reached_at`,
+  `counted_seconds`) with no verdict.
+- **Order, lateness and repeats.** Events are read by when they happened, then
+  when they were recorded, then by id, so an event that reaches the log late
+  is read where it belongs and the answer is recomputed with it. The same
+  state said twice running is one state, and mail delivered twice ends a wait
+  once. An event another event replaced (`supersedes_event_id`) is not read.
+  `events_recorded_through` is the newest `recorded_at` read, so an answer that
+  differs from an earlier one can be told from one that saw the same evidence.
+- **Gaps.** What the log cannot say is reported, not guessed, in
+  `evidence_gaps`: `column_not_classified` (a move into a column with no
+  lifecycle state; the ticket stays where the last event that did say put it)
+  and `lifecycle_never_stated` (no event of the card on the board carries a
+  state; the clock runs, because nothing says the ticket is resolved).
+
+Limits, each a consequence of reading only what was recorded:
+
+- **Priority has no history.** The event log does not record priority changes,
+  so targets follow the priority the card has when the answer is computed. A
+  ticket re-ranked after it was answered is re-judged at its new priority.
+- **A column's classification is read when a card moves into it.** Classifying
+  a column later does not rewrite the events of cards already sitting in it;
+  each takes the new meaning at its next move. Events written before the
+  `lifecycle_state` column existed carry none.
+- **A card on two boards** has one standing per board, each from that board's
+  policy and that board's columns.
+
+#### Reports and exports
+
+`GET /boards/{id}/sla/report` reads the tickets the board opened in a window
+and answers `provenance` (the board, `as_of`, the window, the policy, the
+revisions that governed at least one ticket, `events_recorded_through`),
+`totals` of the whole window (tickets, governed, not governed, each milestone
+by state, reopened, with evidence gaps), and one page of rows. A row is ids,
+states, times and counts: never a card's title or body, a name or an address.
+A window of more than 2000 tickets is refused, and an export takes it.
+
+An **export** is the same answer for up to 20000 tickets, collected apart from
+the request. `POST /boards/{id}/sla/exports` records the job and answers 202;
+`GET /sla-exports/{id}` says how it went (`queued`, `running`, `completed`,
+`failed` with `error_code` and `error_detail`), with what its content was
+computed from and its SHA-256; `GET /sla-exports/{id}/content` is the CSV or
+JSON. JSON content is the report's own shape with every row.
+
+- **Authority is the requester's, read three times.** The gate checks
+  `can_view` when the job is asked for. The job checks it again when it
+  collects the rows: a grant taken away in between fails the job
+  `refused_authority`, and one that cannot be read fails it
+  `authority_unknown`, with nothing collected. And each read of the job or its
+  content checks it again, so a finished export is not handed over after its
+  requester can no longer view the board.
+- **Only the requester reads it.** Another person, whatever they hold on the
+  board, gets the 404 of a job that does not exist, and does not see it
+  listed. The internal service and an administrator are not narrowed.
+- **An owner that cannot answer fails the job** `source_unavailable`, with the
+  owner's error as given. `too_many_tickets` and `sla_off` are the other two
+  ways a collection ends without content.
+- **A job runs in the process that accepted it.** One still unfinished 15
+  minutes after it was asked for, which is what a restart mid-export leaves,
+  reads as `failed`, `interrupted`; ask again. No job is retried by itself.
 
 ### Message triggers
 

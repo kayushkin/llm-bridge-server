@@ -1,8 +1,8 @@
 # Ticketing backend: contracts
 
-Status, 2026-12-03: **sections 1 (AI suggestions), 3 (support duty) and 4
-(routing) are built**, in this module. Section 2 (automation rules) is still
-proposed and nothing of it is built. The place these records live is decided
+Status, 2026-12-04: **sections 1 (AI suggestions), 3 (support duty), 4
+(routing) and 5 (contractual SLA) are built**, in this module. Section 2
+(automation rules) is still proposed and nothing of it is built. The place these records live is decided
 (see *Where these records live*).
 
 The plan this answers is "LLM bridge and email ticketing update plan",
@@ -247,6 +247,118 @@ description of it was used.
 |---|---|
 | When presence is disabled, online gating is bypassed and everybody counts as a candidate | A requirement is never bypassed. A stage that says `require_duty` on a board whose duty is off keeps **nobody**, and each candidate is recorded as `duty_not_enabled`. To route without duty, a revision says `require_duty: false` |
 | A held receipt is changed in place when held work is routed later | A decision is never changed. Each look at a hold is a new decision that names the one it follows, and the hold records which decision opened it and which closed it |
+
+## 5. Contractual SLA (built)
+
+Asked for on 2026-11-10 as the `sla` workstream of "Ticketing P2: versioned
+SLA calendars and permission-scoped reporting". Built on 2026-12-04 as the
+tables `sla_policies`, `sla_policy_revisions`, `sla_policy_publications` and
+`sla_exports`, the column `card_events.lifecycle_state`, the package
+`slatiming`, and the routes under `/boards/{id}/sla`, `/cards/{id}/sla` and
+`/sla-exports/{id}`. The contract is the README's *Contractual SLA*.
+
+### What was already there, and is reused
+
+| Need | What existed | How the SLA uses it |
+|---|---|---|
+| What happened to a ticket, and when | `card_events`, append-only, with `occurred_at` apart from `recorded_at` | The only evidence. Nothing about a ticket's standing is stored |
+| Where a ticket is in its life | A column's `lifecycle_state`; the ticket has no status of its own | Stamped on each event that puts a card in a column (new in this build), so history can be read |
+| A person parking work | `card_held` and `card_unheld` events | An optional pause rule |
+| Who asked | The ticket's `requester_principal_id`, a principal-store id | An event of the requester's is never a response |
+| Where the ticket came from | The ticket's `source_entity_type` and `source_entity_ref`, and the link event carrying the same pair | Where the clocks start |
+| Priority | The issue's content, read by card id | Which target applies |
+| Operational timing | `timeaccounting`, the priority ladder, the board's `business_hours` | Reported beside the SLA as `operational`, never mixed in |
+| Versioned policy with a person's switch | Routing's policy, revisions and activations | The same shape: policy, revisions, publications |
+| Who may see a board | The gate, reading principal-store and grant-store at each request | Every SLA read; an export reads it again when it collects |
+
+What did not exist: a calendar with a history (the board's `business_hours`
+is one interval a day, replaced in place), any first-response or resolution
+milestone, any record of what a column meant when a card moved into it, and
+any report or export of tickets over a period.
+
+### How the build met the rules above
+
+- **Rule 1, effects through owner commands.** The SLA has no effects. It
+  writes its own policy and export rows and nothing else: no card, event,
+  assignment, ticket or mail is written or changed, and a test holds that a
+  publication leaves a card's events as they were.
+- **Rule 2, authority when the effect happens.** A publication is a person's
+  act under their own sign-in. An export is collected under its requester's
+  `can_view` as read at collection, and handed back under it as read at each
+  download; revoked in between, the job fails `refused_authority` or the
+  download is a 404.
+- **Rule 3, one effect per cause.** A ticket's governing revision is derived
+  from the publications' times and never written, so there is nothing to
+  write twice. The walk over events is insensitive to repeats.
+- **Rule 4, stale is not merged.** Publishing and withdrawing take
+  `If-Match: "sla-publication-<sequence>"`; a stale one is a 412.
+- **Rule 5, nothing deleted.** Revisions and publications are rows, never
+  changed. A withdrawal is a publication with no revision.
+- **Rule 6, ids.** `sla_policy_000001`, `sla_policy_revision_000001`,
+  `sla_publication_000001`, `sla_export_000001`. None is a reference type
+  yet.
+
+### Decisions the request left open
+
+- **No deadline is stored.** A stored deadline has to be recomputed whenever
+  an event arrives late, and is wrong until it is. Computing at the read from
+  immutable inputs gives one answer, and makes "preserve historical results
+  after a new publication" true by construction: the inputs of an old ticket
+  do not change when a revision is published.
+- **A ticket is governed by the publication in force when it was opened on
+  the board**, and by no later one. This is the migration plan the request
+  asks for before any real deadline is altered: there is no backfill, a board
+  starts governing from its first publication, and existing tickets stay
+  ungoverned. To bring older tickets under a policy would be a separate,
+  explicit act that does not exist.
+- **Publication times are the store's clock**, as a ticket's and a
+  placement's are, taken inside the store's write lock, so "the newest
+  publication at or before the opening" has one answer.
+- **Lifecycle evidence is stamped on the event.** A column can be
+  reclassified at any time, so the column's meaning today is not evidence of
+  what a move meant last month. The stamp is taken from the column when the
+  event is written. Events from before the stamp carry none, and are not
+  guessed at.
+- **What counts as a first response is the policy's to say.** The event log's
+  kinds are open, and the mail workstream owns the kinds mail adds, so a
+  revision lists the kinds that count and nothing is assumed to be one. This
+  keeps the SLA from depending on another workstream's names.
+- **Pauses are named, each stated.** Waiting on the requester and a person's
+  hold are the two. Operational `clock_state` is not read as an SLA pause: it
+  pauses whenever anyone else has the ball, which is a different question.
+  A routing hold never pauses an SLA: it is us not having placed the work.
+- **Exports run in the process that accepted them**, with their state in the
+  database. This is not the operations coordinator: an operation's result is
+  a receipt, not a file, and the content would have needed a second home. The
+  cost is that a restart loses a running job, which then reads `interrupted`.
+- **Content sits in the job's row**, bounded by 20000 tickets, rather than in
+  file-store, whose files hang on a card.
+
+### Limits
+
+- Priority changes are not in the event log, so a target follows the card's
+  priority at the read.
+- A reclassified column takes effect for a card at its next move.
+- No retention is set for export content; rows stay until someone decides.
+- An export is not retried by the server.
+- The reference system's source was not read for this build. Only the
+  request's description of it was used.
+
+### What the other workstreams need from this one, and it from them
+
+- **mail**: nothing is required either way. When mail writes an event for a
+  reply sent to the requester, a board's next revision names that kind in
+  `first_response_evidence`. The start already reads the arrival event of the
+  ticket's source record.
+- **automation**: an SLA approaching or passing its deadline is not an event
+  today, because nothing is stored to fire one. A rule that wants one reads
+  `GET /cards/{id}/sla` or a report. An escalation trigger would be built on
+  the automation side, on a timer of its own.
+- **UI**: the generated types in `ts/model.ts` (`SLAPolicyDefinition`,
+  `BoardSLA`, `TicketSLA`, `SLAReport`, `SLAExport`, `SLAVocabulary`) and
+  `GET /sla-vocabulary` are the contract for a configuration page, a
+  dashboard and a report page. `operational` in each row is what lets a page
+  label the two kinds of timing apart.
 
 ## Automation and routing
 

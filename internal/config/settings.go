@@ -367,6 +367,9 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	if c.IssuesSupportRoutingEnabled {
 		seeds[SettingIssuesSupportRoutingEnabled] = "true"
 	}
+	if c.IssuesSLAEnabled {
+		seeds[SettingIssuesSLAEnabled] = "true"
+	}
 	if c.KeepAwakeGraceMinutes > 0 {
 		seeds[SettingKeepAwakeGraceMinutes] = strconv.Itoa(c.KeepAwakeGraceMinutes)
 	}

@@ -368,7 +368,7 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 	switch {
 	case path == "/entity-types", path == "/message-trigger-options", path == "/suggestion-kinds",
 		path == "/ticket-channels", path == "/ticket-lifecycle-states", path == "/note-visibilities",
-		path == "/assignment-strategies", path == "/work-states", path == "/routing-vocabulary":
+		path == "/assignment-strategies", path == "/work-states", path == "/routing-vocabulary", path == "/sla-vocabulary":
 		// Vocabularies: what a channel or a lifecycle state may be. They name
 		// no board and hold no card content.
 		return nil, nil
@@ -435,6 +435,16 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 			// The settings, the policy and the holds: can_administer.
 			if reading || (parts[1] == "duty" && len(parts) == 3 && parts[2] == "claims" && r.Method == http.MethodPost) {
 				needed = BoardAccessEdit
+			}
+		case parts[1] == "sla":
+			// The policy, a report and how tickets stand: can_view, as the
+			// tickets themselves are. Asking for an export is asking for
+			// what the report holds, so it is can_view too, and the export
+			// is collected and handed back under that same authority, read
+			// again each time. Writing a revision, publishing, withdrawing
+			// and previewing: can_administer.
+			if reading || (len(parts) == 3 && parts[2] == "exports" && r.Method == http.MethodPost) {
+				needed = BoardAccessView
 			}
 		default:
 			return refuseUnseen, nil
@@ -513,6 +523,19 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 			return nil, err
 		}
 		return requireOnBoard(access, decision.BoardID, BoardAccessEdit, "a routing decision"), nil
+
+	case strings.HasPrefix(path, "/sla-exports/"):
+		// Whoever may view the board now: an export made while its
+		// requester could see the board is not handed over after they no
+		// longer can. The handler then holds a person to their own exports.
+		export, err := a.store.GetSLAExport(segments("/sla-exports/")[0])
+		if errors.Is(err, db.ErrNotFound) {
+			return refuseUnseen, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return requireOnBoard(access, export.BoardID, BoardAccessView, "an SLA export"), nil
 
 	case strings.HasPrefix(path, "/message-triggers/"):
 		trigger, err := a.store.GetMessageTrigger(segments("/message-triggers/")[0])

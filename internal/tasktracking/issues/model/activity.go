@@ -148,10 +148,19 @@ type CardEvent struct {
 	// append-only: the earlier event is never touched, and is read as inactive
 	// because this one points at it. At most one event may supersede another.
 	// Used by time_logged; see EventTimeLogged.
-	SupersedesEventID string          `json:"supersedes_event_id,omitempty"`
-	Detail            json.RawMessage `json:"detail,omitempty"`
-	OccurredAt        time.Time       `json:"occurred_at"`
-	RecordedAt        time.Time       `json:"recorded_at"`
+	SupersedesEventID string `json:"supersedes_event_id,omitempty"`
+	// LifecycleState is the ticket lifecycle state of the column the event
+	// put the card in (ToColumnID), as that column was classified when the
+	// event was written. Like ClockState it is kept on the event, so
+	// reclassifying a column changes what later events say and never what
+	// earlier ones said. It is empty on an event that names no column, on one
+	// into a column nobody classified, and on every event written before the
+	// field existed: empty means the event says nothing about the lifecycle.
+	// The store sets it; a caller cannot.
+	LifecycleState TicketLifecycleState `json:"lifecycle_state,omitempty"`
+	Detail         json.RawMessage      `json:"detail,omitempty"`
+	OccurredAt     time.Time            `json:"occurred_at"`
+	RecordedAt     time.Time            `json:"recorded_at"`
 }
 
 // CreateCardEventRequest records an action from outside kanban-store — an email
