@@ -425,8 +425,15 @@ func (a *API) suggestionByID(w http.ResponseWriter, r *http.Request, id string) 
 // server is not a person at all. It writes the refusal itself and answers ""
 // when there is one.
 func (a *API) personDeciding(w http.ResponseWriter, r *http.Request) string {
+	return a.personActingUnderTheirOwnSignIn(w, r, "a suggestion is accepted or dismissed by a person, under their own sign-in")
+}
+
+// personActingUnderTheirOwnSignIn is the person who sent the request, for a
+// route that takes only a person's own act; rule is the sentence that says
+// so, which opens every refusal. It writes the refusal itself and answers ""
+// when there is one.
+func (a *API) personActingUnderTheirOwnSignIn(w http.ResponseWriter, r *http.Request, rule string) string {
 	caller, _ := callerOf(r)
-	const rule = "a suggestion is accepted or dismissed by a person, under their own sign-in"
 	if caller.InternalService || caller.PrincipalID == "" {
 		writeSuggestionError(w, 403, "person_required", rule+"; the internal service names nobody", nil)
 		return ""

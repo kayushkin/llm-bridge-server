@@ -249,44 +249,70 @@ func (a *API) checkDefaultAssigneeIsAssignable(boardID string, chosen model.Effe
 // A remaining tie goes to the lower principal id, so the choice never depends
 // on the order principal-store lists members in.
 func (a *API) pickFromAssignmentPool(boardID string, strategy model.AssignmentStrategy, members []principalstore.Principal) (string, error) {
-	assignments, err := a.store.ListAssignmentsOnBoard(boardID)
+	load, err := a.assignmentLoadOnBoard(boardID)
 	if err != nil {
 		return "", err
-	}
-	openCards := map[string]int{}
-	newestAssignment := map[string]time.Time{}
-	for _, assignment := range assignments {
-		if !assignment.ColumnStopsTheClock {
-			openCards[assignment.PrincipalID]++
-		}
-		if assignment.CreatedAt.After(newestAssignment[assignment.PrincipalID]) {
-			newestAssignment[assignment.PrincipalID] = assignment.CreatedAt
-		}
 	}
 	candidates := make([]string, 0, len(members))
 	for _, member := range members {
 		candidates = append(candidates, member.ID)
 	}
-	byRoundRobin := func(left, right string) int {
-		if c := newestAssignment[left].Compare(newestAssignment[right]); c != 0 {
-			return c
-		}
-		return strings.Compare(left, right)
-	}
 	switch strategy {
 	case model.AssignmentStrategyLeastOpenCards:
-		slices.SortFunc(candidates, func(left, right string) int {
-			if c := cmp.Compare(openCards[left], openCards[right]); c != 0 {
-				return c
-			}
-			return byRoundRobin(left, right)
-		})
+		slices.SortFunc(candidates, load.byLeastOpenCards)
 	case model.AssignmentStrategyRoundRobin:
-		slices.SortFunc(candidates, byRoundRobin)
+		slices.SortFunc(candidates, load.byRoundRobin)
 	default:
 		return "", fmt.Errorf("board %s assignment_pool.strategy %q is not one this store runs (%v)", boardID, strategy, model.AssignmentStrategies)
 	}
 	return candidates[0], nil
+}
+
+// assignmentLoad is what a board's strategies weigh its people by: each
+// one's assignments on the board's cards. The assignment pool and the
+// routing stages read the same figures and order by the same rules.
+type assignmentLoad struct {
+	// openCards counts a principal's cards in a column that does not stop
+	// the budget clock.
+	openCards map[string]int
+	// newestAssignment is when a principal was last put on a card here; the
+	// zero time for one never assigned here.
+	newestAssignment map[string]time.Time
+}
+
+func (a *API) assignmentLoadOnBoard(boardID string) (*assignmentLoad, error) {
+	assignments, err := a.store.ListAssignmentsOnBoard(boardID)
+	if err != nil {
+		return nil, err
+	}
+	load := &assignmentLoad{openCards: map[string]int{}, newestAssignment: map[string]time.Time{}}
+	for _, assignment := range assignments {
+		if !assignment.ColumnStopsTheClock {
+			load.openCards[assignment.PrincipalID]++
+		}
+		if assignment.CreatedAt.After(load.newestAssignment[assignment.PrincipalID]) {
+			load.newestAssignment[assignment.PrincipalID] = assignment.CreatedAt
+		}
+	}
+	return load, nil
+}
+
+// byRoundRobin orders the principal whose newest assignment here is oldest
+// first, one never assigned here before any other, and a tie by the lower id.
+func (load *assignmentLoad) byRoundRobin(left, right string) int {
+	if c := load.newestAssignment[left].Compare(load.newestAssignment[right]); c != 0 {
+		return c
+	}
+	return strings.Compare(left, right)
+}
+
+// byLeastOpenCards orders the principal with the fewest open cards first, and
+// a tie as byRoundRobin does.
+func (load *assignmentLoad) byLeastOpenCards(left, right string) int {
+	if c := cmp.Compare(load.openCards[left], load.openCards[right]); c != 0 {
+		return c
+	}
+	return load.byRoundRobin(left, right)
 }
 
 // applyAssigneeOnArrival carries out what assigneeOnArrival chose, unless

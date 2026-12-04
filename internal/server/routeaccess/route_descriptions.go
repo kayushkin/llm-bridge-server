@@ -287,7 +287,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /admin/identity-bindings":                                {routeGroupLogin, "principal-store's identity bindings, query passed through"},
 	"POST /admin/identity-bindings":                               {routeGroupLogin, "Link an Entra identity to a principal, as the calling administrator"},
 	"POST /admin/identity-bindings/{id}/unlink":                   {routeGroupLogin, "Unlink an identity and revoke its live login sessions"},
-	IssuesMountPrefix + "/":                                       {routeGroupLogin, "The boards and cards of issues (`/boards`, `/cards/…`, `/suggestions/…`, `/health`), as the caller; `/issues/items` is the content of issues"},
+	IssuesMountPrefix + "/":                                       {routeGroupLogin, "The boards and cards of issues (`/boards`, `/cards/…`, `/suggestions/…`, `/duty-claims/…`, `/routing-decisions/…`, `/health`), as the caller; `/issues/items` is the content of issues"},
 	MailMountPrefix + "/":                                         {routeGroupLogin, "mailstack `/…`, in this process, as the caller, checked against their mail grants and tickets"},
 	MailstackIngressDeliveryPattern:                               {routeGroupLogin, "Pushed mail delivery into mailstack's local accounts, with an ingress credential and no login"},
 

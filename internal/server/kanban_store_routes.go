@@ -102,6 +102,12 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 	// under a lock on the card's content, which the same module keeps.
 	api.SetSuggestionGeneration(issuesSuggestionOperations{server: s})
 	api.SetCardContentLocker(content)
+	// Support duty and routing answer only while their stored setting is
+	// on, read at each request so the switch takes effect at once.
+	api.SetSupportRouting(issuesapi.SupportRouting{
+		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSupportRoutingEnabled) },
+		SettingName: config.SettingIssuesSupportRoutingEnabled,
+	})
 	if owners.MessageTriggersEnabled {
 		api.SetMessageSender(issuesmultichat.NewInProcess(inprocesshttp.BaseURL, s.multichatInProcessClient(60*time.Second)))
 	}
@@ -247,6 +253,32 @@ func (directory kanbanPrincipalDirectory) ListAvailableMembers(groupID string, a
 		read = append(read, kanbanPrincipalOf(member))
 	}
 	return read, nil
+}
+
+func (directory kanbanPrincipalDirectory) ListMembers(groupID string) ([]issuesprincipals.Principal, error) {
+	members, err := directory.principals.ListMembers(context.Background(), groupID, false)
+	if errors.Is(err, principals.ErrNotFound) {
+		return nil, issuesprincipals.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("principal-store: the members of %s: %w", groupID, err)
+	}
+	read := make([]issuesprincipals.Principal, 0, len(members))
+	for _, member := range members {
+		read = append(read, kanbanPrincipalOf(member))
+	}
+	return read, nil
+}
+
+func (directory kanbanPrincipalDirectory) Availability(id string, at time.Time) (issuesprincipals.Availability, error) {
+	answer, err := directory.principals.Availability(context.Background(), id, at)
+	if errors.Is(err, principals.ErrNotFound) {
+		return issuesprincipals.Availability{}, issuesprincipals.ErrNotFound
+	}
+	if err != nil {
+		return issuesprincipals.Availability{}, fmt.Errorf("principal-store: whether %s is available at %s: %w", id, at.UTC().Format(time.RFC3339), err)
+	}
+	return issuesprincipals.Availability{Available: answer.Available, Reason: answer.Reason}, nil
 }
 
 // kanbanBoardGrants answers kanban-store's questions about board grants from

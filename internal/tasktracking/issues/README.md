@@ -207,6 +207,35 @@ names a model role in `issues.suggestions.model_role`.
 | `POST` | `/suggestions/{id}/accept` | `{"expected_item_updated_at":…, "proposal":{…}, "note":…}`, all optional. **A person only.** 201 the first time, 200 when the same person repeats it. `can_edit` on every board the card sits on |
 | `POST` | `/suggestions/{id}/dismiss` | `{"note":…}`. **A person only.** 201, then 200. `can_edit` on every board the card sits on |
 
+### Support duty and routing routes
+
+See [Support duty and routing](#support-duty-and-routing) for what these mean.
+All but `GET /routing-vocabulary` and `GET /boards/{id}/routing` are a 503
+`support_routing_off` until the server setting `issues.support_routing.enabled`
+is `true`, and a board routes nothing until a person activates a revision on it.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/routing-vocabulary` | Every value the records below can carry: candidate sources, strategies, outcomes, exclusion reasons, hold close reasons, duty claim states and end reasons, and the bounds of the heartbeat time. Open to any signed-in caller |
+| `GET` | `/boards/{id}/duty` | The board's duty settings and every open claim with what it amounts to **now** (`state`, `expires_at`, `not_on_duty_reason`). `?include_ended=true&limit=` adds ended claims, newest first. `ETag: "duty-settings-<revision>"`. `can_edit` |
+| `PUT` | `/boards/{id}/duty/settings` | `{"enabled":…,"heartbeat_ttl_seconds":…}`, both required (30 to 86400 seconds), with **`If-Match: "duty-settings-<revision>"`** (428 without, 412 stale; `"duty-settings-0"` for a board that has none). `can_administer` |
+| `POST` | `/boards/{id}/duty/claims` | Go on duty. No body. **A person only**, who has `can_edit` on the board. 201 a new claim, 200 the open one with its heartbeat refreshed. 409 `duty_not_enabled` while the board's duty is off |
+| `POST` | `/duty-claims/{id}/heartbeat` | Still here. **Only the person on duty.** 200 the claim; 409 `duty_claim_ended` carrying the claim when it had ended, expired, or its person may no longer take the board's cards |
+| `POST` | `/duty-claims/{id}/release` | Go off duty. The person, or someone who administers the board. 200 the ended claim; repeating it answers the same claim |
+| `GET` | `/boards/{id}/routing` | `{"enabled":…,"policy":…,"routes":…}`: the server's switch, the board's policy with its active revision and last activation, and whether cards are routed now. Answers with the switch off. `ETag: "routing-activation-<sequence>"`. `can_edit` |
+| `GET` `POST` | `/boards/{id}/routing/revisions` | List the revisions, newest first, or write the next one: `{"definition":{"stages":[…],"when_no_candidate":"hold\|leave_unassigned"}}`. Writing a revision routes nothing. `can_edit` to read, `can_administer` to write |
+| `GET` | `/boards/{id}/routing/revisions/{n}` | One revision by its number. `can_edit` |
+| `POST` | `/boards/{id}/routing/activate` | `{"revision":n,"note":…}` with **`If-Match: "routing-activation-<sequence>"`** (428 without, 412 stale). **A person only**, `can_administer`. Open holds are then looked at again |
+| `POST` | `/boards/{id}/routing/deactivate` | `{"note":…}` with the same `If-Match`. **A person only**, `can_administer`. The board goes back to its arrival rule; 409 `routing_not_active` when nothing is active |
+| `POST` | `/boards/{id}/routing/simulate` | `{"revision":n,"card_id":…}` or `{"revision":n,"tags":[…]}`; `revision` defaults to the active one. Answers what the revision would decide now, stage by stage, and stores nothing. `can_administer` |
+| `GET` | `/boards/{id}/routing/decisions` | Decisions, newest first. `?card_id=`, `?before=<decision id>`, `?limit=` (1–200, default 50). `can_edit` |
+| `GET` | `/routing-decisions/{id}` | One decision (`routing_decision_000001`). `can_edit` on its board |
+| `GET` | `/boards/{id}/routing/holds` | Open routing holds, oldest first; `?state=all` lists every hold, newest first. `?limit=` (1–200, default 50). `can_edit` |
+| `POST` | `/boards/{id}/routing/holds/reevaluate` | `{"idempotency_key":…}`. Looks at up to 100 open holds again, each as a new decision; `remaining` counts the ones not reached. The same key decides each hold once. `can_administer` |
+| `POST` | `/boards/{id}/routing/holds/{hold_id}/cancel` | `{"note":…}`. Closes the hold as `cancelled`; the card stays unassigned. `can_administer` |
+| `GET` | `/cards/{id}/routing?board_id=` | The card's open hold on that board, if any, and its decisions, newest first. `can_edit` on the board |
+| `POST` | `/cards/{id}/routing/evaluate` | `{"board_id":…,"idempotency_key":…}`. Routes the card now under the active revision. 201 a new decision, 200 `"replayed":true` for a key already decided, 409 `routing_not_active`. `can_edit` on the board: it assigns only as the active revision would, on its activator's standing |
+
 ### Columns
 
 | Method | Path | Notes |
@@ -1004,6 +1033,183 @@ service. The caller's grants are read for that request, so edit access taken
 away after a proposal was shown no longer accepts it. This rule guards these
 two routes; it is not a wall around an administrator, whose own session could
 still write a note or a review through the routes that do that.
+
+### Support duty and routing
+
+**Duty** is a claim a person makes: "I am taking tickets on this board now".
+**Routing** is a board's ordered list of stages that picks who gets a card
+nobody is on. A card no stage can place waits in a **routing hold** and is
+looked at again when the answer could have changed.
+
+**Off three times over.** Nothing here runs until all three are true, and
+each is a separate act:
+
+1. The server setting `issues.support_routing.enabled` is `true` (`PUT
+   /settings/issues.support_routing.enabled`). It is `false` by default, and
+   while it is, every route but the two reads above is a 503
+   `support_routing_off` and every board assigns on arrival as it always did,
+   whatever policy it has stored.
+2. A person who administers the board activates a revision of its policy.
+   Writing a revision does nothing by itself. A board with no active revision
+   keeps its tag rule, assignment pool and default assignee, and writes no
+   decision.
+3. Each stage says, in so many words, whether it requires duty and whether it
+   requires declared hours. A revision that leaves either out is a 400.
+
+**Duty is claimed, never inferred.** An open browser tab, an agent that could
+run and a person's declared working hours are each a different fact, and none
+of them is duty. Only a person signed in as themselves can go on duty or send
+a heartbeat: the internal service, a session's agent and a principal that is a
+group, a contact or a service are 403 `person_required`.
+
+- **Expiry is worked out when duty is read.** A claim stores when it was made
+  and its last heartbeat, and nothing else. It counts until
+  `last_heartbeat_at` plus the board's `heartbeat_ttl_seconds` **in force at
+  the read**, so a change to that time applies to every open claim at once: a
+  longer time makes a lapsed claim count again, and a shorter one lapses it.
+  No sweeper runs and no expiry is stored. A lapsed claim's row is ended, as
+  `expired`, by the next heartbeat or claim that finds it so.
+- **Standing is read every time.** A claim counts only while principal-store
+  says its person exists, is a person and is not disabled, and grant-store
+  says they may edit the board. A person who lost any of those reads as
+  `ineligible` with the reason, is passed over by routing from that moment,
+  and has their claim ended (`revoked` or `disabled`) by their next heartbeat.
+  Getting the grant back does not put them back on duty; they claim again.
+- **One open claim** per person and board, held by a unique index. Claiming
+  again while on duty refreshes the heartbeat and answers the same claim.
+- **A board with duty off has nobody on duty**, whatever claims are open.
+
+A claim's `state` is one of `on_duty`, `expired`, `ineligible` and `ended`;
+its `end_reason` one of `released`, `expired`, `revoked`, `disabled` and
+`duty_switched_off`.
+
+**A policy is a list of revisions**, numbered from 1 and never changed. One
+board has one policy. A revision's `definition`:
+
+```json
+{
+  "stages": [
+    {"name": "on duty", "candidates": {"source": "duty_claims"},
+     "require_duty": true, "require_available": false, "strategy": "round_robin"},
+    {"name": "billing team in hours", "candidates": {"source": "group", "principal_id": "principal_000060"},
+     "require_duty": false, "require_available": true, "strategy": "weighted",
+     "weights": {"principal_000051": 2, "principal_000052": 1}, "require_tags": ["billing"]}
+  ],
+  "when_no_candidate": "hold"
+}
+```
+
+- `candidates.source` is `duty_claims` (everyone with an open claim on the
+  board), `group` (the active members of one principal-store group) or
+  `principal` (one person). Every id is checked with principal-store before
+  the revision is stored: a group must be a group and a person a person.
+- `require_duty` keeps only people on duty on this board now, and
+  `require_available` only people principal-store says are in their declared
+  hours now. A person with no declared hours is unknown, and unknown is not
+  available.
+- `strategy` is `least_open_cards` or `round_robin`, which choose as the
+  board's assignment pool does, or `weighted`, which gives the next card to
+  whoever this revision has routed the fewest cards to per unit of weight.
+  Ties fall to whoever was assigned longest ago, then to the lower id, so the
+  same history always gives the same choice. A candidate `weights` does not
+  name is dropped as `not_weighted`, never given a default.
+- `require_tags` limits a stage to cards carrying every tag named.
+- `when_no_candidate` is `hold` or `leave_unassigned`. It is required.
+
+Activation and deactivation are rows too (`last_activation`), each made
+against the activation the caller read, so two administrators cannot switch a
+policy over one another.
+
+**When a card is routed.** On a board that routes, in place of the arrival
+rule: when a card is created on it or moved onto it (`card_arrival`), when a
+person releases a card they had parked (`card_unheld`), when someone asks
+(`manual_request`), and when an open hold is looked at again
+(`hold_reevaluation`). Stages run in order, and the first that keeps anyone
+chooses. Routing only ever assigns a card **nobody** is on: a card with any
+assignee is `already_assigned` and untouched.
+
+**A decision is one immutable row** (`routing_decision_000001`) holding what
+caused it (`trigger_kind`, `trigger_ref`, `card_event_id`), the revision it
+ran under, the `outcome`, and an `evaluation` that explains it without being
+run again: the card's tags, the duty settings in force, whose authority it
+ran under, and for each stage every candidate it looked at with either the
+reason it was dropped or the figures it was ranked on (`open_cards`,
+`newest_assignment_at`, `weight`, `routed_count`, `rank`). `effect` is the
+assignment row or the hold the decision wrote.
+
+| `outcome` | What happened |
+|---|---|
+| `assigned` | A stage chose `chosen_principal_id`; the assignment row names the decision in `assigned_by` |
+| `held` | No stage kept anyone and the revision says `hold`: a hold was opened, or an open one kept |
+| `left_unassigned` | No stage kept anyone and the revision says `leave_unassigned` |
+| `already_assigned` | Someone was on the card; nothing was done |
+| `assignment_changed` | The card's assignments changed between the read and the write; nothing was done |
+| `source_unavailable` | An owner a stage needed could not answer; nothing was done. `evaluation.source_unavailable` carries the stage, what was asked and the owner's error as given |
+| `refused_authority` | Whoever activated the revision no longer administers the board; nothing was done |
+| `card_not_routable` | The card left the board, sits in a column that stops the clock, or is parked (`not_routable_reason`) |
+| `hold_already_closed` | The hold this look was for had been closed meanwhile |
+
+A candidate is dropped as `principal_not_found`, `principal_disabled`,
+`not_a_person`, `no_board_access`, `not_on_duty`, `duty_expired`,
+`duty_not_enabled`, `off_hours`, `time_off`, `no_schedule` or `not_weighted`.
+
+**Nothing is widened.** When principal-store or grant-store cannot answer a
+question a stage asks, the decision is `source_unavailable` and **no later
+stage is tried in its place**: a card is not handed to the second line because
+the first could not be listed. No hold is opened either, because "could not
+ask" is not "nobody"; the card stays unassigned until someone routes it again
+with `POST /cards/{id}/routing/evaluate`. A stage that requires duty on a
+board whose duty is off keeps nobody, never everybody.
+
+**Authority is the activator's, read at each decision.** A revision routes on
+the standing of the person who activated it. Every decision asks grant-store
+whether that person still administers the board, and when they do not, it is
+`refused_authority` and assigns nobody. A candidate's own right to the board
+is read at each decision too.
+
+**One cause, one decision.** A decision is unique on the card, the board, the
+trigger and the revision, held by a unique index. An arrival is keyed by its
+`card_arrived` event, a release by its `card_unheld` event, a request by its
+`idempotency_key`, and a look at a hold by the hold and what woke it. Asking
+again finds the first decision (`"replayed":true`) and assigns nobody twice.
+
+**Two routers, or a router and a person.** A decision is written in one
+transaction that reads the card's assignments again under the store's write
+lock. When they are not what the evaluation saw, the decision is stored as
+`assignment_changed` or `already_assigned` and writes no assignment. So of
+two routers deciding at once one assigns and the other records that it did
+not, and a person's assignment made while routing was thinking always stands.
+
+**Holds.** A routing hold (`routing_hold_000001`) is its own record: it is
+not the card's hold flag, which is a person parking work, and it does not
+change the card's content or stop its clock. A card has at most one open hold
+on a board. Open holds are looked at again, oldest first, when someone goes
+on duty on the board (a new claim, not a refreshed one), when the board's
+duty is switched on or its heartbeat time changes, when a revision is
+activated, and when an administrator asks. Each look is a **new decision**
+naming the one that opened the hold (`reevaluates_decision_id`); the earlier
+decisions are never changed. A look that still finds nobody keeps the hold,
+and one under a revision that says `leave_unassigned` closes it.
+
+**A hold never overrides a person.** Any assignment made outside routing
+closes the card's open hold in the same transaction, as
+`assigned_outside_routing`, and a closed hold is never looked at again. A
+hold also closes as `assigned`, `policy_leaves_unassigned`, `card_left_board`,
+`card_finished` or `cancelled`.
+
+**On the card's timeline.** A routed assignment is an `assigned` event whose
+detail is `{"source":"routing","principal_id":…,"routing_decision_id":…,
+"policy_revision_id":…}`; a hold opening and closing are `routing_held` and
+`routing_hold_closed`. Neither of the last two can be written through `POST
+/cards/{id}/events`. A routed `assigned` event fires the board's message
+triggers on `assigned` as an arrival assignment does, so a board with such a
+trigger that opts in to routing sends for routed cards too.
+
+**What it does not do.** A card that is unassigned later, or moved back out
+of a finished column, is not routed again by itself; `POST
+/cards/{id}/routing/evaluate` does it. A `source_unavailable` decision is not
+retried. Routing is not automation: it adds no tags, moves no card and sends
+nothing.
 
 ### Message triggers
 

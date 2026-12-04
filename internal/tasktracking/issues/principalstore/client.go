@@ -29,14 +29,39 @@ import (
 	"time"
 )
 
-// Directory is what the store asks principal-store: who a principal is, and
-// which members of a group are available at an instant. Client answers it over
-// HTTP; the server this store is mounted in answers it from principal-store in
-// its own process.
+// Directory is what the store asks principal-store: who a principal is, who
+// a group's members are, and who is available at an instant. Client answers
+// it over HTTP; the server this store is mounted in answers it from
+// principal-store in its own process.
 type Directory interface {
 	Get(id string) (*Principal, error)
 	ListAvailableMembers(groupID string, at time.Time) ([]Principal, error)
+	// ListMembers is the active people in a group, whatever their hours:
+	// what a routing stage starts from, so that each one it drops has a
+	// reason of its own.
+	ListMembers(groupID string) ([]Principal, error)
+	// Availability is whether one principal is in their declared hours at
+	// an instant, and principal-store's reason when they are not.
+	Availability(id string, at time.Time) (Availability, error)
 }
+
+// Availability is principal-store's answer about one principal at an instant.
+// Reason is one of its availability reasons (GET /availability-reasons):
+// in_hours when Available, else off_hours, time_off, no_schedule or disabled.
+type Availability struct {
+	Available bool   `json:"available"`
+	Reason    string `json:"reason"`
+}
+
+// The availability reasons this store branches on, as principal-store
+// spells them.
+const (
+	AvailabilityReasonInHours    = "in_hours"
+	AvailabilityReasonOffHours   = "off_hours"
+	AvailabilityReasonTimeOff    = "time_off"
+	AvailabilityReasonNoSchedule = "no_schedule"
+	AvailabilityReasonDisabled   = "disabled"
+)
 
 // Client talks to one principal-store.
 type Client struct {
@@ -142,4 +167,46 @@ func (c *Client) ListAvailableMembers(groupID string, at time.Time) ([]Principal
 		return nil, fmt.Errorf("principal-store GET %s: undecodable body: %w", req.URL.Path, err)
 	}
 	return members, nil
+}
+
+// ListMembers asks principal-store for the active members of a group (GET
+// /principals/{group}/members). A 404 is ErrNotFound, and any other status
+// but 200 an error naming it, so a failed call never reads as an empty group.
+func (c *Client) ListMembers(groupID string) ([]Principal, error) {
+	var members []Principal
+	if err := c.getJSON("/principals/"+url.PathEscape(groupID)+"/members", &members); err != nil {
+		return nil, err
+	}
+	return members, nil
+}
+
+// Availability asks principal-store whether one principal is available at
+// the instant given (GET /principals/{id}/availability?at=).
+func (c *Client) Availability(id string, at time.Time) (Availability, error) {
+	var answer Availability
+	err := c.getJSON("/principals/"+url.PathEscape(id)+"/availability?at="+strconv.FormatInt(at.Unix(), 10), &answer)
+	return answer, err
+}
+
+func (c *Client) getJSON(pathAndQuery string, into any) error {
+	req, err := http.NewRequest(http.MethodGet, c.BaseURL+pathAndQuery, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("principal-store GET %s: %s — %s", req.URL.Path, resp.Status, strings.TrimSpace(string(body)))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+		return fmt.Errorf("principal-store GET %s: undecodable body: %w", req.URL.Path, err)
+	}
+	return nil
 }

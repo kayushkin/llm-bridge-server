@@ -63,6 +63,9 @@ func (s *Store) AssignPrincipalToCardIfVersion(cardID, principalID, actor, versi
 		if _, err := run.Exec(`INSERT INTO card_assignments (`+cardAssignmentColumns+`) VALUES (?, ?, ?, ?)`, cardID, principalID, actor, candidate.CreatedAt); err != nil {
 			return err
 		}
+		if err := closeRoutingHoldsOfCardAssignedOutsideRoutingIn(run, cardID, actor, candidate.CreatedAt); err != nil {
+			return err
+		}
 		assignment, created = candidate, true
 		return nil
 	})

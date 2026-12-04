@@ -416,7 +416,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/auth/principal` | Who the login cookie names, and the session's CSRF token | anyone |
 | `GET` | `/auth/sessions` | The caller's login sessions; an administrator names anyone's with principal_id | principal, own logins only |
 | `POST` | `/auth/sessions/{id}/revoke` | End a login session, with a reason | principal, own logins only |
-| `*` | `/issues/` | The boards and cards of issues (`/boards`, `/cards/…`, `/suggestions/…`, `/health`), as the caller; `/issues/items` is the content of issues | principal or session agent |
+| `*` | `/issues/` | The boards and cards of issues (`/boards`, `/cards/…`, `/suggestions/…`, `/duty-claims/…`, `/routing-decisions/…`, `/health`), as the caller; `/issues/items` is the content of issues | principal or session agent |
 | `*` | `/mail/` | mailstack `/…`, in this process, as the caller, checked against their mail grants and tickets | principal or session agent |
 | `POST` | `/mail/api/ingress/deliveries` | Pushed mail delivery into mailstack's local accounts, with an ingress credential and no login | anyone |
 | `GET` | `/self` | Who the request acts as: its principal and whether it is an administrator, or the internal service | principal |

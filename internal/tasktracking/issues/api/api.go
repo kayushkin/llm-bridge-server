@@ -58,6 +58,15 @@ type API struct {
 	// accepted. Nil until SetCardContentLocker is called, and then accepting
 	// one answers 503; see suggestions.go.
 	cardContentLocker issuecontent.VersionLocker
+	// supportRouting is the server's switch for support duty and routing.
+	// Nil until SetSupportRouting is called, which reads as off; see
+	// routing.go.
+	supportRouting *SupportRouting
+	// now is the clock duty and routing read. Nil means time.Now.
+	now func() time.Time
+	// routingLocksByBoard holds one mutex per board, so one card at a time
+	// is evaluated and decided on a board; see routeCard.
+	routingLocksByBoard sync.Map
 }
 
 // New builds the API over its store and the owners it asks. What the process
@@ -133,6 +142,12 @@ func (a *API) routes() *http.ServeMux {
 
 	// one command applied to many cards, each through its single-card route
 	mux.HandleFunc("/bulk-card-commands", a.bulkCardCommands)
+
+	// support duty and routing (a board's own are under /boards/:id/duty and
+	// /boards/:id/routing, a card's under /cards/:id/routing)
+	mux.HandleFunc("/duty-claims/", a.dutyClaimByID)
+	mux.HandleFunc("/routing-decisions/", a.routingDecisionByID)
+	mux.HandleFunc("/routing-vocabulary", a.routingVocabulary)
 
 	return mux
 }
@@ -335,6 +350,12 @@ func (a *API) boardsTree(w http.ResponseWriter, r *http.Request) {
 		}
 	case "classification":
 		a.boardClassificationRoutes(w, r, boardID, parts[2:])
+		return
+	case "duty":
+		a.boardDutyRoutes(w, r, boardID, parts[2:])
+		return
+	case "routing":
+		a.boardRoutingRoutes(w, r, boardID, parts[2:])
 		return
 	}
 	writeError(w, 404, "not found")
@@ -609,25 +630,40 @@ func (a *API) boardCardByID(w http.ResponseWriter, r *http.Request, boardID, car
 			writeError(w, 409, err.Error())
 			return
 		}
-		arrivalAssignee, err := a.assigneeOnArrival(boardID, cardTags)
+		// A board with an active routing policy routes the card after it
+		// has arrived; any other board keeps its arrival rule.
+		_, routed, err := a.boardRoutes(boardID)
 		if err != nil {
-			writeSettingsCheckFailure(w, err)
+			writeError(w, 500, err.Error())
 			return
+		}
+		var arrivalAssignee *arrivalAssignment
+		if !routed {
+			if arrivalAssignee, err = a.assigneeOnArrival(boardID, cardTags); err != nil {
+				writeSettingsCheckFailure(w, err)
+				return
+			}
 		}
 		p, err := a.store.AttachCard(boardID, cardID, &req)
 		if err != nil {
 			mapDBErr(w, err)
 			return
 		}
-		if err := a.recordEventAndFireMessageTriggers(&model.CardEvent{
+		arrival, err := a.recordedEventAfterFiringMessageTriggers(&model.CardEvent{
 			CardID: cardID, BoardID: boardID, Kind: model.EventCardAttached,
 			ClockState: a.clockStateForColumn(cardID, boardID, req.ColumnID),
 			Actor:      actorFrom(r), ToColumnID: req.ColumnID,
-		}); err != nil {
+		})
+		if err != nil {
 			writeError(w, 500, err.Error())
 			return
 		}
-		if _, err := a.applyAssigneeOnArrival(cardID, boardID, arrivalAssignee, actorFrom(r)); err != nil {
+		if routed {
+			if _, err := a.routeArrival(cardID, boardID, arrival.ID, actorFrom(r)); err != nil {
+				writeError(w, 500, "the card was attached, but routing it failed: "+err.Error())
+				return
+			}
+		} else if _, err := a.applyAssigneeOnArrival(cardID, boardID, arrivalAssignee, actorFrom(r)); err != nil {
 			writeError(w, 500, err.Error())
 			return
 		}
@@ -679,10 +715,19 @@ func (a *API) createCardOnBoard(w http.ResponseWriter, r *http.Request, boardID 
 		writeError(w, 409, err.Error())
 		return
 	}
-	arrivalAssignee, err := a.assigneeOnArrival(boardID, req.Tags)
+	// A board with an active routing policy routes the card after it has
+	// been created; any other board keeps its arrival rule.
+	_, routed, err := a.boardRoutes(boardID)
 	if err != nil {
-		writeSettingsCheckFailure(w, err)
+		writeError(w, 500, err.Error())
 		return
+	}
+	var arrivalAssignee *arrivalAssignment
+	if !routed {
+		if arrivalAssignee, err = a.assigneeOnArrival(boardID, req.Tags); err != nil {
+			writeSettingsCheckFailure(w, err)
+			return
+		}
 	}
 
 	// A priority with no ceiling of its own takes its rung's default ceiling.
@@ -753,15 +798,25 @@ func (a *API) createCardOnBoard(w http.ResponseWriter, r *http.Request, boardID 
 	// The card's clock starts here. A card created straight into a column that
 	// stops the clock (a classifier filing already-handled mail under "No action")
 	// is born finished, and says so.
-	if err := a.recordEventAndFireMessageTriggers(&model.CardEvent{
+	arrival, err := a.recordedEventAfterFiringMessageTriggers(&model.CardEvent{
 		CardID: cardID, BoardID: boardID, Kind: model.EventCardCreated,
 		ClockState: a.clockStateForColumn(cardID, boardID, req.ColumnID),
 		Actor:      actorFrom(r), Summary: req.Title, ToColumnID: req.ColumnID,
-	}); err != nil {
+	})
+	if err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	assignments, err := a.applyAssigneeOnArrival(cardID, boardID, arrivalAssignee, actorFrom(r))
+	var assignments []model.CardAssignment
+	if routed {
+		if _, err := a.routeArrival(cardID, boardID, arrival.ID, actorFrom(r)); err != nil {
+			writeError(w, 500, "the card was created, but routing it failed: "+err.Error())
+			return
+		}
+		assignments, err = a.store.ListCardAssignments(cardID)
+	} else {
+		assignments, err = a.applyAssigneeOnArrival(cardID, boardID, arrivalAssignee, actorFrom(r))
+	}
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -872,6 +927,9 @@ func (a *API) cardScoped(w http.ResponseWriter, r *http.Request) {
 			a.cardAttachmentContent(w, r, cardID, parts[2])
 			return
 		}
+	case "routing":
+		a.cardRoutingRoutes(w, r, cardID, parts[2:])
+		return
 	case "assignments":
 		if len(parts) == 2 {
 			a.cardAssignments(w, r, cardID)
@@ -917,11 +975,16 @@ func (a *API) holdCard(w http.ResponseWriter, r *http.Request, cardID string, ho
 	if hold {
 		kind, state = model.EventCardHeld, model.ClockPaused
 	}
-	if err := a.recordEventAndFireMessageTriggers(&model.CardEvent{
+	recorded, err := a.recordedEventAfterFiringMessageTriggers(&model.CardEvent{
 		CardID: cardID, Kind: kind, ClockState: state, Actor: actorFrom(r), Summary: holdReason,
-	}); err != nil {
+	})
+	if err != nil {
 		writeError(w, 500, err.Error())
 		return
+	}
+	if !hold {
+		// Routing left the card alone while it was parked.
+		a.routeUnheldCard(cardID, recorded.ID, actorFrom(r))
 	}
 	writeJSON(w, 200, item)
 }

@@ -30,6 +30,8 @@ type Config struct {
 	OperationsCompletionModelRole string
 	// IssuesSuggestionsModelRole seeds issues.suggestions.model_role.
 	IssuesSuggestionsModelRole string
+	// IssuesSupportRoutingEnabled seeds issues.support_routing.enabled.
+	IssuesSupportRoutingEnabled bool
 	// SessionActionsReviewModelRole seeds session_actions.review_model_role.
 	SessionActionsReviewModelRole string
 	// ImageGenerationInstanceID seeds image_generation.instance_id.
@@ -385,6 +387,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		OneShotInstanceByProvider:             settings.StringMap(SettingOneShotInstanceByProvider),
 		OperationsCompletionModelRole:         settings.ModelRole(SettingOperationsCompletionModelRole),
 		IssuesSuggestionsModelRole:            settings.ModelRole(SettingIssuesSuggestionsModelRole),
+		IssuesSupportRoutingEnabled:           settings.Boolean(SettingIssuesSupportRoutingEnabled),
 		SessionActionsReviewModelRole:         settings.ModelRole(SettingSessionActionsReviewModelRole),
 		ImageGenerationInstanceID:             settings.String(SettingImageGenerationInstanceID),
 		SessionRenamerModelRole:               settings.ModelRole(SettingSessionRenamerModelRole),

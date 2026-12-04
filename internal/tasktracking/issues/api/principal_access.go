@@ -368,7 +368,7 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 	switch {
 	case path == "/entity-types", path == "/message-trigger-options", path == "/suggestion-kinds",
 		path == "/ticket-channels", path == "/ticket-lifecycle-states", path == "/note-visibilities",
-		path == "/assignment-strategies", path == "/work-states":
+		path == "/assignment-strategies", path == "/work-states", path == "/routing-vocabulary":
 		// Vocabularies: what a channel or a lifecycle state may be. They name
 		// no board and hold no card content.
 		return nil, nil
@@ -428,6 +428,14 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 				}
 				return &accessRefusal{status: http.StatusForbidden, message: "decisions are published by the classifier, as the internal service"}, nil
 			}
+		case parts[1] == "duty", parts[1] == "routing":
+			// Who is on duty, the policy and its decisions name colleagues
+			// and why each was passed over, so reading them is for those
+			// who work the board: can_edit. Going on duty is theirs too.
+			// The settings, the policy and the holds: can_administer.
+			if reading || (parts[1] == "duty" && len(parts) == 3 && parts[2] == "claims" && r.Method == http.MethodPost) {
+				needed = BoardAccessEdit
+			}
 		default:
 			return refuseUnseen, nil
 		}
@@ -483,6 +491,28 @@ func (a *API) authorizeRequest(r *http.Request, access *PrincipalBoardAccess) (*
 			needed = BoardAccessView
 		}
 		return a.requireOnCard(access, cardID, needed, r.Method+" "+path)
+
+	case strings.HasPrefix(path, "/duty-claims/"):
+		// The handler holds a heartbeat to the person on duty, and a release
+		// to them or an administrator of the board.
+		claim, err := a.store.GetDutyClaim(segments("/duty-claims/")[0])
+		if errors.Is(err, db.ErrNotFound) {
+			return refuseUnseen, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return requireOnBoard(access, claim.BoardID, BoardAccessView, "a duty claim"), nil
+
+	case strings.HasPrefix(path, "/routing-decisions/"):
+		decision, err := a.store.GetRoutingDecision(segments("/routing-decisions/")[0])
+		if errors.Is(err, db.ErrNotFound) {
+			return refuseUnseen, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return requireOnBoard(access, decision.BoardID, BoardAccessEdit, "a routing decision"), nil
 
 	case strings.HasPrefix(path, "/message-triggers/"):
 		trigger, err := a.store.GetMessageTrigger(segments("/message-triggers/")[0])

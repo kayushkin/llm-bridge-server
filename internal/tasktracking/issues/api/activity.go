@@ -27,12 +27,20 @@ import (
 // send a text message through multichat. That runs in the background: the
 // write never waits on it, and its outcome is a delivery row, not this error.
 func (a *API) recordEventAndFireMessageTriggers(e *model.CardEvent) error {
+	_, err := a.recordedEventAfterFiringMessageTriggers(e)
+	return err
+}
+
+// recordedEventAfterFiringMessageTriggers is recordEventAndFireMessageTriggers
+// for a caller that needs the stored event: routing names the arrival event
+// that caused a decision by its id.
+func (a *API) recordedEventAfterFiringMessageTriggers(e *model.CardEvent) (*model.CardEvent, error) {
 	stored, err := a.store.RecordCardEvent(e)
 	if err != nil {
-		return fmt.Errorf("record %s event for card %s: %w", e.Kind, e.CardID, err)
+		return nil, fmt.Errorf("record %s event for card %s: %w", e.Kind, e.CardID, err)
 	}
 	a.fireMessageTriggers(stored)
-	return nil
+	return stored, nil
 }
 
 // clockStateForColumn says what landing in a column means for the budget clock.
@@ -175,6 +183,9 @@ func (a *API) recordCardEvent(cardID string, req model.CreateCardEventRequest, a
 	}
 	if req.Kind == model.EventSuggestionAccepted || req.Kind == model.EventSuggestionDismissed {
 		return nil, &Refusal{Status: 400, Message: fmt.Sprintf("a %s event is written by POST /suggestions/{id}/accept or /dismiss, with the decision it records", req.Kind)}
+	}
+	if req.Kind == model.EventRoutingHeld || req.Kind == model.EventRoutingHoldClosed {
+		return nil, &Refusal{Status: 400, Message: fmt.Sprintf("a %s event is written by routing, with the decision that opened or closed the hold", req.Kind)}
 	}
 	state, _ := req.ResolveClockState()
 	if req.Actor != "" {

@@ -1,8 +1,9 @@
 # Ticketing backend: contracts
 
-Status, 2026-12-03: **section 1 (AI suggestions) is built**, in this module.
-Sections 2 to 4 are still proposed and nothing of them is built. The place
-these records live is decided (see *Where these records live*).
+Status, 2026-12-03: **sections 1 (AI suggestions), 3 (support duty) and 4
+(routing) are built**, in this module. Section 2 (automation rules) is still
+proposed and nothing of it is built. The place these records live is decided
+(see *Where these records live*).
 
 The plan this answers is "LLM bridge and email ticketing update plan",
 2026-10-19. Its phases 3 and 5 needed four things no store had: a ledger of AI
@@ -142,47 +143,119 @@ the pair; `state` `applied` \| `no_match` \| `refused_authority` \|
   switched off, then activating. Its own write path is removed in the same
   change that activates the port.
 
-## 3. Support duty
+## 3. Support duty (built)
 
 Being on duty is a claim a person makes, not something inferred. Browser
 presence and agent availability are not duty. principal-store's declared
 availability says when someone works; duty says they are taking tickets now.
 
-**Record `duty_claim`** — `principal_id`, `queue` (a board id, or a board plus
-label filter), `claimed_at`, `last_heartbeat_at`, `ended_at`, `end_reason`
-(`released` \| `expired` \| `revoked` \| `disabled`).
+Built on 2026-12-03 as the tables `duty_settings_revisions` and `duty_claims`
+and the routes under `/boards/{id}/duty` and `/duty-claims/{id}`. The record,
+the routes and every refusal are in the module's README under *Support duty
+and routing*; that is the contract. What the build decided:
 
-**Invariants**
-- Expiry is computed from the **current** policy (`heartbeat_ttl_seconds` on
-  the queue), never stored on the claim, so a policy change applies at once.
-- A claim needs `can_edit` on the board when made, and is ended with
-  `revoked` the moment a heartbeat finds it gone.
-- One open claim per `(principal_id, queue)`. A heartbeat on an ended claim
-  is a 409, and the client must claim again.
+- **The queue is a board.** A claim is `(principal_id, board_id)`. The
+  proposal's "board plus label filter" was not built: a stage's
+  `require_tags` narrows by label, so a second kind of queue would say the
+  same thing twice.
+- **Expiry is derived at the read**, from `last_heartbeat_at` and the board's
+  `heartbeat_ttl_seconds` in force then. Nothing stores an expiry and nothing
+  sweeps. A change to the heartbeat time applies to every open claim at once,
+  in both directions. The row of a lapsed claim is ended by the next
+  heartbeat or claim that finds it.
+- **Standing is read each time**, from the owners: principal-store for
+  whether the person exists, is a person and is enabled, grant-store for
+  `can_edit` on the board. A claim whose person lost any of those does not
+  count from that read on, and their next heartbeat ends it as `revoked` or
+  `disabled`. No principal, group or grant is copied.
+- **Only a person claims or beats.** The internal service and a session's
+  agent are refused, as for a suggestion's acceptance.
+- **Settings are revisions**, written with `If-Match` on the revision read.
+- One open claim per person and board, by a unique partial index. A
+  heartbeat on an ended claim is a 409 carrying it, and the client claims
+  again.
 
-## 4. Routing
+## 4. Routing (built)
 
-Replaces assignment-on-arrival only for boards that opt in; boards that do not
-keep kanban-store's current behavior unchanged.
+Replaces assignment on arrival only for boards that opt in; a board that does
+not keeps the arrival rule unchanged, and a test holds that.
 
-**Record `routing_policy`** (revisioned like rules): ordered stages, each
-`{candidates: duty_claims | group | principal, strategy: least_open_cards |
-round_robin, require: [label conditions]}`, and `when_no_candidate: hold |
-leave_unassigned`.
+Built on 2026-12-03 as the tables `routing_policies`,
+`routing_policy_revisions`, `routing_policy_activations`, `routing_decisions`
+and `routing_holds`, and the routes under `/boards/{id}/routing`,
+`/cards/{id}/routing` and `/routing-decisions/{id}`. The contract is the
+README's *Support duty and routing*. How the build met the rules above, and
+where it differs from the proposal:
 
-**Record `routing_decision`** — `card_id`, `card_event_id` that caused it,
-`policy_revision`, each stage's candidates and why each was dropped, the
-chosen principal or `held`, and the kanban-store assignment response.
+- **Opt-in three times.** The server setting `issues.support_routing.enabled`
+  is false by default; a board routes only after a person who administers it
+  activates a revision; and each stage must state `require_duty` and
+  `require_available`. An absent requirement is a 400, never a default.
+- **Stages** draw from `duty_claims`, `group` or `principal`, and choose by
+  `least_open_cards`, `round_robin` or `weighted`. The first two are the
+  assignment pool's own ordering, shared in code. `weighted` reads its counts
+  from the stored decisions of the revision, so a replay of the same history
+  gives the same choice.
+- **Rule 1, effects through owner commands.** The assignment and the events
+  are this module's own records, so the effect is the store's assignment
+  write inside the decision's transaction, not a call to another service.
+  The assignment row names the decision in `assigned_by`.
+- **Rule 2, authority at the effect.** Each decision asks grant-store whether
+  the person who activated the revision still administers the board, and
+  records `refused_authority` when they do not. Each candidate's standing is
+  read at the decision as well.
+- **Rule 3, one effect per cause.** A decision is unique on `(card, board,
+  trigger kind, trigger ref, revision)`. The proposal's key, `(card_event_id,
+  policy_revision)`, covers an arrival; requests, releases and looks at a
+  hold have no arrival event, so each carries its own ref.
+- **Rule 4, stale is not merged.** The proposal had two routers race on the
+  idempotent assignment `PUT`. The build is stricter: the decision's
+  transaction reads the card's assignments again and compares them with what
+  the evaluation saw. A difference is stored as `assignment_changed` or
+  `already_assigned` and writes nothing, so a person's assignment made
+  during an evaluation stands, and of two routers one assigns.
+- **Rule 5, nothing deleted.** Revisions, activations, decisions and holds
+  are rows. A hold changes only by being closed; a decision never changes.
+- **Rule 6, ids.** `duty_claim_000001`, `routing_policy_000001`,
+  `routing_policy_revision_000001`, `routing_decision_000001`,
+  `routing_hold_000001`. None is a reference type yet, and cards do not link
+  to them; a card's routing is read by card id.
+- **A routing hold is its own record, not the content hold flag.** The
+  proposal used the card's hold flag with the decision id in its note. That
+  flag is a person parking work: it hides the card from unattended workers
+  and its release is a person's act. Sharing it would let routing release a
+  card a person parked, or a person's release end a wait routing still
+  needs. So `routing_holds` is separate, a parked card is not routed
+  (`card_on_hold`), and it is routed when the person releases it.
+- **A hold is looked at again** when someone goes on duty, when duty
+  settings change, when a revision is activated and when an administrator
+  asks. Each look is a new decision naming the one that opened the hold,
+  under the authority and the card's state read at that look. An assignment
+  made outside routing closes the hold in the same transaction, so an old
+  hold cannot override it.
+- **Nothing is widened.** An owner that cannot answer yields
+  `source_unavailable` with the owner's error as given, and no later stage
+  runs. Duty required on a board with duty off keeps nobody.
 
-**Invariants**
-- One decision per `(card_event_id, policy_revision)`. Replays find it.
-- The assignment is a kanban-store `PUT …/assignments/{pid}`; two routers
-  racing on one card both see the assignment already present, and the loser
-  records `already_assigned`. kanban-store needs no change for this.
-- `held` uses noteboard's hold flag on the card, with the decision id in the
-  hold note. Held work is reevaluated when a duty claim starts or a policy
-  revision activates, each as a new decision.
-- Every decision is explainable from its own row without rerunning it.
+### Differences from the reference system, and the contract chosen
+
+The request this answers names two places where the reference system behaves
+differently. Its source was not read for this build: only the request's
+description of it was used.
+
+| Reference behavior, as described | Contract here |
+|---|---|
+| When presence is disabled, online gating is bypassed and everybody counts as a candidate | A requirement is never bypassed. A stage that says `require_duty` on a board whose duty is off keeps **nobody**, and each candidate is recorded as `duty_not_enabled`. To route without duty, a revision says `require_duty: false` |
+| A held receipt is changed in place when held work is routed later | A decision is never changed. Each look at a hold is a new decision that names the one it follows, and the hold records which decision opened it and which closed it |
+
+## Automation and routing
+
+Routing does not depend on automation rules (section 2), and none of them is
+built. One thing routing does for them: every event routing writes carries
+`"source":"routing"` and the decision id in its detail, so a rule engine can
+tell a routed assignment from a person's and decline to act on its own
+echo. A routed `assigned` event does fire the board's existing message
+triggers on `assigned`, as an arrival assignment does.
 
 ## Where these records live
 
@@ -195,10 +268,11 @@ policy records beside them is what lets an effect and its check be one
 transaction. Rule-store (`internal/automation/rules`) stays what it is, rules
 about sessions; ticket rules about cards belong here.
 
-## What this module still needs for sections 2 to 4
+## What this module still needs for section 2
 
 1. An `actor` on `card_events` that can say `automation` with the rule
-   revision id (loop prevention, rule 2 above).
+   revision id (loop prevention, rule 2 above). Routing marks its own events
+   in their detail (`"source":"routing"`).
 2. Optionally a version precondition on moves (`If-Match` on the placement's
    `updated_at`), so a rule's `move_to_column` cannot overwrite a person's
    move made after the rule read the card. Today a move has none.

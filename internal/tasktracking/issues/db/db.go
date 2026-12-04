@@ -713,7 +713,10 @@ func (s *Store) AssignPrincipalToCard(cardID, principalID, assignedBy string) (a
 			return err
 		}
 		n, err = res.RowsAffected()
-		return err
+		if err != nil || n != 1 {
+			return err
+		}
+		return closeRoutingHoldsOfCardAssignedOutsideRoutingIn(run, candidate.CardID, candidate.AssignedBy, candidate.CreatedAt)
 	})
 	if err != nil {
 		return nil, false, err
