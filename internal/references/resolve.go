@@ -17,9 +17,17 @@ import (
 
 // Limits on one POST /resolve.
 const (
-	MaxIDsPerAsk  = 128
-	MaxIDLength   = 256
-	maxRecordSize = 1 << 20
+	MaxIDsPerAsk = 128
+	MaxIDLength  = 256
+	// maxCarriedRecordSize is the largest record an answer carries whole. A
+	// larger one is answered with its label, its page and its size, without
+	// its data, so one long note does not weigh down every answer that names
+	// it and still resolves.
+	maxCarriedRecordSize = 1 << 20
+	// maxReadableRecordSize is the largest record read at all: the label and
+	// page of a record over maxCarriedRecordSize are read from it. A record
+	// larger than this is a lookup error.
+	maxReadableRecordSize = 16 << 20
 	// maxCachedRecords is when a write first sweeps out expired answers.
 	maxCachedRecords = 20000
 )
@@ -34,6 +42,10 @@ type Match struct {
 	Label   string          `json:"label,omitempty"`
 	PageURL string          `json:"page_url,omitempty"`
 	Data    json.RawMessage `json:"data,omitempty"`
+	// DataTooLargeBytes is the size of a record larger than an answer
+	// carries (maxCarriedRecordSize). Data is then left out; Label and
+	// PageURL are still read from the record, and its page shows the rest.
+	DataTooLargeBytes int `json:"data_too_large_bytes,omitempty"`
 	// Refused says the record exists and the caller may not see it.
 	Refused bool `json:"refused,omitempty"`
 }
@@ -71,10 +83,16 @@ type Resolver struct {
 // owner-decided type are cached per caller, because the owner's answer
 // depends on who asks.
 type cachedRecord struct {
-	data      json.RawMessage
-	found     bool
-	refused   bool
-	expiresAt time.Time
+	data    json.RawMessage
+	found   bool
+	refused bool
+	// tooLargeBytes is the size of a record over maxCarriedRecordSize. Its
+	// data is not kept: label and pageURL were read from it when it was
+	// fetched, and they are all an answer carries of it.
+	tooLargeBytes int
+	label         string
+	pageURL       string
+	expiresAt     time.Time
 }
 
 func (r *Resolver) clock() time.Time {
@@ -168,6 +186,12 @@ func (r *Resolver) lookUp(ctx context.Context, caller Caller, row *ReferenceType
 			return match, true, nil
 		}
 	}
+	if record.tooLargeBytes > 0 {
+		match.DataTooLargeBytes = record.tooLargeBytes
+		match.Label = record.label
+		match.PageURL = record.pageURL
+		return match, true, nil
+	}
 	match.Data = data
 	match.Label = labelOf(row, data)
 	match.PageURL = r.pageURL(row, id, data)
@@ -196,6 +220,16 @@ func (r *Resolver) cachedFetch(ctx context.Context, key string, row *ReferenceTy
 	}
 	if err != nil {
 		return cachedRecord{}, err
+	}
+	if record.found && len(data) > maxCarriedRecordSize {
+		// Too large to carry or to keep: read what an answer says of it now,
+		// and let the data go.
+		record = cachedRecord{
+			found:         true,
+			tooLargeBytes: len(data),
+			label:         labelOf(row, data),
+			pageURL:       r.pageURL(row, id, data),
+		}
 	}
 	ttl := r.RecordTTL
 	if !record.found {
@@ -237,7 +271,7 @@ func (r *Resolver) fetch(ctx context.Context, row *ReferenceType, id string, cal
 		return nil, false, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxRecordSize+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxReadableRecordSize+1))
 	if err != nil {
 		return nil, false, err
 	}
@@ -248,12 +282,24 @@ func (r *Resolver) fetch(ctx context.Context, row *ReferenceType, id string, cal
 		return nil, false, errOwnerRefused
 	case response.StatusCode != http.StatusOK:
 		return nil, false, fmt.Errorf("%s answered %d: %s", row.Service, response.StatusCode, firstLine(body))
-	case len(body) > maxRecordSize:
-		return nil, false, fmt.Errorf("%s answered more than %d bytes", row.Service, maxRecordSize)
-	case !json.Valid(body):
-		return nil, false, fmt.Errorf("%s answered something that is not JSON", row.Service)
+	}
+	if err := checkRecord(row, body); err != nil {
+		return nil, false, err
 	}
 	return body, true, nil
+}
+
+// checkRecord holds a record, however it was read, to being JSON no larger
+// than what is read at all. One over maxCarriedRecordSize passes: its answer
+// leaves the data out (cachedFetch).
+func checkRecord(row *ReferenceType, data []byte) error {
+	switch {
+	case len(data) > maxReadableRecordSize:
+		return fmt.Errorf("%s answered more than %d bytes", row.Service, maxReadableRecordSize)
+	case !json.Valid(data):
+		return fmt.Errorf("%s answered something that is not JSON", row.Service)
+	}
+	return nil
 }
 
 func firstLine(body []byte) string {

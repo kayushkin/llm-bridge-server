@@ -134,10 +134,9 @@ func fetchInProcess(ctx context.Context, row *ReferenceType, reader InProcessRea
 		return nil, false, errOwnerRefused
 	case err != nil:
 		return nil, false, fmt.Errorf("%s: %w", row.Service, err)
-	case len(data) > maxRecordSize:
-		return nil, false, fmt.Errorf("%s answered more than %d bytes", row.Service, maxRecordSize)
-	case !json.Valid(data):
-		return nil, false, fmt.Errorf("%s answered something that is not JSON", row.Service)
+	}
+	if err := checkRecord(row, data); err != nil {
+		return nil, false, err
 	}
 	return data, true, nil
 }

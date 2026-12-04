@@ -14,6 +14,12 @@ curl -s -X POST localhost:8343/resolve -H 'X-Reference-Store-Service-Token: …'
   -d '{"ids":["prediction_000012","repo:dash"]}'
 ```
 
+`POST /resolve` answers `{"results": {"<id>": [match, …]}, "errors": […]}`, with every id asked about present in `results`: an empty list means nothing holds the id. A match carries the owning store's record unchanged in `data`, and the `label` and `page_url` read from it; a record the caller may not see is `{"type", "service", "refused": true}` and nothing more.
+
+- **A record over 1 MiB** (`maxCarriedRecordSize`) **is answered without `data`.** The match still carries its `label` and `page_url`, and `data_too_large_bytes` gives the record's size, so a chip can name it and link to the page that shows the rest. Who may see it is decided as for any other record. Until 2026-12-04 such a record was a lookup error, and a chip for a long note never drew.
+- **A record over 16 MiB** (`maxReadableRecordSize`) **is not read at all** and is listed in `errors`: its name could only be read from all of it.
+- **`errors` lists each store that could not say whether it holds an id** (`{"id", "type", "error"}`): a store that is down, one that answered something that is not JSON, a record over the 16 MiB limit. An error is never cached and never means the id names nothing.
+
 It has no database. It trusts `X-Principal-Id`, so it listens on loopback and is reached through llm-bridge-server's gateway. `AGENTS.md` says how it works.
 
 `go.mod` points at [llm-bridge](https://github.com/kayushkin/llm-bridge) in a folder beside this one, so clone both side by side before you build:
