@@ -480,12 +480,19 @@ function SessionRefChipBody({
   });
 
   // Clicking the chip pins its panel; opening the chat is the deliberate act,
-  // on the panel's Open chat and the O key. It is offered only where it leads
-  // somewhere: the handler a chat wires, else the page reference-store named.
+  // on the panel's Open chat and the O key, which use the handler a chat wires
+  // when there is one. The session's page, for a middle click or a chip with no handler: the
+  // one reference-store named, else the chat's `?session=` address. Never for
+  // a connected server's session, since `?session=` names one of this
+  // server's.
+  const chatRoute = useContext(BridgeContext)?.routes.chat ?? '';
+  const sessionPage = serverName
+    ? ''
+    : pageHref || (chatRoute ? `${chatRoute}?session=${encodeURIComponent(refId)}` : '');
   const openTarget: ReferenceChipOpenTarget | null = onActivate
-    ? { onOpen: () => onActivate('session', refId), label: 'Open chat' }
-    : pageHref
-      ? { href: pageHref, label: 'Open chat' }
+    ? { onOpen: () => onActivate('session', refId), href: sessionPage || undefined, label: 'Open chat' }
+    : sessionPage
+      ? { href: sessionPage, label: 'Open chat' }
       : null;
 
   // A session with an open question says "waiting on you" on the chip and puts

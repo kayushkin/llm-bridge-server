@@ -5,12 +5,26 @@
 // clicking pins the panel, whose top strip always holds the type, the id with
 // Copy, Open when the record has a page, and Close.
 //
+// A chip whose record has a page is a link to it. A plain click still pins the
+// panel, but a middle click, Ctrl or Cmd click, Shift click and the browser's
+// own link menu (open in a new tab, copy the address) all work on the page.
+//
 // Each kind of record supplies what only it knows — its picture, name, state,
 // page and panel rows — and draws through this, so a session, a todo and a
 // host's own record look and behave alike. Rules in src/referenceChips.ts and
 // src/referenceChipStates.ts; looks in styles.css (`.ref-chip*`) and zine.css.
 
-import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type JSX,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { shownReferenceId } from '../../referenceChips'
 import { PageLink } from '../PageLink'
@@ -18,9 +32,11 @@ import type { ReferenceChipStateWord } from '../../referenceChipStates'
 import { AnchoredPanel, useAnchoredPanel, useAnchoredPlacement } from './anchoredPanel'
 import { ReferenceChipIcon } from './ReferenceChipIcons'
 
-/** What Open does. `href` is a page of this site or another site's address;
- *  `onOpen` is for a record the host opens itself, such as a session's chat.
- *  One of the two. */
+/** What Open does. `href` is the record's page, on this site or another;
+ *  `onOpen` is how the host opens the record in place, such as switching the
+ *  chat to a session. Give `href` whenever the record has a page: it is what
+ *  a middle click or a Ctrl or Cmd click opens in a new tab. With both, a
+ *  plain click on Open and the O key use `onOpen`. */
 export interface ReferenceChipOpenTarget {
   href?: string
   onOpen?: () => void
@@ -83,6 +99,12 @@ const WORD_JOINER = '⁠'
 
 type CopyOutcome = 'idle' | 'copied' | 'failed'
 
+/** A click the browser should handle itself on a link: one that asks for a
+ *  new tab or window rather than for the chip. */
+function asksForANewTabOrWindow(event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): boolean {
+  return event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+}
+
 function typesIntoAField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
@@ -107,7 +129,7 @@ export function ReferenceChip({
   const { open, toggle, close, wrapRef, panelRef, panelStyle } = useAnchoredPanel()
   const [peekShown, setPeekShown] = useState(false)
   const [copyOutcome, setCopyOutcome] = useState<CopyOutcome>('idle')
-  const chipRef = useRef<HTMLSpanElement | null>(null)
+  const chipRef = useRef<HTMLElement | null>(null)
   const peekRef = useRef<HTMLDivElement | null>(null)
   const pageLinkRef = useRef<HTMLAnchorElement | null>(null)
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -117,6 +139,7 @@ export function ReferenceChip({
 
   const canOpen = Boolean(openTarget?.onOpen || openTarget?.href)
   const openWords = openTarget?.label ?? 'Open'
+  const pageHref = openTarget?.href ?? ''
 
   const cancelPeekTimer = (): void => {
     if (peekTimer.current !== null) clearTimeout(peekTimer.current)
@@ -205,7 +228,7 @@ export function ReferenceChip({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peekOnScreen])
 
-  const onChipKeyDown = (event: KeyboardEvent<HTMLSpanElement>): void => {
+  const onChipKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       hidePeek()
@@ -222,61 +245,87 @@ export function ReferenceChip({
   if (open) chipClasses.push('ref-chip-open')
   if (state) chipClasses.push('ref-chip-loud')
 
+  const chipProps = {
+    className: chipClasses.join(' '),
+    role: 'button',
+    tabIndex: 0,
+    'aria-expanded': open,
+    'aria-haspopup': 'dialog' as const,
+    onClick: (event: MouseEvent<HTMLElement>) => {
+      hidePeek()
+      // On a link, a click that asks for a new tab or window is the browser's.
+      if (pageHref && asksForANewTabOrWindow(event)) return
+      event.preventDefault()
+      toggle()
+    },
+    onKeyDown: onChipKeyDown,
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === 'mouse') showPeekSoon()
+    },
+    onPointerLeave: hidePeek,
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (event.currentTarget.matches(':focus-visible')) showPeekSoon()
+    },
+    onBlur: hidePeek,
+  }
+
+  /** The panel's Open: a link when the record has a page, so it too opens in
+   *  a new tab on a middle click; a plain click uses `onOpen` when there is one. */
+  const onOpenLinkClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (!openTarget?.onOpen || asksForANewTabOrWindow(event)) return
+    event.preventDefault()
+    openRecord()
+  }
+
   const stateWord = state ? <span className={`ref-chip-state ref-chip-state-${state.tone}`}>{state.word}</span> : null
+  const chipContent = (
+    <>
+      {/* The joiner sits inside the picture's own span, which does not
+          wrap: a line may break beside a drawn icon even next to a joiner,
+          but never inside a span that does not wrap, and never between the
+          joiner and the name's first letter. */}
+      <span className="ref-chip-glyph" aria-hidden>
+        {glyph}
+        {WORD_JOINER}
+      </span>
+      <span className="ref-chip-label">{label}</span>
+      {note && <span className="ref-chip-note"> · {note}</span>}
+      {serverName && (
+        <>
+          <span className="ref-chip-joiner" aria-hidden>
+            {WORD_JOINER}
+          </span>
+          <span className="ref-chip-server">{serverName}</span>
+        </>
+      )}
+      {stateWord && (
+        <>
+          <span className="ref-chip-joiner" aria-hidden>
+            {WORD_JOINER}
+          </span>
+          {stateWord}
+        </>
+      )}
+    </>
+  )
   const copyNotice = copyOutcome === 'copied' ? 'copied' : copyOutcome === 'failed' ? 'couldn’t copy' : ''
 
   return (
     <span className="ref-chip-wrap" ref={wrapRef} data-ref-kind={kind} data-ref-id={refId} data-ref-server={serverName}>
-      {/* A span, not a <button>: a button is one unbreakable box, and a name
-          has to wrap across lines like the words around it. */}
-      <span
-        ref={chipRef}
-        role="button"
-        tabIndex={0}
-        className={chipClasses.join(' ')}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => {
-          hidePeek()
-          toggle()
-        }}
-        onKeyDown={onChipKeyDown}
-        onPointerEnter={(event) => {
-          if (event.pointerType === 'mouse') showPeekSoon()
-        }}
-        onPointerLeave={hidePeek}
-        onFocus={(event) => {
-          if (event.currentTarget.matches(':focus-visible')) showPeekSoon()
-        }}
-        onBlur={hidePeek}
-      >
-        {/* The joiner sits inside the picture's own span, which does not
-            wrap: a line may break beside a drawn icon even next to a joiner,
-            but never inside a span that does not wrap, and never between the
-            joiner and the name's first letter. */}
-        <span className="ref-chip-glyph" aria-hidden>
-          {glyph}
-          {WORD_JOINER}
+      {/* An <a> or a <span>, never a <button>: a button is one unbreakable
+          box, and a name has to wrap across lines like the words around it.
+          It is a link exactly when the record has a page. */}
+      {pageHref ? (
+        // Through PageLink, so the address carries the base these pages are
+        // served under and a middle click opens the right page.
+        <PageLink linkRef={(element) => { chipRef.current = element }} href={pageHref} {...chipProps}>
+          {chipContent}
+        </PageLink>
+      ) : (
+        <span ref={(element) => { chipRef.current = element }} {...chipProps}>
+          {chipContent}
         </span>
-        <span className="ref-chip-label">{label}</span>
-        {note && <span className="ref-chip-note"> · {note}</span>}
-        {serverName && (
-          <>
-            <span className="ref-chip-joiner" aria-hidden>
-              {WORD_JOINER}
-            </span>
-            <span className="ref-chip-server">{serverName}</span>
-          </>
-        )}
-        {stateWord && (
-          <>
-            <span className="ref-chip-joiner" aria-hidden>
-              {WORD_JOINER}
-            </span>
-            {stateWord}
-          </>
-        )}
-      </span>
+      )}
       {openTarget?.href && !openTarget.onOpen && (
         <ReferencePageLink linkRef={pageLinkRef} className="ref-chip-page-link" href={openTarget.href} tabIndex={-1} ariaHidden />
       )}
@@ -326,13 +375,13 @@ export function ReferenceChip({
             </button>
             {copyNotice && <span className={`ref-chip-copy-notice ref-chip-copy-notice-${copyOutcome}`}>{copyNotice}</span>}
             <span className="ref-chip-panel-head-space" />
-            {openTarget?.onOpen && (
+            {openTarget?.onOpen && !pageHref && (
               <button type="button" className="ref-chip-panel-open" onClick={openRecord}>
                 {openWords} <ReferenceChipIcon name="open" />
               </button>
             )}
-            {openTarget?.href && !openTarget.onOpen && (
-              <ReferencePageLink className="ref-chip-panel-open" href={openTarget.href}>
+            {pageHref && (
+              <ReferencePageLink className="ref-chip-panel-open" href={pageHref} onClick={onOpenLinkClick}>
                 {openWords} <ReferenceChipIcon name="open" />
               </ReferencePageLink>
             )}
@@ -356,6 +405,7 @@ function ReferencePageLink({
   linkRef,
   tabIndex,
   ariaHidden,
+  onClick,
   children,
 }: {
   href: string
@@ -363,10 +413,11 @@ function ReferencePageLink({
   linkRef?: React.RefObject<HTMLAnchorElement | null>
   tabIndex?: number
   ariaHidden?: boolean
+  onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
   children?: ReactNode
 }): JSX.Element {
   return (
-    <PageLink href={href} className={className} linkRef={linkRef} tabIndex={tabIndex} ariaHidden={ariaHidden}>
+    <PageLink href={href} className={className} linkRef={linkRef} tabIndex={tabIndex} aria-hidden={ariaHidden} onClick={onClick}>
       {children}
     </PageLink>
   )

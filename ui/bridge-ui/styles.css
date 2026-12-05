@@ -5301,6 +5301,20 @@
   box-decoration-break: clone;
 }
 
+/* A chip whose record has a page is an <a>. A page's own rules for links in
+   its text (`.bc-turns-md a` in the chat, dash's `.itemBody a` on Notes)
+   would color and underline it, so these outrank them. */
+.ref-chip-wrap > a.ref-chip,
+.ref-chip-wrap > a.ref-chip:hover,
+.ref-chip-wrap > a.ref-chip:visited {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ref-chip-wrap > a.ref-chip.ref-chip-unreachable {
+  color: var(--text-muted);
+}
+
 .ref-chip:hover {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);

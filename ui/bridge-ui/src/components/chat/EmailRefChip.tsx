@@ -60,7 +60,7 @@ export function EmailRefChip({ locator, className }: { locator: string; classNam
       // of chips shows which failed without opening each one.
       note={error ? 'couldn’t load' : undefined}
       appearance={error ? 'failed' : 'record'}
-      open={mailPage ? { onOpen: () => navigate(mailPage), label: 'Open in Mail' } : null}
+      open={mailPage ? { onOpen: () => navigate(mailPage), href: mailPage, label: 'Open in Mail' } : null}
       className={`ref-chip-email${className ? ` ${className}` : ''}`}
       panelLabel="email details"
       peek={{

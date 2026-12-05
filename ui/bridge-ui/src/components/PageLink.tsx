@@ -1,4 +1,4 @@
-import type { JSX, ReactNode, RefObject } from 'react'
+import type { AnchorHTMLAttributes, JSX, ReactNode, Ref } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { isOffSiteHref } from '../referenceChips'
 
@@ -19,24 +19,23 @@ import { isOffSiteHref } from '../referenceChips'
  */
 export function PageLink({
   href,
-  className,
   linkRef,
-  tabIndex,
-  ariaHidden,
   children,
+  ...anchorProps
 }: {
   href: string
-  className?: string
-  /** The anchor itself, for a caller that follows the link from a key press. */
-  linkRef?: RefObject<HTMLAnchorElement | null>
-  tabIndex?: number
-  ariaHidden?: boolean
+  /** The anchor itself: for a caller that follows the link from a key press,
+   *  or that needs the element. */
+  linkRef?: Ref<HTMLAnchorElement>
   children?: ReactNode
-}): JSX.Element {
+} & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'children'>): JSX.Element {
   const inRouter = useInRouterContext()
   if (isOffSiteHref(href)) {
-    return <a ref={linkRef} className={className} href={href} tabIndex={tabIndex} aria-hidden={ariaHidden} target="_blank" rel="noreferrer">{children}</a>
+    return <a ref={linkRef} href={href} {...anchorProps} target="_blank" rel="noreferrer">{children}</a>
   }
-  if (!inRouter) return <a ref={linkRef} className={className} href={href} tabIndex={tabIndex} aria-hidden={ariaHidden}>{children}</a>
-  return <Link ref={linkRef} className={className} to={href} tabIndex={tabIndex} aria-hidden={ariaHidden}>{children}</Link>
+  if (!inRouter) return <a ref={linkRef} href={href} {...anchorProps}>{children}</a>
+  // Link adds the router's base to the address and follows a plain click
+  // through the router, unless the caller's onClick prevented it; a middle or
+  // Ctrl click is left to the browser, with the whole address.
+  return <Link ref={linkRef} {...anchorProps} to={href}>{children}</Link>
 }
