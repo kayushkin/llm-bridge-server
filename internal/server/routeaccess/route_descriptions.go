@@ -149,6 +149,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /sessions/{id}/signals":                            {routeGroupSignals, "One session's signals"},
 	"POST /sessions/{id}/signals":                           {routeGroupSignals, "A session raises a notice about itself"},
 	"POST /signals/{id}/answer":                             {routeGroupSignals, "Answer a question, whether or not its session still runs"},
+	"POST /sessions/{id}/signals/answer":                    {routeGroupSignals, "Answer several of a session's open questions in one reply (`{\"answers\":{\"<signal id>\":\"<answer>\"}}`), each recorded with its own answer; never one a tool call is still blocked on"},
 	"POST /signals/{id}/resolve":                            {routeGroupSignals, "Acknowledge or dismiss"},
 	"GET /sessions/{id}/brief":                              {routeGroupSignals, "One chat's brief: overall goal, current step, each turn's revision, and its loose ends"},
 	"GET /session-briefs":                                   {routeGroupSignals, "Briefs across chats (`?session_id=&loose_end_state=open&updated_since=&limit=`; `session_id` repeatable)"},

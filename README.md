@@ -282,6 +282,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/loose-ends/{loose_end_id}/dismiss` | Close a loose end without an answer | owner |
 | `GET` | `/sessions/{id}/signals` | One session's signals | owner |
 | `POST` | `/sessions/{id}/signals` | A session raises a notice about itself | owner |
+| `POST` | `/sessions/{id}/signals/answer` | Answer several of a session's open questions in one reply (`{"answers":{"<signal id>":"<answer>"}}`), each recorded with its own answer; never one a tool call is still blocked on | owner |
 | `GET` | `/signals` | The inbox across sessions (`?state=open&kind=&surface=&session_type=&session_id=&linked_todo_id=&limit=`; `session_type` repeatable) | principal, own sessions only |
 | `POST` | `/signals/{id}/answer` | Answer a question, whether or not its session still runs | owner |
 | `POST` | `/signals/{id}/resolve` | Acknowledge or dismiss | owner |

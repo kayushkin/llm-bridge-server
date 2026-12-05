@@ -416,6 +416,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"POST /sessions/{id}/loose-ends/{loose_end_id}/answer":  sessionOwnedRoute("id"),
 	"POST /sessions/{id}/loose-ends/{loose_end_id}/dismiss": sessionOwnedRoute("id"),
 	"POST /sessions/{id}/signals":                           sessionOwnedRoute("id"),
+	"POST /sessions/{id}/signals/answer":                    sessionOwnedRoute("id"),
 	"GET /sessions/{id}/tools/{tool_use_id}/snapshots":      sessionOwnedRoute("id"),
 	"PUT /sessions/{id}/folder":                             operatorRoute("files a session into the shared folder registry"),
 	"PUT /sessions/{id}/starter":                            operatorRoute("records which service started a session as another principal, letting it drive the session"),

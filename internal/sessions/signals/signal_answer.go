@@ -1,10 +1,13 @@
 package signals
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/parkedasks"
@@ -121,6 +124,163 @@ func (s *Service) HandleAnswerSignal(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordCardWaitingEndedForSignal(signal, "Question answered; the worker has the ball again")
 	httpjson.WriteJSON(w, map[string]any{"status": "answered", "delivered_via": "message"})
+}
+
+// HandleAnswerSessionQuestions serves POST /sessions/{id}/signals/answer —
+// answer several of one session's open questions in ONE reply, whichever
+// groups they were raised in.
+//
+// POST /signals/{id}/answer answers one group: a tool call's questions, the
+// questions one turn asked, or a lone question. Its answer goes out as a
+// message, and a message retires every other question on the thread. So a
+// person looking at two groups on one session could answer only one of them;
+// the other closed unanswered the moment the first reply was sent. This verb
+// takes the answers to all of them, sends one message with each answer under
+// its question, and records each question with its own answer.
+//
+// It never touches a live park. A question a tool call is still blocked on is
+// answered through that call (POST /signals/{id}/answer), because the answer
+// has to reach the call and not the thread; naming one here is refused before
+// anything is sent.
+//
+// Every refusal is a JSON error. A server built before this route answers a
+// plain-text 404 from the mux, and a caller tells the two apart by that.
+func (s *Service) HandleAnswerSessionQuestions(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	sess, err := s.Store.GetSession(sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpjson.WriteJSONError(w, http.StatusNotFound, "session_not_found", fmt.Sprintf("session %s not found", sessionID))
+		return
+	}
+	if err != nil {
+		log.Printf("read session %s: %v", sessionID, err)
+		httpjson.WriteJSONError(w, http.StatusInternalServerError, "session_read_failed", fmt.Sprintf("read session %s: %v", sessionID, err))
+		return
+	}
+
+	var req SignalAnswerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_request_body", "the body must be JSON: {\"answers\": {\"<signal id>\": \"<answer>\"}}")
+		return
+	}
+
+	group, refusal, err := s.QuestionsAnsweredInOneReply(sessionID, req.Answers)
+	if err != nil {
+		httpjson.WriteJSONError(w, http.StatusInternalServerError, "question_lookup_failed", fmt.Sprintf("look up the session's open questions: %v", err))
+		return
+	}
+	if refusal != nil {
+		httpjson.WriteJSONError(w, refusal.Status, refusal.Code, refusal.Message)
+		return
+	}
+
+	if err := s.answerAsNextMessage(r, sess, group, req); err != nil {
+		httpjson.WriteJSONError(w, http.StatusInternalServerError, "answer_not_delivered", err.Error())
+		return
+	}
+	answeredSignalIDs := make([]string, 0, len(group))
+	for index := range group {
+		answeredSignalIDs = append(answeredSignalIDs, group[index].ID)
+		s.recordCardWaitingEndedForSignal(&group[index], "Question answered; the worker has the ball again")
+	}
+	httpjson.WriteJSON(w, map[string]any{"status": "answered", "delivered_via": "message", "answered_signal_ids": answeredSignalIDs})
+}
+
+// AnswerRefusal is why a set of answers was not accepted: the HTTP status,
+// a code a caller can branch on, and a sentence a person can act on.
+type AnswerRefusal struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+// QuestionsAnsweredInOneReply returns the open questions of one session that
+// the answers name, oldest first, or why they cannot be answered together.
+// It writes nothing.
+//
+// The rules, each checked before anything is sent:
+//
+//   - every id is an open question of this session;
+//   - none is behind a live park (that answer belongs to the blocked call);
+//   - every answer has text;
+//   - a group that resolves once — a tool call's questions, the questions one
+//     turn asked — is answered whole or not at all, as POST
+//     /signals/{id}/answer requires of it.
+func (s *Service) QuestionsAnsweredInOneReply(sessionID string, answers map[string]string) ([]store.Signal, *AnswerRefusal, error) {
+	if len(answers) == 0 {
+		return nil, &AnswerRefusal{http.StatusBadRequest, "no_answers", "answers names no question"}, nil
+	}
+	open, err := s.Store.ListSignals(store.SignalFilter{SessionID: sessionID, State: msg.SignalStateOpen, Kind: msg.SignalKindQuestion})
+	if err != nil {
+		return nil, nil, err
+	}
+	// ListSignals answers newest first; the reply reads in the order asked.
+	sort.SliceStable(open, func(i, j int) bool {
+		if !open[i].CreatedAt.Equal(open[j].CreatedAt) {
+			return open[i].CreatedAt.Before(open[j].CreatedAt)
+		}
+		return open[i].ID < open[j].ID
+	})
+	openByID := make(map[string]store.Signal, len(open))
+	for _, q := range open {
+		openByID[q.ID] = q
+	}
+
+	namedIDs := make([]string, 0, len(answers))
+	for id := range answers {
+		namedIDs = append(namedIDs, id)
+	}
+	sort.Strings(namedIDs)
+	for _, id := range namedIDs {
+		q, isOpenQuestion := openByID[id]
+		if !isOpenQuestion {
+			return nil, s.refusalForSignalThatIsNotAnOpenQuestion(sessionID, id), nil
+		}
+		if q.RequestID != "" && s.ParkedAsks.IsParked(sessionID, q.RequestID) {
+			return nil, &AnswerRefusal{http.StatusConflict, "question_is_parked",
+				fmt.Sprintf("signal %s is waiting inside a tool call; answer it through POST /signals/%s/answer, which hands the answer to that call", id, id)}, nil
+		}
+		if answers[id] == "" {
+			return nil, &AnswerRefusal{http.StatusBadRequest, "incomplete_answer", fmt.Sprintf("the answer to signal %s (%q) is empty", id, q.Title)}, nil
+		}
+	}
+
+	group := make([]store.Signal, 0, len(answers))
+	namedRequestIDs := map[string]bool{}
+	for _, q := range open {
+		if _, named := answers[q.ID]; named {
+			group = append(group, q)
+			if q.RequestID != "" {
+				namedRequestIDs[q.RequestID] = true
+			}
+		}
+	}
+	missing := make([]string, 0)
+	for _, q := range open {
+		if _, named := answers[q.ID]; !named && namedRequestIDs[q.RequestID] {
+			missing = append(missing, q.Title)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, &AnswerRefusal{http.StatusBadRequest, "incomplete_answer",
+			fmt.Sprintf("these questions were asked together with one you answered and resolve with it; unanswered: %v", missing)}, nil
+	}
+	return group, nil, nil
+}
+
+// refusalForSignalThatIsNotAnOpenQuestion says why one named id cannot be
+// answered. A signal of another session reads as not found, so the route
+// tells a caller nothing about sessions it does not own.
+func (s *Service) refusalForSignalThatIsNotAnOpenQuestion(sessionID, signalID string) *AnswerRefusal {
+	signal, err := s.Store.GetSignal(signalID)
+	if err != nil || signal.SessionID != sessionID {
+		return &AnswerRefusal{http.StatusNotFound, "signal_not_found", fmt.Sprintf("signal %s is not a signal of session %s", signalID, sessionID)}
+	}
+	if signal.Kind != msg.SignalKindQuestion {
+		return &AnswerRefusal{http.StatusBadRequest, "not_a_question",
+			fmt.Sprintf("signal %s is a %s; only a question can be answered (acknowledge or dismiss a notification)", signalID, signal.Kind)}
+	}
+	return &AnswerRefusal{http.StatusConflict, "already_resolved", fmt.Sprintf("signal %s is already %s", signalID, signal.State)}
 }
 
 // recordCardWaitingEndedForSignal closes the card's waiting period for a
@@ -242,28 +402,33 @@ func (s *Service) answerAsNextMessage(r *http.Request, sess *store.Session, grou
 		}
 	}
 
+	s.RecordAnswersAndRetireOtherQuestions(sess.SessionID, group, req.Answers)
+	return nil
+}
+
+// RecordAnswersAndRetireOtherQuestions closes each answered question with its
+// own answer, then retires every other question still open on the thread.
+//
+// What just happened is a MESSAGE, and a message retires every question on
+// the thread — that is what /send has always done. Closing only the group
+// would leave a sibling open behind a reply, and it could never be answered
+// in its own context again: the answer would land at the end of a
+// conversation that has moved past it.
+//
+// Reachable, not hypothetical. One session on this host carried three open
+// questions minted in the same second with no request_id, so each was its own
+// group. Answering one of them without this left two behind, permanently —
+// that session was completed and archived, so no turn-end would ever come to
+// supersede them. POST /sessions/{id}/signals/answer is how a caller answers
+// such questions together instead of losing all but one.
+func (s *Service) RecordAnswersAndRetireOtherQuestions(sessionID string, group []store.Signal, answers map[string]string) {
 	for _, q := range group {
-		answer := &msg.SignalAnswer{Text: req.Answers[q.ID]}
+		answer := &msg.SignalAnswer{Text: answers[q.ID]}
 		if err := s.Store.ResolveSignal(q.ID, msg.SignalStateAnswered, answer); err != nil {
 			log.Printf("[signals] %s: resolve on answer: %v", q.ID, err)
 		}
 	}
-
-	// Everything else open on this session goes with it.
-	//
-	// What just happened is a MESSAGE, and a message retires every question on
-	// the thread — that is what /send has always done. Closing only the group
-	// would leave a sibling open behind a reply, and it could never be answered
-	// in its own context again: the answer would land at the end of a
-	// conversation that has moved past it.
-	//
-	// Reachable today, not hypothetical. One live session on this host carries
-	// three open questions minted in the same second with no request_id, so
-	// each is its own group. Answering one of them without this leaves two
-	// behind, permanently — that session is completed and archived, so no
-	// turn-end will ever come to supersede them.
-	s.SupersedeStaleQuestions(sess.SessionID)
-	return nil
+	s.SupersedeStaleQuestions(sessionID)
 }
 
 // sendAnswerNow starts the session if its process is gone, records the answer

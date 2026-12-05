@@ -9,4 +9,5 @@ func (s *Service) Mount(mux httproutes.Mux) {
 	mux.HandleFunc("GET /signals", s.HandleListSignals)
 	mux.HandleFunc("POST /signals/{id}/resolve", s.HandleResolveSignal)
 	mux.HandleFunc("POST /signals/{id}/answer", s.HandleAnswerSignal)
+	mux.HandleFunc("POST /sessions/{id}/signals/answer", s.HandleAnswerSessionQuestions)
 }
