@@ -18,7 +18,7 @@ interface SessionQuestionMarkerProps {
    *  `awaiting_permission` and "question" for everything else, which is right for both. */
   displayState: string
   /** True when this row is the session the chat pane is showing. That pane's own
-   *  `AwaitingYouBanner` renders every open signal this session has, so the panel points
+   *  `QuestionTray` draws every open signal this session has, so the panel points
    *  at it instead of drawing a second copy of the same answer form. */
   isActiveSession: boolean
   open: boolean

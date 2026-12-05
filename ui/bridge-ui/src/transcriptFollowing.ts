@@ -24,7 +24,7 @@ export function distanceFromTheEnd(metrics: TranscriptScrollMetrics): number {
  * `metrics` must be read from the element when the event fires. The list
  * library's own record of the pane's height is updated by a ResizeObserver,
  * which runs after the scroll events of the same frame: measured 2026-12-03,
- * collapsing the "Waiting on you" banner grew the pane from 286px to 620px, the
+ * collapsing the "Waiting on you" banner (now the answer tray) grew the pane from 286px to 620px, the
  * browser moved `scrollTop` back to keep the end in view, and the library's
  * numbers put the reader 334px from an end they were standing on.
  */

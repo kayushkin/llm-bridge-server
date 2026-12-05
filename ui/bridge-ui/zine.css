@@ -629,6 +629,113 @@
   background: var(--zine-pink-light);
   color: var(--zine-ink-dark);
 }
+/* ---------- the answer tray ----------
+   The box on top of the composer that holds what the session is waiting on you for:
+   an ink-edged card with a hard shadow, a pink head bar in poster type, choices as
+   ruled rows, and the same stamps for picked, edited and answered. */
+[data-theme="zine"] .bc-tray {
+  margin: 0 12px 2px;
+  border: 2px solid var(--zine-ink);
+  border-radius: 5px;
+  background: var(--zine-cream);
+  box-shadow: 3px 3px 0 var(--zine-ink);
+  font-size: 0.92em;
+}
+[data-theme="zine"] .bc-tray-head,
+[data-theme="zine"] .bc-tray-slim {
+  background: var(--zine-pink-light);
+  color: var(--zine-ink-dark);
+  font-family: 'Archivo Black', sans-serif;
+  font-weight: 400;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+[data-theme="zine"] .bc-tray-head { border-bottom: 2px solid var(--zine-ink); }
+[data-theme="zine"] .bc-tray-slim-words { font-family: 'Nunito', sans-serif; font-size: 13px; color: var(--text-muted); }
+[data-theme="zine"] .bc-tray-mark { background: var(--zine-ink); color: var(--zine-cream); font-family: 'Archivo Black', sans-serif; font-weight: 400; }
+[data-theme="zine"] .bc-tray-link { font-family: 'Nunito', sans-serif; font-size: 11.5px; font-weight: 700; color: var(--zine-ink); }
+[data-theme="zine"] .bc-tray-link:hover { color: var(--zine-pink-dark); }
+[data-theme="zine"] .bc-tray-button {
+  border: 1.5px solid var(--zine-ink);
+  border-radius: 3px;
+  background: var(--zine-cream);
+  color: var(--zine-ink-dark);
+  font-family: 'Space Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+}
+[data-theme="zine"] .bc-tray-button:hover { background: var(--zine-paper); }
+[data-theme="zine"] .bc-tray-key { font-family: 'Space Mono', monospace; font-size: 9.5px; border-color: var(--text-dim); color: var(--text-muted); background: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-views { border: 1.5px solid var(--zine-ink); border-radius: 3px; }
+[data-theme="zine"] .bc-tray-views button {
+  border-left: 1.5px solid var(--zine-ink);
+  background: var(--zine-cream);
+  color: var(--zine-ink);
+  font-family: 'Space Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+[data-theme="zine"] .bc-tray-views button:first-child { border-left: 0; }
+[data-theme="zine"] .bc-tray-views button[aria-pressed='true'] { background: var(--zine-ink); color: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-approval,
+[data-theme="zine"] .bc-tray-fold,
+[data-theme="zine"] .bc-tray-notice { border-bottom: 1.5px dashed var(--border-subtle); }
+[data-theme="zine"] .bc-tray-fold { background: color-mix(in srgb, var(--zine-ink) 4%, var(--zine-cream)); }
+[data-theme="zine"] .bc-tray-fold-toggle b { font-family: 'Archivo Black', sans-serif; font-weight: 400; font-size: 10.5px; letter-spacing: 0.04em; }
+[data-theme="zine"] .bc-tray-notice-tag { font-family: 'Space Mono', monospace; font-size: 9.5px; background: color-mix(in srgb, var(--zine-ink) 12%, var(--zine-cream)); color: var(--zine-ink); }
+[data-theme="zine"] .bc-tray-notice-tag-warn { background: color-mix(in srgb, var(--zine-orange) 30%, var(--zine-cream)); color: var(--zine-orange-dark); }
+[data-theme="zine"] .bc-tray-notice-clear { border: 1.5px solid var(--zine-ink); border-radius: 3px; background: var(--zine-cream); color: var(--zine-ink); }
+[data-theme="zine"] .bc-tray-notice-clear:hover { background: var(--zine-pink-light); color: var(--zine-ink-dark); }
+[data-theme="zine"] .bc-tray-tab { border: 1.5px solid var(--zine-ink); border-left-width: 0; background: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-tab:first-child { border-left-width: 1.5px; }
+[data-theme="zine"] .bc-tray-tab-number { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--text-dim); }
+[data-theme="zine"] .bc-tray-tab-current { background: var(--zine-ink); color: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-tab-current .bc-tray-tab-number { color: var(--zine-pink-light); }
+[data-theme="zine"] .bc-tray-question { border-top: 1.5px dashed var(--border-subtle); }
+[data-theme="zine"] .bc-tray-question:first-child,
+[data-theme="zine"] .bc-tray-tabs + .bc-tray-question { border-top: 0; }
+[data-theme="zine"] .bc-tray-question-title { font-family: 'Nunito', sans-serif; font-size: 14.5px; color: var(--zine-ink-dark); }
+[data-theme="zine"] .bc-tray-number { background: var(--zine-ink); color: var(--zine-cream); font-family: 'Space Mono', monospace; font-size: 10.5px; }
+[data-theme="zine"] .bc-tray-number-answered { background: var(--success); }
+[data-theme="zine"] .bc-tray-own-box { border: 1.8px dashed var(--zine-ink); border-radius: 4px; background: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-own-box:not(:placeholder-shown),
+[data-theme="zine"] .bc-tray-own-box:focus { border-style: solid; border-color: var(--zine-ink); }
+[data-theme="zine"] .bc-tray-own-box:focus { box-shadow: 2px 2px 0 var(--zine-pink); }
+[data-theme="zine"] .bc-tray-choice { border: 1.5px solid var(--border-subtle); border-radius: 4px; background: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-choice:hover { border-color: var(--zine-ink); }
+[data-theme="zine"] .bc-tray-choice-sends:hover {
+  background: color-mix(in srgb, var(--zine-orange) 16%, var(--zine-cream));
+  box-shadow: 2px 2px 0 var(--zine-ink);
+}
+[data-theme="zine"] .bc-tray-choice-picked {
+  border-color: var(--zine-ink);
+  background: color-mix(in srgb, var(--zine-pink-light) 60%, var(--zine-cream));
+  box-shadow: 2px 2px 0 var(--zine-ink);
+}
+[data-theme="zine"] .bc-tray-choice-mark { border: 1.8px solid var(--zine-ink); background: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-choice-picked .bc-tray-choice-mark-radio::after { background: var(--zine-ink); }
+[data-theme="zine"] .bc-tray-choice-picked .bc-tray-choice-mark-box { background: var(--zine-ink); color: var(--zine-cream); }
+[data-theme="zine"] .bc-tray-choice-edit { border: 1.5px solid var(--border-subtle); border-radius: 3px; background: var(--zine-cream); color: var(--zine-ink); }
+[data-theme="zine"] .bc-tray-choice-edit:hover { border-color: var(--zine-ink); background: var(--zine-pink-light); color: var(--zine-ink-dark); }
+[data-theme="zine"] .bc-tray-choice-send { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--text-dim); }
+[data-theme="zine"] .bc-tray-choice-sends:hover .bc-tray-choice-send { color: var(--zine-orange-dark); }
+[data-theme="zine"] .bc-tray-edited { font-family: 'Space Mono', monospace; font-size: 9.5px; color: var(--zine-orange-dark); background: color-mix(in srgb, var(--zine-orange) 22%, var(--zine-cream)); }
+[data-theme="zine"] .bc-tray-choice-editing { border: 2px solid var(--zine-pink-dark); background: #fff; box-shadow: 0 0 0 2px var(--zine-pink-light); }
+[data-theme="zine"] .bc-tray-choice-use {
+  border: 1.5px solid var(--zine-ink);
+  border-radius: 3px;
+  background: var(--zine-orange);
+  color: var(--zine-cream);
+  font-family: 'Archivo Black', sans-serif;
+  font-weight: 400;
+  font-size: 10.5px;
+}
+[data-theme="zine"] .bc-tray-below { font-family: 'Space Mono', monospace; font-size: 10.5px; border-top: 1px dashed var(--border-subtle); background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--zine-ink) 8%, var(--zine-cream))); }
+[data-theme="zine"] .bc-tray-foot { border-top: 1px dashed var(--border-subtle); background: color-mix(in srgb, var(--zine-ink) 4%, var(--zine-cream)); font-size: 12.5px; }
+[data-theme="zine"] .bc-tray-pick-first input { accent-color: var(--zine-ink); }
+/* a parked tool call inside the tray is a plain ruled card, not a second boxed one */
+[data-theme="zine"] .bc-tray .bc-pending-card { border: 1.5px solid var(--border-subtle); border-radius: 4px; background: var(--zine-cream); }
+
 /* a question waiting on you is an index card: a pink rule across the top */
 [data-theme="zine"] .signal-card {
   border: 2px solid var(--zine-ink);

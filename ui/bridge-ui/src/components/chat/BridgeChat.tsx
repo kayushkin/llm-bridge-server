@@ -42,7 +42,7 @@ import {
   SessionSettingsPanel,
   useSessionSettings,
 } from './SessionSettings'
-import AwaitingYouBanner from './AwaitingYouBanner'
+import QuestionTray, { type ComposerAnswering } from './QuestionTray'
 import SessionStatusLine, { useStatusSlotContent } from './SessionStatusLine'
 import BudgetBanner from './BudgetBanner'
 import SessionHeader from './SessionHeader'
@@ -698,6 +698,10 @@ export function ThreadPane({
   const [composerFailedAction, setComposerFailedAction] = useState<'stop' | 'resume' | null>(
     null,
   )
+  // What the answer tray wants of the composer, handed up by the tray: null while no
+  // question is on screen. The tray is a sibling of the composer, so this is where the
+  // two meet.
+  const [composerAnswering, setComposerAnswering] = useState<ComposerAnswering | null>(null)
 
   // Resolved ONCE here for the same reason `controls` is. The settings now render in three
   // places — the top bar, the header's details dropdown, and the mobile chrome sheet — and
@@ -996,7 +1000,6 @@ export function ThreadPane({
         <div className="bc-terminal-unavailable" role="note">Terminal: {terminalUnavailableBecause}</div>
       )}
       <BudgetBanner sessionId={id} />
-      {id && <AwaitingYouBanner key={id} sessionId={id} />}
       {/* Portaled into the sheet on a phone, and rendered NOWHERE else — on a desktop these
           same controls are on the top bar, which is the whole point of the merge. Rendering
           both would put two model pickers on screen.
@@ -1010,11 +1013,18 @@ export function ThreadPane({
       {turnsPaneHidden && sessionStatus !== null && (
         <SessionStatusLine status={sessionStatus} onOpenSession={select} />
       )}
+      {/* The answer tray sits on top of the composer and takes it over while a question
+          is on screen: the composer is the tray's text box and its one button sends picks
+          and words together. Keyed by session, so answers being composed, a hidden tray
+          and an open edit never follow the reader into another chat; the composer is not
+          keyed, because a send from a new chat moves this pane onto the session it made. */}
+      {id && <QuestionTray key={id} sessionId={id} onComposerAnswering={setComposerAnswering} />}
       <Composer
         sessionId={id}
         turnRunning={streaming}
         composer={composer}
         onFailedAction={setComposerFailedAction}
+        answering={id ? composerAnswering : null}
       />
     </div>
   )

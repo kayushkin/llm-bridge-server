@@ -14,6 +14,7 @@ import { filesFromPaste, messageWithAttachedFiles, nameForPastedFile } from '../
 import { formatBytes } from '../../toolPayloadPreview'
 import { sentBubblePlacement, sentBubbleText } from '../../composerSentBubble'
 import { useMinimalChrome } from '../minimal/MinimalChromeContext'
+import type { ComposerAnswering } from './QuestionTray'
 
 /** True when the main pointer is a finger, so focusing a text box raises an
  *  on-screen keyboard. */
@@ -48,6 +49,11 @@ interface ComposerProps {
    *  can phrase it ("couldn't stop — still running: …"). null clears the phrasing
    *  when a new action starts. */
   onFailedAction: (action: 'stop' | 'resume' | null) => void
+  /** Set while the answer tray above is open on a question: this box is then
+   *  the tray's text box and the one button sends the picks and the typed words
+   *  together ("Answer"), or moves to the next question ("Next →"). Null, the
+   *  composer sends an ordinary message. */
+  answering?: ComposerAnswering | null
 }
 
 /** Draft + optimistic send for the active (or pending/new) session. Enter sends,
@@ -84,8 +90,16 @@ interface ComposerProps {
  *  emits `msg.SessionPaused`, so the "⏸ paused" label this component used to carry on
  *  its own had never once rendered, and a button behind the same flag would have been
  *  the same dead code with a click handler. `resume()` is LOUD like `stop()` — a
- *  refusal is shown, never swallowed into a fake-revived session. */
-export default function Composer({ sessionId, turnRunning, composer, onFailedAction }: ComposerProps) {
+ *  refusal is shown, never swallowed into a fake-revived session.
+ *
+ *  **While the answer tray is open on a question (`answering`), the button
+ *  answers instead of sending.** There used to be two buttons then — an Answer
+ *  on the question's card that sent the picks with this box's text, and Send
+ *  here, which sent only the text and left the picks behind. One button now
+ *  sends both, and it does not interrupt first: an answer either goes to a tool
+ *  call that is blocked on it or opens the session's next turn, and the server
+ *  decides which. Hiding the tray (Esc) gives Send back. */
+export default function Composer({ sessionId, turnRunning, composer, onFailedAction, answering = null }: ComposerProps) {
   const { send, draft, setDraft, sending, stop, interrupting, resume, resuming, resumable } =
     composer
   const connState = useConnState()
@@ -260,7 +274,55 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
     }
   }
 
+  /** The tray's send: the picks and this box's words go out together. Files
+   *  waiting in the tray below are shared first and named in the words, as a
+   *  send names them; a failed share sends nothing. Next shares nothing, since
+   *  it only moves to another question. */
+  const submitAnswer = async (answer: ComposerAnswering) => {
+    if (!answer.canSubmit || answer.busy || !connected || uploading) return
+    onFailedAction(null)
+    if (answer.action === 'next' || attachments.length === 0) {
+      const typed = draft
+      const sent = await answer.submit(typed)
+      if (sent && typed.trim() !== '') showSentBubble(sentBubbleText(typed, []))
+      return
+    }
+    const toShare = attachments
+    const typed = draft
+    setUploading(true)
+    setAttachError(null)
+    try {
+      const shared: SessionFile[] = []
+      try {
+        if (!sessionId) throw new Error('a question is answered in its session, and none is open')
+        for (const attachment of toShare) {
+          shared.push(await api.shareSessionFile(sessionId, attachment.file, attachment.name))
+        }
+      } catch (error) {
+        const sharedCount = shared.length
+        setAttachError(
+          `${error instanceof Error ? error.message : String(error)}` +
+            (sharedCount > 0 ? ` — ${sharedCount} of ${toShare.length} were shared before it failed, and nothing was sent` : ''),
+        )
+        setAttachments((current) => current.slice(sharedCount))
+        return
+      }
+      for (const attachment of toShare) {
+        if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+      }
+      setAttachments([])
+      const sent = await answer.submit(messageWithAttachedFiles(typed, shared))
+      if (sent) showSentBubble(sentBubbleText(typed, toShare.map((attachment) => attachment.name)))
+    } finally {
+      setUploading(false)
+    }
+  }
+
   const submit = async () => {
+    if (answering) {
+      await submitAnswer(answering)
+      return
+    }
     const hasContent = draft.trim() !== '' || attachments.length > 0
     if (!hasContent || !connected || interrupting || sending || uploading) return
     // Clear the phrasing up front. `error` is now also set by a failed SEND — it
@@ -330,6 +392,10 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       void submit()
+    } else if (e.key === 'Escape' && answering) {
+      // Esc folds the tray to its one line, and this box sends a message again.
+      e.preventDefault()
+      answering.hide()
     }
   }
 
@@ -377,7 +443,7 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
           {attachError && <div className="bc-attach-error">Couldn’t share: {attachError}</div>}
         </div>
       )}
-      <div className="bc-composer">
+      <div className="bc-composer" data-answering={answering ? answering.action : undefined}>
         <input
           ref={filePicker}
           type="file"
@@ -409,26 +475,45 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          placeholder={connected ? 'Send a message...' : 'Waiting for the connection…'}
+          placeholder={!connected ? 'Waiting for the connection…' : (answering?.placeholder ?? 'Send a message...')}
           rows={1}
         />
         <div className="bc-composer-actions">
-          <button
-            className="bc-composer-btn bc-composer-send"
-            onClick={() => void submit()}
-            aria-label={uploading ? 'Sharing…' : 'Send'}
-            disabled={(!draft.trim() && attachments.length === 0) || !connected || interrupting || sending || uploading}
-            title={
-              !connected
-                ? 'Not connected'
-                : turnRunning
-                  ? 'Send (interrupts the running turn first)'
-                  : 'Send'
-            }
-          >
-            <SendIcon />
-            <span className="bc-composer-btn-label">{uploading ? 'Sharing…' : 'Send'}</span>
-          </button>
+          {answering ? (
+            <button
+              className="bc-composer-btn bc-composer-send bc-composer-answer"
+              onClick={() => void submit()}
+              aria-label={uploading ? 'Sharing…' : answering.buttonLabel}
+              disabled={!answering.canSubmit || answering.busy || !connected || uploading}
+              title={
+                !connected
+                  ? 'Not connected'
+                  : answering.action === 'next'
+                    ? 'Keep this answer and go to the next question'
+                    : 'Send your picks and these words as the answer'
+              }
+            >
+              <SendIcon />
+              <span className="bc-composer-btn-label">{uploading ? 'Sharing…' : answering.buttonLabel}</span>
+            </button>
+          ) : (
+            <button
+              className="bc-composer-btn bc-composer-send"
+              onClick={() => void submit()}
+              aria-label={uploading ? 'Sharing…' : 'Send'}
+              disabled={(!draft.trim() && attachments.length === 0) || !connected || interrupting || sending || uploading}
+              title={
+                !connected
+                  ? 'Not connected'
+                  : turnRunning
+                    ? 'Send (interrupts the running turn first)'
+                    : 'Send'
+              }
+            >
+              <SendIcon />
+              <span className="bc-composer-btn-label">{uploading ? 'Sharing…' : 'Send'}</span>
+            </button>
+          )}
           {turnRunning && (
             <button
               className="bc-composer-btn bc-btn-stop"

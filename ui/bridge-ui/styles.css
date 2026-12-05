@@ -1414,31 +1414,236 @@
 .bperm-test-result h4 { margin: 12px 0 6px; font-size: 0.88em; }
 .bperm-pre { background: var(--bg-elevated, var(--bg-surface)); padding: 8px 10px; border-radius: 4px; overflow: auto; font-size: 0.78em; max-height: 320px; margin: 0; }
 
-/* Pending permissions banner — sticky-at-top approval surface for
-   awaiting_resolution HookEvents emitted by bridge_perm. Renders empty
-   when no hooks are pending. */
-.bc-pending-banner {
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 10px 16px; margin: 0;
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg-surface));
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-  position: sticky; top: 0; z-index: 5;
-  /* Cap height so multiple simultaneous questions stay reachable: the banner
-     scrolls internally instead of pushing its Submit/Decline buttons off the
-     bottom of the viewport. overscroll-behavior keeps the scroll from chaining
-     to the transcript underneath. */
-  max-height: 40vh;
-  max-height: 40dvh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+/* The answer tray (`components/chat/QuestionTray.tsx`): one box on top of the
+   composer that holds every question, notice and approval the open session is
+   waiting on a person for. Its body scrolls inside once the tray reaches about
+   half the chat pane (the max-height is set inline from the pane's height), and
+   overscroll-behavior keeps that scroll from chaining to the transcript above. */
+.bc-tray {
+  margin: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text);
+  overflow: hidden;
+  flex: none;
+  font-size: 0.9em;
 }
-.bc-pending-banner-collapsed { padding-top: 4px; padding-bottom: 4px; }
-.bc-pending-banner-toggle {
-  display: flex; gap: 6px; align-items: baseline; align-self: flex-start;
-  padding: 0; border: 0; background: transparent; cursor: pointer;
-  color: var(--text-muted); font: inherit; font-size: 0.78em;
+.bc-tray:focus { outline: none; }
+.bc-tray:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.bc-tray-spacer { flex: 1 1 0; min-width: 0; }
+.bc-tray-head,
+.bc-tray-slim {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 30px; padding: 2px 6px 2px 10px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
+  font-size: 0.82em; font-weight: 700; letter-spacing: 0.03em;
 }
-.bc-pending-banner-toggle:hover { color: var(--text); }
+.bc-tray-head { border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); flex-wrap: wrap; }
+.bc-tray-head-words { text-transform: uppercase; white-space: nowrap; }
+.bc-tray-slim b { text-transform: uppercase; white-space: nowrap; }
+.bc-tray-slim-words {
+  font-weight: 400; letter-spacing: 0; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.bc-tray-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 17px; height: 17px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-on, #fff); font-size: 11px; font-weight: 700;
+}
+.bc-tray-link {
+  flex: none; padding: 2px 4px; border: 0; background: transparent; cursor: pointer;
+  color: var(--text); font: inherit; font-size: 0.95em; font-weight: 600; letter-spacing: 0;
+  text-transform: none; text-decoration: underline dotted; text-underline-offset: 2px; white-space: nowrap;
+}
+.bc-tray-link:hover { color: var(--accent); }
+.bc-tray-link:disabled { opacity: 0.45; cursor: default; }
+.bc-tray-button {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  min-height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg-surface); color: var(--text); cursor: pointer;
+  font: inherit; font-size: 0.95em; font-weight: 600; letter-spacing: 0; text-transform: none;
+}
+.bc-tray-button:hover { border-color: var(--accent); }
+.bc-tray-key {
+  font-family: var(--mono, ui-monospace, monospace); font-size: 10px; font-weight: 700; line-height: 1.3;
+  padding: 0 4px; border: 1px solid var(--text-muted); border-bottom-width: 2px; border-radius: 3px;
+  color: var(--text-muted); background: var(--bg-surface); flex: none;
+}
+.bc-tray-views { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.bc-tray-views button {
+  min-height: 24px; padding: 0 8px; border: 0; border-left: 1px solid var(--border);
+  background: var(--bg-surface); color: var(--text); cursor: pointer;
+  font: inherit; font-size: 0.92em; font-weight: 600; letter-spacing: 0; text-transform: none; white-space: nowrap;
+}
+.bc-tray-views button:first-child { border-left: 0; }
+.bc-tray-views button[aria-pressed='true'] { background: var(--accent); color: var(--accent-on, #fff); }
+
+.bc-tray-body { position: relative; overflow-y: auto; overscroll-behavior: contain; }
+.bc-tray-error { margin: 0; padding: 6px 10px; color: var(--error, #e57373); font-size: 0.9em; }
+.bc-tray-approval { padding: 8px 10px; border-bottom: 1px dashed var(--border); }
+.bc-tray-fold {
+  display: flex; align-items: center; gap: 8px; padding: 2px 10px 2px 0;
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-surface));
+  border-bottom: 1px dashed var(--border);
+}
+.bc-tray-fold-toggle {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; min-height: 28px;
+  padding: 0 0 0 10px; border: 0; background: transparent; cursor: pointer;
+  color: var(--text); font: inherit; text-align: left;
+}
+.bc-tray-fold-toggle b { font-size: 0.82em; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; }
+.bc-tray-fold-caret { width: 10px; font-size: 10px; flex: none; }
+.bc-tray-fold-words { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.bc-tray-notice {
+  display: flex; align-items: flex-start; gap: 9px; padding: 6px 10px;
+  border-bottom: 1px dashed var(--border);
+}
+.bc-tray-notice-words { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.bc-tray-notice-tag {
+  flex: none; margin-top: 2px; padding: 1px 5px; border-radius: 3px;
+  font-family: var(--mono, ui-monospace, monospace); font-size: 10px; font-weight: 700; text-transform: uppercase;
+  background: color-mix(in srgb, var(--text) 12%, var(--bg-surface)); color: var(--text);
+}
+.bc-tray-notice-tag-warn { background: var(--warning-bg, color-mix(in srgb, var(--warning) 22%, var(--bg-surface))); color: var(--warning); }
+.bc-tray-notice-clear {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 24px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg-surface); color: var(--text); cursor: pointer; font: inherit;
+}
+.bc-tray-notice-clear:hover { border-color: var(--accent); color: var(--accent); }
+.bc-tray-notice-clear:disabled { opacity: 0.45; cursor: default; }
+.bc-tray-detail { color: var(--text-muted); font-size: 0.92em; max-height: 4.6em; overflow: auto; }
+.bc-tray-detail > :first-child { margin-top: 2px; }
+.bc-tray-detail > :last-child { margin-bottom: 0; }
+
+.bc-tray-tabs { display: flex; padding: 7px 10px 0; min-width: 0; }
+.bc-tray-tab {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto;
+  min-height: 26px; padding: 0 10px; border: 1px solid var(--border); border-left-width: 0;
+  background: var(--bg-surface); color: var(--text-muted); cursor: pointer; font: inherit; font-size: 0.92em;
+  white-space: nowrap; overflow: hidden;
+}
+.bc-tray-tab:first-child { border-left-width: 1px; border-radius: 4px 0 0 4px; }
+.bc-tray-tab:last-child { border-radius: 0 4px 4px 0; }
+.bc-tray-tab-number { font-family: var(--mono, ui-monospace, monospace); font-size: 0.85em; font-weight: 700; flex: none; }
+.bc-tray-tab-words { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bc-tray-tab i { font-style: normal; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 2 auto; }
+.bc-tray-tab-answered { color: var(--text); }
+.bc-tray-tab-answered .bc-tray-tab-number { color: var(--success, #4caf50); }
+.bc-tray-tab-current { background: var(--accent); color: var(--accent-on, #fff); font-weight: 700; }
+.bc-tray-tab-current .bc-tray-tab-number { color: inherit; }
+
+.bc-tray-question { padding: 8px 10px 9px; border-top: 1px dashed var(--border); }
+.bc-tray-question:first-child,
+.bc-tray-tabs + .bc-tray-question { border-top: 0; }
+.bc-tray-question-title { display: flex; align-items: baseline; gap: 7px; font-weight: 700; font-size: 1.04em; }
+.bc-tray-question-title small { font-weight: 400; color: var(--text-muted); font-size: 0.85em; white-space: nowrap; }
+.bc-tray-question-words { min-width: 0; overflow-wrap: anywhere; }
+.bc-tray-question-skip { margin-left: auto; }
+.bc-tray-number {
+  flex: none; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+  background: var(--text); color: var(--bg-surface);
+  font-family: var(--mono, ui-monospace, monospace); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+}
+.bc-tray-number-answered { background: var(--success, #4caf50); }
+.bc-tray-typed-below,
+.bc-tray-words-put-away { margin: 4px 0 0; color: var(--text-muted); font-size: 0.92em; }
+.bc-tray-words-put-away { display: flex; align-items: baseline; gap: 8px; }
+.bc-tray-words-put-away span { min-width: 0; overflow-wrap: anywhere; font-style: italic; color: var(--text); }
+.bc-tray-own-box {
+  display: block; width: 100%; box-sizing: border-box; min-height: 34px; margin-top: 5px; padding: 0 10px;
+  border: 1px dashed var(--text-muted); border-radius: 4px;
+  background: var(--bg-surface); color: var(--text); font: inherit;
+}
+.bc-tray-own-box:not(:placeholder-shown) { border-style: solid; }
+.bc-tray-own-box:focus { outline: none; border-color: var(--accent); border-style: solid; }
+
+/* A choice row. The row is the button; the pencil, the send mark and the number
+   key sit inside it at the right, clear of the pane's edge. */
+.bc-tray-choice {
+  display: flex; align-items: center; gap: 6px; min-height: 34px; margin-top: 5px; padding: 0 8px 0 0;
+  border: 1px solid var(--border); border-radius: 5px; background: var(--bg-surface);
+}
+.bc-tray-choice-main {
+  display: flex; align-items: center; gap: 9px; flex: 1 1 0; min-width: 0; min-height: 32px; padding: 3px 0 3px 9px;
+  border: 0; background: transparent; color: var(--text); cursor: pointer; font: inherit; text-align: left;
+}
+.bc-tray-choice-main:disabled { cursor: default; opacity: 0.6; }
+.bc-tray-choice-label { min-width: 0; overflow-wrap: anywhere; }
+.bc-tray-choice-detail { color: var(--text-muted); font-size: 0.9em; min-width: 0; overflow-wrap: anywhere; }
+.bc-tray-choice:hover { border-color: var(--accent); }
+.bc-tray-choice-sends:hover { background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface)); }
+.bc-tray-choice-picked {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
+}
+.bc-tray-choice-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 15px; height: 15px; border: 2px solid var(--text); background: var(--bg-surface);
+  font-size: 11px; line-height: 1;
+}
+.bc-tray-choice-mark-radio { border-radius: 50%; }
+.bc-tray-choice-mark-box { border-radius: 3px; }
+.bc-tray-choice-picked .bc-tray-choice-mark-radio::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text); }
+.bc-tray-choice-picked .bc-tray-choice-mark-box { background: var(--text); color: var(--bg-surface); }
+.bc-tray-choice-edit {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg-surface); color: var(--text); cursor: pointer;
+}
+.bc-tray-choice-edit svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bc-tray-choice-edit:hover { border-color: var(--accent); color: var(--accent); }
+.bc-tray-choice-edit:disabled { opacity: 0.45; cursor: default; }
+.bc-tray-choice-send { flex: none; color: var(--text-muted); font-size: 0.8em; font-weight: 700; white-space: nowrap; }
+.bc-tray-choice-sends:hover .bc-tray-choice-send { color: var(--accent); }
+.bc-tray-choice-sends:hover .bc-tray-choice-send::before { content: 'send '; }
+/* The number keys pick only while the focus is inside the tray (elsewhere they
+   switch panes), so the hints are faint until it is. */
+.bc-tray-number-key { opacity: 0.4; }
+.bc-tray:focus-within .bc-tray-number-key { opacity: 1; }
+.bc-tray-edited {
+  flex: none; padding: 1px 5px; border-radius: 3px;
+  font-family: var(--mono, ui-monospace, monospace); font-size: 10px; font-weight: 700; text-transform: uppercase;
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg-surface)); color: var(--accent);
+}
+.bc-tray-choice-editing {
+  padding: 0 5px 0 9px; gap: 8px;
+  border: 2px solid var(--accent); background: var(--bg-surface);
+}
+.bc-tray-choice-field {
+  flex: 1 1 0; min-width: 0; min-height: 30px; padding: 0;
+  border: 0; background: transparent; color: var(--text); font: inherit;
+}
+.bc-tray-choice-field:focus { outline: none; }
+.bc-tray-choice-use {
+  flex: none; min-height: 24px; padding: 0 9px; border: 1px solid var(--accent); border-radius: 4px;
+  background: var(--accent); color: var(--accent-on, #fff); cursor: pointer;
+  font: inherit; font-size: 0.82em; font-weight: 700; text-transform: uppercase; white-space: nowrap;
+}
+.bc-tray-choice-use:disabled { opacity: 0.45; cursor: default; }
+
+.bc-tray-below {
+  padding: 3px 0 4px; border-top: 1px dashed var(--border); text-align: center;
+  font-family: var(--mono, ui-monospace, monospace); font-size: 0.78em; font-weight: 700; color: var(--text-muted);
+  background: color-mix(in srgb, var(--text) 6%, var(--bg-surface));
+}
+.bc-tray-foot {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 10px;
+  border-top: 1px dashed var(--border); color: var(--text-muted); font-size: 0.9em;
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-surface));
+}
+.bc-tray-foot b { color: var(--text); }
+.bc-tray-pick-first { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; cursor: pointer; }
+.bc-tray-pick-first input { margin: 0; accent-color: var(--accent); }
+.bc-tray-sends { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-tray-sends-words { font-style: italic; color: var(--text); }
+.bc-tray-send-error { border-top: 1px dashed var(--border); }
+@media (max-width: 640px) {
+  .bc-tray { margin: 0 8px; }
+  .bc-tray-choice-edit, .bc-tray-notice-clear { width: 34px; height: 30px; }
+}
+
 .bc-pending-card {
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
   border-radius: 6px; padding: 10px 12px; background: var(--bg-elevated, var(--bg-surface));

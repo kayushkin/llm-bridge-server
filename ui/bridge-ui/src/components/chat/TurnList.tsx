@@ -678,10 +678,10 @@ export default function TurnList({
   }, [sessionId, lastChildIndex, entries, followingTheEnd, setFollowingTheEnd])
 
   // The pane changing size is not the transcript changing, so the effect above never
-  // sees it. The "Waiting on you" banner below the pane is what does it most: a
-  // question arriving, its card growing, or the banner being opened again takes
-  // height from this pane, virtua keeps the scroll offset, and the last lines sink
-  // under the banner until the next event lands. A reader following the end keeps
+  // sees it. The answer tray below the pane is what does it most: a question
+  // arriving, a choice being edited, or the tray being shown again takes height
+  // from this pane, virtua keeps the scroll offset, and the last lines sink
+  // under the tray until the next event lands. A reader following the end keeps
   // it in view; one scrolled up is left alone.
   //
   // Watches the scrolling element itself, so the status slot taking a line from it

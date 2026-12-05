@@ -1386,13 +1386,13 @@
 
    Rendered in three places today — the question dropdown above, the
    `SessionSignals` mount inside the ref-chip session panel, and
-   `AwaitingYouBanner` at the top of the chat pane, which is where the open
-   session's own questions are answered.
+   the answer tray (`QuestionTray`) on top of the composer, which is where the open
+   session's own questions are answered and which draws them itself.
    =========================================================================== */
 
 /* One line of chrome on a permission card, and the only rule here in bridge-ui's
    `bc-pending-*` namespace. It lives in dash because dash is the only thing that
-   emits it: `AwaitingYouBanner` says on a parked question with no signal record
+   emits it: `QuestionTray` says on a parked question with no signal record
    that it can be allowed or denied but not answered. bridge-ui's own banner has
    no such case, so putting the rule in its stylesheet would be styling a class
    nothing there renders. */
