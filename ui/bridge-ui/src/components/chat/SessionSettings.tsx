@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   useActiveSession,
   usePendingSession,
@@ -11,6 +11,7 @@ import {
   type useSessionControls,
 } from '@kayushkin/chat-core'
 import type { NewSessionTarget } from './useNewSessionTarget'
+import { shownSettingValue, type PendingSettingPick } from './sessionSettingPick'
 import styles from './Chat.module.css'
 
 /** The session controls, as the parent resolved them. See the note on `useSessionSettings`. */
@@ -98,18 +99,18 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   const { info } = useSessionInfo(id)
 
   // Model & effort are LIVE changes on an existing session (POST /config via setConfig).
-  // Seed the selects from the session's current harnessConfig so they reflect what is in
-  // effect, then hold the choice locally so the control stays responsive before the config
-  // refetch lands. setConfig is LOUD (it rethrows on any non-2xx); the rejection is
-  // swallowed here only so a refused change does not become an unhandled rejection — it
-  // still surfaces through `controls.error`, and the select never advances to a value the
-  // server rejected.
+  // The selects show the session's saved harnessConfig. A pick is held only while its
+  // request is out, and only on the session it was made on (`shownSettingValue`); when the
+  // server answers, chat-core has put what it saved into that harnessConfig, so dropping
+  // the pick shows the accepted value, or the saved one after a refusal. setConfig is LOUD
+  // (it rethrows on any non-2xx); the rejection is swallowed here only so a refused change
+  // does not become an unhandled rejection — it still surfaces through `controls.error`.
   const configuredModel = managed?.harnessConfig?.model ?? ''
   const configuredEffort = managed?.harnessConfig?.effort ?? ''
-  const [model, setModel] = useState('')
-  const [effort, setEffort] = useState('')
-  useEffect(() => { setModel(configuredModel) }, [configuredModel])
-  useEffect(() => { setEffort(configuredEffort) }, [configuredEffort])
+  const [modelPick, setModelPick] = useState<PendingSettingPick | null>(null)
+  const [effortPick, setEffortPick] = useState<PendingSettingPick | null>(null)
+  const model = shownSettingValue(modelPick, id, configuredModel)
+  const effort = shownSettingValue(effortPick, id, configuredEffort)
 
   const hasLiveSession = !!id && !!summary
 
@@ -141,8 +142,14 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
       remember({ model: next })
       return
     }
-    setModel(next)
-    void setConfig({ model: next }).then(() => remember({ model: next })).catch(() => {})
+    if (!id) return
+    const pick: PendingSettingPick = { sessionId: id, value: next }
+    setModelPick(pick)
+    void setConfig({ model: next })
+      .then(() => remember({ model: next }))
+      .catch(() => {})
+      // Only this pick is dropped: a later one made while this request was out stays.
+      .finally(() => setModelPick((current) => (current === pick ? null : current)))
   }
   const chooseEffort = (next: string) => {
     if (isPending) {
@@ -150,8 +157,13 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
       remember({ effort: next })
       return
     }
-    setEffort(next)
-    void setConfig({ effort: next }).then(() => remember({ effort: next })).catch(() => {})
+    if (!id) return
+    const pick: PendingSettingPick = { sessionId: id, value: next }
+    setEffortPick(pick)
+    void setConfig({ effort: next })
+      .then(() => remember({ effort: next }))
+      .catch(() => {})
+      .finally(() => setEffortPick((current) => (current === pick ? null : current)))
   }
 
   return {
