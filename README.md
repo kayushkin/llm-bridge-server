@@ -267,6 +267,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sessions/{id}/messages/raw` | History with nothing left out, about ten times larger | owner |
 | `POST` | `/sessions/{id}/mode` | Switch between events mode and pty mode | owner |
 | `PUT` | `/sessions/{id}/permission-mode` | `ask`, `auto` or `bypass` for this session | operator |
+| `GET` | `/sessions/{id}/placement` | Where the session was started, every machine weighed, and why | owner |
 | `POST` | `/sessions/{id}/rename` | Set the title | owner |
 | `POST` | `/sessions/{id}/resume` | Restart a stopped session with its history | owner |
 | `POST` | `/sessions/{id}/send` | Send a message | owner |
@@ -391,6 +392,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/folders` | Create one | operator |
 | `DELETE` | `/folders/{name}` | Delete one | operator |
 | `PUT` | `/folders/{name}` | Rename one | operator |
+| `GET` | `/placement-needs` | The needs a new session may name so the server picks a machine that meets them | principal |
 | `GET` | `/session-taxonomy` | The types and purposes a session may carry, and the reasons its state may change for | principal |
 | `GET` | `/session-taxonomy/report` | Sessions whose labels break that vocabulary | operator |
 | `GET` | `/source-folders` | Which folder each session `source` files into | operator |

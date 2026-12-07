@@ -61,7 +61,7 @@ func TestASessionAgentCreatesItsDelegateWithItsPostingToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authenticatedDelegate: %v", err)
 	}
-	if _, err := d.createSession(context.Background(), "claude_code", "", "", "delegate", "hello", map[string]any{}, true); err != nil {
+	if _, err := d.createSession(context.Background(), delegateSessionSettings{harness: "claude_code", purpose: "delegate"}, "hello", map[string]any{}, true); err != nil {
 		t.Fatalf("createSession: %v", err)
 	}
 	if fake.createdWithBearer != "posting-token-value" {
@@ -83,7 +83,7 @@ func TestAPrincipalTheServerRefusesIsReportedVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authenticatedDelegate: %v", err)
 	}
-	_, err = d.createSession(context.Background(), "claude_code", "", "", "delegate", "hello", map[string]any{}, true)
+	_, err = d.createSession(context.Background(), delegateSessionSettings{harness: "claude_code", purpose: "delegate"}, "hello", map[string]any{}, true)
 	if err == nil || !strings.Contains(err.Error(), "delegate_principal_mismatch") {
 		t.Fatalf("err = %v, want the server's delegate_principal_mismatch", err)
 	}
@@ -98,7 +98,7 @@ func TestAServiceTokenIsSentWithThePrincipalItActsAs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authenticatedDelegate: %v", err)
 	}
-	if _, err := d.createSession(context.Background(), "claude_code", "", "", "delegate", "hello", map[string]any{}, true); err != nil {
+	if _, err := d.createSession(context.Background(), delegateSessionSettings{harness: "claude_code", purpose: "delegate"}, "hello", map[string]any{}, true); err != nil {
 		t.Fatalf("createSession: %v", err)
 	}
 	if fake.createdWithToken != "service-token-value" || fake.createdAsHeader != "principal_000001" {

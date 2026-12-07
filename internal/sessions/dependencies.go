@@ -93,4 +93,7 @@ type Service struct {
 	StartsWaitingForMemory sync.Map
 	RenamesInFlight        sync.Map
 	RestartDrain           RestartDrainState
+	// LocalToolchains keeps what a login shell on this machine finds, for
+	// placement (placement.go).
+	LocalToolchains localToolchains
 }

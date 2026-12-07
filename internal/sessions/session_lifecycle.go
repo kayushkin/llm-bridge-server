@@ -331,7 +331,7 @@ func (s *Service) autoResume(sess store.Session) {
 	}
 	if sess.InstanceID == "" {
 		// Every code path that creates a session populates instance_id (see
-		// HandleCreateSession; resolveInstance fails the request otherwise).
+		// HandleCreateSession; placement or namedInstance fails the request otherwise).
 		// Discovered sessions can land with instance_id="" if no local instance
 		// is enabled for their harness — those should never reach `running`,
 		// so getting here means a real invariant break we want to see.

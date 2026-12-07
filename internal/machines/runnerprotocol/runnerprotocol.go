@@ -141,6 +141,19 @@ type RunnerHello struct {
 	// server has not acknowledged. The server answers each in its Welcome,
 	// under Adopt or Release.
 	HeldSessions []RunnerHeldSession `json:"held_sessions,omitempty"`
+	// Toolchains are the build tools a login shell on this machine finds
+	// (package toolchains), so the server can place a session that needs one.
+	// An empty list means it looked and found none; null or absent means it
+	// did not look: its detection failed, or it was built before 2026-12-07.
+	Toolchains []Toolchain `json:"toolchains"`
+}
+
+// Toolchain is one build tool a login shell on a machine finds.
+type Toolchain struct {
+	// Name is the command, one of toolchains.Names.
+	Name string `json:"name"`
+	// Path is where the login shell found it.
+	Path string `json:"path"`
 }
 
 // RunnerHeldSession is one spawn a runner kept across a lost connection.

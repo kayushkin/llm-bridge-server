@@ -510,9 +510,8 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 		return nil, sessionanswer.PlainText(http.StatusServiceUnavailable, "harness-store not configured")
 	}
 
-	inst, err := resolveInstance(s.HarnessStore(), req.InstanceID, h)
-	if err != nil {
-		return nil, sessionanswer.PlainText(err.status, err.message)
+	if answer, ok := checkPlacementNeeds(req); !ok {
+		return nil, answer
 	}
 
 	// Who the session is started as. Optional; when given it must be a
@@ -624,6 +623,24 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 		managerSession = parent
 	}
 
+	// Where it runs: the instance the creator named, or the one placement
+	// picks (placement.go).
+	var inst *msg.Instance
+	var placement msg.SessionPlacement
+	if req.InstanceID != "" {
+		named, err := namedInstance(s.HarnessStore(), req.InstanceID, h)
+		if err != nil {
+			return nil, sessionanswer.PlainText(err.status, err.message)
+		}
+		inst, placement = named, callerPlacement(named)
+	} else {
+		placed, decided, answer, ok := s.placeNewSession(ctx, h, req.PlacementNeeds, managerSession, creatorSubject)
+		if !ok {
+			return nil, answer
+		}
+		inst, placement = placed, decided
+	}
+
 	// Caller-minted session id: workers (autoworker, scheduler, dispatcher)
 	// pass their own session_id so they can persist a kanban link or queue
 	// row before the create round-trip returns. Empty = bridge mints
@@ -712,6 +729,10 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 			return nil, sessionanswer.JSONError(http.StatusInternalServerError, "session_starter_not_recorded", err.Error())
 		}
 	}
+	placement.SessionID = sess.SessionID
+	if err := s.Store.RecordSessionPlacement(placement); err != nil {
+		return nil, sessionanswer.JSONError(http.StatusInternalServerError, "session_placement_not_recorded", err.Error())
+	}
 	if err := s.Store.CreateSession(sess); err != nil {
 		return nil, sessionanswer.PlainText(http.StatusInternalServerError, err.Error())
 	}
@@ -746,35 +767,20 @@ type httpErr struct {
 	message string
 }
 
-// resolveInstance picks the harness instance that a session should run on.
-// Callers pass an explicit instance_id or "" to auto-pick any enabled instance
-// for the given harness type. Returns an error suitable for http.Error when
-// no usable instance is found.
-func resolveInstance(hs *machines.Store, instanceID string, h msg.Harness) (*msg.Instance, *httpErr) {
-	if instanceID != "" {
-		inst, err := hs.GetInstance(instanceID)
-		if err != nil {
-			return nil, &httpErr{http.StatusNotFound, "instance not found"}
-		}
-		if !inst.Enabled {
-			return nil, &httpErr{http.StatusServiceUnavailable, "instance is disabled"}
-		}
-		if inst.HarnessType != h {
-			return nil, &httpErr{http.StatusBadRequest, fmt.Sprintf("instance is for %s, not %s", inst.HarnessType, h)}
-		}
-		return inst, nil
-	}
-
-	instances, err := hs.ListInstancesByHarness(h)
+// namedInstance reads the instance a creator named and checks it can run a
+// session of the harness. An empty instance_id goes to placement instead.
+func namedInstance(hs *machines.Store, instanceID string, h msg.Harness) (*msg.Instance, *httpErr) {
+	inst, err := hs.GetInstance(instanceID)
 	if err != nil {
-		return nil, &httpErr{http.StatusInternalServerError, err.Error()}
+		return nil, &httpErr{http.StatusNotFound, "instance not found"}
 	}
-	for i := range instances {
-		if instances[i].Enabled {
-			return &instances[i], nil
-		}
+	if !inst.Enabled {
+		return nil, &httpErr{http.StatusServiceUnavailable, "instance is disabled"}
 	}
-	return nil, &httpErr{http.StatusServiceUnavailable, fmt.Sprintf("no enabled instance for harness: %s", h)}
+	if inst.HarnessType != h {
+		return nil, &httpErr{http.StatusBadRequest, fmt.Sprintf("instance is for %s, not %s", inst.HarnessType, h)}
+	}
+	return inst, nil
 }
 
 func (s *Service) HandleRenameSession(w http.ResponseWriter, r *http.Request) {

@@ -17,6 +17,7 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/toolchains"
 )
 
 // seedTickInterval is the runner-side backstop polling cadence. The
@@ -227,6 +228,13 @@ func (c *Client) runOnce(ctx context.Context) error {
 		c.diskUsage.SetHelper("")
 	}
 
+	toolchainsFound, err := toolchains.Detect(ctx)
+	if err != nil {
+		log.Printf("[runner] ERROR: reporting no toolchains, so no session that needs one is placed here: %v", err)
+	} else {
+		log.Printf("[runner] toolchains a login shell finds: %v", toolchainsFound)
+	}
+
 	log.Printf("[runner] dialing %s", wsURL)
 	conn, _, err := dialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
@@ -248,6 +256,7 @@ func (c *Client) runOnce(ctx context.Context) error {
 			DiskUsage:          diskUsageTool,
 			ProtocolVersion:    runnerprotocol.CurrentProtocolVersion,
 			HeldSessions:       c.registry.HeldSessions(),
+			Toolchains:         toolchainsFound,
 		},
 	}
 	if err := writeJSON(conn, hello); err != nil {

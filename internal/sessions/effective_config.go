@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
 	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/harnessconfig"
@@ -622,13 +623,24 @@ func (s *Service) HandleDryRunEffectiveConfig(w http.ResponseWriter, r *http.Req
 		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_harness", "harness is required (or an instance_id to take it from)")
 		return
 	}
-	inst, herr := resolveInstance(s.HarnessStore(), subject.InstanceID, subject.Harness)
-	if herr != nil {
-		httpjson.WriteJSONError(w, herr.status, "instance_unresolvable", herr.message)
-		return
-	}
-	if subject.InstanceID == "" {
-		origins[msg.EffectiveSettingInstance] = inputOrigin{Layer: msg.EffectiveLayerRequest, Detail: "the one enabled instance of the harness, chosen because the caller named none"}
+	var inst *msg.Instance
+	if subject.InstanceID != "" {
+		named, herr := namedInstance(s.HarnessStore(), subject.InstanceID, subject.Harness)
+		if herr != nil {
+			httpjson.WriteJSONError(w, herr.status, "instance_unresolvable", herr.message)
+			return
+		}
+		inst = named
+	} else {
+		// Placement as POST /sessions runs it for a creator that names no
+		// instance, no needs and no manager session.
+		placed, placement, answer, ok := s.placeNewSession(ctx, subject.Harness, nil, nil, grantcheck.Subject{PrincipalID: subject.PrincipalID})
+		if !ok {
+			answer.Write(w)
+			return
+		}
+		inst = placed
+		origins[msg.EffectiveSettingInstance] = inputOrigin{Layer: msg.EffectiveLayerRequest, Detail: "placement chose it, because the caller named none: " + placement.Reason}
 	}
 	subject.InstanceID = inst.ID
 

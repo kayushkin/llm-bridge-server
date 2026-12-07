@@ -180,6 +180,13 @@ type RunnerConnection struct {
 	closedSignal     chan struct{}
 }
 
+// SessionCount is how many sessions this runner is running for the server.
+func (c *RunnerConnection) SessionCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.sessions)
+}
+
 // MachineName getter for external use.
 // (Field is exported but accessor reads better at call sites.)
 func (c *RunnerConnection) Name() string { return c.MachineName }

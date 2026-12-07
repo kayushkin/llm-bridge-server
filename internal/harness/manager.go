@@ -649,6 +649,20 @@ func (m *Manager) Get(sessionID string) HarnessProcess {
 	return m.processes[sessionID]
 }
 
+// LocalProcessCount is how many harness processes run on this server's own
+// machine: every process the manager holds that is not a runner's.
+func (m *Manager) LocalProcessCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	count := 0
+	for _, process := range m.processes {
+		if _, remote := process.(*RunnerProcess); !remote {
+			count++
+		}
+	}
+	return count
+}
+
 // Stop sends interrupt signal to pause session.
 func (m *Manager) Stop(sessionID string) error {
 	proc := m.Get(sessionID)

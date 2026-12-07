@@ -99,6 +99,7 @@ func main() {
 		server      = flag.String("server", envOr("LLMBRIDGE_SERVER", defaultServer), "llm-bridge-server base URL")
 		harness     = flag.String("harness", defaultHarness, "harness to run the delegate on")
 		instance    = flag.String("instance", os.Getenv("LLMBRIDGE_INSTANCE"), "harness instance id (defaults to the server's default instance)")
+		needs       = flag.String("needs", "", "comma-separated needs the delegate's machine must meet, e.g. rust,gpu; with -instance empty the server places every delegate, and with needs it picks a machine that meets them. GET /placement-needs lists them")
 		manager     = flag.String("manager-session", os.Getenv("LLM_BRIDGE_SESSION_ID"), "bridge session id the delegate sits under in the session tree (defaults to the session this command runs in)")
 		purpose     = flag.String("purpose", msg.PurposeDelegate, "session purpose — a registered slug, not a description of the task (see -list-purposes)")
 		timeout     = flag.Duration("timeout", defaultTimeout, "give up if the turn has not finished within this duration")
@@ -167,6 +168,12 @@ func main() {
 		fatal("%v", err)
 	}
 
+	placementNeeds := parsePlacementNeeds(*needs)
+	if len(placementNeeds) > 0 && *instance != "" {
+		fatal("-needs lets the server pick the machine, so -instance (or LLMBRIDGE_INSTANCE) must be empty; it is %q", *instance)
+	}
+	settings := delegateSessionSettings{harness: *harness, instance: *instance, managerSessionID: *manager, purpose: *purpose, placementNeeds: placementNeeds}
+
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, *timeout)
@@ -188,7 +195,7 @@ func main() {
 			fatal("%v", err)
 		}
 	}
-	sessionID, err := agent.createSession(ctx, *harness, *instance, *manager, *purpose, prompt, recordedHarnessConfig, videoDirectory == "")
+	sessionID, err := agent.createSession(ctx, settings, prompt, recordedHarnessConfig, videoDirectory == "")
 	if err != nil {
 		fatal("create delegate session: %v", err)
 	}
@@ -207,7 +214,7 @@ func main() {
 				fatal("remove the unused browser video folder: %v", err)
 			}
 			videoDirectory = ""
-			sessionID, err = agent.createSession(ctx, *harness, *instance, *manager, *purpose, prompt, harnessConfig, true)
+			sessionID, err = agent.createSession(ctx, settings, prompt, harnessConfig, true)
 			if err != nil {
 				fatal("create delegate session: %v", err)
 			}
@@ -329,18 +336,38 @@ func (d *delegate) do(req *http.Request) (*http.Response, error) {
 	return d.client.Do(req)
 }
 
-func (d *delegate) createSession(ctx context.Context, harness, instance, managerSessionID, purpose, prompt string, harnessConfig map[string]any, autoStart bool) (string, error) {
+// delegateSessionSettings is what the flags say about the delegate session
+// itself.
+type delegateSessionSettings struct {
+	harness, instance, managerSessionID, purpose string
+	placementNeeds                               []msg.PlacementNeed
+}
+
+// parsePlacementNeeds splits -needs; the server checks each against its
+// vocabulary and names any it does not know.
+func parsePlacementNeeds(flagValue string) []msg.PlacementNeed {
+	var needs []msg.PlacementNeed
+	for _, need := range strings.Split(flagValue, ",") {
+		if need = strings.TrimSpace(need); need != "" {
+			needs = append(needs, msg.PlacementNeed(need))
+		}
+	}
+	return needs
+}
+
+func (d *delegate) createSession(ctx context.Context, settings delegateSessionSettings, prompt string, harnessConfig map[string]any, autoStart bool) (string, error) {
 	cfg, err := json.Marshal(harnessConfig)
 	if err != nil {
 		return "", fmt.Errorf("marshal harness config: %w", err)
 	}
 	body, err := json.Marshal(msg.CreateSessionRequest{
-		Harness:          msg.Harness(harness),
-		InstanceID:       instance,
-		ManagerSessionID: managerSessionID,
+		Harness:          msg.Harness(settings.harness),
+		InstanceID:       settings.instance,
+		PlacementNeeds:   settings.placementNeeds,
+		ManagerSessionID: settings.managerSessionID,
 		DisplayName:      displayName(prompt),
 		Type:             msg.SessionTypeAutonomous,
-		Purpose:          purpose,
+		Purpose:          settings.purpose,
 		Origin:           "bridge-agent",
 		AutoStart:        autoStart,
 		HarnessConfig:    cfg,

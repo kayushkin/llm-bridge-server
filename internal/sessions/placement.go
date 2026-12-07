@@ -1,0 +1,403 @@
+package sessions
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/toolchains"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
+	"github.com/kayushkin/llm-bridge/msg"
+)
+
+// Placement: where a session starts when its creator names no instance.
+//
+// The rules, in order:
+//   - A session that names needs goes to the runner machine with the most free
+//     memory among those that meet them all, and to this server's own machine
+//     only when no runner machine does. Rust builds and GPU work are what the
+//     other machines are for.
+//   - A session that names none starts on its manager session's machine, so a
+//     delegate works beside the session that drives it.
+//   - Otherwise it starts on this server's own machine: another machine
+//     cannot yet run an ordinary session, since the repos, tools and services
+//     a session uses are here.
+//
+// Every decision is recorded (session_placements) with each machine weighed
+// and why it was or was not taken.
+
+// placementReadingFreshness is how old a machine's newest reading may be and
+// still count: a runner sends one a minute.
+const placementReadingFreshness = 3 * time.Minute
+
+// localToolchainsLifetime is how long this machine's own toolchain list is
+// reused before a login shell is asked again.
+const localToolchainsLifetime = 10 * time.Minute
+
+// placementOption is one machine placement weighs, with the facts its rules
+// read.
+type placementOption struct {
+	instance    msg.Instance
+	machineName string
+	local       bool
+	// cannotPlace says why the machine can never take a placed session (an
+	// SSH machine), or is empty.
+	cannotPlace string
+	connected   bool
+	// toolchains is nil when the machine did not report them.
+	toolchains []runnerprotocol.Toolchain
+	// reading is the newest machine reading when it is fresh, else nil.
+	reading *msg.MachineStats
+	// availableMemoryBytes is negative when not known.
+	availableMemoryBytes int64
+	sessions             int
+	// refusedByGrants says why the principal's grants refuse the machine, or
+	// is empty.
+	refusedByGrants string
+}
+
+// whyNot says why the option cannot take a session with these needs, or is
+// empty when it can.
+func (option placementOption) whyNot(needs []msg.PlacementNeed) string {
+	switch {
+	case option.cannotPlace != "":
+		return option.cannotPlace
+	case option.refusedByGrants != "":
+		return option.refusedByGrants
+	case !option.connected:
+		return "its runner is not connected"
+	}
+	for _, need := range needs {
+		if why := option.whyNotFor(need); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+func (option placementOption) whyNotFor(need msg.PlacementNeed) string {
+	switch need {
+	case msg.PlacementNeedRust:
+		if option.toolchains == nil {
+			return "it reported no toolchains: its detection failed, or its runner predates toolchain reports"
+		}
+		if !toolchains.Has(option.toolchains, toolchains.Cargo) {
+			return "a login shell there finds no cargo"
+		}
+	case msg.PlacementNeedGPU:
+		if option.reading == nil {
+			return fmt.Sprintf("it sent no machine reading in the last %s", placementReadingFreshness)
+		}
+		if !readingHasNVIDIAGPU(*option.reading) {
+			return "its newest reading shows no NVIDIA GPU"
+		}
+	case msg.PlacementNeedLargeMemory:
+		if option.availableMemoryBytes < 0 {
+			return "its free memory is not known"
+		}
+		if option.availableMemoryBytes < msg.PlacementLargeMemoryBytes {
+			return fmt.Sprintf("%.1f GiB free, under the %d GiB a large-memory session needs",
+				float64(option.availableMemoryBytes)/(1<<30), msg.PlacementLargeMemoryBytes>>30)
+		}
+	default:
+		return fmt.Sprintf("this server does not know the need %q", need)
+	}
+	return ""
+}
+
+// readingHasNVIDIAGPU: the need is CUDA, which only NVIDIA's cards run, and
+// nvidia-smi names its cards with the vendor first.
+func readingHasNVIDIAGPU(reading msg.MachineStats) bool {
+	for _, gpu := range reading.GPUs {
+		if strings.HasPrefix(gpu.Name, "NVIDIA") {
+			return true
+		}
+	}
+	return false
+}
+
+func (option placementOption) candidate(whyNot string) msg.PlacementCandidate {
+	reason := whyNot
+	if reason == "" {
+		reason = "could take it"
+	}
+	return msg.PlacementCandidate{
+		MachineID:            option.instance.MachineID,
+		MachineName:          option.machineName,
+		InstanceID:           option.instance.ID,
+		Eligible:             whyNot == "",
+		Reason:               reason,
+		AvailableMemoryBytes: max(option.availableMemoryBytes, 0),
+		Sessions:             option.sessions,
+	}
+}
+
+// placementDecision is what decidePlacement chose. chosen is negative when no
+// machine could take the session.
+type placementDecision struct {
+	chosen     int
+	reason     string
+	candidates []msg.PlacementCandidate
+}
+
+// decidePlacement applies the rules above to the options, in their order.
+func decidePlacement(needs []msg.PlacementNeed, managerMachineID string, options []placementOption) placementDecision {
+	decision := placementDecision{chosen: -1, candidates: make([]msg.PlacementCandidate, 0, len(options))}
+	var eligible []int
+	for index, option := range options {
+		whyNot := option.whyNot(needs)
+		decision.candidates = append(decision.candidates, option.candidate(whyNot))
+		if whyNot == "" {
+			eligible = append(eligible, index)
+		}
+	}
+	choose := func(index int, reason string) placementDecision {
+		decision.chosen, decision.reason = index, reason
+		return decision
+	}
+	if len(needs) == 0 {
+		for _, index := range eligible {
+			if managerMachineID != "" && options[index].instance.MachineID == managerMachineID {
+				return choose(index, "it names no needs, so it runs beside its manager session")
+			}
+		}
+		for _, index := range eligible {
+			if options[index].local {
+				return choose(index, "it names no needs, and a session without needs runs on this server's machine, where its repos and tools are")
+			}
+		}
+		return decision
+	}
+	named := describeNeeds(needs)
+	best := -1
+	for _, index := range eligible {
+		if !options[index].local && (best < 0 || options[index].availableMemoryBytes > options[best].availableMemoryBytes) {
+			best = index
+		}
+	}
+	if best >= 0 {
+		return choose(best, fmt.Sprintf("it needs %s, and of the other machines that have it this one has the most free memory", named))
+	}
+	for _, index := range eligible {
+		if options[index].local {
+			return choose(index, fmt.Sprintf("it needs %s, no other machine that has it could take it, and this server's machine has it", named))
+		}
+	}
+	return decision
+}
+
+func describeNeeds(needs []msg.PlacementNeed) string {
+	names := make([]string, len(needs))
+	for index, need := range needs {
+		names[index] = string(need)
+	}
+	return strings.Join(names, " and ")
+}
+
+// checkPlacementNeeds refuses a need not on the vocabulary, a repeated one,
+// and needs beside a named instance.
+func checkPlacementNeeds(req CreateSessionRequest) (sessionanswer.Answer, bool) {
+	if len(req.PlacementNeeds) > 0 && req.InstanceID != "" {
+		return sessionanswer.JSONError(http.StatusBadRequest, "placement_needs_with_instance",
+			"placement_needs applies only when instance_id is empty: the server picks a machine that meets them, so naming an instance as well would contradict them"), false
+	}
+	seen := map[msg.PlacementNeed]bool{}
+	for _, need := range req.PlacementNeeds {
+		if !msg.ValidPlacementNeed(need) {
+			return sessionanswer.JSONError(http.StatusBadRequest, "unknown_placement_need", fmt.Sprintf(
+				"placement need %q is not one this server knows; GET /placement-needs lists them", need)), false
+		}
+		if seen[need] {
+			return sessionanswer.JSONError(http.StatusBadRequest, "repeated_placement_need", fmt.Sprintf(
+				"placement need %q is named twice", need)), false
+		}
+		seen[need] = true
+	}
+	return sessionanswer.Answer{}, true
+}
+
+// callerPlacement records an instance the creator named.
+func callerPlacement(inst *msg.Instance) msg.SessionPlacement {
+	placement := msg.SessionPlacement{InstanceID: inst.ID, MachineID: inst.MachineID, Needs: []msg.PlacementNeed{},
+		DecidedBy: msg.PlacementDecidedByCaller, Reason: "its creator named the instance", Candidates: []msg.PlacementCandidate{}, DecidedAt: time.Now().UTC()}
+	if inst.Machine != nil {
+		placement.MachineName = inst.Machine.Name
+	}
+	return placement
+}
+
+// placeNewSession picks the instance for a session whose creator named none.
+func (s *Service) placeNewSession(ctx context.Context, harness msg.Harness, needs []msg.PlacementNeed, managerSession *store.Session, subject grantcheck.Subject) (*msg.Instance, msg.SessionPlacement, sessionanswer.Answer, bool) {
+	managerMachineID := ""
+	if managerSession != nil && managerSession.InstanceID != "" {
+		managerInstance, err := s.HarnessStore().GetInstance(managerSession.InstanceID)
+		if err != nil {
+			return nil, msg.SessionPlacement{}, sessionanswer.JSONError(http.StatusInternalServerError, "placement_failed", fmt.Sprintf(
+				"read the instance of manager session %s: %v", managerSession.SessionID, err)), false
+		}
+		managerMachineID = managerInstance.MachineID
+	}
+	options, err := s.placementOptions(ctx, harness, needs, subject)
+	if err != nil {
+		return nil, msg.SessionPlacement{}, sessionanswer.JSONError(http.StatusBadGateway, "placement_failed", err.Error()), false
+	}
+	decision := decidePlacement(needs, managerMachineID, options)
+	if decision.chosen < 0 {
+		return nil, msg.SessionPlacement{}, noPlacementAnswer(harness, needs, decision.candidates), false
+	}
+	chosen := options[decision.chosen]
+	inst, err := s.HarnessStore().GetInstance(chosen.instance.ID)
+	if err != nil {
+		return nil, msg.SessionPlacement{}, sessionanswer.JSONError(http.StatusInternalServerError, "placement_failed", fmt.Sprintf(
+			"read the chosen instance %s: %v", chosen.instance.ID, err)), false
+	}
+	if needs == nil {
+		needs = []msg.PlacementNeed{}
+	}
+	return inst, msg.SessionPlacement{InstanceID: inst.ID, MachineID: inst.MachineID, MachineName: chosen.machineName, Needs: needs,
+		DecidedBy: msg.PlacementDecidedByServer, Reason: decision.reason, Candidates: decision.candidates, DecidedAt: time.Now().UTC()}, sessionanswer.Answer{}, true
+}
+
+func noPlacementAnswer(harness msg.Harness, needs []msg.PlacementNeed, candidates []msg.PlacementCandidate) sessionanswer.Answer {
+	reasons := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		reasons = append(reasons, fmt.Sprintf("%s: %s", candidate.MachineName, candidate.Reason))
+	}
+	if len(candidates) == 0 {
+		reasons = append(reasons, "there is no enabled instance of it at all")
+	}
+	if len(needs) > 0 {
+		return sessionanswer.JSONError(http.StatusConflict, "no_machine_meets_needs", fmt.Sprintf(
+			"no machine with an enabled %s instance can take a session that needs %s; %s", harness, describeNeeds(needs), strings.Join(reasons, "; ")))
+	}
+	return sessionanswer.PlainText(http.StatusServiceUnavailable, fmt.Sprintf("no enabled instance for harness: %s (%s)", harness, strings.Join(reasons, "; ")))
+}
+
+// placementOptions gathers one option per machine with an enabled instance of
+// the harness: the first such instance by name, as the instance list orders
+// them.
+func (s *Service) placementOptions(ctx context.Context, harness msg.Harness, needs []msg.PlacementNeed, subject grantcheck.Subject) ([]placementOption, error) {
+	instances, err := s.HarnessStore().ListInstancesByHarness(harness)
+	if err != nil {
+		return nil, fmt.Errorf("list the instances of %s: %w", harness, err)
+	}
+	readings, err := s.Store.LatestMachineStats()
+	if err != nil {
+		return nil, err
+	}
+	// The grant gate reads the same grants again at create and at spawn
+	// (grant_gate.go); placement reads them only to skip machines the gate
+	// would refuse. A session started as nobody is not gated.
+	var dispatch *grantcheck.DispatchGrants
+	if subject.PrincipalID != "" {
+		grantsContext, cancel := context.WithTimeout(ctx, 10*time.Second)
+		grants, err := s.GrantChecker.DispatchGrantsOf(grantsContext, subject)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("read where %s may start sessions: %w", subject, err)
+		}
+		dispatch = &grants
+	}
+	needsToolchains := false
+	for _, need := range needs {
+		needsToolchains = needsToolchains || need == msg.PlacementNeedRust
+	}
+	seenMachines := map[string]bool{}
+	var options []placementOption
+	for _, inst := range instances {
+		if seenMachines[inst.MachineID] {
+			continue
+		}
+		seenMachines[inst.MachineID] = true
+		option, err := s.placementOptionFor(ctx, inst, readings, needsToolchains)
+		if err != nil {
+			return nil, err
+		}
+		if dispatch != nil && !dispatch.Permits(inst.ID, inst.MachineID) {
+			option.refusedByGrants = "the principal's grants do not allow it: " + dispatch.Describe()
+		}
+		options = append(options, option)
+	}
+	return options, nil
+}
+
+func (s *Service) placementOptionFor(ctx context.Context, inst msg.Instance, readings map[string]msg.MachineStats, needsToolchains bool) (placementOption, error) {
+	machine, err := s.HarnessStore().GetMachine(inst.MachineID)
+	if err != nil {
+		return placementOption{}, fmt.Errorf("read machine %s of instance %s: %w", inst.MachineID, inst.ID, err)
+	}
+	option := placementOption{instance: inst, machineName: machine.Name, availableMemoryBytes: -1}
+	if reading, ok := readings[machine.ID]; ok && time.Since(reading.CollectedAt) <= placementReadingFreshness {
+		option.reading = &reading
+		option.availableMemoryBytes = readingAvailableMemoryBytes(reading)
+	}
+	switch machine.Transport {
+	case msg.TransportLocal:
+		option.local, option.connected = true, true
+		option.sessions = s.Harness.LocalProcessCount()
+		free, err := s.Harness.LocalFreeMemoryForSessions()
+		if err != nil {
+			return placementOption{}, err
+		}
+		option.availableMemoryBytes = free
+		if needsToolchains {
+			option.toolchains, err = s.LocalToolchains.read(ctx)
+			if err != nil {
+				return placementOption{}, err
+			}
+		}
+	case msg.TransportRunner:
+		connection := s.Harness.Runners().Get(machine.Name)
+		option.connected = connection != nil
+		if connection != nil {
+			option.sessions = connection.SessionCount()
+			if connection.Hello != nil {
+				option.toolchains = connection.Hello.Toolchains
+			}
+		}
+	case msg.TransportSSH:
+		option.cannotPlace = "it is reached over SSH; placement uses only this server's machine and runner machines"
+	default:
+		return placementOption{}, fmt.Errorf("machine %s has transport %q, which placement does not know", machine.ID, machine.Transport)
+	}
+	return option, nil
+}
+
+// readingAvailableMemoryBytes is what a session there could use: in WSL the
+// lower of what the Linux VM and Windows itself have free, since the VM's
+// memory comes out of Windows'.
+func readingAvailableMemoryBytes(reading msg.MachineStats) int64 {
+	available := int64(reading.MemoryAvailableBytes)
+	if reading.WSL != nil {
+		available = min(available, int64(reading.WSL.MemoryAvailableBytes))
+	}
+	return available
+}
+
+// localToolchains keeps this machine's own toolchain list for a while, since
+// finding it runs a login shell.
+type localToolchains struct {
+	mu     sync.Mutex
+	found  []runnerprotocol.Toolchain
+	readAt time.Time
+}
+
+func (cache *localToolchains) read(ctx context.Context) ([]runnerprotocol.Toolchain, error) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.found != nil && time.Since(cache.readAt) < localToolchainsLifetime {
+		return cache.found, nil
+	}
+	found, err := toolchains.Detect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cache.found, cache.readAt = found, time.Now()
+	return found, nil
+}
