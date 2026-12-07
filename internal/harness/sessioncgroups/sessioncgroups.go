@@ -114,6 +114,9 @@ func discoverFrom(ownDirectory string) *Hierarchy {
 	return &Hierarchy{serviceDirectory: service, sessionsDirectory: sessions}
 }
 
+// Available reports whether sessions get cgroups of their own.
+func (h *Hierarchy) Available() bool { return h != nil && h.unavailable == nil }
+
 // Unavailable is nil when sessions get cgroups of their own, and otherwise why not.
 func (h *Hierarchy) Unavailable() error {
 	if h == nil {
@@ -291,7 +294,7 @@ func removeIfEmpty(directory string) (bool, error) {
 // RemoveEmptySessionCgroups deletes every session cgroup nothing runs in,
 // except those of the sessions named in keep (spawns in flight).
 func (h *Hierarchy) RemoveEmptySessionCgroups(keep map[string]bool) (removed int, err error) {
-	if h.Unavailable() != nil {
+	if !h.Available() {
 		return 0, nil
 	}
 	entries, err := os.ReadDir(h.sessionsDirectory)

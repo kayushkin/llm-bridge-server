@@ -46,17 +46,6 @@ func (m *Manager) SetSessionCgroups(hierarchy *sessioncgroups.Hierarchy, limits 
 	m.removeFinishedSessionCgroups()
 }
 
-// SessionCgroupsUnavailable is nil when local sessions get cgroups of their
-// own, and otherwise why they do not.
-func (m *Manager) SessionCgroupsUnavailable() error {
-	m.memory.mu.Lock()
-	defer m.memory.mu.Unlock()
-	if m.memory.hierarchy == nil {
-		return fmt.Errorf("the server installed no session cgroups")
-	}
-	return m.memory.hierarchy.Unavailable()
-}
-
 // SessionCgroupHierarchy is the installed hierarchy, nil before
 // SetSessionCgroups.
 func (m *Manager) SessionCgroupHierarchy() *sessioncgroups.Hierarchy {
@@ -66,16 +55,16 @@ func (m *Manager) SessionCgroupHierarchy() *sessioncgroups.Hierarchy {
 }
 
 // cgroupForLocalSpawn returns the cgroup a local spawn of the session starts
-// in, nil when sessions get none. A hierarchy that is there but cannot make
-// the session's cgroup fails the spawn: starting it unlimited anyway would
-// hide the fault until the next memory incident. Every non-nil answer must be
-// followed by trackLocalSpawnCgroupAfterStart.
-func (m *Manager) cgroupForLocalSpawn(sessionID string) (*sessioncgroups.SessionCgroup, error) {
+// in, and false when sessions get none. A hierarchy that is there but cannot
+// make the session's cgroup fails the spawn: starting it unlimited anyway
+// would hide the fault until the next memory incident. Every cgroup it returns
+// must be followed by trackLocalSpawnCgroupAfterStart once the start returns.
+func (m *Manager) cgroupForLocalSpawn(sessionID string) (cgroup *sessioncgroups.SessionCgroup, limited bool, err error) {
 	m.memory.mu.Lock()
 	hierarchy, limits := m.memory.hierarchy, m.memory.limits
-	if hierarchy == nil || hierarchy.Unavailable() != nil {
+	if !hierarchy.Available() {
 		m.memory.mu.Unlock()
-		return nil, nil
+		return nil, false, nil
 	}
 	if m.memory.spawning == nil {
 		m.memory.spawning = make(map[string]bool)
@@ -87,23 +76,20 @@ func (m *Manager) cgroupForLocalSpawn(sessionID string) (*sessioncgroups.Session
 	if limits != nil {
 		wanted = limits()
 	}
-	cgroup, err := hierarchy.ForSession(sessionID, wanted)
+	cgroup, err = hierarchy.ForSession(sessionID, wanted)
 	if err != nil {
 		m.memory.mu.Lock()
 		delete(m.memory.spawning, sessionID)
 		m.memory.mu.Unlock()
-		return nil, fmt.Errorf("give session %s a cgroup of its own: %w", sessionID, err)
+		return nil, false, fmt.Errorf("give session %s a cgroup of its own: %w", sessionID, err)
 	}
-	return cgroup, nil
+	return cgroup, true, nil
 }
 
 // trackLocalSpawnCgroupAfterStart records the cgroup a session's process
 // started in, so its exit can report memory kills and remove it; when the
 // start failed it removes the cgroup at once.
 func (m *Manager) trackLocalSpawnCgroupAfterStart(sessionID string, cgroup *sessioncgroups.SessionCgroup, startErr error) {
-	if cgroup == nil {
-		return
-	}
 	cgroup.CloseDirectory()
 	m.memory.mu.Lock()
 	delete(m.memory.spawning, sessionID)
@@ -129,8 +115,12 @@ func (m *Manager) releaseLocalSpawnCgroup(sessionID string, cgroup *sessioncgrou
 	if kills, err := cgroup.OOMKillsSinceStart(); err != nil {
 		log.Printf("[session-cgroups] ERROR session %s: read memory kills from %s: %v", sessionID, cgroup.Directory(), err)
 	} else if kills > 0 {
-		limit, _ := cgroup.MaximumBytes()
-		log.Printf("[session-cgroups] ERROR session %s: the kernel killed %d process(es) in it for passing its memory limit of %d MiB", sessionID, kills, limit>>20)
+		limit, limitErr := cgroup.MaximumBytes()
+		if limitErr != nil {
+			log.Printf("[session-cgroups] ERROR session %s: the kernel killed %d process(es) in it for passing its memory limit, which could not be read: %v", sessionID, kills, limitErr)
+		} else {
+			log.Printf("[session-cgroups] ERROR session %s: the kernel killed %d process(es) in it for passing its memory limit of %d MiB", sessionID, kills, limit>>20)
+		}
 	}
 	deadline := time.Now().Add(exitedProcessGrace)
 	for {
@@ -203,7 +193,7 @@ func (m *Manager) LocalFreeMemoryForSessions() (int64, error) {
 		return 0, err
 	}
 	hierarchy := m.SessionCgroupHierarchy()
-	if hierarchy == nil || hierarchy.Unavailable() != nil {
+	if !hierarchy.Available() {
 		return free, nil
 	}
 	current, high, err := hierarchy.ServiceMemory()

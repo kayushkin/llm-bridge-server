@@ -1886,10 +1886,13 @@ func (m *Manager) StartOnInstance(ctx context.Context, sess *store.Session, inst
 		}
 
 		var cgroup *sessioncgroups.SessionCgroup
-		cgroup, err = m.cgroupForLocalSpawn(sess.SessionID)
+		var limited bool
+		cgroup, limited, err = m.cgroupForLocalSpawn(sess.SessionID)
 		if err == nil {
 			proc, err = StartProcessPTY(ctx, binPath, sess, credentialID, append(sidecarEnv, sessionEnvironment...), workingDir, cgroup)
-			m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
+			if limited {
+				m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
+			}
 		}
 		if err != nil {
 			// PTY launch failed — sidecar is now orphaned. Stop it.
@@ -1915,12 +1918,14 @@ func (m *Manager) StartOnInstance(ctx context.Context, sess *store.Session, inst
 			if err := verifyLocalWorkingDir(workingDirOwner, workingDir); err != nil {
 				return nil, err
 			}
-			cgroup, cgroupErr := m.cgroupForLocalSpawn(sess.SessionID)
+			cgroup, limited, cgroupErr := m.cgroupForLocalSpawn(sess.SessionID)
 			if cgroupErr != nil {
 				return nil, cgroupErr
 			}
 			proc, err = StartProcess(ctx, binPath, sess, credentialID, sessionEnvironment, workingDir, cgroup)
-			m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
+			if limited {
+				m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
+			}
 		}
 	}
 
