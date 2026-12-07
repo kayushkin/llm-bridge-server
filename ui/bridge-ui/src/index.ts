@@ -303,6 +303,27 @@ export {
 } from './referenceChipStates'
 export type { ReferenceChipStateWord, ReferenceChipTone } from './referenceChipStates'
 export { shownReferenceId, referencePeekExcerpt, referenceTypeName } from './referenceChips'
+// Picking a record by typing its name: the message box's `#` and dash's
+// journal `@` read reference-store's search through these.
+export {
+  activeReferenceMentionQuery,
+  insertReferenceMention,
+  rankReferenceMentionCandidates,
+  referenceMentionCandidatesOf,
+  referenceMentionLinkOf,
+  referenceMentionQueryIsSearchable,
+  referenceMentionsStillInDraft,
+  searchReferenceMentions,
+  REFERENCE_MENTION_CANDIDATES_PER_TYPE,
+  REFERENCE_MENTION_MINIMUM_QUERY_LENGTH,
+} from './referenceMentions'
+export type {
+  ReferenceMentionCandidate,
+  ReferenceMentionSearchOutcome,
+  ReferenceSearchAnswer,
+  ReferenceSearchError,
+  ReferenceSearchResponse,
+} from './referenceMentions'
 export { ReferenceMarkdown, TextWithReferenceChips, TextWithReferenceLinks } from './components/chat/ReferenceText'
 export type { ReferenceMarkdownProps } from './components/chat/ReferenceText'
 export { EmailRefChip } from './components/chat/EmailRefChip'

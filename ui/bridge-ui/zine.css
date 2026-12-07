@@ -191,6 +191,17 @@
   box-shadow: 3px 3px 0 var(--zine-ink);
 }
 [data-theme="zine"] .bc-composer-input:focus { border-color: var(--zine-ink); box-shadow: 3px 3px 0 var(--zine-pink); }
+/* The `#` record picker is a slip pinned over the box, like a chip's panel; the
+   highlighted row is washed pink, as a pick in the answer tray is. */
+[data-theme="zine"] .bc-reference-picker {
+  border: 2px solid var(--zine-ink);
+  border-radius: 4px;
+  background: var(--zine-cream);
+  box-shadow: 4px 4px 0 var(--zine-ink);
+  font-family: 'Nunito', system-ui, sans-serif;
+}
+[data-theme="zine"] .bc-reference-picker-option-highlighted { background: color-mix(in srgb, var(--zine-pink) 22%, var(--zine-cream)); }
+[data-theme="zine"] .bc-reference-picker-type { font-family: 'Space Mono', monospace; text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72em; }
 
 /* The composer is a paper slip: pencilled in — dashed — while empty, inked once there
    is text. A send lifts a copy of the slip out of the box (bridge-ui's

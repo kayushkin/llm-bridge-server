@@ -15,6 +15,7 @@ import { formatBytes } from '../../toolPayloadPreview'
 import { sentBubblePlacement, sentBubbleText } from '../../composerSentBubble'
 import { useMinimalChrome } from '../minimal/MinimalChromeContext'
 import type { ComposerAnswering } from './QuestionTray'
+import { useComposerReferencePicker } from './ComposerReferencePicker'
 
 /** True when the main pointer is a finger, so focusing a text box raises an
  *  on-screen keyboard. */
@@ -98,7 +99,14 @@ interface ComposerProps {
  *  here, which sent only the text and left the picks behind. One button now
  *  sends both, and it does not interrupt first: an answer either goes to a tool
  *  call that is blocked on it or opens the session's next turn, and the server
- *  decides which. Hiding the tray (Esc) gives Send back. */
+ *  decides which. Hiding the tray (Esc) gives Send back.
+ *
+ *  **`#` and a few words name a record.** `useComposerReferencePicker` asks
+ *  reference-store's search and lists what it finds above the box; while that
+ *  list is open, Enter and Tab pick and Esc closes the list before anything
+ *  else sees the key. A pick puts the record's id in the text, so the agent
+ *  reads exactly what the chip names, and the record's chip shows above the box
+ *  while its id is still there. */
 export default function Composer({ sessionId, turnRunning, composer, onFailedAction, answering = null }: ComposerProps) {
   const { send, draft, setDraft, sending, stop, interrupting, resume, resuming, resumable } =
     composer
@@ -202,6 +210,11 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
   // just opened to read. A phone is the minimal layout, or a touch screen as the main
   // pointer when the person forced the full layout; there the box waits for a tap.
   const { minimal } = useMinimalChrome()
+
+  // `#` and a few words offer records to name; a pick puts the record's id in
+  // the box (ComposerReferencePicker.tsx).
+  const referencePicker = useComposerReferencePicker({ draft, setDraft, textBox: ref, sessionId })
+
   const focusedForSession = useRef<string | null>(null)
   useEffect(() => {
     if (sessionId && focusedForSession.current !== sessionId) {
@@ -389,6 +402,9 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // The record picker goes first: while its list is open, Enter picks and
+    // Esc closes the list rather than the answer tray.
+    if (referencePicker.handleKeyDown(e)) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       void submit()
@@ -443,6 +459,8 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
           {attachError && <div className="bc-attach-error">Couldn’t share: {attachError}</div>}
         </div>
       )}
+      {referencePicker.pickedChips}
+      {referencePicker.menu}
       <div className="bc-composer" data-answering={answering ? answering.action : undefined}>
         <input
           ref={filePicker}
@@ -472,7 +490,13 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
           ref={ref}
           className="bc-composer-input"
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            referencePicker.onTextChanged(e.target.value, e.target.selectionStart)
+          }}
+          onSelect={(e) => referencePicker.onCaretMoved(e.currentTarget.value, e.currentTarget.selectionStart)}
+          onBlur={referencePicker.onBlur}
+          {...(referencePicker.available ? referencePicker.textBoxAria : {})}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           placeholder={!connected ? 'Waiting for the connection…' : (answering?.placeholder ?? 'Send a message...')}
