@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { NewChatPlacementFirstMessage } from '@kayushkin/llm-bridge-types'
 import { bridgePrefsStoreFor } from './bridgePrefsStore'
 import type { FetchFn, BridgePrefs, HarnessDefaults } from './types'
 
@@ -52,6 +53,11 @@ export function useBridgePrefs(options: BridgePrefsOptions = {}) {
     updatePrefs({ last_instance_id: instanceId })
   }, [updatePrefs])
 
+  // The New button lets the first message choose the machine, for this harness.
+  const setNewChatPlacedByFirstMessage = useCallback((harness: string) => {
+    updatePrefs({ last_harness: harness, new_chat_placement: NewChatPlacementFirstMessage })
+  }, [updatePrefs])
+
   const setLastSession = useCallback((harness: string, sessionId: string) => {
     updatePrefs({ last_session: { [harness]: sessionId } })
   }, [updatePrefs])
@@ -99,6 +105,7 @@ export function useBridgePrefs(options: BridgePrefsOptions = {}) {
     refreshPrefs,
     setLastHarness,
     setLastInstanceId,
+    setNewChatPlacedByFirstMessage,
     setLastSession,
     setLastInstance,
     setHarnessDefaults,
@@ -111,6 +118,7 @@ export function useBridgePrefs(options: BridgePrefsOptions = {}) {
     refreshPrefs,
     setLastHarness,
     setLastInstanceId,
+    setNewChatPlacedByFirstMessage,
     setLastSession,
     setLastInstance,
     setHarnessDefaults,

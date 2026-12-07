@@ -639,6 +639,10 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 			return nil, answer
 		}
 		inst, placement = placed, decided
+		if req.PlaceByFirstMessage {
+			placement.AwaitingFirstMessage = true
+			placement.Reason += "; it waits here for its first message to say where it runs"
+		}
 	}
 
 	// Caller-minted session id: workers (autoworker, scheduler, dispatcher)
@@ -923,6 +927,13 @@ func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req
 	}
 
 	if s.Harness.Get(bridgeID) == nil {
+		// A session created with place_by_first_message moves to the
+		// machine this message needs before its harness first starts.
+		placed, err := s.placeByFirstMessage(ctx, sess, req)
+		if err != nil {
+			return sessionanswer.JSONError(http.StatusInternalServerError, "placement_failed", err.Error())
+		}
+		sess = placed
 		if sess.InstanceID == "" || s.HarnessStore() == nil {
 			return sessionanswer.PlainText(http.StatusInternalServerError, "session has no instance bound")
 		}

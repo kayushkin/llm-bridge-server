@@ -6,6 +6,7 @@ import { BridgeContext, type BridgeConfig } from '../src/context'
 import { InstancesWithoutMachines } from '../src/components/chat/NewSessionMenu'
 import {
   defaultNewSessionMachineId,
+  harnessesInUse,
   newSessionHarnessGroups,
   newSessionHarnessRows,
   newSessionMachineRows,
@@ -132,6 +133,12 @@ describe('the harnesses offered on one machine', () => {
   it('lists every harness with an enabled instance on the server, in the registry order, one the registry lacks last', () => {
     // goose is in the registry and on the server machine, but nothing uses it.
     expect(rowsOn('m_server', 'server').map(row => row.harness)).toEqual(['claude_code', 'codex', 'inber', 'zz_unlisted'])
+  })
+
+  it('offers the same harnesses for first-message placement, where the server picks the machine', () => {
+    expect(harnessesInUse(instances, registry)).toEqual(['claude_code', 'codex', 'inber', 'zz_unlisted'])
+    // A harness whose only instance is switched off is not offered.
+    expect(harnessesInUse([instance({ harness_type: 'goose', enabled: false })], registry)).toEqual([])
   })
 
   it("starts on the machine's enabled instance, the first by name", () => {

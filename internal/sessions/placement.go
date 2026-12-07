@@ -26,9 +26,13 @@ import (
 //     other machines are for.
 //   - A session that names none starts on its manager session's machine, so a
 //     delegate works beside the session that drives it.
-//   - Otherwise it starts on this server's own machine: another machine
-//     cannot yet run an ordinary session, since the repos, tools and services
-//     a session uses are here.
+//   - Otherwise it starts on this server's own machine.
+//   - A session created with place_by_first_message holds that place until
+//     its first message, which a model reads for its needs
+//     (placement_by_first_message.go). Work that needs this server's machine
+//     runs here; any other need goes to a runner as above; a message that
+//     needs nothing in particular goes to the runner machine with the most
+//     free memory, keeping this server's machine for the work only it can do.
 //
 // Every decision is recorded (session_placements) with each machine weighed
 // and why it was or was not taken.
@@ -104,6 +108,10 @@ func (option placementOption) whyNotFor(need msg.PlacementNeed) string {
 		if !readingHasNVIDIAGPU(*option.reading) {
 			return "its newest reading shows no NVIDIA GPU"
 		}
+	case msg.PlacementNeedServerMachine:
+		if !option.local {
+			return "only this server's machine has its repositories, files and the services beside it"
+		}
 	case msg.PlacementNeedLargeMemory:
 		if option.availableMemoryBytes < 0 {
 			return "its free memory is not known"
@@ -153,8 +161,9 @@ type placementDecision struct {
 	candidates []msg.PlacementCandidate
 }
 
-// decidePlacement applies the rules above to the options, in their order.
-func decidePlacement(needs []msg.PlacementNeed, managerMachineID string, options []placementOption) placementDecision {
+// weighPlacementOptions says of each option whether it can take a session
+// with these needs, and lists the ones that can.
+func weighPlacementOptions(needs []msg.PlacementNeed, options []placementOption) (placementDecision, []int) {
 	decision := placementDecision{chosen: -1, candidates: make([]msg.PlacementCandidate, 0, len(options))}
 	var eligible []int
 	for index, option := range options {
@@ -164,6 +173,24 @@ func decidePlacement(needs []msg.PlacementNeed, managerMachineID string, options
 			eligible = append(eligible, index)
 		}
 	}
+	return decision, eligible
+}
+
+// runnerWithMostFreeMemory is the eligible runner machine with the most free
+// memory, or -1 when none is eligible.
+func runnerWithMostFreeMemory(eligible []int, options []placementOption) int {
+	best := -1
+	for _, index := range eligible {
+		if !options[index].local && (best < 0 || options[index].availableMemoryBytes > options[best].availableMemoryBytes) {
+			best = index
+		}
+	}
+	return best
+}
+
+// decidePlacement applies the rules above to the options, in their order.
+func decidePlacement(needs []msg.PlacementNeed, managerMachineID string, options []placementOption) placementDecision {
+	decision, eligible := weighPlacementOptions(needs, options)
 	choose := func(index int, reason string) placementDecision {
 		decision.chosen, decision.reason = index, reason
 		return decision
@@ -182,13 +209,7 @@ func decidePlacement(needs []msg.PlacementNeed, managerMachineID string, options
 		return decision
 	}
 	named := describeNeeds(needs)
-	best := -1
-	for _, index := range eligible {
-		if !options[index].local && (best < 0 || options[index].availableMemoryBytes > options[best].availableMemoryBytes) {
-			best = index
-		}
-	}
-	if best >= 0 {
+	if best := runnerWithMostFreeMemory(eligible, options); best >= 0 {
 		return choose(best, fmt.Sprintf("it needs %s, and of the other machines that have it this one has the most free memory", named))
 	}
 	for _, index := range eligible {
@@ -208,8 +229,16 @@ func describeNeeds(needs []msg.PlacementNeed) string {
 }
 
 // checkPlacementNeeds refuses a need not on the vocabulary, a repeated one,
-// and needs beside a named instance.
+// needs beside a named instance, and place_by_first_message beside either.
 func checkPlacementNeeds(req CreateSessionRequest) (sessionanswer.Answer, bool) {
+	if req.PlaceByFirstMessage && (req.InstanceID != "" || len(req.PlacementNeeds) > 0) {
+		return sessionanswer.JSONError(http.StatusBadRequest, "place_by_first_message_with_placement",
+			"place_by_first_message applies only when instance_id and placement_needs are both empty: it asks the server to choose from the first message, which a named instance or named needs would contradict"), false
+	}
+	if req.PlaceByFirstMessage && req.AutoStart {
+		return sessionanswer.JSONError(http.StatusBadRequest, "place_by_first_message_with_auto_start",
+			"place_by_first_message waits for the first message to choose a machine, and auto_start would start the harness before any message"), false
+	}
 	if len(req.PlacementNeeds) > 0 && req.InstanceID != "" {
 		return sessionanswer.JSONError(http.StatusBadRequest, "placement_needs_with_instance",
 			"placement_needs applies only when instance_id is empty: the server picks a machine that meets them, so naming an instance as well would contradict them"), false

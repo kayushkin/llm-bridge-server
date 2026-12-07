@@ -40,3 +40,44 @@ func TestSessionPlacementsRoundTripAndReplaceAnOrphan(t *testing.T) {
 		t.Fatal("a placement with no instance must be refused")
 	}
 }
+
+func TestPlaceSessionByFirstMessageMovesAWaitingSessionOnce(t *testing.T) {
+	s := testStore(t)
+	if err := s.CreateSession(&Session{SessionID: "br_waits", Harness: "claude_code", InstanceID: "inst_server", State: "idle"}); err != nil {
+		t.Fatal(err)
+	}
+	held := msg.SessionPlacement{SessionID: "br_waits", InstanceID: "inst_server", MachineID: "m_server", MachineName: "server",
+		Needs: []msg.PlacementNeed{}, DecidedBy: msg.PlacementDecidedByServer, Reason: "no needs", Candidates: []msg.PlacementCandidate{},
+		DecidedAt: time.Now().UTC(), AwaitingFirstMessage: true}
+	if err := s.RecordSessionPlacement(held); err != nil {
+		t.Fatal(err)
+	}
+	decided := held
+	decided.AwaitingFirstMessage = false
+	decided.InstanceID, decided.MachineID, decided.MachineName = "inst_pc", "m_pc", "pc"
+	decided.DecidedBy = msg.PlacementDecidedByFirstMessage
+	moved, err := s.PlaceSessionByFirstMessage(decided)
+	if err != nil || !moved {
+		t.Fatalf("moved=%v err=%v", moved, err)
+	}
+	session, err := s.GetSession("br_waits")
+	if err != nil || session.InstanceID != "inst_pc" {
+		t.Fatalf("session after the move: %+v %v", session, err)
+	}
+	if read, _, err := s.SessionPlacementOf("br_waits"); err != nil || read.AwaitingFirstMessage || read.DecidedBy != msg.PlacementDecidedByFirstMessage {
+		t.Fatalf("placement after the move: %+v %v", read, err)
+	}
+
+	decided.InstanceID = "inst_media"
+	moved, err = s.PlaceSessionByFirstMessage(decided)
+	if err != nil || moved {
+		t.Fatalf("a second placement must change nothing: moved=%v err=%v", moved, err)
+	}
+	if session, _ := s.GetSession("br_waits"); session.InstanceID != "inst_pc" {
+		t.Fatalf("the second placement moved the session to %s", session.InstanceID)
+	}
+	decided.AwaitingFirstMessage = true
+	if _, err := s.PlaceSessionByFirstMessage(decided); err == nil {
+		t.Fatal("a placement that still says it waits must be refused")
+	}
+}

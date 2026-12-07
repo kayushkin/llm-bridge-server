@@ -13,6 +13,7 @@ import { tooltip } from '../../tooltip'
 import {
   NEW_SESSION_MENU_TOGGLE_ATTRIBUTE,
   defaultNewSessionMachineId,
+  harnessesInUse,
   newSessionHarnessGroups,
   newSessionHarnessRows,
   newSessionMachineRows,
@@ -27,8 +28,10 @@ import {
 import { OnConnectedServer, useOptionalConnectedServers } from './ConnectedServers'
 import { useNewSessionTarget } from './useNewSessionTarget'
 
-/** A pick: the instance the session starts on, and its harness. */
-type NewSessionPick = { instanceId: string; harness: string }
+/** A pick of an instance: the session starts there, on its harness. */
+type InstancePick = { instanceId: string; harness: string }
+/** A pick: an instance, or a harness whose machine the first message chooses. */
+export type NewSessionPick = InstancePick | { placeByFirstMessage: true; harness: string }
 
 interface NewSessionMenuProps {
   /** Which servers to list: all of them, or the one whose folder's + opened it. */
@@ -56,11 +59,11 @@ const MACHINE_PANE = 'machines'
 const HARNESS_PANE = 'harnesses'
 
 /** Which machine is picked: the server it belongs to, and its id there. Machine
- *  ids are each server's own, so the id alone does not name a machine. */
-interface MachineSelection {
-  serverKey: string
-  machineId: string
-}
+ *  ids are each server's own, so the id alone does not name a machine. Or, on
+ *  this server, no machine: the first message chooses it. */
+type MachineSelection =
+  | { serverKey: string; machineId: string }
+  | { serverKey: string; firstMessage: true }
 
 /** The New session menu.
  *
@@ -70,7 +73,10 @@ interface MachineSelection {
  *  a machine picks it; a press on a harness starts the session on the picked
  *  machine. The menu opens on the machine of the New button's own target. A
  *  harness the picked machine does not have is dimmed, and so is a machine
- *  whose runner is not connected, marked "off".
+ *  whose runner is not connected, marked "off". Above this server's machines,
+ *  Auto leaves the machine to the chat's first message (`place_by_first_message`
+ *  on the create); a harness pressed under it starts that way, and the New
+ *  button keeps the choice until an instance is picked.
  *
  *  A connected server's instances, machines, harness registry and saved
  *  defaults are read under its own store and config (`OnConnectedServer`),
@@ -86,6 +92,8 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
   const connected = useOptionalConnectedServers()
   const menuRef = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState<MachineSelection | null>(null)
+  // Read under this server's own config: the menu is mounted there.
+  const thisServerTarget = useNewSessionTarget()
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -153,7 +161,13 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
   // The server whose machine is picked. Before a pick, and when the picked
   // machine's server has gone, the first server that can be read.
   const selectedServer = readableServers.find(server => server.key === selection?.serverKey) ?? readableServers[0] ?? null
-  const selectedMachineId = selection && selection.serverKey === selectedServer?.key ? selection.machineId : null
+  // First-message placement is this server's alone. Before a pick, the menu
+  // opens on it when the New button holds it.
+  const firstMessagePicked = selectedServer?.connectionId === null
+    && (selection ? 'firstMessage' in selection : thisServerTarget.opts?.placeByFirstMessage === true)
+  const selectedMachineId = selection && 'machineId' in selection && selection.serverKey === selectedServer?.key
+    ? selection.machineId
+    : null
 
   const pickOnThisServer = (pick: NewSessionPick) => { onPick(pick); onClose() }
 
@@ -172,8 +186,14 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
                   <div className="bc-new-session-section" {...tooltip(blocked)}>{server.label}</div>
                   {blocked ? <div className="bc-new-session-note">{blocked}</div> : (
                     <OnServer server={server}>
+                      {server.connectionId === null && (
+                        <FirstMessagePlacementRow
+                          checked={firstMessagePicked}
+                          onSelect={() => setSelection({ serverKey: server.key, firstMessage: true })}
+                        />
+                      )}
                       <MachineRows
-                        selectedMachineId={server.key === selectedServer?.key ? selectedMachineId : undefined}
+                        selectedMachineId={server.key === selectedServer?.key && !firstMessagePicked ? selectedMachineId : undefined}
                         onSelect={machineId => setSelection({ serverKey: server.key, machineId })}
                       />
                     </OnServer>
@@ -186,7 +206,9 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
             <div className="bc-new-session-section">Harness</div>
             {selectedServer === null ? <div className="bc-new-session-note">No server to start on.</div> : (
               <OnServer server={selectedServer}>
-                {selectedServer.connectionId === null ? (
+                {firstMessagePicked ? (
+                  <FirstMessagePlacementHarnessRows onPick={pickOnThisServer} />
+                ) : selectedServer.connectionId === null ? (
                   <HarnessRows key={selectedServer.key} machineId={selectedMachineId} onPick={pickOnThisServer} />
                 ) : (
                   <ConnectedServerHarnessRows
@@ -237,7 +259,7 @@ function useNewSessionServerChoices() {
     () => newSessionMachineRows(machines, machineHarnesses, kindOfMachine),
     [machines, machineHarnesses, kindOfMachine],
   )
-  const lastInstance = target.opts ? instanceMap.get(target.opts.instanceId) : undefined
+  const lastInstance = target.opts?.instanceId ? instanceMap.get(target.opts.instanceId) : undefined
   const defaultMachineId = useMemo(() => defaultNewSessionMachineId(machineRows, lastInstance), [machineRows, lastInstance])
 
   return {
@@ -252,7 +274,7 @@ function useNewSessionServerChoices() {
 /** One server's machines. `selectedMachineId` is the picked machine's id when
  *  it is one of this server's, null when this server is the picked one and no
  *  machine was pressed yet (the default is then shown as picked), and undefined
- *  when another server's machine is picked. */
+ *  when another server's machine, or Auto, is picked. */
 function MachineRows({ selectedMachineId, onSelect }: {
   selectedMachineId: string | null | undefined
   onSelect: (machineId: string) => void
@@ -285,6 +307,60 @@ function MachineRows({ selectedMachineId, onSelect }: {
   )
 }
 
+const FIRST_MESSAGE_PLACEMENT_EXPLANATION =
+  'This server reads the first message and starts the chat on the machine it needs: here for this server\'s repos, files and services, another machine for Rust or GPU work or anything else'
+
+/** The machine-pane row that leaves the machine to the first message. */
+function FirstMessagePlacementRow({ checked, onSelect }: { checked: boolean; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      className="bc-new-session-row bc-new-session-machine bc-new-session-first-message"
+      {...tooltip(FIRST_MESSAGE_PLACEMENT_EXPLANATION)}
+      onClick={onSelect}
+    >
+      <MachinePicture kind={null} emoji="⇄" />
+      <span className="bc-new-session-row-name">Auto</span>
+      <span className="bc-new-session-row-tail">by first message</span>
+    </button>
+  )
+}
+
+/** The harnesses this server can place by first message: every one with an
+ *  enabled instance, since the server picks the machine. */
+function FirstMessagePlacementHarnessRows({ onPick }: { onPick: (pick: NewSessionPick) => void }) {
+  const { instances, instancesLoading, instancesError, harnesses, harnessMap, basePath } = useNewSessionServerChoices()
+  const names = useMemo(() => harnessesInUse(instances, harnesses), [instances, harnesses])
+  if (names.length === 0) {
+    if (instancesError) return <div className="bc-new-session-note">Could not read its instances: {instancesError}</div>
+    return <div className="bc-new-session-note">{instancesLoading ? 'Reading…' : 'No harness is set up on this server.'}</div>
+  }
+  return (
+    <>
+      {names.map(harness => {
+        const info = harnessMap.get(harness)
+        const label = info?.label || harness
+        return (
+          <button
+            key={harness}
+            type="button"
+            role="menuitem"
+            className="bc-new-session-row bc-new-session-harness"
+            {...tooltip(`Start ${label} on the machine its first message needs`)}
+            onClick={() => onPick({ placeByFirstMessage: true, harness })}
+          >
+            <HarnessLogo harness={harness} info={info} basePath={basePath} />
+            <span className="bc-new-session-row-name">{label}</span>
+            <span className="bc-new-session-row-tail bc-new-session-row-tail-start">start</span>
+          </button>
+        )
+      })}
+    </>
+  )
+}
+
 /** A connected server's harness rows. The session is started here, in that
  *  server's own store and with its own saved defaults, and its pick recorded
  *  in its own prefs. */
@@ -307,7 +383,7 @@ function ConnectedServerHarnessRows({ machineId, onStarted }: { machineId: strin
  *  of its machines: `machineId`, or the machine the menu opens on when none
  *  was pressed yet. A press starts on the machine's instance of that harness,
  *  asking the server for it first when the machine has none. */
-function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: (pick: NewSessionPick) => void }) {
+function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: (pick: InstancePick) => void }) {
   const choices = useNewSessionServerChoices()
   const { machines, instances, harnesses, harnessMap, basePath, machineHarnesses, findOrCreateInstance } = choices
   const machine = machines.find(candidate => candidate.id === (machineId ?? choices.defaultMachineId))
@@ -380,7 +456,7 @@ function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: 
 /** The targets used before the one the New button holds, newest first. Read
  *  from this server's prefs, so it lists this server's targets only: a session
  *  started on a connected server is recorded in that server's prefs. */
-function RecentTargets({ onPick }: { onPick: (pick: NewSessionPick) => void }) {
+function RecentTargets({ onPick }: { onPick: (pick: InstancePick) => void }) {
   const { fetch: bridgeFetch, basePath: prefsBasePath } = useBridgeConfig()
   const { prefs } = useBridgePrefs({ fetch: bridgeFetch, endpoint: `${prefsBasePath}/bridge-prefs` })
   const { instanceMap, machines, harnessMap, basePath, machineHarnesses, kindOfMachine, target } = useNewSessionServerChoices()
@@ -426,7 +502,7 @@ function RecentTargets({ onPick }: { onPick: (pick: NewSessionPick) => void }) {
 /** This server's enabled instances by name, for a caller its machine registry
  *  is not open to. Availability is per harness, from the server's registry, as
  *  it gates the row's `disabled`, its title and the press together. */
-export function InstancesWithoutMachines({ onPick }: { onPick: (pick: NewSessionPick) => void }) {
+export function InstancesWithoutMachines({ onPick }: { onPick: (pick: InstancePick) => void }) {
   const { instances, loading, error } = useBridgeInstances()
   const { harnessMap, basePath, error: harnessError } = useBridgeHarnesses()
   const groups = useMemo(() => newSessionHarnessGroups(instances, harnessMap), [instances, harnessMap])

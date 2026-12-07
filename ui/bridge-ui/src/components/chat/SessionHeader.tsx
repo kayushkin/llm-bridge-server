@@ -294,7 +294,9 @@ export default function SessionHeader({
           />
           {pending ? (
             <span className={`bc-session-name ${styles.headerName}`}>
-              New chat{pendingInstance ? ` — ${pendingInstance.name}` : ''}
+              New chat{pendingInstance
+                ? ` — ${pendingInstance.name}`
+                : pending.placeByFirstMessage ? ' — on the machine its first message needs' : ''}
             </span>
           ) : (
             <span className={`bc-session-name bc-session-name-empty ${styles.headerName}`}>—</span>

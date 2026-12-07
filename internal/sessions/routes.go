@@ -58,8 +58,8 @@ func (s *Service) Mount(mux httproutes.Mux, touchingKeepAwake func(http.HandlerF
 	mux.HandleFunc("GET /session-taxonomy/report", s.HandleSessionTaxonomyReport)
 	mux.HandleFunc("PUT /source-folders/{source}", s.HandlePutSourceFolder)
 	mux.HandleFunc("DELETE /source-folders/{source}", s.HandleDeleteSourceFolder)
-	mux.HandleFunc("GET /bridge-prefs", s.HandleBridgePrefs)
-	mux.HandleFunc("PUT /bridge-prefs", s.HandleBridgePrefs)
+	mux.HandleFunc("GET /bridge-prefs", s.HandleGetBridgePrefs)
+	mux.HandleFunc("PUT /bridge-prefs", s.HandlePutBridgePrefs)
 	mux.HandleFunc("POST /admin/file-inactive", s.HandleFileInactive)
 	mux.HandleFunc("POST /admin/archive-old", s.HandleArchiveOld)
 }

@@ -26,12 +26,13 @@ import (
 // provider, skipping one whose subscription usage-store reports full, until
 // one answers. The Caller on each request says which feature asked.
 const (
-	OneShotCallerSignalClassifier     = "signal-classifier"
-	OneShotCallerQuestionTriage       = "question-triage"
-	OneShotCallerPromptDriftTagger    = "prompt-drift-tagger"
-	OneShotCallerSessionRenamer       = "session-renamer"
-	OneShotCallerSessionActionsReview = "session-actions-review"
-	OneShotCallerSessionActionModel   = "session-action-model-call"
+	OneShotCallerSignalClassifier      = "signal-classifier"
+	OneShotCallerQuestionTriage        = "question-triage"
+	OneShotCallerPromptDriftTagger     = "prompt-drift-tagger"
+	OneShotCallerSessionRenamer        = "session-renamer"
+	OneShotCallerSessionActionsReview  = "session-actions-review"
+	OneShotCallerSessionActionModel    = "session-action-model-call"
+	OneShotCallerFirstMessagePlacement = "first-message-placement"
 )
 
 // NewOneShotRouter builds the router from the server's stores and settings.

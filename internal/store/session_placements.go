@@ -46,3 +46,54 @@ func (s *Store) SessionPlacementOf(sessionID string) (msg.SessionPlacement, bool
 	}
 	return placement, true, nil
 }
+
+// PlaceSessionByFirstMessage moves a session that waits for its first
+// message to the instance that message decided, and records why, in one
+// transaction. It answers false, and changes nothing, when the session no
+// longer waits: another send placed it first.
+func (s *Store) PlaceSessionByFirstMessage(placement msg.SessionPlacement) (bool, error) {
+	if placement.SessionID == "" || placement.InstanceID == "" {
+		return false, fmt.Errorf("place a session by its first message: session and instance are both required")
+	}
+	if placement.AwaitingFirstMessage {
+		return false, fmt.Errorf("place session %s by its first message: the new placement still says it waits", placement.SessionID)
+	}
+	encoded, err := json.Marshal(placement)
+	if err != nil {
+		return false, fmt.Errorf("encode the placement of session %s: %w", placement.SessionID, err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var current string
+	if err := tx.QueryRow(`SELECT placement_json FROM session_placements WHERE session_id = $1 FOR UPDATE`, placement.SessionID).Scan(&current); err != nil {
+		return false, fmt.Errorf("read the placement of session %s: %w", placement.SessionID, err)
+	}
+	var held msg.SessionPlacement
+	if err := json.Unmarshal([]byte(current), &held); err != nil {
+		return false, fmt.Errorf("decode the placement of session %s: %w", placement.SessionID, err)
+	}
+	if !held.AwaitingFirstMessage {
+		return false, nil
+	}
+	moved, err := tx.Exec(`UPDATE sessions SET instance_id = $2 WHERE bridge_id = $1`, placement.SessionID, placement.InstanceID)
+	if err != nil {
+		return false, fmt.Errorf("move session %s to instance %s: %w", placement.SessionID, placement.InstanceID, err)
+	}
+	if rows, err := moved.RowsAffected(); err != nil {
+		return false, err
+	} else if rows != 1 {
+		return false, fmt.Errorf("move session %s to instance %s: %d session rows changed", placement.SessionID, placement.InstanceID, rows)
+	}
+	if _, err := tx.Exec(`UPDATE session_placements SET placement_json = $2, decided_at = $3 WHERE session_id = $1`,
+		placement.SessionID, string(encoded), placement.DecidedAt.UTC()); err != nil {
+		return false, fmt.Errorf("record the placement of session %s: %w", placement.SessionID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("place session %s by its first message: %w", placement.SessionID, err)
+	}
+	s.notifyChanged(placement.SessionID)
+	return true, nil
+}

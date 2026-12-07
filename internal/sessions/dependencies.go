@@ -57,13 +57,17 @@ type Dependencies struct {
 	PermissionGate       *permissiongate.Service
 	PrincipalLookupCache func() PrincipalLookupCache
 	PrincipalStore       func() PrincipalStore
-	ResponseCache        *ResponseCache
-	SessionHub           *SessionHub
-	SessionLog           func() *SessionLogModule
-	Settings             *servicesettings.Registry
-	Signals              *signals.Service
-	Store                *store.Store
-	ToolRegistry         func() ToolRegistry
+	// RepositoryNames is the name of every repository repo-store holds on
+	// this server's machine, which the first-message placement shows its
+	// model.
+	RepositoryNames func() ([]string, error)
+	ResponseCache   *ResponseCache
+	SessionHub      *SessionHub
+	SessionLog      func() *SessionLogModule
+	Settings        *servicesettings.Registry
+	Signals         *signals.Service
+	Store           *store.Store
+	ToolRegistry    func() ToolRegistry
 }
 
 // BundleStore is what this package calls on the server's bundleStore.

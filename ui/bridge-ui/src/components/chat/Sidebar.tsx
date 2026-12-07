@@ -306,10 +306,15 @@ export default function Sidebar({
   const renderNewSessionMenu = (scope: NewSessionMenuScope) => (
     <NewSessionMenu
       scope={scope}
-      onPick={({ instanceId, harness }) => {
+      onPick={(pick) => {
         // A deliberate pick is what the bare button reads next time.
-        newTarget.remember(instanceId)
-        newSession(newTarget.optsFor(instanceId, harness))
+        if ('placeByFirstMessage' in pick) {
+          newTarget.rememberFirstMessagePlacement(pick.harness)
+          newSession(newTarget.firstMessageOptsFor(pick.harness))
+        } else {
+          newTarget.remember(pick.instanceId)
+          newSession(newTarget.optsFor(pick.instanceId, pick.harness))
+        }
         onAfterOpenSession()
       }}
       onStartedOnConnectedServer={openConnectedServerNewSession}
@@ -1027,13 +1032,22 @@ export default function Sidebar({
   // icons cannot name one target while the click starts another. Undefined all the way
   // down when nothing is recorded — the button then shows no target because it has none,
   // rather than naming a guess.
-  const newInstance = newTarget.opts ? instanceMap.get(newTarget.opts.instanceId) : undefined
+  const newInstance = newTarget.opts?.instanceId ? instanceMap.get(newTarget.opts.instanceId) : undefined
   const newHarness = newTarget.opts ? harnessMap.get(newTarget.opts.harness) : undefined
   // The instance's own embedded machine first, the registry second — the same order
   // `SessionHeader` and `NewSessionMenu` read it in, so all three name one machine even
   // on the first paint, before the `/machines` poll has answered.
   const newMachine =
     newInstance?.machine ?? (newInstance ? machineMap.get(newInstance.machine_id) : undefined)
+  // A chat its first message places has a harness and no machine yet: the ⇄ the
+  // menu's Auto row shows stands where the machine's emoji would.
+  const newTargetPlacedByFirstMessage = newTarget.opts?.placeByFirstMessage === true
+  const newTargetLabel = newTargetPlacedByFirstMessage
+    ? `${newHarness?.label || newTarget.opts?.harness} on the machine its first message needs`
+    : newInstance
+      ? `${newHarness?.label || newInstance.harness_type} on ${newMachine?.name || 'machine'}`
+      : null
+  const newTargetMachineEmoji = newTargetPlacedByFirstMessage ? '⇄' : newMachine?.emoji
 
   // `sessionListColumn` is what makes the virtualizer below size itself: bridge-ui's
   // `bc-session-list` is a scrolling block, and this list scrolls one step further in
@@ -1058,9 +1072,11 @@ export default function Sidebar({
               {...tooltip(
                 !newTarget.ready
                   ? 'Loading your last-used instance…'
-                  : newInstance
-                    ? `New chat in ${newInstance.name}${newHarness ? ` (${newHarness.label}` : ''}${newMachine ? ` on ${newMachine.name})` : newHarness ? ')' : ''}`
-                    : 'New chat'
+                  : newTarget.opts?.placeByFirstMessage
+                    ? `New ${newHarness?.label || newTarget.opts.harness} chat, on the machine its first message needs`
+                    : newInstance
+                      ? `New chat in ${newInstance.name}${newHarness ? ` (${newHarness.label}` : ''}${newMachine ? ` on ${newMachine.name})` : newHarness ? ')' : ''}`
+                      : 'New chat'
               )}
             >
               <span className="bc-new-session-plus" aria-hidden>+</span>
@@ -1071,11 +1087,8 @@ export default function Sidebar({
                   when it has one and its emoji otherwise — both come from the server's
                   HarnessInfo, so there is no icon table here to drift from it, and no
                   fallback glyph when a harness registers neither. */}
-              {newInstance && (
-                <span
-                  className="bc-new-session-target"
-                  aria-label={`${newHarness?.label || newInstance.harness_type} on ${newMachine?.name || 'machine'}`}
-                >
+              {newTargetLabel && (
+                <span className="bc-new-session-target" aria-label={newTargetLabel}>
                   {newHarness?.image ? (
                     <img
                       className="bc-new-session-target-img"
@@ -1087,11 +1100,11 @@ export default function Sidebar({
                       {newHarness.emoji}
                     </span>
                   ) : null}
-                  {newMachine?.emoji && (
+                  {newTargetMachineEmoji && (
                     <>
                       <span className="bc-new-session-target-at" aria-hidden>@</span>
                       <span className="bc-new-session-target-emoji" aria-hidden>
-                        {newMachine.emoji}
+                        {newTargetMachineEmoji}
                       </span>
                     </>
                   )}

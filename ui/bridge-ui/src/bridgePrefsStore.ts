@@ -1,4 +1,4 @@
-import { MaximumRecentInstanceIDs } from '@kayushkin/llm-bridge-types'
+import { MaximumRecentInstanceIDs, NewChatPlacementInstance } from '@kayushkin/llm-bridge-types'
 import { sharedInstance } from './sharedInstance'
 import type { BridgePrefs, FetchFn } from './types'
 
@@ -60,7 +60,8 @@ export function recentInstanceIdsAfterPick(
 /** `partial` folded onto `prev`. Field-by-field rather than a spread: the three
  *  map-valued fields merge by key, so writing one harness's defaults must not
  *  drop every other harness's. `recent_instance_ids` is never taken from
- *  `partial`: it follows `last_instance_id`, as it does on the server. Pure —
+ *  `partial`: it follows `last_instance_id`, as it does on the server, and so
+ *  does `new_chat_placement` when the partial does not name one. Pure —
  *  the store publishes the result, and the render checks call it directly. */
 export function mergePrefs(prev: BridgePrefs, partial: BridgePrefs): BridgePrefs {
   const next: BridgePrefs = { ...prev }
@@ -68,7 +69,10 @@ export function mergePrefs(prev: BridgePrefs, partial: BridgePrefs): BridgePrefs
   if (partial.last_instance_id) {
     next.recent_instance_ids = recentInstanceIdsAfterPick(prev.recent_instance_ids, prev.last_instance_id, partial.last_instance_id)
     next.last_instance_id = partial.last_instance_id
+    // Picking an instance ends first-message placement, as on the server.
+    next.new_chat_placement = NewChatPlacementInstance
   }
+  if (partial.new_chat_placement) next.new_chat_placement = partial.new_chat_placement
   if (partial.last_session) next.last_session = { ...next.last_session, ...partial.last_session }
   if (partial.last_instance) next.last_instance = { ...next.last_instance, ...partial.last_instance }
   if (partial.defaults) next.defaults = { ...next.defaults, ...partial.defaults }

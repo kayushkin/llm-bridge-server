@@ -37,6 +37,7 @@ const (
 	SettingOperationsCompletionModelRole     = "operations.completion_model_role"
 	SettingOperationsGrantEnforcement        = "operations.grant_enforcement"
 	SettingSessionActionsReviewModelRole     = "session_actions.review_model_role"
+	SettingPlacementFirstMessageModelRole    = "placement.first_message_model_role"
 	SettingImageGenerationInstanceID         = "image_generation.instance_id"
 	SettingServerName                        = "server.name"
 	SettingChatLinksReferencePageBaseURL     = "chat_links.reference_page_base_url"
@@ -64,6 +65,7 @@ var ModelRoleSettings = []string{
 	SettingOperationsCompletionModelRole,
 	SettingSessionActionsReviewModelRole,
 	SettingIssuesSuggestionsModelRole,
+	SettingPlacementFirstMessageModelRole,
 }
 
 // RetiredStoredSettingKeys are service_settings rows an earlier build wrote
@@ -156,6 +158,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The model-store role an llm.completion or classification.run uses when its input names no model. Empty means an input must name one: a role, a model id or an alias."},
 		{Key: SettingSessionActionsReviewModelRole, EnvironmentVariable: "LLMBRIDGE_SESSION_ACTIONS_REVIEW_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "balanced",
 			Description: "The model-store role that reviews a run_command button's command when an agent offers it, and whose verdict the button shows. A command it rejects cannot be run; a role none of whose models answers refuses the offer."},
+		{Key: SettingPlacementFirstMessageModelRole, EnvironmentVariable: "LLMBRIDGE_PLACEMENT_FIRST_MESSAGE_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "efficient",
+			Description: "The model-store role that reads the first message of a session created with place_by_first_message and says what it needs from the machine it runs on: one call, before the session's harness first starts. Empty leaves such sessions where they were created, on the machine a session with no needs gets."},
 		{Key: SettingOperationsGrantEnforcement, EnvironmentVariable: "LLMBRIDGE_OPERATIONS_GRANT_ENFORCEMENT", Kind: behavior, ValueType: text, Editable: true, Default: OperationsGrantEnforcementLenient,
 			Description: "How grant-store's can_run_operation grants are applied to a principal starting an operation. lenient: a principal holding no such grant may start any type, and one holding any may start only those. strict: a principal may start only the types its grants name. Administrators and the service token are never checked."},
 		{Key: SettingChatLinksReferencePageBaseURL, EnvironmentVariable: "LLMBRIDGE_CHAT_LINKS_REFERENCE_PAGE_BASE_URL", Kind: behavior, ValueType: text, Editable: true,
@@ -359,15 +363,16 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	// Seeded only when set, so a Config literal that leaves them out gets the
 	// declared defaults rather than an empty value.
 	for key, value := range map[string]string{
-		SettingOperationsCompletionModelRole: c.OperationsCompletionModelRole,
-		SettingOperationsGrantEnforcement:    c.OperationsGrantEnforcement,
-		SettingSessionActionsReviewModelRole: c.SessionActionsReviewModelRole,
-		SettingIssuesSuggestionsModelRole:    c.IssuesSuggestionsModelRole,
-		SettingImageGenerationInstanceID:     c.ImageGenerationInstanceID,
-		SettingServerName:                    c.ServerName,
-		SettingChatLinksReferencePageBaseURL: c.ChatLinksReferencePageBaseURL,
-		SettingSelfUpdateCommand:             c.SelfUpdateCommand,
-		SettingOrchestratorURL:               c.OrchestratorURL,
+		SettingOperationsCompletionModelRole:  c.OperationsCompletionModelRole,
+		SettingOperationsGrantEnforcement:     c.OperationsGrantEnforcement,
+		SettingSessionActionsReviewModelRole:  c.SessionActionsReviewModelRole,
+		SettingPlacementFirstMessageModelRole: c.PlacementFirstMessageModelRole,
+		SettingIssuesSuggestionsModelRole:     c.IssuesSuggestionsModelRole,
+		SettingImageGenerationInstanceID:      c.ImageGenerationInstanceID,
+		SettingServerName:                     c.ServerName,
+		SettingChatLinksReferencePageBaseURL:  c.ChatLinksReferencePageBaseURL,
+		SettingSelfUpdateCommand:              c.SelfUpdateCommand,
+		SettingOrchestratorURL:                c.OrchestratorURL,
 	} {
 		if value != "" {
 			seeds[key] = value

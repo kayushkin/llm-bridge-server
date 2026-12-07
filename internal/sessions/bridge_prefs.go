@@ -2,11 +2,12 @@ package sessions
 
 import (
 	"encoding/json"
-	"io"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
@@ -106,6 +107,12 @@ func (s *BridgePrefsStore) set(prefs BridgePrefs) {
 		// cannot overwrite one another's history.
 		s.Data.RecentInstanceIDs = msg.RecentInstanceIDsAfterPick(s.Data.RecentInstanceIDs, s.Data.LastInstanceID, prefs.LastInstanceID)
 		s.Data.LastInstanceID = prefs.LastInstanceID
+		// A pick of an instance is a pick of that instance, even from a page
+		// that does not know the New button can also place by first message.
+		s.Data.NewChatPlacement = msg.NewChatPlacementInstance
+	}
+	if prefs.NewChatPlacement != "" {
+		s.Data.NewChatPlacement = prefs.NewChatPlacement
 	}
 	if prefs.LastInstance != nil {
 		if s.Data.LastInstance == nil {
@@ -142,24 +149,27 @@ func (s *BridgePrefsStore) set(prefs BridgePrefs) {
 	s.save()
 }
 
-func (s *Service) HandleBridgePrefs(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		httpjson.WriteJSON(w, s.BridgePrefs.Get())
-	case http.MethodPut:
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
-			return
-		}
-		var prefs BridgePrefs
-		if err := json.Unmarshal(body, &prefs); err != nil {
-			http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
-			return
-		}
-		s.BridgePrefs.set(prefs)
-		httpjson.WriteJSON(w, map[string]string{"status": "ok"})
-	default:
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+// HandleGetBridgePrefs answers the stored record.
+func (s *Service) HandleGetBridgePrefs(w http.ResponseWriter, r *http.Request) {
+	httpjson.WriteJSON(w, s.BridgePrefs.Get())
+}
+
+// HandlePutBridgePrefs folds a partial record onto the stored one (set).
+func (s *Service) HandlePutBridgePrefs(w http.ResponseWriter, r *http.Request) {
+	var prefs BridgePrefs
+	if err := json.NewDecoder(r.Body).Decode(&prefs); err != nil {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
 	}
+	if prefs.NewChatPlacement != "" && !slices.Contains(msg.NewChatPlacements(), prefs.NewChatPlacement) {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "unknown_new_chat_placement",
+			fmt.Sprintf("new_chat_placement %q is not one of %v", prefs.NewChatPlacement, msg.NewChatPlacements()))
+		return
+	}
+	s.BridgePrefs.set(prefs)
+	httpjson.WriteJSON(w, bridgePrefsSaved{Status: "ok"})
+}
+
+type bridgePrefsSaved struct {
+	Status string `json:"status"`
 }

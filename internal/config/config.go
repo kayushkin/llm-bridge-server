@@ -42,6 +42,8 @@ type Config struct {
 	MailOutboundEnabled     bool
 	// SessionActionsReviewModelRole seeds session_actions.review_model_role.
 	SessionActionsReviewModelRole string
+	// PlacementFirstMessageModelRole seeds placement.first_message_model_role.
+	PlacementFirstMessageModelRole string
 	// ImageGenerationInstanceID seeds image_generation.instance_id.
 	ImageGenerationInstanceID string
 	// SessionRenamerModelRole seeds session_renamer.model_role; empty in a
@@ -414,6 +416,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		MailReplyDraftsEnabled:                settings.Boolean(SettingMailReplyDraftsEnabled),
 		MailOutboundEnabled:                   settings.Boolean(SettingMailOutboundEnabled),
 		SessionActionsReviewModelRole:         settings.ModelRole(SettingSessionActionsReviewModelRole),
+		PlacementFirstMessageModelRole:        settings.ModelRole(SettingPlacementFirstMessageModelRole),
 		ImageGenerationInstanceID:             settings.String(SettingImageGenerationInstanceID),
 		SessionRenamerModelRole:               settings.ModelRole(SettingSessionRenamerModelRole),
 		OperationsGrantEnforcement:            settings.String(SettingOperationsGrantEnforcement),

@@ -145,12 +145,9 @@ export function newSessionHarnessRows(args: {
 }): NewSessionHarnessRow[] {
   const { machine, instances, harnesses, machineHarnesses } = args
   const state = machineHarnesses?.find(entry => entry.machine_id === machine.id)
-  const inUse = new Set(instances.filter(instance => instance.enabled).map(instance => instance.harness_type as string))
-  const registryOrder = harnesses.map(info => info.name).filter(name => inUse.has(name))
-  const unlisted = [...inUse].filter(name => !registryOrder.includes(name)).sort()
   const labelOf = (name: string) => harnesses.find(info => info.name === name)?.label || name
 
-  return [...registryOrder, ...unlisted].map((harness): NewSessionHarnessRow => {
+  return harnessesInUse(instances, harnesses).map((harness): NewSessionHarnessRow => {
     const dim = (whyNot: string): NewSessionHarnessRow => ({ harness, start: null, whyNot })
     if (state?.runner_connected === false) return dim(`${machine.name} is not connected`)
     if (state?.harnesses_known && !(state.harnesses as readonly string[]).includes(harness)) {
@@ -165,6 +162,17 @@ export function newSessionHarnessRows(args: {
     if (machineHarnesses === null) return dim(`${machine.name} has no ${labelOf(harness)} instance`)
     return { harness, start: { kind: 'find-or-create-instance' }, whyNot: null }
   })
+}
+
+/** Every harness with an enabled instance somewhere on the server, in the
+ *  registry's order, then any the registry does not list, by id. The harness
+ *  pane lists these for a machine, and for first-message placement, where the
+ *  server picks the machine. */
+export function harnessesInUse(instances: readonly Instance[], harnesses: readonly HarnessInfo[]): string[] {
+  const inUse = new Set(instances.filter(instance => instance.enabled).map(instance => instance.harness_type as string))
+  const registryOrder = harnesses.map(info => info.name).filter(name => inUse.has(name))
+  const unlisted = [...inUse].filter(name => !registryOrder.includes(name)).sort()
+  return [...registryOrder, ...unlisted]
 }
 
 // ── A server whose machines cannot be read ──────────────────────────────────

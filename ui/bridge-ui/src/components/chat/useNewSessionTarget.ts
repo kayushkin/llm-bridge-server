@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react'
+import { NewChatPlacementFirstMessage } from '@kayushkin/llm-bridge-types'
 import type { NewSessionOpts } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
 import { useBridgeInstances } from '../../useBridgeInstances'
@@ -8,8 +9,15 @@ import type { HarnessDefaults } from '../../types'
 /** A fully-resolved new-chat target: where the session is created, plus the settings it
  *  should come up with. The two halves reach the server on two different calls —
  *  `POST /sessions` takes the target, `POST /sessions/{id}/config` takes the rest — so
- *  chat-core keeps them in one record and splits them at the wire. */
-export type NewChatOpts = NewSessionOpts & { instanceId: string; harness: string }
+ *  chat-core keeps them in one record and splits them at the wire.
+ *
+ *  The target is an instance, or a harness whose machine the first message chooses
+ *  (`placeByFirstMessage`): the server reads what that message needs and starts the
+ *  session there. */
+export type NewChatOpts = NewSessionOpts & { harness: string } & (
+  | { instanceId: string; placeByFirstMessage?: undefined }
+  | { instanceId?: undefined; placeByFirstMessage: true }
+)
 
 /** Where a new chat should be started, resolved from the user's recorded prefs. */
 export interface NewSessionTarget {
@@ -22,11 +30,16 @@ export interface NewSessionTarget {
   ready: boolean
   /** Record a deliberate instance pick, so the next bare "+ New" lands on it. */
   remember: (instanceId: string) => void
+  /** Record a deliberate pick of first-message placement for a harness, so the next
+   *  bare "+ New" lets the first message choose the machine too. */
+  rememberFirstMessagePlacement: (harness: string) => void
   /** The same resolution for an instance the user picked from the menu rather than one
    *  read out of prefs. The picker knows which instance; only this hook knows the saved
    *  defaults, so the merge lives here and not in the menu — otherwise the "+ New"
    *  button and the picker would each carry their own copy of the rule and could drift. */
   optsFor: (instanceId: string, harness: string) => NewChatOpts
+  /** The same, for a chat whose machine its first message chooses. */
+  firstMessageOptsFor: (harness: string) => NewChatOpts
   /** Persist a pick the user just made in the controls bar as that harness's saved
    *  default, so the next new chat comes up on it.
    *
@@ -48,6 +61,9 @@ export interface NewSessionTarget {
  *
  *  The ladder is bridge-ui's (`BridgeChat.tsx`), and it resolves from RECORDED prefs
  *  only, never a first-enabled guess:
+ *    0. the recorded last harness with first-message placement, when the user last
+ *       chose that (`new_chat_placement`) and the harness still has an enabled
+ *       instance for the server to place on;
  *    1. the exact recorded last instance (`last_instance_id`), if it is still enabled;
  *    2. else an enabled instance of the recorded last harness (`last_harness`),
  *       preferring one that has actually been used (it has a `last_session` entry), so
@@ -68,14 +84,14 @@ export interface NewSessionTarget {
  *  so both pages resolve one endpoint. */
 export function useNewSessionTarget(): NewSessionTarget {
   const { fetch: bridgeFetch, basePath } = useBridgeConfig()
-  const { prefs, loaded, setLastInstanceId, getDefaults, setHarnessDefaults } = useBridgePrefs({
+  const { prefs, loaded, setLastInstanceId, setNewChatPlacedByFirstMessage, getDefaults, setHarnessDefaults } = useBridgePrefs({
     fetch: bridgeFetch,
     endpoint: `${basePath}/bridge-prefs`,
   })
   const { instances, instanceMap, loading } = useBridgeInstances()
 
-  const optsFor = useCallback(
-    (instanceId: string, harness: string): NewChatOpts => {
+  const settingsFor = useCallback(
+    (harness: string): Pick<NewSessionOpts, 'model' | 'effort' | 'maxBudget' | 'disabledTools'> => {
       const defaults = getDefaults(harness)
       // Absent keys, not undefined ones, and `!== undefined` rather than truthiness for
       // the two whose falsy values are real instructions: `max_budget: 0` means NO
@@ -89,8 +105,6 @@ export function useNewSessionTarget(): NewSessionTarget {
       // `/bridge/permission-mode` pref and the per-session `harnessConfig`, which
       // chat's own permission controls already write.
       return {
-        instanceId,
-        harness,
         ...(defaults.model ? { model: defaults.model } : {}),
         ...(defaults.effort ? { effort: defaults.effort } : {}),
         ...(defaults.max_budget !== undefined ? { maxBudget: defaults.max_budget } : {}),
@@ -101,9 +115,21 @@ export function useNewSessionTarget(): NewSessionTarget {
     },
     [getDefaults],
   )
+  const optsFor = useCallback(
+    (instanceId: string, harness: string): NewChatOpts => ({ ...settingsFor(harness), instanceId, harness }),
+    [settingsFor],
+  )
+  const firstMessageOptsFor = useCallback(
+    (harness: string): NewChatOpts => ({ ...settingsFor(harness), harness, placeByFirstMessage: true }),
+    [settingsFor],
+  )
 
   const opts = useMemo((): NewChatOpts | undefined => {
-    const { last_instance_id, last_harness, last_session } = prefs
+    const { last_instance_id, last_harness, last_session, new_chat_placement } = prefs
+    if (new_chat_placement === NewChatPlacementFirstMessage && last_harness
+      && instances.some((i) => i.enabled && i.harness_type === last_harness)) {
+      return firstMessageOptsFor(last_harness)
+    }
     if (last_instance_id) {
       const inst = instanceMap.get(last_instance_id)
       if (inst?.enabled) return optsFor(inst.id, inst.harness_type)
@@ -120,11 +146,15 @@ export function useNewSessionTarget(): NewSessionTarget {
     const enabled = instances.filter((i) => i.enabled)
     if (enabled.length === 1) return optsFor(enabled[0].id, enabled[0].harness_type)
     return undefined
-  }, [prefs, instances, instanceMap, optsFor])
+  }, [prefs, instances, instanceMap, optsFor, firstMessageOptsFor])
 
   const remember = useCallback(
     (instanceId: string) => setLastInstanceId(instanceId),
     [setLastInstanceId],
+  )
+  const rememberFirstMessagePlacement = useCallback(
+    (harness: string) => setNewChatPlacedByFirstMessage(harness),
+    [setNewChatPlacedByFirstMessage],
   )
 
   const rememberDefaults = useCallback(
@@ -138,7 +168,9 @@ export function useNewSessionTarget(): NewSessionTarget {
   )
 
   return useMemo(
-    () => ({ opts, ready: loaded && !loading, remember, optsFor, rememberDefaults }),
-    [opts, loaded, loading, remember, optsFor, rememberDefaults],
+    () => ({
+      opts, ready: loaded && !loading, remember, rememberFirstMessagePlacement, optsFor, firstMessageOptsFor, rememberDefaults,
+    }),
+    [opts, loaded, loading, remember, rememberFirstMessagePlacement, optsFor, firstMessageOptsFor, rememberDefaults],
   )
 }

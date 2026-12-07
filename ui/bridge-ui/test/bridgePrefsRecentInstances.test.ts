@@ -34,3 +34,17 @@ describe('the recent instances kept in the prefs record', () => {
     expect(after.recent_instance_ids).toBe(before.recent_instance_ids)
   })
 })
+
+describe('where the New button starts a chat', () => {
+  it('keeps first-message placement until an instance is picked, as the server does', () => {
+    const chosen = mergePrefs({ last_instance_id: 'inst_a' }, { last_harness: 'codex', new_chat_placement: 'first_message' })
+    expect(chosen.new_chat_placement).toBe('first_message')
+    expect(chosen.last_instance_id).toBe('inst_a')
+
+    const unrelated = mergePrefs(chosen, { last_session: { codex: 'br_1' } })
+    expect(unrelated.new_chat_placement).toBe('first_message')
+
+    const picked = mergePrefs(chosen, { last_instance_id: 'inst_b' })
+    expect(picked.new_chat_placement).toBe('instance')
+  })
+})

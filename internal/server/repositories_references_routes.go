@@ -296,3 +296,21 @@ func (s *Server) registerRepositoriesAndReferencesRoutes() {
 	s.mux.HandleFunc("GET /references/search", s.referenceStoreRoute)
 	s.mux.HandleFunc("GET /references/attachments/{id}", s.referenceStoreRoute)
 }
+
+// repositoryNames is the name of every repository repo-store holds, for the
+// placement that reads a session's first message.
+func (s *Server) repositoryNames() ([]string, error) {
+	stores := s.repositories.Load()
+	if stores == nil {
+		return nil, fmt.Errorf("repo-store is not open in this server")
+	}
+	held, err := stores.repos.ListRepos(repos.ListFilter{})
+	if err != nil {
+		return nil, fmt.Errorf("list repo-store's repositories: %w", err)
+	}
+	names := make([]string, 0, len(held))
+	for _, repo := range held {
+		names = append(names, repo.Name)
+	}
+	return names, nil
+}

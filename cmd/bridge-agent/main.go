@@ -111,6 +111,8 @@ func main() {
 
 		listPurposes = flag.Bool("list-purposes", false, "print the registered session purposes and exit")
 	)
+	// Declared apart from the block above so gofmt leaves its alignment alone.
+	placeByFirstMessage := flag.Bool("place-by-first-message", false, "let the server choose the delegate's machine from the prompt: a model reads it for its needs, and work that needs nothing only this server's machine has goes to the runner machine with the most free memory. Needs -instance and -needs empty, and records no browser video")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: bridge-agent [flags] <prompt>\n\n"+
 			"Runs <prompt> in a fresh llm-bridge session loaded with the named MCP bundle,\n"+
@@ -172,7 +174,11 @@ func main() {
 	if len(placementNeeds) > 0 && *instance != "" {
 		fatal("-needs lets the server pick the machine, so -instance (or LLMBRIDGE_INSTANCE) must be empty; it is %q", *instance)
 	}
-	settings := delegateSessionSettings{harness: *harness, instance: *instance, managerSessionID: *manager, purpose: *purpose, placementNeeds: placementNeeds}
+	if *placeByFirstMessage && (len(placementNeeds) > 0 || *instance != "") {
+		fatal("-place-by-first-message lets the server pick the machine from the prompt, so -needs and -instance (or LLMBRIDGE_INSTANCE) must be empty")
+	}
+	settings := delegateSessionSettings{harness: *harness, instance: *instance, managerSessionID: *manager, purpose: *purpose,
+		placementNeeds: placementNeeds, placeByFirstMessage: *placeByFirstMessage}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -189,13 +195,17 @@ func main() {
 	// config file on this one; the send below starts it.
 	videoDirectory := ""
 	recordedHarnessConfig := harnessConfig
-	if *recordVideo {
+	// Recording needs the delegate's machine before the prompt is sent, and
+	// a delegate placed by its prompt has none until then.
+	if *recordVideo && !settings.placeByFirstMessage {
 		videoDirectory, recordedHarnessConfig, err = withBrowserVideoRecording(harnessConfig)
 		if err != nil {
 			fatal("%v", err)
 		}
 	}
-	sessionID, err := agent.createSession(ctx, settings, prompt, recordedHarnessConfig, videoDirectory == "")
+	// A delegate placed by its prompt starts at the send, once its machine
+	// is chosen.
+	sessionID, err := agent.createSession(ctx, settings, prompt, recordedHarnessConfig, videoDirectory == "" && !settings.placeByFirstMessage)
 	if err != nil {
 		fatal("create delegate session: %v", err)
 	}
@@ -341,6 +351,7 @@ func (d *delegate) do(req *http.Request) (*http.Response, error) {
 type delegateSessionSettings struct {
 	harness, instance, managerSessionID, purpose string
 	placementNeeds                               []msg.PlacementNeed
+	placeByFirstMessage                          bool
 }
 
 // parsePlacementNeeds splits -needs; the server checks each against its
@@ -361,17 +372,18 @@ func (d *delegate) createSession(ctx context.Context, settings delegateSessionSe
 		return "", fmt.Errorf("marshal harness config: %w", err)
 	}
 	body, err := json.Marshal(msg.CreateSessionRequest{
-		Harness:          msg.Harness(settings.harness),
-		InstanceID:       settings.instance,
-		PlacementNeeds:   settings.placementNeeds,
-		ManagerSessionID: settings.managerSessionID,
-		DisplayName:      displayName(prompt),
-		Type:             msg.SessionTypeAutonomous,
-		Purpose:          settings.purpose,
-		Origin:           "bridge-agent",
-		AutoStart:        autoStart,
-		HarnessConfig:    cfg,
-		PrincipalID:      d.requestedPrincipalID,
+		Harness:             msg.Harness(settings.harness),
+		InstanceID:          settings.instance,
+		PlacementNeeds:      settings.placementNeeds,
+		PlaceByFirstMessage: settings.placeByFirstMessage,
+		ManagerSessionID:    settings.managerSessionID,
+		DisplayName:         displayName(prompt),
+		Type:                msg.SessionTypeAutonomous,
+		Purpose:             settings.purpose,
+		Origin:              "bridge-agent",
+		AutoStart:           autoStart,
+		HarnessConfig:       cfg,
+		PrincipalID:         d.requestedPrincipalID,
 	})
 	if err != nil {
 		return "", err
