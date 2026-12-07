@@ -126,6 +126,27 @@ type Rollup struct {
 	RecentDecisionsByDeciderKind map[string]int `json:"recent_decisions_by_decider_kind"`
 }
 
+// RollupsAnswer is GET /rollups's answer: every live project's rollup as
+// project-store last worked them out, in the order GET /projects lists the
+// projects.
+type RollupsAnswer struct {
+	// ComputedAt is when the refresh that worked these out began, in unix
+	// seconds.
+	ComputedAt int64               `json:"computed_at"`
+	Rollups    []ProjectRollupSlot `json:"rollups"`
+}
+
+// ProjectRollupSlot is one project's place in a RollupsAnswer: its rollup, or
+// why it could not be worked out.
+type ProjectRollupSlot struct {
+	ProjectID string `json:"project_id"`
+	// Rollup is null when Error is set.
+	Rollup *Rollup `json:"rollup" tstype:"Rollup | null,required"`
+	// Error is the failure verbatim, as GET /projects/{id}/rollup would have
+	// answered it; "" when Rollup is set.
+	Error string `json:"error"`
+}
+
 // RollupDecisionsShown is how many decisions a rollup carries, and
 // RecentDecisionWindowDays the window its count by decider covers.
 const (
@@ -464,6 +485,43 @@ func (handlers *Handlers) ProjectRollup(writer http.ResponseWriter, request *htt
 		return
 	}
 	writeJSON(writer, http.StatusOK, rollup)
+}
+
+// ProjectRollups is GET /rollups: every live project's rollup at once, from
+// what the last refresh worked out, or from a refresh run now when there was
+// none yet. With fresh=true it answers only after a refresh that this call
+// started or joined.
+func (handlers *Handlers) ProjectRollups(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	for name := range query {
+		if name != "fresh" {
+			writeError(writer, fmt.Errorf("%w: unknown parameter %q; this route takes fresh", ErrInvalid, name))
+			return
+		}
+	}
+	fresh := false
+	switch query.Get("fresh") {
+	case "", "false":
+	case "true":
+		fresh = true
+	default:
+		writeError(writer, fmt.Errorf("%w: fresh is true or false, not %q", ErrInvalid, query.Get("fresh")))
+		return
+	}
+	if handlers.Rollups == nil {
+		writeError(writer, errors.New("project-store was started without its rollup cache"))
+		return
+	}
+	read := handlers.Rollups.Cached
+	if fresh {
+		read = handlers.Rollups.Refresh
+	}
+	answer, err := read(request.Context())
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, answer)
 }
 
 // digest serves every live project's rollup as text for an agent to read,

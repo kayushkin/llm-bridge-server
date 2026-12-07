@@ -159,8 +159,20 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		return nil, fmt.Errorf("project-store: %w", err)
 	}
 	srv.EnableProjects(&projects.Handlers{Store: projectStore, Owners: owners, SessionFiler: filer,
-		DecisionCapture: &projects.DecisionCapture{Store: projectStore, Owners: owners}})
+		DecisionCapture: &projects.DecisionCapture{Store: projectStore, Owners: owners},
+		Rollups:         &projects.RollupCache{Store: projectStore, Owners: owners}})
 	log.Printf("postgres: notes open, served at /notes/; issues open, served at /issues/, the content of each at /issues/items (%s); project-store open, served at /projects/", srv.IssuesDescription())
+
+	switch rollupRefreshInterval := settings.Duration(config.SettingProjectsRollupRefreshInterval); {
+	case rollupRefreshInterval < 0:
+		closeModules()
+		return nil, fmt.Errorf("project-store: %s is %s; it must be 0 or longer", config.SettingProjectsRollupRefreshInterval, rollupRefreshInterval)
+	case rollupRefreshInterval == 0:
+		log.Printf("project-store: rollups are worked out only when GET /projects/rollups needs them (%s is 0)", config.SettingProjectsRollupRefreshInterval)
+	default:
+		go srv.RunProjectStoreRollupRefresher(ctx, rollupRefreshInterval)
+		log.Printf("project-store: every live project's rollup is worked out now and every %s", rollupRefreshInterval)
+	}
 
 	if settings.Boolean(config.SettingProjectsSessionFilerEnabled) {
 		interval := settings.Duration(config.SettingProjectsSessionFilerInterval)

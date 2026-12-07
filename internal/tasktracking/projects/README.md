@@ -43,6 +43,18 @@ the standalone store handed out.
   work-graph-store (`work_graph_store.url`). A call to a store whose address is
   not set is 502, naming the route it was for.
 
+## Rollups worked out ahead
+
+A rollup reads kanban-store, work-graph-store, repo-store and noteboard, and
+takes from 20 ms to 800 ms a project. So `RollupCache` (`rollup_cache.go`)
+keeps every live project's rollup in memory and `GET /projects/rollups`
+answers them all from there at once; the projects page draws from that one
+answer instead of asking for 26 rollups four at a time. The server works them
+all out at start and then every `projects.rollup_refresh_interval` (default
+5m; 0 for only when asked), four at a time (`RollupCacheConcurrency`).
+`?fresh=true` waits for a refresh, sharing one already running. The cache is
+not kept across a restart; the start's refresh fills it.
+
 ## The session filer
 
 `POST /projects/session-filings/run` runs one pass, as before. With

@@ -18,6 +18,8 @@ type Handlers struct {
 	SessionFiler *SessionFiler
 	// DecisionCapture runs the passes of POST /decisions/capture/run.
 	DecisionCapture *DecisionCapture
+	// Rollups keeps every live project's rollup for GET /rollups.
+	Rollups *RollupCache
 }
 
 // Health is GET /health.
@@ -43,6 +45,7 @@ func RegisterHandlers(mux *http.ServeMux, handlers *Handlers) {
 	mux.HandleFunc("GET /projects", handlers.ListProjects)
 	mux.HandleFunc("GET /digest", handlers.Digest)
 	mux.HandleFunc("GET /projects/{id}/rollup", handlers.ProjectRollup)
+	mux.HandleFunc("GET /rollups", handlers.ProjectRollups)
 	mux.HandleFunc("POST /projects", handlers.CreateProject)
 	mux.HandleFunc("GET /projects/{id}", handlers.GetProject)
 	mux.HandleFunc("PATCH /projects/{id}", handlers.PatchProject)

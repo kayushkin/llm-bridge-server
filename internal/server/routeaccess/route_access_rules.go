@@ -759,6 +759,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /projects/projects/{id}":                                projectStoreRoute,
 	"PATCH /projects/projects/{id}":                              projectStoreRoute,
 	"GET /projects/projects/{id}/rollup":                         projectStoreRoute,
+	"GET /projects/rollups":                                      projectStoreRoute,
 	"GET /projects/projects/{id}/changes":                        projectStoreRoute,
 	"GET /projects/projects/{id}/links":                          projectStoreRoute,
 	"POST /projects/projects/{id}/links":                         projectStoreRoute,

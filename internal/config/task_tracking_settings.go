@@ -17,6 +17,7 @@ const (
 	SettingProjectsSessionFilerQuietBeforeFilingWithoutABrief = "projects.session_filer.quiet_before_filing_without_a_brief"
 	SettingProjectsSessionFilerWindow                         = "projects.session_filer.window"
 	SettingProjectsSessionFilerSessionsPerPass                = "projects.session_filer.sessions_per_pass"
+	SettingProjectsRollupRefreshInterval                      = "projects.rollup_refresh_interval"
 )
 
 // taskTrackingSettingDefinitions declares the settings above.
@@ -43,5 +44,7 @@ func taskTrackingSettingDefinitions() []servicesettings.Definition {
 			Description: "How far back a filing pass looks for changed chats when its caller names no window. It must be longer than the longest time the passes may stop, or chats changed in the gap are never judged. Read at start."},
 		{Key: SettingProjectsSessionFilerSessionsPerPass, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_FILER_SESSIONS_PER_PASS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Default: "20",
 			Description: "The most sessions one filing pass judges, each with one model call, when its caller names no limit. Read at start."},
+		{Key: SettingProjectsRollupRefreshInterval, EnvironmentVariable: "LLMBRIDGE_PROJECTS_ROLLUP_REFRESH_INTERVAL", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Default: "5m",
+			Description: "How often project-store works out every live project's rollup again, so GET /projects/rollups answers from memory; the first refresh runs at start. 0 refreshes only when GET /projects/rollups?fresh=true asks, or when nothing has been worked out yet. Read at start."},
 	}
 }

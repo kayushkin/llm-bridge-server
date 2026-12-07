@@ -157,9 +157,14 @@ type client struct {
 }
 
 func newClient(t *testing.T) client {
-	store := newTestStore(t)
+	return newClientWithOwners(t, newTestStore(t), fakeOwners(t))
+}
+
+// newClientWithOwners serves the routes over store, reading other stores
+// through owners.
+func newClientWithOwners(t *testing.T, store *Store, owners *Owners) client {
 	mux := http.NewServeMux()
-	RegisterHandlers(mux, &Handlers{Store: store, Owners: fakeOwners(t)})
+	RegisterHandlers(mux, &Handlers{Store: store, Owners: owners, Rollups: &RollupCache{Store: store, Owners: owners}})
 	return client{t, mux}
 }
 

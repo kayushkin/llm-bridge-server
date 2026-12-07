@@ -723,6 +723,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/projects/projects/{id}/rollup` | Worked out on request: children, links, cards, repos, notes, suggestions and goals | operator |
 | `GET` | `/projects/projects/{id}/suggestions` | The project's suggested next steps, oldest first; `status` narrows | operator |
 | `POST` | `/projects/projects/{id}/suggestions` | Ask a model for up to five next steps, superseding the undecided ones | operator |
+| `GET` | `/projects/rollups` | Every live project's rollup at once, as last worked out; `fresh=true` works them out again first | operator |
 | `GET` | `/projects/session-filings` | What the session filer concluded about each chat, newest first; `status`, `session_id`, `project_id`, `limit` | operator |
 | `POST` | `/projects/session-filings/run` | One filing pass over the chats changed in the window; 502 with the report when some session could not be judged, 409 while a pass runs | operator |
 | `POST` | `/projects/session-filings/{session_filing_id}/accept` | File the session of a proposed filing; 409 when already decided | operator |

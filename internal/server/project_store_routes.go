@@ -66,6 +66,36 @@ func (s *Server) RunProjectStoreSessionFiler(ctx context.Context, interval time.
 	}
 }
 
+// RunProjectStoreRollupRefresher works out every live project's rollup at
+// once, then again every interval, until ctx ends, so GET /projects/rollups
+// answers from memory. main starts it unless projects.rollup_refresh_interval
+// is 0. A refresh that fails, or fails for some project, is logged, and the
+// next one tries again.
+func (s *Server) RunProjectStoreRollupRefresher(ctx context.Context, interval time.Duration) {
+	for {
+		handlers := s.projectStore.Load()
+		if handlers == nil || handlers.Rollups == nil {
+			log.Printf("[project-store rollups] ERROR: no rollup cache is open, so nothing was worked out")
+		} else if answer, err := handlers.Rollups.Refresh(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("[project-store rollups] ERROR: the refresh failed: %v", err)
+		} else {
+			for _, slot := range answer.Rollups {
+				if slot.Error != "" {
+					log.Printf("[project-store rollups] ERROR: could not work out %s: %s", slot.ProjectID, slot.Error)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
 // registerProjectStoreRoutes mounts the store. The patterns are written out,
 // because the route classification test reads them from string literals.
 func (s *Server) registerProjectStoreRoutes() {
@@ -77,6 +107,7 @@ func (s *Server) registerProjectStoreRoutes() {
 	s.mux.HandleFunc("GET /projects/projects/{id}", s.projectStoreRoute((*projects.Handlers).GetProject))
 	s.mux.HandleFunc("PATCH /projects/projects/{id}", s.projectStoreRoute((*projects.Handlers).PatchProject))
 	s.mux.HandleFunc("GET /projects/projects/{id}/rollup", s.projectStoreRoute((*projects.Handlers).ProjectRollup))
+	s.mux.HandleFunc("GET /projects/rollups", s.projectStoreRoute((*projects.Handlers).ProjectRollups))
 	s.mux.HandleFunc("GET /projects/projects/{id}/changes", s.projectStoreRoute((*projects.Handlers).ProjectChanges))
 	s.mux.HandleFunc("GET /projects/projects/{id}/links", s.projectStoreRoute((*projects.Handlers).ProjectLinks))
 	s.mux.HandleFunc("POST /projects/projects/{id}/links", s.projectStoreRoute((*projects.Handlers).AddLink))

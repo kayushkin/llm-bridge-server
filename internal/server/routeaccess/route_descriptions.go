@@ -488,6 +488,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /projects/projects/{id}":                                {routeGroupProjectStore, "One project"},
 	"PATCH /projects/projects/{id}":                              {routeGroupProjectStore, "Change a project's fields, recording each change; `archived` archives or restores it"},
 	"GET /projects/projects/{id}/rollup":                         {routeGroupProjectStore, "Worked out on request: children, links, cards, repos, notes, suggestions and goals"},
+	"GET /projects/rollups":                                      {routeGroupProjectStore, "Every live project's rollup at once, as last worked out; `fresh=true` works them out again first"},
 	"GET /projects/projects/{id}/changes":                        {routeGroupProjectStore, "Every change to the project's fields, oldest first"},
 	"GET /projects/projects/{id}/links":                          {routeGroupProjectStore, "What the project owns; `entity_type` narrows"},
 	"POST /projects/projects/{id}/links":                         {routeGroupProjectStore, "Link a record its own store has; 400 when it has none, 502 when it cannot answer, 409 when linked already"},
