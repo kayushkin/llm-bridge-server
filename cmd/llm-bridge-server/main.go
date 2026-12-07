@@ -313,6 +313,11 @@ func main() {
 	}
 	defer closePossessions()
 
+	// Every module a project's rollup reads is open now.
+	if cfg.PostgresURL != "" {
+		startProjectRollupRefresher(context.Background(), cfg.Settings, srv)
+	}
+
 	coordinator, err := operations.NewCoordinator(bridgeOwn.operations, operations.Config{
 		WorkerCount:   cfg.OperationsWorkerCount,
 		LeaseDuration: cfg.OperationsLeaseDuration,

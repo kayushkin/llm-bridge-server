@@ -20,6 +20,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/noteboardsplit"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/notes"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 func openNotesModule(ctx context.Context, url string) (*sql.DB, error) {
@@ -163,15 +164,9 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		Rollups:         &projects.RollupCache{Store: projectStore, Owners: owners}})
 	log.Printf("postgres: notes open, served at /notes/; issues open, served at /issues/, the content of each at /issues/items (%s); project-store open, served at /projects/", srv.IssuesDescription())
 
-	switch rollupRefreshInterval := settings.Duration(config.SettingProjectsRollupRefreshInterval); {
-	case rollupRefreshInterval < 0:
+	if interval := settings.Duration(config.SettingProjectsRollupRefreshInterval); interval < 0 {
 		closeModules()
-		return nil, fmt.Errorf("project-store: %s is %s; it must be 0 or longer", config.SettingProjectsRollupRefreshInterval, rollupRefreshInterval)
-	case rollupRefreshInterval == 0:
-		log.Printf("project-store: rollups are worked out only when GET /projects/rollups needs them (%s is 0)", config.SettingProjectsRollupRefreshInterval)
-	default:
-		go srv.RunProjectStoreRollupRefresher(ctx, rollupRefreshInterval)
-		log.Printf("project-store: every live project's rollup is worked out now and every %s", rollupRefreshInterval)
+		return nil, fmt.Errorf("project-store: %s is %s; it must be 0 or longer", config.SettingProjectsRollupRefreshInterval, interval)
 	}
 
 	if settings.Boolean(config.SettingProjectsSessionFilerEnabled) {
@@ -283,4 +278,19 @@ func importKanbanStoreCmd(args []string) {
 	for _, name := range names {
 		fmt.Printf("%-40s %d\n", name+":", byTable[name])
 	}
+}
+
+// startProjectRollupRefresher starts project-store's rollup refresher. main
+// calls it once every module a rollup reads is open: repo-store,
+// work-graph-store and the scheduler open after project-store, and a first
+// pass run before them failed every project (measured at the 2026-12-07
+// deploy: 26 of 26 slots "repo-store and work-graph-store are not open").
+func startProjectRollupRefresher(ctx context.Context, settings *servicesettings.Registry, srv *server.Server) {
+	interval := settings.Duration(config.SettingProjectsRollupRefreshInterval)
+	if interval == 0 {
+		log.Printf("project-store: rollups are worked out only when GET /projects/rollups needs them (%s is 0)", config.SettingProjectsRollupRefreshInterval)
+		return
+	}
+	go srv.RunProjectStoreRollupRefresher(ctx, interval)
+	log.Printf("project-store: every live project's rollup is worked out now and every %s", interval)
 }
