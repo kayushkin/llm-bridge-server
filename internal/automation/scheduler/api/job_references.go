@@ -29,7 +29,9 @@ const JobReferenceRecentRuns = 14
 // its reference id, how its newest runs went, without their output, and when
 // this server will next start it.
 type JobReference struct {
-	db.Job
+	// Its fields sit at the top of the answer, as encoding/json writes an
+	// embedded struct; the tag has tygo render that as `extends`.
+	db.Job      `tstype:",extends"`
 	ReferenceID string `json:"reference_id"`
 	// LastRun is RecentRuns' first, kept as its own field because
 	// reference-store's summary names `last_run.status`.
