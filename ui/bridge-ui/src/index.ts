@@ -302,6 +302,12 @@ export {
   NOT_LIVE_AFTER_SECONDS,
 } from './referenceChipStates'
 export type { ReferenceChipStateWord, ReferenceChipTone } from './referenceChipStates'
+// A comma-separated run of ids of one type folded into its first chip and
+// "+N more", for a host that draws chat-core's chips with a markdown renderer
+// of its own: spread `referenceStructureComponents` into its components.
+export { ReferenceChipRun, referenceStructureComponents } from './components/chat/ReferenceChipRun'
+export { referenceChipRunMembers, referenceChipRunSummary } from './referenceChipRuns'
+export type { ReferenceChipReport, ReferenceChipRunMember, ReferenceChipRunSummary } from './referenceChipRuns'
 export { shownReferenceId, referencePeekExcerpt, referenceTypeName } from './referenceChips'
 // Picking a record by typing its name: the message box's `#` and dash's
 // journal `@` read reference-store's search through these.

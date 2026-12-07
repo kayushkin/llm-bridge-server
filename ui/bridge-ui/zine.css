@@ -1423,6 +1423,14 @@
 [data-theme="zine"] .ref-chip-state { border-left: 1.5px solid var(--border-subtle); }
 [data-theme="zine"] .ref-chip-state-warning { color: var(--zine-orange-dark); }
 [data-theme="zine"] .ref-chip-state-needs-you { color: var(--zine-pink-dark); }
+[data-theme="zine"] .ref-chip-run-toggle {
+  border: 1.5px solid var(--border);
+  background: var(--zine-cream);
+  color: var(--zine-orange-dark);
+  font-family: 'Space Mono', monospace;
+}
+[data-theme="zine"] .ref-chip-run-toggle:hover { background: var(--zine-pink-light); border-color: var(--zine-ink); }
+[data-theme="zine"] .ref-chip-run-toggle:focus-visible { outline: 2px solid var(--zine-pink); outline-offset: 1px; }
 [data-theme="zine"] .ref-chip-server { border-left: 1.5px solid var(--border-subtle); font-family: 'Space Mono', monospace; }
 [data-theme="zine"] .ref-chip.ref-chip-unreachable { border-style: dashed; background: transparent; }
 [data-theme="zine"] .ref-chip.ref-chip-unreachable:hover { background: color-mix(in srgb, var(--zine-pink-light) 45%, transparent); }

@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom'
 import { parseRefChips, remarkRefChips, useResolvableIdPatterns } from '@kayushkin/chat-core'
 import type { RefSegment } from '@kayushkin/chat-core'
 import { RefChip } from './RefChip'
+import { referenceStructureComponents } from './ReferenceChipRun'
 import { splitReferenceLinks } from '../../referenceChips'
 import type { RefChipProps } from './RefChip'
 import { defaultUrlTransform } from 'react-markdown'
@@ -121,7 +122,8 @@ export interface ReferenceMarkdownProps {
    *  checklist line with its "make todo" button: element name to component,
    *  as react-markdown takes them. Typed loosely on purpose, because a host
    *  carries its own copy of react-markdown's types, which ours cannot name.
-   *  `ref-chip` and `a` are this reader's and cannot be replaced. */
+   *  `ref-chip`, `a`, `reference-chip-run` and `todo-reference-list` are this
+   *  reader's and cannot be replaced. */
   components?: Readonly<Record<string, unknown>>
 }
 
@@ -139,6 +141,7 @@ export function ReferenceMarkdown({ text, className, components: pageComponents 
     () =>
       ({
         ...pageComponents,
+        ...referenceStructureComponents,
         'ref-chip': (props: RefChipProps) => (
           <RefChip {...props} onActivate={onOpenSession} />
         ),

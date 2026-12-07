@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { remarkRefChips, useResolvableIdPatterns } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
 import { RefChip, type RefChipProps } from '../chat/RefChip'
+import { referenceStructureComponents } from '../chat/ReferenceChipRun'
 import { TextWithReferenceChips } from '../chat/ReferenceText'
 import { remarkDiscordInline, remarkDiscordSubtext } from '../../discordMarkdown'
 import {
@@ -143,6 +144,8 @@ const DISCORD_MARKDOWN_COMPONENTS = {
   // An id in a message is the same chip it is in the chat. Only an id that
   // matches a pattern on reference-store's list is looked up at all.
   'ref-chip': (props: RefChipProps) => <RefChip {...props} />,
+  // A run of ids of one type folds into one chip; a list of todos stays a list.
+  ...referenceStructureComponents,
 } as unknown as MarkdownComponents
 
 function DiscordMarkdown({ text, discordNames }: { text: string; discordNames: DiscordNames }) {

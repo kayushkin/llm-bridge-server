@@ -5613,6 +5613,43 @@
 .ref-chip-state-warning { color: var(--warning); }
 .ref-chip-state-needs-you { color: var(--accent); }
 
+/* A run of ids of one type folded into its first chip (ReferenceChipRun):
+   "+N more" beside the chip, in the state word's small capitals, with what
+   is wrong with the hidden ones in their tone. Unfolded, the run reads as
+   written and the same button says "fold". */
+.ref-chip-run-rest[hidden] {
+  display: none;
+}
+
+.ref-chip-run-toggle {
+  position: relative;
+  top: -0.08em;
+  margin-left: 0.3em;
+  padding: 0.1em 0.55em;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 60%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.7em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: inherit;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ref-chip-run-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.ref-chip-run-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* A record that is finished or gone: a done todo, a deleted message. */
 .ref-chip-finished .ref-chip-label {
   color: var(--text-dim);
