@@ -1,0 +1,29 @@
+# TypeScript types generated from the scheduler's Go wire types: a job, its
+# runs, its event trigger, and the reference answer reference-store hands back
+# for a scheduler_job_ id. The Go structs are the source of truth; ts/ is a
+# render of them. Regenerate with ./generate-ts.sh after changing a wire type.
+# tygo keeps one entry per Go package, so each renders to one file.
+packages:
+  - path: "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
+    output_path: "ts/event-triggers.ts"
+    include_files:
+      - "eventtriggers.go"
+  - path: "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
+    output_path: "ts/jobs.ts"
+    type_mappings:
+      "time.Time": "string"
+      "eventtriggers.Trigger": "Trigger"
+    include_files:
+      - "db.go"
+    frontmatter: |
+      import type { Trigger } from "./event-triggers";
+  - path: "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/api"
+    output_path: "ts/job-references.ts"
+    type_mappings:
+      "time.Time": "string"
+      "db.RunHeader": "RunHeader"
+      "db.Job": "Job"
+    include_files:
+      - "job_references.go"
+    frontmatter: |
+      import type { Job, RunHeader } from "./jobs";

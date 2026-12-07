@@ -1,0 +1,12 @@
+{
+  "name": "@kayushkin/scheduler-types",
+  "version": "0.1.0",
+  "description": "TypeScript types for the scheduler's wire format: jobs, runs, event triggers and job references. Generated from the Go types — the Go packages are the source of truth.",
+  "type": "module",
+  "types": "./index.ts",
+  "exports": { ".": { "types": "./index.ts", "default": "./index.ts" } },
+  "files": ["index.ts", "event-triggers.ts", "jobs.ts", "job-references.ts"],
+  "license": "MIT",
+  "author": "kayushkin",
+  "repository": { "type": "git", "url": "git+https://github.com/kayushkin/llm-bridge-server.git", "directory": "internal/automation/scheduler/ts" }
+}
