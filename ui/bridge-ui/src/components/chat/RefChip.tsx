@@ -11,6 +11,7 @@ import { PredictionReferenceChip } from './PredictionReferenceChip';
 import { PrincipalReferenceChip } from './PrincipalReferenceChip';
 import { SchedulerJobReferenceChip } from './SchedulerJobReferenceChip';
 import { NoteOrTodoRefChip } from './NoteOrTodoReferenceChip';
+import { ProjectRefChip } from './ProjectReferenceChip';
 import { BridgeContext, useBridgeConfig } from '../../context';
 import { githubCommitUrl, shortSha, workGraphChatHref, type WorkGraphCommitAnswer } from '../../workGraph';
 import {
@@ -963,43 +964,6 @@ export function MultiMatchRefChip({
       {matches.map((m) => (
         <RefRow key={`${m.service}/${m.type}`} label={m.type} value={m.service} />
       ))}
-    </ReferenceChip>
-  );
-}
-
-/** A project id, resolved by project-store: the project's name on the chip, and
- *  its stage and goal in the panel. Open goes to the project's page in the
- *  chat's projects view, which reads `?view=projects&project=` when the chat
- *  loads. */
-function ProjectRefChip({
-  refId,
-  project,
-  className,
-}: {
-  refId: string;
-  project: Project;
-  className?: string;
-}): JSX.Element {
-  const { routes } = useBridgeConfig();
-  const href = routes.chat
-    ? `${routes.chat}?view=projects&project=${encodeURIComponent(refId)}`
-    : '';
-  const stage = project.stage.replace(/_/g, ' ');
-  return (
-    <ReferenceChip
-      refId={refId}
-      kind="project"
-      typeName="Project"
-      glyph={<ReferenceChipIcon name="project" />}
-      label={project.name || refId}
-      open={href ? { href } : null}
-      className={className}
-      peek={{ status: `${project.kind} · ${stage}`, content: project.goal ? referencePeekExcerpt(project.goal) : undefined }}
-    >
-      <div className="ref-chip-panel-title">{project.name}</div>
-      <RefRow label="Kind" value={project.kind} />
-      <RefRow label="Stage" value={stage} />
-      {project.goal && <RefRow label="Goal" value={project.goal} />}
     </ReferenceChip>
   );
 }

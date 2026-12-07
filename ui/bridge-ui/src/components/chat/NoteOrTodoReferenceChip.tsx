@@ -108,7 +108,9 @@ export function NoteOrTodoRefChip({
   )
 }
 
-function StateBadge({ state }: { state: StickerState }): JSX.Element {
+/** A sticker's state badge, in the tone of its state. The project sticker
+ *  draws its stage with it too. */
+export function StateBadge({ state }: { state: StickerState }): JSX.Element {
   return <span className={`ref-chip-sticker-badge ref-chip-sticker-state-${state.tone}`}>{state.text}</span>
 }
 
