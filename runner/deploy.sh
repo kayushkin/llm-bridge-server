@@ -169,4 +169,4 @@ echo "==> Done. version=$VERSION"
 echo "    runners auto-fetch via /api/runner/binary on next reconnect."
 
 # Last act: write this deploy to repo-store's ledger, so the next agent sees what is live.
-( cd "$(dirname "$0")" && "$HOME/bin/deploy-gate" record )
+( cd "$REPO_DIR" && "$HOME/bin/deploy-gate" record )
