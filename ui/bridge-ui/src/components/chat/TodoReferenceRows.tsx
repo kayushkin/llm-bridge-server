@@ -101,7 +101,7 @@ function todoRowIcon(status: string): ReactNode {
   return <ReferenceChipIcon name="todo" />
 }
 
-type PlacementState =
+export type PlacementState =
   | { state: 'unread' }
   | { state: 'loading' }
   | { state: 'read'; placements: TodoPlacementName[] }
@@ -109,7 +109,7 @@ type PlacementState =
 
 /** Where the todo sits, read once the row knows the id is a todo. Nothing is
  *  read on a host with no issues store. */
-function useTodoPlacements(fetchFn: FetchFn | undefined, issuesBasePath: string, cardID: string, isTodo: boolean): PlacementState {
+export function useTodoPlacements(fetchFn: FetchFn | undefined, issuesBasePath: string, cardID: string, isTodo: boolean): PlacementState {
   const [placements, setPlacements] = useState<PlacementState>({ state: 'unread' })
   useEffect(() => {
     if (!fetchFn || issuesBasePath === '' || !isTodo) {

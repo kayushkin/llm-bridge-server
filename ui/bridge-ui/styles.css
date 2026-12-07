@@ -6744,6 +6744,58 @@
   font-size: 0.72rem;
 }
 
+/* The todo and note stickers (NoteOrTodoReferenceChip), from sheets 4 and 5:
+   a state badge in the tone of the state, where the todo sits and who has it
+   beside it, the note's outline, and the opening of the body with a word
+   that shows the rest. */
+.ref-chip-sticker-state-open {
+  background: var(--info-bg);
+  color: var(--info);
+}
+
+.ref-chip-sticker-state-held {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.ref-chip-sticker-state-done {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.ref-chip-sticker-state-muted {
+  background: color-mix(in srgb, var(--text-dim) 16%, transparent);
+  color: var(--text-muted);
+}
+
+.ref-chip-sticker-placement {
+  color: var(--text);
+}
+
+.ref-chip-sticker-outline {
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.ref-chip-sticker-body {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ref-chip-sticker-more {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ref-chip-sticker-more:hover {
+  text-decoration: underline;
+}
+
 /* Expanded transcript / note body. Both are pre-wrapped plain text: chat-core
    renders no markdown (see TranscriptBody), so the whitespace IS the structure
    and collapsing it would run the whole thing into one paragraph. */

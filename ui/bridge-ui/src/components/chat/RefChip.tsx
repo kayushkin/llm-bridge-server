@@ -1,7 +1,6 @@
 import { useContext, useEffect, useState, type JSX, type ReactNode } from 'react';
 import type { RefKind } from '@kayushkin/chat-core';
 import type { ManagedSessionDetail, SignalRequest, TurnModel } from '@kayushkin/chat-core';
-import type { NoteOrIssue } from '@kayushkin/chat-core';
 import type { ResolvedRefMatch } from '@kayushkin/chat-core';
 import type { Project } from '@kayushkin/project-store-types';
 import type { Repo as RepoStoreRepo } from '@kayushkin/repo-store-types';
@@ -11,6 +10,7 @@ import { GenericReferenceChip, RefusedReferenceChip } from './GenericReferenceCh
 import { PredictionReferenceChip } from './PredictionReferenceChip';
 import { PrincipalReferenceChip } from './PrincipalReferenceChip';
 import { SchedulerJobReferenceChip } from './SchedulerJobReferenceChip';
+import { NoteOrTodoRefChip } from './NoteOrTodoReferenceChip';
 import { BridgeContext, useBridgeConfig } from '../../context';
 import { githubCommitUrl, shortSha, workGraphChatHref, type WorkGraphCommitAnswer } from '../../workGraph';
 import {
@@ -39,7 +39,7 @@ import { connectionOfServerId } from '../../serverListings';
 import { ReferenceChip, type ReferenceChipOpenTarget } from './ReferenceChip';
 import { ReferenceChipIcon } from './ReferenceChipIcons';
 import { referencePeekExcerpt, referenceTypeName, shownReferenceId } from '../../referenceChips';
-import { commitChipState, commitDeployText, noteOrTodoChipState, sessionChipState } from '../../referenceChipStates';
+import { commitChipState, commitDeployText, sessionChipState } from '../../referenceChipStates';
 import { useLatestDeployOfRepo } from '../../useLatestDeployments';
 
 // The panel a chip opens lives in anchoredPanel.tsx; these names are kept here
@@ -219,7 +219,7 @@ export function timeAgo(iso: string): string {
   return future ? `in ${value} ${unit}${plural}` : `${value} ${unit}${plural} ago`;
 }
 
-function formatUsd(usd: number): string {
+export function formatUsd(usd: number): string {
   return usd < 0.01 && usd > 0 ? `<$0.01` : `$${usd.toFixed(2)}`;
 }
 
@@ -722,131 +722,6 @@ function TranscriptBody({ model }: { model: TurnModel }): JSX.Element {
         </div>
       ))}
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Note and todo chip (note / todo / rank / workspace)
-// ---------------------------------------------------------------------------
-
-/** The picture of a note or todo. A todo shows whether it is held or done,
- *  since a parked or finished one is not work to pick up; deleted is said by
- *  the chip's state word. */
-function noteOrTodoGlyph(item: NoteOrIssue): ReactNode {
-  if (item.type === 'workspace') return '🧠';
-  if (item.type === 'rank') return '🔢';
-  if (item.type === 'note') return <ReferenceChipIcon name="note" />;
-  if (item.held_at) return <ReferenceChipIcon name="todo-held" />;
-  if (item.status === 'done') return <ReferenceChipIcon name="todo-done" />;
-  return <ReferenceChipIcon name="todo" />;
-}
-
-/** The peek's one line of what changes about a note or todo. */
-function noteOrTodoPeekStatus(item: NoteOrIssue): string {
-  const parts = [item.held_at ? `${item.status}, held` : item.status];
-  if (item.priority !== 0) parts.push(`P${item.priority}`);
-  if (item.due_at) parts.push(`due ${timeAgo(item.due_at)}`);
-  parts.push(`updated ${timeAgo(item.updated_at)}`);
-  return parts.join(' · ');
-}
-
-/**
- * A note or todo, drawn from the record reference-store already handed back:
- * the chip makes no request of its own. Its Open goes to the item's page,
- * which reference-store names (`page_url`), except in a connected server's
- * thread, where that page is the other server's.
- */
-function NoteOrTodoRefChip({
-  refId,
-  match,
-  className,
-}: {
-  refId: string;
-  match: ResolvedRefMatch;
-  className?: string;
-}): JSX.Element {
-  const server = useRefChipServer();
-  const item = match.data as NoteOrIssue;
-  const pageHref = server ? '' : (match.page_url ?? '');
-  const finished = item.status === 'done' || Boolean(item.deleted_at);
-  return (
-    <ReferenceChip
-      refId={refId}
-      kind={item.type}
-      typeName={referenceTypeName(item.type)}
-      glyph={noteOrTodoGlyph(item)}
-      label={item.title || shownReferenceId(refId)}
-      state={noteOrTodoChipState(item, Date.now())}
-      appearance={finished ? 'finished' : 'record'}
-      open={pageHref ? { href: pageHref } : null}
-      className={className}
-      peek={{ status: noteOrTodoPeekStatus(item), content: item.body ? referencePeekExcerpt(item.body) : undefined }}
-    >
-      <NoteOrTodoRefPanel item={item} />
-    </ReferenceChip>
-  );
-}
-
-function NoteOrTodoRefPanel({ item }: { item: NoteOrIssue }): JSX.Element {
-  const [showBody, setShowBody] = useState(false);
-
-  // Deleted and held are not statuses (noteboard keeps them as separate stamps
-  // precisely so a restore can tell them apart), so they are badged onto the
-  // status row rather than replacing its value.
-  const statusBadge = item.deleted_at ? 'deleted' : item.held_at ? 'held' : undefined;
-
-  return (
-    <>
-      <div className="ref-chip-panel-title">{item.title || '(untitled)'}</div>
-
-      <RefRow label="Type" value={item.type} />
-      <RefRow label="Status" value={item.status} badge={statusBadge} />
-      {item.priority !== 0 && <RefRow label="Priority" value={String(item.priority)} />}
-      {item.tags.length > 0 && <RefRow label="Tags" value={item.tags.join(', ')} />}
-      {item.list_id !== '' && <RefRow label="List" value={item.list_id} />}
-      {item.parent_id && <RefRow label="Parent" value={idTail(item.parent_id, 12)} />}
-      {item.due_at && <RefRow label="Due" value={timeAgo(item.due_at)} />}
-      {/* The rule, not a second due date — `due_at` above stays the answer to
-          "when next". Shown because a recurring item behaves quite differently
-          from a one-off and nothing else on the chip would say so. */}
-      {item.schedule?.rrule && (
-        <RefRow
-          label="Repeats"
-          value={
-            item.schedule.tzid
-              ? `${item.schedule.rrule} (${item.schedule.tzid})`
-              : item.schedule.rrule
-          }
-        />
-      )}
-      {item.schedule?.remind?.nag && <RefRow label="Nags" value={item.schedule.remind.nag} />}
-      {item.hold_reason && <RefRow label="Held because" value={item.hold_reason} />}
-      {item.auto_hold_at_usd !== undefined && (
-        <RefRow label="Spend ceiling" value={formatUsd(item.auto_hold_at_usd)} />
-      )}
-      {item.links.length > 0 && <RefRow label="Links" value={String(item.links.length)} />}
-      {item.created_by !== '' && <RefRow label="Created by" value={item.created_by} />}
-      <RefRow label="Created" value={timeAgo(item.created_at)} />
-      <RefRow label="Updated" value={timeAgo(item.updated_at)} />
-
-      {/* The body arrived with the item — one GET returns the whole row — so
-          this expands what is already in hand and costs no request. */}
-      {item.body !== '' && (
-        <>
-          <div className="ref-chip-panel-actions">
-            <button
-              type="button"
-              className="ref-chip-panel-btn"
-              onClick={() => setShowBody((v) => !v)}
-              aria-expanded={showBody}
-            >
-              {showBody ? 'Hide body' : 'Show full body'}
-            </button>
-          </div>
-          {showBody && <div className="ref-chip-item-body">{item.body}</div>}
-        </>
-      )}
-    </>
   );
 }
 
