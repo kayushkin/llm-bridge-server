@@ -193,6 +193,34 @@ func (s *Scheduler) RunJobNow(jobID int64) (*db.Run, error) {
 	return <-runCreated, nil
 }
 
+// NextRunAt is when this process will next start job on its schedule, after
+// now, in UTC: the first time its cron line names that falls after any hold,
+// read by the parser and in the time zone addJob gives the job to. False when
+// nothing will start it on a schedule: runs are switched off here, the job is
+// off, an event trigger starts it instead, its schedule does not parse (addJob
+// refuses such a job, so it never runs), or the line names no time to come.
+func (s *Scheduler) NextRunAt(job db.Job, now time.Time) (time.Time, bool) {
+	if s.runsSwitchedOffBecause != "" || !job.Enabled || job.EventTrigger != nil {
+		return time.Time{}, false
+	}
+	// cron.New's parser and location, the ones addJob's AddFunc uses.
+	schedule, parseErr := cron.ParseStandard(job.Schedule)
+	if parseErr != nil {
+		return time.Time{}, false
+	}
+	// A tick that falls inside a hold is skipped (executeJobReportingRun), so
+	// the next run is the first tick after the hold ends.
+	after := now
+	if job.HoldUntil != nil && job.HoldUntil.After(after) {
+		after = *job.HoldUntil
+	}
+	next := schedule.Next(after.In(time.Local))
+	if next.IsZero() {
+		return time.Time{}, false
+	}
+	return next.UTC(), true
+}
+
 func (s *Scheduler) addJob(j db.Job) (cron.EntryID, error) {
 	job := j
 	id, err := s.cron.AddFunc(job.Schedule, func() {

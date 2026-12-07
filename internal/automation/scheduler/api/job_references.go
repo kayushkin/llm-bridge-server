@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 )
@@ -20,19 +21,32 @@ var jobReferencePattern = regexp.MustCompile(`^scheduler_job_(\d{6,})$`)
 // JobReferenceID is the reference id of job id.
 func JobReferenceID(id int64) string { return fmt.Sprintf("scheduler_job_%06d", id) }
 
+// JobReferenceRecentRuns is how many of a job's newest runs its reference
+// answer carries: the strip a chat's job sticker draws.
+const JobReferenceRecentRuns = 14
+
 // JobReference is what GET /api/job-references/{reference} answers: the job,
-// its reference id, and how its newest run went, without that run's output.
+// its reference id, how its newest runs went, without their output, and when
+// this server will next start it.
 type JobReference struct {
 	db.Job
-	ReferenceID string        `json:"reference_id"`
-	LastRun     *db.RunHeader `json:"last_run"`
+	ReferenceID string `json:"reference_id"`
+	// LastRun is RecentRuns' first, kept as its own field because
+	// reference-store's summary names `last_run.status`.
+	LastRun *db.RunHeader `json:"last_run"`
+	// RecentRuns is the newest JobReferenceRecentRuns runs, newest first.
+	RecentRuns []db.RunHeader `json:"recent_runs"`
+	// NextRunAt is null when nothing will start the job on a schedule
+	// (cron.Scheduler.NextRunAt says when that is).
+	NextRunAt *time.Time `json:"next_run_at"`
 }
 
 // ErrNotAJobReference is a reference that is not scheduler_job_ and a
 // number.
 var ErrNotAJobReference = errors.New("not a job reference")
 
-// JobReferenceOf reads the job a reference id names, with its newest run.
+// JobReferenceOf reads the job a reference id names, with its newest runs
+// and its next run.
 func (s *Server) JobReferenceOf(reference string) (JobReference, error) {
 	found := jobReferencePattern.FindStringSubmatch(reference)
 	if found == nil {
@@ -49,11 +63,18 @@ func (s *Server) JobReferenceOf(reference string) (JobReference, error) {
 	if err != nil {
 		return JobReference{}, fmt.Errorf("failed to get job: %w", err)
 	}
-	lastRun, err := s.store.LatestRun(id)
+	recentRuns, err := s.store.RecentRunHeaders(id, JobReferenceRecentRuns)
 	if err != nil {
-		return JobReference{}, fmt.Errorf("failed to get the job's newest run: %w", err)
+		return JobReference{}, fmt.Errorf("failed to get the job's newest runs: %w", err)
 	}
-	return JobReference{Job: *job, ReferenceID: JobReferenceID(id), LastRun: lastRun}, nil
+	answer := JobReference{Job: *job, ReferenceID: JobReferenceID(id), RecentRuns: recentRuns}
+	if len(recentRuns) > 0 {
+		answer.LastRun = &recentRuns[0]
+	}
+	if next, scheduled := s.scheduler.NextRunAt(*job, time.Now()); scheduled {
+		answer.NextRunAt = &next
+	}
+	return answer, nil
 }
 
 // handleJobReference looks a job up by its reference id, for reference-store.

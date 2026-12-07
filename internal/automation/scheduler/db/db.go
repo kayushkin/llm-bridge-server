@@ -526,6 +526,31 @@ func (s *Store) LatestRuns() ([]RunHeader, error) {
 	return runs, rows.Err()
 }
 
+// RecentRunHeaders is job id's newest runs without their output, newest
+// first, at most limit of them (1 to MaxRunsListed). Empty, not nil, when the
+// job has never run.
+func (s *Store) RecentRunHeaders(jobID int64, limit int) ([]RunHeader, error) {
+	if limit < 1 || limit > MaxRunsListed {
+		return nil, fmt.Errorf("limit %d is outside 1 to %d", limit, MaxRunsListed)
+	}
+	rows, err := s.db.Query(`SELECT id, job_id, status, started_at, finished_at FROM runs WHERE job_id=$1 ORDER BY id DESC LIMIT $2`, jobID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	runs := []RunHeader{}
+	for rows.Next() {
+		var r RunHeader
+		if err := rows.Scan(&r.ID, &r.JobID, &r.Status, &r.StartedAt, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		r.StartedAt = inUTC(r.StartedAt)
+		r.FinishedAt = inUTCOrNil(r.FinishedAt)
+		runs = append(runs, r)
+	}
+	return runs, rows.Err()
+}
+
 // LatestRun is job id's newest run without its output, or nil when it has
 // never run.
 func (s *Store) LatestRun(jobID int64) (*RunHeader, error) {
