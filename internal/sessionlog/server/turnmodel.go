@@ -199,8 +199,9 @@ type EntryUsage struct {
 //   - totalUsd/byModel/byQuerySource ← the LATEST APISpendTotalEvent in the
 //     window (msg.APISpendTotalEvent: TotalUSD, ByModel, ByQuerySource). Wire
 //     names mirror the canonical fields exactly.
-//   - contextTokens/contextLimit ← the LATEST usage-bearing event carrying them
-//     (msg.TokenUsage.ContextTokens/ContextLimit; last-value-wins state).
+//   - contextTokens/contextLimit/autoCompactThresholdTokens ← the LATEST
+//     usage-bearing event carrying any of them (msg.TokenUsage.ContextTokens,
+//     ContextLimit and AutoCompactThresholdTokens; last-value-wins state).
 //
 // Because /messages is paginated, these are computed only from the events on
 // the returned page. If the spend/context events fall outside the page, the
@@ -212,6 +213,9 @@ type TurnAggregates struct {
 	ByQuerySource map[string]float64 `json:"byQuerySource,omitempty"`
 	ContextTokens int                `json:"contextTokens,omitempty"`
 	ContextLimit  int                `json:"contextLimit,omitempty"`
+	// AutoCompactThresholdTokens is the context size at which the harness
+	// compacts by itself, when the harness reports one.
+	AutoCompactThresholdTokens int `json:"autoCompactThresholdTokens,omitempty"`
 }
 
 // Turn groups entries into one ordered unit; entryIds are ordered by eventId.
@@ -438,6 +442,8 @@ type aggregateSources struct {
 	ContextEventID int64                 `json:"contextEventId,omitempty"`
 	ContextTokens  int                   `json:"contextTokens,omitempty"`
 	ContextLimit   int                   `json:"contextLimit,omitempty"`
+	// AutoCompactThresholdTokens comes from the same event as ContextTokens.
+	AutoCompactThresholdTokens int `json:"autoCompactThresholdTokens,omitempty"`
 }
 
 // buildTurnModelWithAggregateSources is buildTurnModel with the dual-emit pairs
@@ -475,7 +481,7 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 	// iterated in eventId-ASC order, so a later assignment is the LATEST value.
 	var latestSpend *msg.APISpendTotalEvent
 	var latestCost *msg.SessionCostEvent
-	var ctxTokens, ctxLimit int
+	var latestContext contextState
 	var haveContext bool
 
 	for _, r := range rows {
@@ -579,7 +585,7 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 
 		// Aggregate sources (last-value-wins over the page). The latest
 		// api_spend_total gives totalUsd/byModel/byQuerySource; the latest usage
-		// carrying context state gives contextTokens/contextLimit.
+		// carrying context state gives contextTokens/contextLimit/autoCompactThresholdTokens.
 		if ev.Type == msg.EventAPISpendTotal && ev.APISpendTotal != nil {
 			latestSpend = ev.APISpendTotal
 			sources.SpendEventID, sources.Spend = r.ID, ev.APISpendTotal
@@ -588,9 +594,10 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 			latestCost = ev.SessionCost
 			sources.CostEventID, sources.Cost = r.ID, ev.SessionCost
 		}
-		if tks, lim, ok := contextFromEvent(&ev); ok {
-			ctxTokens, ctxLimit, haveContext = tks, lim, true
-			sources.ContextEventID, sources.ContextTokens, sources.ContextLimit = r.ID, tks, lim
+		if state, ok := contextFromEvent(&ev); ok {
+			latestContext, haveContext = state, true
+			sources.ContextEventID = r.ID
+			sources.ContextTokens, sources.ContextLimit, sources.AutoCompactThresholdTokens = state.tokens, state.limit, state.autoCompactThresholdTokens
 		}
 
 		// Default annotation. Conversation atoms are shown (primary, not
@@ -674,7 +681,7 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 		Entries:    entries,
 		Validator:  validator,
 		More:       more,
-		Aggregates: buildAggregates(latestSpend, latestCost, ctxTokens, ctxLimit, haveContext),
+		Aggregates: buildAggregates(latestSpend, latestCost, latestContext, haveContext),
 	}, sources
 }
 
@@ -707,12 +714,18 @@ func entryUsageFromTokens(u msg.TokenUsage) *EntryUsage {
 	}
 }
 
-// contextFromEvent extracts ContextTokens/ContextLimit from whichever
-// usage-bearing variant an event carries (usage_total, result, api_spend_total).
-// ContextTokens/ContextLimit are last-value-wins state on msg.TokenUsage. ok is
-// false when the event carries no context state (neither field set), so the
-// caller only advances its latest value on real context-bearing events.
-func contextFromEvent(ev *msg.Event) (tokens, limit int, ok bool) {
+// contextState is the context reading one usage-bearing event carries:
+// msg.TokenUsage's ContextTokens, ContextLimit and AutoCompactThresholdTokens.
+type contextState struct {
+	tokens, limit, autoCompactThresholdTokens int
+}
+
+// contextFromEvent extracts the context state from whichever usage-bearing
+// variant an event carries (usage_total, result, api_spend_total). Its three
+// fields are last-value-wins state on msg.TokenUsage. ok is false when the event
+// carries no context state (none of them set), so the caller only advances its
+// latest value on real context-bearing events.
+func contextFromEvent(ev *msg.Event) (state contextState, ok bool) {
 	var u msg.TokenUsage
 	switch {
 	case ev.UsageTotal != nil:
@@ -722,12 +735,12 @@ func contextFromEvent(ev *msg.Event) (tokens, limit int, ok bool) {
 	case ev.Type == msg.EventResult && ev.Result != nil:
 		u = ev.Result.Usage
 	default:
-		return 0, 0, false
+		return contextState{}, false
 	}
-	if u.ContextTokens == 0 && u.ContextLimit == 0 {
-		return 0, 0, false
+	if u.ContextTokens == 0 && u.ContextLimit == 0 && u.AutoCompactThresholdTokens == 0 {
+		return contextState{}, false
 	}
-	return u.ContextTokens, u.ContextLimit, true
+	return contextState{u.ContextTokens, u.ContextLimit, u.AutoCompactThresholdTokens}, true
 }
 
 // buildAggregates assembles the TurnModel.aggregates block from the latest spend
@@ -741,7 +754,7 @@ func contextFromEvent(ev *msg.Event) (tokens, limit int, ok bool) {
 // has none, and for those the API spend total was the session's defined cost
 // when it ran, so it is shown. byModel and byQuerySource always come from the
 // API spend breakdown, the only per-model attribution there is.
-func buildAggregates(spend *msg.APISpendTotalEvent, cost *msg.SessionCostEvent, ctxTokens, ctxLimit int, haveContext bool) *TurnAggregates {
+func buildAggregates(spend *msg.APISpendTotalEvent, cost *msg.SessionCostEvent, latestContext contextState, haveContext bool) *TurnAggregates {
 	if spend == nil && cost == nil && !haveContext {
 		return nil
 	}
@@ -761,8 +774,9 @@ func buildAggregates(spend *msg.APISpendTotalEvent, cost *msg.SessionCostEvent, 
 		agg.TotalUSD = cost.TotalUSD
 	}
 	if haveContext {
-		agg.ContextTokens = ctxTokens
-		agg.ContextLimit = ctxLimit
+		agg.ContextTokens = latestContext.tokens
+		agg.ContextLimit = latestContext.limit
+		agg.AutoCompactThresholdTokens = latestContext.autoCompactThresholdTokens
 	}
 	return agg
 }

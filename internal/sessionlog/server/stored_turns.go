@@ -32,7 +32,7 @@ import (
 // ⚠️ BUMP IT whenever turnmodel.go, project.go, dedup.go or this file changes what a built
 // turn contains. TestMaterializerVersionTracksTheRules fails until you do: it
 // fingerprints those files and compares against materializerRulesFingerprint.
-const materializerVersion = 7
+const materializerVersion = 8
 
 // toolPayloadPreviewBytes is the most of any one tool string a preview page carries.
 const toolPayloadPreviewBytes = 2048
@@ -152,6 +152,7 @@ func assembleStoredPage(model *TurnModel, window []store.StoredTurn, stored []st
 		}
 		if sources.ContextEventID > latest.ContextEventID {
 			latest.ContextEventID, latest.ContextTokens, latest.ContextLimit = sources.ContextEventID, sources.ContextTokens, sources.ContextLimit
+			latest.AutoCompactThresholdTokens = sources.AutoCompactThresholdTokens
 			haveContext = true
 		}
 	}
@@ -168,7 +169,7 @@ func assembleStoredPage(model *TurnModel, window []store.StoredTurn, stored []st
 	if !haveCost {
 		latest.Cost = nil
 	}
-	model.Aggregates = buildAggregates(latest.Spend, latest.Cost, latest.ContextTokens, latest.ContextLimit, haveContext)
+	model.Aggregates = buildAggregates(latest.Spend, latest.Cost, contextState{latest.ContextTokens, latest.ContextLimit, latest.AutoCompactThresholdTokens}, haveContext)
 	return nil
 }
 

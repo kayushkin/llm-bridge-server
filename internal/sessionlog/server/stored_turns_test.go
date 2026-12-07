@@ -273,8 +273,8 @@ func TestTurnMaterializer_BuildsTurnsWhenTheyEnd(t *testing.T) {
 // turn holds, bump materializerVersion in stored_turns.go so every stored turn is
 // rebuilt on its next read. Either way, then update both constants below.
 const (
-	fingerprintedMaterializerVersion = 7
-	materializerRulesFingerprint     = "e6703dad4d235d5c630f22c4d7fc87a106184a04c1688c0763fea65b92e5c141"
+	fingerprintedMaterializerVersion = 8
+	materializerRulesFingerprint     = "207fd21165f02c352c1b9ad61cd790b74af9a9967ca7bba79cf3c49595f2207c"
 )
 
 func TestMaterializerVersionTracksTheRules(t *testing.T) {
@@ -326,5 +326,26 @@ func TestStoredTail_TotalUSDIsTheSessionCostEstimate(t *testing.T) {
 	}
 	if legacy.Aggregates == nil || legacy.Aggregates.TotalUSD != 2.00 {
 		t.Fatalf("legacy aggregates = %+v; want the API spend total 2.00", legacy.Aggregates)
+	}
+}
+
+// The threshold survives the stored path: a page read back from stored turns
+// carries the same autoCompactThresholdTokens as one built from the events.
+func TestStoredTail_CarriesTheAutoCompactThreshold(t *testing.T) {
+	srv, s := newTestServer(t)
+	ingestJSON(t, s, "compacting", "user_message", map[string]any{"turn_id": "t", "result": map[string]any{"text": "go"}})
+	ingestJSON(t, s, "compacting", "result", map[string]any{"turn_id": "t", "result": map[string]any{"text": "done", "usage": map[string]any{
+		"input_tokens": 2, "output_tokens": 4, "total_tokens": 6,
+		"context_tokens": 24000, "context_limit": 1000000, "auto_compact_threshold_tokens": 367000,
+	}}})
+
+	for pass := 0; pass < 2; pass++ { // first read builds the turn, second reads it back
+		page, err := srv.storedTail("compacting", 30, 0, payloadPreview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Aggregates == nil || page.Aggregates.AutoCompactThresholdTokens != 367000 || page.Aggregates.ContextTokens != 24000 {
+			t.Fatalf("pass %d: aggregates = %+v; want threshold 367000 and context 24000", pass, page.Aggregates)
+		}
 	}
 }

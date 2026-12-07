@@ -95,9 +95,9 @@ type derivationState struct {
 	preCompactState msg.SessionState
 
 	// usage is the running session-cumulative TokenUsage, summed
-	// field-by-field on every EventResult. ContextTokens and
-	// ContextLimit are last-value-wins (current-context state, not
-	// consumption); all other fields are summed.
+	// field-by-field on every EventResult. ContextTokens, ContextLimit
+	// and AutoCompactThresholdTokens are last-value-wins (current-context
+	// state, not consumption); all other fields are summed.
 	usage msg.TokenUsage
 
 	// cost is the running session-cumulative Cost, lazily allocated
@@ -1051,8 +1051,8 @@ func eventTimestamp(ev *msg.Event) time.Time {
 // applyResultUsage folds a ResultEvent's Usage and Cost into the
 // running session totals. Caller must hold d.mu.
 //
-// TokenUsage fields are summed except ContextTokens/ContextLimit,
-// which are last-value-wins (they describe current context state,
+// TokenUsage fields are summed except ContextTokens, ContextLimit and
+// AutoCompactThresholdTokens, which are last-value-wins (they describe current context state,
 // not cumulative consumption). Cost is summed where reported; turns
 // without a cost still count toward d.turns and Usage.
 func (d *derivationState) applyResultUsage(r *msg.ResultEvent) {
@@ -1076,6 +1076,12 @@ func (d *derivationState) applyResultUsage(r *msg.ResultEvent) {
 	}
 	if u.ContextLimit != 0 {
 		d.usage.ContextLimit = u.ContextLimit
+	}
+	// The threshold belongs to the same reading: a result that reports its
+	// context but no threshold says the harness has none now (auto-compact
+	// off), so it clears the prior one rather than leaving it standing.
+	if u.ContextTokens != 0 || u.ContextLimit != 0 {
+		d.usage.AutoCompactThresholdTokens = u.AutoCompactThresholdTokens
 	}
 
 	if r.Cost != nil {

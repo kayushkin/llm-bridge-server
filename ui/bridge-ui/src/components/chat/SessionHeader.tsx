@@ -150,7 +150,7 @@ export default function SessionHeader({
   // Cost + context are PURE selectors (no network); info is lazily fetched once per
   // session and cached by the store.
   const { totalUsd, byModel, byQuerySource } = useSessionCost(id)
-  const { tokens, limit, pct } = useContextUsage(id)
+  const { tokens, limit, pct, autoCompactThresholdTokens } = useContextUsage(id)
   const { info, loading: infoLoading } = useSessionInfo(id)
   // `setPermissionState` is optimistic and reverts on failure; harnessConfig carries all
   // three axes the controls read and write — the mode, the sandbox `disableNetwork` gate,
@@ -381,13 +381,15 @@ export default function SessionHeader({
             session whose ceiling is worth reading, and the pop-up is where a ceiling is
             set, which is worth doing before a session has spent anything.
 
-            `autoCompactThresholdTokens` is not passed: no harness reports where it
-            compacts by itself, and a notch drawn from a number made up here would mark
-            a point where nothing happens. When a session reports one, pass it here. */}
+            `autoCompactThresholdTokens` is the harness's own report of where it compacts
+            by itself (Claude Code reports one; 0 means none, and draws no notch). Never
+            make one up here: a notch from an invented number marks a point where nothing
+            happens. */}
         <SessionUsage
           tokens={tokens}
           limit={limit}
           pct={pct}
+          autoCompactThresholdTokens={autoCompactThresholdTokens}
           cost={{ totalUsd, byModel, bySource: byQuerySource }}
           showCost={totalUsd > 0 || spendCeiling !== undefined || managed !== null}
           ceiling={spendCeiling}

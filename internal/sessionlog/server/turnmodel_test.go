@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -954,5 +955,42 @@ func TestBuildTurnModel_ThinkingOnTooledMessageIsNotNarration(t *testing.T) {
 	m := buildTurnModel("s", rows, false)
 	if e := m.Entries["e_1"]; !e.Duplicate || e.Primary {
 		t.Errorf("thinking block must not be promoted as narration; got primary=%v duplicate=%v", e.Primary, e.Duplicate)
+	}
+}
+
+// The auto-compact threshold is part of the context reading: it comes from the
+// latest context-bearing event, goes out as autoCompactThresholdTokens, and a
+// later reading that names none (auto-compact off) takes it away again.
+func TestBuildTurnModel_Aggregates_AutoCompactThresholdFollowsTheLatestContextReading(t *testing.T) {
+	base := time.Date(2026, 12, 7, 7, 0, 0, 0, time.UTC)
+	rows := []store.EventRow{
+		mkRow(t, 1, msg.Event{Type: msg.EventUserMessage, TurnID: "t", Timestamp: base, Result: &msg.ResultEvent{Text: "q"}}),
+		mkRow(t, 2, msg.Event{Type: msg.EventUsageTotal, TurnID: "t", Timestamp: base.Add(time.Second), UsageTotal: &msg.UsageTotalEvent{
+			Usage: msg.TokenUsage{ContextTokens: 24000, ContextLimit: 1000000, AutoCompactThresholdTokens: 367000},
+			Turns: 1,
+		}}),
+	}
+	m := buildTurnModel("s", rows, false)
+	if m.Aggregates == nil || m.Aggregates.AutoCompactThresholdTokens != 367000 || m.Aggregates.ContextLimit != 1000000 {
+		t.Fatalf("aggregates = %+v; want the threshold 367000 beside the limit 1000000", m.Aggregates)
+	}
+	blob, err := json.Marshal(m.Aggregates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(blob), `"autoCompactThresholdTokens":367000`) {
+		t.Fatalf("threshold not under its camelCase key: %s", blob)
+	}
+
+	rows = append(rows, mkRow(t, 3, msg.Event{Type: msg.EventUsageTotal, TurnID: "t", Timestamp: base.Add(2 * time.Second), UsageTotal: &msg.UsageTotalEvent{
+		Usage: msg.TokenUsage{ContextTokens: 30000, ContextLimit: 1000000},
+		Turns: 2,
+	}}))
+	m = buildTurnModel("s", rows, false)
+	if m.Aggregates == nil || m.Aggregates.ContextTokens != 30000 || m.Aggregates.AutoCompactThresholdTokens != 0 {
+		t.Fatalf("aggregates = %+v; want the newer reading, which names no threshold", m.Aggregates)
+	}
+	if blob, _ = json.Marshal(m.Aggregates); strings.Contains(string(blob), "autoCompactThresholdTokens") {
+		t.Fatalf("an absent threshold went on the wire: %s", blob)
 	}
 }

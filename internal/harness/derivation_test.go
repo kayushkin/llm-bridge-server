@@ -1249,3 +1249,38 @@ func TestDerivation_ForceStateReportsPreviousAndClearsInflight(t *testing.T) {
 		t.Fatal("forcing the state it already holds reported a change; want none")
 	}
 }
+
+// The auto-compact threshold is context state like ContextLimit: never summed,
+// kept through a result that reports no context, and cleared by a context
+// reading that names no threshold (the harness turned auto-compact off).
+func TestDerivation_UsageTotal_AutoCompactThresholdIsStateNotConsumption(t *testing.T) {
+	d := newDerivationState()
+	got := derivedOf(d, []msg.Event{
+		{Type: msg.EventUserMessage},
+		{Type: msg.EventResult, Result: &msg.ResultEvent{
+			Usage: msg.TokenUsage{InputTokens: 10, ContextTokens: 1000, ContextLimit: 1000000, AutoCompactThresholdTokens: 367000},
+		}},
+		{Type: msg.EventUserMessage},
+		{Type: msg.EventResult, Result: &msg.ResultEvent{
+			Usage: msg.TokenUsage{InputTokens: 20, ContextTokens: 1500, ContextLimit: 1000000, AutoCompactThresholdTokens: 367000},
+		}},
+		{Type: msg.EventUserMessage},
+		{Type: msg.EventResult, Result: &msg.ResultEvent{
+			Usage: msg.TokenUsage{InputTokens: 5}, // no context reading at all
+		}},
+		{Type: msg.EventUserMessage},
+		{Type: msg.EventResult, Result: &msg.ResultEvent{
+			Usage: msg.TokenUsage{InputTokens: 5, ContextTokens: 2000, ContextLimit: 1000000},
+		}},
+	})
+	totals := usageTotalEvents(got)
+	if len(totals) != 4 {
+		t.Fatalf("usage_total count = %d; want 4", len(totals))
+	}
+	want := []int{367000, 367000, 367000, 0}
+	for i, w := range want {
+		if got := totals[i].Usage.AutoCompactThresholdTokens; got != w {
+			t.Fatalf("after turn %d: threshold %d; want %d", i+1, got, w)
+		}
+	}
+}
