@@ -4,10 +4,23 @@
    and dark themes each draw it in their own inks. */
 
 .page { min-height: 0; }
-.headerRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.headerEnd { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+/* One line at any width: the title gives way first. Compounded with
+   bridge-ui's `.bc-header-row`, which wraps and would otherwise win on order
+   (see `.headerRow` in Chat.module.css). */
+:global(.bc-header-row).headerRow { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.headerTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.headerFixed { flex-shrink: 0; white-space: nowrap; }
+/* The header sits outside the pane the container queries below answer to,
+   so a phone's width decides here: the arrow alone leaves the title room. */
+@media (max-width: 640px) { .headerBackWords { display: none; } }
+.headerEnd { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 
-.scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 32px; }
+/* The pane is the container the narrow layouts below answer to, so they
+   follow the space the page is given, not the screen. */
+.scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 32px;
+  container: projects-pane / inline-size;
+}
 
 .notice { margin: 16px; color: var(--text-muted); font-size: 0.9em; }
 .muted { color: var(--text-muted); font-size: 0.85em; }
@@ -69,6 +82,7 @@
 .needsStripLead { font-weight: 700; color: var(--warning); }
 .needsStripCount { font-weight: 600; }
 .needsStripItem b { font-variant-numeric: tabular-nums; }
+.needsStripItems { display: contents; }
 .needsStripFilter { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); }
 .projectTable { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.88em; background: var(--bg-surface); }
 .projectTable th {
@@ -218,9 +232,17 @@
 /* The timeline: a row per project, a column per day. */
 /* The right padding leaves the zine skin's crab, which peeks in over the page's
    right edge, room beside the totals. */
-.timeline { display: flex; flex-direction: column; gap: 2px; overflow-x: auto; padding: 0 56px 6px 0; }
-.timelineRow { display: grid; align-items: stretch; gap: 2px; min-width: 760px; }
-.timelineName { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.88em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timeline {
+  display: flex; flex-direction: column; gap: 2px; overflow-x: auto; padding: 0 56px 6px 0;
+  --timeline-name-width: minmax(140px, 220px); --timeline-day-width: minmax(14px, 1fr); --timeline-total-width: 5.5em;
+}
+/* At least a cell's height, so a row does not grow when its days arrive. */
+.timelineRow { display: grid; align-items: stretch; gap: 2px; min-width: 760px; min-height: 24px; }
+/* The name stays in view while the days scroll under it. */
+.timelineName {
+  position: sticky; left: 0; z-index: 1; background: var(--bg-surface);
+  display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.88em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .timelineHeadCell { font-size: 0.68em; color: var(--text-muted); white-space: nowrap; overflow: visible; align-self: end; }
 .timelineTotal { font-size: 0.8em; color: var(--text-muted); text-align: right; align-self: center; font-variant-numeric: tabular-nums; }
 .timelineError, .timelineLoading { font-size: 0.8em; color: var(--text-muted); align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -277,3 +299,70 @@
 .legendCommits { color: var(--accent); }
 .legendSpend { color: var(--warning); }
 .legendTarget { color: var(--text); font-weight: 700; }
+
+/* ---------------------------------------------------------------------------
+   A narrow pane: a phone, or a window cut down beside the chat.
+   --------------------------------------------------------------------------- */
+@container projects-pane (max-width: 640px) {
+  /* Section headings that carry the zine's page title shrink to fit. */
+  .scroll .sectionTitle:global(.page-title), .scroll .pageTitle:global(.page-title) { font-size: 1.5rem; }
+
+  /* The strip: what needs you and the filter on the first line; the counts
+     by kind on the second, swiped sideways. Two lines from the start, so
+     nothing below it moves when the counts arrive. */
+  .needsStrip {
+    flex-wrap: wrap; align-content: flex-start; height: 66px; padding: 8px 12px; row-gap: 6px; column-gap: 10px;
+  }
+  .needsStrip .placeholder { max-width: 120px; }
+  .needsStripFilter { order: 1; }
+  .needsStripItems {
+    display: flex; order: 2; flex: 1 0 100%; gap: 14px; overflow-x: auto; scrollbar-width: none;
+  }
+
+  /* The table becomes one two-line row a project: the name and when it was
+     last worked on, then its stage, what needs you and its 14 days. The rest
+     is on the project's page, which a tap anywhere on the row opens. */
+  .projectTable, .projectTable thead, .projectTable tbody { display: block; }
+  .projectTable colgroup { display: none; }
+  .projectTable thead tr { display: flex; align-items: center; gap: 6px; padding: 8px 4px; border-bottom: 2px solid var(--border); }
+  .projectTable thead tr::before { content: 'Order by'; font-size: 0.85em; color: var(--text-muted); margin-right: 2px; }
+  .projectTable th { display: none; padding: 0; border: none; }
+  .projectTable th.sortableHead { display: block; }
+  .sortButton {
+    min-height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 0.95em;
+  }
+  .sortButton[aria-pressed='true'] { border-color: var(--accent); }
+
+  .projectTable tbody tr[data-project-id] {
+    position: relative; display: grid; height: 64px; padding: 0 4px; align-content: center; align-items: center;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'name name active' 'stage needs commits';
+    column-gap: 8px; row-gap: 5px; border-bottom: 1px solid var(--border);
+  }
+  /* A grid's cells are blocks already, so a hidden one stays hidden. */
+  .projectTable tbody tr[data-project-id] td { height: auto; padding: 0; border: none; }
+  .projectTable td.cellName { grid-area: name; font-size: 1.05em; }
+  .projectTable td.cellStage { grid-area: stage; }
+  .projectTable td.cellNeeds { grid-area: needs; }
+  .projectTable td.cellActive { grid-area: active; color: var(--text-muted); font-size: 0.9em; }
+  .projectTable td.cellCommits { grid-area: commits; }
+  .projectTable td.cellCards, .projectTable td.cellNextStep, .projectTable td.cellBranches,
+  .projectTable td.cellDeployed, .projectTable td.cellSessions { display: none; }
+  /* The name's button covers the whole row, so the row is one target. */
+  .projectTable td.cellName .tableProjectName::after { content: ''; position: absolute; inset: 0; }
+
+  /* The timeline: a narrow name, fixed days, and no stage chip, so about
+     two weeks show beside the names. */
+  .timeline {
+    padding-right: 0; --timeline-name-width: 116px; --timeline-day-width: 16px;
+  }
+  .timelineRow { min-width: 0; width: max-content; }
+  .timeline { --timeline-total-width: 3.4em; }
+  /* Mondays only: a month's first day would run into the Monday beside it. */
+  .timelineHeadCell[data-label='month'] { visibility: hidden; }
+  .timelineHeadCell[data-label='today'] { justify-self: end; }
+  .timelineName .stageChip { display: none; }
+
+  .tableSection { display: block; }
+  .tableSection td { display: block; height: auto; padding: 8px 4px; white-space: normal; }
+}

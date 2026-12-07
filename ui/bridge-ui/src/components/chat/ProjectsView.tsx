@@ -341,11 +341,13 @@ function ProjectsHeader({
     <div className="bc-header">
       <div className={`bc-header-row ${styles.headerRow}`}>
         {onBack ? (
-          <button type="button" className="bc-ctrl-btn" onClick={onBack} title="All projects">← All projects</button>
+          <button type="button" className={`bc-ctrl-btn ${styles.headerFixed}`} onClick={onBack} title="All projects" aria-label="All projects">
+            ← <span className={styles.headerBackWords}>All projects</span>
+          </button>
         ) : (
           <span aria-hidden>▦</span>
         )}
-        <span className="bc-session-name" style={{ fontWeight: 600 }}>{title}</span>
+        <span className={`bc-session-name ${styles.headerTitle}`} style={{ fontWeight: 600 }} title={title}>{title}</span>
         <span className={styles.headerEnd}>
           {asOf !== undefined && (
             <span className={styles.freshness} title="When project-store worked out the numbers shown">
@@ -559,11 +561,13 @@ function ProjectTable({
         {allArrived ? (
           <>
             <span className={styles.needsStripCount}>{needing.projects} of {projects.length} projects</span>
-            {ATTENTION_LABELS.filter(({ key }) => needing.byKey[key] > 0).map(({ key, projectsWith }) => (
-              <span key={key} className={styles.needsStripItem} title={`Projects ${projectsWith}`}>
-                <b>{needing.byKey[key]}</b> {projectsWith}
-              </span>
-            ))}
+            <span className={styles.needsStripItems}>
+              {ATTENTION_LABELS.filter(({ key }) => needing.byKey[key] > 0).map(({ key, projectsWith }) => (
+                <span key={key} className={styles.needsStripItem} title={`Projects ${projectsWith}`}>
+                  <b>{needing.byKey[key]}</b> {projectsWith}
+                </span>
+              ))}
+            </span>
           </>
         ) : (
           <span className={styles.placeholder} style={{ width: 320 }} />
@@ -581,13 +585,13 @@ function ProjectTable({
         </colgroup>
         <thead>
           <tr>
-            <th>{sortHeader('tree')}</th>
+            <th className={styles.sortableHead}>{sortHeader('tree')}</th>
             <th>Stage</th>
-            <th>{sortHeader('needs')}</th>
+            <th className={styles.sortableHead}>{sortHeader('needs')}</th>
             <th>Open cards</th>
             <th>Next step</th>
             <th title="Branches not merged into the default branch">Branches</th>
-            <th>{sortHeader('activity')}</th>
+            <th className={styles.sortableHead}>{sortHeader('activity')}</th>
             <th title="Commits on the default branches, one bar a day, today on the right">14 days</th>
             <th title="The newest deploy of any of the project's repos">Deployed</th>
             <th title="Sessions filed under the project, and what they cost">Sessions</th>
@@ -682,19 +686,19 @@ function ProjectTableRow({
     rollup ? <Changing value={value}>{content}</Changing> : slot?.error ? null : <Placeholder width={placeholderWidth} />
   return (
     <tr data-project-id={project.id}>
-      <td title={[pathName, project.goal].filter(Boolean).join(' — ')}>
+      <td className={styles.cellName} title={[pathName, project.goal].filter(Boolean).join(' — ')}>
         {depth > 0 && <span className={styles.tableIndent} style={{ width: depth * 16 }} aria-hidden>↳</span>}
         <button type="button" className={styles.tableProjectName} onClick={onOpen}>{project.name}</button>
       </td>
-      <td><StageChip stage={project.stage} /></td>
-      <td>
+      <td className={styles.cellStage}><StageChip stage={project.stage} /></td>
+      <td className={styles.cellNeeds}>
         {slot?.error ? (
           <span className={`${styles.stateChip} ${styles.rowError}`} title={slot.error}>rollup failed: {slot.error}</span>
         ) : (
           cell(attention ? JSON.stringify(attention) : null, attention && attentionTotal(attention) > 0 ? <AttentionChips attention={attention} short /> : <span className={styles.muted}>—</span>, 130)
         )}
       </td>
-      <td>
+      <td className={styles.cellCards}>
         {cell(JSON.stringify(cardCounts), cardCounts.length === 0 ? <span className={styles.muted}>0</span> : cardCounts.map(({ workState, count }) => (
           <span key={workState} className={`${styles.stateChip} ${workState === WAITING_WORK_STATE ? styles.stateWaiting : ''}`}
             title={`${count} open ${count === 1 ? 'card' : 'cards'} ${workState || 'in a column with no state'}`}>
@@ -702,18 +706,18 @@ function ProjectTableRow({
           </span>
         )), 60)}
       </td>
-      <td>
+      <td className={styles.cellNextStep}>
         {cell(nextSteps.map((n) => n.note_id).join(','), nextSteps.length === 0 ? <span className={styles.muted}>—</span> : (
           <><b>{nextSteps.length}</b> <RefChip kind="todo" refId={nextSteps[0].note_id} /></>
         ), 140)}
       </td>
-      <td>{cell(rollup ? String(unmergedBranchCount(rollup)) : null, rollup ? unmergedBranchCount(rollup) : null, 20)}</td>
-      <td>{cell(String(lastActivityAt), lastActivity ? `${lastActivity} ago` : <span className={styles.muted}>—</span>, 44)}</td>
-      <td>{cell(null, rollup && rollup.repos.length > 0 ? <CommitBars repos={rollup.repos} nowSeconds={nowSeconds} /> : null, 56)}</td>
-      <td title={rollup ? rollup.repos.map((r) => `${r.name}: ${r.latest_deploy ? `deployed ${ageFromSeconds(r.latest_deploy.created_at)} ago` : 'never deployed'}`).join('\n') : undefined}>
+      <td className={styles.cellBranches}>{cell(rollup ? String(unmergedBranchCount(rollup)) : null, rollup ? unmergedBranchCount(rollup) : null, 20)}</td>
+      <td className={styles.cellActive}>{cell(String(lastActivityAt), lastActivity ? `${lastActivity} ago` : <span className={styles.muted}>—</span>, 44)}</td>
+      <td className={styles.cellCommits}>{cell(null, rollup && rollup.repos.length > 0 ? <CommitBars repos={rollup.repos} nowSeconds={nowSeconds} /> : null, 56)}</td>
+      <td className={styles.cellDeployed} title={rollup ? rollup.repos.map((r) => `${r.name}: ${r.latest_deploy ? `deployed ${ageFromSeconds(r.latest_deploy.created_at)} ago` : 'never deployed'}`).join('\n') : undefined}>
         {cell(String(newestDeployAt), newestDeploy ? `${newestDeploy} ago` : <span className={styles.muted}>{rollup && rollup.repos.length > 0 ? 'never' : '—'}</span>, 44)}
       </td>
-      <td>
+      <td className={styles.cellSessions}>
         {spend.count}
         {spend.count > 0 && (summariesLoaded
           ? <span className={styles.muted}> · {spendText(spend.spendUsd, spend.sessionsWithoutSpend)}</span>

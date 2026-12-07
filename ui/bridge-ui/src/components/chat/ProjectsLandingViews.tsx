@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, JSX } from 'react'
 import type { Project, Rollup } from '@kayushkin/project-store-types'
 import type { SessionSummary } from '@kayushkin/chat-core'
@@ -87,6 +87,12 @@ export function ProjectTimeline({
   const [activity, setActivity] = useState<ReadonlyMap<string, ActivitySlot>>(new Map())
   const rows = useMemo(() => projectTree(projects), [projects])
   const idsKey = rows.map((r) => r.project.id).join(',')
+  // Today is the right-hand column; where the days do not fit, the grid opens
+  // scrolled to it, with the older days a swipe to the left.
+  const grid = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (grid.current) grid.current.scrollLeft = grid.current.scrollWidth
+  }, [])
 
   useEffect(() => {
     if (!projectsBasePath || idsKey === '') return
@@ -120,7 +126,8 @@ export function ProjectTimeline({
     return { row, slot, days: slot?.events ? timelineDays(slot.events, dayStarts) : null }
   })
   const busiest = busiestDayCommits(laidOut.flatMap((r) => (r.days ? [r.days] : [])))
-  const gridTemplate = `minmax(140px, 220px) repeat(${TIMELINE_DAYS}, minmax(14px, 1fr)) 5.5em`
+  // The widths are the stylesheet's, so a narrow pane can change them.
+  const gridTemplate = `var(--timeline-name-width) repeat(${TIMELINE_DAYS}, var(--timeline-day-width)) var(--timeline-total-width)`
 
   return (
     <section className={styles.section}>
@@ -129,7 +136,7 @@ export function ProjectTimeline({
         default branches that day; ▲ is a deploy, ◆ a merged pull request, ✓ a finished step and ⚑ a change of stage.
         Hover a cell for the day.
       </p>
-      <div className={styles.timeline} role="table" aria-label={`Activity of every project over ${TIMELINE_DAYS} days`}>
+      <div ref={grid} className={styles.timeline} role="table" aria-label={`Activity of every project over ${TIMELINE_DAYS} days`}>
         <div className={styles.timelineRow} style={{ gridTemplateColumns: gridTemplate }} role="row">
           <span className={styles.timelineName} role="columnheader">Project</span>
           {dayStarts.map((start, index) => {
@@ -138,6 +145,7 @@ export function ProjectTimeline({
             const isToday = index === dayStarts.length - 1
             return (
               <span key={start} role="columnheader" className={`${styles.timelineHeadCell} ${isToday ? styles.timelineToday : ''}`}
+                data-label={isToday ? 'today' : isMonday ? 'week' : date.getDate() === 1 ? 'month' : undefined}
                 title={date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
                 {isToday ? 'today' : isMonday || date.getDate() === 1 ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}
               </span>
