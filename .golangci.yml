@@ -1,0 +1,85 @@
+version: "2"
+
+# scripts/lint.sh runs this on the lines a change touched (--new-from-rev), and
+# deploy.sh runs it against the revision now installed. Old code has thousands of
+# findings; each package pays its own down when someone simplifies it.
+run:
+  tests: false
+
+linters:
+  default: none
+  enable:
+    # Correctness and dead code.
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+    - unparam
+    # Fail loud: no swallowed errors, no nil error beside a nil value.
+    - errcheck
+    - nilerr
+    - nilnil
+    - errorlint
+    - forcetypeassert
+    # Every case handled: string enums and sealed interfaces.
+    - exhaustive
+    - gochecksumtype
+    # Small, flat functions.
+    - gocognit
+    - nestif
+    - dupl
+    # House rules: forbidigo, and the ruleguard rules in lint/rules.go.
+    - forbidigo
+    - gocritic
+    - nolintlint
+  settings:
+    errcheck:
+      # `v, _ := f()` drops the error as surely as ignoring the return.
+      check-blank: true
+    exhaustive:
+      # A default branch does not excuse a missing case: adding a value must
+      # flag every switch that does not name it.
+      default-signifies-exhaustive: false
+    gochecksumtype:
+      default-signifies-exhaustive: false
+    gocognit:
+      min-complexity: 30
+    nestif:
+      min-complexity: 6
+    dupl:
+      threshold: 150
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.Getenv$
+          msg: declare the setting with github.com/kayushkin/llm-bridge/servicesettings, so it is listed, typed and checked at start
+        - pattern: ^os\.LookupEnv$
+          msg: declare the setting with github.com/kayushkin/llm-bridge/servicesettings, so it is listed, typed and checked at start
+    gocritic:
+      disable-all: true
+      enabled-checks:
+        - ruleguard
+      settings:
+        ruleguard:
+          rules: ${base-path}/lint/rules.go
+          failOn: all
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      # Unchecked Close, Flush, os.Remove and fmt.Fprint*.
+      - std-error-handling
+    rules:
+      # A deferred Rollback after Commit fails by design, on every transaction
+      # type the stores wrap.
+      - linters: [errcheck]
+        text: "Error return value of `[^`]+\\.Rollback` is not checked"
+    paths:
+      - ui/
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  # Show every finding on a line, not only the first.
+  uniq-by-line: false

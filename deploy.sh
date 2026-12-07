@@ -23,6 +23,26 @@ fi
 # It lives in healthcheck/scripts/deploy-gate.sh. Do not inline or copy it.
 ( cd "$(dirname "$0")" && "$HOME/bin/deploy-gate" check )
 
+# New Go code must lint clean before anything is built: scripts/lint.sh holds
+# the lines changed since the revision installed now to .golangci.yml, and old
+# code is held to it only once someone changes it. It runs before the detach,
+# so a refusal prints in the deploying shell and the service is never touched.
+# LINT_BASE=<commit> names the base by hand, for a binary with no vcs.revision.
+if [ -z "${DEPLOY_DETACHED:-}" ]; then
+  if [ -n "${LINT_BASE:-}" ]; then
+    echo "==> Linting against LINT_BASE=$LINT_BASE, named by hand"
+    lint_base="$LINT_BASE"
+  else
+    lint_base="$(go version -m /usr/local/bin/llm-bridge | awk -F= '$1 ~ /[[:space:]]vcs\.revision$/ {print $2}')"
+    if [ -z "$lint_base" ]; then
+      echo "REFUSING TO DEPLOY: /usr/local/bin/llm-bridge carries no vcs.revision, so new code has no base to be linted against." >&2
+      echo "    Name the last deployed commit by hand: LINT_BASE=<commit> ./deploy.sh" >&2
+      exit 1
+    fi
+  fi
+  ( cd "$(dirname "$0")" && scripts/lint.sh "$lint_base" )
+fi
+
 # The deploy stops llm-bridge.service, and an agent that runs this from a bridge
 # session is inside that service's cgroup, so the stop would kill the deploy
 # with the agent. deploy-gate detach re-runs this script in a transient unit
