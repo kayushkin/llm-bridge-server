@@ -1,0 +1,16 @@
+# The commands a session's agent runs to reach its own session, sent to runner
+# machines as one bundle per system (scripts/build-runner-session-tools.sh;
+# the runner unpacks it and puts it first on each session's PATH, in
+# runner/session_tools.go). deploy.sh installs the same commands into ~/bin on
+# this machine. A folder under cmd/ is built for each system; a file under
+# scripts/ is copied as it is.
+#
+# Blank lines and lines starting with # are skipped.
+
+cmd/bridge-mcp
+cmd/bridge-agent
+cmd/bridge-sessions
+cmd/bridge-peer
+scripts/bridge-share-file
+scripts/bridge-button
+scripts/bridge-image

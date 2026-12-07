@@ -233,6 +233,12 @@ func (c *Client) runOnce(ctx context.Context) error {
 		c.diskUsage.SetHelper("")
 	}
 
+	if sessionTools, err := installCurrentSessionTools(c.cfg.ServerURL); err != nil {
+		log.Printf("[runner] ERROR: sessions here will not have bridge-button, bridge-share-file and the other session commands: %v", err)
+	} else {
+		log.Printf("[runner] session commands in %s", sessionTools)
+	}
+
 	toolchainsFound, err := toolchains.Detect(ctx)
 	if err != nil {
 		log.Printf("[runner] ERROR: reporting no toolchains, so no session that needs one is placed here: %v", err)

@@ -249,6 +249,11 @@ go build -o "$BUILD_DIR/bridge-sessions" ./cmd/bridge-sessions
 # bridge-peer: how an agent sends a connected server a request or a notice,
 # and reads this server's messages to and from connected servers.
 go build -o "$BUILD_DIR/bridge-peer" ./cmd/bridge-peer
+# The same commands for sessions on runner machines, one bundle per system
+# (scripts/runner-session-tools.txt), published beside the runner binaries
+# once the service is back, below.
+echo "==> Building the session commands for runner machines..."
+"$REPO_DIR/scripts/build-runner-session-tools.sh" "$BUILD_DIR/runner-session-tools"
 # The job programs, from the same commit as the server whose routes they call.
 # One go build for all of them, which builds in parallel and writes each
 # under its folder's last name.
@@ -618,6 +623,19 @@ find "$HOME/.cache" -maxdepth 1 -name 'llm-bridge-programs.backup-*' -printf '%f
   | sort -r | tail -n +6 | while read -r old; do rm -rf "$HOME/.cache/${old:?}"; done
 
 DEPLOY_FINISHED=1
+
+# The session commands for runner machines. This runs after the deploy is
+# finished, so a failure here cannot roll back a working server: it is
+# reported, and runners keep the bundle they have.
+echo "==> Publishing the session commands for runner machines..."
+RUNNER_ASSETS_DIR="${LLMBRIDGE_RUNNER_ASSETS_DIR:-/usr/local/lib/llm-bridge-runner-binaries}"
+for bundle in "$BUILD_DIR"/runner-session-tools/llm-bridge-session-tools-*; do
+  if sudo install -D -m 0644 "$bundle" "$RUNNER_ASSETS_DIR/$(basename "$bundle")"; then
+    echo "    -> $RUNNER_ASSETS_DIR/$(basename "$bundle")"
+  else
+    echo "ERROR: could not publish $(basename "$bundle"); sessions on runner machines keep their old session commands"
+  fi
+done
 echo "==> Done. Rollback point: $BACKUP_BIN"
 
 # Last act: write this deploy to repo-store's ledger, so the next agent sees what is live.

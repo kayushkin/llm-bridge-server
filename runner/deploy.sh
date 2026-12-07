@@ -140,6 +140,15 @@ for t in "${LAUNCHER_TARGETS[@]}"; do
   check_provenance "$OUT" "$LAUNCHER_NAME $OS/$ARCH"
 done
 
+# The commands a session's agent runs to reach its own session (bridge-button,
+# bridge-share-file and the rest, listed in scripts/runner-session-tools.txt),
+# one bundle per system, served as llm-bridge-session-tools-<os>-<arch>. The
+# runner unpacks its own and puts it first on each session's PATH. The
+# server's deploy.sh publishes the same bundles, since the commands change
+# with the server.
+echo "==> Building the session commands..."
+"$REPO_DIR/../scripts/build-runner-session-tools.sh" "$TMPDIR_BUILD/session-tools"
+
 echo "==> Publishing to $ASSETS_DIR..."
 for t in "${TARGETS[@]}"; do
   read -r OS ARCH <<< "$t"
@@ -163,6 +172,11 @@ for t in "${DISK_USAGE_TARGETS[@]}"; do
   read -r OS ARCH <<< "$t"
   sudo install -m 0755 "$TMPDIR_BUILD/$DISK_USAGE_NAME-$OS-$ARCH" "$ASSETS_DIR/$DISK_USAGE_NAME-$OS-$ARCH"
   echo "    -> $ASSETS_DIR/$DISK_USAGE_NAME-$OS-$ARCH"
+done
+
+for bundle in "$TMPDIR_BUILD"/session-tools/llm-bridge-session-tools-*; do
+  sudo install -m 0644 "$bundle" "$ASSETS_DIR/$(basename "$bundle")"
+  echo "    -> $ASSETS_DIR/$(basename "$bundle")"
 done
 
 echo "==> Done. version=$VERSION"

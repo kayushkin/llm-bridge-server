@@ -227,6 +227,11 @@ func (r *SubprocessRegistry) Spawn(sessionID string, spawn *runnerprotocol.Runne
 		}
 	}
 
+	// Every session gets the session commands as they are on the bridge now.
+	if _, err := installCurrentSessionTools(r.serverURL); err != nil {
+		log.Printf("[runner] WARNING: could not update the session commands for session %s; it gets the copies on disk, if any: %v", sessionID, err)
+	}
+
 	// A session given computer use gets the tool as it is on the bridge now.
 	if spawn.ComputerUse {
 		if _, err := installCurrentComputerUseTool(r.serverURL); err != nil {
@@ -285,6 +290,15 @@ func (r *SubprocessRegistry) Spawn(sessionID string, spawn *runnerprotocol.Runne
 	}
 	if len(spawn.Env) > 0 {
 		cmd.Env = append(cmd.Env, spawn.Env...)
+	}
+	// The session commands come first on PATH, so the agent runs the copies
+	// that match this bridge.
+	sessionToolsPath, haveSessionTools, err := pathWithSessionTools(cmd.Env)
+	if err != nil {
+		return fmt.Errorf("find the session commands: %w", err)
+	}
+	if haveSessionTools {
+		cmd.Env = append(cmd.Env, sessionToolsPath)
 	}
 
 	stdin, err := cmd.StdinPipe()
