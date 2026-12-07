@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { JSX, ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { JSX, ReactNode, RefObject } from 'react'
 import { useChatContext, useOpenSignalsByAttention, type SessionSummary, type SignalRequest } from '@kayushkin/chat-core'
-import type { Project, RepoRollup, Rollup } from '@kayushkin/project-store-types'
+import type { Project, RepoRollup, Rollup, RollupsAnswer } from '@kayushkin/project-store-types'
 import { useBridgeConfig } from '../../context'
 import { formatAgeCompact, formatCost } from '../../utils'
 import { useProjectStore } from '../../useProjectStore'
@@ -11,16 +11,17 @@ import {
   commitsPerDay,
   filedSessionSpend,
   lastActivitySeconds,
+  newestDeploySeconds,
   openCardCounts,
   openNextSteps,
   projectAttention,
   projectPathName,
   projectRollupPath,
+  projectRollupsPath,
   projectSections,
   sessionsFiledByProject,
   unmergedBranchCount,
   vocabularyPath,
-  repoMention,
   type ProjectAttention,
   type ProjectTreeRow,
   type ProjectVocabulary,
@@ -29,31 +30,44 @@ import {
   LANDING_VIEWS,
   LANDING_VIEW_LABELS,
   LANDING_VIEW_STORAGE_KEY,
+  TABLE_SORT_STORAGE_KEY,
+  idsByScore,
   parseLandingView,
+  parseTableSort,
   projectSessionIds,
+  projectsNeedingAttention,
   questionCount,
   questionRequestsOfSessions,
   type LandingView,
+  type TableSort,
 } from '../../projectViews'
 import { ProjectPage, StageChip, type ProjectQuestions, type RollupSlot } from './ProjectPage'
-import { EffortChart, ProjectTimeline, StageBoard, StepProgressBar } from './ProjectsLandingViews'
+import { EffortChart, ProjectTimeline, StageBoard } from './ProjectsLandingViews'
 import { RefChip } from './RefChip'
 import { SessionsToFile } from './SessionsToFile'
 import styles from './ProjectsView.module.css'
 
 // The projects, opened in the chat's workspace in place of the thread, as the
 // work graph is (`?view=projects`, and `&project=` for one project's page).
-// The landing page is a card per project, sub-projects under their parent and
-// streams apart; a card opens the project's page. Everything a card counts is
-// worked out by project-store's rollup on request; the rules for reading it
-// are `src/projects.ts`, and this file fetches and draws.
+// The landing page is a table with a row per project, sub-projects under their
+// parent and streams apart; a row opens the project's page. project-store
+// keeps every project's rollup worked out ahead (`GET /rollups`), so the
+// landing draws the whole table from one answer at once, then asks for a
+// fresh set and changes each cell where it stands, marking what changed. No
+// row grows, moves or appears while it loads: rows have one height, and the
+// order changes only when the person picks one. The rules for reading a
+// rollup are `src/projects.ts` and `src/projectViews.ts`; this file fetches
+// and draws.
 //
 // Ids are written in full everywhere, so the chat's reference detection and a
 // copy of the text both carry the whole id.
 
-/** How many rollups the landing page asks for at once. Each reaches
- *  kanban-store, work-graph-store and repo-store behind project-store. */
-const ROLLUP_CONCURRENCY = 4
+/** How often the open landing reads project-store's rollups again, to show
+ *  what its own refreshes found. The read answers from memory. */
+const LANDING_REREAD_MS = 60_000
+
+/** How often the "as of" age in the header is redrawn. */
+const AGE_REDRAW_MS = 30_000
 
 async function readJSON<T>(response: Response, what: string): Promise<T> {
   if (!response.ok) {
@@ -65,6 +79,21 @@ async function readJSON<T>(response: Response, what: string): Promise<T> {
 
 function ageFromSeconds(seconds: number): string | null {
   return seconds > 0 ? formatAgeCompact(new Date(seconds * 1000).toISOString()) : null
+}
+
+/** The slot a project's place in a RollupsAnswer fills. */
+function slotOf(answer: RollupsAnswer['rollups'][number]): RollupSlot {
+  if (answer.rollup) return { rollup: answer.rollup, error: null }
+  return { rollup: null, error: answer.error || `project-store sent neither a rollup nor an error for ${answer.project_id}` }
+}
+
+/** Redraws the caller every `intervalMs`, for text that says how long ago. */
+function useRedrawEvery(intervalMs: number): void {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), intervalMs)
+    return () => clearInterval(timer)
+  }, [intervalMs])
 }
 
 function spendText(spendUsd: number, sessionsWithoutSpend: number): string {
@@ -86,11 +115,18 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
   const { projects, sessionLinks, error: storeError, loaded, refresh } = useProjectStore()
 
   const [rollups, setRollups] = useState<ReadonlyMap<string, RollupSlot>>(new Map())
+  const [rollupsComputedAt, setRollupsComputedAt] = useState<number | null>(null)
+  const [rollupsError, setRollupsError] = useState<string | null>(null)
   const [vocabulary, setVocabulary] = useState<ProjectVocabulary | null>(null)
   const [summaries, setSummaries] = useState<ReadonlyMap<string, SessionSummary>>(new Map())
+  const [summariesLoaded, setSummariesLoaded] = useState(false)
   const [summaryError, setSummaryError] = useState<string | null>(null)
   const [reloadSignal, setReloadSignal] = useState(0)
-  const [loading, setLoading] = useState(false)
+  const [landingLoading, setLandingLoading] = useState(false)
+  const [pageLoading, setPageLoading] = useState(false)
+  /** Whether the landing has drawn from project-store's kept rollups yet;
+   *  after that it asks only for fresh ones. */
+  const landingHasRollups = useRef(false)
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const filedByProject = useMemo(() => sessionsFiledByProject(sessionLinks), [sessionLinks])
@@ -110,39 +146,71 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
     return () => { canceled = true }
   }, [fetchFn, projectsBasePath])
 
-  // Every rollup on the landing page; only the open project's on its page.
-  const wantedRollups = useMemo(
-    () => (projectId ? [projectId] : projects.map((p) => p.id)),
-    [projectId, projects],
-  )
-  const wantedKey = wantedRollups.join(',')
+  // The landing: every rollup from one answer. The first read takes what
+  // project-store kept, which it answers from memory, and the table draws
+  // whole; then a fresh set corrects it in place. A refresh asks only for a
+  // fresh set, and the open landing reads the kept set again now and then.
   useEffect(() => {
-    if (!projectsBasePath || wantedKey === '') return
+    if (!projectsBasePath || projectId !== null) return
     let canceled = false
-    const ids = wantedKey.split(',')
-    setLoading(true)
-    let next = 0
-    const worker = async (): Promise<void> => {
-      while (!canceled && next < ids.length) {
-        const id = ids[next++]
-        let slot: RollupSlot
-        try {
-          const rollup = await fetchFn(projectRollupPath(projectsBasePath, id)).then((r) =>
-            readJSON<Rollup>(r, `rollup of ${id}`),
-          )
-          slot = { rollup, error: null }
-        } catch (error) {
-          slot = { rollup: null, error: error instanceof Error ? error.message : String(error) }
-        }
-        if (canceled) return
-        setRollups((previous) => new Map(previous).set(id, slot))
-      }
+    const read = async (fresh: boolean): Promise<void> => {
+      const answer = await fetchFn(projectRollupsPath(projectsBasePath, fresh)).then((r) =>
+        readJSON<RollupsAnswer>(r, fresh ? 'rollups worked out now' : 'rollups'),
+      )
+      if (canceled) return
+      setRollups((previous) => {
+        const next = new Map(previous)
+        for (const slot of answer.rollups) next.set(slot.project_id, slotOf(slot))
+        return next
+      })
+      setRollupsComputedAt(answer.computed_at)
+      setRollupsError(null)
     }
-    void Promise.all(Array.from({ length: Math.min(ROLLUP_CONCURRENCY, ids.length) }, worker)).finally(() => {
-      if (!canceled) setLoading(false)
-    })
-    return () => { canceled = true }
-  }, [fetchFn, projectsBasePath, wantedKey, reloadSignal])
+    const fail = (error: unknown) => {
+      if (!canceled) setRollupsError(error instanceof Error ? error.message : String(error))
+    }
+    setLandingLoading(true)
+    void (async () => {
+      try {
+        if (!landingHasRollups.current) {
+          await read(false)
+          landingHasRollups.current = true
+        }
+        await read(true)
+      } catch (error) {
+        fail(error)
+      } finally {
+        if (!canceled) setLandingLoading(false)
+      }
+    })()
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      read(false).catch(fail)
+    }, LANDING_REREAD_MS)
+    return () => {
+      canceled = true
+      clearInterval(timer)
+      setLandingLoading(false)
+    }
+  }, [fetchFn, projectsBasePath, projectId, reloadSignal])
+
+  // A project's page reads its own rollup fresh, as before; the landing's
+  // copy shows until it arrives.
+  useEffect(() => {
+    if (!projectsBasePath || projectId === null) return
+    let canceled = false
+    setPageLoading(true)
+    fetchFn(projectRollupPath(projectsBasePath, projectId))
+      .then((r) => readJSON<Rollup>(r, `rollup of ${projectId}`))
+      .then((rollup): RollupSlot => ({ rollup, error: null }))
+      .catch((error: unknown): RollupSlot => ({ rollup: null, error: error instanceof Error ? error.message : String(error) }))
+      .then((slot) => { if (!canceled) setRollups((previous) => new Map(previous).set(projectId, slot)) })
+      .finally(() => { if (!canceled) setPageLoading(false) })
+    return () => {
+      canceled = true
+      setPageLoading(false)
+    }
+  }, [fetchFn, projectsBasePath, projectId, reloadSignal])
 
   // The filed sessions' rows, for names, states and spend: one lookup by id,
   // because most of them are long past the sidebar's loaded page.
@@ -155,6 +223,7 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
       .then((answer) => {
         if (canceled) return
         setSummaries(new Map(answer.sessions.map((s) => [s.sessionId, s])))
+        setSummariesLoaded(true)
         setSummaryError(null)
       })
       .catch((error: Error) => { if (!canceled) setSummaryError(error.message) })
@@ -196,7 +265,7 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
   }
 
   const open = projectId ? projectsById.get(projectId) ?? null : null
-  const errors = [storeError, summaryError].filter((e): e is string => !!e)
+  const errors = [storeError, summaryError, projectId ? null : rollupsError].filter((e): e is string => !!e)
 
   return (
     <div className={`bc-workspace bc-workspace-focused ${styles.page}`} role="region" aria-label="Projects">
@@ -204,7 +273,8 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
         title={open ? projectPathName(open, projectsById) : 'Projects'}
         onBack={projectId ? () => onOpenProject(null) : undefined}
         onRefresh={reload}
-        loading={loading}
+        loading={projectId ? pageLoading : landingLoading}
+        asOf={projectId ? null : rollupsComputedAt}
         onClose={onClose}
       />
       {errors.map((e) => <p key={e} className={styles.error}>{e}</p>)}
@@ -235,6 +305,7 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
             rollups={rollups}
             filedByProject={filedByProject}
             summaries={summaries}
+            summariesLoaded={summariesLoaded || filedKey === ''}
             vocabulary={vocabulary}
             questionsByProject={questionsByProject}
             onOpenProject={onOpenProject}
@@ -253,14 +324,19 @@ function ProjectsHeader({
   onBack,
   onRefresh,
   loading,
+  asOf,
   onClose,
 }: {
   title: string
   onBack?: () => void
   onRefresh?: () => void
   loading?: boolean
+  /** When the rollups shown were worked out, in unix seconds. */
+  asOf?: number | null
   onClose: () => void
 }): JSX.Element {
+  useRedrawEvery(AGE_REDRAW_MS)
+  const age = asOf ? ageFromSeconds(asOf) : null
   return (
     <div className="bc-header">
       <div className={`bc-header-row ${styles.headerRow}`}>
@@ -271,10 +347,13 @@ function ProjectsHeader({
         )}
         <span className="bc-session-name" style={{ fontWeight: 600 }}>{title}</span>
         <span className={styles.headerEnd}>
+          {asOf !== undefined && (
+            <span className={styles.freshness} title="When project-store worked out the numbers shown">
+              {loading ? 'checking…' : age ? `as of ${age} ago` : ''}
+            </span>
+          )}
           {onRefresh && (
-            <button type="button" className="bc-ctrl-btn" onClick={onRefresh} disabled={loading}>
-              {loading ? 'Loading…' : 'Refresh'}
-            </button>
+            <button type="button" className="bc-ctrl-btn" onClick={onRefresh} disabled={loading}>Refresh</button>
           )}
           <button type="button" className="bc-ctrl-btn" onClick={onClose} aria-label="Close the projects" title="Close the projects">✕</button>
         </span>
@@ -292,6 +371,7 @@ function Landing({
   rollups,
   filedByProject,
   summaries,
+  summariesLoaded,
   vocabulary,
   questionsByProject,
   onOpenProject,
@@ -303,6 +383,9 @@ function Landing({
   rollups: ReadonlyMap<string, RollupSlot>
   filedByProject: ReadonlyMap<string, string[]>
   summaries: ReadonlyMap<string, SessionSummary>
+  /** False until the filed sessions' rows have arrived, so spend shows a
+   *  placeholder rather than $0. */
+  summariesLoaded: boolean
   vocabulary: ProjectVocabulary | null
   questionsByProject: ReadonlyMap<string, ProjectQuestions>
   onOpenProject: (projectId: string) => void
@@ -310,7 +393,6 @@ function Landing({
   onChanged: () => void
   reloadSignal: number
 }): JSX.Element {
-  const sections = useMemo(() => projectSections(projects), [projects])
   const [view, setView] = useState<LandingView>(() => parseLandingView(localStorage.getItem(LANDING_VIEW_STORAGE_KEY)))
   const chooseView = (next: LandingView) => {
     setView(next)
@@ -324,29 +406,7 @@ function Landing({
     if (!rollup) return null
     return projectAttention(rollup, nowSeconds, questionCount(questionsByProject.get(projectId)?.operator ?? []))
   }
-  const needsYou = projects
-    .map((project) => {
-      const attention = attentionOf(project.id)
-      return attention ? { project, attention } : null
-    })
-    .filter((row): row is { project: Project; attention: ProjectAttention } => row !== null && attentionTotal(row.attention) > 0)
-    .sort((a, b) => attentionTotal(b.attention) - attentionTotal(a.attention))
   if (projects.length === 0) return <p className={styles.notice}>project-store holds no live project.</p>
-  const cards = (rows: ProjectTreeRow[]) => (
-    <div className={styles.cardList}>
-      {rows.map((row) => (
-        <ProjectCard
-          key={row.project.id}
-          row={row}
-          slot={rollups.get(row.project.id) ?? null}
-          filedSessionIds={filedByProject.get(row.project.id) ?? []}
-          summaries={summaries}
-          attention={attentionOf(row.project.id)}
-          onOpen={() => onOpenProject(row.project.id)}
-        />
-      ))}
-    </div>
-  )
   return (
     <>
       <div className={styles.viewTabs} role="tablist" aria-label="How to show the projects">
@@ -357,19 +417,6 @@ function Landing({
           </button>
         ))}
       </div>
-      {needsYou.length > 0 && (
-        <section className={styles.section}>
-          <h2 className={`${styles.sectionTitle} page-title`}>Needs you</h2>
-          <ul className={styles.needsYou}>
-            {needsYou.map(({ project, attention }) => (
-              <li key={project.id} className={styles.needsYouRow}>
-                <button type="button" className={styles.cardName} onClick={() => onOpenProject(project.id)}>{project.name}</button>
-                <AttentionChips attention={attention} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
       <SessionsToFile projects={projects} onSelectSession={onSelectSession} onChanged={onChanged} reloadSignal={reloadSignal} />
       {view === 'timeline' && <ProjectTimeline projects={projects} onOpenProject={onOpenProject} />}
       {view === 'stages' && (
@@ -379,114 +426,300 @@ function Landing({
       {view === 'effort' && (
         <EffortChart projects={projects} rollups={rollups} filedByProject={filedByProject} summaries={summaries} onOpenProject={onOpenProject} />
       )}
-      {view === 'cards' && sections.projects.length > 0 && (
-        <section className={styles.section}>
-          <h2 className={`${styles.sectionTitle} page-title`}>Projects</h2>
-          {cards(sections.projects)}
-        </section>
-      )}
-      {view === 'cards' && sections.streams.length > 0 && (
-        <section className={styles.section}>
-          <h2 className={`${styles.sectionTitle} page-title`}>Streams</h2>
-          <p className={styles.muted}>Work that never finishes and needs a steady trickle of attention.</p>
-          {cards(sections.streams)}
-        </section>
+      {view === 'table' && (
+        <ProjectTable projects={projects} rollups={rollups} filedByProject={filedByProject} summaries={summaries}
+          summariesLoaded={summariesLoaded} attentionOf={attentionOf} nowSeconds={nowSeconds} onOpenProject={onOpenProject} />
       )}
     </>
   )
 }
 
-function ProjectCard({
-  row,
-  slot,
-  filedSessionIds,
+// ---------------------------------------------------------------------------
+// Table
+// ---------------------------------------------------------------------------
+
+const TABLE_SORT_LABELS: Record<TableSort, string> = { tree: 'Project', needs: 'Needs you', activity: 'Active' }
+
+interface TableRow {
+  project: Project
+  /** Indent under the parent; 0 in any order but the tree's. */
+  depth: number
+  /** The section heading to draw above this row, in the tree's order. */
+  sectionStart: 'Projects' | 'Streams' | null
+}
+
+/** The rows in the order chosen. The tree is the project tree, projects then
+ *  streams; another order is worked out when it is chosen, or when the first
+ *  rollups arrive, and then held, so a number that changes moves no row. */
+function useTableRows(
+  projects: Project[],
+  sort: TableSort,
+  sortChosenTimes: number,
+  rollups: ReadonlyMap<string, RollupSlot>,
+  scoreOf: (project: Project) => number | null,
+): TableRow[] {
+  const sections = useMemo(() => projectSections(projects), [projects])
+  const projectIdsKey = projects.map((p) => p.id).join(',')
+  const freezeKey = `${sort}:${sortChosenTimes}:${rollups.size > 0}:${projectIdsKey}`
+  const [frozen, setFrozen] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] })
+  // Working the order out while rendering, React's way to keep what an
+  // earlier render decided: it renders again before anything is drawn.
+  if (sort !== 'tree' && frozen.key !== freezeKey) setFrozen({ key: freezeKey, ids: idsByScore(projects, scoreOf) })
+  return useMemo(() => {
+    if (sort === 'tree') {
+      const withSection = (rows: ProjectTreeRow[], heading: TableRow['sectionStart']): TableRow[] =>
+        rows.map((row, index) => ({ project: row.project, depth: row.depth, sectionStart: index === 0 ? heading : null }))
+      return [...withSection(sections.projects, 'Projects'), ...withSection(sections.streams, 'Streams')]
+    }
+    const byId = new Map(projects.map((p) => [p.id, p]))
+    return frozen.ids.flatMap((id) => {
+      const project = byId.get(id)
+      return project ? [{ project, depth: 0, sectionStart: null }] : []
+    })
+  }, [sort, sections, projects, frozen.ids])
+}
+
+/** Slides rows from where they were to where a new order puts them, so a
+ *  sort the person asked for reads as motion rather than a jump. */
+function useRowsSlide(body: RefObject<HTMLTableSectionElement | null>, orderKey: string): () => void {
+  const before = useRef<Map<string, number> | null>(null)
+  useLayoutEffect(() => {
+    const tops = before.current
+    before.current = null
+    if (!tops || !body.current) return
+    for (const row of body.current.querySelectorAll<HTMLTableRowElement>('tr[data-project-id]')) {
+      const top = tops.get(row.dataset.projectId ?? '')
+      const delta = top === undefined ? 0 : top - row.getBoundingClientRect().top
+      if (delta) row.animate([{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0)' }], { duration: 400, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    }
+  }, [body, orderKey])
+  return () => {
+    if (!body.current) return
+    const tops = new Map<string, number>()
+    for (const row of body.current.querySelectorAll<HTMLTableRowElement>('tr[data-project-id]')) tops.set(row.dataset.projectId ?? '', row.getBoundingClientRect().top)
+    before.current = tops
+  }
+}
+
+function ProjectTable({
+  projects,
+  rollups,
+  filedByProject,
   summaries,
-  attention,
-  onOpen,
+  summariesLoaded,
+  attentionOf,
+  nowSeconds,
+  onOpenProject,
 }: {
-  row: ProjectTreeRow
-  slot: RollupSlot | null
-  filedSessionIds: string[]
+  projects: Project[]
+  rollups: ReadonlyMap<string, RollupSlot>
+  filedByProject: ReadonlyMap<string, string[]>
   summaries: ReadonlyMap<string, SessionSummary>
-  attention: ProjectAttention | null
-  onOpen: () => void
+  summariesLoaded: boolean
+  attentionOf: (projectId: string) => ProjectAttention | null
+  nowSeconds: number
+  onOpenProject: (projectId: string) => void
 }): JSX.Element {
-  const { project, depth } = row
-  const rollup = slot?.rollup ?? null
-  const spend = filedSessionSpend(filedSessionIds, summaries)
-  const lastActivity = rollup ? ageFromSeconds(lastActivitySeconds(rollup, summaries)) : null
-  const nowSeconds = Math.floor(Date.now() / 1000)
-  const nextSteps = rollup ? openNextSteps(rollup) : []
+  const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
+  const [sort, setSort] = useState<TableSort>(() => parseTableSort(localStorage.getItem(TABLE_SORT_STORAGE_KEY)))
+  const [sortChosenTimes, setSortChosenTimes] = useState(0)
+  const [onlyNeedingYou, setOnlyNeedingYou] = useState(false)
+  const scoreOf = (project: Project): number | null => {
+    if (sort === 'needs') {
+      const attention = attentionOf(project.id)
+      return attention ? attentionTotal(attention) : null
+    }
+    const rollup = rollups.get(project.id)?.rollup
+    return rollup ? lastActivitySeconds(rollup, summaries) : null
+  }
+  const rows = useTableRows(projects, sort, sortChosenTimes, rollups, scoreOf)
+  const body = useRef<HTMLTableSectionElement>(null)
+  const noteRowPlaces = useRowsSlide(body, rows.map((r) => r.project.id).join(','))
+  const chooseSort = (next: TableSort) => {
+    noteRowPlaces()
+    setSort(next)
+    setSortChosenTimes((n) => n + 1)
+    localStorage.setItem(TABLE_SORT_STORAGE_KEY, next)
+  }
+
+  const attentions = projects.map((p) => attentionOf(p.id)).filter((a): a is ProjectAttention => a !== null)
+  const allArrived = attentions.length === projects.length
+  const needing = projectsNeedingAttention(attentions, ATTENTION_LABELS.map(({ key }) => key))
+  const visible = onlyNeedingYou ? rows.filter((row) => attentionTotal(attentionOf(row.project.id) ?? ZERO_ATTENTION) > 0) : rows
+  const sortHeader = (key: TableSort) => (
+    <button type="button" className={styles.sortButton} aria-pressed={sort === key} onClick={() => chooseSort(key)}
+      title={`Order the rows by ${TABLE_SORT_LABELS[key].toLowerCase()}`}>
+      {TABLE_SORT_LABELS[key]}{sort === key && key !== 'tree' ? ' ▾' : ''}
+    </button>
+  )
   return (
-    <article
-      className={`${styles.card} ${depth > 0 ? styles.cardChild : ''}`}
-      style={{ marginLeft: depth * 24 }}
-      data-project-id={project.id}
-    >
-      <header className={styles.cardHead}>
-        <button type="button" className={styles.cardName} onClick={onOpen}>{project.name}</button>
-        <StageChip stage={project.stage} />
-        {lastActivity && <span className={styles.muted} title="Last activity">{lastActivity} ago</span>}
-        {rollup && <CommitBars repos={rollup.repos} nowSeconds={nowSeconds} />}
-      </header>
-      {project.goal && <p className={styles.goal}>{project.goal}</p>}
-      {rollup && <StepProgressBar rollup={rollup} />}
-      {slot?.error && <p className={styles.error}>{slot.error}</p>}
-      {!slot && <p className={styles.muted}>Loading…</p>}
-      {rollup && (
-        <div className={styles.stats}>
-          <Stat label="open cards">
-            {openCardCounts(rollup).length === 0 ? (
-              '0'
-            ) : (
-              openCardCounts(rollup).map(({ workState, count }) => (
-                <span
-                  key={workState}
-                  className={`${styles.stateChip} ${workState === WAITING_WORK_STATE ? styles.stateWaiting : ''}`}
-                  title={`${count} open ${count === 1 ? 'card' : 'cards'} ${workState || 'in a column with no state'}`}
-                >
-                  {count} {workState.replace(/_/g, ' ')}
-                </span>
-              ))
-            )}
-          </Stat>
-          <Stat label={nextSteps.length === 1 ? 'next step' : 'next steps'}>{nextSteps.length}</Stat>
-          <Stat label="unmerged branches">{unmergedBranchCount(rollup)}</Stat>
-          <Stat label={`filed ${spend.count === 1 ? 'session' : 'sessions'}`}>
-            {spend.count}
-            {spend.count > 0 && <span className={styles.muted}> · {spendText(spend.spendUsd, spend.sessionsWithoutSpend)}</span>}
-          </Stat>
-        </div>
-      )}
-      {nextSteps.length > 0 && (
-        <p className={styles.nextStepLine}>
-          <span className={styles.muted}>Next:</span> <RefChip kind="todo" refId={nextSteps[0].note_id} />
-          {nextSteps.length > 1 && <span className={styles.muted}> and {nextSteps.length - 1} more</span>}
-        </p>
-      )}
-      {attention && <AttentionChips attention={attention} />}
-      {rollup && rollup.repos.length > 0 && (
-        <p className={styles.deploys} title="Last deploy of each repo">
-          {rollup.repos.map((repo) => {
-            const age = repo.latest_deploy ? ageFromSeconds(repo.latest_deploy.created_at) : null
-            return (
-              <span key={repo.repo_store_id} className={styles.deployItem}>
-                <RefChip kind="registered" refId={repoMention(repo.name)} /> {age ? `deployed ${age} ago` : 'never deployed'}
+    <section className={styles.section}>
+      <div className={styles.needsStrip} aria-live="polite">
+        <span className={styles.needsStripLead}>Needs you</span>
+        {allArrived ? (
+          <>
+            <span className={styles.needsStripCount}>{needing.projects} of {projects.length} projects</span>
+            {ATTENTION_LABELS.filter(({ key }) => needing.byKey[key] > 0).map(({ key, projectsWith }) => (
+              <span key={key} className={styles.needsStripItem} title={`Projects ${projectsWith}`}>
+                <b>{needing.byKey[key]}</b> {projectsWith}
               </span>
+            ))}
+          </>
+        ) : (
+          <span className={styles.placeholder} style={{ width: 320 }} />
+        )}
+        <label className={styles.needsStripFilter}>
+          <input type="checkbox" checked={onlyNeedingYou} disabled={!allArrived} onChange={(e) => setOnlyNeedingYou(e.target.checked)} />
+          only these
+        </label>
+      </div>
+      <table className={styles.projectTable}>
+        <colgroup>
+          <col style={{ width: '18%' }} /><col style={{ width: '7%' }} /><col style={{ width: '21%' }} /><col style={{ width: '6%' }} />
+          <col style={{ width: '11%' }} /><col style={{ width: '6%' }} /><col style={{ width: '8%' }} /><col style={{ width: '7%' }} />
+          <col style={{ width: '7%' }} /><col style={{ width: '9%' }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>{sortHeader('tree')}</th>
+            <th>Stage</th>
+            <th>{sortHeader('needs')}</th>
+            <th>Open cards</th>
+            <th>Next step</th>
+            <th title="Branches not merged into the default branch">Branches</th>
+            <th>{sortHeader('activity')}</th>
+            <th title="Commits on the default branches, one bar a day, today on the right">14 days</th>
+            <th title="The newest deploy of any of the project's repos">Deployed</th>
+            <th title="Sessions filed under the project, and what they cost">Sessions</th>
+          </tr>
+        </thead>
+        <tbody ref={body}>
+          {visible.flatMap((row) => {
+            const out: JSX.Element[] = []
+            if (row.sectionStart) {
+              out.push(
+                <tr key={`section-${row.sectionStart}`} className={styles.tableSection}>
+                  <td colSpan={10}>
+                    {row.sectionStart}
+                    {row.sectionStart === 'Streams' && <span className={styles.muted}> · work that never finishes and needs a steady trickle of attention</span>}
+                  </td>
+                </tr>,
+              )
+            }
+            out.push(
+              <ProjectTableRow key={row.project.id} project={row.project} depth={row.depth} slot={rollups.get(row.project.id) ?? null}
+                attention={attentionOf(row.project.id)} pathName={projectPathName(row.project, projectsById)}
+                filedSessionIds={filedByProject.get(row.project.id) ?? []} summaries={summaries} summariesLoaded={summariesLoaded}
+                nowSeconds={nowSeconds} onOpen={() => onOpenProject(row.project.id)} />,
             )
+            return out
           })}
-        </p>
-      )}
-    </article>
+        </tbody>
+      </table>
+    </section>
   )
 }
 
-function Stat({ label, children }: { label: string; children: ReactNode }): JSX.Element {
+const ZERO_ATTENTION: ProjectAttention = {
+  openQuestions: 0, waitingCards: 0, openPullRequests: 0, strandedBranches: 0, undeployedCommits: 0, suggestionsToDecide: 0, missingNotes: 0,
+}
+
+/** A box the width of what will fill it, shown until it arrives. */
+function Placeholder({ width }: { width: number }): JSX.Element {
+  return <span className={styles.placeholder} style={{ width }} aria-label="Loading" />
+}
+
+/** Its children, marked for a moment when `value` changes from one real value
+ *  to another: a number corrected in place should be seen to change. */
+function Changing({ value, children }: { value: string | null; children: ReactNode }): JSX.Element {
+  const node = useRef<HTMLSpanElement>(null)
+  const previous = useRef<string | null>(null)
+  useEffect(() => {
+    if (value !== null && previous.current !== null && previous.current !== value && node.current) {
+      node.current.classList.remove(styles.changed)
+      void node.current.offsetWidth
+      node.current.classList.add(styles.changed)
+    }
+    if (value !== null) previous.current = value
+  }, [value])
+  return <span ref={node} className={styles.changing}>{children}</span>
+}
+
+function ProjectTableRow({
+  project,
+  depth,
+  slot,
+  attention,
+  pathName,
+  filedSessionIds,
+  summaries,
+  summariesLoaded,
+  nowSeconds,
+  onOpen,
+}: {
+  project: Project
+  depth: number
+  slot: RollupSlot | null
+  attention: ProjectAttention | null
+  pathName: string
+  filedSessionIds: string[]
+  summaries: ReadonlyMap<string, SessionSummary>
+  summariesLoaded: boolean
+  nowSeconds: number
+  onOpen: () => void
+}): JSX.Element {
+  const rollup = slot?.rollup ?? null
+  const nextSteps = rollup ? openNextSteps(rollup) : []
+  const cardCounts = rollup ? openCardCounts(rollup) : []
+  // A cell is marked changed by what it says about the project, never by
+  // the clock: an age is compared by the time it counts from.
+  const lastActivityAt = rollup ? lastActivitySeconds(rollup, summaries) : 0
+  const newestDeployAt = rollup ? newestDeploySeconds(rollup) : 0
+  const lastActivity = ageFromSeconds(lastActivityAt)
+  const newestDeploy = ageFromSeconds(newestDeployAt)
+  const spend = filedSessionSpend(filedSessionIds, summaries)
+  const cell = (value: string | null, content: ReactNode, placeholderWidth: number) =>
+    rollup ? <Changing value={value}>{content}</Changing> : slot?.error ? null : <Placeholder width={placeholderWidth} />
   return (
-    <div className={styles.stat}>
-      <div className={styles.statValue}>{children}</div>
-      <div className={styles.statLabel}>{label}</div>
-    </div>
+    <tr data-project-id={project.id}>
+      <td title={[pathName, project.goal].filter(Boolean).join(' — ')}>
+        {depth > 0 && <span className={styles.tableIndent} style={{ width: depth * 16 }} aria-hidden>↳</span>}
+        <button type="button" className={styles.tableProjectName} onClick={onOpen}>{project.name}</button>
+      </td>
+      <td><StageChip stage={project.stage} /></td>
+      <td>
+        {slot?.error ? (
+          <span className={`${styles.stateChip} ${styles.rowError}`} title={slot.error}>rollup failed: {slot.error}</span>
+        ) : (
+          cell(attention ? JSON.stringify(attention) : null, attention && attentionTotal(attention) > 0 ? <AttentionChips attention={attention} short /> : <span className={styles.muted}>—</span>, 130)
+        )}
+      </td>
+      <td>
+        {cell(JSON.stringify(cardCounts), cardCounts.length === 0 ? <span className={styles.muted}>0</span> : cardCounts.map(({ workState, count }) => (
+          <span key={workState} className={`${styles.stateChip} ${workState === WAITING_WORK_STATE ? styles.stateWaiting : ''}`}
+            title={`${count} open ${count === 1 ? 'card' : 'cards'} ${workState || 'in a column with no state'}`}>
+            {count} {workState.replace(/_/g, ' ')}
+          </span>
+        )), 60)}
+      </td>
+      <td>
+        {cell(nextSteps.map((n) => n.note_id).join(','), nextSteps.length === 0 ? <span className={styles.muted}>—</span> : (
+          <><b>{nextSteps.length}</b> <RefChip kind="todo" refId={nextSteps[0].note_id} /></>
+        ), 140)}
+      </td>
+      <td>{cell(rollup ? String(unmergedBranchCount(rollup)) : null, rollup ? unmergedBranchCount(rollup) : null, 20)}</td>
+      <td>{cell(String(lastActivityAt), lastActivity ? `${lastActivity} ago` : <span className={styles.muted}>—</span>, 44)}</td>
+      <td>{cell(null, rollup && rollup.repos.length > 0 ? <CommitBars repos={rollup.repos} nowSeconds={nowSeconds} /> : null, 56)}</td>
+      <td title={rollup ? rollup.repos.map((r) => `${r.name}: ${r.latest_deploy ? `deployed ${ageFromSeconds(r.latest_deploy.created_at)} ago` : 'never deployed'}`).join('\n') : undefined}>
+        {cell(String(newestDeployAt), newestDeploy ? `${newestDeploy} ago` : <span className={styles.muted}>{rollup && rollup.repos.length > 0 ? 'never' : '—'}</span>, 44)}
+      </td>
+      <td>
+        {spend.count}
+        {spend.count > 0 && (summariesLoaded
+          ? <span className={styles.muted}> · {spendText(spend.spendUsd, spend.sessionsWithoutSpend)}</span>
+          : <> <Placeholder width={44} /></>)}
+      </td>
+    </tr>
   )
 }
 
@@ -507,26 +740,42 @@ function CommitBars({ repos, nowSeconds }: { repos: RepoRollup[]; nowSeconds: nu
   )
 }
 
-const ATTENTION_LABELS: Array<[keyof ProjectAttention, string, string]> = [
-  ['openQuestions', 'question for you', 'questions for you'],
-  ['waitingCards', 'waiting card', 'waiting cards'],
-  ['suggestionsToDecide', 'suggestion to decide', 'suggestions to decide'],
-  ['openPullRequests', 'open pull request', 'open pull requests'],
-  ['undeployedCommits', 'commit not deployed', 'commits not deployed'],
-  ['strandedBranches', 'stranded branch', 'stranded branches'],
-  ['missingNotes', 'missing note', 'missing notes'],
+/** Each reason a project needs a person: the words for one and for several,
+ *  the short ones a table cell uses, and how the strip says which projects
+ *  have it. */
+interface AttentionLabel {
+  key: keyof ProjectAttention
+  one: string
+  many: string
+  shortOne: string
+  shortMany: string
+  projectsWith: string
+}
+
+const ATTENTION_LABELS: AttentionLabel[] = [
+  { key: 'openQuestions', one: 'question for you', many: 'questions for you', shortOne: 'question', shortMany: 'questions', projectsWith: 'with questions' },
+  { key: 'waitingCards', one: 'waiting card', many: 'waiting cards', shortOne: 'waiting card', shortMany: 'waiting cards', projectsWith: 'with waiting cards' },
+  { key: 'suggestionsToDecide', one: 'suggestion to decide', many: 'suggestions to decide', shortOne: 'suggestion', shortMany: 'suggestions', projectsWith: 'with suggestions' },
+  { key: 'openPullRequests', one: 'open pull request', many: 'open pull requests', shortOne: 'pull request', shortMany: 'pull requests', projectsWith: 'with pull requests' },
+  { key: 'undeployedCommits', one: 'commit not deployed', many: 'commits not deployed', shortOne: 'to deploy', shortMany: 'to deploy', projectsWith: 'with commits to deploy' },
+  { key: 'strandedBranches', one: 'stranded branch', many: 'stranded branches', shortOne: 'stranded', shortMany: 'stranded', projectsWith: 'with stranded branches' },
+  { key: 'missingNotes', one: 'missing note', many: 'missing notes', shortOne: 'missing note', shortMany: 'missing notes', projectsWith: 'with missing notes' },
 ]
 
-function AttentionChips({ attention }: { attention: ProjectAttention }): JSX.Element | null {
-  const shown = ATTENTION_LABELS.filter(([key]) => attention[key] > 0)
+function AttentionChips({ attention, short = false }: { attention: ProjectAttention; short?: boolean }): JSX.Element | null {
+  const shown = ATTENTION_LABELS.filter(({ key }) => attention[key] > 0)
   if (shown.length === 0) return null
   return (
     <span className={styles.attention}>
-      {shown.map(([key, one, many]) => (
-        <span key={key} className={`${styles.stateChip} ${styles.stateWaiting}`} data-attention={key}>
-          {attention[key]} {attention[key] === 1 ? one : many}
-        </span>
-      ))}
+      {shown.map((label) => {
+        const count = attention[label.key]
+        return (
+          <span key={label.key} className={`${styles.stateChip} ${styles.stateWaiting}`} data-attention={label.key}
+            title={`${count} ${count === 1 ? label.one : label.many}`}>
+            {count} {short ? (count === 1 ? label.shortOne : label.shortMany) : count === 1 ? label.one : label.many}
+          </span>
+        )
+      })}
     </span>
   )
 }

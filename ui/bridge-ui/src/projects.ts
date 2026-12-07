@@ -85,6 +85,12 @@ export function projectRollupPath(base: string, projectId: string): string {
   return `${base}/projects/${encodeURIComponent(projectId)}/rollup`
 }
 
+/** Every live project's rollup at once, as project-store last worked them
+ *  out; `fresh` waits for project-store to work them out again. */
+export function projectRollupsPath(base: string, fresh: boolean): string {
+  return fresh ? `${base}/rollups?fresh=true` : `${base}/rollups`
+}
+
 export function projectLinksPath(base: string, projectId: string): string {
   return `${base}/projects/${encodeURIComponent(projectId)}/links`
 }
@@ -580,6 +586,12 @@ export function projectAttention(
     attention.undeployedCommits += undeployedCommitCount(repo) ?? 0
   }
   return attention
+}
+
+/** The newest deploy of any of the project's repos, in unix seconds; 0 when
+ *  none was ever deployed. */
+export function newestDeploySeconds(rollup: Pick<Rollup, 'repos'>): number {
+  return (rollup.repos ?? []).reduce((newest, repo) => Math.max(newest, repo.latest_deploy?.created_at ?? 0), 0)
 }
 
 export function attentionTotal(attention: ProjectAttention): number {

@@ -33,6 +33,8 @@ import {
   projectAttention,
   repoMention,
   undeployedCommitCount,
+  newestDeploySeconds,
+  projectRollupsPath,
   STRANDED_BRANCH_AGE_SECONDS,
 } from '../src/projects'
 import type { ActivityEvent, Commit, LinkedNote } from '@kayushkin/project-store-types'
@@ -284,6 +286,19 @@ describe('undeployedCommitCount', () => {
   })
   it('says nothing for a repo never deployed', () => {
     expect(undeployedCommitCount({ recent_commits: commits, latest_deploy: null })).toBeNull()
+  })
+})
+
+describe('newestDeploySeconds and projectRollupsPath', () => {
+  it('takes the newest deploy of any repo, and 0 when none was deployed', () => {
+    const deploy = (createdAt: number) => ({ commit_sha: 'a', deployed_by: '', created_at: createdAt })
+    expect(newestDeploySeconds({ repos: [{ latest_deploy: deploy(50) }, { latest_deploy: null }, { latest_deploy: deploy(90) }] as never })).toBe(90)
+    expect(newestDeploySeconds({ repos: [{ latest_deploy: null }] as never })).toBe(0)
+    expect(newestDeploySeconds({ repos: [] })).toBe(0)
+  })
+  it('asks for a fresh set only when told to', () => {
+    expect(projectRollupsPath('/api/projects', false)).toBe('/api/projects/rollups')
+    expect(projectRollupsPath('/api/projects', true)).toBe('/api/projects/rollups?fresh=true')
   })
 })
 

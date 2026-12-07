@@ -181,11 +181,11 @@ export function recentCommitCount(rollup: Pick<Rollup, 'repos'>): number {
 }
 
 /** The landing's views. */
-export const LANDING_VIEWS = ['cards', 'timeline', 'stages', 'effort'] as const
+export const LANDING_VIEWS = ['table', 'timeline', 'stages', 'effort'] as const
 export type LandingView = (typeof LANDING_VIEWS)[number]
 
 export const LANDING_VIEW_LABELS: Record<LandingView, string> = {
-  cards: 'Cards',
+  table: 'Table',
   timeline: 'Timeline',
   stages: 'Stages',
   effort: 'Effort',
@@ -194,8 +194,61 @@ export const LANDING_VIEW_LABELS: Record<LandingView, string> = {
 /** Where the browser keeps the landing view last chosen. */
 export const LANDING_VIEW_STORAGE_KEY = 'projects:landing-view'
 
+/** The view kept in the browser, or the table for anything else, the cards
+ *  the table replaced among them. */
 export function parseLandingView(stored: string | null): LandingView {
-  return (LANDING_VIEWS as readonly string[]).includes(stored ?? '') ? (stored as LandingView) : 'cards'
+  return (LANDING_VIEWS as readonly string[]).includes(stored ?? '') ? (stored as LandingView) : 'table'
+}
+
+/** How the table orders its rows: the project tree, most needing a person
+ *  first, or most recently active first. */
+export const TABLE_SORTS = ['tree', 'needs', 'activity'] as const
+export type TableSort = (typeof TABLE_SORTS)[number]
+
+/** Where the browser keeps the table's order last chosen. */
+export const TABLE_SORT_STORAGE_KEY = 'projects:table-sort'
+
+export function parseTableSort(stored: string | null): TableSort {
+  return (TABLE_SORTS as readonly string[]).includes(stored ?? '') ? (stored as TableSort) : 'tree'
+}
+
+/**
+ * Project ids, highest score first and ties by name. A project with no score
+ * yet (its rollup has not arrived) goes last, in the order given, so a sort
+ * never guesses a number for it.
+ */
+export function idsByScore<P extends { id: string; name: string }>(projects: readonly P[], scoreOf: (project: P) => number | null): string[] {
+  const scored: Array<{ project: P; score: number }> = []
+  const unscored: P[] = []
+  for (const project of projects) {
+    const score = scoreOf(project)
+    if (score === null) unscored.push(project)
+    else scored.push({ project, score })
+  }
+  scored.sort((a, b) => b.score - a.score || a.project.name.localeCompare(b.project.name))
+  return [...scored.map((s) => s.project.id), ...unscored.map((p) => p.id)]
+}
+
+/** How many projects need a person at all, and how many for each reason.
+ *  Projects, not items, because two projects can share a repo or a session,
+ *  and a sum of their items would count those twice. */
+export function projectsNeedingAttention<K extends string>(
+  attentions: ReadonlyArray<Readonly<Record<K, number>>>,
+  keys: readonly K[],
+): { projects: number; byKey: Record<K, number> } {
+  const byKey = Object.fromEntries(keys.map((key) => [key, 0])) as Record<K, number>
+  let projects = 0
+  for (const attention of attentions) {
+    let any = false
+    for (const key of keys) {
+      if (attention[key] > 0) {
+        byKey[key] += 1
+        any = true
+      }
+    }
+    if (any) projects += 1
+  }
+  return { projects, byKey }
 }
 
 /** How many days the timeline shows. */

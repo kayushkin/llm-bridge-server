@@ -88,7 +88,21 @@ export function SessionsToFile({ projects, onSelectSession, onChanged, reloadSig
   )
 
   if (!projectsBasePath) return null
-  if (filings === null) return error ? <p className={styles.error}>{error}</p> : null
+  if (filings === null && error) return <p className={styles.error}>{error}</p>
+  // Until the filings arrive, the heading holds its place with no count, so
+  // the table below it does not move down when they do.
+  if (filings === null) {
+    return (
+      <section className={styles.section}>
+        <details className={styles.toFile}>
+          <summary className={styles.toFileSummary}>
+            <span className={`${styles.sectionTitle} page-title`}>Sessions to file</span>
+            <span className={styles.toFileCount}>…</span>
+          </summary>
+        </details>
+      </section>
+    )
+  }
   if (filings.length === 0 && !error) return null
   return (
     <SessionsToFileList

@@ -5,9 +5,12 @@ import {
   busiestDayCommits,
   commitShade,
   effortRows,
+  idsByScore,
   parseLandingView,
+  parseTableSort,
   projectSessionIds,
   projectsByStage,
+  projectsNeedingAttention,
   questionCount,
   questionRequestsOfSessions,
   recentCommitCount,
@@ -131,9 +134,31 @@ describe('recentCommitCount and parseLandingView', () => {
     const commit = { sha: 'x', subject: '', author_name: '', committed_at: 0, session_id: '', on_origin_branch: true }
     expect(recentCommitCount({ repos: [{ recent_commits: [commit] }, { recent_commits: [commit] }] as never })).toBe(1)
   })
-  it('falls back to cards for anything it does not know', () => {
+  it('falls back to the table for anything it does not know, the old cards view among them', () => {
     expect(parseLandingView('timeline')).toBe('timeline')
-    expect(parseLandingView('nonsense')).toBe('cards')
-    expect(parseLandingView(null)).toBe('cards')
+    expect(parseLandingView('cards')).toBe('table')
+    expect(parseLandingView('nonsense')).toBe('table')
+    expect(parseLandingView(null)).toBe('table')
+  })
+})
+
+describe('the table order', () => {
+  it('reads back only a sort it knows', () => {
+    expect(parseTableSort('needs')).toBe('needs')
+    expect(parseTableSort('nonsense')).toBe('tree')
+    expect(parseTableSort(null)).toBe('tree')
+  })
+  it('puts the highest score first, breaks ties by name, and leaves projects with no score last as given', () => {
+    const projects = [project('a', 'Zed'), project('b', 'Alpha'), project('c', 'Waiting'), project('d', 'Mid'), project('e', 'Also waiting')]
+    const scores: Record<string, number | null> = { a: 3, b: 3, c: null, d: 7, e: null }
+    expect(idsByScore(projects, (p) => scores[p.id])).toEqual(['d', 'b', 'a', 'c', 'e'])
+  })
+})
+
+describe('projectsNeedingAttention', () => {
+  it('counts projects, not items, for each reason and in all', () => {
+    const keys = ['questions', 'deploys'] as const
+    const counted = projectsNeedingAttention([{ questions: 3, deploys: 0 }, { questions: 1, deploys: 5 }, { questions: 0, deploys: 0 }], keys)
+    expect(counted).toEqual({ projects: 2, byKey: { questions: 2, deploys: 1 } })
   })
 })
