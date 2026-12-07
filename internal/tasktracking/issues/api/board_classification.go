@@ -16,53 +16,13 @@ import (
 // Board classification routes, under /boards/{id}/classification. The
 // store's rules live in internal/db/classification.go; this file reads
 // requests, holds a publication's initiating principal to the board, and
-// turns refusals into statuses. Who may call which route is in
-// authorizeRequest.
+// turns refusals into statuses. Who may call which route is in routes.go.
 
 const (
 	taxonomyEntityTagPrefix = "taxonomy-"
 	policyEntityTagPrefix   = "policy-"
 	defaultDecisionPage     = 50
 )
-
-func (a *API) boardClassificationRoutes(w http.ResponseWriter, r *http.Request, boardID string, rest []string) {
-	switch {
-	case len(rest) == 0:
-		a.boardClassificationSettings(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "taxonomy":
-		a.boardClassificationTaxonomy(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "policy":
-		a.boardClassificationPolicy(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "decisions":
-		switch r.Method {
-		case http.MethodGet:
-			a.listClassificationDecisions(w, r, boardID)
-		case http.MethodPost:
-			a.publishClassificationDecision(w, r, boardID)
-		default:
-			writeError(w, 405, "method not allowed")
-		}
-	case len(rest) == 2 && rest[0] == "decisions":
-		if r.Method != http.MethodGet {
-			writeError(w, 405, "method not allowed")
-			return
-		}
-		detail, err := a.store.ClassificationDecisionDetail(boardID, rest[1])
-		if err != nil {
-			writeClassificationError(w, err)
-			return
-		}
-		writeJSON(w, 200, detail)
-	case len(rest) == 3 && rest[0] == "decisions" && rest[2] == "reviews":
-		if r.Method != http.MethodPost {
-			writeError(w, 405, "method not allowed")
-			return
-		}
-		a.reviewClassificationDecision(w, r, boardID, rest[1])
-	default:
-		writeError(w, 404, "not found")
-	}
-}
 
 // writeClassificationError answers a refusal with its status, a stable code
 // and, when there is one, the state the caller should have sent against.
@@ -160,11 +120,8 @@ func entityTag(prefix string, revision int64) string {
 	return `"` + prefix + strconv.FormatInt(revision, 10) + `"`
 }
 
-func (a *API) boardClassificationSettings(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) boardClassificationSettings(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	classification, err := a.boardClassificationFor(principalBoardAccessFrom(r), boardID)
 	if err != nil {
 		writeRefusal(w, err)
@@ -184,11 +141,8 @@ func (a *API) boardClassificationFor(access *PrincipalBoardAccess, boardID strin
 	return classification, nil
 }
 
-func (a *API) boardClassificationTaxonomy(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodPut {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) boardClassificationTaxonomy(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	expected, ok := revisionFromIfMatch(w, r, taxonomyEntityTagPrefix)
 	if !ok {
 		return
@@ -220,11 +174,8 @@ func (a *API) boardClassificationTaxonomy(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, result)
 }
 
-func (a *API) boardClassificationPolicy(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodPut {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) boardClassificationPolicy(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	expected, ok := revisionFromIfMatch(w, r, policyEntityTagPrefix)
 	if !ok {
 		return
@@ -246,7 +197,8 @@ func (a *API) boardClassificationPolicy(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, 200, classification)
 }
 
-func (a *API) listClassificationDecisions(w http.ResponseWriter, r *http.Request, boardID string) {
+func (a *API) listClassificationDecisions(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	query := r.URL.Query()
 	limit := defaultDecisionPage
 	if text := query.Get("limit"); text != "" {
@@ -288,7 +240,8 @@ func (a *API) listClassificationDecisions(w http.ResponseWriter, r *http.Request
 // The service token says an internal service sent it; the initiating
 // principal says for whom, and must still be able to classify the board now,
 // not only when the run was admitted.
-func (a *API) publishClassificationDecision(w http.ResponseWriter, r *http.Request, boardID string) {
+func (a *API) publishClassificationDecision(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	if !calledWithServiceToken(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "service_token_required",
 			"error": "decisions are published by the classifier, as the internal service"})
@@ -324,13 +277,13 @@ func (a *API) publishClassificationDecisionFor(boardID string, publication msg.B
 		return nil, false, classificationRefusal(err)
 	}
 	access, administrator, refusal := a.boardAccessOfPrincipal(publication.InitiatingPrincipalID)
-	if refusal != nil && refusal.status == http.StatusBadGateway {
-		return nil, false, refusalFrom(refusal)
+	if refusal != nil && refusal.Status == http.StatusBadGateway {
+		return nil, false, refusal
 	}
 	if refusal != nil || (!administrator && access.LevelOn(boardID) < BoardAccessEdit) {
 		reason := "does not hold can_edit on the board"
 		if refusal != nil {
-			reason = refusal.message
+			reason = refusal.Message
 		}
 		message := fmt.Sprintf("initiating principal %s may not classify board %s now: %s", publication.InitiatingPrincipalID, boardID, reason)
 		return nil, false, &Refusal{Status: http.StatusForbidden, Message: message, body: map[string]string{"code": "initiating_principal_may_not_classify", "error": message}}
@@ -342,9 +295,20 @@ func (a *API) publishClassificationDecisionFor(boardID string, publication msg.B
 	return decision, created, nil
 }
 
+func (a *API) classificationDecisionDetail(w http.ResponseWriter, r *http.Request) {
+	detail, err := a.store.ClassificationDecisionDetail(r.PathValue("board"), r.PathValue("decision"))
+	if err != nil {
+		writeClassificationError(w, err)
+		return
+	}
+	writeJSON(w, 200, detail)
+}
+
 // reviewClassificationDecision records a person's review. The service token
 // names no person, so it cannot review.
-func (a *API) reviewClassificationDecision(w http.ResponseWriter, r *http.Request, boardID, decisionID string) {
+func (a *API) reviewClassificationDecision(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	decisionID := r.PathValue("decision")
 	reviewer := principalOf(r)
 	if reviewer == "" {
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "reviewer_required",
@@ -371,11 +335,9 @@ func (a *API) reviewClassificationDecision(w http.ResponseWriter, r *http.Reques
 }
 
 // cardClassificationLabels answers GET /boards/{id}/cards/{card_id}/classification.
-func (a *API) cardClassificationLabels(w http.ResponseWriter, r *http.Request, boardID, cardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) cardClassificationLabels(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	cardID := r.PathValue("card")
 	labels, err := a.store.CardClassificationLabels(boardID, cardID)
 	if err != nil {
 		writeClassificationError(w, err)

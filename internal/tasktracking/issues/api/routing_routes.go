@@ -70,49 +70,7 @@ func routingActor(r *http.Request) string {
 }
 
 func (a *API) routingVocabulary(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
 	writeJSON(w, http.StatusOK, model.TheRoutingVocabulary())
-}
-
-func (a *API) boardRoutingRoutes(w http.ResponseWriter, r *http.Request, boardID string, rest []string) {
-	if _, err := a.store.GetBoard(boardID); err != nil {
-		mapDBErr(w, err)
-		return
-	}
-	// What the board's routing is can be read with the switch off: it is how
-	// a client learns that it is off.
-	if len(rest) == 0 {
-		a.boardRouting(w, r, boardID)
-		return
-	}
-	if !a.requireSupportRouting(w) {
-		return
-	}
-	switch {
-	case len(rest) == 1 && rest[0] == "revisions":
-		a.boardRoutingRevisions(w, r, boardID)
-	case len(rest) == 2 && rest[0] == "revisions":
-		a.boardRoutingRevisionByNumber(w, r, boardID, rest[1])
-	case len(rest) == 1 && rest[0] == "activate":
-		a.switchBoardRouting(w, r, boardID, true)
-	case len(rest) == 1 && rest[0] == "deactivate":
-		a.switchBoardRouting(w, r, boardID, false)
-	case len(rest) == 1 && rest[0] == "simulate":
-		a.simulateBoardRouting(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "decisions":
-		a.boardRoutingDecisions(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "holds":
-		a.boardRoutingHolds(w, r, boardID)
-	case len(rest) == 2 && rest[0] == "holds" && rest[1] == "reevaluate":
-		a.reevaluateBoardRoutingHolds(w, r, boardID)
-	case len(rest) == 3 && rest[0] == "holds" && rest[2] == "cancel":
-		a.cancelBoardRoutingHold(w, r, boardID, rest[1])
-	default:
-		writeError(w, http.StatusNotFound, "not found")
-	}
 }
 
 func (a *API) boardRoutingNow(boardID string) (*model.BoardRouting, error) {
@@ -134,11 +92,8 @@ func activationSequenceOf(routing *model.BoardRouting) int64 {
 	return routing.Policy.ActivationSequence
 }
 
-func (a *API) boardRouting(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardRouting(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	routing, err := a.boardRoutingNow(boardID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -148,37 +103,36 @@ func (a *API) boardRouting(w http.ResponseWriter, r *http.Request, boardID strin
 	writeJSON(w, http.StatusOK, routing)
 }
 
-func (a *API) boardRoutingRevisions(w http.ResponseWriter, r *http.Request, boardID string) {
-	switch r.Method {
-	case http.MethodGet:
-		revisions, err := a.store.ListRoutingPolicyRevisions(boardID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, revisions)
-	case http.MethodPost:
-		var request model.CreateRoutingPolicyRevisionRequest
-		if !decodedStrictJSON(w, r, &request) {
-			return
-		}
-		if err := request.Definition.Validate(); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if failure := a.checkRoutingDefinitionPrincipals(&request.Definition); failure != nil {
-			writeError(w, failure.status, failure.message)
-			return
-		}
-		revision, err := a.store.CreateRoutingPolicyRevision(boardID, request.Definition, routingActor(r), a.clock())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusCreated, revision)
-	default:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+func (a *API) listRoutingRevisions(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	revisions, err := a.store.ListRoutingPolicyRevisions(boardID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
+	writeJSON(w, http.StatusOK, revisions)
+}
+
+func (a *API) createRoutingRevision(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	var request model.CreateRoutingPolicyRevisionRequest
+	if !decodedStrictJSON(w, r, &request) {
+		return
+	}
+	if err := request.Definition.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if failure := a.checkRoutingDefinitionPrincipals(&request.Definition); failure != nil {
+		writeError(w, failure.status, failure.message)
+		return
+	}
+	revision, err := a.store.CreateRoutingPolicyRevision(boardID, request.Definition, routingActor(r), a.clock())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, revision)
 }
 
 // checkRoutingDefinitionPrincipals asks principal-store about every id a
@@ -240,11 +194,9 @@ func (a *API) checkRoutingDefinitionPrincipals(definition *model.RoutingPolicyDe
 	return nil
 }
 
-func (a *API) boardRoutingRevisionByNumber(w http.ResponseWriter, r *http.Request, boardID, number string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardRoutingRevisionByNumber(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	number := r.PathValue("number")
 	revisionNumber, err := strconv.ParseInt(number, 10, 64)
 	if err != nil || revisionNumber < 1 {
 		writeError(w, http.StatusNotFound, "not found")
@@ -261,11 +213,8 @@ func (a *API) boardRoutingRevisionByNumber(w http.ResponseWriter, r *http.Reques
 // switchBoardRouting turns one revision on, or the policy off. It is a
 // person's own decision: every later route runs on that person's standing
 // as an administrator of the board, checked again each time.
-func (a *API) switchBoardRouting(w http.ResponseWriter, r *http.Request, boardID string, activate bool) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) switchBoardRouting(w http.ResponseWriter, r *http.Request, activate bool) {
+	boardID := r.PathValue("board")
 	personID := a.personActingUnderTheirOwnSignIn(w, r, "a board's routing policy is switched on or off by a person, under their own sign-in")
 	if personID == "" {
 		return
@@ -321,11 +270,8 @@ func (a *API) switchBoardRouting(w http.ResponseWriter, r *http.Request, boardID
 	writeJSON(w, http.StatusOK, routing)
 }
 
-func (a *API) simulateBoardRouting(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) simulateBoardRouting(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	var request model.SimulateRoutingRequest
 	if !decodedStrictJSON(w, r, &request) {
 		return
@@ -385,11 +331,8 @@ func (a *API) simulateBoardRouting(w http.ResponseWriter, r *http.Request, board
 	})
 }
 
-func (a *API) boardRoutingDecisions(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardRoutingDecisions(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	limit, ok := routingPageLimit(w, r)
 	if !ok {
 		return
@@ -407,11 +350,8 @@ func (a *API) boardRoutingDecisions(w http.ResponseWriter, r *http.Request, boar
 	writeJSON(w, http.StatusOK, decisions)
 }
 
-func (a *API) boardRoutingHolds(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardRoutingHolds(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	limit, ok := routingPageLimit(w, r)
 	if !ok {
 		return
@@ -433,11 +373,8 @@ func (a *API) boardRoutingHolds(w http.ResponseWriter, r *http.Request, boardID 
 	writeJSON(w, http.StatusOK, holds)
 }
 
-func (a *API) reevaluateBoardRoutingHolds(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) reevaluateBoardRoutingHolds(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	var request model.ReevaluateRoutingHoldsRequest
 	if !decodedStrictJSON(w, r, &request) {
 		return
@@ -461,11 +398,9 @@ func (a *API) reevaluateBoardRoutingHolds(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (a *API) cancelBoardRoutingHold(w http.ResponseWriter, r *http.Request, boardID, holdID string) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) cancelBoardRoutingHold(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	holdID := r.PathValue("hold")
 	var request model.CloseRoutingHoldRequest
 	if !decodedStrictJSON(w, r, &request) {
 		return
@@ -493,38 +428,12 @@ func (a *API) cancelBoardRoutingHold(w http.ResponseWriter, r *http.Request, boa
 }
 
 func (a *API) routingDecisionByID(w http.ResponseWriter, r *http.Request) {
-	if !a.requireSupportRouting(w) {
-		return
-	}
-	parts := splitPathAfter(r.URL.Path, "/routing-decisions/")
-	if len(parts) != 1 || parts[0] == "" {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	decision, err := a.store.GetRoutingDecision(parts[0])
+	decision, err := a.store.GetRoutingDecision(r.PathValue("decision"))
 	if err != nil {
 		mapDBErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, decision)
-}
-
-func (a *API) cardRoutingRoutes(w http.ResponseWriter, r *http.Request, cardID string, rest []string) {
-	if !a.requireSupportRouting(w) {
-		return
-	}
-	switch {
-	case len(rest) == 0:
-		a.cardRouting(w, r, cardID)
-	case len(rest) == 1 && rest[0] == "evaluate":
-		a.evaluateCardRouting(w, r, cardID)
-	default:
-		writeError(w, http.StatusNotFound, "not found")
-	}
 }
 
 // requireRoutingReaderOnBoard holds a card route to what the board's own
@@ -536,18 +445,15 @@ func requireRoutingReaderOnBoard(w http.ResponseWriter, r *http.Request, boardID
 	if access == nil {
 		return true
 	}
-	if refusal := requireOnBoard(access, boardID, BoardAccessEdit, "a card's routing on a board"); refusal != nil {
-		writeError(w, refusal.status, refusal.message)
+	if err := requireOnBoard(access, boardID, BoardAccessEdit, "a card's routing on a board"); err != nil {
+		writeRefusal(w, err)
 		return false
 	}
 	return true
 }
 
-func (a *API) cardRouting(w http.ResponseWriter, r *http.Request, cardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) cardRouting(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	boardID := r.URL.Query().Get("board_id")
 	if boardID == "" {
 		writeError(w, http.StatusBadRequest, "board_id is required: a card is routed on one board")
@@ -573,11 +479,8 @@ func (a *API) cardRouting(w http.ResponseWriter, r *http.Request, cardID string)
 	writeJSON(w, http.StatusOK, model.CardRouting{CardID: cardID, BoardID: boardID, OpenHold: hold, Decisions: decisions})
 }
 
-func (a *API) evaluateCardRouting(w http.ResponseWriter, r *http.Request, cardID string) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) evaluateCardRouting(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	var request model.EvaluateCardRoutingRequest
 	if !decodedStrictJSON(w, r, &request) {
 		return

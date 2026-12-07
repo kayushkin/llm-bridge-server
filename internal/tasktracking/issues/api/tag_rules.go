@@ -23,50 +23,49 @@ import (
 // The resolution lives in model.ResolveEffectiveDefaults and nowhere else, so
 // the dispatchers and the UI ask here rather than re-implementing the order.
 
-func (a *API) boardTagRules(w http.ResponseWriter, r *http.Request, boardID string) {
-	switch r.Method {
-	case "GET":
-		rules, err := a.store.GetBoardTagRules(boardID)
-		if err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		writeJSON(w, 200, rules)
-	case "PUT":
-		if _, err := a.store.GetBoard(boardID); err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		var req model.SetBoardTagRulesRequest
-		decoder := json.NewDecoder(r.Body)
-		// A misspelled key ("instance_id") would otherwise save a rule that
-		// silently sets nothing it was meant to.
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			writeError(w, 400, "invalid JSON: "+err.Error())
-			return
-		}
-		if err := req.Validate(); err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		if err := a.checkTagRuleDefaults(req.Rules); err != nil {
-			writeSettingsCheckFailure(w, err)
-			return
-		}
-		rules, err := a.store.SetBoardTagRules(boardID, req.Rules)
-		if errors.Is(err, db.ErrTagRuleNotOnBoard) {
-			writeError(w, 400, err.Error())
-			return
-		}
-		if err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		writeJSON(w, 200, rules)
-	default:
-		writeError(w, 405, "method not allowed")
+func (a *API) getTagRules(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	rules, err := a.store.GetBoardTagRules(boardID)
+	if err != nil {
+		mapDBErr(w, err)
+		return
 	}
+	writeJSON(w, 200, rules)
+}
+
+func (a *API) putTagRules(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	if _, err := a.store.GetBoard(boardID); err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	var req model.SetBoardTagRulesRequest
+	decoder := json.NewDecoder(r.Body)
+	// A misspelled key ("instance_id") would otherwise save a rule that
+	// silently sets nothing it was meant to.
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		writeError(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if err := a.checkTagRuleDefaults(req.Rules); err != nil {
+		writeSettingsCheckFailure(w, err)
+		return
+	}
+	rules, err := a.store.SetBoardTagRules(boardID, req.Rules)
+	if errors.Is(err, db.ErrTagRuleNotOnBoard) {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	writeJSON(w, 200, rules)
 }
 
 // checkTagRuleDefaults asks each owner about every id the rules name, exactly
@@ -108,11 +107,8 @@ func (a *API) checkTagRuleDefaults(rules []model.BoardTagRuleInput) error {
 	return nil
 }
 
-func (a *API) boardEffectiveDefaults(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != "GET" {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) boardEffectiveDefaults(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	resolved, err := a.effectiveDefaultsFor(boardID, r.URL.Query()["tag"])
 	if err != nil {
 		mapDBErr(w, err)
@@ -121,11 +117,9 @@ func (a *API) boardEffectiveDefaults(w http.ResponseWriter, r *http.Request, boa
 	writeJSON(w, 200, resolved)
 }
 
-func (a *API) cardEffectiveDefaults(w http.ResponseWriter, r *http.Request, boardID, cardID string) {
-	if r.Method != "GET" {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) cardEffectiveDefaults(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	cardID := r.PathValue("card")
 	resolved, err := a.cardEffectiveDefaultsFor(boardID, cardID)
 	if err != nil {
 		writeRefusal(w, err)

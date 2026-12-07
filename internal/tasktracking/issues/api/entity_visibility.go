@@ -26,10 +26,10 @@ func (a *API) EntitiesVisibleToPrincipal(principalID, entityType string, refs []
 	}
 	access, administrator, refusal := a.boardAccessOfPrincipal(principalID)
 	if refusal != nil {
-		if refusal.status == http.StatusUnauthorized {
-			return nil, fmt.Errorf("%w: %s", ErrPrincipalRefused, refusal.message)
+		if refusal.Status == http.StatusUnauthorized {
+			return nil, fmt.Errorf("%w: %s", ErrPrincipalRefused, refusal.Message)
 		}
-		return nil, errors.New(refusal.message)
+		return nil, errors.New(refusal.Message)
 	}
 	visible := make([]bool, len(refs))
 	for index, ref := range refs {

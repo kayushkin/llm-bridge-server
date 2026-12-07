@@ -16,7 +16,7 @@ import (
 
 // The reads and writes the server this store is mounted in makes of it, as
 // Go calls. Each one is the code its route runs, and each holds the caller to
-// the rule the route table holds a request to (authorizeRequest), so a call
+// the rule its route holds a request to (routes.go), so a call
 // is refused exactly as the route would refuse it: a board or card the caller
 // may not view is a 404 Refusal, one it may view but not change a 403.
 
@@ -33,11 +33,6 @@ type Refusal struct {
 
 func (refusal *Refusal) Error() string {
 	return fmt.Sprintf("status %d: %s", refusal.Status, refusal.Message)
-}
-
-// refusalFrom is an access refusal as a Go error.
-func refusalFrom(refusal *accessRefusal) *Refusal {
-	return &Refusal{Status: refusal.status, Message: refusal.message}
 }
 
 // writeRefusal answers err as its route does: a Refusal with its status and
@@ -76,7 +71,7 @@ func dbRefusal(err error) *Refusal {
 // access), and any other principal is read from principal-store and
 // grant-store and held to rule, the route table's rule for what it asks. A
 // nil rule is a route the handler filters itself.
-func (a *API) authorizeCall(caller Caller, rule func(*PrincipalBoardAccess) (*accessRefusal, error)) (*PrincipalBoardAccess, error) {
+func (a *API) authorizeCall(caller Caller, rule func(*PrincipalBoardAccess) error) (*PrincipalBoardAccess, error) {
 	if a.principalEnforcement == nil {
 		return nil, &Refusal{Status: http.StatusInternalServerError, Message: "kanban-store has no grant-store configured, so no request can be authorized"}
 	}
@@ -88,31 +83,27 @@ func (a *API) authorizeCall(caller Caller, rule func(*PrincipalBoardAccess) (*ac
 	}
 	access, administrator, refusal := a.boardAccessOfPrincipal(caller.PrincipalID)
 	if refusal != nil {
-		return nil, refusalFrom(refusal)
+		return nil, refusal
 	}
 	if administrator {
 		return nil, nil
 	}
 	if rule != nil {
-		refusal, err := rule(access)
-		if err != nil {
+		if err := rule(access); err != nil {
 			return nil, err
-		}
-		if refusal != nil {
-			return nil, refusalFrom(refusal)
 		}
 	}
 	return access, nil
 }
 
-func (a *API) viewOnBoard(boardID, what string) func(*PrincipalBoardAccess) (*accessRefusal, error) {
-	return func(access *PrincipalBoardAccess) (*accessRefusal, error) {
-		return requireOnBoard(access, boardID, BoardAccessView, what), nil
+func (a *API) viewOnBoard(boardID, what string) func(*PrincipalBoardAccess) error {
+	return func(access *PrincipalBoardAccess) error {
+		return requireOnBoard(access, boardID, BoardAccessView, what)
 	}
 }
 
-func (a *API) onCard(cardID string, needed BoardAccessLevel, what string) func(*PrincipalBoardAccess) (*accessRefusal, error) {
-	return func(access *PrincipalBoardAccess) (*accessRefusal, error) {
+func (a *API) calledOnCard(cardID string, needed BoardAccessLevel, what string) func(*PrincipalBoardAccess) error {
+	return func(access *PrincipalBoardAccess) error {
 		return a.requireOnCard(access, cardID, needed, what)
 	}
 }
@@ -129,7 +120,7 @@ func (a *API) EntityCards(caller Caller, entityType, entityRef string) ([]model.
 
 // CardLinks is GET /cards/{id}/links.
 func (a *API) CardLinks(caller Caller, cardID string) ([]model.CardLink, error) {
-	if _, err := a.authorizeCall(caller, a.onCard(cardID, BoardAccessView, "GET /cards/"+cardID+"/links")); err != nil {
+	if _, err := a.authorizeCall(caller, a.calledOnCard(cardID, BoardAccessView, "GET /cards/"+cardID+"/links")); err != nil {
 		return nil, err
 	}
 	return a.cardLinksOf(cardID)
@@ -137,7 +128,7 @@ func (a *API) CardLinks(caller Caller, cardID string) ([]model.CardLink, error) 
 
 // RecordCardEvent is POST /cards/{id}/events.
 func (a *API) RecordCardEvent(caller Caller, cardID string, request model.CreateCardEventRequest) (*model.CardEvent, error) {
-	access, err := a.authorizeCall(caller, a.onCard(cardID, BoardAccessEdit, "POST /cards/"+cardID+"/events"))
+	access, err := a.authorizeCall(caller, a.calledOnCard(cardID, BoardAccessEdit, "POST /cards/"+cardID+"/events"))
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +143,7 @@ func (a *API) RecordCardEvent(caller Caller, cardID string, request model.Create
 // noteboard item. A noteboard item on no board is not a card (404), and a
 // card whose noteboard item is gone has no tags to read (404 too).
 func (a *API) CardTags(caller Caller, cardID string) ([]string, error) {
-	if _, err := a.authorizeCall(caller, a.onCard(cardID, BoardAccessView, "GET /cards/"+cardID)); err != nil {
+	if _, err := a.authorizeCall(caller, a.calledOnCard(cardID, BoardAccessView, "GET /cards/"+cardID)); err != nil {
 		return nil, err
 	}
 	placements, err := a.store.ListPlacementsByCard(cardID)
@@ -222,11 +213,11 @@ func (a *API) PublishClassificationDecision(caller Caller, publication msg.Board
 	if !caller.InternalService {
 		// The route table's answer for a principal: unseen is 404, seen 403.
 		// An administrator passes the gate and is refused by the handler.
-		if _, err := a.authorizeCall(caller, func(access *PrincipalBoardAccess) (*accessRefusal, error) {
+		if _, err := a.authorizeCall(caller, func(access *PrincipalBoardAccess) error {
 			if access.LevelOn(publication.BoardID) < BoardAccessView {
-				return refuseUnseen, nil
+				return refuseUnseen
 			}
-			return nil, nil
+			return nil
 		}); err != nil {
 			return nil, false, err
 		}
@@ -252,8 +243,8 @@ func (a *API) Board(caller Caller, boardID string) (*model.Board, error) {
 // space shared by every board and every kind of entity, so a principal is
 // refused them, as the route refuses one.
 func (a *API) EntityTags(caller Caller, entityType, entityRef string) ([]model.EntityTag, error) {
-	if _, err := a.authorizeCall(caller, func(*PrincipalBoardAccess) (*accessRefusal, error) {
-		return &accessRefusal{status: http.StatusForbidden, message: "entity tags are not available under principal enforcement"}, nil
+	if _, err := a.authorizeCall(caller, func(*PrincipalBoardAccess) error {
+		return &Refusal{Status: http.StatusForbidden, Message: "entity tags are not available under principal enforcement"}
 	}); err != nil {
 		return nil, err
 	}
@@ -268,7 +259,7 @@ func (a *API) EntityTags(caller Caller, entityType, entityRef string) ([]model.E
 // card sits and what it links: the placements the caller may see, and every
 // link. A noteboard item on no board is not a card (404).
 func (a *API) CardPlacementsAndLinks(caller Caller, cardID string) ([]*model.Placement, []model.CardLink, error) {
-	access, err := a.authorizeCall(caller, a.onCard(cardID, BoardAccessView, "GET /cards/"+cardID))
+	access, err := a.authorizeCall(caller, a.calledOnCard(cardID, BoardAccessView, "GET /cards/"+cardID))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -360,10 +351,10 @@ func (a *API) CardAccessOfPrincipal(principalID, cardID string) (mayView, mayEdi
 	}
 	access, administrator, refusal := a.boardAccessOfPrincipal(principalID)
 	if refusal != nil {
-		if refusal.status == http.StatusUnauthorized {
-			return false, false, fmt.Errorf("%w: %s", ErrPrincipalRefused, refusal.message)
+		if refusal.Status == http.StatusUnauthorized {
+			return false, false, fmt.Errorf("%w: %s", ErrPrincipalRefused, refusal.Message)
 		}
-		return false, false, errors.New(refusal.message)
+		return false, false, errors.New(refusal.Message)
 	}
 	boardIDs, err := a.boardIDsOfCard(cardID)
 	if err != nil {
@@ -409,7 +400,7 @@ func (a *API) CardsLinkingEntity(entityType, entityRef string) ([]string, error)
 // and nothing joins the timeline a second time. The caller needs edit on the
 // card, as POST /cards/{id}/links does.
 func (a *API) LinkMailMessageToCard(caller Caller, cardID string, link MailMessageLink) (*model.CardLink, bool, error) {
-	access, err := a.authorizeCall(caller, a.onCard(cardID, BoardAccessEdit, "POST /cards/"+cardID+"/links"))
+	access, err := a.authorizeCall(caller, a.calledOnCard(cardID, BoardAccessEdit, "POST /cards/"+cardID+"/links"))
 	if err != nil {
 		return nil, false, err
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/db"
@@ -144,30 +143,29 @@ func actorFrom(r *http.Request) string {
 
 // ============================ Card events ============================
 
-func (a *API) cardEvents(w http.ResponseWriter, r *http.Request, cardID string) {
-	switch r.Method {
-	case "GET":
-		events, err := a.store.ListCardEvents(cardID, r.URL.Query().Get("board_id"))
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		writeJSON(w, 200, events)
-	case "POST":
-		var req model.CreateCardEventRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, 400, "invalid JSON")
-			return
-		}
-		stored, err := a.recordCardEvent(cardID, req, actorFrom(r))
-		if err != nil {
-			writeRefusal(w, err)
-			return
-		}
-		writeJSON(w, 201, stored)
-	default:
-		writeError(w, 405, "method not allowed")
+func (a *API) listCardEvents(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	events, err := a.store.ListCardEvents(cardID, r.URL.Query().Get("board_id"))
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
 	}
+	writeJSON(w, 200, events)
+}
+
+func (a *API) createCardEvent(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	var req model.CreateCardEventRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "invalid JSON")
+		return
+	}
+	stored, err := a.recordCardEvent(cardID, req, actorFrom(r))
+	if err != nil {
+		writeRefusal(w, err)
+		return
+	}
+	writeJSON(w, 201, stored)
 }
 
 // recordCardEvent records an event on a card's timeline and fires the
@@ -206,82 +204,74 @@ func (a *API) recordCardEvent(cardID string, req model.CreateCardEventRequest, a
 // ============================ Card notes ============================
 
 func (a *API) noteVisibilities(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	writeJSON(w, 200, model.NoteVisibilities)
 }
 
-func (a *API) cardNotes(w http.ResponseWriter, r *http.Request, cardID string) {
-	switch r.Method {
-	case "GET":
-		visibility := model.NoteVisibility(r.URL.Query().Get("visibility"))
-		if visibility != "" && !model.ValidNoteVisibility(visibility) {
-			// A filter that was dropped would answer every note, internal ones
-			// included, to a reader that asked for the requester's.
-			writeError(w, 400, fmt.Sprintf("visibility %q is not one of %v (GET /note-visibilities)", visibility, model.NoteVisibilities))
-			return
-		}
-		notes, err := a.store.ListCardNotes(cardID, r.URL.Query().Get("board_id"), visibility)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		writeJSON(w, 200, notes)
-	case "POST":
-		var req model.CreateCardNoteRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, 400, "invalid JSON")
-			return
-		}
-		if err := req.Validate(); err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		if req.Actor == "" {
-			req.Actor = actorFrom(r)
-		}
-		note, err := a.store.CreateCardNote(cardID, &req)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		// A note is an action, so it lands on the timeline. Some notes are the exact
-		// moment the ball changes hands ("replied, waiting on them"), which is why a
-		// note may carry its own clock state.
-		state := model.ClockRunning
-		if def, ok := model.DefaultClockStateForEventKind(model.EventNoteAdded); ok {
-			state = def
-		}
-		if req.ClockState != "" {
-			state = req.ClockState
-		}
-		// The summary is the note's text, so the event says who that text is for.
-		detail, err := json.Marshal(model.NoteAddedEventDetail{Visibility: note.Visibility})
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		if err := a.recordEventAndFireMessageTriggers(&model.CardEvent{
-			CardID: cardID, BoardID: req.BoardID, Kind: model.EventNoteAdded, ClockState: state,
-			Actor: req.Actor, Summary: note.Body, NoteID: note.ID, OccurredAt: note.CreatedAt,
-			Detail: detail,
-		}); err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		writeJSON(w, 201, note)
-	default:
-		writeError(w, 405, "method not allowed")
-	}
-}
-
-func (a *API) noteByID(w http.ResponseWriter, r *http.Request, noteID string) {
-	if r.Method != "DELETE" {
-		writeError(w, 405, "method not allowed")
+func (a *API) listCardNotes(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	visibility := model.NoteVisibility(r.URL.Query().Get("visibility"))
+	if visibility != "" && !model.ValidNoteVisibility(visibility) {
+		// A filter that was dropped would answer every note, internal ones
+		// included, to a reader that asked for the requester's.
+		writeError(w, 400, fmt.Sprintf("visibility %q is not one of %v (GET /note-visibilities)", visibility, model.NoteVisibilities))
 		return
 	}
+	notes, err := a.store.ListCardNotes(cardID, r.URL.Query().Get("board_id"), visibility)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, notes)
+}
+
+func (a *API) createCardNote(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	var req model.CreateCardNoteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "invalid JSON")
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if req.Actor == "" {
+		req.Actor = actorFrom(r)
+	}
+	note, err := a.store.CreateCardNote(cardID, &req)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	// A note is an action, so it lands on the timeline. Some notes are the exact
+	// moment the ball changes hands ("replied, waiting on them"), which is why a
+	// note may carry its own clock state.
+	state := model.ClockRunning
+	if def, ok := model.DefaultClockStateForEventKind(model.EventNoteAdded); ok {
+		state = def
+	}
+	if req.ClockState != "" {
+		state = req.ClockState
+	}
+	// The summary is the note's text, so the event says who that text is for.
+	detail, err := json.Marshal(model.NoteAddedEventDetail{Visibility: note.Visibility})
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	if err := a.recordEventAndFireMessageTriggers(&model.CardEvent{
+		CardID: cardID, BoardID: req.BoardID, Kind: model.EventNoteAdded, ClockState: state,
+		Actor: req.Actor, Summary: note.Body, NoteID: note.ID, OccurredAt: note.CreatedAt,
+		Detail: detail,
+	}); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 201, note)
+}
+
+func (a *API) deleteNote(w http.ResponseWriter, r *http.Request) {
+	noteID := r.PathValue("note")
 	if err := a.store.DeleteCardNote(noteID); err != nil {
 		mapDBErr(w, err)
 		return
@@ -295,11 +285,8 @@ func (a *API) noteByID(w http.ResponseWriter, r *http.Request, noteID string) {
 
 // ============================ Timeline ============================
 
-func (a *API) cardTimeline(w http.ResponseWriter, r *http.Request, cardID string) {
-	if r.Method != "GET" {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) cardTimeline(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	boardID := r.URL.Query().Get("board_id")
 	// With no board named, the card's timeline is read on whichever board it sits
 	// on, if it sits on exactly one. A card on several boards is asked about per
@@ -361,45 +348,33 @@ func (a *API) cardTimeline(w http.ResponseWriter, r *http.Request, cardID string
 
 // ============================ Priority ladder ============================
 
-func (a *API) boardPriorityLevels(w http.ResponseWriter, r *http.Request, boardID string) {
-	switch r.Method {
-	case "GET":
-		ladder, err := a.store.GetPriorityLadder(boardID)
-		if err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		writeJSON(w, 200, ladder)
-	case "PUT":
-		var req model.SetPriorityLadderRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, 400, "invalid JSON")
-			return
-		}
-		if err := req.Validate(); err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		ladder, err := a.store.SetPriorityLadder(boardID, req.Levels)
-		if err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		writeJSON(w, 200, ladder)
-	default:
-		writeError(w, 405, "method not allowed")
-	}
-}
-
-// notesByID routes /notes/{id}. Notes are addressed globally because a note
-// belongs to a card, not to a board.
-func (a *API) notesByID(w http.ResponseWriter, r *http.Request) {
-	noteID := strings.TrimPrefix(r.URL.Path, "/notes/")
-	if noteID == "" {
-		writeError(w, 400, "missing note id")
+func (a *API) getPriorityLevels(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	ladder, err := a.store.GetPriorityLadder(boardID)
+	if err != nil {
+		mapDBErr(w, err)
 		return
 	}
-	a.noteByID(w, r, noteID)
+	writeJSON(w, 200, ladder)
+}
+
+func (a *API) putPriorityLevels(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	var req model.SetPriorityLadderRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "invalid JSON")
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	ladder, err := a.store.SetPriorityLadder(boardID, req.Levels)
+	if err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	writeJSON(w, 200, ladder)
 }
 
 // columnCards serves one column's cards a page at a time — what "show more"
@@ -408,11 +383,8 @@ func (a *API) notesByID(w http.ResponseWriter, r *http.Request) {
 // The page is in STORED order, the same order the board view pages in, because
 // it is the only order kanban-store owns. A caller appending a page to what it
 // already has re-sorts the result itself.
-func (a *API) columnCards(w http.ResponseWriter, r *http.Request, columnID string) {
-	if r.Method != "GET" {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) columnCards(w http.ResponseWriter, r *http.Request) {
+	columnID := r.PathValue("column")
 	col, err := a.store.GetColumn(columnID)
 	if err != nil {
 		mapDBErr(w, err)

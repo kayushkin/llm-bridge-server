@@ -31,11 +31,8 @@ import (
 // declaration of what a principal id looks like — for the write-path check.
 var principalIDShape = regexp.MustCompile(`^(?:` + config.PrincipalIDPattern + `)$`)
 
-func (a *API) cardAssignments(w http.ResponseWriter, r *http.Request, cardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) cardAssignments(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	assignments, err := a.store.ListCardAssignments(cardID)
 	if err != nil {
 		writeError(w, 500, err.Error())
@@ -45,21 +42,12 @@ func (a *API) cardAssignments(w http.ResponseWriter, r *http.Request, cardID str
 	writeJSON(w, 200, assignments)
 }
 
-func (a *API) cardAssignmentByPrincipal(w http.ResponseWriter, r *http.Request, cardID, principalID string) {
-	switch r.Method {
-	case http.MethodPut:
-		a.assignPrincipal(w, r, cardID, principalID)
-	case http.MethodDelete:
-		a.unassignPrincipal(w, r, cardID, principalID)
-	default:
-		writeError(w, 405, "method not allowed")
-	}
-}
-
 // assignPrincipal is idempotent: 201 with the row when this call created the
 // assignment, 200 with the row when it already existed. Only the 201 path is
 // an action on the card, so only it lands on the timeline.
-func (a *API) assignPrincipal(w http.ResponseWriter, r *http.Request, cardID, principalID string) {
+func (a *API) assignPrincipal(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	principalID := r.PathValue("principal")
 	if !principalIDShape.MatchString(principalID) {
 		writeError(w, 400, fmt.Sprintf("principal_id must match ^%s$ (for example principal_000001), got %q", config.PrincipalIDPattern, boundedtext.Value(principalID)))
 		return
@@ -114,7 +102,9 @@ func (a *API) assignPrincipal(w http.ResponseWriter, r *http.Request, cardID, pr
 	writeJSON(w, 201, assignment)
 }
 
-func (a *API) unassignPrincipal(w http.ResponseWriter, r *http.Request, cardID, principalID string) {
+func (a *API) unassignPrincipal(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	principalID := r.PathValue("principal")
 	if err := a.store.UnassignPrincipalFromCard(cardID, principalID); err != nil {
 		mapDBErr(w, err)
 		return
@@ -138,10 +128,6 @@ func (a *API) unassignPrincipal(w http.ResponseWriter, r *http.Request, cardID, 
 // assignmentsByPrincipal is the reverse lookup: every card a principal is on,
 // across every board, oldest assignment first.
 func (a *API) assignmentsByPrincipal(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	principalID := r.URL.Query().Get("principal_id")
 	if principalID == "" {
 		writeError(w, 400, "principal_id is required")

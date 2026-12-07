@@ -32,47 +32,7 @@ import (
 const slaPublicationEntityTagPrefix = "sla-publication-"
 
 func (a *API) slaVocabulary(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
 	writeJSON(w, http.StatusOK, model.TheSLAVocabulary())
-}
-
-func (a *API) boardSLARoutes(w http.ResponseWriter, r *http.Request, boardID string, rest []string) {
-	if _, err := a.store.GetBoard(boardID); err != nil {
-		mapDBErr(w, err)
-		return
-	}
-	// What the board's SLA is can be read with the switch off: it is how a
-	// client learns that it is off.
-	if len(rest) == 0 {
-		a.boardSLA(w, r, boardID)
-		return
-	}
-	if !a.requireSLA(w) {
-		return
-	}
-	switch {
-	case len(rest) == 1 && rest[0] == "revisions":
-		a.boardSLARevisions(w, r, boardID)
-	case len(rest) == 2 && rest[0] == "revisions":
-		a.boardSLARevisionByNumber(w, r, boardID, rest[1])
-	case len(rest) == 1 && rest[0] == "publish":
-		a.publishBoardSLA(w, r, boardID, true)
-	case len(rest) == 1 && rest[0] == "withdraw":
-		a.publishBoardSLA(w, r, boardID, false)
-	case len(rest) == 1 && rest[0] == "publications":
-		a.boardSLAPublications(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "preview":
-		a.previewBoardSLA(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "report":
-		a.boardSLAReport(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "exports":
-		a.boardSLAExports(w, r, boardID)
-	default:
-		writeError(w, http.StatusNotFound, "not found")
-	}
 }
 
 func (a *API) boardSLANow(boardID string) (*model.BoardSLA, error) {
@@ -104,11 +64,8 @@ func (a *API) writeBoardSLA(w http.ResponseWriter, boardID string) {
 	writeJSON(w, http.StatusOK, sla)
 }
 
-func (a *API) boardSLA(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardSLA(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	a.writeBoardSLA(w, boardID)
 }
 
@@ -119,44 +76,41 @@ func slaNoteRefusal(note string) string {
 	return ""
 }
 
-func (a *API) boardSLARevisions(w http.ResponseWriter, r *http.Request, boardID string) {
-	switch r.Method {
-	case http.MethodGet:
-		revisions, err := a.store.ListSLAPolicyRevisions(boardID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, revisions)
-	case http.MethodPost:
-		var request model.CreateSLAPolicyRevisionRequest
-		if !decodedStrictJSON(w, r, &request) {
-			return
-		}
-		if err := request.Definition.Validate(); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if refusal := slaNoteRefusal(request.Note); refusal != "" {
-			writeError(w, http.StatusBadRequest, refusal)
-			return
-		}
-		revision, err := a.store.CreateSLAPolicyRevision(boardID, request.Definition, request.Note, routingActor(r))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusCreated, revision)
-	default:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
-func (a *API) boardSLARevisionByNumber(w http.ResponseWriter, r *http.Request, boardID, number string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+func (a *API) listSLARevisions(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	revisions, err := a.store.ListSLAPolicyRevisions(boardID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, revisions)
+}
+
+func (a *API) createSLARevision(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	var request model.CreateSLAPolicyRevisionRequest
+	if !decodedStrictJSON(w, r, &request) {
+		return
+	}
+	if err := request.Definition.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if refusal := slaNoteRefusal(request.Note); refusal != "" {
+		writeError(w, http.StatusBadRequest, refusal)
+		return
+	}
+	revision, err := a.store.CreateSLAPolicyRevision(boardID, request.Definition, request.Note, routingActor(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, revision)
+}
+
+func (a *API) boardSLARevisionByNumber(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	number := r.PathValue("number")
 	revisionNumber, err := strconv.ParseInt(number, 10, 64)
 	if err != nil || revisionNumber < 1 {
 		writeError(w, http.StatusNotFound, "not found")
@@ -173,11 +127,8 @@ func (a *API) boardSLARevisionByNumber(w http.ResponseWriter, r *http.Request, b
 // publishBoardSLA puts one revision in force, or withdraws the policy. It is
 // a person's own decision: a publication is a promise made to everyone who
 // writes in from then on, and it carries that person's id for good.
-func (a *API) publishBoardSLA(w http.ResponseWriter, r *http.Request, boardID string, publish bool) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) publishBoardSLA(w http.ResponseWriter, r *http.Request, publish bool) {
+	boardID := r.PathValue("board")
 	personID := a.personActingUnderTheirOwnSignIn(w, r, "a board's SLA policy is published or withdrawn by a person, under their own sign-in")
 	if personID == "" {
 		return
@@ -230,11 +181,8 @@ func (a *API) publishBoardSLA(w http.ResponseWriter, r *http.Request, boardID st
 	a.writeBoardSLA(w, boardID)
 }
 
-func (a *API) boardSLAPublications(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardSLAPublications(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	publications, err := a.store.SLAPublicationsOfBoard(boardID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -247,11 +195,8 @@ func (a *API) boardSLAPublications(w http.ResponseWriter, r *http.Request, board
 	writeJSON(w, http.StatusOK, newestFirst)
 }
 
-func (a *API) previewBoardSLA(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) previewBoardSLA(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	var request model.PreviewSLARequest
 	if !decodedStrictJSON(w, r, &request) {
 		return
@@ -319,11 +264,8 @@ func optionalTimeParameter(r *http.Request, name string) (time.Time, error) {
 	return at.UTC(), nil
 }
 
-func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	asOf := a.clock().UTC()
 	from, err := optionalTimeParameter(r, "opened_from")
 	if err != nil {
@@ -396,70 +338,69 @@ const (
 	maximumSLAExportListLimit = 200
 )
 
-func (a *API) boardSLAExports(w http.ResponseWriter, r *http.Request, boardID string) {
-	switch r.Method {
-	case http.MethodGet:
-		limit, err := optionalNonNegativeIntegerParameter(r, "limit")
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		switch {
-		case limit == 0:
-			limit = defaultSLAExportListLimit
-		case limit > maximumSLAExportListLimit:
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("limit is at most %d, got %d", maximumSLAExportListLimit, limit))
-			return
-		}
-		// A person sees the exports they asked for and nobody else's. The
-		// internal service and an administrator, whom nothing narrows, see
-		// the board's.
-		requestedBy := ""
-		if access := principalBoardAccessFrom(r); access != nil {
-			requestedBy = access.PrincipalID
-		}
-		exports, err := a.store.ListSLAExportsOfBoard(boardID, requestedBy, limit)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		for index := range exports {
-			asRead, err := a.slaExportAsRead(&exports[index])
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			exports[index] = *asRead
-		}
-		writeJSON(w, http.StatusOK, exports)
-	case http.MethodPost:
-		// An export is collected under one person's authority and handed
-		// back to that person, so somebody has to be asking.
-		requestedBy := callerPrincipalID(r)
-		if requestedBy == "" {
-			writeCoded(w, http.StatusForbidden, "principal_required",
-				"an export is collected under the authority of the principal who asks for it, and handed only to them; the internal service names nobody")
-			return
-		}
-		var request model.CreateSLAExportRequest
-		if !decodedStrictJSON(w, r, &request) {
-			return
-		}
-		if err := request.Validate(); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		export, err := a.store.CreateSLAExport(boardID, requestedBy, model.SLAWindow{From: request.OpenedFrom, To: request.OpenedTo}, request.Format)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		a.startSLAExport(export.ID)
-		w.Header().Set("Location", "/sla-exports/"+export.ID)
-		writeJSON(w, http.StatusAccepted, export)
-	default:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+func (a *API) listSLAExports(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	limit, err := optionalNonNegativeIntegerParameter(r, "limit")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
+	switch {
+	case limit == 0:
+		limit = defaultSLAExportListLimit
+	case limit > maximumSLAExportListLimit:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("limit is at most %d, got %d", maximumSLAExportListLimit, limit))
+		return
+	}
+	// A person sees the exports they asked for and nobody else's. The
+	// internal service and an administrator, whom nothing narrows, see
+	// the board's.
+	requestedBy := ""
+	if access := principalBoardAccessFrom(r); access != nil {
+		requestedBy = access.PrincipalID
+	}
+	exports, err := a.store.ListSLAExportsOfBoard(boardID, requestedBy, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for index := range exports {
+		asRead, err := a.slaExportAsRead(&exports[index])
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		exports[index] = *asRead
+	}
+	writeJSON(w, http.StatusOK, exports)
+}
+
+func (a *API) createSLAExport(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	// An export is collected under one person's authority and handed
+	// back to that person, so somebody has to be asking.
+	requestedBy := callerPrincipalID(r)
+	if requestedBy == "" {
+		writeCoded(w, http.StatusForbidden, "principal_required",
+			"an export is collected under the authority of the principal who asks for it, and handed only to them; the internal service names nobody")
+		return
+	}
+	var request model.CreateSLAExportRequest
+	if !decodedStrictJSON(w, r, &request) {
+		return
+	}
+	if err := request.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	export, err := a.store.CreateSLAExport(boardID, requestedBy, model.SLAWindow{From: request.OpenedFrom, To: request.OpenedTo}, request.Format)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	a.startSLAExport(export.ID)
+	w.Header().Set("Location", "/sla-exports/"+export.ID)
+	writeJSON(w, http.StatusAccepted, export)
 }
 
 // slaExportForCaller reads a job for the request's caller. The gate has
@@ -484,25 +425,15 @@ func (a *API) slaExportForCaller(w http.ResponseWriter, r *http.Request, exportI
 	return export
 }
 
-func (a *API) slaExportRoutes(w http.ResponseWriter, r *http.Request) {
-	parts := splitPathAfter(r.URL.Path, "/sla-exports/")
-	if parts[0] == "" || len(parts) > 2 || (len(parts) == 2 && parts[1] != "content") {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	if !a.requireSLA(w) {
-		return
-	}
-	export := a.slaExportForCaller(w, r, parts[0])
-	if export == nil {
-		return
-	}
-	if len(parts) == 1 {
+func (a *API) slaExport(w http.ResponseWriter, r *http.Request) {
+	if export := a.slaExportForCaller(w, r, r.PathValue("export")); export != nil {
 		writeJSON(w, http.StatusOK, export)
+	}
+}
+
+func (a *API) slaExportContent(w http.ResponseWriter, r *http.Request) {
+	export := a.slaExportForCaller(w, r, r.PathValue("export"))
+	if export == nil {
 		return
 	}
 	if export.State != model.SLAExportCompleted {
@@ -533,11 +464,8 @@ func (a *API) slaExportRoutes(w http.ResponseWriter, r *http.Request) {
 // cardSLA answers how the card's ticket stands on each board it sits on
 // that the caller may view. A card that is no ticket, or sits on no such
 // board, is 404: there is nothing an SLA could be about.
-func (a *API) cardSLA(w http.ResponseWriter, r *http.Request, cardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) cardSLA(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	if !a.requireSLA(w) {
 		return
 	}

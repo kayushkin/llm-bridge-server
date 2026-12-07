@@ -57,45 +57,43 @@ func attachmentVisibilityFrom(raw string) (model.NoteVisibility, error) {
 	return visibility, nil
 }
 
-func (a *API) cardAttachments(w http.ResponseWriter, r *http.Request, cardID string) {
+func (a *API) listCardAttachments(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	if !a.requireFileStore(w) {
 		return
 	}
-	switch r.Method {
-	case http.MethodGet:
-		visibility, err := attachmentVisibilityFrom(r.URL.Query().Get("visibility"))
-		if err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		attachments, err := a.store.ListCardAttachments(cardID, visibility)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		if len(attachments) > 0 {
-			files, err := a.files.FilesOfCard(cardID)
-			if err != nil {
-				writeFileStoreFailure(w, err)
-				return
-			}
-			for i := range attachments {
-				if file, held := files[attachments[i].FileID]; held {
-					attachments[i].File = file.Raw
-				}
-			}
-		}
-		writeJSON(w, 200, attachments)
-	case http.MethodPost:
-		a.attachFileToCard(w, r, cardID)
-	default:
-		writeError(w, 405, "method not allowed")
+	visibility, err := attachmentVisibilityFrom(r.URL.Query().Get("visibility"))
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
 	}
+	attachments, err := a.store.ListCardAttachments(cardID, visibility)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	if len(attachments) > 0 {
+		files, err := a.files.FilesOfCard(cardID)
+		if err != nil {
+			writeFileStoreFailure(w, err)
+			return
+		}
+		for i := range attachments {
+			if file, held := files[attachments[i].FileID]; held {
+				attachments[i].File = file.Raw
+			}
+		}
+	}
+	writeJSON(w, 200, attachments)
 }
 
 // attachFileToCard is POST /cards/{id}/attachments?filename=…[&visibility=…].
 // The body is the file's bytes and Content-Type is what they are.
-func (a *API) attachFileToCard(w http.ResponseWriter, r *http.Request, cardID string) {
+func (a *API) attachFileToCard(w http.ResponseWriter, r *http.Request) {
+	if !a.requireFileStore(w) {
+		return
+	}
+	cardID := r.PathValue("card")
 	visibility, err := attachmentVisibilityFrom(r.URL.Query().Get("visibility"))
 	if err != nil {
 		writeError(w, 400, err.Error())
@@ -156,12 +154,10 @@ func (a *API) recordAttachmentEvent(r *http.Request, kind model.EventKind, attac
 
 // cardAttachmentByFile is DELETE /cards/{id}/attachments/{file_id}: the
 // file comes off the card and is deleted in file-store, reversibly there.
-func (a *API) cardAttachmentByFile(w http.ResponseWriter, r *http.Request, cardID, fileID string) {
+func (a *API) detachAttachment(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	fileID := r.PathValue("file")
 	if !a.requireFileStore(w) {
-		return
-	}
-	if r.Method != http.MethodDelete {
-		writeError(w, 405, "method not allowed")
 		return
 	}
 	attachment, err := a.store.GetCardAttachment(cardID, fileID)
@@ -198,12 +194,10 @@ func (a *API) cardAttachmentByFile(w http.ResponseWriter, r *http.Request, cardI
 // cardAttachmentContent streams a file on this card. file-store writes the
 // answer itself — status, headers and bytes — because the headers are what
 // keep somebody's upload from running in the reader's browser.
-func (a *API) cardAttachmentContent(w http.ResponseWriter, r *http.Request, cardID, fileID string) {
+func (a *API) cardAttachmentContent(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	fileID := r.PathValue("file")
 	if !a.requireFileStore(w) {
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		writeError(w, 405, "method not allowed")
 		return
 	}
 	// The file must hang on the card in the path, which is the card the gate

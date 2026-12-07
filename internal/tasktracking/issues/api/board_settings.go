@@ -371,9 +371,5 @@ func (a *API) applyAssigneeOnArrival(cardID, boardID string, arrival *arrivalAss
 }
 
 func (a *API) assignmentStrategies(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	writeJSON(w, 200, model.AssignmentStrategies)
 }

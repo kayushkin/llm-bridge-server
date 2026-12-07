@@ -20,7 +20,7 @@ import (
 // above all the caller's access to that one card. Writing those rules a second
 // time here is how the two would come to differ. So this route re-implements
 // none of them: for each card it builds the request the single-card route
-// takes and runs it through the same authorizeRequest and the same handlers,
+// takes and runs it through the same routes, rules and handlers,
 // as the same caller, and reports what that route answered.
 //
 // It follows that a bulk request is not one transaction. Each card is its own
@@ -52,36 +52,33 @@ func (c *capturedResponse) decoded() any {
 	return decoded
 }
 
-func (a *API) bulkCardCommands(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		writeJSON(w, 200, model.BulkCardCommandOptions{Commands: model.BulkCardCommands, MaxCards: model.MaxBulkCardCommandCards})
-	case http.MethodPost:
-		var request model.BulkCardCommandRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&request); err != nil {
-			writeError(w, 400, "invalid JSON: "+err.Error())
-			return
-		}
-		if err := validateBulkCardCommandRequest(&request); err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		response := model.BulkCardCommandResponse{Command: request.Command, Results: []model.BulkCardCommandResult{}}
-		for index, cardID := range request.CardIDs {
-			result := a.runBulkCommandOnCard(r, &request, index, cardID)
-			if result.Status >= 200 && result.Status < 300 {
-				response.Succeeded++
-			} else {
-				response.Failed++
-			}
-			response.Results = append(response.Results, result)
-		}
-		writeJSON(w, 200, response)
-	default:
-		writeError(w, 405, "method not allowed")
+func (a *API) bulkCardCommandOptions(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, model.BulkCardCommandOptions{Commands: model.BulkCardCommands, MaxCards: model.MaxBulkCardCommandCards})
+}
+
+func (a *API) runBulkCardCommand(w http.ResponseWriter, r *http.Request) {
+	var request model.BulkCardCommandRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeError(w, 400, "invalid JSON: "+err.Error())
+		return
 	}
+	if err := validateBulkCardCommandRequest(&request); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	response := model.BulkCardCommandResponse{Command: request.Command, Results: []model.BulkCardCommandResult{}}
+	for index, cardID := range request.CardIDs {
+		result := a.runBulkCommandOnCard(r, &request, index, cardID)
+		if result.Status >= 200 && result.Status < 300 {
+			response.Succeeded++
+		} else {
+			response.Failed++
+		}
+		response.Results = append(response.Results, result)
+	}
+	writeJSON(w, 200, response)
 }
 
 func validateBulkCardCommandRequest(request *model.BulkCardCommandRequest) error {
@@ -172,18 +169,8 @@ func (a *API) runAsSingleCardRequest(bulk *http.Request, method, path string, he
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
-	// A nil access is the service token or an administrator, whom no rule binds.
-	if access := principalBoardAccessFrom(bulk); access != nil {
-		refusal, err := a.authorizeRequest(request, access)
-		if err != nil {
-			writeError(captured, 500, err.Error())
-			return captured
-		}
-		if refusal != nil {
-			writeError(captured, refusal.status, refusal.message)
-			return captured
-		}
-	}
+	// The request carries the bulk request's context, so its route holds it
+	// to the same rule as the caller's own request for that one card.
 	a.routes().ServeHTTP(captured, request)
 	return captured
 }

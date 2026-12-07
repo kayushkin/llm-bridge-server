@@ -753,6 +753,38 @@ func TestBoardErrors(t *testing.T) {
 	}
 }
 
+// The mux answers a path no route has and a method a path does not take; both
+// must read like every other failure, {"error": …}, and a 405 must say what the
+// path takes.
+func TestRoutingFailuresAnswerJSON(t *testing.T) {
+	h, _, cleanup := setup(t)
+	defer cleanup()
+	cases := []struct {
+		method, path, wantError, wantAllow string
+		wantStatus                         int
+	}{
+		{"DELETE", "/boards", "method not allowed", "GET, HEAD, POST", 405},
+		{"POST", "/cards/any/placements", "method not allowed", "GET, HEAD", 405},
+		{"GET", "/boards/any/no-such-thing", "not found", "", 404},
+		{"GET", "/no-such-route", "not found", "", 404},
+	}
+	for _, c := range cases {
+		w := do(t, h, c.method, c.path, nil)
+		if w.Code != c.wantStatus {
+			t.Fatalf("%s %s: expected %d, got %d: %s", c.method, c.path, c.wantStatus, w.Code, w.Body)
+		}
+		var answer struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || answer.Error != c.wantError {
+			t.Fatalf("%s %s: expected {\"error\": %q}, got %q (%v)", c.method, c.path, c.wantError, w.Body, err)
+		}
+		if got := w.Header().Get("Allow"); got != c.wantAllow {
+			t.Fatalf("%s %s: expected Allow %q, got %q", c.method, c.path, c.wantAllow, got)
+		}
+	}
+}
+
 // ============================ Columns ============================
 
 func TestColumnCRUD(t *testing.T) {

@@ -12,11 +12,8 @@ import (
 
 // boardCardPage pages across columns, AFTER lifecycle/assignment and content
 // filters. Content selection belongs to noteboard; only the page crosses back.
-func (a *API) boardCardPage(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) boardCardPage(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	page, err := a.boardCardPageFor(principalBoardAccessFrom(r), boardID, r.URL.Query())
 	if err != nil {
 		writeRefusal(w, err)

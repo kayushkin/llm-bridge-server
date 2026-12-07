@@ -70,25 +70,11 @@ func writeSuggestionError(w http.ResponseWriter, status int, code, message strin
 }
 
 func (a *API) suggestionKinds(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	writeJSON(w, 200, model.DescribeSuggestionKinds())
 }
 
-func (a *API) cardSuggestions(w http.ResponseWriter, r *http.Request, cardID string) {
-	switch r.Method {
-	case http.MethodGet:
-		a.listCardSuggestions(w, r, cardID)
-	case http.MethodPost:
-		a.createSuggestion(w, r, cardID)
-	default:
-		writeError(w, 405, "method not allowed")
-	}
-}
-
-func (a *API) listCardSuggestions(w http.ResponseWriter, r *http.Request, cardID string) {
+func (a *API) listCardSuggestions(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	query := r.URL.Query()
 	filter := db.SuggestionFilter{Kind: model.SuggestionKind(query.Get("kind")), State: model.SuggestionState(query.Get("state"))}
 	if filter.Kind != "" && !model.ValidSuggestionKind(filter.Kind) {
@@ -160,7 +146,8 @@ func (a *API) boardForSuggestion(cardID, requestedBoardID string) (*model.Board,
 	return board, nil
 }
 
-func (a *API) createSuggestion(w http.ResponseWriter, r *http.Request, cardID string) {
+func (a *API) createSuggestion(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	var request model.CreateSuggestionRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -378,21 +365,6 @@ func (a *API) settleGeneratingSuggestion(ctx context.Context, suggestion *model.
 	return a.store.ProposeSuggestion(suggestion.ID, proposal)
 }
 
-func (a *API) suggestionScoped(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/suggestions/"), "/")
-	id := parts[0]
-	switch {
-	case len(parts) == 1 && id != "":
-		a.suggestionByID(w, r, id)
-	case len(parts) == 2 && parts[1] == "accept":
-		a.acceptSuggestion(w, r, id)
-	case len(parts) == 2 && parts[1] == "dismiss":
-		a.dismissSuggestion(w, r, id)
-	default:
-		writeError(w, 404, "not found")
-	}
-}
-
 // settledSuggestion reads one suggestion and settles it if it is still being
 // written. It writes the refusal itself and answers nil when there is one.
 func (a *API) settledSuggestion(w http.ResponseWriter, r *http.Request, id string) *model.Suggestion {
@@ -409,11 +381,8 @@ func (a *API) settledSuggestion(w http.ResponseWriter, r *http.Request, id strin
 	return settled
 }
 
-func (a *API) suggestionByID(w http.ResponseWriter, r *http.Request, id string) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) suggestionByID(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("suggestion")
 	if suggestion := a.settledSuggestion(w, r, id); suggestion != nil {
 		writeJSON(w, 200, suggestion)
 	}
@@ -469,11 +438,8 @@ func decisionNoteRefusal(note string) string {
 	return ""
 }
 
-func (a *API) acceptSuggestion(w http.ResponseWriter, r *http.Request, id string) {
-	if r.Method != http.MethodPost {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) acceptSuggestion(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("suggestion")
 	decidedBy := a.personDeciding(w, r)
 	if decidedBy == "" {
 		return
@@ -529,11 +495,8 @@ func (a *API) acceptSuggestion(w http.ResponseWriter, r *http.Request, id string
 	a.answerDecision(w, accepted, events, created)
 }
 
-func (a *API) dismissSuggestion(w http.ResponseWriter, r *http.Request, id string) {
-	if r.Method != http.MethodPost {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) dismissSuggestion(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("suggestion")
 	decidedBy := a.personDeciding(w, r)
 	if decidedBy == "" {
 		return

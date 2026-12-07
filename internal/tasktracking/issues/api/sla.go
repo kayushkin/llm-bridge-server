@@ -431,10 +431,10 @@ func (a *API) failSLAExport(exportID string, code model.SLAExportErrorCode, deta
 func (a *API) slaExportAuthority(requestedBy, boardID string) (code model.SLAExportErrorCode, detail string) {
 	access, administrator, refusal := a.boardAccessOfPrincipal(requestedBy)
 	switch {
-	case refusal != nil && refusal.status == http.StatusBadGateway:
-		return model.SLAExportAuthorityUnknown, refusal.message
+	case refusal != nil && refusal.Status == http.StatusBadGateway:
+		return model.SLAExportAuthorityUnknown, refusal.Message
 	case refusal != nil:
-		return model.SLAExportRefusedAuthority, refusal.message
+		return model.SLAExportRefusedAuthority, refusal.Message
 	case administrator:
 		return "", ""
 	case access.LevelOn(boardID) < BoardAccessView:

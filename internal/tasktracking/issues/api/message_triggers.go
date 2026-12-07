@@ -51,116 +51,109 @@ func (a *API) WaitForMessageTriggers() {
 	a.messageTriggersInFlight.Wait()
 }
 
-func (a *API) boardMessageTriggers(w http.ResponseWriter, r *http.Request, boardID string) {
-	switch r.Method {
-	case "GET":
-		if _, err := a.store.GetBoard(boardID); err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		triggers, err := a.store.ListMessageTriggers(boardID, false)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		ladder, err := a.store.GetPriorityLadder(boardID)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		for _, trigger := range triggers {
-			labelPriority(trigger, ladder)
-		}
-		writeJSON(w, 200, triggers)
-	case "POST":
-		if _, err := a.store.GetBoard(boardID); err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		var req model.UpsertMessageTriggerRequest
-		if err := decodeStrictJSON(r, &req); err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		trigger := &model.MessageTrigger{BoardID: boardID, Enabled: true}
-		req.ApplyTo(trigger)
-		ladder, status, err := a.checkMessageTrigger(trigger)
-		if err != nil {
-			writeError(w, status, err.Error())
-			return
-		}
-		created, err := a.store.CreateMessageTrigger(trigger)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		labelPriority(created, ladder)
-		writeJSON(w, 201, created)
-	default:
-		writeError(w, 405, "method not allowed")
-	}
-}
-
-func (a *API) messageTriggerByID(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimPrefix(r.URL.Path, "/message-triggers/")
-	if id == "" || strings.Contains(id, "/") {
-		writeError(w, 404, "not found")
+func (a *API) listMessageTriggers(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	if _, err := a.store.GetBoard(boardID); err != nil {
+		mapDBErr(w, err)
 		return
 	}
-	switch r.Method {
-	case "GET":
-		trigger, err := a.store.GetMessageTrigger(id)
-		if err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		ladder, err := a.store.GetPriorityLadder(trigger.BoardID)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
+	triggers, err := a.store.ListMessageTriggers(boardID, false)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	ladder, err := a.store.GetPriorityLadder(boardID)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	for _, trigger := range triggers {
 		labelPriority(trigger, ladder)
-		writeJSON(w, 200, trigger)
-	case "PATCH":
-		trigger, err := a.store.GetMessageTrigger(id)
-		if err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		var req model.UpsertMessageTriggerRequest
-		if err := decodeStrictJSON(r, &req); err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		req.ApplyTo(trigger)
-		ladder, status, err := a.checkMessageTrigger(trigger)
-		if err != nil {
-			writeError(w, status, err.Error())
-			return
-		}
-		updated, err := a.store.UpdateMessageTrigger(trigger)
-		if err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		labelPriority(updated, ladder)
-		writeJSON(w, 200, updated)
-	case "DELETE":
-		if err := a.store.DeleteMessageTrigger(id); err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		writeJSON(w, 200, map[string]string{"status": "ok"})
-	default:
-		writeError(w, 405, "method not allowed")
 	}
+	writeJSON(w, 200, triggers)
 }
 
-func (a *API) boardMessageDeliveries(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != "GET" {
-		writeError(w, 405, "method not allowed")
+func (a *API) createMessageTrigger(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
+	if _, err := a.store.GetBoard(boardID); err != nil {
+		mapDBErr(w, err)
 		return
 	}
+	var req model.UpsertMessageTriggerRequest
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	trigger := &model.MessageTrigger{BoardID: boardID, Enabled: true}
+	req.ApplyTo(trigger)
+	ladder, status, err := a.checkMessageTrigger(trigger)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	created, err := a.store.CreateMessageTrigger(trigger)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	labelPriority(created, ladder)
+	writeJSON(w, 201, created)
+}
+
+func (a *API) getMessageTrigger(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("trigger")
+	trigger, err := a.store.GetMessageTrigger(id)
+	if err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	ladder, err := a.store.GetPriorityLadder(trigger.BoardID)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	labelPriority(trigger, ladder)
+	writeJSON(w, 200, trigger)
+}
+
+func (a *API) patchMessageTrigger(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("trigger")
+	trigger, err := a.store.GetMessageTrigger(id)
+	if err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	var req model.UpsertMessageTriggerRequest
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	req.ApplyTo(trigger)
+	ladder, status, err := a.checkMessageTrigger(trigger)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	updated, err := a.store.UpdateMessageTrigger(trigger)
+	if err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	labelPriority(updated, ladder)
+	writeJSON(w, 200, updated)
+}
+
+func (a *API) deleteMessageTrigger(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("trigger")
+	if err := a.store.DeleteMessageTrigger(id); err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "ok"})
+}
+
+func (a *API) boardMessageDeliveries(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -187,10 +180,6 @@ func (a *API) boardMessageDeliveries(w http.ResponseWriter, r *http.Request, boa
 // the fields a template may use, and whether this kanban-store can deliver
 // at all.
 func (a *API) messageTriggerOptions(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	fieldType := reflect.TypeOf(model.MessageTemplateFields{})
 	fields := make([]string, 0, fieldType.NumField())
 	for i := 0; i < fieldType.NumField(); i++ {

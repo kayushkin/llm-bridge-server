@@ -229,15 +229,13 @@ func TestKanbanStoreHidesABoardTheMemberMayNotSee(t *testing.T) {
 			{"POST", "/issues/cards/" + test.unseenCardID + "/notes", `{"body":"forged"}`},
 			{"DELETE", "/issues/cards/" + test.unseenCardID, ""},
 			{"GET", "/issues/boards/no-such-board", ""},
+			// The settings route the standalone store served is the
+			// server's now, and the store has no such route.
+			{"GET", "/issues/settings", ""},
 		} {
 			if response := test.call(t, caller, request.method, request.path, request.body); response.Code != http.StatusNotFound {
 				t.Errorf("%s %s as %s = %d %s, want 404", request.method, request.path, caller.name, response.Code, response.Body)
 			}
-		}
-		// The settings route the standalone store served is the server's now:
-		// the store's rule table refuses a path it has no rule for.
-		if response := test.call(t, caller, "GET", "/issues/settings", ""); response.Code != http.StatusForbidden {
-			t.Errorf("GET /issues/settings as %s = %d %s, want 403", caller.name, response.Code, response.Body)
 		}
 	}
 	if response := test.call(t, callerAdministratorWithLoginCookie, "GET", "/issues/settings", ""); response.Code != http.StatusNotFound {

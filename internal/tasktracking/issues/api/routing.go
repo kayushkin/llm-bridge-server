@@ -108,8 +108,8 @@ func (a *API) exclusionFromBoard(principalID, boardID string) (model.RoutingExcl
 	}
 	access, administrator, refusal := a.boardAccessOfPrincipal(principalID)
 	switch {
-	case refusal != nil && refusal.status == http.StatusBadGateway:
-		return "", errors.New(refusal.message)
+	case refusal != nil && refusal.Status == http.StatusBadGateway:
+		return "", errors.New(refusal.Message)
 	case refusal != nil:
 		// principal-store answered above, so this is grant-store not knowing
 		// the principal.
@@ -330,10 +330,10 @@ func (a *API) routingAuthority(boardID, activatedBy string) (*model.RoutingAutho
 	}
 	access, administrator, refusal := a.boardAccessOfPrincipal(activatedBy)
 	switch {
-	case refusal != nil && refusal.status == http.StatusBadGateway:
-		return nil, errors.New(refusal.message)
+	case refusal != nil && refusal.Status == http.StatusBadGateway:
+		return nil, errors.New(refusal.Message)
 	case refusal != nil:
-		authority.Reason = refusal.message
+		authority.Reason = refusal.Message
 	case administrator || access.LevelOn(boardID) >= BoardAccessAdminister:
 		authority.Holds = true
 	default:

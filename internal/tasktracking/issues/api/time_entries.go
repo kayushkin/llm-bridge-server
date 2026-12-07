@@ -18,38 +18,32 @@ import (
 // correction is a new entry that names the one it replaces. See
 // model.EventTimeLogged for why it happens when it is logged and moves no clock.
 
-func (a *API) cardTimeEntries(w http.ResponseWriter, r *http.Request, cardID string) {
-	switch r.Method {
-	case http.MethodGet:
-		activeOnly := false
-		switch value := r.URL.Query().Get("active"); value {
-		case "", "false":
-		case "true":
-			activeOnly = true
-		default:
-			writeError(w, 400, fmt.Sprintf("active must be true or false, got %q", value))
-			return
-		}
-		entries, err := a.timeEntriesOfCard(cardID)
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		answer := model.CardTimeEntries{CardID: cardID, Entries: []model.TimeEntry{}}
-		for _, entry := range entries {
-			if entry.Active {
-				answer.ActiveSeconds += entry.Seconds
-			}
-			if entry.Active || !activeOnly {
-				answer.Entries = append(answer.Entries, entry)
-			}
-		}
-		writeJSON(w, 200, answer)
-	case http.MethodPost:
-		a.createTimeEntry(w, r, cardID)
+func (a *API) listCardTimeEntries(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	activeOnly := false
+	switch value := r.URL.Query().Get("active"); value {
+	case "", "false":
+	case "true":
+		activeOnly = true
 	default:
-		writeError(w, 405, "method not allowed")
+		writeError(w, 400, fmt.Sprintf("active must be true or false, got %q", value))
+		return
 	}
+	entries, err := a.timeEntriesOfCard(cardID)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	answer := model.CardTimeEntries{CardID: cardID, Entries: []model.TimeEntry{}}
+	for _, entry := range entries {
+		if entry.Active {
+			answer.ActiveSeconds += entry.Seconds
+		}
+		if entry.Active || !activeOnly {
+			answer.Entries = append(answer.Entries, entry)
+		}
+	}
+	writeJSON(w, 200, answer)
 }
 
 // timeEntriesOfCard reads the card's time_logged events as entries, oldest
@@ -91,7 +85,8 @@ func timeEntryOfEvent(event model.CardEvent) (model.TimeEntry, error) {
 	}, nil
 }
 
-func (a *API) createTimeEntry(w http.ResponseWriter, r *http.Request, cardID string) {
+func (a *API) createTimeEntry(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	var request model.CreateTimeEntryRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -113,62 +108,16 @@ func (a *API) createTimeEntry(w http.ResponseWriter, r *http.Request, cardID str
 		return
 	}
 
-	// Who did the work: named, or the caller. Checked with principal-store, as
-	// an assignment is, and never written on a guess.
-	workerID := request.WorkerPrincipalID
-	if workerID == "" {
-		if access := principalBoardAccessFrom(r); access != nil {
-			workerID = access.PrincipalID
-		} else {
-			workerID = callerPrincipalID(r) // an administrator
-		}
-	}
-	if workerID == "" {
-		writeError(w, 400, "worker_principal_id is required when the caller is not a principal: a time entry says who did the work")
-		return
-	}
-	if !principalIDShape.MatchString(workerID) {
-		writeError(w, 400, fmt.Sprintf("worker_principal_id must match ^%s$ (for example principal_000001), got %q", config.PrincipalIDPattern, boundedtext.Value(workerID)))
-		return
-	}
-	worker, err := a.principals.Get(workerID)
-	if errors.Is(err, principalstore.ErrNotFound) {
-		writeError(w, 400, fmt.Sprintf("worker_principal_id %s does not exist in principal-store", boundedtext.Value(workerID)))
-		return
-	}
+	workerID, err := a.timeEntryWorker(r, request.WorkerPrincipalID)
 	if err != nil {
-		writeError(w, 502, "principal-store check failed: "+err.Error())
+		writeRefusal(w, err)
 		return
 	}
-	if worker.Disabled() {
-		writeError(w, 400, fmt.Sprintf("worker_principal_id %s is disabled in principal-store", boundedtext.Value(workerID)))
+	boardID, err := a.timeEntryBoard(cardID, request)
+	if err != nil {
+		writeRefusal(w, err)
 		return
 	}
-	if worker.Kind != principalstore.KindHuman {
-		writeError(w, 400, fmt.Sprintf("worker_principal_id %s is a %q principal; time is logged for a %q", workerID, worker.Kind, principalstore.KindHuman))
-		return
-	}
-
-	boardID := request.BoardID
-	if request.SupersedesEventID != "" {
-		replaced, err := a.store.GetCardEvent(request.SupersedesEventID)
-		if errors.Is(err, db.ErrNotFound) || (err == nil && (replaced.CardID != cardID || replaced.Kind != model.EventTimeLogged)) {
-			writeError(w, 400, fmt.Sprintf("supersedes_event_id %s is not a time entry on this card", request.SupersedesEventID))
-			return
-		}
-		if err != nil {
-			writeError(w, 500, err.Error())
-			return
-		}
-		// A correction belongs to the timeline its entry is on. Filed on another
-		// board, one board would count both and the other neither.
-		if boardID != "" && boardID != replaced.BoardID {
-			writeError(w, 400, fmt.Sprintf("board_id %s differs from the entry being replaced, which is on board %q; leave it out and the correction takes that entry's board", boardID, replaced.BoardID))
-			return
-		}
-		boardID = replaced.BoardID
-	}
-
 	state, err := a.clockStateCarriedForward(cardID)
 	if err != nil {
 		writeError(w, 500, err.Error())
@@ -205,4 +154,61 @@ func (a *API) createTimeEntry(w http.ResponseWriter, r *http.Request, cardID str
 		return
 	}
 	writeJSON(w, 201, entry)
+}
+
+// timeEntryWorker is who did the work: the one named, or the caller. It is
+// checked with principal-store, as an assignment is, and never written on a
+// guess. A *Refusal says what is wrong with it.
+func (a *API) timeEntryWorker(r *http.Request, named string) (string, error) {
+	workerID := named
+	if workerID == "" {
+		if access := principalBoardAccessFrom(r); access != nil {
+			workerID = access.PrincipalID
+		} else {
+			workerID = callerPrincipalID(r) // an administrator
+		}
+	}
+	refuse := func(format string, arguments ...any) (string, error) {
+		return "", &Refusal{Status: http.StatusBadRequest, Message: fmt.Sprintf(format, arguments...)}
+	}
+	if workerID == "" {
+		return refuse("worker_principal_id is required when the caller is not a principal: a time entry says who did the work")
+	}
+	if !principalIDShape.MatchString(workerID) {
+		return refuse("worker_principal_id must match ^%s$ (for example principal_000001), got %q", config.PrincipalIDPattern, boundedtext.Value(workerID))
+	}
+	worker, err := a.principals.Get(workerID)
+	if errors.Is(err, principalstore.ErrNotFound) {
+		return refuse("worker_principal_id %s does not exist in principal-store", boundedtext.Value(workerID))
+	}
+	if err != nil {
+		return "", &Refusal{Status: http.StatusBadGateway, Message: "principal-store check failed: " + err.Error()}
+	}
+	if worker.Disabled() {
+		return refuse("worker_principal_id %s is disabled in principal-store", boundedtext.Value(workerID))
+	}
+	if worker.Kind != principalstore.KindHuman {
+		return refuse("worker_principal_id %s is a %q principal; time is logged for a %q", workerID, worker.Kind, principalstore.KindHuman)
+	}
+	return workerID, nil
+}
+
+// timeEntryBoard is the board an entry is filed on. A correction belongs to
+// the timeline its entry is on: filed on another board, one board would count
+// both and the other neither. A *Refusal says what is wrong with the request.
+func (a *API) timeEntryBoard(cardID string, request model.CreateTimeEntryRequest) (string, error) {
+	if request.SupersedesEventID == "" {
+		return request.BoardID, nil
+	}
+	replaced, err := a.store.GetCardEvent(request.SupersedesEventID)
+	if errors.Is(err, db.ErrNotFound) || (err == nil && (replaced.CardID != cardID || replaced.Kind != model.EventTimeLogged)) {
+		return "", &Refusal{Status: http.StatusBadRequest, Message: fmt.Sprintf("supersedes_event_id %s is not a time entry on this card", request.SupersedesEventID)}
+	}
+	if err != nil {
+		return "", err
+	}
+	if request.BoardID != "" && request.BoardID != replaced.BoardID {
+		return "", &Refusal{Status: http.StatusBadRequest, Message: fmt.Sprintf("board_id %s differs from the entry being replaced, which is on board %q; leave it out and the correction takes that entry's board", request.BoardID, replaced.BoardID)}
+	}
+	return replaced.BoardID, nil
 }

@@ -40,26 +40,6 @@ func decodedStrictJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
-func (a *API) boardDutyRoutes(w http.ResponseWriter, r *http.Request, boardID string, rest []string) {
-	if !a.requireSupportRouting(w) {
-		return
-	}
-	if _, err := a.store.GetBoard(boardID); err != nil {
-		mapDBErr(w, err)
-		return
-	}
-	switch {
-	case len(rest) == 0:
-		a.boardDuty(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "settings":
-		a.setBoardDutySettings(w, r, boardID)
-	case len(rest) == 1 && rest[0] == "claims":
-		a.claimBoardDuty(w, r, boardID)
-	default:
-		writeError(w, http.StatusNotFound, "not found")
-	}
-}
-
 // dutyClaimView derives what a claim amounts to at the moment at.
 func (a *API) dutyClaimView(claim model.DutyClaim, settings *model.DutySettings, at time.Time) (model.DutyClaimView, error) {
 	view := model.DutyClaimView{DutyClaim: claim}
@@ -96,11 +76,8 @@ func dutySettingsRevisionOf(settings *model.DutySettings) int64 {
 	return settings.Revision
 }
 
-func (a *API) boardDuty(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) boardDuty(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	settings, err := a.store.DutySettingsOfBoard(boardID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -137,11 +114,8 @@ func (a *API) boardDuty(w http.ResponseWriter, r *http.Request, boardID string) 
 	writeJSON(w, http.StatusOK, duty)
 }
 
-func (a *API) setBoardDutySettings(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodPut {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) setBoardDutySettings(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	expectedRevision, ok := revisionFromIfMatch(w, r, dutySettingsEntityTagPrefix)
 	if !ok {
 		return
@@ -172,11 +146,8 @@ func (a *API) setBoardDutySettings(w http.ResponseWriter, r *http.Request, board
 	writeJSON(w, http.StatusOK, settings)
 }
 
-func (a *API) claimBoardDuty(w http.ResponseWriter, r *http.Request, boardID string) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
+func (a *API) claimBoardDuty(w http.ResponseWriter, r *http.Request) {
+	boardID := r.PathValue("board")
 	personID := a.personActingUnderTheirOwnSignIn(w, r, "a person goes on duty themselves, under their own sign-in")
 	if personID == "" {
 		return
@@ -220,31 +191,15 @@ func (a *API) claimBoardDuty(w http.ResponseWriter, r *http.Request, boardID str
 	writeJSON(w, http.StatusCreated, view)
 }
 
-func (a *API) dutyClaimByID(w http.ResponseWriter, r *http.Request) {
-	if !a.requireSupportRouting(w) {
-		return
-	}
-	parts := splitPathAfter(r.URL.Path, "/duty-claims/")
-	if len(parts) != 2 || parts[0] == "" {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	claim, err := a.store.GetDutyClaim(parts[0])
-	if err != nil {
-		mapDBErr(w, err)
-		return
-	}
-	switch parts[1] {
-	case "heartbeat":
-		a.heartbeatDutyClaim(w, r, claim)
-	case "release":
-		a.releaseDutyClaim(w, r, claim)
-	default:
-		writeError(w, http.StatusNotFound, "not found")
+// withDutyClaim reads the claim in the path for a handler that acts on it.
+func (a *API) withDutyClaim(next func(http.ResponseWriter, *http.Request, *model.DutyClaim)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claim, err := a.store.GetDutyClaim(r.PathValue("claim"))
+		if err != nil {
+			mapDBErr(w, err)
+			return
+		}
+		next(w, r, claim)
 	}
 }
 

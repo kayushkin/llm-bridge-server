@@ -10,10 +10,6 @@ import (
 // workStates serves the shared work-state vocabulary, each state with its
 // meaning. A column's work_state must be one of these.
 func (a *API) workStates(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	writeJSON(w, 200, model.WorkStates)
 }
 
@@ -56,11 +52,9 @@ type cardWorkState struct {
 // one call. It costs one query here and one noteboard call, however many cards
 // the entity has: the placements come back with the links, so neither the
 // visibility check nor the work_state reads per card.
-func (a *API) entityCards(w http.ResponseWriter, r *http.Request, entityType, entityRef string) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
+func (a *API) entityCards(w http.ResponseWriter, r *http.Request) {
+	entityType := r.PathValue("type")
+	entityRef := r.PathValue("ref")
 	cards, err := a.entityCardsFor(principalBoardAccessFrom(r), entityType, entityRef)
 	if err != nil {
 		writeRefusal(w, err)

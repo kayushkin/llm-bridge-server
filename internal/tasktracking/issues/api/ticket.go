@@ -23,53 +23,43 @@ import (
 // ticketChannels serves the channel vocabulary, so no caller builds a picker
 // out of whichever channels happen to have been used so far.
 func (a *API) ticketChannels(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	writeJSON(w, 200, model.TicketChannels)
 }
 
 // ticketLifecycleStates serves the lifecycle vocabulary. A column is
 // classified with one of these; a ticket reads its state from its column.
 func (a *API) ticketLifecycleStates(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	writeJSON(w, 200, model.TicketLifecycleStates)
 }
 
 // cardTicket is GET | PUT | DELETE /cards/{id}/ticket.
-func (a *API) cardTicket(w http.ResponseWriter, r *http.Request, cardID string) {
-	switch r.Method {
-	case http.MethodGet:
-		view, err := a.ticketView(cardID, principalBoardAccessFrom(r))
-		if errors.Is(err, db.ErrNotFound) {
-			writeError(w, 404, "card "+boundedtext.Value(cardID)+" is not a ticket")
-			return
-		}
-		if err != nil {
-			writeTicketError(w, err)
-			return
-		}
-		writeJSON(w, 200, view)
-	case http.MethodPut:
-		a.putCardTicket(w, r, cardID)
-	case http.MethodDelete:
-		if err := a.store.DeleteTicket(cardID); err != nil {
-			mapDBErr(w, err)
-			return
-		}
-		// The card stays exactly where it is: "this is not a ticket" is not
-		// "this is not work".
-		writeJSON(w, 200, map[string]string{"status": "ok"})
-	default:
-		writeError(w, 405, "method not allowed")
+func (a *API) getCardTicket(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	view, err := a.ticketView(cardID, principalBoardAccessFrom(r))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, 404, "card "+boundedtext.Value(cardID)+" is not a ticket")
+		return
 	}
+	if err != nil {
+		writeTicketError(w, err)
+		return
+	}
+	writeJSON(w, 200, view)
 }
 
-func (a *API) putCardTicket(w http.ResponseWriter, r *http.Request, cardID string) {
+func (a *API) deleteCardTicket(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
+	if err := a.store.DeleteTicket(cardID); err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	// The card stays exactly where it is: "this is not a ticket" is not
+	// "this is not work".
+	writeJSON(w, 200, map[string]string{"status": "ok"})
+}
+
+func (a *API) putCardTicket(w http.ResponseWriter, r *http.Request) {
+	cardID := r.PathValue("card")
 	var request model.TicketWriteRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -201,10 +191,6 @@ const (
 // first, across boards. ?channel= narrows to one channel; ?before= (RFC 3339,
 // the previous page's next_before) and ?limit= page it.
 func (a *API) listTickets(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, 405, "method not allowed")
-		return
-	}
 	query := r.URL.Query()
 	var filter db.TicketListFilter
 	if raw := query.Get("channel"); raw != "" {
