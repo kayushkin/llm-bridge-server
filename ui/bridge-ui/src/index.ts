@@ -303,9 +303,21 @@ export {
 } from './referenceChipStates'
 export type { ReferenceChipStateWord, ReferenceChipTone } from './referenceChipStates'
 // A comma-separated run of ids of one type folded into its first chip and
-// "+N more", for a host that draws chat-core's chips with a markdown renderer
-// of its own: spread `referenceStructureComponents` into its components.
+// "+N more", and a list of todos drawn as rows, for a host that draws
+// chat-core's chips with a markdown renderer of its own: spread
+// `referenceStructureComponents` into its components.
 export { ReferenceChipRun, referenceStructureComponents } from './components/chat/ReferenceChipRun'
+export { TodoReferenceList } from './components/chat/TodoReferenceRows'
+export {
+  todoRowStatus,
+  todoRowCanBeMarkedDone,
+  todoRowPriorityText,
+  todoRowAgeText,
+  todoRowPlacementText,
+  todoOfMatches,
+  readTodoPlacementNames,
+} from './todoReferenceRows'
+export type { TodoForRow, TodoRowStatus, TodoPlacementName } from './todoReferenceRows'
 export { referenceChipRunMembers, referenceChipRunSummary } from './referenceChipRuns'
 export type { ReferenceChipReport, ReferenceChipRunMember, ReferenceChipRunSummary } from './referenceChipRuns'
 export { shownReferenceId, referencePeekExcerpt, referenceTypeName } from './referenceChips'

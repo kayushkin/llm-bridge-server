@@ -5650,6 +5650,226 @@
   outline-offset: 1px;
 }
 
+/* A list of todos drawn as rows (TodoReferenceRows.tsx, sheet 6): status
+   picture, title chip, board and column, held, priority, age and Mark done in
+   shared columns, so the rows of one list line up. A done todo's title is
+   struck through even while its chip's lookup still says open. When the list
+   itself is under 640px wide, the details move under the title. */
+.ref-todo-list {
+  container: ref-todo-list / inline-size;
+  margin: 0.4em 0 0.8em;
+}
+
+.ref-todo-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ref-todo-row {
+  --ref-chip-icon-fill: color-mix(in srgb, var(--accent) 38%, transparent);
+  --ref-chip-icon-mark: var(--accent);
+  display: grid;
+  grid-template-columns: 1.2em minmax(0, 3fr) minmax(0, 2fr) 3.2em 2.4em 3.4em 2.2em;
+  grid-template-areas: "icon title board state priority age action";
+  align-items: center;
+  column-gap: 0.75em;
+  row-gap: 0.3em;
+  margin: 0;
+  padding: 0.4em 0.2em;
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-muted) 45%, transparent);
+}
+
+.ref-todo-row:last-child {
+  border-bottom: none;
+}
+
+.ref-todo-rows[data-numbered] .ref-todo-row {
+  grid-template-columns: 1.6em 1.2em minmax(0, 3fr) minmax(0, 2fr) 3.2em 2.4em 3.4em 2.2em;
+  grid-template-areas: "number icon title board state priority age action";
+}
+
+.ref-todo-row-number {
+  grid-area: number;
+  color: var(--text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-todo-row-icon {
+  grid-area: icon;
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.ref-todo-row-title {
+  grid-area: title;
+  min-width: 0;
+}
+
+.ref-todo-row-board,
+.ref-todo-row-priority,
+.ref-todo-row-age {
+  color: var(--text-muted);
+  font-size: 0.88em;
+}
+
+.ref-todo-row-board {
+  grid-area: board;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ref-todo-row-state {
+  grid-area: state;
+}
+
+.ref-todo-row-priority {
+  grid-area: priority;
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-todo-row-age {
+  grid-area: age;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-todo-row-action {
+  grid-area: action;
+  justify-self: end;
+}
+
+.ref-todo-row-muted {
+  color: var(--text-dim);
+}
+
+.ref-todo-row-failed {
+  color: var(--error);
+}
+
+.ref-todo-row-held {
+  color: var(--text-muted);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ref-todo-row[data-status="done"] .ref-chip-label,
+.ref-todo-row[data-status="archived"] .ref-chip-label,
+.ref-todo-row[data-status="deleted"] .ref-chip-label {
+  color: var(--text-dim);
+  text-decoration: line-through;
+}
+
+.ref-todo-row[data-status="held"] .ref-chip-label {
+  color: var(--text-muted);
+}
+
+.ref-todo-row-done {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8em;
+  height: 1.6em;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 60%, transparent);
+  border-radius: 0.35em;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ref-todo-row-done:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ref-todo-row-done:focus-visible,
+.ref-todo-row-confirm button:focus-visible,
+.ref-todo-list-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The question and the store's refusal each take a line of their own under
+   the row, right-aligned under the button that asked. */
+.ref-todo-row-confirm,
+.ref-todo-row-refusal {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+.ref-todo-row-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  font-size: 0.9em;
+}
+
+.ref-todo-row-confirm button {
+  padding: 0.15em 0.7em;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 60%, transparent);
+  border-radius: 0.35em;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ref-todo-row-confirm .ref-todo-row-confirm-yes {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ref-todo-row-confirm button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ref-todo-row-refusal {
+  color: var(--error);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.ref-todo-list-toggle {
+  margin-top: 0.3em;
+  padding: 0.1em 0.55em;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 60%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.7em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.ref-todo-list-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* A narrow list, as on a phone: the title takes the line, and board, held,
+   priority and age go under it; Mark done stays at the right. */
+@container ref-todo-list (max-width: 640px) {
+  .ref-todo-row,
+  .ref-todo-rows[data-numbered] .ref-todo-row {
+    grid-template-columns: auto 1.2em minmax(0, 1fr) auto auto auto 2.2em;
+    grid-template-areas:
+      "number icon title title title title action"
+      ". . board state priority age action";
+  }
+  .ref-todo-row-age { text-align: left; }
+}
+
 /* A record that is finished or gone: a done todo, a deleted message. */
 .ref-chip-finished .ref-chip-label {
   color: var(--text-dim);

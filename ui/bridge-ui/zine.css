@@ -1431,6 +1431,42 @@
 }
 [data-theme="zine"] .ref-chip-run-toggle:hover { background: var(--zine-pink-light); border-color: var(--zine-ink); }
 [data-theme="zine"] .ref-chip-run-toggle:focus-visible { outline: 2px solid var(--zine-pink); outline-offset: 1px; }
+/* a list of todos as rows (TodoReferenceRows.tsx): dotted rules between
+   rows, ink boxes for Mark done, the toggle stamped like the run's count */
+[data-theme="zine"] .ref-todo-row {
+  --ref-chip-icon-fill: var(--zine-pink-light);
+  --ref-chip-icon-mark: var(--zine-pink-dark);
+  border-bottom: 1.5px dotted var(--border-subtle);
+}
+[data-theme="zine"] .ref-todo-row:last-child { border-bottom: none; }
+[data-theme="zine"] .ref-todo-row-icon { color: var(--zine-ink); }
+[data-theme="zine"] .ref-todo-row-held { color: var(--zine-orange-dark); font-family: 'Space Mono', monospace; }
+[data-theme="zine"] .ref-todo-row-done {
+  border: 2px solid var(--zine-ink);
+  border-radius: 4px;
+  background: var(--zine-cream);
+  color: var(--zine-ink);
+  box-shadow: 2px 2px 0 var(--zine-ink);
+  font-weight: 700;
+}
+[data-theme="zine"] .ref-todo-row-done:hover { background: var(--zine-pink-light); color: var(--zine-ink); }
+[data-theme="zine"] .ref-todo-row-done:focus-visible,
+[data-theme="zine"] .ref-todo-row-confirm button:focus-visible,
+[data-theme="zine"] .ref-todo-list-toggle:focus-visible { outline: 2px solid var(--zine-pink); outline-offset: 1px; }
+[data-theme="zine"] .ref-todo-row-confirm button {
+  border: 1.5px solid var(--zine-ink);
+  border-radius: 4px;
+  background: var(--zine-cream);
+  color: var(--zine-ink);
+}
+[data-theme="zine"] .ref-todo-row-confirm .ref-todo-row-confirm-yes { background: var(--zine-pink-light); box-shadow: 2px 2px 0 var(--zine-ink); }
+[data-theme="zine"] .ref-todo-list-toggle {
+  border: 1.5px solid var(--border);
+  background: var(--zine-cream);
+  color: var(--zine-orange-dark);
+  font-family: 'Space Mono', monospace;
+}
+[data-theme="zine"] .ref-todo-list-toggle:hover { background: var(--zine-pink-light); border-color: var(--zine-ink); }
 [data-theme="zine"] .ref-chip-server { border-left: 1.5px solid var(--border-subtle); font-family: 'Space Mono', monospace; }
 [data-theme="zine"] .ref-chip.ref-chip-unreachable { border-style: dashed; background: transparent; }
 [data-theme="zine"] .ref-chip.ref-chip-unreachable:hover { background: color-mix(in srgb, var(--zine-pink-light) 45%, transparent); }

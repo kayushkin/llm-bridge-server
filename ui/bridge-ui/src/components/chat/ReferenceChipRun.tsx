@@ -11,6 +11,7 @@
 
 import { Children, isValidElement, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { ReferenceChipReportContext } from './ReferenceChip'
+import { TodoReferenceList } from './TodoReferenceRows'
 import {
   referenceChipRunMembers,
   referenceChipRunSummary,
@@ -122,17 +123,9 @@ export function ReferenceChipRun({ kind, references, children }: ReferenceChipRu
   )
 }
 
-/** A list whose every item is one todo chip (`todo-reference-list`), drawn as
- *  the list it was written as until sheet 6's rows are built (todo
- *  936fb462-8428-480d-975d-d70a1bb4f46b). Without this, react-markdown would
- *  put an unknown `todo-reference-list` element around the list. */
-export function TodoReferenceListAsWritten({ children }: { children?: ReactNode }): JSX.Element {
-  return <>{children}</>
-}
-
 /** The structures chat-core's `remarkRefChips` emits besides single chips, for
  *  every ReactMarkdown component map that draws chips. */
 export const referenceStructureComponents = {
   'reference-chip-run': ReferenceChipRun,
-  'todo-reference-list': TodoReferenceListAsWritten,
+  'todo-reference-list': TodoReferenceList,
 } as const
