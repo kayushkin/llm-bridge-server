@@ -178,6 +178,12 @@ type RunnerConnection struct {
 	// answer; closedSignal closes with the connection, ending every wait.
 	diskUsageWaiters map[string]chan *msg.DiskUsageAnswer
 	closedSignal     chan struct{}
+
+	// harnessLogins is the runner's latest login report, nil until its
+	// first; claudeLoginWaiters holds a channel per Claude login step
+	// awaiting the runner's next frame (runner_harness_logins.go).
+	harnessLogins      []runnerprotocol.HarnessLogin
+	claudeLoginWaiters map[string]chan *runnerprotocol.RunnerClaudeOAuthRecovery
 }
 
 // SessionCount is how many sessions this runner is running for the server.
@@ -394,6 +400,10 @@ func (c *RunnerConnection) reader() error {
 			c.handleMachineStats(&m)
 		case runnerprotocol.RunnerMsgDiskUsage:
 			c.handleDiskUsage(&m)
+		case runnerprotocol.RunnerMsgHarnessLogins:
+			c.handleHarnessLogins(&m)
+		case runnerprotocol.RunnerMsgClaudeOAuthRecovery:
+			c.handleClaudeLoginStep(&m)
 		default:
 			log.Printf("[runner-server] unexpected message from %s: %s", c.MachineName, m.Type)
 		}

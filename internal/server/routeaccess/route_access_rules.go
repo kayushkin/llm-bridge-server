@@ -534,6 +534,9 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /machines/{id}/disk-usage/deletions":              operatorRoute("the record of deletions on a machine"),
 	"POST /machines/{id}/disk-usage/wsl-compaction/set-up": operatorRoute("shows a UAC prompt on a machine"),
 	"POST /machines/{id}/disk-usage/wsl-compaction/runs":   operatorRoute("shuts a machine's WSL down to compact its disks"),
+	"GET /machines/{id}/harness-logins":                    operatorRoute("shows which harness logins work on a machine"),
+	"POST /machines/{id}/claude-login":                     operatorRoute("signs a machine's Claude Code in to the operator's subscription"),
+	"POST /machines/{id}/claude-login/{recovery_id}/code":  operatorRoute("signs a machine's Claude Code in to the operator's subscription"),
 	"POST /api/runner/seed/broadcast":                      operatorRoute("tells every runner to reconcile"),
 
 	// Identity bindings in principal-store: who an Entra identity signs in as.

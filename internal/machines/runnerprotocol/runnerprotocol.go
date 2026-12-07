@@ -83,6 +83,7 @@ type RunnerMessage struct {
 	ClaudeOAuthRecovery *RunnerClaudeOAuthRecovery `json:"claude_oauth_recovery,omitempty"`
 	MachineStats        *msg.RunnerMachineStats    `json:"machine_stats,omitempty"`
 	DiskUsage           *RunnerDiskUsage           `json:"disk_usage,omitempty"`
+	HarnessLogins       *RunnerHarnessLogins       `json:"harness_logins,omitempty"`
 }
 
 // RunnerClaudeOAuthRecovery carries one step of a Claude Code subscription

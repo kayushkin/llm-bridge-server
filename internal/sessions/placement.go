@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/harnesslogins"
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
 	"github.com/kayushkin/llm-bridge-server/internal/machines/toolchains"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
@@ -50,6 +51,10 @@ type placementOption struct {
 	// SSH machine), or is empty.
 	cannotPlace string
 	connected   bool
+	// harnessLogin is what the runner last reported about the harness's
+	// login, or nil when it reported nothing. This server's own machine is
+	// never checked: a wrong answer there would refuse every session.
+	harnessLogin *runnerprotocol.HarnessLogin
 	// toolchains is nil when the machine did not report them.
 	toolchains []runnerprotocol.Toolchain
 	// reading is the newest machine reading when it is fresh, else nil.
@@ -72,6 +77,8 @@ func (option placementOption) whyNot(needs []msg.PlacementNeed) string {
 		return option.refusedByGrants
 	case !option.connected:
 		return "its runner is not connected"
+	case option.harnessLogin != nil && option.harnessLogin.State == runnerprotocol.HarnessLoggedOut:
+		return fmt.Sprintf("its %s is not signed in: %s", option.harnessLogin.Harness, option.harnessLogin.Detail)
 	}
 	for _, need := range needs {
 		if why := option.whyNotFor(need); why != "" {
@@ -359,6 +366,9 @@ func (s *Service) placementOptionFor(ctx context.Context, inst msg.Instance, rea
 			option.sessions = connection.SessionCount()
 			if connection.Hello != nil {
 				option.toolchains = connection.Hello.Toolchains
+			}
+			if login, reported := harnesslogins.Of(connection.HarnessLogins(), inst.HarnessType); reported {
+				option.harnessLogin = &login
 			}
 		}
 	case msg.TransportSSH:

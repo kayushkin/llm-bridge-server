@@ -146,3 +146,19 @@ func TestCheckPlacementNeedsRefusesWhatCreateCannotHonor(t *testing.T) {
 		t.Error("two known needs and no instance were refused")
 	}
 }
+
+func TestPlacementSkipsARunnerWhoseHarnessIsNotSignedIn(t *testing.T) {
+	options := placementOptionsForTest()
+	options[2].harnessLogin = &runnerprotocol.HarnessLogin{Harness: msg.HarnessClaudeCode, State: runnerprotocol.HarnessLoggedOut, Detail: "claude auth status says it is not signed in"}
+	decision := decidePlacement([]msg.PlacementNeed{msg.PlacementNeedGPU}, "", options)
+	if got := chosenInstance(t, decision, options); got != "inst_pc" {
+		t.Errorf("gpu with the media server signed out: placed on %s, want the PC", got)
+	}
+	if !strings.Contains(decision.candidates[2].Reason, "claude_code is not signed in") {
+		t.Errorf("the media server's candidate should say it is signed out: %+v", decision.candidates[2])
+	}
+	options[2].harnessLogin.State = runnerprotocol.HarnessLoginUnknown
+	if got := chosenInstance(t, decidePlacement([]msg.PlacementNeed{msg.PlacementNeedGPU}, "", options), options); got != "inst_media" {
+		t.Errorf("a login nobody could check is not a refusal: placed on %s, want the media server", got)
+	}
+}

@@ -332,6 +332,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `DELETE` | `/machines/{id}` | Remove a machine (harness-store) | operator |
 | `GET` | `/machines/{id}` | One machine (harness-store) | operator |
 | `PUT` | `/machines/{id}` | Change a machine (harness-store) | operator |
+| `POST` | `/machines/{id}/claude-login` | Start a Claude Code sign-in on a runner machine; answers the address to open | operator |
+| `POST` | `/machines/{id}/claude-login/{recovery_id}/code` | Finish that sign-in with the one-time code the page showed (`{"code"}`) | operator |
 | `PUT` | `/machines/{id}/computer-use` | Switch computer use on or off for a machine's sessions (`{"allowed": bool}`) | operator |
 | `GET` | `/machines/{id}/disk-usage` | A runner machine's drives, its scans, its deletion in progress and its recorded deletions | operator |
 | `POST` | `/machines/{id}/disk-usage/deletion-checks` | Whether an entry may be deleted, why not and what to know first; deletes nothing (`{"path"}`) | operator |
@@ -341,6 +343,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/machines/{id}/disk-usage/scans` | Start a scan of one of a runner machine's drives (`{"drive":"C:"}`) | operator |
 | `POST` | `/machines/{id}/disk-usage/wsl-compaction/runs` | Shut a machine's WSL down and compact its disk files (`{"confirm_shutdown":true}`; 409 while a session there is working) | operator |
 | `POST` | `/machines/{id}/disk-usage/wsl-compaction/set-up` | Show the one UAC prompt at a Windows machine that sets up compacting its WSL disks | operator |
+| `GET` | `/machines/{id}/harness-logins` | Whether each harness CLI on a runner machine is signed in, as its runner last reported | operator |
 | `POST` | `/machines/{id}/harnesses/{harness}/instance` | The instance to start that harness on that machine, made when the machine has the wrapper and no instance | operator |
 | `GET` | `/machines/{id}/stats/history` | A machine's health readings over a time range, grouped into steps | operator |
 

@@ -52,7 +52,9 @@ type Client struct {
 	registry      *SubprocessRegistry
 	services      *ServiceRegistry
 	oauthRecovery *ClaudeOAuthRecovery
-	diskUsage     *DiskUsage // keeps each drive's scan across connections
+	// harnessLoginsAskedAgain wakes the login sender (harness_logins.go).
+	harnessLoginsAskedAgain chan struct{}
+	diskUsage               *DiskUsage // keeps each drive's scan across connections
 
 	// machineStatsCollector keeps CPU counters between readings, so it lives
 	// across connections.
@@ -89,7 +91,10 @@ func NewClient(cfg *Config) *Client {
 		reconcilers:   make(map[runnerprotocol.SeedSource]*SeedReconciler),
 
 		machineStatsCollector: machinestats.NewCollector(),
+
+		harnessLoginsAskedAgain: make(chan struct{}, 1),
 	}
+	c.oauthRecovery.afterRecoveryEnds = c.askHarnessLoginsAgain
 	c.initReconcilers()
 	return c
 }
@@ -331,6 +336,7 @@ func (c *Client) runOnce(ctx context.Context) error {
 	writeErr := make(chan error, 1)
 	go c.writer(connCtx, conn, pingInterval, writeErr)
 	go c.sendMachineStatsWhileConnected(connCtx)
+	go c.sendHarnessLoginsWhileConnected(connCtx)
 
 	readErr := c.reader(conn)
 
