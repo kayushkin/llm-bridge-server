@@ -188,6 +188,10 @@ func TestLiveSessionCgroupKillsOnlyTheProcessOverItsLimit(t *testing.T) {
 	if err := hierarchy.Unavailable(); err != nil {
 		t.Fatalf("Discover: %v", err)
 	}
+	leftOver, err := filepath.Glob(filepath.Join(hierarchy.SessionsDirectory(), "start-check-*"))
+	if err != nil || len(leftOver) > 0 {
+		t.Fatalf("Discover's start check left cgroups behind: %v, %v", leftOver, err)
+	}
 	cgroup, err := hierarchy.ForSession("live-test-session", Limits{MaximumBytes: 64 << 20})
 	if err != nil {
 		t.Fatalf("ForSession: %v", err)

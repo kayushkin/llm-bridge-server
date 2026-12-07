@@ -76,15 +76,24 @@ type Hierarchy struct {
 	unavailable       error
 }
 
-// Discover finds the cgroup this process runs in and prepares the sessions
-// cgroup beside it. It never fails: a server whose unit does not delegate its
-// cgroup still runs, and Unavailable says why its sessions are not limited.
+// Discover finds the cgroup this process runs in, prepares the sessions
+// cgroup beside it, and starts one process in a session cgroup to prove a
+// spawn can. It never fails: a server whose unit does not delegate its cgroup,
+// or whose check failed, still runs, and Unavailable says why its sessions are
+// not limited.
 func Discover() *Hierarchy {
 	own, err := ownCgroupDirectory()
 	if err != nil {
 		return &Hierarchy{unavailable: err}
 	}
-	return discoverFrom(own)
+	hierarchy := discoverFrom(own)
+	if hierarchy.unavailable != nil {
+		return hierarchy
+	}
+	if err := hierarchy.startOneProcessInASessionCgroup(); err != nil {
+		return &Hierarchy{unavailable: fmt.Errorf("a process could not be started in a session cgroup: %w", err)}
+	}
+	return hierarchy
 }
 
 func discoverFrom(ownDirectory string) *Hierarchy {
