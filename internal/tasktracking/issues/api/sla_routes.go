@@ -3,7 +3,9 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,21 +15,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/slatiming"
 )
 
-// ============================ Contractual SLA ============================
-//
-//	/sla-vocabulary                      — GET
-//	/boards/:id/sla                      — GET  the policy and whether it governs new tickets
-//	/boards/:id/sla/revisions            — GET | POST a new revision (publishes nothing)
-//	/boards/:id/sla/revisions/:number    — GET
-//	/boards/:id/sla/publish              — POST (a person; If-Match: "sla-publication-<sequence>")
-//	/boards/:id/sla/withdraw             — POST (a person; the same If-Match)
-//	/boards/:id/sla/publications         — GET  every publication and withdrawal, newest first
-//	/boards/:id/sla/preview              — POST what a definition would promise; stores nothing
-//	/boards/:id/sla/report               — GET  ?opened_from=&opened_to=&limit=&offset=
-//	/boards/:id/sla/exports              — GET | POST ask for an export of a window
-//	/sla-exports/:id                     — GET  the job, to the person who asked
-//	/sla-exports/:id/content             — GET  its content, to the person who asked
-//	/cards/:id/sla?board_id=             — GET  how the ticket stands on each board
+// The contractual SLA routes. routes.go registers them, and the README's
+// "Contractual SLA routes" says what each answers.
 
 const slaPublicationEntityTagPrefix = "sla-publication-"
 
@@ -35,50 +24,32 @@ func (a *API) slaVocabulary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.TheSLAVocabulary())
 }
 
-func (a *API) boardSLANow(boardID string) (*model.BoardSLA, error) {
-	policy, err := a.store.SLAPolicyOfBoard(boardID)
-	if err != nil {
-		return nil, err
-	}
-	enabled := a.slaEnabled()
-	return &model.BoardSLA{
-		BoardID: boardID, Enabled: enabled, Policy: policy,
-		GovernsNewTickets: enabled && policy != nil && policy.PublishedRevision != nil,
-	}, nil
+// boardSLA answers with the switch off too: that is how a client learns it
+// is off.
+func (a *API) boardSLA(w http.ResponseWriter, r *http.Request) {
+	a.writeBoardSLA(w, r.PathValue("board"))
 }
 
-func publicationSequenceOf(sla *model.BoardSLA) int64 {
-	if sla.Policy == nil {
-		return 0
-	}
-	return sla.Policy.PublicationSequence
-}
-
+// writeBoardSLA answers the board's policy, with the sequence a publish or a
+// withdrawal must name as its ETag.
 func (a *API) writeBoardSLA(w http.ResponseWriter, boardID string) {
-	sla, err := a.boardSLANow(boardID)
+	policy, err := a.store.SLAPolicyOfBoard(boardID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	w.Header().Set("ETag", entityTag(slaPublicationEntityTagPrefix, publicationSequenceOf(sla)))
+	sla := model.BoardSLA{BoardID: boardID, Enabled: a.sla.on(), Policy: policy}
+	var sequence int64
+	if policy != nil {
+		sla.GovernsNewTickets = sla.Enabled && policy.PublishedRevision != nil
+		sequence = policy.PublicationSequence
+	}
+	w.Header().Set("ETag", entityTag(slaPublicationEntityTagPrefix, sequence))
 	writeJSON(w, http.StatusOK, sla)
 }
 
-func (a *API) boardSLA(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
-	a.writeBoardSLA(w, boardID)
-}
-
-func slaNoteRefusal(note string) string {
-	if len(note) > model.MaximumSLANoteLength {
-		return fmt.Sprintf("note is %d bytes; at most %d", len(note), model.MaximumSLANoteLength)
-	}
-	return ""
-}
-
 func (a *API) listSLARevisions(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
-	revisions, err := a.store.ListSLAPolicyRevisions(boardID)
+	revisions, err := a.store.ListSLAPolicyRevisions(r.PathValue("board"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -87,20 +58,11 @@ func (a *API) listSLARevisions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createSLARevision(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
 	var request model.CreateSLAPolicyRevisionRequest
-	if !decodedStrictJSON(w, r, &request) {
+	if !decodedValidJSON(w, r, &request) {
 		return
 	}
-	if err := request.Definition.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if refusal := slaNoteRefusal(request.Note); refusal != "" {
-		writeError(w, http.StatusBadRequest, refusal)
-		return
-	}
-	revision, err := a.store.CreateSLAPolicyRevision(boardID, request.Definition, request.Note, routingActor(r))
+	revision, err := a.store.CreateSLAPolicyRevision(r.PathValue("board"), request.Definition, request.Note, routingActor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -109,14 +71,12 @@ func (a *API) createSLARevision(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) boardSLARevisionByNumber(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
-	number := r.PathValue("number")
-	revisionNumber, err := strconv.ParseInt(number, 10, 64)
-	if err != nil || revisionNumber < 1 {
+	number, err := strconv.ParseInt(r.PathValue("number"), 10, 64)
+	if err != nil || number < 1 {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	revision, err := a.store.GetSLAPolicyRevision(boardID, revisionNumber)
+	revision, err := a.store.GetSLAPolicyRevision(r.PathValue("board"), number)
 	if err != nil {
 		mapDBErr(w, err)
 		return
@@ -124,89 +84,59 @@ func (a *API) boardSLARevisionByNumber(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, revision)
 }
 
-// publishBoardSLA puts one revision in force, or withdraws the policy. It is
-// a person's own decision: a publication is a promise made to everyone who
+func (a *API) publishBoardSLA(w http.ResponseWriter, r *http.Request) {
+	a.changeSLAPublication(w, r, &model.PublishSLAPolicyRequest{})
+}
+
+func (a *API) withdrawBoardSLA(w http.ResponseWriter, r *http.Request) {
+	a.changeSLAPublication(w, r, &model.WithdrawSLAPolicyRequest{})
+}
+
+// changeSLAPublication publishes a revision or withdraws the policy. It is a
+// person's own decision: a publication is a promise made to everyone who
 // writes in from then on, and it carries that person's id for good.
-func (a *API) publishBoardSLA(w http.ResponseWriter, r *http.Request, publish bool) {
+func (a *API) changeSLAPublication(w http.ResponseWriter, r *http.Request, change model.SLAPublicationChange) {
 	boardID := r.PathValue("board")
 	personID := a.personActingUnderTheirOwnSignIn(w, r, "a board's SLA policy is published or withdrawn by a person, under their own sign-in")
 	if personID == "" {
 		return
 	}
 	expectedSequence, ok := revisionFromIfMatch(w, r, slaPublicationEntityTagPrefix)
-	if !ok {
+	if !ok || !decodedValidJSON(w, r, change) {
 		return
 	}
-	var revisionNumber int64
-	var note string
-	if publish {
-		var request model.PublishSLAPolicyRequest
-		if !decodedStrictJSON(w, r, &request) {
-			return
-		}
-		if request.Revision < 1 {
-			writeError(w, http.StatusBadRequest, "revision is required: the number of the revision to publish")
-			return
-		}
-		revisionNumber, note = request.Revision, request.Note
-	} else {
-		var request model.WithdrawSLAPolicyRequest
-		if !decodedStrictJSON(w, r, &request) {
-			return
-		}
-		note = request.Note
-	}
-	if refusal := slaNoteRefusal(note); refusal != "" {
-		writeError(w, http.StatusBadRequest, refusal)
-		return
-	}
-	_, err := a.store.PublishSLAPolicy(boardID, revisionNumber, expectedSequence, personID, note)
+	err := a.store.ChangeSLAPublication(boardID, change, expectedSequence, personID)
 	switch {
 	case errors.Is(err, db.ErrSLAPublicationChanged):
 		writeError(w, http.StatusPreconditionFailed, err.Error())
-		return
 	case errors.Is(err, db.ErrSLAPolicyNotPublished):
 		writeCoded(w, http.StatusConflict, "sla_not_published", err.Error())
-		return
 	case errors.Is(err, db.ErrSLARevisionAlreadyInForce):
 		writeCoded(w, http.StatusConflict, "sla_revision_already_in_force", err.Error())
-		return
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, http.StatusNotFound, "this board has no such SLA policy revision")
-		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	default:
+		a.writeBoardSLA(w, boardID)
 	}
-	a.writeBoardSLA(w, boardID)
 }
 
+// boardSLAPublications answers the policy's history, newest first.
 func (a *API) boardSLAPublications(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
-	publications, err := a.store.SLAPublicationsOfBoard(boardID)
+	publications, err := a.store.SLAPublicationsOfBoard(r.PathValue("board"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	newestFirst := make([]model.SLAPolicyPublication, len(publications))
-	for index, publication := range publications {
-		newestFirst[len(publications)-1-index] = publication
-	}
-	writeJSON(w, http.StatusOK, newestFirst)
+	slices.Reverse(publications)
+	writeJSON(w, http.StatusOK, publications)
 }
 
 func (a *API) previewBoardSLA(w http.ResponseWriter, r *http.Request) {
 	boardID := r.PathValue("board")
 	var request model.PreviewSLARequest
-	if !decodedStrictJSON(w, r, &request) {
-		return
-	}
-	if (request.Revision > 0) == (request.Definition != nil) || request.Revision < 0 {
-		writeError(w, http.StatusBadRequest, "give exactly one of revision (a stored revision's number) and definition (one not stored)")
-		return
-	}
-	if request.StartsAt.IsZero() {
-		writeError(w, http.StatusBadRequest, "starts_at is required: the RFC 3339 time the ticket's clock would start")
+	if !decodedValidJSON(w, r, &request) {
 		return
 	}
 	definition := request.Definition
@@ -217,22 +147,17 @@ func (a *API) previewBoardSLA(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		definition = &revision.Definition
-	} else if err := definition.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
 	}
 	calendar, err := slatiming.CompileCalendar(definition.Calendar)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	preview := model.SLAPreview{BoardID: boardID, StartsAt: request.StartsAt.UTC(), TZID: definition.Calendar.TZID, Targets: []model.SLAPreviewTarget{}}
+	// A target the calendar never counts has no deadline, and none is shown.
 	dueAt := func(seconds *int64) *time.Time {
 		if seconds == nil {
 			return nil
 		}
-		// A target the calendar never counts has no deadline, and none is
-		// shown.
 		deadline, found := calendar.AddWorkingSeconds(request.StartsAt, float64(*seconds))
 		if !found {
 			return nil
@@ -240,6 +165,7 @@ func (a *API) previewBoardSLA(w http.ResponseWriter, r *http.Request) {
 		deadline = deadline.UTC()
 		return &deadline
 	}
+	preview := model.SLAPreview{BoardID: boardID, StartsAt: request.StartsAt.UTC(), TZID: definition.Calendar.TZID, Targets: []model.SLAPreviewTarget{}}
 	for _, target := range definition.Targets {
 		preview.Targets = append(preview.Targets, model.SLAPreviewTarget{
 			PriorityValue:        target.PriorityValue,
@@ -250,55 +176,40 @@ func (a *API) previewBoardSLA(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, preview)
 }
 
-// ============================ Report ============================
-
-func optionalTimeParameter(r *http.Request, name string) (time.Time, error) {
-	raw := r.URL.Query().Get(name)
-	if raw == "" {
-		return time.Time{}, nil
+// slaReportWindow reads ?opened_from= and ?opened_to=. A report that names
+// no window is of the tickets opened in the last thirty days, up to asOf.
+func slaReportWindow(r *http.Request, asOf time.Time) (model.SLAWindow, error) {
+	window := model.SLAWindow{To: asOf}
+	for _, parameter := range []struct {
+		name string
+		into *time.Time
+	}{{"opened_from", &window.From}, {"opened_to", &window.To}} {
+		raw := r.URL.Query().Get(parameter.name)
+		if raw == "" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return window, fmt.Errorf("%s must be an RFC 3339 time, got %q", parameter.name, boundedtext.Value(raw))
+		}
+		*parameter.into = at.UTC()
 	}
-	at, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("%s must be an RFC 3339 time, got %q", name, boundedtext.Value(raw))
+	if window.From.IsZero() {
+		window.From = window.To.Add(-model.DefaultSLAReportWindowDays * 24 * time.Hour)
 	}
-	return at.UTC(), nil
+	return window, model.ValidateSLAWindow(window.From, window.To)
 }
 
 func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
 	boardID := r.PathValue("board")
 	asOf := a.clock().UTC()
-	from, err := optionalTimeParameter(r, "opened_from")
+	window, err := slaReportWindow(r, asOf)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	to, err := optionalTimeParameter(r, "opened_to")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	// A report that names no window is of the tickets opened in the last
-	// thirty days, up to now.
-	if to.IsZero() {
-		to = asOf
-	}
-	if from.IsZero() {
-		from = to.Add(-model.DefaultSLAReportWindowDays * 24 * time.Hour)
-	}
-	if err := model.ValidateSLAWindow(from, to); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	limit, err := optionalNonNegativeIntegerParameter(r, "limit")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	switch {
-	case limit == 0:
-		limit = model.DefaultSLAReportPageLimit
-	case limit > model.MaximumSLAReportPageLimit:
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("limit is at most %d, got %d", model.MaximumSLAReportPageLimit, limit))
+	limit, ok := pageLimit(w, r)
+	if !ok {
 		return
 	}
 	offset, err := optionalNonNegativeIntegerParameter(r, "offset")
@@ -306,7 +217,7 @@ func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	report, err := a.slaReportOfWindow(boardID, model.SLAWindow{From: from, To: to}, model.MaximumSLAReportTickets, asOf)
+	report, err := a.slaReportOfWindow(boardID, window, model.MaximumSLAReportTickets, asOf)
 	var tooLarge *errSLAWindowTooLarge
 	if errors.As(err, &tooLarge) {
 		writeCoded(w, http.StatusUnprocessableEntity, "sla_report_too_large",
@@ -319,47 +230,27 @@ func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
 	}
 	// The totals are of the whole window; the rows are one page of it.
 	every := report.Tickets
-	report.Tickets = []model.TicketSLA{}
-	if offset < len(every) {
-		end := min(offset+limit, len(every))
-		report.Tickets = every[offset:end]
-		if end < len(every) {
-			report.NextOffset = &end
-		}
+	start, end := min(offset, len(every)), min(offset+limit, len(every))
+	report.Tickets = every[start:end]
+	if end < len(every) {
+		report.NextOffset = &end
 	}
 	writeJSON(w, http.StatusOK, report)
 }
 
-// ============================ Exports ============================
-
-// The default and the most export jobs one list answers.
-const (
-	defaultSLAExportListLimit = 50
-	maximumSLAExportListLimit = 200
-)
-
+// listSLAExports answers a person the exports they asked for and nobody
+// else's. The internal service and an administrator, whom nothing narrows,
+// see the board's.
 func (a *API) listSLAExports(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
-	limit, err := optionalNonNegativeIntegerParameter(r, "limit")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	limit, ok := pageLimit(w, r)
+	if !ok {
 		return
 	}
-	switch {
-	case limit == 0:
-		limit = defaultSLAExportListLimit
-	case limit > maximumSLAExportListLimit:
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("limit is at most %d, got %d", maximumSLAExportListLimit, limit))
-		return
-	}
-	// A person sees the exports they asked for and nobody else's. The
-	// internal service and an administrator, whom nothing narrows, see
-	// the board's.
 	requestedBy := ""
 	if access := principalBoardAccessFrom(r); access != nil {
 		requestedBy = access.PrincipalID
 	}
-	exports, err := a.store.ListSLAExportsOfBoard(boardID, requestedBy, limit)
+	exports, err := a.store.ListSLAExportsOfBoard(r.PathValue("board"), requestedBy, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -375,10 +266,10 @@ func (a *API) listSLAExports(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, exports)
 }
 
+// createSLAExport accepts a job and starts it. An export is collected under
+// one person's authority and handed back to that person, so somebody has to
+// be asking.
 func (a *API) createSLAExport(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
-	// An export is collected under one person's authority and handed
-	// back to that person, so somebody has to be asking.
 	requestedBy := callerPrincipalID(r)
 	if requestedBy == "" {
 		writeCoded(w, http.StatusForbidden, "principal_required",
@@ -386,14 +277,10 @@ func (a *API) createSLAExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request model.CreateSLAExportRequest
-	if !decodedStrictJSON(w, r, &request) {
+	if !decodedValidJSON(w, r, &request) {
 		return
 	}
-	if err := request.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	export, err := a.store.CreateSLAExport(boardID, requestedBy, model.SLAWindow{From: request.OpenedFrom, To: request.OpenedTo}, request.Format)
+	export, err := a.store.CreateSLAExport(r.PathValue("board"), requestedBy, model.SLAWindow{From: request.OpenedFrom, To: request.OpenedTo}, request.Format)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -403,37 +290,34 @@ func (a *API) createSLAExport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, export)
 }
 
-// slaExportForCaller reads a job for the request's caller. The gate has
-// already held the caller to viewing the job's board, as that stands now;
-// this holds a person to their own jobs. Another person's job is the same
-// 404 as one that does not exist.
-func (a *API) slaExportForCaller(w http.ResponseWriter, r *http.Request, exportID string) *model.SLAExport {
-	export, err := a.store.GetSLAExport(exportID)
+// slaExportForCaller reads the route's job for the request's caller. The
+// gate has already held the caller to viewing the job's board, as that stands
+// now; this holds a person to their own jobs. Another person's job is the
+// same 404 as one that does not exist.
+func (a *API) slaExportForCaller(r *http.Request) (*model.SLAExport, error) {
+	export, err := a.store.GetSLAExport(r.PathValue("export"))
 	if err != nil {
-		mapDBErr(w, err)
-		return nil
+		return nil, dbRefusal(err)
 	}
 	if access := principalBoardAccessFrom(r); access != nil && access.PrincipalID != export.RequestedBy {
-		writeError(w, http.StatusNotFound, "not found")
-		return nil
+		return nil, &Refusal{Status: http.StatusNotFound, Message: "not found"}
 	}
-	export, err = a.slaExportAsRead(export)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return nil
-	}
-	return export
+	return a.slaExportAsRead(export)
 }
 
 func (a *API) slaExport(w http.ResponseWriter, r *http.Request) {
-	if export := a.slaExportForCaller(w, r, r.PathValue("export")); export != nil {
-		writeJSON(w, http.StatusOK, export)
+	export, err := a.slaExportForCaller(r)
+	if err != nil {
+		writeRefusal(w, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, export)
 }
 
 func (a *API) slaExportContent(w http.ResponseWriter, r *http.Request) {
-	export := a.slaExportForCaller(w, r, r.PathValue("export"))
-	if export == nil {
+	export, err := a.slaExportForCaller(r)
+	if err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	if export.State != model.SLAExportCompleted {
@@ -456,19 +340,16 @@ func (a *API) slaExportContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	w.Write(content)
+	if _, err := w.Write(content); err != nil {
+		log.Printf("[issues-sla] export %s: writing its content to the reader: %v", export.ID, err)
+	}
 }
-
-// ============================ One card ============================
 
 // cardSLA answers how the card's ticket stands on each board it sits on
 // that the caller may view. A card that is no ticket, or sits on no such
 // board, is 404: there is nothing an SLA could be about.
 func (a *API) cardSLA(w http.ResponseWriter, r *http.Request) {
 	cardID := r.PathValue("card")
-	if !a.requireSLA(w) {
-		return
-	}
 	tickets, err := a.store.SLATicketPlacementsOfCard(cardID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -476,13 +357,9 @@ func (a *API) cardSLA(w http.ResponseWriter, r *http.Request) {
 	}
 	onlyBoardID := r.URL.Query().Get("board_id")
 	access := principalBoardAccessFrom(r)
-	asOf := a.clock().UTC()
-	answer := model.CardSLA{CardID: cardID, AsOf: asOf, Boards: []model.TicketSLA{}}
+	answer := model.CardSLA{CardID: cardID, AsOf: a.clock().UTC(), Boards: []model.TicketSLA{}}
 	for _, ticket := range tickets {
-		if onlyBoardID != "" && ticket.BoardID != onlyBoardID {
-			continue
-		}
-		if access != nil && access.LevelOn(ticket.BoardID) < BoardAccessView {
+		if (onlyBoardID != "" && ticket.BoardID != onlyBoardID) || (access != nil && access.LevelOn(ticket.BoardID) < BoardAccessView) {
 			continue
 		}
 		reading, err := a.readSLABoard(ticket.BoardID)
@@ -490,7 +367,7 @@ func (a *API) cardSLA(w http.ResponseWriter, r *http.Request) {
 			writeSLAReadError(w, err)
 			return
 		}
-		standings, err := a.ticketSLAsOf(reading, []db.SLATicketOnBoard{ticket}, asOf)
+		standings, err := a.ticketSLAsOf(reading, []db.SLATicketOnBoard{ticket}, answer.AsOf)
 		if err != nil {
 			writeSLAReadError(w, err)
 			return

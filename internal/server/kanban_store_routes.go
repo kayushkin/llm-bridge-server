@@ -104,13 +104,13 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 	api.SetCardContentLocker(content)
 	// Support duty and routing answer only while their stored setting is
 	// on, read at each request so the switch takes effect at once.
-	api.SetSupportRouting(issuesapi.SupportRouting{
+	api.SetSupportRouting(issuesapi.Switch{
 		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSupportRoutingEnabled) },
 		SettingName: config.SettingIssuesSupportRoutingEnabled,
 	})
 	// Contractual SLA likewise: off until its stored setting is on, and
 	// then a board promises nothing until a person publishes its policy.
-	api.SetSLA(issuesapi.SLA{
+	api.SetSLA(issuesapi.Switch{
 		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSLAEnabled) },
 		SettingName: config.SettingIssuesSLAEnabled,
 	})

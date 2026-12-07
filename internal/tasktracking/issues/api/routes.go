@@ -136,8 +136,8 @@ func (a *API) routes() http.Handler {
 	handle("GET /boards/{board}/sla/revisions", onBoard(view), sla(a.listSLARevisions))
 	handle("POST /boards/{board}/sla/revisions", onBoard(administer), sla(a.createSLARevision))
 	handle("GET /boards/{board}/sla/revisions/{number}", onBoard(view), sla(a.boardSLARevisionByNumber))
-	handle("POST /boards/{board}/sla/publish", onBoard(administer), sla(func(w http.ResponseWriter, r *http.Request) { a.publishBoardSLA(w, r, true) }))
-	handle("POST /boards/{board}/sla/withdraw", onBoard(administer), sla(func(w http.ResponseWriter, r *http.Request) { a.publishBoardSLA(w, r, false) }))
+	handle("POST /boards/{board}/sla/publish", onBoard(administer), sla(a.publishBoardSLA))
+	handle("POST /boards/{board}/sla/withdraw", onBoard(administer), sla(a.withdrawBoardSLA))
 	handle("GET /boards/{board}/sla/publications", onBoard(view), sla(a.boardSLAPublications))
 	handle("POST /boards/{board}/sla/preview", onBoard(administer), sla(a.previewBoardSLA))
 	handle("GET /boards/{board}/sla/report", onBoard(view), sla(a.boardSLAReport))
@@ -164,7 +164,7 @@ func (a *API) routes() http.Handler {
 	handle("POST /cards/{card}/unhold", a.onCard(edit), func(w http.ResponseWriter, r *http.Request) { a.holdCard(w, r, false) })
 	handle("GET /cards/{card}/placements", a.onCard(view), a.cardPlacements)
 	handle("GET /cards/{card}/timeline", a.onCard(view), a.cardTimeline)
-	handle("GET /cards/{card}/sla", a.onCard(view), a.cardSLA)
+	handle("GET /cards/{card}/sla", a.onCard(view), a.requiringSLA(a.cardSLA))
 	handle("GET /cards/{card}/links", a.onCard(view), a.listCardLinks)
 	handle("POST /cards/{card}/links", a.onCard(edit), a.createCardLink)
 	handle("GET /cards/{card}/events", a.onCard(view), a.listCardEvents)
@@ -356,21 +356,5 @@ func (a *API) requiringBoard(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		next(w, r)
-	}
-}
-
-func (a *API) requiringSupportRouting(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if a.requireSupportRouting(w) {
-			next(w, r)
-		}
-	}
-}
-
-func (a *API) requiringSLA(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if a.requireSLA(w) {
-			next(w, r)
-		}
 	}
 }

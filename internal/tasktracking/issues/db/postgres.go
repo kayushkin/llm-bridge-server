@@ -139,6 +139,25 @@ func (r *resultRows) Scan(destinations ...any) error {
 	return r.Rows.Scan(utcDestinations(destinations)...)
 }
 
+// queryAll runs a query and scans each row it answers. It answers an empty
+// slice, never nil, when there is no row.
+func queryAll[T any](run executor, scan func(scanner) (T, error), query string, arguments ...any) ([]T, error) {
+	rows, err := run.Query(query, arguments...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := []T{}
+	for rows.Next() {
+		value, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, value)
+	}
+	return all, rows.Err()
+}
+
 // executor is what the pool and a transaction both offer the store's reads and
 // writes.
 type executor interface {

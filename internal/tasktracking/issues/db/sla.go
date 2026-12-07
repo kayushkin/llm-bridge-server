@@ -45,86 +45,64 @@ var (
 
 // ============================ Revisions ============================
 
-type slaPolicyRevisionRow struct {
-	sequence       int64
-	policySequence int64
-	model.SLAPolicyRevision
-}
+const slaPolicyRevisionSelect = `SELECT r.seq, r.policy_seq, p.board_id, r.revision, r.definition, r.note, r.created_by, r.created_at
+	FROM sla_policy_revisions r JOIN sla_policies p ON p.seq = r.policy_seq`
 
-const slaPolicyRevisionColumns = `r.seq, r.policy_seq, p.board_id, r.revision, r.definition, r.note, r.created_by, r.created_at`
-const slaPolicyRevisionTables = `sla_policy_revisions r JOIN sla_policies p ON p.seq = r.policy_seq`
-
-func scanSLAPolicyRevision(r scanner) (*slaPolicyRevisionRow, error) {
-	row := &slaPolicyRevisionRow{}
+func scanSLAPolicyRevision(r scanner) (model.SLAPolicyRevision, error) {
+	var revision model.SLAPolicyRevision
+	var sequence, policySequence int64
 	var definition string
-	if err := r.Scan(&row.sequence, &row.policySequence, &row.BoardID, &row.Revision, &definition, &row.Note, &row.CreatedBy, &row.CreatedAt); err != nil {
-		return nil, err
+	if err := r.Scan(&sequence, &policySequence, &revision.BoardID, &revision.Revision, &definition, &revision.Note, &revision.CreatedBy, &revision.CreatedAt); err != nil {
+		return revision, err
 	}
-	row.ID = postgresstorage.FormatRecordID(SLAPolicyRevisionIDPrefix, row.sequence)
-	row.PolicyID = postgresstorage.FormatRecordID(SLAPolicyIDPrefix, row.policySequence)
-	if err := json.Unmarshal([]byte(definition), &row.Definition); err != nil {
-		return nil, fmt.Errorf("reading the stored definition of %s: %w", row.ID, err)
+	revision.ID = postgresstorage.FormatRecordID(SLAPolicyRevisionIDPrefix, sequence)
+	revision.PolicyID = postgresstorage.FormatRecordID(SLAPolicyIDPrefix, policySequence)
+	if err := json.Unmarshal([]byte(definition), &revision.Definition); err != nil {
+		return revision, fmt.Errorf("reading the stored definition of %s: %w", revision.ID, err)
 	}
-	return row, nil
+	return revision, nil
 }
 
-func slaPolicyRevisionBySequenceIn(run executor, sequence int64) (*slaPolicyRevisionRow, error) {
-	row, err := scanSLAPolicyRevision(run.QueryRow(`SELECT `+slaPolicyRevisionColumns+` FROM `+slaPolicyRevisionTables+` WHERE r.seq = ?`, sequence))
+// oneSLAPolicyRevision is the revision the condition names, or ErrNotFound.
+func oneSLAPolicyRevision(run executor, condition string, arguments ...any) (*model.SLAPolicyRevision, error) {
+	revision, err := scanSLAPolicyRevision(run.QueryRow(slaPolicyRevisionSelect+` WHERE `+condition, arguments...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	return row, err
+	if err != nil {
+		return nil, err
+	}
+	return &revision, nil
 }
 
-// GetSLAPolicyRevisionByID reads one revision by its id.
-func (s *Store) GetSLAPolicyRevisionByID(revisionID string) (*model.SLAPolicyRevision, error) {
+func slaPolicyRevisionByID(run executor, revisionID string) (*model.SLAPolicyRevision, error) {
 	sequence, err := postgresstorage.ParseRecordID(SLAPolicyRevisionIDPrefix, revisionID)
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	row, err := slaPolicyRevisionBySequenceIn(s.db, sequence)
-	if err != nil {
-		return nil, err
-	}
-	return &row.SLAPolicyRevision, nil
+	return oneSLAPolicyRevision(run, `r.seq = ?`, sequence)
+}
+
+// GetSLAPolicyRevisionByID reads one revision by its id.
+func (s *Store) GetSLAPolicyRevisionByID(revisionID string) (*model.SLAPolicyRevision, error) {
+	return slaPolicyRevisionByID(s.db, revisionID)
 }
 
 // GetSLAPolicyRevision reads one revision of a board's policy by number.
 func (s *Store) GetSLAPolicyRevision(boardID string, revision int64) (*model.SLAPolicyRevision, error) {
-	row, err := scanSLAPolicyRevision(s.db.QueryRow(
-		`SELECT `+slaPolicyRevisionColumns+` FROM `+slaPolicyRevisionTables+` WHERE p.board_id = ? AND r.revision = ?`, boardID, revision))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &row.SLAPolicyRevision, nil
+	return oneSLAPolicyRevision(s.db, `p.board_id = ? AND r.revision = ?`, boardID, revision)
 }
 
 // ListSLAPolicyRevisions is every revision of a board's policy, newest
 // first.
 func (s *Store) ListSLAPolicyRevisions(boardID string) ([]model.SLAPolicyRevision, error) {
-	rows, err := s.db.Query(`SELECT `+slaPolicyRevisionColumns+` FROM `+slaPolicyRevisionTables+` WHERE p.board_id = ? ORDER BY r.revision DESC`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	revisions := []model.SLAPolicyRevision{}
-	for rows.Next() {
-		row, err := scanSLAPolicyRevision(rows)
-		if err != nil {
-			return nil, err
-		}
-		revisions = append(revisions, row.SLAPolicyRevision)
-	}
-	return revisions, rows.Err()
+	return queryAll(s.db, scanSLAPolicyRevision, slaPolicyRevisionSelect+` WHERE p.board_id = ? ORDER BY r.revision DESC`, boardID)
 }
 
 // ============================ Policy and publications ============================
 
-const slaPublicationColumns = `b.seq, b.revision_seq, COALESCE(r.revision, 0), b.published_by, b.note, b.created_at`
-const slaPublicationTables = `sla_policy_publications b LEFT JOIN sla_policy_revisions r ON r.seq = b.revision_seq`
+const slaPublicationSelect = `SELECT b.seq, b.revision_seq, COALESCE(r.revision, 0), b.published_by, b.note, b.created_at
+	FROM sla_policy_publications b LEFT JOIN sla_policy_revisions r ON r.seq = b.revision_seq`
 
 func scanSLAPublication(r scanner) (model.SLAPolicyPublication, error) {
 	publication := model.SLAPolicyPublication{}
@@ -139,12 +117,13 @@ func scanSLAPublication(r scanner) (model.SLAPolicyPublication, error) {
 	return publication, nil
 }
 
-// slaPolicyIn assembles a board's policy with what it promises now. It
-// answers nil for a board with none.
+// slaPolicyIn assembles a board's policy with what it promises now, and its
+// sequence. The policy is nil for a board with none.
 func slaPolicyIn(run executor, boardID string) (*model.SLAPolicy, int64, error) {
 	policy := &model.SLAPolicy{BoardID: boardID}
 	var sequence int64
-	err := run.QueryRow(`SELECT seq, created_by, created_at FROM sla_policies WHERE board_id = ?`, boardID).Scan(&sequence, &policy.CreatedBy, &policy.CreatedAt)
+	err := run.QueryRow(`SELECT p.seq, p.created_by, p.created_at, (SELECT COALESCE(MAX(r.revision), 0) FROM sla_policy_revisions r WHERE r.policy_seq = p.seq)
+		FROM sla_policies p WHERE p.board_id = ?`, boardID).Scan(&sequence, &policy.CreatedBy, &policy.CreatedAt, &policy.LatestRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, nil
 	}
@@ -152,11 +131,7 @@ func slaPolicyIn(run executor, boardID string) (*model.SLAPolicy, int64, error) 
 		return nil, 0, err
 	}
 	policy.ID = postgresstorage.FormatRecordID(SLAPolicyIDPrefix, sequence)
-	if err := run.QueryRow(`SELECT COALESCE(MAX(revision), 0) FROM sla_policy_revisions WHERE policy_seq = ?`, sequence).Scan(&policy.LatestRevision); err != nil {
-		return nil, 0, err
-	}
-	publication, err := scanSLAPublication(run.QueryRow(
-		`SELECT `+slaPublicationColumns+` FROM `+slaPublicationTables+` WHERE b.policy_seq = ? ORDER BY b.seq DESC LIMIT 1`, sequence))
+	publication, err := scanSLAPublication(run.QueryRow(slaPublicationSelect+` WHERE b.policy_seq = ? ORDER BY b.seq DESC LIMIT 1`, sequence))
 	if errors.Is(err, sql.ErrNoRows) {
 		return policy, sequence, nil
 	}
@@ -165,15 +140,9 @@ func slaPolicyIn(run executor, boardID string) (*model.SLAPolicy, int64, error) 
 	}
 	policy.LastPublication, policy.PublicationSequence = &publication, publication.Sequence
 	if !publication.Withdrawn() {
-		revisionSequence, err := postgresstorage.ParseRecordID(SLAPolicyRevisionIDPrefix, publication.RevisionID)
-		if err != nil {
+		if policy.PublishedRevision, err = slaPolicyRevisionByID(run, publication.RevisionID); err != nil {
 			return nil, 0, err
 		}
-		revision, err := slaPolicyRevisionBySequenceIn(run, revisionSequence)
-		if err != nil {
-			return nil, 0, err
-		}
-		policy.PublishedRevision = &revision.SLAPolicyRevision
 	}
 	return policy, sequence, nil
 }
@@ -192,33 +161,30 @@ func (s *Store) CreateSLAPolicyRevision(boardID string, definition model.SLAPoli
 	if err != nil {
 		return nil, err
 	}
-	var written *model.SLAPolicyRevision
+	written := &model.SLAPolicyRevision{BoardID: boardID, Definition: definition, Note: note, CreatedBy: createdBy, CreatedAt: now()}
 	err = s.db.writeImmediately(func(run executor) error {
-		at := now()
 		policy, policySequence, err := slaPolicyIn(run, boardID)
 		if err != nil {
 			return err
 		}
-		var latest int64
 		if policy == nil {
-			if err := run.QueryRow(`INSERT INTO sla_policies (board_id, created_by, created_at) VALUES (?, ?, ?) RETURNING seq`, boardID, createdBy, at).Scan(&policySequence); err != nil {
-				return err
-			}
+			err = run.QueryRow(`INSERT INTO sla_policies (board_id, created_by, created_at) VALUES (?, ?, ?) RETURNING seq`, boardID, createdBy, written.CreatedAt).Scan(&policySequence)
 		} else {
-			latest = policy.LatestRevision
+			written.Revision = policy.LatestRevision
 		}
+		if err != nil {
+			return err
+		}
+		written.Revision++
 		var sequence int64
 		if err := run.QueryRow(
 			`INSERT INTO sla_policy_revisions (policy_seq, revision, definition, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING seq`,
-			policySequence, latest+1, string(encoded), note, createdBy, at,
+			policySequence, written.Revision, string(encoded), note, createdBy, written.CreatedAt,
 		).Scan(&sequence); err != nil {
 			return err
 		}
-		written = &model.SLAPolicyRevision{
-			ID:       postgresstorage.FormatRecordID(SLAPolicyRevisionIDPrefix, sequence),
-			PolicyID: postgresstorage.FormatRecordID(SLAPolicyIDPrefix, policySequence),
-			BoardID:  boardID, Revision: latest + 1, Definition: definition, Note: note, CreatedBy: createdBy, CreatedAt: at,
-		}
+		written.ID = postgresstorage.FormatRecordID(SLAPolicyRevisionIDPrefix, sequence)
+		written.PolicyID = postgresstorage.FormatRecordID(SLAPolicyIDPrefix, policySequence)
 		return nil
 	})
 	if err != nil {
@@ -227,46 +193,47 @@ func (s *Store) CreateSLAPolicyRevision(boardID string, definition model.SLAPoli
 	return written, nil
 }
 
-// PublishSLAPolicy puts one revision of the board's policy in force (revision
-// above 0) or withdraws the policy (revision 0), when the newest publication
-// is still expectedPublicationSequence (0 for a policy never published). A
-// missing policy or revision is ErrNotFound; withdrawing a policy with
-// nothing in force is ErrSLAPolicyNotPublished, and publishing the revision
-// in force is ErrSLARevisionAlreadyInForce.
+// ChangeSLAPublication publishes a revision of the board's policy or
+// withdraws the policy, when the newest publication is still
+// expectedPublicationSequence (0 for a policy never published). A missing
+// policy or revision is ErrNotFound; withdrawing a policy with nothing in
+// force is ErrSLAPolicyNotPublished, and publishing the revision in force is
+// ErrSLARevisionAlreadyInForce.
 //
 // The publication's time is taken inside the transaction that holds the
 // store's write lock, so publications are in time order as well as in
 // sequence order, and "the newest publication at or before a ticket's
 // opening" has one answer.
-func (s *Store) PublishSLAPolicy(boardID string, revision, expectedPublicationSequence int64, publishedBy, note string) (*model.SLAPolicy, error) {
-	var published *model.SLAPolicy
-	err := s.db.writeImmediately(func(run executor) error {
+func (s *Store) ChangeSLAPublication(boardID string, change model.SLAPublicationChange, expectedPublicationSequence int64, publishedBy string) error {
+	return s.db.writeImmediately(func(run executor) error {
 		policy, policySequence, err := slaPolicyIn(run, boardID)
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		if policy == nil {
+		case policy == nil:
 			return ErrNotFound
-		}
-		if policy.PublicationSequence != expectedPublicationSequence {
+		case policy.PublicationSequence != expectedPublicationSequence:
 			return ErrSLAPublicationChanged
 		}
-		var revisionSequence any
-		if revision > 0 {
-			var sequence int64
-			err := run.QueryRow(`SELECT seq FROM sla_policy_revisions WHERE policy_seq = ? AND revision = ?`, policySequence, revision).Scan(&sequence)
-			if errors.Is(err, sql.ErrNoRows) {
+		var revisionSequence sql.NullInt64
+		var note string
+		switch change := change.(type) {
+		case *model.PublishSLAPolicyRequest:
+			note = change.Note
+			err := run.QueryRow(`SELECT seq FROM sla_policy_revisions WHERE policy_seq = ? AND revision = ?`, policySequence, change.Revision).Scan(&revisionSequence)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
 				return ErrNotFound
-			}
-			if err != nil {
+			case err != nil:
 				return err
-			}
-			if policy.PublishedRevision != nil && policy.PublishedRevision.Revision == revision {
+			case policy.PublishedRevision != nil && policy.PublishedRevision.Revision == change.Revision:
 				return ErrSLARevisionAlreadyInForce
 			}
-			revisionSequence = sequence
-		} else if policy.PublishedRevision == nil {
-			return ErrSLAPolicyNotPublished
+		case *model.WithdrawSLAPolicyRequest:
+			note = change.Note
+			if policy.PublishedRevision == nil {
+				return ErrSLAPolicyNotPublished
+			}
 		}
 		at := now()
 		if policy.LastPublication != nil && !at.After(policy.LastPublication.CreatedAt) {
@@ -274,41 +241,18 @@ func (s *Store) PublishSLAPolicy(boardID string, revision, expectedPublicationSe
 			// stepped back: keep them in order.
 			at = policy.LastPublication.CreatedAt.Add(time.Microsecond)
 		}
-		if _, err := run.Exec(
-			`INSERT INTO sla_policy_publications (policy_seq, revision_seq, published_by, note, created_at) VALUES (?, ?, ?, ?, ?)`,
-			policySequence, revisionSequence, publishedBy, note, at,
-		); err != nil {
-			return err
-		}
-		published, _, err = slaPolicyIn(run, boardID)
+		_, err = run.Exec(`INSERT INTO sla_policy_publications (policy_seq, revision_seq, published_by, note, created_at) VALUES (?, ?, ?, ?, ?)`,
+			policySequence, revisionSequence, publishedBy, note, at)
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return published, nil
 }
 
 // SLAPublicationsOfBoard is every publication and withdrawal of the board's
 // policy, oldest first: the history a ticket's governing revision is read
 // from. It is empty for a board with no policy.
 func (s *Store) SLAPublicationsOfBoard(boardID string) ([]model.SLAPolicyPublication, error) {
-	rows, err := s.db.Query(
-		`SELECT `+slaPublicationColumns+` FROM `+slaPublicationTables+`
-		 WHERE b.policy_seq = (SELECT seq FROM sla_policies WHERE board_id = ?) ORDER BY b.seq ASC`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	publications := []model.SLAPolicyPublication{}
-	for rows.Next() {
-		publication, err := scanSLAPublication(rows)
-		if err != nil {
-			return nil, err
-		}
-		publications = append(publications, publication)
-	}
-	return publications, rows.Err()
+	return queryAll(s.db, scanSLAPublication,
+		slaPublicationSelect+` WHERE b.policy_seq = (SELECT seq FROM sla_policies WHERE board_id = ?) ORDER BY b.seq ASC`, boardID)
 }
 
 // ============================ Tickets on a board ============================
@@ -322,8 +266,8 @@ type SLATicketOnBoard struct {
 	OpenedAt time.Time
 }
 
-const slaTicketOnBoardColumns = `t.card_id, t.requester_principal_id, t.channel, t.source_entity_type, t.source_entity_ref, t.created_at, t.updated_at,
-	p.board_id, GREATEST(t.created_at, p.created_at)`
+const slaTicketOnBoardSelect = `SELECT t.card_id, t.requester_principal_id, t.channel, t.source_entity_type, t.source_entity_ref, t.created_at, t.updated_at,
+	p.board_id, GREATEST(t.created_at, p.created_at) FROM tickets t JOIN placements p ON p.card_id = t.card_id`
 
 func scanSLATicketOnBoard(r scanner) (SLATicketOnBoard, error) {
 	var row SLATicketOnBoard
@@ -336,30 +280,11 @@ func scanSLATicketOnBoard(r scanner) (SLATicketOnBoard, error) {
 	return row, nil
 }
 
-func (s *Store) slaTicketsOnBoards(query string, arguments ...any) ([]SLATicketOnBoard, error) {
-	rows, err := s.db.Query(query, arguments...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	tickets := []SLATicketOnBoard{}
-	for rows.Next() {
-		ticket, err := scanSLATicketOnBoard(rows)
-		if err != nil {
-			return nil, err
-		}
-		tickets = append(tickets, ticket)
-	}
-	return tickets, rows.Err()
-}
-
 // SLATicketPlacementsOfCard is the card's ticket on every board the card
 // sits on, in board order. It is empty when the card is not a ticket or is
 // on no board.
 func (s *Store) SLATicketPlacementsOfCard(cardID string) ([]SLATicketOnBoard, error) {
-	return s.slaTicketsOnBoards(
-		`SELECT `+slaTicketOnBoardColumns+` FROM tickets t JOIN placements p ON p.card_id = t.card_id
-		 WHERE t.card_id = ? ORDER BY p.board_id`, cardID)
+	return queryAll(s.db, scanSLATicketOnBoard, slaTicketOnBoardSelect+` WHERE t.card_id = ? ORDER BY p.board_id`, cardID)
 }
 
 // CountSLATicketsOfBoard is how many tickets on the board were opened there
@@ -376,8 +301,7 @@ func (s *Store) CountSLATicketsOfBoard(boardID string, from, to time.Time) (int,
 // ListSLATicketsOfBoard is the board's tickets opened there at or after from
 // and before to, newest opened first, at most limit of them.
 func (s *Store) ListSLATicketsOfBoard(boardID string, from, to time.Time, limit int) ([]SLATicketOnBoard, error) {
-	return s.slaTicketsOnBoards(
-		`SELECT `+slaTicketOnBoardColumns+` FROM tickets t JOIN placements p ON p.card_id = t.card_id
+	return queryAll(s.db, scanSLATicketOnBoard, slaTicketOnBoardSelect+`
 		 WHERE p.board_id = ? AND GREATEST(t.created_at, p.created_at) >= ? AND GREATEST(t.created_at, p.created_at) < ?
 		 ORDER BY GREATEST(t.created_at, p.created_at) DESC, t.card_id ASC LIMIT ?`,
 		boardID, storedTime(from), storedTime(to), limit)
@@ -388,40 +312,49 @@ func (s *Store) ListSLATicketsOfBoard(boardID string, from, to time.Time, limit 
 const slaExportColumns = `seq, board_id, requested_by, opened_from, opened_to, format, state, error_code, error_detail,
 	created_at, started_at, finished_at, provenance, ticket_count, content_bytes, content_sha256`
 
-func scanSLAExport(r scanner) (*model.SLAExport, error) {
-	export := &model.SLAExport{}
+func scanSLAExport(r scanner) (model.SLAExport, error) {
+	var export model.SLAExport
 	var sequence int64
-	var format, state, errorCode, provenance string
 	var startedAt, finishedAt sql.NullTime
-	if err := r.Scan(&sequence, &export.BoardID, &export.RequestedBy, &export.Window.From, &export.Window.To, &format, &state, &errorCode, &export.ErrorDetail,
+	var provenance string
+	if err := r.Scan(&sequence, &export.BoardID, &export.RequestedBy, &export.Window.From, &export.Window.To, &export.Format, &export.State, &export.ErrorCode, &export.ErrorDetail,
 		&export.CreatedAt, &startedAt, &finishedAt, &provenance, &export.TicketCount, &export.ContentBytes, &export.ContentSHA256); err != nil {
-		return nil, err
+		return export, err
 	}
 	export.ID = postgresstorage.FormatRecordID(SLAExportIDPrefix, sequence)
-	export.Format, export.State, export.ErrorCode = model.SLAExportFormat(format), model.SLAExportState(state), model.SLAExportErrorCode(errorCode)
 	if startedAt.Valid {
-		at := startedAt.Time.UTC()
-		export.StartedAt = &at
+		export.StartedAt = &startedAt.Time
 	}
 	if finishedAt.Valid {
-		at := finishedAt.Time.UTC()
-		export.FinishedAt = &at
+		export.FinishedAt = &finishedAt.Time
 	}
 	if provenance != "" {
 		export.Provenance = &model.SLAReportProvenance{}
 		if err := json.Unmarshal([]byte(provenance), export.Provenance); err != nil {
-			return nil, fmt.Errorf("reading the stored provenance of %s: %w", export.ID, err)
+			return export, fmt.Errorf("reading the stored provenance of %s: %w", export.ID, err)
 		}
 	}
 	return export, nil
 }
 
+// oneSLAExport is the export job the statement answers, or ErrNotFound.
+func oneSLAExport(run executor, statement string, arguments ...any) (*model.SLAExport, error) {
+	export, err := scanSLAExport(run.QueryRow(statement, arguments...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &export, nil
+}
+
 // CreateSLAExport records an export job as queued.
 func (s *Store) CreateSLAExport(boardID, requestedBy string, window model.SLAWindow, format model.SLAExportFormat) (*model.SLAExport, error) {
-	return scanSLAExport(s.db.QueryRow(
+	return oneSLAExport(s.db,
 		`INSERT INTO sla_exports (board_id, requested_by, opened_from, opened_to, format, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 		 RETURNING `+slaExportColumns,
-		boardID, requestedBy, storedTime(window.From), storedTime(window.To), string(format), string(model.SLAExportQueued), now()))
+		boardID, requestedBy, storedTime(window.From), storedTime(window.To), format, model.SLAExportQueued, now())
 }
 
 func slaExportSequence(exportID string) (int64, error) {
@@ -438,35 +371,15 @@ func (s *Store) GetSLAExport(exportID string) (*model.SLAExport, error) {
 	if err != nil {
 		return nil, err
 	}
-	export, err := scanSLAExport(s.db.QueryRow(`SELECT `+slaExportColumns+` FROM sla_exports WHERE seq = ?`, sequence))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return export, err
+	return oneSLAExport(s.db, `SELECT `+slaExportColumns+` FROM sla_exports WHERE seq = ?`, sequence)
 }
 
 // ListSLAExportsOfBoard is the board's export jobs, newest first, at most
 // limit of them. A requestedBy narrows them to one person's.
 func (s *Store) ListSLAExportsOfBoard(boardID, requestedBy string, limit int) ([]model.SLAExport, error) {
-	query, arguments := `SELECT `+slaExportColumns+` FROM sla_exports WHERE board_id = ?`, []any{boardID}
-	if requestedBy != "" {
-		query += ` AND requested_by = ?`
-		arguments = append(arguments, requestedBy)
-	}
-	rows, err := s.db.Query(query+` ORDER BY seq DESC LIMIT ?`, append(arguments, limit)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	exports := []model.SLAExport{}
-	for rows.Next() {
-		export, err := scanSLAExport(rows)
-		if err != nil {
-			return nil, err
-		}
-		exports = append(exports, *export)
-	}
-	return exports, rows.Err()
+	return queryAll(s.db, scanSLAExport,
+		`SELECT `+slaExportColumns+` FROM sla_exports WHERE board_id = ? AND (? = '' OR requested_by = ?) ORDER BY seq DESC LIMIT ?`,
+		boardID, requestedBy, requestedBy, limit)
 }
 
 // moveSLAExport makes one change of state on a job that is still in one of
@@ -478,15 +391,13 @@ func (s *Store) moveSLAExport(exportID string, from []model.SLAExportState, assi
 	if err != nil {
 		return nil, false, err
 	}
-	states := make([]string, len(from))
-	for index, state := range from {
-		states[index] = string(state)
-	}
 	arguments = append(arguments, sequence)
-	arguments = append(arguments, anySlice(states)...)
-	export, err = scanSLAExport(s.db.QueryRow(
-		`UPDATE sla_exports SET `+assignments+` WHERE seq = ? AND state IN (`+placeholders(len(states))+`) RETURNING `+slaExportColumns, arguments...))
-	if errors.Is(err, sql.ErrNoRows) {
+	for _, state := range from {
+		arguments = append(arguments, state)
+	}
+	export, err = oneSLAExport(s.db,
+		`UPDATE sla_exports SET `+assignments+` WHERE seq = ? AND state IN (`+placeholders(len(from))+`) RETURNING `+slaExportColumns, arguments...)
+	if errors.Is(err, ErrNotFound) {
 		export, err = s.GetSLAExport(exportID)
 		return export, false, err
 	}
@@ -495,8 +406,7 @@ func (s *Store) moveSLAExport(exportID string, from []model.SLAExportState, assi
 
 // StartSLAExport marks a queued job running.
 func (s *Store) StartSLAExport(exportID string) (*model.SLAExport, bool, error) {
-	return s.moveSLAExport(exportID, []model.SLAExportState{model.SLAExportQueued},
-		`state = ?, started_at = ?`, string(model.SLAExportRunning), now())
+	return s.moveSLAExport(exportID, []model.SLAExportState{model.SLAExportQueued}, `state = ?, started_at = ?`, model.SLAExportRunning, now())
 }
 
 // CompleteSLAExport stores a running job's content and what it was computed
@@ -510,14 +420,13 @@ func (s *Store) CompleteSLAExport(exportID string, provenance model.SLAReportPro
 	}
 	return s.moveSLAExport(exportID, []model.SLAExportState{model.SLAExportRunning},
 		`state = ?, finished_at = ?, provenance = ?, ticket_count = ?, content = ?, content_bytes = ?, content_sha256 = ?`,
-		string(model.SLAExportCompleted), now(), string(encoded), ticketCount, content, int64(len(content)), contentSHA256)
+		model.SLAExportCompleted, now(), string(encoded), ticketCount, content, int64(len(content)), contentSHA256)
 }
 
 // FailSLAExport ends a queued or running job with the reason.
 func (s *Store) FailSLAExport(exportID string, code model.SLAExportErrorCode, detail string) (*model.SLAExport, bool, error) {
 	return s.moveSLAExport(exportID, []model.SLAExportState{model.SLAExportQueued, model.SLAExportRunning},
-		`state = ?, finished_at = ?, error_code = ?, error_detail = ?`,
-		string(model.SLAExportFailed), now(), string(code), detail)
+		`state = ?, finished_at = ?, error_code = ?, error_detail = ?`, model.SLAExportFailed, now(), code, detail)
 }
 
 // SLAExportContent is a completed job's content. A job that is missing, or
@@ -528,7 +437,7 @@ func (s *Store) SLAExportContent(exportID string) ([]byte, error) {
 		return nil, err
 	}
 	var content []byte
-	err = s.db.QueryRow(`SELECT content FROM sla_exports WHERE seq = ? AND state = ?`, sequence, string(model.SLAExportCompleted)).Scan(&content)
+	err = s.db.QueryRow(`SELECT content FROM sla_exports WHERE seq = ? AND state = ?`, sequence, model.SLAExportCompleted).Scan(&content)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && content == nil) {
 		return nil, ErrNotFound
 	}

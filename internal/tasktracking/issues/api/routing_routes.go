@@ -32,31 +32,21 @@ import (
 
 const routingActivationEntityTagPrefix = "routing-activation-"
 
-// The default and the most rows one page of decisions, holds or ended claims
-// answers.
-const (
-	defaultRoutingPageLimit = 50
-	maximumRoutingPageLimit = 200
-)
-
-func routingPageLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
+// pageLimit reads ?limit=: model.DefaultPageLimit when absent, and 400 above
+// model.MaximumPageLimit.
+func pageLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
 	limit, err := optionalNonNegativeIntegerParameter(r, "limit")
-	if err != nil {
+	switch {
+	case err != nil:
 		writeError(w, http.StatusBadRequest, err.Error())
 		return 0, false
-	}
-	switch {
 	case limit == 0:
-		return defaultRoutingPageLimit, true
-	case limit > maximumRoutingPageLimit:
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("limit is at most %d, got %d", maximumRoutingPageLimit, limit))
+		return model.DefaultPageLimit, true
+	case limit > model.MaximumPageLimit:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("limit is at most %d, got %d", model.MaximumPageLimit, limit))
 		return 0, false
 	}
 	return limit, true
-}
-
-func splitPathAfter(path, prefix string) []string {
-	return strings.Split(strings.TrimPrefix(path, prefix), "/")
 }
 
 // routingActor names who made a change for the records of duty and routing:
@@ -78,7 +68,7 @@ func (a *API) boardRoutingNow(boardID string) (*model.BoardRouting, error) {
 	if err != nil {
 		return nil, err
 	}
-	enabled := a.supportRoutingEnabled()
+	enabled := a.supportRouting.on()
 	return &model.BoardRouting{
 		BoardID: boardID, Enabled: enabled, Policy: policy,
 		Routes: enabled && policy != nil && policy.ActiveRevision != nil,
@@ -333,7 +323,7 @@ func (a *API) simulateBoardRouting(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) boardRoutingDecisions(w http.ResponseWriter, r *http.Request) {
 	boardID := r.PathValue("board")
-	limit, ok := routingPageLimit(w, r)
+	limit, ok := pageLimit(w, r)
 	if !ok {
 		return
 	}
@@ -352,7 +342,7 @@ func (a *API) boardRoutingDecisions(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) boardRoutingHolds(w http.ResponseWriter, r *http.Request) {
 	boardID := r.PathValue("board")
-	limit, ok := routingPageLimit(w, r)
+	limit, ok := pageLimit(w, r)
 	if !ok {
 		return
 	}
@@ -462,7 +452,7 @@ func (a *API) cardRouting(w http.ResponseWriter, r *http.Request) {
 	if !requireRoutingReaderOnBoard(w, r, boardID) {
 		return
 	}
-	limit, ok := routingPageLimit(w, r)
+	limit, ok := pageLimit(w, r)
 	if !ok {
 		return
 	}

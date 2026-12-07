@@ -23,7 +23,7 @@ import (
 // Three things must each say yes before a card is routed, and each is off
 // until someone turns it on:
 //
-//  1. The server's switch (SupportRouting.Enabled). Off, every duty and
+//  1. The server's switch (Switch.Enabled). Off, every duty and
 //     routing route answers 503 and a card arriving on any board gets what it
 //     got before: the tag rule, the assignment pool, the default.
 //  2. The board's policy: an administrator of the board activated one of its
@@ -37,23 +37,6 @@ import (
 // never tried in place of one that could not be read: that would hand a card
 // to the fallback group because the first group could not be listed.
 
-// SupportRouting is the server's switch for duty and routing.
-type SupportRouting struct {
-	// Enabled is read on every request, so the switch takes effect at once.
-	Enabled func() bool
-	// SettingName is what an administrator turns on, named in the refusal.
-	SettingName string
-}
-
-// SetSupportRouting gives the API the server's switch. Until it is called
-// duty and routing are off.
-func (a *API) SetSupportRouting(supportRouting SupportRouting) {
-	if supportRouting.Enabled == nil {
-		panic("issues: SetSupportRouting needs Enabled; leave it uncalled to keep duty and routing off")
-	}
-	a.supportRouting = &supportRouting
-}
-
 // SetClock replaces the clock duty and routing read. A claim counts by the
 // time since its last heartbeat, so a test moves the clock instead of
 // sleeping.
@@ -66,26 +49,8 @@ func (a *API) clock() time.Time {
 	return time.Now()
 }
 
-func (a *API) supportRoutingEnabled() bool {
-	return a.supportRouting != nil && a.supportRouting.Enabled()
-}
-
 func writeCoded(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"code": code, "error": message})
-}
-
-// requireSupportRouting answers 503 when the server's switch is off.
-func (a *API) requireSupportRouting(w http.ResponseWriter) bool {
-	if a.supportRoutingEnabled() {
-		return true
-	}
-	setting := "the server's support routing setting"
-	if a.supportRouting != nil && a.supportRouting.SettingName != "" {
-		setting = a.supportRouting.SettingName
-	}
-	writeCoded(w, http.StatusServiceUnavailable, "support_routing_off",
-		"support duty and routing are off on this server; an administrator turns on "+setting)
-	return false
 }
 
 // exclusionFromBoard says why a principal may not be given this board's
@@ -351,7 +316,7 @@ var errRoutingNotActive = errors.New("this board has no active routing policy")
 // boardRoutes reports whether cards on the board are routed by a policy now,
 // and the policy when they are.
 func (a *API) boardRoutes(boardID string) (*model.RoutingPolicy, bool, error) {
-	if !a.supportRoutingEnabled() {
+	if !a.supportRouting.on() {
 		return nil, false, nil
 	}
 	policy, err := a.store.RoutingPolicyOfBoard(boardID)
@@ -526,7 +491,7 @@ func (a *API) routeArrival(cardID, boardID, arrivalEventID, actor string) (bool,
 // nothing else would look at it again. The release has already happened, so a
 // failure here is logged for the operator and does not fail it.
 func (a *API) routeUnheldCard(cardID, unheldEventID, actor string) {
-	if !a.supportRoutingEnabled() {
+	if !a.supportRouting.on() {
 		return
 	}
 	boardIDs, err := a.boardIDsOfCard(cardID)

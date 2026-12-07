@@ -55,7 +55,7 @@ func newSLAHarness(t *testing.T) *slaHarness {
 	t.Cleanup(issues.WaitForMessageTriggers)
 	t.Cleanup(issues.WaitForSLAExports)
 	issues.SetPrincipalEnforcement(api.PrincipalEnforcement{Grants: harness.grants})
-	issues.SetSLA(api.SLA{Enabled: func() bool { return harness.slaEnabled }, SettingName: "issues.sla.enabled"})
+	issues.SetSLA(api.Switch{Enabled: func() bool { return harness.slaEnabled }, SettingName: "issues.sla.enabled"})
 	issues.SetClock(func() time.Time { return time.Now().Add(harness.offset) })
 	harness.issues = issues
 	harness.handler = callerFromTestHeaders(issues.Handler())
@@ -794,6 +794,12 @@ func TestAnExportIsCollectedAndHandedBackUnderItsRequestersAuthority(t *testing.
 	h.must(200, asPrincipal(viewer), "GET", exportsPath, nil, "", &mine)
 	if len(mine) != 2 || mine[0].ID != asJSON.ID {
 		t.Errorf("the requester's own exports, newest first: %+v", mine)
+	}
+	// The internal service, whom nothing narrows, is listed the board's.
+	var boards []model.SLAExport
+	h.must(200, asService, "GET", exportsPath, nil, "", &boards)
+	if len(boards) != 2 || boards[0].ID != asJSON.ID {
+		t.Errorf("the board's exports, as the internal service: %+v", boards)
 	}
 	h.must(404, asPrincipal(viewer), "GET", "/sla-exports/sla_export_999999", nil, "", nil)
 	h.must(404, asPrincipal(viewer), "GET", "/sla-exports/"+accepted.ID+"/rows", nil, "", nil)

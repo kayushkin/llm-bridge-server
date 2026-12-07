@@ -9,8 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,68 +24,11 @@ import (
 )
 
 // Contractual SLA: how a ticket stands against the policy its board had
-// published when the ticket was opened there.
-//
-// Three things decide whether anything here is computed, and all three
-// default to nothing:
-//
-//  1. The server's switch (SLA.Enabled). Off, every SLA route but the read
-//     of a board's policy answers 503 `sla_off`.
-//  2. A published revision. A board has no SLA until a person who
-//     administers it publishes one, and a ticket opened before that, or
-//     while the policy was withdrawn, is never governed.
-//  3. A target. A ticket whose priority the governing revision promises
-//     nothing gets no deadline: `no_target`, with the reason.
-//
-// Nothing here writes to a card, an event, an assignment or a ticket, and
-// nothing here stores a deadline. Every answer is worked out at the read
-// from four owners, each asked for what it owns and joined by its own id:
-// the ticket and its placement (this store), the card's events (this
-// store), the card's priority (the issue's content) and, for an export, who
-// may view the board (principal-store and grant-store).
-//
-// Which revision governs is derived, not stored: the newest publication at
-// or before the moment the card was both a ticket and on the board. A
-// publication is never changed or deleted, so that answer never changes, and
-// a new publication moves no deadline that already exists.
-
-// SLA is the server's switch for contractual SLA.
-type SLA struct {
-	// Enabled is read at each request.
-	Enabled func() bool
-	// SettingName is what an operator turns on, named in the refusal.
-	SettingName string
-}
-
-// SetSLA gives the API the server's switch. Until it is called the SLA
-// routes answer 503.
-func (a *API) SetSLA(sla SLA) {
-	if sla.Enabled == nil {
-		panic("issues: SetSLA needs Enabled; leave it uncalled to keep SLA off")
-	}
-	a.sla = &sla
-}
-
-func (a *API) slaEnabled() bool {
-	return a.sla != nil && a.sla.Enabled()
-}
-
-func (a *API) slaSettingName() string {
-	if a.sla != nil && a.sla.SettingName != "" {
-		return a.sla.SettingName
-	}
-	return "the server's SLA setting"
-}
-
-// requireSLA answers 503 when the server's switch is off.
-func (a *API) requireSLA(w http.ResponseWriter) bool {
-	if a.slaEnabled() {
-		return true
-	}
-	writeCoded(w, http.StatusServiceUnavailable, "sla_off",
-		"contractual SLA is off on this server; an administrator turns on "+a.slaSettingName())
-	return false
-}
+// published when the ticket was opened there. Nothing here writes to a card,
+// an event, an assignment or a ticket, and nothing here stores a deadline:
+// every answer is worked out at the read from the ticket, the card's events,
+// the card's priority and the publication that governs it. The README's
+// "Contractual SLA" says what each answer means.
 
 // WaitForSLAExports returns when every export job this process started has
 // ended. A test calls it instead of polling.
@@ -118,16 +62,22 @@ type slaBoardReading struct {
 	policyID string
 	// publications is the policy's history, oldest first.
 	publications []model.SLAPolicyPublication
-	revisions    map[string]*model.SLAPolicyRevision
-	calendars    map[string]*slatiming.Calendar
+	// revisions holds each revision read so far, by id.
+	revisions map[string]slaRevisionReading
 	// ladder and hours are the board's own operational timing, read beside
 	// the SLA and never mixed into it.
 	ladder *model.PriorityLadder
 	hours  *model.BusinessHours
 }
 
+// slaRevisionReading is a revision with its calendar compiled.
+type slaRevisionReading struct {
+	revision *model.SLAPolicyRevision
+	calendar *slatiming.Calendar
+}
+
 func (a *API) readSLABoard(boardID string) (*slaBoardReading, error) {
-	reading := &slaBoardReading{boardID: boardID, revisions: map[string]*model.SLAPolicyRevision{}, calendars: map[string]*slatiming.Calendar{}}
+	reading := &slaBoardReading{boardID: boardID, revisions: map[string]slaRevisionReading{}}
 	board, err := a.store.GetBoard(boardID)
 	if err != nil {
 		return nil, err
@@ -166,23 +116,23 @@ func (reading *slaBoardReading) governingPublication(openedAt time.Time) *model.
 	return governing
 }
 
-// revisionAndCalendar reads a revision and compiles its calendar, once.
-func (a *API) revisionAndCalendar(reading *slaBoardReading, revisionID string) (*model.SLAPolicyRevision, *slatiming.Calendar, error) {
-	if revision, read := reading.revisions[revisionID]; read {
-		return revision, reading.calendars[revisionID], nil
+// revision reads a revision and compiles its calendar, once a request.
+func (a *API) revision(reading *slaBoardReading, revisionID string) (slaRevisionReading, error) {
+	if read, found := reading.revisions[revisionID]; found {
+		return read, nil
 	}
 	revision, err := a.store.GetSLAPolicyRevisionByID(revisionID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading %s: %w", revisionID, err)
+		return slaRevisionReading{}, fmt.Errorf("reading %s: %w", revisionID, err)
 	}
 	calendar, err := slatiming.CompileCalendar(revision.Definition.Calendar)
 	if err != nil {
 		// A stored definition was valid when it was written, so this is the
 		// zone database having lost its zone. No deadline is made up.
-		return nil, nil, fmt.Errorf("%s cannot be read: %w", revisionID, err)
+		return slaRevisionReading{}, fmt.Errorf("%s cannot be read: %w", revisionID, err)
 	}
-	reading.revisions[revisionID], reading.calendars[revisionID] = revision, calendar
-	return revision, calendar, nil
+	reading.revisions[revisionID] = slaRevisionReading{revision, calendar}
+	return reading.revisions[revisionID], nil
 }
 
 // ============================ One ticket's standing ============================
@@ -259,10 +209,11 @@ func (a *API) ticketSLAOf(reading *slaBoardReading, ticket db.SLATicketOnBoard, 
 		standing.NotGovernedReason = model.SLANotGovernedNoPolicyPublished
 		return standing, nil
 	}
-	revision, calendar, err := a.revisionAndCalendar(reading, publication.RevisionID)
+	governing, err := a.revision(reading, publication.RevisionID)
 	if err != nil {
 		return standing, err
 	}
+	revision := governing.revision
 	standing.Governed = true
 	standing.PolicyRevisionID, standing.PolicyRevision, standing.PublicationID = revision.ID, revision.Revision, publication.ID
 	startedAt, startEvidence, startEventID := slaStartOf(ticket, events)
@@ -270,7 +221,7 @@ func (a *API) ticketSLAOf(reading *slaBoardReading, ticket db.SLATicketOnBoard, 
 	standing.PriorityValue = priority
 
 	result := slatiming.Compute(slatiming.Input{
-		Definition: revision.Definition, Calendar: calendar, BoardID: ticket.BoardID, Events: events,
+		Definition: revision.Definition, Calendar: governing.calendar, BoardID: ticket.BoardID, Events: events,
 		StartedAt: startedAt, StartEventID: startEventID, RequesterPrincipalID: ticket.Ticket.RequesterPrincipalID,
 		PriorityValue: priority, NoPriorityReason: noPriorityReason, Now: asOf,
 	})
@@ -334,7 +285,7 @@ func newSLAReportTotals() model.SLAReportTotals {
 // computed from.
 func slaReportOf(reading *slaBoardReading, window model.SLAWindow, asOf time.Time, standings []model.TicketSLA) model.SLAReport {
 	report := model.SLAReport{
-		Provenance: model.SLAReportProvenance{BoardID: reading.boardID, AsOf: asOf, Window: window, PolicyID: reading.policyID, PolicyRevisionIDs: []string{}},
+		Provenance: model.SLAReportProvenance{BoardID: reading.boardID, AsOf: asOf, Window: window, PolicyID: reading.policyID},
 		Totals:     newSLAReportTotals(), Tickets: standings,
 	}
 	revisionIDs := map[string]bool{}
@@ -360,10 +311,7 @@ func slaReportOf(reading *slaBoardReading, window model.SLAWindow, asOf time.Tim
 			report.Totals.WithEvidenceGaps++
 		}
 	}
-	for revisionID := range revisionIDs {
-		report.Provenance.PolicyRevisionIDs = append(report.Provenance.PolicyRevisionIDs, revisionID)
-	}
-	sort.Strings(report.Provenance.PolicyRevisionIDs)
+	report.Provenance.PolicyRevisionIDs = slices.Sorted(maps.Keys(revisionIDs))
 	return report
 }
 
@@ -412,38 +360,26 @@ func (a *API) startSLAExport(exportID string) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				log.Printf("[issues-sla] ERROR export %s panicked: %v", exportID, recovered)
-				a.failSLAExport(exportID, model.SLAExportSourceUnavailable, fmt.Sprintf("the export stopped on a fault in this server: %v", recovered))
+				a.failSLAExport(exportID, slaExportFailure{model.SLAExportSourceUnavailable, fmt.Sprintf("the export stopped on a fault in this server: %v", recovered)})
 			}
 		}()
 		a.runSLAExport(exportID)
 	}()
 }
 
-func (a *API) failSLAExport(exportID string, code model.SLAExportErrorCode, detail string) {
-	if _, _, err := a.store.FailSLAExport(exportID, code, detail); err != nil {
-		log.Printf("[issues-sla] ERROR export %s failed (%s: %s) and that could not be recorded: %v", exportID, code, detail, err)
+// slaExportFailure is why a job ended without content.
+type slaExportFailure struct {
+	code   model.SLAExportErrorCode
+	detail string
+}
+
+func (a *API) failSLAExport(exportID string, failure slaExportFailure) {
+	if _, _, err := a.store.FailSLAExport(exportID, failure.code, failure.detail); err != nil {
+		log.Printf("[issues-sla] ERROR export %s failed (%s: %s) and that could not be recorded: %v", exportID, failure.code, failure.detail, err)
 	}
 }
 
-// slaExportAuthority says whether the person who asked for an export may
-// view the board now. It is asked when the rows are collected, not when the
-// job was accepted: a grant taken away in between takes the export with it.
-func (a *API) slaExportAuthority(requestedBy, boardID string) (code model.SLAExportErrorCode, detail string) {
-	access, administrator, refusal := a.boardAccessOfPrincipal(requestedBy)
-	switch {
-	case refusal != nil && refusal.Status == http.StatusBadGateway:
-		return model.SLAExportAuthorityUnknown, refusal.Message
-	case refusal != nil:
-		return model.SLAExportRefusedAuthority, refusal.Message
-	case administrator:
-		return "", ""
-	case access.LevelOn(boardID) < BoardAccessView:
-		return model.SLAExportRefusedAuthority, fmt.Sprintf("%s may not view board %s", requestedBy, boardID)
-	}
-	return "", ""
-}
-
-// runSLAExport collects and stores one job's content. Every way it can end
+// runSLAExport starts one queued job and collects it. Every way it can end
 // is written to the job.
 func (a *API) runSLAExport(exportID string) {
 	export, started, err := a.store.StartSLAExport(exportID)
@@ -454,37 +390,47 @@ func (a *API) runSLAExport(exportID string) {
 	if !started {
 		return
 	}
-	if !a.slaEnabled() {
-		a.failSLAExport(exportID, model.SLAExportSwitchedOff, "contractual SLA was switched off on this server before the rows were collected")
-		return
+	if failure := a.collectSLAExport(export); failure != nil {
+		a.failSLAExport(exportID, *failure)
+	}
+}
+
+// collectSLAExport stores a started job's content, or says why it could not.
+// Who may view the board is asked now, not when the job was accepted: a grant
+// taken away in between takes the export with it.
+func (a *API) collectSLAExport(export *model.SLAExport) *slaExportFailure {
+	if !a.sla.on() {
+		return &slaExportFailure{model.SLAExportSwitchedOff, "contractual SLA was switched off on this server before the rows were collected"}
 	}
 	if _, err := a.store.GetBoard(export.BoardID); err != nil {
-		a.failSLAExport(exportID, model.SLAExportSourceUnavailable, fmt.Sprintf("reading board %s: %v", export.BoardID, err))
-		return
+		return &slaExportFailure{model.SLAExportSourceUnavailable, fmt.Sprintf("reading board %s: %v", export.BoardID, err)}
 	}
-	if code, detail := a.slaExportAuthority(export.RequestedBy, export.BoardID); code != "" {
-		a.failSLAExport(exportID, code, detail)
-		return
+	access, administrator, refusal := a.boardAccessOfPrincipal(export.RequestedBy)
+	switch {
+	case refusal != nil && refusal.Status == http.StatusBadGateway:
+		return &slaExportFailure{model.SLAExportAuthorityUnknown, refusal.Message}
+	case refusal != nil:
+		return &slaExportFailure{model.SLAExportRefusedAuthority, refusal.Message}
+	case !administrator && access.LevelOn(export.BoardID) < BoardAccessView:
+		return &slaExportFailure{model.SLAExportRefusedAuthority, fmt.Sprintf("%s may not view board %s", export.RequestedBy, export.BoardID)}
 	}
 	report, err := a.slaReportOfWindow(export.BoardID, export.Window, model.MaximumSLAExportTickets, a.clock().UTC())
 	var tooLarge *errSLAWindowTooLarge
 	switch {
 	case errors.As(err, &tooLarge):
-		a.failSLAExport(exportID, model.SLAExportTooManyTickets, err.Error())
-		return
+		return &slaExportFailure{model.SLAExportTooManyTickets, err.Error()}
 	case err != nil:
-		a.failSLAExport(exportID, model.SLAExportSourceUnavailable, err.Error())
-		return
+		return &slaExportFailure{model.SLAExportSourceUnavailable, err.Error()}
 	}
-	content, err := slaExportContent(export.Format, report)
+	content, err := slaExportContentOf(export.Format, report)
 	if err != nil {
-		a.failSLAExport(exportID, model.SLAExportSourceUnavailable, "writing the content: "+err.Error())
-		return
+		return &slaExportFailure{model.SLAExportSourceUnavailable, "writing the content: " + err.Error()}
 	}
 	digest := sha256.Sum256(content)
-	if _, _, err := a.store.CompleteSLAExport(exportID, report.Provenance, len(report.Tickets), content, hex.EncodeToString(digest[:])); err != nil {
-		a.failSLAExport(exportID, model.SLAExportSourceUnavailable, "storing the content: "+err.Error())
+	if _, _, err := a.store.CompleteSLAExport(export.ID, report.Provenance, len(report.Tickets), content, hex.EncodeToString(digest[:])); err != nil {
+		return &slaExportFailure{model.SLAExportSourceUnavailable, "storing the content: " + err.Error()}
 	}
+	return nil
 }
 
 // slaExportAsRead is a job as a reader sees it now. One still unfinished
@@ -500,7 +446,7 @@ func (a *API) slaExportAsRead(export *model.SLAExport) (*model.SLAExport, error)
 	return failed, err
 }
 
-func slaExportContent(format model.SLAExportFormat, report *model.SLAReport) ([]byte, error) {
+func slaExportContentOf(format model.SLAExportFormat, report *model.SLAReport) ([]byte, error) {
 	switch format {
 	case model.SLAExportFormatJSON:
 		return json.Marshal(report)
@@ -510,106 +456,144 @@ func slaExportContent(format model.SLAExportFormat, report *model.SLAReport) ([]
 	return nil, fmt.Errorf("format %q is not one an export is written as", format)
 }
 
+// slaCSVColumn is one column of an export written as CSV: its header and how
+// one ticket's cell is written. A row is ids, states, times and counts: never
+// a card's title or body, a name or an address.
+type slaCSVColumn struct {
+	header string
+	cell   func(model.TicketSLA) string
+}
+
+func csvTime(at *time.Time) string {
+	if at == nil {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339Nano)
+}
+
+func csvSeconds(seconds float64) string { return strconv.FormatFloat(seconds, 'f', -1, 64) }
+
+func formatInt64(value int64) string { return strconv.FormatInt(value, 10) }
+
+// csvOptional writes a value that may be absent as empty when it is.
+func csvOptional[T any](value *T, write func(T) string) string {
+	if value == nil {
+		return ""
+	}
+	return write(*value)
+}
+
+// csvWords writes a list of words separated by spaces.
+func csvWords[T any](values []T, word func(T) string) string {
+	words := make([]string, len(values))
+	for index, value := range values {
+		words[index] = word(value)
+	}
+	return strings.Join(words, " ")
+}
+
+// governedOnly writes a cell only for a governed ticket.
+func governedOnly(cell func(model.TicketSLA) string) func(model.TicketSLA) string {
+	return func(ticket model.TicketSLA) string {
+		if !ticket.Governed {
+			return ""
+		}
+		return cell(ticket)
+	}
+}
+
+// Each writes one milestone's cell, empty when the ticket has no such
+// milestone.
+func firstResponseCell(cell func(model.SLAMilestone) string) func(model.TicketSLA) string {
+	return func(ticket model.TicketSLA) string { return csvOptional(ticket.FirstResponse, cell) }
+}
+
+func resolutionCell(cell func(model.SLAMilestone) string) func(model.TicketSLA) string {
+	return func(ticket model.TicketSLA) string { return csvOptional(ticket.Resolution, cell) }
+}
+
+func operationalCell(cell func(model.SLAOperationalTiming) string) func(model.TicketSLA) string {
+	return func(ticket model.TicketSLA) string { return csvOptional(ticket.Operational, cell) }
+}
+
+var (
+	milestoneState          = func(m model.SLAMilestone) string { return string(m.State) }
+	milestoneNoTargetReason = func(m model.SLAMilestone) string { return string(m.NoTargetReason) }
+	milestoneTargetSeconds  = func(m model.SLAMilestone) string { return csvOptional(m.TargetSeconds, formatInt64) }
+	milestoneCountedSeconds = func(m model.SLAMilestone) string { return csvSeconds(m.CountedSeconds) }
+	milestoneDueAt          = func(m model.SLAMilestone) string { return csvTime(m.DueAt) }
+	milestoneReachedAt      = func(m model.SLAMilestone) string { return csvTime(m.ReachedAt) }
+	milestoneReachedBy      = func(m model.SLAMilestone) string { return m.ReachedByEventID }
+)
+
 // slaExportCSVColumns are the columns of an export written as CSV, in order.
-// A row is ids, states, times and counts: never a card's title or body, a
-// name or an address.
-var slaExportCSVColumns = []string{
-	"card_id", "board_id", "requester_principal_id", "channel", "opened_at",
-	"governed", "not_governed_reason", "policy_revision_id", "policy_revision", "publication_id",
-	"started_at", "start_evidence", "start_event_id", "priority_value",
-	"first_response_state", "first_response_no_target_reason", "first_response_target_seconds", "first_response_counted_seconds",
-	"first_response_due_at", "first_response_reached_at", "first_response_reached_by_event_id",
-	"resolution_state", "resolution_no_target_reason", "resolution_cycle", "resolution_target_seconds", "resolution_counted_seconds",
-	"resolution_due_at", "resolution_reached_at", "resolution_reached_by_event_id", "resolution_paused_since", "resolution_pause_reasons",
-	"reopen_count", "earlier_resolution_cycle_states", "evidence_gaps", "events_recorded_through",
-	"operational_clock_state", "operational_elapsed_seconds", "operational_budget_clock_seconds", "operational_waiting_seconds",
-	"operational_logged_seconds", "operational_budget_seconds", "operational_over_budget",
+var slaExportCSVColumns = []slaCSVColumn{
+	{"card_id", func(t model.TicketSLA) string { return t.CardID }},
+	{"board_id", func(t model.TicketSLA) string { return t.BoardID }},
+	{"requester_principal_id", func(t model.TicketSLA) string { return t.RequesterPrincipalID }},
+	{"channel", func(t model.TicketSLA) string { return string(t.Channel) }},
+	{"opened_at", func(t model.TicketSLA) string { return csvTime(&t.OpenedAt) }},
+	{"governed", func(t model.TicketSLA) string { return strconv.FormatBool(t.Governed) }},
+	{"not_governed_reason", func(t model.TicketSLA) string { return string(t.NotGovernedReason) }},
+	{"policy_revision_id", func(t model.TicketSLA) string { return t.PolicyRevisionID }},
+	{"policy_revision", governedOnly(func(t model.TicketSLA) string { return formatInt64(t.PolicyRevision) })},
+	{"publication_id", func(t model.TicketSLA) string { return t.PublicationID }},
+	{"started_at", func(t model.TicketSLA) string { return csvTime(t.StartedAt) }},
+	{"start_evidence", func(t model.TicketSLA) string { return string(t.StartEvidence) }},
+	{"start_event_id", func(t model.TicketSLA) string { return t.StartEventID }},
+	{"priority_value", func(t model.TicketSLA) string { return csvOptional(t.PriorityValue, strconv.Itoa) }},
+	{"first_response_state", firstResponseCell(milestoneState)},
+	{"first_response_no_target_reason", firstResponseCell(milestoneNoTargetReason)},
+	{"first_response_target_seconds", firstResponseCell(milestoneTargetSeconds)},
+	{"first_response_counted_seconds", firstResponseCell(milestoneCountedSeconds)},
+	{"first_response_due_at", firstResponseCell(milestoneDueAt)},
+	{"first_response_reached_at", firstResponseCell(milestoneReachedAt)},
+	{"first_response_reached_by_event_id", firstResponseCell(milestoneReachedBy)},
+	{"resolution_state", resolutionCell(milestoneState)},
+	{"resolution_no_target_reason", resolutionCell(milestoneNoTargetReason)},
+	{"resolution_cycle", resolutionCell(func(m model.SLAMilestone) string { return strconv.Itoa(m.Cycle) })},
+	{"resolution_target_seconds", resolutionCell(milestoneTargetSeconds)},
+	{"resolution_counted_seconds", resolutionCell(milestoneCountedSeconds)},
+	{"resolution_due_at", resolutionCell(milestoneDueAt)},
+	{"resolution_reached_at", resolutionCell(milestoneReachedAt)},
+	{"resolution_reached_by_event_id", resolutionCell(milestoneReachedBy)},
+	{"resolution_paused_since", resolutionCell(func(m model.SLAMilestone) string { return csvTime(m.PausedSince) })},
+	{"resolution_pause_reasons", resolutionCell(func(m model.SLAMilestone) string {
+		return csvWords(m.PauseReasons, func(reason model.SLAPauseReason) string { return string(reason) })
+	})},
+	{"reopen_count", governedOnly(func(t model.TicketSLA) string { return strconv.Itoa(t.ReopenCount) })},
+	{"earlier_resolution_cycle_states", func(t model.TicketSLA) string { return csvWords(t.EarlierResolutionCycles, milestoneState) }},
+	{"evidence_gaps", func(t model.TicketSLA) string {
+		return csvWords(t.EvidenceGaps, func(gap model.SLAEvidenceGap) string { return string(gap.Kind) })
+	}},
+	{"events_recorded_through", func(t model.TicketSLA) string { return csvTime(t.EventsRecordedThrough) }},
+	{"operational_clock_state", operationalCell(func(o model.SLAOperationalTiming) string { return string(o.ClockState) })},
+	{"operational_elapsed_seconds", operationalCell(func(o model.SLAOperationalTiming) string { return csvSeconds(o.ElapsedSeconds) })},
+	{"operational_budget_clock_seconds", operationalCell(func(o model.SLAOperationalTiming) string { return csvSeconds(o.BudgetClockSeconds) })},
+	{"operational_waiting_seconds", operationalCell(func(o model.SLAOperationalTiming) string { return csvSeconds(o.WaitingSeconds) })},
+	{"operational_logged_seconds", operationalCell(func(o model.SLAOperationalTiming) string { return formatInt64(o.LoggedSeconds) })},
+	{"operational_budget_seconds", operationalCell(func(o model.SLAOperationalTiming) string { return csvOptional(o.BudgetSeconds, strconv.Itoa) })},
+	{"operational_over_budget", operationalCell(func(o model.SLAOperationalTiming) string { return csvOptional(o.OverBudget, strconv.FormatBool) })},
 }
 
 func slaReportAsCSV(report *model.SLAReport) ([]byte, error) {
-	timeOf := func(at *time.Time) string {
-		if at == nil {
-			return ""
-		}
-		return at.UTC().Format(time.RFC3339Nano)
-	}
-	secondsOf := func(seconds float64) string { return strconv.FormatFloat(seconds, 'f', -1, 64) }
-	targetOf := func(seconds *int64) string {
-		if seconds == nil {
-			return ""
-		}
-		return strconv.FormatInt(*seconds, 10)
-	}
 	var buffer bytes.Buffer
 	writer := csv.NewWriter(&buffer)
-	if err := writer.Write(slaExportCSVColumns); err != nil {
+	record := make([]string, len(slaExportCSVColumns))
+	for index, column := range slaExportCSVColumns {
+		record[index] = column.header
+	}
+	if err := writer.Write(record); err != nil {
 		return nil, err
 	}
-	for _, standing := range report.Tickets {
-		row := map[string]string{
-			"card_id": standing.CardID, "board_id": standing.BoardID, "requester_principal_id": standing.RequesterPrincipalID,
-			"channel": string(standing.Channel), "opened_at": timeOf(&standing.OpenedAt),
-			"governed": strconv.FormatBool(standing.Governed), "not_governed_reason": string(standing.NotGovernedReason),
-			"policy_revision_id": standing.PolicyRevisionID, "publication_id": standing.PublicationID,
-			"started_at": timeOf(standing.StartedAt), "start_evidence": string(standing.StartEvidence), "start_event_id": standing.StartEventID,
-			"events_recorded_through": timeOf(standing.EventsRecordedThrough),
-		}
-		if standing.Governed {
-			row["policy_revision"] = strconv.FormatInt(standing.PolicyRevision, 10)
-			row["reopen_count"] = strconv.Itoa(standing.ReopenCount)
-		}
-		if standing.PriorityValue != nil {
-			row["priority_value"] = strconv.Itoa(*standing.PriorityValue)
-		}
-		for prefix, milestone := range map[string]*model.SLAMilestone{"first_response_": standing.FirstResponse, "resolution_": standing.Resolution} {
-			if milestone == nil {
-				continue
-			}
-			row[prefix+"state"], row[prefix+"no_target_reason"] = string(milestone.State), string(milestone.NoTargetReason)
-			row[prefix+"target_seconds"], row[prefix+"counted_seconds"] = targetOf(milestone.TargetSeconds), secondsOf(milestone.CountedSeconds)
-			row[prefix+"due_at"], row[prefix+"reached_at"] = timeOf(milestone.DueAt), timeOf(milestone.ReachedAt)
-			row[prefix+"reached_by_event_id"] = milestone.ReachedByEventID
-		}
-		if resolution := standing.Resolution; resolution != nil {
-			row["resolution_cycle"], row["resolution_paused_since"] = strconv.Itoa(resolution.Cycle), timeOf(resolution.PausedSince)
-			reasons := make([]string, len(resolution.PauseReasons))
-			for index, reason := range resolution.PauseReasons {
-				reasons[index] = string(reason)
-			}
-			row["resolution_pause_reasons"] = strings.Join(reasons, " ")
-		}
-		earlier := make([]string, len(standing.EarlierResolutionCycles))
-		for index, cycle := range standing.EarlierResolutionCycles {
-			earlier[index] = string(cycle.State)
-		}
-		row["earlier_resolution_cycle_states"] = strings.Join(earlier, " ")
-		gaps := make([]string, len(standing.EvidenceGaps))
-		for index, gap := range standing.EvidenceGaps {
-			gaps[index] = string(gap.Kind)
-		}
-		row["evidence_gaps"] = strings.Join(gaps, " ")
-		if operational := standing.Operational; operational != nil {
-			row["operational_clock_state"] = string(operational.ClockState)
-			row["operational_elapsed_seconds"], row["operational_budget_clock_seconds"] = secondsOf(operational.ElapsedSeconds), secondsOf(operational.BudgetClockSeconds)
-			row["operational_waiting_seconds"], row["operational_logged_seconds"] = secondsOf(operational.WaitingSeconds), strconv.FormatInt(operational.LoggedSeconds, 10)
-			if operational.BudgetSeconds != nil {
-				row["operational_budget_seconds"] = strconv.Itoa(*operational.BudgetSeconds)
-			}
-			if operational.OverBudget != nil {
-				row["operational_over_budget"] = strconv.FormatBool(*operational.OverBudget)
-			}
-		}
-		record := make([]string, len(slaExportCSVColumns))
+	for _, ticket := range report.Tickets {
 		for index, column := range slaExportCSVColumns {
-			record[index] = row[column]
+			record[index] = column.cell(ticket)
 		}
 		if err := writer.Write(record); err != nil {
 			return nil, err
 		}
 	}
 	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
+	return buffer.Bytes(), writer.Error()
 }

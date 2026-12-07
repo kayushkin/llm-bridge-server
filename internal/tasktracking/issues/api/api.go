@@ -59,15 +59,13 @@ type API struct {
 	// accepted. Nil until SetCardContentLocker is called, and then accepting
 	// one answers 503; see suggestions.go.
 	cardContentLocker issuecontent.VersionLocker
-	// supportRouting is the server's switch for support duty and routing.
-	// Nil until SetSupportRouting is called, which reads as off; see
-	// routing.go.
-	supportRouting *SupportRouting
+	// supportRouting and sla are the server's switches for support duty and
+	// routing and for contractual SLA. Nil until SetSupportRouting and SetSLA
+	// are called, which reads as off; see server_switch.go.
+	supportRouting *Switch
+	sla            *Switch
 	// now is the clock duty, routing and SLA read. Nil means time.Now.
 	now func() time.Time
-	// sla is the server's switch for contractual SLA. Nil until SetSLA is
-	// called, which reads as off; see sla.go.
-	sla *SLA
 	// slaExportsInFlight counts export jobs started by startSLAExport that
 	// have not ended; WaitForSLAExports waits on it.
 	slaExportsInFlight sync.WaitGroup

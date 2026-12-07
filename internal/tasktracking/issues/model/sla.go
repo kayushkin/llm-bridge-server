@@ -415,10 +415,33 @@ type BoardSLA struct {
 // MaximumSLANoteLength bounds the note on a revision or a publication.
 const MaximumSLANoteLength = 2000
 
+func validateSLANote(note string) error {
+	if len(note) > MaximumSLANoteLength {
+		return fmt.Errorf("note is %d bytes; at most %d", len(note), MaximumSLANoteLength)
+	}
+	return nil
+}
+
 // CreateSLAPolicyRevisionRequest is POST /boards/{id}/sla/revisions.
 type CreateSLAPolicyRevisionRequest struct {
 	Definition SLAPolicyDefinition `json:"definition"`
 	Note       string              `json:"note,omitempty"`
+}
+
+func (r *CreateSLAPolicyRevisionRequest) Validate() error {
+	if err := r.Definition.Validate(); err != nil {
+		return err
+	}
+	return validateSLANote(r.Note)
+}
+
+// SLAPublicationChange is a person publishing a revision or withdrawing the
+// policy: what POST /boards/{id}/sla/publish or /withdraw asks for.
+//
+//sumtype:decl
+type SLAPublicationChange interface {
+	Validate() error
+	slaPublicationChange()
 }
 
 // PublishSLAPolicyRequest is POST /boards/{id}/sla/publish.
@@ -431,6 +454,18 @@ type PublishSLAPolicyRequest struct {
 type WithdrawSLAPolicyRequest struct {
 	Note string `json:"note,omitempty"`
 }
+
+func (*PublishSLAPolicyRequest) slaPublicationChange()  {}
+func (*WithdrawSLAPolicyRequest) slaPublicationChange() {}
+
+func (r *PublishSLAPolicyRequest) Validate() error {
+	if r.Revision < 1 {
+		return fmt.Errorf("revision is required: the number of the revision to publish")
+	}
+	return validateSLANote(r.Note)
+}
+
+func (r *WithdrawSLAPolicyRequest) Validate() error { return validateSLANote(r.Note) }
 
 // ============================ A ticket's standing ============================
 
@@ -678,6 +713,19 @@ type PreviewSLARequest struct {
 	StartsAt   time.Time            `json:"starts_at"`
 }
 
+func (r *PreviewSLARequest) Validate() error {
+	if (r.Revision > 0) == (r.Definition != nil) || r.Revision < 0 {
+		return fmt.Errorf("give exactly one of revision (a stored revision's number) and definition (one not stored)")
+	}
+	if r.StartsAt.IsZero() {
+		return fmt.Errorf("starts_at is required: the RFC 3339 time the ticket's clock would start")
+	}
+	if r.Definition != nil {
+		return r.Definition.Validate()
+	}
+	return nil
+}
+
 // SLAPreviewTarget is one priority's deadlines in a preview.
 type SLAPreviewTarget struct {
 	PriorityValue        int        `json:"priority_value"`
@@ -697,6 +745,14 @@ type SLAPreview struct {
 
 // ============================ Reports ============================
 
+// DefaultPageLimit and MaximumPageLimit bound one page of every list the
+// issues routes answer a page at a time: a report's rows, export jobs, and
+// routing decisions, holds and ended duty claims.
+const (
+	DefaultPageLimit = 50
+	MaximumPageLimit = 200
+)
+
 // The bounds of a report and of an export.
 const (
 	// MaximumSLAWindowDays is the longest window of opening times one report
@@ -705,10 +761,6 @@ const (
 	// DefaultSLAReportWindowDays is the window a report takes when it names
 	// no opened_from.
 	DefaultSLAReportWindowDays = 30
-	// DefaultSLAReportPageLimit and MaximumSLAReportPageLimit bound one page
-	// of a report's rows.
-	DefaultSLAReportPageLimit = 50
-	MaximumSLAReportPageLimit = 200
 	// MaximumSLAReportTickets is the most tickets one report totals. A
 	// window holding more is refused, and an export is the way to read it.
 	MaximumSLAReportTickets = 2000
@@ -918,7 +970,7 @@ func TheSLAVocabulary() SLAVocabulary {
 		ExportFormats: SLAExportFormats, ExportStates: SLAExportStates, ExportErrorCodes: SLAExportErrorCodes,
 		MaximumHolidays: MaxHolidays, MaximumTargets: MaximumSLATargets, MaximumTargetSeconds: MaximumSLATargetSeconds,
 		MaximumWindowDays: MaximumSLAWindowDays, DefaultReportWindowDays: DefaultSLAReportWindowDays,
-		DefaultReportPageLimit: DefaultSLAReportPageLimit, MaximumReportPageLimit: MaximumSLAReportPageLimit,
+		DefaultReportPageLimit: DefaultPageLimit, MaximumReportPageLimit: MaximumPageLimit,
 		MaximumReportTickets: MaximumSLAReportTickets, MaximumExportTickets: MaximumSLAExportTickets,
 		MaximumExportRunSeconds: MaximumSLAExportRunSeconds,
 	}

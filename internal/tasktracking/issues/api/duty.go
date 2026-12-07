@@ -40,6 +40,19 @@ func decodedStrictJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
+// decodedValidJSON reads a request body as decodedStrictJSON does and holds
+// it to its own Validate, answering 400 itself when either fails.
+func decodedValidJSON(w http.ResponseWriter, r *http.Request, into interface{ Validate() error }) bool {
+	if !decodedStrictJSON(w, r, into) {
+		return false
+	}
+	if err := into.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	return true
+}
+
 // dutyClaimView derives what a claim amounts to at the moment at.
 func (a *API) dutyClaimView(claim model.DutyClaim, settings *model.DutySettings, at time.Time) (model.DutyClaimView, error) {
 	view := model.DutyClaimView{DutyClaim: claim}
@@ -89,7 +102,7 @@ func (a *API) boardDuty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("include_ended") == "true" {
-		limit, ok := routingPageLimit(w, r)
+		limit, ok := pageLimit(w, r)
 		if !ok {
 			return
 		}

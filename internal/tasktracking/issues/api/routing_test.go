@@ -191,7 +191,7 @@ func newRoutingHarness(t *testing.T) *routingHarness {
 	issues.SetReferenceStore(fakeReferenceStore(t))
 	t.Cleanup(issues.WaitForMessageTriggers)
 	issues.SetPrincipalEnforcement(api.PrincipalEnforcement{Grants: harness.grants})
-	issues.SetSupportRouting(api.SupportRouting{Enabled: func() bool { return harness.enabled }, SettingName: "issues.support_routing.enabled"})
+	issues.SetSupportRouting(api.Switch{Enabled: func() bool { return harness.enabled }, SettingName: "issues.support_routing.enabled"})
 	issues.SetClock(func() time.Time { return harness.now })
 	harness.handler = callerFromTestHeaders(issues.Handler())
 	return harness
