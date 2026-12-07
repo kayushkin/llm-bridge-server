@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
 	"log"
 	"os"
 	"os/exec"
@@ -87,6 +88,7 @@ type Manager struct {
 	turnEnd             TurnEndObserver             // optional; notified after each turn-end event is derived and fanned out
 	unpromptedTurnStart UnpromptedTurnStartObserver // optional; notified when the harness opens a turn nobody sent
 	sessionInfo         SessionInfoObserver         // optional; notified when a harness reports its session info
+	memory              sessionMemory               // each local harness process's own cgroup; see SetSessionCgroups
 
 	// folderResolver maps a session purpose to its sidebar folder, using the
 	// same env-defaults-plus-DB-overrides mapping the HTTP layer uses. Owned by
@@ -617,7 +619,7 @@ func (m *Manager) Start(ctx context.Context, sess *store.Session) (*Process, err
 		return nil, fmt.Errorf("harness binary not found: %s", msg.HarnessBinaryName(h))
 	}
 
-	proc, err := StartProcess(ctx, binPath, sess, "", nil, "")
+	proc, err := StartProcess(ctx, binPath, sess, "", nil, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -719,6 +721,8 @@ func (m *Manager) trackProcessCleanupLocked(sessionID string) chan struct{} {
 // still this process's, so a newer process's channel is left alone.
 func (m *Manager) runProcessCleanupTracked(sessionID string, cleanupDone chan struct{}, run func()) {
 	defer func() {
+		// The process is gone: report memory kills in its cgroup and remove it.
+		m.releaseLocalSpawnCgroupOf(sessionID)
 		// Everything the harness wrote up to now, this process reported
 		// itself; the external activity watcher imports only what comes
 		// after. Set before the cleanup counts as finished, so the watcher
@@ -1881,7 +1885,12 @@ func (m *Manager) StartOnInstance(ctx context.Context, sess *store.Session, inst
 			}
 		}
 
-		proc, err = StartProcessPTY(ctx, binPath, sess, credentialID, append(sidecarEnv, sessionEnvironment...), workingDir)
+		var cgroup *sessioncgroups.SessionCgroup
+		cgroup, err = m.cgroupForLocalSpawn(sess.SessionID)
+		if err == nil {
+			proc, err = StartProcessPTY(ctx, binPath, sess, credentialID, append(sidecarEnv, sessionEnvironment...), workingDir, cgroup)
+			m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
+		}
 		if err != nil {
 			// PTY launch failed — sidecar is now orphaned. Stop it.
 			m.mu.Lock()
@@ -1906,7 +1915,12 @@ func (m *Manager) StartOnInstance(ctx context.Context, sess *store.Session, inst
 			if err := verifyLocalWorkingDir(workingDirOwner, workingDir); err != nil {
 				return nil, err
 			}
-			proc, err = StartProcess(ctx, binPath, sess, credentialID, sessionEnvironment, workingDir)
+			cgroup, cgroupErr := m.cgroupForLocalSpawn(sess.SessionID)
+			if cgroupErr != nil {
+				return nil, cgroupErr
+			}
+			proc, err = StartProcess(ctx, binPath, sess, credentialID, sessionEnvironment, workingDir, cgroup)
+			m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
 		}
 	}
 

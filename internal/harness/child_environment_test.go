@@ -60,7 +60,7 @@ func assertNoSecretInEnvironment(t *testing.T, environment []string) {
 func TestAnEventsModeHarnessChildDoesNotReceiveServerSecrets(t *testing.T) {
 	setEverySecretInServerEnvironment(t)
 	recordTo := filepath.Join(t.TempDir(), "environment.txt")
-	proc, err := StartProcess(t.Context(), writeEnvironmentRecordingHarness(t, recordTo), &store.Session{SessionID: "sess-environment"}, "cred-1", []string{"SESSION_VARIABLE=1"}, "")
+	proc, err := StartProcess(t.Context(), writeEnvironmentRecordingHarness(t, recordTo), &store.Session{SessionID: "sess-environment"}, "cred-1", []string{"SESSION_VARIABLE=1"}, "", nil)
 	if err != nil {
 		t.Fatalf("StartProcess: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestAnEventsModeHarnessChildDoesNotReceiveServerSecrets(t *testing.T) {
 func TestAPTYModeHarnessChildDoesNotReceiveServerSecrets(t *testing.T) {
 	setEverySecretInServerEnvironment(t)
 	recordTo := filepath.Join(t.TempDir(), "environment.txt")
-	proc, err := StartProcessPTY(t.Context(), writeEnvironmentRecordingHarness(t, recordTo), &store.Session{SessionID: "sess-environment-pty"}, "", []string{"EXTRA_FROM_CALLER=1"}, "")
+	proc, err := StartProcessPTY(t.Context(), writeEnvironmentRecordingHarness(t, recordTo), &store.Session{SessionID: "sess-environment-pty"}, "", []string{"EXTRA_FROM_CALLER=1"}, "", nil)
 	if err != nil {
 		t.Fatalf("StartProcessPTY: %v", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
 	"strings"
 	"time"
 
@@ -74,6 +75,16 @@ func (s *Server) wireServiceSettings() {
 	s.settings.SetValidator(config.SettingServerName, peers.CheckServerNameValue)
 	s.settings.SetValidator(config.SettingKeepAwakeGraceMinutes, checkKeepAwakeGraceMinutesValue)
 	s.settings.SetValidator(config.SettingSessionHostHoldMinutes, checkSessionHostHoldMinutesValue)
+	for _, key := range []string{config.SettingSessionMemoryMaximumMegabytes, config.SettingSessionMemorySwapMegabytes, config.SettingSessionMemoryStartMinimumFree} {
+		s.settings.SetValidator(key, checkZeroOrMoreValue(key))
+	}
+	// Read at each local spawn, so a change applies to the next process.
+	s.harness.SetSessionCgroups(sessioncgroups.Discover(), func() sessioncgroups.Limits {
+		return sessioncgroups.Limits{
+			MaximumBytes:     int64(s.settings.Integer(config.SettingSessionMemoryMaximumMegabytes)) << 20,
+			SwapMaximumBytes: int64(s.settings.Integer(config.SettingSessionMemorySwapMegabytes)) << 20,
+		}
+	})
 	// Read when a runner connects, so a change reaches each runner at its
 	// next connection.
 	s.harness.SetRunnerHoldPolicy(func() (bool, time.Duration) {
@@ -136,6 +147,17 @@ func (s *Server) retuneFromServiceSettings() {
 // checkSessionHostHoldMinutesValue refuses a hold limit under a minute: zero
 // would have a runner interrupt every held process the moment it lost this
 // server, which is not holding at all.
+// checkZeroOrMoreValue refuses a negative number for an integer setting whose
+// zero has a meaning of its own.
+func checkZeroOrMoreValue(key string) func(string) error {
+	return func(value string) error {
+		if strings.HasPrefix(strings.TrimSpace(value), "-") {
+			return fmt.Errorf("%s is 0 or more", key)
+		}
+		return nil
+	}
+}
+
 func checkSessionHostHoldMinutesValue(value string) error {
 	trimmed := strings.TrimSpace(value)
 	if strings.HasPrefix(trimmed, "-") || trimmed == "0" || trimmed == "" {

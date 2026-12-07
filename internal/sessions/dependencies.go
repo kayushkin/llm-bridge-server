@@ -87,6 +87,10 @@ type Service struct {
 	Dependencies
 	DiscoveryMu                 sync.Mutex
 	HarnessStartLockBySessionID sync.Map
-	RenamesInFlight             sync.Map
-	RestartDrain                RestartDrainState
+	// StartsWaitingForMemory holds the id of each session whose start is
+	// waiting for this machine to free memory (memory_wait.go), so the
+	// watchdog does not take it for a session whose process died.
+	StartsWaitingForMemory sync.Map
+	RenamesInFlight        sync.Map
+	RestartDrain           RestartDrainState
 }

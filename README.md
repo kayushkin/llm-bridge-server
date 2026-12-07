@@ -80,6 +80,8 @@ Every other setting is declared once, in `internal/config/settings.go`, with its
 
 On this host the unit is the system unit `llm-bridge.service`; its drop-ins in `/etc/systemd/system/llm-bridge.service.d/` set these.
 
+The unit delegates its cgroup (`Delegate=memory pids`, `DelegateSubgroup=server`, systemd 254 or later), so each session's harness runs in a cgroup of its own with the memory limit `session_memory.maximum_megabytes` sets. On a system without that, sessions run in the server's cgroup with no limit of their own, and the log says so at start with an `ERROR`.
+
 ### Deploy
 
 ```bash

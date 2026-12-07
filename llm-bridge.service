@@ -15,6 +15,13 @@ Environment=LLMBRIDGE_DEMO_LOGIN_ENABLED=false
 Environment=LLMBRIDGE_IMAGES_DIR=__HOME__/repos/llm-bridge-server/images
 Restart=on-failure
 RestartSec=5
+# Each session's harness runs in a cgroup of its own under sessions/, with
+# its own memory.max (session_memory.* settings), so one session over its
+# limit is killed alone instead of the host running out and earlyoom picking.
+# The server itself sits in server/, because a cgroup that holds processes
+# cannot also hand memory limits to child cgroups. Needs systemd 254 or later.
+Delegate=memory pids
+DelegateSubgroup=server
 
 [Install]
 WantedBy=multi-user.target

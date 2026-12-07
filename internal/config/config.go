@@ -65,6 +65,8 @@ type Config struct {
 	// session_host.hold_without_server_minutes, each only when set.
 	SessionHostHoldSessions bool
 	SessionHostHoldMinutes  int
+	// SessionMemory seeds the four session_memory settings.
+	SessionMemory SessionMemorySettings
 	// PeerAttachmentMaximumBytes and PeerAttachmentsMaximumTotalBytes seed
 	// the two limits on files in messages between servers, when set.
 	PeerAttachmentMaximumBytes       int
@@ -358,6 +360,17 @@ func (c *Config) ValidateRequestAuthorizationSettings() error {
 	return nil
 }
 
+// SessionMemorySettings seed session_memory.maximum_megabytes,
+// .swap_maximum_megabytes, .start_minimum_free_megabytes and .start_wait,
+// each only when above zero: a zero takes the declared default, and a person
+// sets 0 with PUT /settings/{key}.
+type SessionMemorySettings struct {
+	MaximumMegabytes          int
+	SwapMaximumMegabytes      int
+	StartMinimumFreeMegabytes int
+	StartWait                 time.Duration
+}
+
 // Load reads the process environment through the declared settings
 // (SettingDefinitions), falling back to the addresses in
 // internal/productiondefaults for anything unset.
@@ -458,6 +471,12 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		PeerAttachmentsMaximumTotalBytes:      settings.Integer(SettingPeerAttachmentsMaximumTotalBytes),
 		FileStoreMaximumFileBytes:             settings.Integer(SettingFilesMaximumFileBytes),
 		FileStoreInlineContentTypes:           settings.StringList(SettingFilesInlineContentTypes),
+	}
+	cfg.SessionMemory = SessionMemorySettings{
+		MaximumMegabytes:          settings.Integer(SettingSessionMemoryMaximumMegabytes),
+		SwapMaximumMegabytes:      settings.Integer(SettingSessionMemorySwapMegabytes),
+		StartMinimumFreeMegabytes: settings.Integer(SettingSessionMemoryStartMinimumFree),
+		StartWait:                 settings.Duration(SettingSessionMemoryStartWait),
 	}
 	productiondefaults.PanicIfUsedUnderTest(cfg.GuardedAddresses())
 	return cfg, nil

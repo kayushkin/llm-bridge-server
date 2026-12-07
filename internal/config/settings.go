@@ -46,6 +46,10 @@ const (
 	SettingKeepAwakeGraceMinutes             = "keep_awake.grace_minutes"
 	SettingSessionHostHoldSessions           = "session_host.hold_sessions_without_server"
 	SettingSessionHostHoldMinutes            = "session_host.hold_without_server_minutes"
+	SettingSessionMemoryMaximumMegabytes     = "session_memory.maximum_megabytes"
+	SettingSessionMemorySwapMegabytes        = "session_memory.swap_maximum_megabytes"
+	SettingSessionMemoryStartMinimumFree     = "session_memory.start_minimum_free_megabytes"
+	SettingSessionMemoryStartWait            = "session_memory.start_wait"
 	SettingPeerAttachmentMaximumBytes        = "peer_messages.attachment_maximum_bytes"
 	SettingPeerAttachmentsMaximumTotalBytes  = "peer_messages.attachments_maximum_total_bytes"
 )
@@ -174,6 +178,14 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "Ask runners to keep their harness processes running when their connection to this server drops, a restart of this server included, and to hand them back when it returns. Off, a runner ends every process when the connection drops. Leave it off while a harness's permission gate can fail open with this server away: a held process could then run a tool that no rule checked. A runner learns the setting when it next connects."},
 		{Key: SettingSessionHostHoldMinutes, EnvironmentVariable: "LLMBRIDGE_SESSION_HOST_HOLD_MINUTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "30",
 			Description: "How many minutes a held harness process may go on working with this server away, when session_host.hold_sessions_without_server is on. After that the runner interrupts its turn and keeps the process."},
+		{Key: SettingSessionMemoryMaximumMegabytes, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_MAXIMUM_MEGABYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "6144",
+			Description: "The most memory, in MiB, one session's harness process and everything its agent starts may hold on this machine, as the memory.max of the session's own cgroup. Past it the kernel kills the biggest process in that session and no other. Applies from each session's next start. 0 means no limit. Needs the unit to delegate its cgroup (Delegate= and DelegateSubgroup=server); without that every session runs in the server's cgroup and the log says so at start."},
+		{Key: SettingSessionMemorySwapMegabytes, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_SWAP_MAXIMUM_MEGABYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "0",
+			Description: "How much of one session, in MiB, may sit in swap. 0 means none: a session swapping under its limit crawls instead of being stopped."},
+		{Key: SettingSessionMemoryStartMinimumFree, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_START_MINIMUM_FREE_MEGABYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "1536",
+			Description: "How much memory, in MiB, must be free on this machine before a session's harness process is started here: the lower of the kernel's MemAvailable and the room left under the service's memory.high. Below it the start waits, showing waiting_for_memory, for up to session_memory.start_wait. 0 never waits."},
+		{Key: SettingSessionMemoryStartWait, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_START_WAIT", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Editable: true, Default: "45s",
+			Description: "How long a session's start waits for session_memory.start_minimum_free_megabytes to free up before it fails, saying how much was free. A send waits inside its HTTP request, and the web proxy in front of dash ends a request after 60 s, so a longer wait fails as a proxy timeout instead of with this server's reason. A request that started it and goes away ends the wait sooner."},
 
 		// Behavior read once at start.
 		{Key: "session.purpose_folders", EnvironmentVariable: "LLMBRIDGE_PURPOSE_FOLDERS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeStringMap,
@@ -387,6 +399,18 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	}
 	if c.SessionHostHoldMinutes > 0 {
 		seeds[SettingSessionHostHoldMinutes] = strconv.Itoa(c.SessionHostHoldMinutes)
+	}
+	for key, megabytes := range map[string]int{
+		SettingSessionMemoryMaximumMegabytes: c.SessionMemory.MaximumMegabytes,
+		SettingSessionMemorySwapMegabytes:    c.SessionMemory.SwapMaximumMegabytes,
+		SettingSessionMemoryStartMinimumFree: c.SessionMemory.StartMinimumFreeMegabytes,
+	} {
+		if megabytes > 0 {
+			seeds[key] = strconv.Itoa(megabytes)
+		}
+	}
+	if c.SessionMemory.StartWait > 0 {
+		seeds[SettingSessionMemoryStartWait] = c.SessionMemory.StartWait.String()
 	}
 	if c.PeerAttachmentMaximumBytes > 0 {
 		seeds[SettingPeerAttachmentMaximumBytes] = strconv.Itoa(c.PeerAttachmentMaximumBytes)

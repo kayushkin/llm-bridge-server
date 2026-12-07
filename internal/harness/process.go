@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
 	"io"
 	"log"
 	"os"
@@ -224,7 +225,10 @@ const BridgeSessionIDEnvironmentVariable = "LLM_BRIDGE_SESSION_ID"
 // runner's WorkingDir have always meant — and because the wrapper resolves
 // paths of its own against its current directory, and a harness that keeps
 // per-directory state finds none of it from somewhere else.
-func StartProcess(ctx context.Context, binPath string, sess *store.Session, credentialID string, sessionEnvironment []string, workingDir string) (*Process, error) {
+//
+// cgroup, when not nil, is the session's own cgroup (package sessioncgroups):
+// the wrapper starts inside it, and so does everything it and its agent start.
+func StartProcess(ctx context.Context, binPath string, sess *store.Session, credentialID string, sessionEnvironment []string, workingDir string, cgroup *sessioncgroups.SessionCgroup) (*Process, error) {
 	cmd := exec.Command(binPath)
 	cmd.Dir = workingDir
 	cmd.Env = append(childprocessenv.EnvironmentWithoutServerSecrets(), BridgeSessionIDEnvironmentVariable+"="+sess.SessionID)
@@ -240,6 +244,7 @@ func StartProcess(ctx context.Context, binPath string, sess *store.Session, cred
 	// instead of killing it, leaking ~250MB per session. With Setpgid the new
 	// pgid equals the wrapper pid, so Kill can signal -pgid safely.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	sessioncgroups.StartIn(cmd, cgroup)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -489,7 +494,9 @@ func ptySessionModel(sess *store.Session) (string, error) {
 // only do so from a directory that matches the child's.
 //
 // On TransportLocal only — SSH/runner paths reject pty mode upstream.
-func StartProcessPTY(ctx context.Context, binPath string, sess *store.Session, credentialID string, extraEnv []string, workingDir string) (*PTYProcess, error) {
+//
+// cgroup is as for StartProcess.
+func StartProcessPTY(ctx context.Context, binPath string, sess *store.Session, credentialID string, extraEnv []string, workingDir string, cgroup *sessioncgroups.SessionCgroup) (*PTYProcess, error) {
 	cmd := exec.Command(binPath)
 	cmd.Dir = workingDir
 	cmd.Env = append(childprocessenv.EnvironmentWithoutServerSecrets(), "LLMBRIDGE_PTY_MODE=1", BridgeSessionIDEnvironmentVariable+"="+sess.SessionID)
@@ -523,6 +530,7 @@ func StartProcessPTY(ctx context.Context, binPath string, sess *store.Session, c
 	// "pty read: input/output error" and never actually run claude. The
 	// follow-up resize control messages from attach (child 3) still work
 	// the same way.
+	sessioncgroups.StartIn(cmd, cgroup) // pty keeps the SysProcAttr it finds, adding Setsid and Setctty
 	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 80})
 	if err != nil {
 		return nil, fmt.Errorf("pty start: %w", err)

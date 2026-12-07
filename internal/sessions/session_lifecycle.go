@@ -143,6 +143,11 @@ func (s *Service) WatchdogTick() {
 			if s.Harness.AwaitingRunner(sess.SessionID) {
 				continue
 			}
+			// A start waiting for memory has no process yet, on purpose; it
+			// holds the session's start lock and starts it when memory frees.
+			if _, waiting := s.StartsWaitingForMemory.Load(sess.SessionID); waiting {
+				continue
+			}
 			if sess.ControlledBy == msg.ControlledByHarness {
 				if sess.ManagerSessionID != "" && (s.Harness.HasProcess(sess.ManagerSessionID) || s.Harness.AwaitingRunner(sess.ManagerSessionID)) {
 					continue
