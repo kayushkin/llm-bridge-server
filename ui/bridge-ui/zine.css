@@ -1495,3 +1495,31 @@
 [data-theme="zine"] .ref-chip-panel-btn:active { transform: translate(2px, 2px); box-shadow: none; }
 [data-theme="zine"] .ref-chip-panel-title { border-bottom: 1.5px dashed var(--border); color: var(--zine-ink-dark); font-weight: 800; }
 [data-theme="zine"] .ref-chip-panel-label { font-family: 'Space Mono', monospace; font-size: 0.92em; }
+/* stickers (sheet 5): the odds and the avatar in pink ink, badges and tags
+   as printed labels, the run strip as inked squares */
+[data-theme="zine"] .ref-chip-sticker-figure-value {
+  color: var(--zine-pink);
+  font-family: 'Archivo Black', sans-serif;
+  font-weight: 400;
+  text-shadow: 2px 2px 0 var(--zine-ink);
+}
+[data-theme="zine"] .ref-chip-sticker-figure-label,
+[data-theme="zine"] .ref-chip-sticker-section-label,
+[data-theme="zine"] .ref-chip-sticker-footer { font-family: 'Space Mono', monospace; }
+[data-theme="zine"] .ref-chip-sticker-claim,
+[data-theme="zine"] .ref-chip-sticker-name { color: var(--zine-ink-dark); font-weight: 800; }
+[data-theme="zine"] .ref-chip-sticker-timeline-elapsed,
+[data-theme="zine"] .ref-chip-sticker-timeline-now { background: var(--zine-ink); }
+[data-theme="zine"] .ref-chip-sticker-timeline-estimate { border-color: var(--zine-ink); background: var(--zine-cream); }
+[data-theme="zine"] .ref-chip-sticker-timeline-due-overdue { color: var(--zine-orange-dark); font-weight: 700; }
+[data-theme="zine"] .ref-chip-sticker-tag { background: var(--zine-pink-light); color: var(--zine-ink-dark); }
+[data-theme="zine"] .ref-chip-sticker-badge { font-family: 'Space Mono', monospace; }
+[data-theme="zine"] .ref-chip-sticker-run { border: 1.5px solid var(--zine-ink); }
+[data-theme="zine"] .ref-chip-sticker-prose { border: 1.5px dashed var(--zine-ink); background: var(--zine-paper); }
+[data-theme="zine"] .ref-chip-sticker-avatar {
+  border: 2px solid var(--zine-ink);
+  background: var(--zine-pink-light);
+  color: var(--zine-ink-dark);
+  font-family: 'Archivo Black', sans-serif;
+  font-weight: 400;
+}

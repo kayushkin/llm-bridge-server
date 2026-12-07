@@ -8,6 +8,9 @@ import type { Repo as RepoStoreRepo } from '@kayushkin/repo-store-types';
 import type { LoggedMessage } from '@kayushkin/multichat-types';
 import { messageChipLabel, messageConversationHref, messageOfAnswer } from '../../messageRefs';
 import { GenericReferenceChip, RefusedReferenceChip } from './GenericReferenceChip';
+import { PredictionReferenceChip } from './PredictionReferenceChip';
+import { PrincipalReferenceChip } from './PrincipalReferenceChip';
+import { SchedulerJobReferenceChip } from './SchedulerJobReferenceChip';
 import { BridgeContext, useBridgeConfig } from '../../context';
 import { githubCommitUrl, shortSha, workGraphChatHref, type WorkGraphCommitAnswer } from '../../workGraph';
 import {
@@ -967,6 +970,15 @@ function LookedUpRefChip({
           onActivate={onActivate}
         />
       );
+    }
+    if (match.type === 'prediction') {
+      return <PredictionReferenceChip refId={refId} match={match} className={className} />;
+    }
+    if (match.type === 'scheduler_job') {
+      return <SchedulerJobReferenceChip refId={refId} match={match} className={className} />;
+    }
+    if (match.type === 'principal') {
+      return <PrincipalReferenceChip refId={refId} match={match} className={className} />;
     }
     // Any other type, or one whose chip did not recognize the answer: drawn
     // from its row in reference-store's list.

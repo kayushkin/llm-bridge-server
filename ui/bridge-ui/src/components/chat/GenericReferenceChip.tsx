@@ -4,9 +4,13 @@
 // to the record's page, or the generic record page. And the chip for a record
 // the signed-in person may not see, which shows only that. Rules in
 // src/referenceChips.ts and src/referenceChipStates.ts.
+//
+// A type whose record has a panel of its own (a prediction, a scheduler job, a
+// principal) draws the same pill through `useReferenceTypeChip` and supplies
+// only its panel.
 
 import type { JSX } from 'react'
-import { useReferenceTypes, type ResolvedRefMatch } from '@kayushkin/chat-core'
+import { useReferenceTypes, type ReferenceType, type ResolvedRefMatch } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
 import {
   byteSizeText,
@@ -16,22 +20,29 @@ import {
   referenceSummaryRows,
   referenceTypeName,
   shownReferenceId,
+  type ReferenceSummaryRow,
 } from '../../referenceChips'
 import { referenceChipState } from '../../referenceChipStates'
 import { RefChip, RefRow } from './RefChip'
-import { ReferenceChip } from './ReferenceChip'
+import { ReferenceChip, type ReferenceChipProps } from './ReferenceChip'
 import { ReferenceChipIcon } from './ReferenceChipIcons'
 import { useRefChipServer } from './refChipServer'
 
-export function GenericReferenceChip({
-  refId,
-  match,
-  className,
-}: {
-  refId: string
-  match: ResolvedRefMatch
-  className?: string
-}): JSX.Element {
+/** What every chip drawn from reference-store's answer shares, whatever its
+ *  panel: the pill (the type's picture, the record's name, its state word, its
+ *  page and a peek of its type's summary fields), and what a panel starts
+ *  from. */
+export interface ReferenceTypeChip {
+  chip: Omit<ReferenceChipProps, 'children'>
+  /** The record's whole name, for the panel's title. */
+  label: string
+  /** The record's page, or empty when it links nowhere. */
+  href: string
+  type: ReferenceType | undefined
+  rows: ReferenceSummaryRow[]
+}
+
+export function useReferenceTypeChip(refId: string, match: ResolvedRefMatch, className?: string): ReferenceTypeChip {
   const types = useReferenceTypes()
   const { routes } = useBridgeConfig()
   const server = useRefChipServer()
@@ -44,27 +55,47 @@ export function GenericReferenceChip({
   // site does not serve, so a chip there links nowhere.
   const href = server ? '' : referencePageHref(match, refId, routes.reference)
   const tooLargeBytes = match.data_too_large_bytes
-  return (
-    <ReferenceChip
-      refId={refId}
-      kind={match.type}
-      typeName={referenceTypeName(match.type)}
-      glyph={type?.glyph ?? '🔗'}
-      label={label === refId ? shownReferenceId(refId) : label}
-      state={state}
-      appearance={state?.word === 'deleted' ? 'finished' : 'record'}
-      open={href ? { href } : null}
-      className={className}
-      panelLabel="Reference details"
-      peek={{
+  return {
+    chip: {
+      refId,
+      kind: match.type,
+      typeName: referenceTypeName(match.type),
+      glyph: type?.glyph ?? '🔗',
+      label: label === refId ? shownReferenceId(refId) : label,
+      state,
+      appearance: state?.word === 'deleted' ? 'finished' : 'record',
+      open: href ? { href } : null,
+      className,
+      panelLabel: 'Reference details',
+      peek: {
         content:
           tooLargeBytes !== undefined
             ? `Too large to show here (${byteSizeText(tooLargeBytes)}).`
             : peekLines.length > 0
               ? peekLines.map((line) => <div key={line}>{line}</div>)
               : undefined,
-      }}
-    >
+      },
+    },
+    label,
+    href,
+    type,
+    rows,
+  }
+}
+
+export function GenericReferenceChip({
+  refId,
+  match,
+  className,
+}: {
+  refId: string
+  match: ResolvedRefMatch
+  className?: string
+}): JSX.Element {
+  const { chip, label, href, type, rows } = useReferenceTypeChip(refId, match, className)
+  const tooLargeBytes = match.data_too_large_bytes
+  return (
+    <ReferenceChip {...chip}>
       <div className="ref-chip-panel-title">{label}</div>
       {type?.description && <div className="ref-chip-panel-loading">{type.description}</div>}
       {tooLargeBytes !== undefined && (

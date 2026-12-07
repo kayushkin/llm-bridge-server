@@ -130,16 +130,21 @@ function predictionChipState(data: unknown, nowSeconds: number): ReferenceChipSt
   return { word: 'overdue', tone: 'warning' }
 }
 
-/** A scheduler job: failed when its last run ended in `error` or `timeout`,
- *  the two ways the scheduler says a run went wrong. A run still going, one cut
- *  short by a restart (`interrupted`), a job that never ran and a job switched
- *  off say nothing. */
+/** A run the scheduler says went wrong: it reported a failure (`error`), ran
+ *  past its limit (`timeout`) or panicked (`panic`, written by the scheduler's
+ *  recordJobPanic). A run still going, one cut short by a restart
+ *  (`interrupted`) and one skipped are not failures. */
+export function jobRunFailed(status: unknown): boolean {
+  return status === 'error' || status === 'timeout' || status === 'panic'
+}
+
+/** A scheduler job: failed when its last run failed (`jobRunFailed`). A job
+ *  that never ran and a job switched off say nothing. */
 function schedulerJobChipState(data: unknown): ReferenceChipStateWord | null {
   if (data === null || typeof data !== 'object') return null
   const record = data as { enabled?: unknown; last_run?: { status?: unknown } | null }
   if (record.enabled === false) return null
-  const status = record.last_run?.status
-  if (status === 'error' || status === 'timeout') return { word: 'failed', tone: 'error' }
+  if (jobRunFailed(record.last_run?.status)) return { word: 'failed', tone: 'error' }
   return null
 }
 

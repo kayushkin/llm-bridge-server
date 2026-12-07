@@ -5875,8 +5875,10 @@
 .ref-chip-panel {
   position: fixed;
   z-index: 300;
-  min-width: 280px;
-  max-width: 460px;
+  min-width: min(280px, calc(100vw - 16px));
+  /* 16px is the 8px margin useAnchoredPlacement keeps at each side; without
+     the cap a wide panel on a phone runs off the right edge. */
+  max-width: min(460px, calc(100vw - 16px));
   max-height: 420px;
   overflow-y: auto;
   padding: 8px 10px;
@@ -6293,6 +6295,233 @@
 .ref-chip-panel-btn:hover {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Stickers: the panels of a prediction, a scheduler job and a principal
+   (PredictionReferenceChip, SchedulerJobReferenceChip, PrincipalReferenceChip),
+   drawn from sheet 5 of the reference chip mockups. */
+.ref-chip-sticker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-chip-sticker-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.ref-chip-sticker-figure {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ref-chip-sticker-figure-value {
+  color: var(--accent);
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.ref-chip-sticker-figure-label,
+.ref-chip-sticker-section-label {
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ref-chip-sticker-claim,
+.ref-chip-sticker-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ref-chip-sticker-timeline {
+  margin: 2px 0 6px;
+}
+
+.ref-chip-sticker-timeline-track {
+  position: relative;
+  height: 10px;
+  margin: 0 5px;
+}
+
+.ref-chip-sticker-timeline-track::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 0;
+  left: 0;
+  border-top: 2px dashed var(--border);
+}
+
+.ref-chip-sticker-timeline-elapsed {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 2px;
+  background: var(--text-dim);
+}
+
+.ref-chip-sticker-timeline-estimate,
+.ref-chip-sticker-timeline-now,
+.ref-chip-sticker-timeline-resolved {
+  position: absolute;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+}
+
+.ref-chip-sticker-timeline-estimate {
+  border: 2px solid var(--text-dim);
+  background: var(--bg-surface);
+}
+
+.ref-chip-sticker-timeline-now {
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+.ref-chip-sticker-timeline-resolved {
+  background: var(--success);
+}
+
+.ref-chip-sticker-timeline-labels {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+}
+
+.ref-chip-sticker-timeline-due-overdue {
+  color: var(--warning);
+}
+
+.ref-chip-sticker-tags,
+.ref-chip-sticker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.ref-chip-sticker-tag {
+  padding: 0 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+  font-size: 0.74rem;
+}
+
+.ref-chip-sticker-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.ref-chip-sticker-badge {
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ref-chip-sticker-badge-on {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.ref-chip-sticker-badge-off {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.ref-chip-sticker-code,
+.ref-chip-sticker-runs {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+}
+
+.ref-chip-sticker-runs {
+  display: block;
+  max-height: 6rem;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.ref-chip-sticker-runs-strip {
+  margin: 4px 0;
+}
+
+.ref-chip-sticker-runs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.ref-chip-sticker-run-squares {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.ref-chip-sticker-run {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+
+.ref-chip-sticker-run-succeeded { background: var(--success); }
+.ref-chip-sticker-run-failed { background: var(--error); }
+.ref-chip-sticker-run-running { background: var(--info); }
+
+.ref-chip-sticker-runs-summary {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.ref-chip-sticker-prose {
+  padding: 6px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.ref-chip-sticker-avatar {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+  font-weight: 800;
+}
+
+.ref-chip-sticker-footer {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border-subtle);
+  color: var(--text-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
 }
 
 /* Expanded transcript / note body. Both are pre-wrapped plain text: chat-core
