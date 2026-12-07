@@ -57,7 +57,7 @@ func installCurrentSessionTools(serverURL string) (string, error) {
 		// Without the archive the next check downloads it again; with it,
 		// the bridge would answer 304 and the folder would stay as it is.
 		if removeErr := os.Remove(archive); removeErr != nil {
-			return "", fmt.Errorf("%w; and removing %s failed: %v", err, archive, removeErr)
+			return "", errors.Join(err, fmt.Errorf("remove %s so the next check downloads it again: %w", archive, removeErr))
 		}
 		return "", err
 	}
