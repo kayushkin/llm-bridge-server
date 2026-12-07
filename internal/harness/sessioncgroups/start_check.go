@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strconv"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 )
 
 // startCheckMaximumBytes is the limit of the cgroup the start check runs in.
@@ -27,6 +29,7 @@ func (h *Hierarchy) startOneProcessInASessionCgroup() error {
 		return err
 	}
 	command := exec.Command(truePath)
+	command.Env = childprocessenv.EnvironmentWithoutServerSecrets()
 	StartIn(command, cgroup)
 	runErr := command.Run()
 	cgroup.CloseDirectory()

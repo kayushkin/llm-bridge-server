@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
 )
 
@@ -38,6 +39,7 @@ func Detect(ctx context.Context) ([]runnerprotocol.Toolchain, error) {
 	script := `for name in ` + strings.Join(Names, " ") + `; do path=$(command -v "$name") && printf '%s\t%s\n' "$name" "$path"; done; exit 0`
 	var stderr bytes.Buffer
 	command := exec.CommandContext(ctx, "bash", "-l", "-c", script)
+	command.Env = childprocessenv.EnvironmentWithoutServerSecrets()
 	command.Stderr = &stderr
 	output, err := command.Output()
 	if err != nil {
