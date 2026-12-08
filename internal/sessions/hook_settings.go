@@ -97,6 +97,9 @@ func (s *Service) StartOnInstance(ctx context.Context, sess *store.Session, inst
 	}
 	sessionEnvironment = append(sessionEnvironment, s.Login.SessionPostingEnvironmentForInstance(sess, inst)...)
 	sessionEnvironment = append(sessionEnvironment, s.PermissionGateEnvironment(sess)...)
+	if err := s.ConversationArchive.EnsureConversationOnDisk(ctx, sess, inst); err != nil {
+		return nil, err
+	}
 	if err := s.waitForMemoryToStartHere(ctx, sess, inst); err != nil {
 		return nil, err
 	}

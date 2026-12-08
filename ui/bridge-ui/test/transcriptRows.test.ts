@@ -27,6 +27,13 @@ const file = (key: string, sharedByAgent: boolean): RenderItem => ({
   actor: 'Priya Raman',
 })
 
+const conversationRestored = (key: string): RenderItem => ({
+  kind: 'conversationRestored',
+  key,
+  ts: '2026-01-01T10:00:01Z',
+  text: 'Restored this conversation from its archive of 2026-01-01.',
+})
+
 const keysOf = (rows: TranscriptRow[]) => rows.map((row) => row.key)
 const spanItemKeys = (row: TranscriptRow | undefined) =>
   row?.kind === 'span' ? row.segments.map((segment) => segment.items.map((item) => item.key)) : null
@@ -36,6 +43,17 @@ describe('transcriptRows', () => {
     const rows = transcriptRows([{ turnId: 'turn_1', items: [user('e_1'), assistant('msg:a'), assistant('msg:b')] }], false)
     expect(keysOf(rows)).toEqual(['e_1', 'span:turn_1'])
     expect(spanItemKeys(rows[1])).toEqual([['msg:a', 'msg:b']])
+  })
+
+  // The server restores a conversation as the harness starts for the person's message,
+  // so the notice lands between that message and the reply, inside the agent's row.
+  it('keeps a restored-conversation notice in the agent\'s row, before the reply', () => {
+    const rows = transcriptRows(
+      [{ turnId: 'turn_1', items: [user('e_1'), conversationRestored('e_2'), assistant('msg:a')] }],
+      false,
+    )
+    expect(keysOf(rows)).toEqual(['e_1', 'span:turn_1'])
+    expect(spanItemKeys(rows[1])).toEqual([['e_2', 'msg:a']])
   })
 
   it('keeps the agent\'s shared file inside its row and gives a person\'s file its own', () => {

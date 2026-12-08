@@ -82,8 +82,10 @@ type Config struct {
 	// SessionFilesDir is where a file shared into a session is copied for its
 	// agent to read: <dir>/<session id>/<file id>/<filename>.
 	SessionFilesDir string
-	BridgePrefsPath string
-	ConformancePath string
+	// ConversationArchiveDir is where the conversation archive keeps its files.
+	ConversationArchiveDir string
+	BridgePrefsPath        string
+	ConformancePath        string
 	// PublicURL is the externally-reachable bridge URL that runners use
 	// to fetch backend binaries listed in HarnessService.BinaryURL. Empty
 	// → manifests fall back to the runner's own server_url, which works
@@ -430,6 +432,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		SessionHostHoldMinutes:                settings.Integer(SettingSessionHostHoldMinutes),
 		ImagesDir:                             settings.String("images.directory"),
 		SessionFilesDir:                       settings.String("session_files.directory"),
+		ConversationArchiveDir:                settings.String(SettingConversationArchiveDirectory),
 		BridgePrefsPath:                       settings.String("bridge_preferences.path"),
 		ConformancePath:                       settings.String("conformance.path"),
 		PublicURL:                             settings.String("public_url"),

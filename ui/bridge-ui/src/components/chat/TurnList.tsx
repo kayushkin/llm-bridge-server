@@ -985,6 +985,10 @@ function buildTurnItems(
       out.push({ kind: 'marker', key: id, ts: e.ts })
       continue
     }
+    if (e.kind === 'system' && e.subtype === CONVERSATION_RESTORED_SUBTYPE) {
+      out.push({ kind: 'conversationRestored', key: id, ts: e.ts, text: e.text ?? '' })
+      continue
+    }
     // A message the server held while it waited to restart: it stands where
     // the person sent it until it is sent (then its own user_message is the
     // row), or with the reason it was not.
@@ -1192,6 +1196,9 @@ const TurnItem = memo(function TurnItem({
         if (entry.kind === 'system' && entry.subtype === 'compact_boundary') {
           return <CompactBoundary key={id} ts={entry.ts} />
         }
+        if (entry.kind === 'system' && entry.subtype === CONVERSATION_RESTORED_SUBTYPE) {
+          return <ConversationRestoredNotice key={id} ts={entry.ts} text={entry.text ?? ''} />
+        }
         // Raw is the full audit surface: every entry, its source+eventId meta, its usage,
         // and (for multi-source entries) a reveal of each source copy.
         const sources = sourcesFor(id)
@@ -1260,6 +1267,26 @@ function sourceLabel(sources: Entry[]): string {
 
 /** A context-compaction marker — the harness dropped older context. Mirrors
  *  bridge-ui's bc-turns-marker (compact variant). */
+/** llm-bridge msg.SystemSubtypeConversationRestored. */
+const CONVERSATION_RESTORED_SUBTYPE = 'conversation_restored'
+
+/** Where the server put back a conversation the harness had lost from disk: the line
+ *  marks the seam, and the server's own sentence below it says where the history came
+ *  from and what, if anything, the agent no longer has. */
+function ConversationRestoredNotice({ ts, text }: { ts: string; text: string }) {
+  return (
+    <div className="bc-turns-restored" role="note">
+      <div className="bc-turns-marker bc-turns-marker-restored">
+        <span className="bc-turns-marker-line" aria-hidden />
+        <span className="bc-turns-marker-text">Conversation restored</span>
+        <span className="bc-turns-marker-ts">{formatHMS(ts)}</span>
+        <span className="bc-turns-marker-line" aria-hidden />
+      </div>
+      <p className="bc-turns-restored-text">{text}</p>
+    </div>
+  )
+}
+
 function CompactBoundary({ ts }: { ts: string }) {
   return (
     <div className="bc-turns-marker bc-turns-marker-compact" role="separator">
@@ -1623,6 +1650,7 @@ function SegmentContent({
       {segment.notification && <NotificationChip text={segment.notification} ts={segment.ts} />}
       {groupSharedImages(segment.items).map((it) => {
         if (it.kind === 'marker') return <CompactBoundary key={it.key} ts={it.ts} />
+        if (it.kind === 'conversationRestored') return <ConversationRestoredNotice key={it.key} ts={it.ts} text={it.text} />
         if (it.kind === 'imageGroup') return <SharedImageGrid key={it.key} files={it.files} />
         if (it.kind === 'file') return <SharedFileCard key={it.key} file={it.file} />
         if (it.kind === 'action') return <SessionActionEntry key={it.key} action={it.action} />

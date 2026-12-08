@@ -68,6 +68,12 @@ func BridgeDatabasePath() string {
 	return filepath.Join(homeDirectory(), ".llm-bridge", "bridge.db")
 }
 
+// ConversationArchiveDirectory is where the conversation archive keeps the
+// files of conversations moved off the disk their harness reads.
+func ConversationArchiveDirectory() string {
+	return filepath.Join(homeDirectory(), ".llm-bridge", "conversation-archive")
+}
+
 // SessionFilesDirectory is where files shared into sessions are copied for
 // their agents to read.
 func SessionFilesDirectory() string {

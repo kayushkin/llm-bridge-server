@@ -994,3 +994,21 @@ func TestBuildTurnModel_Aggregates_AutoCompactThresholdFollowsTheLatestContextRe
 		t.Fatalf("an absent threshold went on the wire: %s", blob)
 	}
 }
+
+// The server's own note that it put a conversation back on disk is shown on the
+// settled path with its text, so a reload keeps the seam the live tail drew.
+func TestBuildTurnModel_ConversationRestored_Visible(t *testing.T) {
+	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	rows := []store.EventRow{
+		mkRow(t, 1, msg.Event{Type: msg.EventSystem, TurnID: "t", Timestamp: base,
+			System: &msg.SystemEvent{Subtype: msg.SystemSubtypeConversationRestored, Message: "Restored from its archive."}}),
+	}
+	m := buildTurnModel("s", rows, false)
+	restored := m.Entries["e_1"]
+	if restored.Kind != "system" || restored.Duplicate || !restored.Primary {
+		t.Errorf("conversation_restored should be visible kind system, got %+v", restored)
+	}
+	if restored.Text != "Restored from its archive." {
+		t.Errorf("system message text = %q", restored.Text)
+	}
+}

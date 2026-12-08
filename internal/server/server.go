@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/conversationarchives"
+
 	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/internal/inprocesshttp"
 	"github.com/kayushkin/llm-bridge-server/internal/messaging/messagingroutes"
@@ -278,6 +280,7 @@ type Server struct {
 	userInterface          *userinterface.Service
 	serviceInventoryRoutes *inventoryroutes.Service
 	sessionFiles           *sessionfiles.Service
+	conversationArchive    *conversationarchives.Service
 }
 
 func New(st *store.Store, as *agents.Store, hs *machines.Store, hks *hooks.Store, mds *models.Store, ss *snapshots.Store, cfg *config.Config) *Server {
@@ -450,6 +453,7 @@ func (s *Server) routes() {
 	// Same check, POST body — the id list grows with the client's cache and a
 	// growing query string walks toward nginx's HTTP/2 connection-kill cliff.
 	s.sessionFiles.Mount(s.mux)
+	s.conversationArchive.Mount(s.mux)
 	s.chatLinkService.Mount(s.mux)
 	s.sessionActions.Mount(s.mux)
 	// Pty-mode session attach. Bidirectional WebSocket bound to the

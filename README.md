@@ -368,6 +368,9 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/bridge/permission-mode` | Default permission mode for new sessions | operator |
 | `GET` | `/conformance` | Latest capability matrix across harnesses | operator |
 | `POST` | `/conformance/run` | Start a conformance run | operator |
+| `GET` | `/conversation-archives` | Archived conversations, newest first; filter by harness_session_id and waiting | operator |
+| `POST` | `/conversation-archives/imports` | Archive the transcripts under a harness config folder, such as one unpacked from an old archive | operator |
+| `POST` | `/conversation-archives/passes` | Archive every harness transcript untouched for conversation_archives.untouched_days | operator |
 | `GET` | `/harnesses` | Each harness's name, label, image, capabilities and hook events | principal |
 | `GET` | `/harnesses/{name}/agents` | Its named agents | principal |
 | `GET` | `/harnesses/{name}/capabilities` | One harness's capabilities | principal |

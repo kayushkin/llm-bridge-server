@@ -29,18 +29,22 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/signals"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuereads"
+	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 // Dependencies is what this package's code reads from the server that composes it.
 type Dependencies struct {
-	AgentStore           func() *agents.Store
-	BridgePrefs          *BridgePrefsStore
-	BriefService         *briefs.Service
-	BundleStore          func() BundleStore
-	CfState              *harnesscatalog.ConformanceState
-	Cfg                  *config.Config
-	ChatLinkService      *chatlinks.Service
+	AgentStore      func() *agents.Store
+	BridgePrefs     *BridgePrefsStore
+	BriefService    *briefs.Service
+	BundleStore     func() BundleStore
+	CfState         *harnesscatalog.ConformanceState
+	Cfg             *config.Config
+	ChatLinkService *chatlinks.Service
+	// ConversationArchive puts back a conversation the harness would not
+	// find on disk before a session on this machine starts.
+	ConversationArchive  ConversationArchive
 	GrantChecker         *grantcheck.Checker
 	Harness              *harness.Manager
 	HarnessStore         func() *machines.Store
@@ -68,6 +72,12 @@ type Dependencies struct {
 	Signals         *signals.Service
 	Store           *store.Store
 	ToolRegistry    func() ToolRegistry
+}
+
+// ConversationArchive is what this package calls on the conversation
+// archive (internal/sessions/conversationarchives).
+type ConversationArchive interface {
+	EnsureConversationOnDisk(ctx context.Context, sess *store.Session, inst *msg.Instance) error
 }
 
 // BundleStore is what this package calls on the server's bundleStore.

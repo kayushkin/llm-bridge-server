@@ -36,6 +36,9 @@ export type RenderItem =
       actor: string
     }
   | { kind: 'marker'; key: string; ts: string }
+  /** The server put back a conversation the harness no longer had on disk, from its
+   *  archive or rebuilt from the session log; `text` says which, and what was lost. */
+  | { kind: 'conversationRestored'; key: string; ts: string; text: string }
   /** A HIDDEN harness task-notification that opened this turn. Not a user row —
    *  the reader never wrote it — but the span renderer surfaces it as a
    *  formatted, auto-collapsed chip at the seam it explains. */

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/conversationarchives"
+
 	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/internal/keepawake"
 	"github.com/kayushkin/llm-bridge-server/internal/serviceinventory/inventoryroutes"
@@ -84,6 +86,12 @@ func (s *Server) composeServices() {
 		Harness:        s.harness,
 		MessageSenders: s.messageSenders,
 		Store:          s.store,
+	}}
+	s.conversationArchive = &conversationarchives.Service{Dependencies: conversationarchives.Dependencies{
+		Cfg:      s.cfg,
+		Harness:  s.harness,
+		Settings: s.settings,
+		Store:    s.store,
 	}}
 	s.modelCredentials = &modelcredentials.Service{Dependencies: modelcredentials.Dependencies{
 		AuthClient: func() *authstoreclient.Client { return s.authClient },
@@ -203,26 +211,27 @@ func (s *Server) composeServices() {
 		Sessions:         s.toolFiles,
 	}}
 	s.sessions.Dependencies = sessions.Dependencies{
-		PermissionGate:  permissionGate,
-		AgentStore:      func() *agents.Store { return s.agentStore },
-		BridgePrefs:     s.bridgePrefs,
-		BriefService:    s.briefService,
-		BundleStore:     func() sessions.BundleStore { return s.bundleStore },
-		Cfg:             s.cfg,
-		ChatLinkService: s.chatLinkService,
-		GrantChecker:    s.grantChecker,
-		Harness:         s.harness,
-		HarnessStore:    func() *machines.Store { return s.harnessStore },
-		HookStore:       s.hookStore,
-		IssueReads:      func() *issuereads.Reader { return s.issueReads },
-		KeepAwake:       func() *keepawake.Controller { return s.keepAwake },
-		Login:           s.login,
-		MachineRoutes:   s.machineRoutes,
-		MessageSenders:  s.messageSenders,
-		ModelStore:      func() *models.Store { return s.modelStore },
-		OneShotRouter:   func() *modelrouting.Router { return s.oneShotRouter },
-		ParkedAsks:      s.parkedAsks,
-		Peers:           s.peers,
+		PermissionGate:      permissionGate,
+		AgentStore:          func() *agents.Store { return s.agentStore },
+		BridgePrefs:         s.bridgePrefs,
+		BriefService:        s.briefService,
+		BundleStore:         func() sessions.BundleStore { return s.bundleStore },
+		Cfg:                 s.cfg,
+		ChatLinkService:     s.chatLinkService,
+		ConversationArchive: s.conversationArchive,
+		GrantChecker:        s.grantChecker,
+		Harness:             s.harness,
+		HarnessStore:        func() *machines.Store { return s.harnessStore },
+		HookStore:           s.hookStore,
+		IssueReads:          func() *issuereads.Reader { return s.issueReads },
+		KeepAwake:           func() *keepawake.Controller { return s.keepAwake },
+		Login:               s.login,
+		MachineRoutes:       s.machineRoutes,
+		MessageSenders:      s.messageSenders,
+		ModelStore:          func() *models.Store { return s.modelStore },
+		OneShotRouter:       func() *modelrouting.Router { return s.oneShotRouter },
+		ParkedAsks:          s.parkedAsks,
+		Peers:               s.peers,
 		PrincipalLookupCache: func() sessions.PrincipalLookupCache {
 			if s.principalLookupCache == nil {
 				return nil

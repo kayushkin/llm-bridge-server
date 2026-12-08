@@ -282,10 +282,11 @@ func eventSource(ev *msg.Event) string {
 // conversation-visible progress marker (shown in the collapsed view), as opposed
 // to bookkeeping. Kept consistent with the live tail: the settled path surfaces the
 // same known progress subtypes the tail does. subagent_completed is progress, never
-// an error.
+// an error. conversation_restored is the server's note that it put back a
+// conversation the harness had lost from disk.
 func isVisibleSystemSubtype(subtype string) bool {
 	switch subtype {
-	case "compact_boundary", "subagent_completed":
+	case "compact_boundary", "subagent_completed", msg.SystemSubtypeConversationRestored:
 		return true
 	default:
 		return false

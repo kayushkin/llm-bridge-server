@@ -51,6 +51,8 @@ const (
 	SettingSessionMemorySwapMegabytes        = "session_memory.swap_maximum_megabytes"
 	SettingSessionMemoryStartMinimumFree     = "session_memory.start_minimum_free_megabytes"
 	SettingSessionMemoryStartWait            = "session_memory.start_wait"
+	SettingConversationArchiveUntouchedDays  = "conversation_archives.untouched_days"
+	SettingConversationArchiveDirectory      = "conversation_archives.directory"
 	SettingPeerAttachmentMaximumBytes        = "peer_messages.attachment_maximum_bytes"
 	SettingPeerAttachmentsMaximumTotalBytes  = "peer_messages.attachments_maximum_total_bytes"
 )
@@ -188,6 +190,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "How much of one session, in MiB, may sit in swap. 0 means none: a session swapping under its limit crawls instead of being stopped."},
 		{Key: SettingSessionMemoryStartMinimumFree, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_START_MINIMUM_FREE_MEGABYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "1536",
 			Description: "How much memory, in MiB, must be free on this machine before a session's harness process is started here: the lower of the kernel's MemAvailable and the room left under the service's memory.high. Below it the start waits, showing waiting_for_memory, for up to session_memory.start_wait. 0 never waits."},
+		{Key: SettingConversationArchiveUntouchedDays, EnvironmentVariable: "LLMBRIDGE_CONVERSATION_ARCHIVE_UNTOUCHED_DAYS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "30",
+			Description: "How many days none of a conversation's files on this machine may have changed before an archive pass (POST /conversation-archives/passes) moves them into the conversation archive. A session whose conversation was archived gets it back before it resumes. 0 or less refuses every pass."},
 		{Key: SettingSessionMemoryStartWait, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_START_WAIT", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Editable: true, Default: "45s",
 			Description: "How long a session's start waits for session_memory.start_minimum_free_megabytes to free up before it fails, saying how much was free. A send waits inside its HTTP request, and the web proxy in front of dash ends a request after 60 s, so a longer wait fails as a proxy timeout instead of with this server's reason. A request that started it and goes away ends the wait sooner."},
 
@@ -252,6 +256,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The bare git repository snapshot-store keeps file contents in."},
 		{Key: "images.directory", EnvironmentVariable: "LLMBRIDGE_IMAGES_DIR", Kind: path, ValueType: text, Default: "images",
 			Description: "Where the harness logos served at /images/ are kept."},
+		{Key: SettingConversationArchiveDirectory, EnvironmentVariable: "LLMBRIDGE_CONVERSATION_ARCHIVE_DIR", Kind: path, ValueType: text, Default: productiondefaults.ConversationArchiveDirectory(),
+			Description: "Where the conversation archive keeps its files: one zstd-compressed tar per archived conversation, named in its conversation_archives row."},
 		{Key: "session_files.directory", EnvironmentVariable: "LLMBRIDGE_SESSION_FILES_DIR", Kind: path, ValueType: text, Default: productiondefaults.SessionFilesDirectory(),
 			Description: "Where a file shared into a session is copied for its agent to read, one directory per session and file."},
 		{Key: "bridge_preferences.path", EnvironmentVariable: "LLMBRIDGE_BRIDGE_PREFS", Kind: path, ValueType: text, Default: productiondefaults.BridgePreferencesPath(),
