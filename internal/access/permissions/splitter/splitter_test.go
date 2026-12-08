@@ -107,6 +107,60 @@ func TestSplit_BashDashC(t *testing.T) {
 	wantContains(t, got, "rm -rf foo")
 }
 
+// Codex wraps every command in `/bin/bash -lc "<script>"`. Until 2026-12-08
+// the script inside a short-option cluster holding c was never split, so a
+// rule saw only the bash call.
+func TestSplit_BashOptionClusterHoldingC(t *testing.T) {
+	for _, command := range []string{
+		`/bin/bash -lc "git status && rm -rf foo"`,
+		`bash -ec 'git status && rm -rf foo'`,
+		`sh -euc "git status && rm -rf foo"`,
+	} {
+		wantContains(t, calls(Split(command)), "rm -rf foo")
+	}
+}
+
+// A cluster without c, or a long option, is not a script flag: the word after
+// it is an ordinary argument.
+func TestSplit_BashOptionClusterWithoutCIsNotAScript(t *testing.T) {
+	got := calls(Split(`bash -lx "rm -rf foo"`))
+	for _, line := range got {
+		if line == "rm -rf foo" {
+			t.Fatalf("split %q as a script: %v", "rm -rf foo", got)
+		}
+	}
+	got = calls(Split(`bash --rcfile "rm -rf foo"`))
+	for _, line := range got {
+		if line == "rm -rf foo" {
+			t.Fatalf("split %q as a script: %v", "rm -rf foo", got)
+		}
+	}
+}
+
+func TestSplitIncludingReads_ReportsReadRedirects(t *testing.T) {
+	atoms := SplitIncludingReads(`jq . < ~/secrets.json > out.json`)
+	var reads, writes []string
+	for _, a := range atoms {
+		switch a.Kind {
+		case AtomReadRedirect:
+			reads = append(reads, a.Target)
+		case AtomRedirect:
+			writes = append(writes, a.Target)
+		}
+	}
+	if len(reads) != 1 || reads[0] != "~/secrets.json" {
+		t.Fatalf("reads = %v, want [~/secrets.json]", reads)
+	}
+	if len(writes) != 1 || writes[0] != "out.json" {
+		t.Fatalf("writes = %v, want [out.json]", writes)
+	}
+	for _, a := range Split(`jq . < ~/secrets.json`) {
+		if a.Kind == AtomReadRedirect {
+			t.Fatalf("Split reported a read redirect: %+v", a)
+		}
+	}
+}
+
 func TestSplit_ShDashC(t *testing.T) {
 	got := calls(Split(`sh -c 'rm -rf foo'`))
 	wantContains(t, got, "rm -rf foo")
