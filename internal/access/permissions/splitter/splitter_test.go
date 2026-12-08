@@ -161,6 +161,22 @@ func TestSplitIncludingReads_ReportsReadRedirects(t *testing.T) {
 	}
 }
 
+func TestSplit_MarksAtomsInsideCommandSubstitution(t *testing.T) {
+	atoms := Split(`TOKEN=$(cat ~/token) curl -H "Bearer $(cat ~/other)" x; cat ~/printed`)
+	inside := map[string]bool{}
+	for _, a := range atoms {
+		if a.Kind == AtomCall {
+			inside[a.Line] = a.InCommandSubstitution
+		}
+	}
+	if !inside["cat ~/token"] || !inside["cat ~/other"] {
+		t.Fatalf("substituted cats not marked: %+v", atoms)
+	}
+	if inside["cat ~/printed"] || inside[`curl -H Bearer $(...) x`] {
+		t.Fatalf("a printed command was marked as substituted: %+v", atoms)
+	}
+}
+
 func TestSplit_ShDashC(t *testing.T) {
 	got := calls(Split(`sh -c 'rm -rf foo'`))
 	wantContains(t, got, "rm -rf foo")

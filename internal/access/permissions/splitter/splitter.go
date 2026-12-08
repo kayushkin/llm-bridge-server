@@ -68,6 +68,10 @@ type Atom struct {
 	// Original and Reason populate AtomUnparseable.
 	Original string `json:"original,omitempty"`
 	Reason   string `json:"reason,omitempty"`
+
+	// InCommandSubstitution is set when the atom runs inside $(...) or
+	// backticks, so its output is captured into a word rather than printed.
+	InCommandSubstitution bool `json:"in_command_substitution,omitempty"`
 }
 
 // Split parses a Bash command and returns its atoms. Order in the returned
@@ -95,17 +99,24 @@ func split(command string, includeReads bool) []Atom {
 			Reason:   err.Error(),
 		}}
 	}
+	substituted := statementsInCommandSubstitutions(file)
 	var atoms []Atom
 	syntax.Walk(file, func(n syntax.Node) bool {
 		stmt, ok := n.(*syntax.Stmt)
 		if !ok {
 			return true
 		}
+		first := len(atoms)
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
 			extractCall(call, &atoms, includeReads)
 		}
 		for _, r := range stmt.Redirs {
 			extractRedirect(r, &atoms, includeReads)
+		}
+		if substituted[stmt] {
+			for i := first; i < len(atoms); i++ {
+				atoms[i].InCommandSubstitution = true
+			}
 		}
 		// Returning true lets Walk descend into the statement's children
 		// — that's how nested commands inside CmdSubst, ProcSubst,
@@ -114,6 +125,28 @@ func split(command string, includeReads bool) []Atom {
 		return true
 	})
 	return atoms
+}
+
+// statementsInCommandSubstitutions returns every statement nested inside a
+// $(...) or backtick substitution anywhere in the file.
+func statementsInCommandSubstitutions(file *syntax.File) map[*syntax.Stmt]bool {
+	nested := map[*syntax.Stmt]bool{}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		substitution, ok := n.(*syntax.CmdSubst)
+		if !ok {
+			return true
+		}
+		for _, stmt := range substitution.Stmts {
+			syntax.Walk(stmt, func(inner syntax.Node) bool {
+				if innerStmt, ok := inner.(*syntax.Stmt); ok {
+					nested[innerStmt] = true
+				}
+				return true
+			})
+		}
+		return true
+	})
+	return nested
 }
 
 func extractCall(c *syntax.CallExpr, atoms *[]Atom, includeReads bool) {
