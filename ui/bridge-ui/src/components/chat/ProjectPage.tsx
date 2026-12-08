@@ -32,6 +32,7 @@ import {
   type SuggestionListAnswer,
 } from '../../projects'
 import { RefChip } from './RefChip'
+import { ProjectGoals } from './ProjectGoals'
 import { SignalRequestList } from './SessionSignals'
 import { ProjectMonthStrip, StepProgressBar } from './ProjectsLandingViews'
 import { questionCount } from '../../projectViews'
@@ -127,6 +128,7 @@ export function ProjectPage({
         <div className={styles.pageColumns}>
           <div className={styles.mainColumn}>
             <Questions questions={questions} error={questionsError} onAnswered={onQuestionAnswered} />
+            <ProjectGoals project={project} onActivateSession={onSelectSession} />
             <NextSteps project={project} rollup={rollup} onChanged={onChanged} />
             <SuggestedSteps project={project} suggestions={rollup.suggestions ?? []} onChanged={onChanged} />
             <OpenIssues rollup={rollup} onActivateSession={openSession} />

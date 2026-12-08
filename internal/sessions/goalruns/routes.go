@@ -250,11 +250,12 @@ func (s *Service) HandleListSessionGoalRuns(w http.ResponseWriter, r *http.Reque
 	httpjson.WriteJSON(w, views)
 }
 
-// HandleListGoalRuns serves GET /goal-runs?state=&session_id=&limit=: the
+// HandleListGoalRuns serves GET /goal-runs?state=&session_id=&project_goal_id=&limit=
+// (project_goal_id may repeat): the
 // runs of the caller's sessions, newest first, without their checks.
 func (s *Service) HandleListGoalRuns(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	filter := store.GoalRunFilter{SessionID: query.Get("session_id"), State: msg.GoalRunState(query.Get("state"))}
+	filter := store.GoalRunFilter{SessionID: query.Get("session_id"), State: msg.GoalRunState(query.Get("state")), ProjectGoalIDs: query["project_goal_id"]}
 	if filter.State != "" && !stateKnown(filter.State) {
 		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_state", fmt.Sprintf("state %q is not one of %v", filter.State, msg.GoalRunStates))
 		return

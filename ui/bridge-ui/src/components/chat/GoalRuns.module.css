@@ -1,0 +1,104 @@
+/* Goal runs: the run card the session strip and the project page share, the
+   strip above the composer, and the project page's goals panel. */
+
+.strip {
+  margin: 0 12px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  font-size: 0.9em;
+}
+
+.stripHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.stripBody { padding: 0 10px 8px; }
+
+.card { display: flex; flex-direction: column; gap: 6px; }
+
+.headLine { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+
+.objective { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+
+.state {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.state[data-state='active'] { color: var(--accent); border-color: var(--accent); }
+.state[data-state='blocked'], .state[data-state='limit_reached'] { color: var(--warning); border-color: var(--warning); }
+.state[data-state='complete'] { color: var(--success); border-color: var(--success); }
+
+.muted { color: var(--text-muted); }
+
+.reason { color: var(--text-muted); white-space: pre-wrap; }
+
+.report {
+  margin: 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--border);
+  white-space: pre-wrap;
+  max-height: 12em;
+  overflow: auto;
+}
+
+.actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+.form { display: flex; flex-direction: column; gap: 6px; }
+
+.formRow { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+
+.field { display: flex; flex-direction: column; gap: 2px; font-size: 0.9em; }
+.field input, .field textarea, .field select {
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+.numberInput { width: 7em; }
+
+.levels { display: flex; gap: 6px; flex-wrap: wrap; }
+.level {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  max-width: 14em;
+  font-size: 0.9em;
+}
+.level[data-chosen='true'] { border-color: var(--accent); }
+.level input { position: absolute; opacity: 0; pointer-events: none; }
+
+.error { color: var(--error); white-space: pre-wrap; }
+
+.checks { margin: 0; padding-left: 1.2em; font-size: 0.9em; }
+.checks li { margin: 2px 0; }
+
+.goalList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.goal { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
+.goal:last-child { border-bottom: 0; padding-bottom: 0; }
+.goalStatement { font-weight: 600; }
+.runList { list-style: none; margin: 4px 0 0; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: 4px; border-left: 2px solid var(--border-subtle); }
+.runRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 0.9em; }
+.linkButton { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }

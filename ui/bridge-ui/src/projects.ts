@@ -13,6 +13,7 @@ import type {
   ActivityEvent,
   Commit,
   EntityTypeInfo,
+  Goal,
   Link,
   LinkedNote,
   Project,
@@ -114,6 +115,21 @@ export function projectPath(base: string, projectId: string): string {
 
 export function projectActivityPath(base: string, projectId: string, days: number): string {
   return `${projectPath(base, projectId)}/activity?days=${days}`
+}
+
+/** `GET` and `POST /projects/{id}/goals` */
+export function projectGoalsPath(base: string, projectId: string): string {
+  return `${projectPath(base, projectId)}/goals`
+}
+
+/** `PATCH /goals/{goal_id}` */
+export function projectGoalPath(base: string, goalId: string): string {
+  return `${base}/goals/${encodeURIComponent(goalId)}`
+}
+
+/** `GET /projects/{id}/goals` */
+export interface GoalListAnswer {
+  goals: Goal[]
 }
 
 export function projectNextStepsPath(base: string, projectId: string): string {

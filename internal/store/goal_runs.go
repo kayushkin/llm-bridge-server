@@ -122,6 +122,9 @@ type GoalRunFilter struct {
 	ID        string
 	SessionID string
 	State     msg.GoalRunState
+	// ProjectGoalIDs narrows to the runs that serve any of these project
+	// goals; empty does not narrow.
+	ProjectGoalIDs []string
 	// OwnedByPrincipalID and OwnedThroughPeerPrincipalID narrow to the runs
 	// of sessions a restricted caller may see, as on SessionBriefFilter.
 	OwnedByPrincipalID          string
@@ -142,6 +145,9 @@ func (s *Store) ListGoalRuns(filter GoalRunFilter) ([]msg.GoalRun, error) {
 	}
 	if filter.SessionID != "" {
 		query += ` AND session_id = ` + args.add(filter.SessionID)
+	}
+	if len(filter.ProjectGoalIDs) > 0 {
+		query += ` AND project_goal_id = ANY(` + args.add(filter.ProjectGoalIDs) + `)`
 	}
 	if filter.State != "" {
 		query += ` AND state = ` + args.add(string(filter.State))

@@ -43,7 +43,8 @@ raised (409 `limit_still_reached` otherwise).
 - `PATCH /sessions/{id}/goal-runs/{goal_run_id}` changes the objective, the level or the
   limits (`msg.UpdateGoalRunRequest`).
 - `POST …/pause`, `…/resume {"note"}`, `…/stop`, `…/mark-undone {"note"}`.
-- `GET /goal-runs?session_id=&state=` and `GET /goal-runs/{goal_run_id}`.
+- `GET /goal-runs?session_id=&state=&project_goal_id=` (`project_goal_id` may
+  repeat) and `GET /goal-runs/{goal_run_id}`.
 
 ## Ends
 
@@ -58,3 +59,13 @@ raised (409 `limit_still_reached` otherwise).
 - **limit_reached** and **stopped** as above.
 
 A turn the person starts while a run is active is checked like any other.
+
+## In the chat
+
+bridge-ui draws a run in two places. The project page's Goals panel
+(`ProjectGoals.tsx`) lists each project goal with the runs that serve it, adds
+goals, and starts a run in a new chat filed under the project. The session
+shows its own run above the composer (`GoalRunStrip.tsx`), with pause, resume,
+stop, mark undone and limit changes, and reads it again every 15 seconds while
+the run is open, since the server sends no event for a run's changes. The
+project page reads its goals and runs when it opens and after each change.

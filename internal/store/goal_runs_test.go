@@ -75,3 +75,22 @@ func TestGoalRunsRoundTripOneOpenPerSessionAndChecks(t *testing.T) {
 		t.Fatal("the table refuses an unknown persistence")
 	}
 }
+
+func TestGoalRunsListByProjectGoal(t *testing.T) {
+	s := testStore(t)
+	for index, goalID := range []string{"goal_000001", "goal_000002", ""} {
+		run := msg.GoalRun{SessionID: "br_" + string(rune('a'+index)), ProjectGoalID: goalID, Objective: "o", Persistence: msg.GoalRunSteady,
+			MaximumCostUSD: 1, MaximumContinuations: 1, State: msg.GoalRunActive}
+		if _, err := s.CreateGoalRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := s.ListGoalRuns(GoalRunFilter{ProjectGoalIDs: []string{"goal_000001", "goal_000002"}})
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("runs %+v %v", runs, err)
+	}
+	runs, err = s.ListGoalRuns(GoalRunFilter{ProjectGoalIDs: []string{"goal_000002"}})
+	if err != nil || len(runs) != 1 || runs[0].ProjectGoalID != "goal_000002" {
+		t.Fatalf("runs %+v %v", runs, err)
+	}
+}

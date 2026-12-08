@@ -20,6 +20,7 @@ import { useMinimalChrome, useRegisterMinimalChrome, MOBILE_BREAKPOINT } from '.
 import { MinimalTopBar } from '../minimal/MinimalTopBar'
 import { SessionDrawer } from '../minimal/SessionDrawer'
 import { LinkedKanbanPanel } from './LinkedKanbanPanel'
+import { GoalRunStrip } from './GoalRunStrip'
 import { SplitDragHandle } from './SplitDragHandle'
 import Sidebar from './Sidebar'
 import { WorkGraphView } from './WorkGraphView'
@@ -1000,6 +1001,7 @@ export function ThreadPane({
         <div className="bc-terminal-unavailable" role="note">Terminal: {terminalUnavailableBecause}</div>
       )}
       <BudgetBanner sessionId={id} />
+      <GoalRunStrip sessionId={id} />
       {/* Portaled into the sheet on a phone, and rendered NOWHERE else — on a desktop these
           same controls are on the top bar, which is the whole point of the merge. Rendering
           both would put two model pickers on screen.
