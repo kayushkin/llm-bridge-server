@@ -44,6 +44,11 @@ const (
 	// AtomUnparseable is the catch-all for parser failures. Rule engines
 	// should treat this as "ask" — never silently allow.
 	AtomUnparseable AtomKind = "unparseable"
+
+	// AtomReadRedirect is a read-side redirection source: <. Only
+	// SplitIncludingReads emits it; Split leaves reads out, since they change
+	// nothing on disk.
+	AtomReadRedirect AtomKind = "read_redirect"
 )
 
 // Atom is one discrete piece of a Bash command line. Multiple atoms can
@@ -70,6 +75,17 @@ type Atom struct {
 // commands appearing after their containing call). Callers must allow only if
 // every atom is allowed under the rule set.
 func Split(command string) []Atom {
+	return split(command, false)
+}
+
+// SplitIncludingReads is Split with one more kind of atom: an
+// AtomReadRedirect for each `<` source, so a caller that cares what a command
+// reads (a secret file fed to jq on stdin, say) sees it.
+func SplitIncludingReads(command string) []Atom {
+	return split(command, true)
+}
+
+func split(command string, includeReads bool) []Atom {
 	parser := syntax.NewParser()
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {
@@ -86,10 +102,10 @@ func Split(command string) []Atom {
 			return true
 		}
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
-			extractCall(call, &atoms)
+			extractCall(call, &atoms, includeReads)
 		}
 		for _, r := range stmt.Redirs {
-			extractRedirect(r, &atoms)
+			extractRedirect(r, &atoms, includeReads)
 		}
 		// Returning true lets Walk descend into the statement's children
 		// — that's how nested commands inside CmdSubst, ProcSubst,
@@ -100,7 +116,7 @@ func Split(command string) []Atom {
 	return atoms
 }
 
-func extractCall(c *syntax.CallExpr, atoms *[]Atom) {
+func extractCall(c *syntax.CallExpr, atoms *[]Atom, includeReads bool) {
 	if len(c.Args) == 0 {
 		// Bare assignments without a command (FOO=bar on a line by itself)
 		// don't run anything — skip.
@@ -121,18 +137,23 @@ func extractCall(c *syntax.CallExpr, atoms *[]Atom) {
 	// atom too.
 	if isShell(argv[0]) {
 		if inner := dashCArg(argv); inner != "" {
-			*atoms = append(*atoms, Split(inner)...)
+			*atoms = append(*atoms, split(inner, includeReads)...)
 		}
 	}
 	// eval joins its args and runs them; same treatment.
 	if argv[0] == "eval" && len(argv) > 1 {
-		*atoms = append(*atoms, Split(strings.Join(argv[1:], " "))...)
+		*atoms = append(*atoms, split(strings.Join(argv[1:], " "), includeReads)...)
 	}
 }
 
-func extractRedirect(r *syntax.Redirect, atoms *[]Atom) {
+func extractRedirect(r *syntax.Redirect, atoms *[]Atom, includeReads bool) {
 	op := r.Op.String()
-	if !isWriteOp(r.Op) {
+	kind := AtomRedirect
+	switch {
+	case isWriteOp(r.Op):
+	case includeReads && r.Op == syntax.RdrIn:
+		kind = AtomReadRedirect
+	default:
 		return
 	}
 	target := flattenWord(r.Word)
@@ -140,7 +161,7 @@ func extractRedirect(r *syntax.Redirect, atoms *[]Atom) {
 		return
 	}
 	*atoms = append(*atoms, Atom{
-		Kind:   AtomRedirect,
+		Kind:   kind,
 		Op:     op,
 		Target: target,
 	})
@@ -213,15 +234,31 @@ func isShell(name string) bool {
 	return shellNames[path.Base(name)]
 }
 
-// dashCArg returns the argument that follows -c in argv, if any. CC's tool
-// inputs may use either "-c" + next-arg or "-c<concatenated>"; we only
-// canonicalize the first form because the parser's argv split already
-// separates -c from the next arg.
+// dashCArg returns the script a shell runs with -c, if any: the argument
+// after "-c" or after a cluster of short options that holds c ("-lc", "-ec",
+// "-euc"). Codex runs every command as `/bin/bash -lc "<script>"`, and until
+// 2026-12-08 only a bare "-c" was read here, so the script inside a "-lc"
+// reached no rule at all.
 func dashCArg(argv []string) string {
 	for i, a := range argv {
-		if a == "-c" && i+1 < len(argv) {
+		if i == 0 || i+1 >= len(argv) {
+			continue
+		}
+		if a == "-c" || isShortOptionClusterHoldingC(a) {
 			return argv[i+1]
 		}
 	}
 	return ""
+}
+
+func isShortOptionClusterHoldingC(word string) bool {
+	if len(word) < 3 || word[0] != '-' || word[1] == '-' {
+		return false
+	}
+	for _, r := range word[1:] {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return strings.ContainsRune(word[1:], 'c')
 }
