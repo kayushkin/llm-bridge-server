@@ -17,3 +17,7 @@ internal/messaging/scripts/contact-review-trigger.sh
 # scheduler_job_000121: weekly Synapse and mautrix bridge update.
 internal/messaging/scripts/update-matrix-stack.sh
 internal/messaging/scripts/bridge-status.sh
+# scheduler_job_000098: refresh the catalog of Discord custom emoji.
+internal/messaging/scripts/refresh-discord-emoji.sh
+# scheduler_job_000108: give every chat with no short name one.
+internal/messaging/scripts/assign-short-names.sh
