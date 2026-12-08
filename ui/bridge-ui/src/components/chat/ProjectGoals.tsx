@@ -17,6 +17,7 @@ import { PROJECTS_PAGE_AUTHOR, projectGoalPath, projectGoalsPath, type GoalListA
 import { useProjectStore } from '../../useProjectStore'
 import { timeAgo } from '../../utils'
 import { GoalRunCard, GoalRunStateChip } from './GoalRunCard'
+import { RefChip } from './RefChip'
 import { useNewSessionTarget } from './useNewSessionTarget'
 import styles from './GoalRuns.module.css'
 import projectStyles from './ProjectsView.module.css'
@@ -131,7 +132,7 @@ function ProjectGoalRow({
       <div className={styles.headLine}>
         <span className={styles.goalStatement}>{goal.statement}</span>
         <span className={styles.state} data-state={goal.state === 'reached' ? 'complete' : goal.state === 'open' ? 'active' : goal.state}>{goal.state}</span>
-        <span className={styles.muted}><code>{goal.id}</code></span>
+        <RefChip kind="registered" refId={goal.id} />
       </div>
       {goal.done_when && <div className={styles.muted}>Done when: {goal.done_when}</div>}
       {goal.closed_because && <div className={styles.muted}>{goal.closed_because}</div>}
