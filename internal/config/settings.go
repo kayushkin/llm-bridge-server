@@ -51,6 +51,7 @@ const (
 	SettingIrreversibleActionsRecord         = "irreversible_actions.record"
 	SettingIrreversibleActionsSecretPaths    = "irreversible_actions.secret_path_patterns"
 	SettingIrreversibleActionsDisposable     = "irreversible_actions.disposable_directories"
+	SettingIrreversibleActionsMessageTools   = "irreversible_actions.message_sending_tool_names"
 	SettingSessionMemoryMaximumMegabytes     = "session_memory.maximum_megabytes"
 	SettingSessionMemorySwapMegabytes        = "session_memory.swap_maximum_megabytes"
 	SettingSessionMemoryStartMinimumFree     = "session_memory.start_minimum_free_megabytes"
@@ -196,6 +197,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "Secret files of this host beside the built-in ones (.env, ~/.ssh/id_*, ~/.netrc, *.pem and others), comma-separated. A pattern starts with ~/ or /, or is a bare file name; * matches within a folder and ** across folders. Read by irreversible_actions.record; a pattern it cannot read is an ERROR in the log on every tool call."},
 		{Key: SettingIrreversibleActionsDisposable, EnvironmentVariable: "LLMBRIDGE_IRREVERSIBLE_ACTIONS_DISPOSABLE_DIRECTORIES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeStringList, Editable: true, Default: DefaultIrreversibleActionsDisposable,
 			Description: "Folders whose contents any session may delete, comma-separated. ~/ is the home of the machine the session runs on; a ~/ folder counts only on this server's own machine, whose home is known. Read by irreversible_actions.record."},
+		{Key: SettingIrreversibleActionsMessageTools, EnvironmentVariable: "LLMBRIDGE_IRREVERSIBLE_ACTIONS_MESSAGE_SENDING_TOOL_NAMES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeStringList, Editable: true,
+			Description: "Tools that send a message to a person, by the name the harness calls them (an MCP tool is mcp__<server>__<tool>), comma-separated. Empty, no tool call is recorded as a message; shell commands and requests that send are recorded either way. Read by irreversible_actions.record."},
 		{Key: SettingSessionHostHoldMinutes, EnvironmentVariable: "LLMBRIDGE_SESSION_HOST_HOLD_MINUTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "30",
 			Description: "How many minutes a held harness process may go on working with this server away, when session_host.hold_sessions_without_server is on. After that the runner interrupts its turn and keeps the process."},
 		{Key: SettingSessionMemoryMaximumMegabytes, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_MAXIMUM_MEGABYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "6144",
@@ -442,6 +445,9 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	}
 	if directories := strings.Join(c.IrreversibleActionsDisposable, ","); directories != DefaultIrreversibleActionsDisposable {
 		seeds[SettingIrreversibleActionsDisposable] = directories
+	}
+	if tools := strings.Join(c.IrreversibleActionsMessageTools, ","); tools != "" {
+		seeds[SettingIrreversibleActionsMessageTools] = tools
 	}
 	for key, megabytes := range map[string]int{
 		SettingSessionMemoryMaximumMegabytes: c.SessionMemory.MaximumMegabytes,

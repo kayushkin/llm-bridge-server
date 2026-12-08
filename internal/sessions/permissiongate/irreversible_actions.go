@@ -65,7 +65,8 @@ func loggableTarget(finding irreversibleactions.Finding) string {
 
 func (s *Service) classifyIrreversibleActions(sess *store.Session, payload prehookanswers.Payload) ([]irreversibleactions.Finding, error) {
 	classifier, err := irreversibleactions.NewClassifier(irreversibleactions.Settings{
-		SecretPathPatterns: s.Settings.StringList(config.SettingIrreversibleActionsSecretPaths),
+		SecretPathPatterns:      s.Settings.StringList(config.SettingIrreversibleActionsSecretPaths),
+		MessageSendingToolNames: s.Settings.StringList(config.SettingIrreversibleActionsMessageTools),
 	})
 	if err != nil {
 		return nil, err
