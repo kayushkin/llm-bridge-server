@@ -13,6 +13,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,6 +30,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/gitactivity"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // Where each store is mounted.
@@ -94,6 +97,7 @@ func (s *Server) EnableRepositories(repoStore *repos.Store, syncer *repos.PullRe
 	}
 	repoStoreMux := http.NewServeMux()
 	repos.RegisterHandlers(repoStoreMux, repoStore)
+	repos.RegisterHomeMachineHandlers(repoStoreMux, repoStore, s.checkRepositoryHomeMachine)
 	if syncer != nil {
 		repos.RegisterPullRequestHandlers(repoStoreMux, repoStore, syncer)
 	} else {
@@ -297,9 +301,27 @@ func (s *Server) registerRepositoriesAndReferencesRoutes() {
 	s.mux.HandleFunc("GET /references/attachments/{id}", s.referenceStoreRoute)
 }
 
-// repositoryNames is the name of every repository repo-store holds, for the
-// placement that reads a session's first message.
-func (s *Server) repositoryNames() ([]string, error) {
+// checkRepositoryHomeMachine says why machineID cannot be a repository's
+// home: harness-store must have it, and placement must be able to start
+// sessions there, which it does on this server's machine and on runners.
+func (s *Server) checkRepositoryHomeMachine(machineID string) error {
+	machine, err := s.harnessStore.GetMachine(machineID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: harness-store has no machine %s", repos.ErrNotAHomeMachine, machineID)
+	}
+	if err != nil {
+		return err
+	}
+	if machine.Transport != msg.TransportLocal && machine.Transport != msg.TransportRunner {
+		return fmt.Errorf("%w: machine %s (%s) is reached over %s, and placement starts sessions only on this server's machine and on runners",
+			repos.ErrNotAHomeMachine, machine.ID, machine.Name, machine.Transport)
+	}
+	return nil
+}
+
+// repositoriesForPlacement is every repository repo-store holds, with its
+// home machine, for the placement that reads a session's first message.
+func (s *Server) repositoriesForPlacement() ([]sessions.RepositoryForPlacement, error) {
 	stores := s.repositories.Load()
 	if stores == nil {
 		return nil, fmt.Errorf("repo-store is not open in this server")
@@ -308,9 +330,9 @@ func (s *Server) repositoryNames() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list repo-store's repositories: %w", err)
 	}
-	names := make([]string, 0, len(held))
+	repositories := make([]sessions.RepositoryForPlacement, 0, len(held))
 	for _, repo := range held {
-		names = append(names, repo.Name)
+		repositories = append(repositories, sessions.RepositoryForPlacement{ID: repo.ID, Name: repo.Name, HomeMachineID: repo.HomeMachineID})
 	}
-	return names, nil
+	return repositories, nil
 }

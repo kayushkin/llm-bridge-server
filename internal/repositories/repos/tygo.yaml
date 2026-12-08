@@ -12,3 +12,5 @@ packages:
       - "pull_request_store.go"
       - "pull_request_sync.go"
       - "pull_request_server.go"
+      - "home_machine.go"
+      - "import_standalone_database.go"

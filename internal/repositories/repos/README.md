@@ -40,6 +40,7 @@ this as a consumer rather than keeping its own copy.
 repos(
   id, name UNIQUE, path, git_remote, description,
   provenance    TEXT,   -- 'ours' | 'vendored' | '' (unstated)
+  home_machine_id TEXT, -- harness-store machine its sessions run on; '' = this server's own
   tags          JSON,   -- detected signature
   tag_overrides JSON,   -- manual additive tags (curation escape hatch)
   created_at, updated_at
@@ -103,6 +104,7 @@ imported directly (the library) or called over HTTP (`POST /detect`).
 | GET | `/repos/by-mention/{mention}` | fetch by a chat mention, `repo:<name>`; 404 for an unknown name, 400 for anything not a mention. The chat's reference resolver calls it through kanban-store's entity-type registry |
 | GET | `/by-path?path=<abs>` | fetch by path (paths contain slashes) |
 | POST | `/repos/{id}/detect` | re-run detection on the stored path, refresh tags |
+| PUT | `/repos/{id}/home-machine` | `{"machine_id":"m_…"}` or `{"machine_id":""}` for this server's own machine — the only write path for the field. The machine must exist in harness-store with transport `local` or `runner` (400 otherwise); placement by first message sends a session working on the repo there while that machine can take it |
 | PUT | `/repos/{id}/provenance` | `{"provenance":"ours"\|"vendored"\|""}` — the only write path for the field |
 | PUT | `/repos/{id}/identity` | `{"name":…,"path":…,"git_remote":…}`, all three required (send the current value to keep one): renames the repo and moves its path and remote **keeping its id**, so deploy-ledger rows stay attached. `POST /repos` cannot do this, because it upserts by name. 409 when another row holds the name or path; 400 for an empty name, a relative path, a missing or unknown field; 404 for an unknown id. Re-detects tags when the new path exists, keeps them when it does not. Touches nothing on disk. Ledger rows keep their `source_path` (history); their `repo_name` is joined on read, so it shows the new name |
 | DELETE | `/repos/{id}` | remove |

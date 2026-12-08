@@ -84,7 +84,8 @@ func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, 
 	if sess.CardID != "" {
 		log.Printf("[context] session %s card %s tags %q in %q: context sections %s", sess.SessionID, sess.CardID, contextTags, workDir, describeMatchedContextSections(res))
 	}
-	if res.Content == "" {
+	content := withPlacementNote(res.Content, s.placementNoteOfSession(sess.SessionID))
+	if content == "" {
 		return
 	}
 
@@ -106,7 +107,7 @@ func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, 
 		return
 	}
 
-	encoded, err := json.Marshal(res.Content)
+	encoded, err := json.Marshal(content)
 	if err != nil {
 		log.Printf("[context] encode %s for %s: %v", key, sess.SessionID, err)
 		return
@@ -119,6 +120,34 @@ func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, 
 		return
 	}
 	sess.HarnessConfig = merged
+}
+
+// placementNoteOfSession is what the session's placement tells its agent, or
+// "" when it tells nothing. A placement that cannot be read is logged and the
+// session starts without the note, as without its host prompt above.
+func (s *Service) placementNoteOfSession(sessionID string) string {
+	placement, recorded, err := s.Store.SessionPlacementOf(sessionID)
+	if err != nil {
+		log.Printf("[context] ERROR session %s starts WITHOUT its placement note: %v", sessionID, err)
+		return ""
+	}
+	if !recorded {
+		return ""
+	}
+	return placement.NoteForAgent
+}
+
+// withPlacementNote puts the placement note after the host prompt, under a
+// heading of its own.
+func withPlacementNote(prompt, note string) string {
+	if note == "" {
+		return prompt
+	}
+	section := "# Where this session runs\n\n" + note
+	if prompt == "" {
+		return section
+	}
+	return prompt + "\n\n" + section
 }
 
 // harnessConfigKeyForInjectedPrompt is the HarnessConfig key the injected text

@@ -49,11 +49,12 @@ func validate(r *Repo) error {
 // UpsertRepo inserts or updates by name. Sets ID on insert. The caller is
 // responsible for populating Tags (e.g. via Detect); this method only persists.
 //
-// It deliberately does NOT write Provenance. This is the repository refresh
+// It deliberately does NOT write Provenance or HomeMachineID. This is the repository refresh
 // path — re-POSTing a repo to re-detect its tags is routine — and a refresh
 // whose body omitted the provenance would otherwise blank a field nobody meant
-// to touch. Provenance is written only by SetProvenance. On return, r.Provenance
-// carries whatever is stored, so a caller never reads back the value it sent.
+// to touch. Provenance is written only by SetProvenance and HomeMachineID only
+// by SetHomeMachine. On return, r.Provenance and r.HomeMachineID carry
+// whatever is stored, so a caller never reads back the value it sent.
 func (s *Store) UpsertRepo(r *Repo) (bool, error) {
 	if err := validate(r); err != nil {
 		return false, err
@@ -74,8 +75,8 @@ func (s *Store) UpsertRepo(r *Repo) (bool, error) {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (name) DO UPDATE SET path=excluded.path, git_remote=excluded.git_remote, description=excluded.description,
 			tags=excluded.tags, tag_overrides=excluded.tag_overrides, updated_at=excluded.updated_at
-		RETURNING id, provenance, (xmax = 0)
-	`, r.Name, r.Path, r.GitRemote, r.Description, tags, overrides, r.CreatedAt, r.UpdatedAt).Scan(&r.ID, &r.Provenance, &inserted)
+		RETURNING id, provenance, home_machine_id, (xmax = 0)
+	`, r.Name, r.Path, r.GitRemote, r.Description, tags, overrides, r.CreatedAt, r.UpdatedAt).Scan(&r.ID, &r.Provenance, &r.HomeMachineID, &inserted)
 	if err != nil {
 		return false, err
 	}
@@ -103,6 +104,19 @@ func (s *Store) SetProvenance(id int64, p Provenance) (*Repo, error) {
 	// second check here would be a branch no input can reach, reading to a
 	// later maintainer as a case somebody handled.
 	if _, err := s.db.Exec(`UPDATE repos SET provenance=$1, updated_at=$2 WHERE id=$3`, string(p), now(), id); err != nil {
+		return nil, err
+	}
+	return s.GetRepo(id)
+}
+
+// SetHomeMachine records the machine a repository's sessions run on: a
+// harness-store machine id, or empty for this server's own machine. It is the
+// only write path for the column, so the routine tag refresh cannot disturb
+// it. The caller checks that the machine can take sessions.
+func (s *Store) SetHomeMachine(id int64, machineID string) (*Repo, error) {
+	// As in SetProvenance, the read below answers ErrNotFound for an id no
+	// row has.
+	if _, err := s.db.Exec(`UPDATE repos SET home_machine_id=$1, updated_at=$2 WHERE id=$3`, machineID, now(), id); err != nil {
 		return nil, err
 	}
 	return s.GetRepo(id)
@@ -190,12 +204,12 @@ func (s *Store) SetIdentity(id int64, ident RepoIdentity) (*Repo, error) {
 	return repo, nil
 }
 
-const repoCols = `id, name, path, git_remote, description, provenance, tags, tag_overrides, created_at, updated_at`
+const repoCols = `id, name, path, git_remote, description, provenance, home_machine_id, tags, tag_overrides, created_at, updated_at`
 
 func scanRepo(row interface{ Scan(...any) error }) (*Repo, error) {
 	r := &Repo{}
 	var tags, overrides string
-	err := row.Scan(&r.ID, &r.Name, &r.Path, &r.GitRemote, &r.Description, &r.Provenance, &tags, &overrides, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.Name, &r.Path, &r.GitRemote, &r.Description, &r.Provenance, &r.HomeMachineID, &tags, &overrides, &r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}

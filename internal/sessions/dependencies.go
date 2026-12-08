@@ -61,10 +61,10 @@ type Dependencies struct {
 	PermissionGate       *permissiongate.Service
 	PrincipalLookupCache func() PrincipalLookupCache
 	PrincipalStore       func() PrincipalStore
-	// RepositoryNames is the name of every repository repo-store holds on
-	// this server's machine, which the first-message placement shows its
-	// model.
-	RepositoryNames func() ([]string, error)
+	// Repositories is every repository repo-store holds, with its home
+	// machine, which the first-message placement shows its model and
+	// places by.
+	Repositories func() ([]RepositoryForPlacement, error)
 	ResponseCache   *ResponseCache
 	SessionHub      *SessionHub
 	SessionLog      func() *SessionLogModule

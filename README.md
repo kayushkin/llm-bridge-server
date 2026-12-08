@@ -1472,6 +1472,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/repos/repos/{id}` | One repo, with `github_url` and `effective_tags` | operator |
 | `POST` | `/repos/repos/{id}/deployments` | Append a deploy to the ledger, as deploy-gate does | operator |
 | `POST` | `/repos/repos/{id}/detect` | Detect its tags from its path again | operator |
+| `PUT` | `/repos/repos/{id}/home-machine` | Set the machine its sessions run on: a machine id, or "" for this server's own; 400 for a machine sessions cannot start on | operator |
 | `PUT` | `/repos/repos/{id}/identity` | Rename it and move its path and remote, keeping its id; 409 when another repo holds the name or path | operator |
 | `PUT` | `/repos/repos/{id}/provenance` | Say who authors it: `ours`, `vendored` or `""` | operator |
 | `POST` | `/repos/repos/{id}/pull-requests/sync` | Read the repo's pull requests from GitHub now; 503 when this server cannot run gh | operator |

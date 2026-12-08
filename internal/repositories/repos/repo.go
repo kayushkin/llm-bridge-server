@@ -26,6 +26,13 @@ type Repo struct {
 	// empty when nobody has stated it. It is not detected — see Provenance.
 	Provenance Provenance `json:"provenance"`
 
+	// HomeMachineID is the harness-store machine this repository's sessions
+	// run on, so that its work happens in one copy and is not done twice in
+	// two. Empty means this server's own machine, where repo-store's Path is.
+	// Placement sends a session elsewhere only when the home machine cannot
+	// take it. Written only by SetHomeMachine.
+	HomeMachineID string `json:"home_machine_id"`
+
 	Tags         []string `json:"tags"`                    // detected signature
 	TagOverrides []string `json:"tag_overrides,omitempty"` // manual additive tags
 	// EffectiveTags = union(Tags, TagOverrides), sorted+deduped. Derived on
