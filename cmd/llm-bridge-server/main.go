@@ -349,6 +349,8 @@ func main() {
 			log.Fatalf("%v", err)
 		}
 	}()
+	// Read this machine's repos every 10 minutes, and keep runners' reports of theirs.
+	srv.Machines().StartRepositoryCopiesReader(context.Background(), cfg.Settings.String(config.SettingRepositoryCopiesDirectory))
 	go srv.Peers().RunPeerMessageOutbox(context.Background()) // Deliver queued messages to connected servers, and report finished updates
 	stopKeepAwake := srv.StartKeepAwake()                     // Hold this machine awake while sessions run, when keep_awake.enabled is on
 	defer stopKeepAwake()

@@ -343,6 +343,7 @@ func (c *Client) runOnce(ctx context.Context) error {
 	go c.writer(connCtx, conn, pingInterval, writeErr)
 	go c.sendMachineStatsWhileConnected(connCtx)
 	go c.sendHarnessLoginsWhileConnected(connCtx)
+	go c.sendRepositoryCopiesWhileConnected(connCtx)
 
 	readErr := c.reader(conn)
 

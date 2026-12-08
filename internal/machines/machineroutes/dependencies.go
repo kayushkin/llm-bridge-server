@@ -6,6 +6,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
+	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 )
 
@@ -16,6 +17,9 @@ type Dependencies struct {
 	Harness      *harness.Manager
 	HarnessStore func() *machines.Store
 	Store        *store.Store
+	// RepoStoreRepositories lists repo-store's repositories, to match each
+	// repository copy to one; an error when repo-store is not open.
+	RepoStoreRepositories func() ([]repos.Repo, error)
 }
 
 // Service answers the machine, instance and runner routes.

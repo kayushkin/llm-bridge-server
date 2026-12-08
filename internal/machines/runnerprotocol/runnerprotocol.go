@@ -78,12 +78,13 @@ type RunnerMessage struct {
 	Exit   *RunnerExit   `json:"exit,omitempty"`
 	Ack    *RunnerAck    `json:"ack,omitempty"`
 
-	SeedDelta           *RunnerSeedDelta           `json:"seed_delta,omitempty"`
-	SeedSnapshot        *RunnerSeedSnapshot        `json:"seed_snapshot,omitempty"`
-	ClaudeOAuthRecovery *RunnerClaudeOAuthRecovery `json:"claude_oauth_recovery,omitempty"`
-	MachineStats        *msg.RunnerMachineStats    `json:"machine_stats,omitempty"`
-	DiskUsage           *RunnerDiskUsage           `json:"disk_usage,omitempty"`
-	HarnessLogins       *RunnerHarnessLogins       `json:"harness_logins,omitempty"`
+	SeedDelta           *RunnerSeedDelta            `json:"seed_delta,omitempty"`
+	SeedSnapshot        *RunnerSeedSnapshot         `json:"seed_snapshot,omitempty"`
+	ClaudeOAuthRecovery *RunnerClaudeOAuthRecovery  `json:"claude_oauth_recovery,omitempty"`
+	MachineStats        *msg.RunnerMachineStats     `json:"machine_stats,omitempty"`
+	DiskUsage           *RunnerDiskUsage            `json:"disk_usage,omitempty"`
+	HarnessLogins       *RunnerHarnessLogins        `json:"harness_logins,omitempty"`
+	RepositoryCopies    *msg.RepositoryCopiesReport `json:"repository_copies,omitempty"`
 }
 
 // RunnerClaudeOAuthRecovery carries one step of a Claude Code subscription

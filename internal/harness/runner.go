@@ -42,6 +42,9 @@ type RunnerRegistry struct {
 	// machineStatsReceiver gets each machine_stats frame, filed under the
 	// machine the runner's token belongs to. Nil drops them.
 	machineStatsReceiver func(machineID string, stats msg.MachineStats)
+	// repositoryCopiesReceiver gets each repository_copies frame, filed the
+	// same way (runner_repository_copies.go). Nil drops them.
+	repositoryCopiesReceiver func(machineID string, report msg.RepositoryCopiesReport)
 
 	// heldSessions settles the spawns a reconnecting runner says it kept:
 	// which the server takes back, and from where. Nil takes none back.
@@ -402,6 +405,8 @@ func (c *RunnerConnection) reader() error {
 			c.handleDiskUsage(&m)
 		case runnerprotocol.RunnerMsgHarnessLogins:
 			c.handleHarnessLogins(&m)
+		case runnerprotocol.RunnerMsgRepositoryCopies:
+			c.handleRepositoryCopies(&m)
 		case runnerprotocol.RunnerMsgClaudeOAuthRecovery:
 			c.handleClaudeLoginStep(&m)
 		default:

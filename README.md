@@ -328,6 +328,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/machines` | List machines (harness-store) | operator |
 | `POST` | `/machines` | Add a machine (harness-store) | operator |
 | `GET` | `/machines/harnesses` | For every machine, the harnesses whose wrapper it has, and whether its runner is connected | operator |
+| `GET` | `/machines/repository-copies` | Every machine's git work trees under its repos folder, as it last reported: branch, commits not pushed, uncommitted files, and the repo-store repo each matches | operator |
 | `GET` | `/machines/stats` | Every machine with its newest health reading: CPU, memory, drives, batteries, uptime | operator |
 | `DELETE` | `/machines/{id}` | Remove a machine (harness-store) | operator |
 | `GET` | `/machines/{id}` | One machine (harness-store) | operator |

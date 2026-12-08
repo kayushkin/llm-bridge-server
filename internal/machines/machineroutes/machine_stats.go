@@ -69,16 +69,10 @@ func (s *Service) recordMachineStats(machineID string, stats msg.MachineStats) {
 // sampleLocalMachines reads this host and files the reading under every
 // machine whose transport is local: each of them is this host.
 func (s *Service) sampleLocalMachines(ctx context.Context, collector *machinestats.Collector) {
-	machines, err := s.HarnessStore().ListMachines()
+	localMachineIDs, err := s.localMachineIDs()
 	if err != nil {
 		log.Printf("[machine-stats] list machines: %v", err)
 		return
-	}
-	var localMachineIDs []string
-	for _, machine := range machines {
-		if machine.Transport == msg.TransportLocal {
-			localMachineIDs = append(localMachineIDs, machine.ID)
-		}
 	}
 	if len(localMachineIDs) == 0 {
 		return

@@ -55,6 +55,7 @@ const (
 	SettingConversationArchiveDirectory      = "conversation_archives.directory"
 	SettingPeerAttachmentMaximumBytes        = "peer_messages.attachment_maximum_bytes"
 	SettingPeerAttachmentsMaximumTotalBytes  = "peer_messages.attachments_maximum_total_bytes"
+	SettingRepositoryCopiesDirectory         = "repository_copies.directory"
 )
 
 // ModelRoleSettings are the stored settings whose value is a model-store role:
@@ -258,6 +259,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "Where the harness logos served at /images/ are kept."},
 		{Key: SettingConversationArchiveDirectory, EnvironmentVariable: "LLMBRIDGE_CONVERSATION_ARCHIVE_DIR", Kind: path, ValueType: text, Default: productiondefaults.ConversationArchiveDirectory(),
 			Description: "Where the conversation archive keeps its files: one zstd-compressed tar per archived conversation, named in its conversation_archives row."},
+		{Key: SettingRepositoryCopiesDirectory, EnvironmentVariable: "LLMBRIDGE_REPOSITORY_COPIES_DIRECTORY", Kind: path, ValueType: text, Default: productiondefaults.RepositoriesFolder(),
+			Description: "The folder of git work trees this server reads every 10 minutes, as each runner reads its own user's ~/repos, for GET /machines/repository-copies: each one's branch, commits not pushed and files not committed. Only read, never written; a missing folder reads as no copies. Read at start."},
 		{Key: "session_files.directory", EnvironmentVariable: "LLMBRIDGE_SESSION_FILES_DIR", Kind: path, ValueType: text, Default: productiondefaults.SessionFilesDirectory(),
 			Description: "Where a file shared into a session is copied for its agent to read, one directory per session and file."},
 		{Key: "bridge_preferences.path", EnvironmentVariable: "LLMBRIDGE_BRIDGE_PREFS", Kind: path, ValueType: text, Default: productiondefaults.BridgePreferencesPath(),

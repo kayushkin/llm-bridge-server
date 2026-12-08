@@ -323,6 +323,19 @@ func (s *Server) checkRepositoryHomeMachine(machineID string) error {
 // repositoriesForPlacement is every repository repo-store holds, with its
 // home machine, for the placement that reads a session's first message.
 func (s *Server) repositoriesForPlacement() ([]sessions.RepositoryForPlacement, error) {
+	held, err := s.repoStoreRepositories()
+	if err != nil {
+		return nil, err
+	}
+	repositories := make([]sessions.RepositoryForPlacement, 0, len(held))
+	for _, repo := range held {
+		repositories = append(repositories, sessions.RepositoryForPlacement{ID: repo.ID, Name: repo.Name, HomeMachineID: repo.HomeMachineID})
+	}
+	return repositories, nil
+}
+
+// repoStoreRepositories is every repository repo-store holds.
+func (s *Server) repoStoreRepositories() ([]repos.Repo, error) {
 	stores := s.repositories.Load()
 	if stores == nil {
 		return nil, fmt.Errorf("repo-store is not open in this server")
@@ -331,9 +344,5 @@ func (s *Server) repositoriesForPlacement() ([]sessions.RepositoryForPlacement, 
 	if err != nil {
 		return nil, fmt.Errorf("list repo-store's repositories: %w", err)
 	}
-	repositories := make([]sessions.RepositoryForPlacement, 0, len(held))
-	for _, repo := range held {
-		repositories = append(repositories, sessions.RepositoryForPlacement{ID: repo.ID, Name: repo.Name, HomeMachineID: repo.HomeMachineID})
-	}
-	return repositories, nil
+	return held, nil
 }

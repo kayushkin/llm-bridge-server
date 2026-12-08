@@ -120,6 +120,13 @@ func WorkGraphHookSpoolPath() string {
 	return filepath.Join(homeDirectory(), ".local", "state", "work-graph-store", "ref-updates.jsonl")
 }
 
+// RepositoriesFolder is the folder of git work trees whose copies a machine
+// reports (package repositorycopies). Only read, never written. A runner
+// reads the same folder under its own user's home.
+func RepositoriesFolder() string {
+	return filepath.Join(homeDirectory(), "repos")
+}
+
 // SkillStoreInstallDirectory is where an installed skill is copied: where
 // Claude Code reads a user's skills.
 func SkillStoreInstallDirectory() string {
