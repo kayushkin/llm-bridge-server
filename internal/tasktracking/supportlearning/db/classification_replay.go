@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
 
@@ -46,11 +46,12 @@ type NewClassificationReplay struct {
 // CreateClassificationReplay records a replay and its items. The same
 // requester and idempotency key with the same request answer the first
 // replay (created false), with another request a conflict. The candidate
-// must be the one promoted now, and the board's revisions still those the
-// plan was made under. An item to submit is skipped when another replay is
+// must be the one promoted now, and the board's revisions, which
+// classificationNow reads from issues, still those the plan was made under.
+// An item to submit is skipped when another replay is
 // classifying or has classified that version of the card, or when that
 // version failed model.MaximumClassificationReplayFailures times.
-func (s *Store) CreateClassificationReplay(replay NewClassificationReplay) (*model.ClassificationReplay, bool, error) {
+func (s *Store) CreateClassificationReplay(replay NewClassificationReplay, classificationNow ClassificationNow) (*model.ClassificationReplay, bool, error) {
 	var answer *model.ClassificationReplay
 	created := false
 	err := s.db.writeImmediately(func(run executor) error {
@@ -63,7 +64,7 @@ func (s *Store) CreateClassificationReplay(replay NewClassificationReplay) (*mod
 		if err != nil {
 			return err
 		}
-		if err := checkClassificationUnmoved(run, replay); err != nil {
+		if err := checkClassificationUnmoved(classificationNow, replay); err != nil {
 			return err
 		}
 		sequence, err := insertReplay(run, replay, promotion)
@@ -118,16 +119,12 @@ func promotionInForceFor(run executor, replay NewClassificationReplay) (*model.C
 	return state.InForce, nil
 }
 
-func checkClassificationUnmoved(run executor, replay NewClassificationReplay) error {
-	taxonomy, err := currentTaxonomyRevision(run, replay.BoardID)
+func checkClassificationUnmoved(classificationNow ClassificationNow, replay NewClassificationReplay) error {
+	classification, err := classificationNow()
 	if err != nil {
 		return err
 	}
-	policy, err := currentPolicy(run, replay.BoardID)
-	if err != nil {
-		return err
-	}
-	if policy == nil || taxonomy.Revision != replay.TaxonomyRevision || policy.Revision != replay.PolicyRevision {
+	if classification.Policy == nil || classification.TaxonomyRevision != replay.TaxonomyRevision || classification.Policy.Revision != replay.PolicyRevision {
 		return refuse(ClassificationRefusalStale, "classification_moved", "board %s's taxonomy or policy changed while the replay was planned; ask again", replay.BoardID)
 	}
 	return nil

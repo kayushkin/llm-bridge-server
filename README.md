@@ -1540,6 +1540,41 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/session-review/turn-reviews/{id}` | One turn review with its findings, settled first | operator |
 | `GET` | `/session-review/vocabulary` | The failure kinds a turn review judges by and the fix kinds a proposal may make | operator |
 
+### The support learning store, mounted in this process
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/support-learning/boards/{board}/classification/candidates` | A board's classifier candidates | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/classification/candidates` | Add a classifier candidate: a model-store model or role; 201 | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/datasets` | A board's evaluation datasets | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/classification/datasets` | Name a dataset: a set of the board's axes; 201 | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/evaluations` | A board's evaluations, newest first | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/classification/evaluations` | Evaluate a candidate against a frozen dataset revision, as a classification.run operation | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/promotion` | The candidate promoted for a board, with its ETag | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/promotion/history` | Every promotion and withdrawal on a board | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/classification/promotion/promote` | A person promotes an evaluated candidate, against the promotion they read (If-Match) | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/classification/promotion/withdraw` | A person withdraws the promotion, against the promotion they read (If-Match) | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/replays` | A board's replays, newest first | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/classification/replays` | A person replays cards with the promoted candidate, one board_classification.run each | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/reports/disagreement` | Where people's reviews disagreed with the classifier, from `from` to `to` | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/reports/drift` | The disagreement report per `period_days`, from `from` to `to` | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/classification/stale-cards` | Cards whose newest decision predates the board's taxonomy, policy or text now | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/intelligence/incident-candidates` | Groups of cards that may be one incident, with their evidence and feedback | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/intelligence/incident-candidates/feedback` | A person's verdict on an incident group, while it is still what they saw; 201 | principal or session agent |
+| `GET` | `/support-learning/boards/{board}/intelligence/next-work` | The open cards a person might take next, in order, with their feedback | principal or session agent |
+| `POST` | `/support-learning/boards/{board}/intelligence/next-work/feedback` | A person's verdict on a recommendation, while it is still offered as they saw it; 201 | principal or session agent |
+| `GET` | `/support-learning/classification-candidates/{candidate}` | One candidate | principal or session agent |
+| `GET` | `/support-learning/classification-dataset-revisions/{revision}` | One dataset revision | principal or session agent |
+| `GET` | `/support-learning/classification-dataset-revisions/{revision}/items` | A revision's items, a page at a time | principal or session agent |
+| `GET` | `/support-learning/classification-datasets/{dataset}` | One dataset | principal or session agent |
+| `GET` | `/support-learning/classification-datasets/{dataset}/revisions` | A dataset's frozen revisions, newest first | principal or session agent |
+| `POST` | `/support-learning/classification-datasets/{dataset}/revisions` | Freeze the dataset's reviewed labels under the board's taxonomy revision now; 201, or 200 when nothing changed | principal or session agent |
+| `GET` | `/support-learning/classification-evaluations/{evaluation}` | One evaluation, brought up to date with its operation | principal or session agent |
+| `GET` | `/support-learning/classification-evaluations/{evaluation}/results` | An evaluation's results by `outcome`, a page at a time | principal or session agent |
+| `GET` | `/support-learning/classification-learning-vocabulary` | Every value classification learning's records carry, every bound, and whether each switch is on | principal or session agent |
+| `GET` | `/support-learning/classification-replays/{replay}` | One replay, each card brought up to date with its operation | principal or session agent |
+| `GET` | `/support-learning/support-intelligence-vocabulary` | The grouping and next work rules, their evidence kinds, verdicts and bounds | principal or session agent |
+
 ### usage-store, mounted in this process
 
 | Method | Route | What it does | Who may call |

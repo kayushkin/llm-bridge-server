@@ -1,8 +1,9 @@
 // Package modeloperations is llm-bridge-server's operations as the issues
-// module calls them to run a model: to write a suggestion, to evaluate a
-// classification candidate against reviewed labels, and to replay a board's
+// module calls them to write a suggestion, and as the support learning store
+// (internal/tasktracking/supportlearning) calls them to evaluate a
+// classification candidate against reviewed labels and to replay a board's
 // classification. The model run is the operation's: its model, cost, trace
-// and budget are kept there, and issues keeps only the operation's id.
+// and budget are kept there, and the caller keeps only the operation's id.
 package modeloperations
 
 import (

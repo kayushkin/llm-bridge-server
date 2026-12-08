@@ -8,28 +8,15 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuecontent"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/supportintelligence"
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/supportintelligence"
 )
 
 // Advisory support intelligence: incident candidates and next work. Both are
 // computed at each read from the board's records and decide nothing; the only
 // writes are people's feedback. The rules are in supportintelligence and the
 // README's *Support intelligence*.
-
-// SetSupportIntelligence gives the API the server's switch for incident
-// candidates and next work. Until it is called they are off.
-func (a *API) SetSupportIntelligence(intelligence Switch) {
-	a.supportIntelligence = intelligence.checked("SetSupportIntelligence")
-}
-
-func (a *API) requiringSupportIntelligence(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.supportIntelligence.answeredOff(w, "support_intelligence_off", "support intelligence is off on this server") {
-			next(w, r)
-		}
-	}
-}
 
 // staleFeedbackRefusal is feedback refused because what it names changed;
 // Current is what stands now, absent when nothing does.
@@ -65,15 +52,15 @@ func incidentQueryFromValues(values url.Values) (model.IncidentCandidatesQuery, 
 // incidentGroupsOf applies the grouping rule to the cards placed on the board
 // in the query's window, with people's feedback on each group.
 func (a *API) incidentGroupsOf(boardID string, query model.IncidentCandidatesQuery) (*model.IncidentCandidates, error) {
-	classification, err := a.store.BoardClassification(boardID)
+	classification, err := a.issues.BoardClassification(boardID)
 	if err != nil {
-		return nil, classificationRefusal(err)
+		return nil, err
 	}
 	if classification.Taxonomy == nil {
-		return nil, &Refusal{Status: http.StatusConflict, Message: "the board has no taxonomy, so no axis to group by"}
+		return nil, &refusal{status: http.StatusConflict, message: "the board has no taxonomy, so no axis to group by"}
 	}
 	if _, found := classification.Taxonomy.AxisByID(query.AxisID); !found {
-		return nil, &Refusal{Status: http.StatusBadRequest, Message: fmt.Sprintf("axis %s is not in the board's taxonomy", query.AxisID)}
+		return nil, &refusal{status: http.StatusBadRequest, message: fmt.Sprintf("axis %s is not in the board's taxonomy", query.AxisID)}
 	}
 	cards, err := a.incidentCardsOf(boardID, query)
 	if err != nil {
@@ -100,31 +87,31 @@ func (a *API) incidentGroupsOf(boardID string, query model.IncidentCandidatesQue
 }
 
 func (a *API) incidentCardsOf(boardID string, query model.IncidentCandidatesQuery) ([]supportintelligence.IncidentCard, error) {
-	placements, err := a.store.ListPlacementsByBoard(boardID)
+	placements, err := a.issues.PlacementsOnBoard(boardID)
 	if err != nil {
 		return nil, err
 	}
-	inWindow := []*model.Placement{}
+	inWindow := []*issuesmodel.Placement{}
 	for _, placement := range placements {
 		if !placement.CreatedAt.Before(query.From) && placement.CreatedAt.Before(query.To) {
 			inWindow = append(inWindow, placement)
 		}
 	}
 	if len(inWindow) > model.MaximumIncidentCandidateCards {
-		return nil, &Refusal{Status: http.StatusBadRequest, Message: fmt.Sprintf("%d cards were placed in the window; incident candidates read at most %d, so narrow it",
+		return nil, &refusal{status: http.StatusBadRequest, message: fmt.Sprintf("%d cards were placed in the window; incident candidates read at most %d, so narrow it",
 			len(inWindow), model.MaximumIncidentCandidateCards)}
 	}
-	labels, err := a.store.LabelsOnAxis(boardID, query.AxisID)
+	labels, err := a.issues.LabelsOnAxis(boardID, query.AxisID)
 	if err != nil {
 		return nil, err
 	}
-	newest, err := a.store.NewestClassificationDecisions(boardID)
+	newest, err := a.issues.NewestClassificationDecisions(boardID)
 	if err != nil {
 		return nil, err
 	}
 	cards := make([]supportintelligence.IncidentCard, len(inWindow))
 	for i, placement := range inWindow {
-		var label *model.ClassificationLabel
+		var label *issuesmodel.ClassificationLabel
 		if found, ok := labels[placement.CardID]; ok {
 			label = &found
 		}
@@ -151,7 +138,7 @@ func (a *API) incidentCandidates(w http.ResponseWriter, r *http.Request) {
 // incidentGroupFeedback keeps a person's verdict on a group, only while the
 // group is still exactly what they saw.
 func (a *API) incidentGroupFeedback(w http.ResponseWriter, r *http.Request) {
-	person := a.personActingUnderTheirOwnSignIn(w, r, "feedback on an incident group is a person's, under their own sign-in")
+	person := a.personActing(w, r, "feedback on an incident group is a person's, under their own sign-in")
 	if person == "" {
 		return
 	}
@@ -189,15 +176,15 @@ func (a *API) incidentGroupFeedback(w http.ResponseWriter, r *http.Request) {
 // content open and not held, in a column whose ticket lifecycle is not
 // resolved or closed and whose work state is not done or dropped.
 func (a *API) openCardsOf(boardID string) ([]supportintelligence.NextWorkCard, error) {
-	columns, err := a.store.ListColumns(boardID)
+	columns, err := a.issues.Columns(boardID)
 	if err != nil {
 		return nil, err
 	}
-	columnsByID := map[string]*model.Column{}
+	columnsByID := map[string]*issuesmodel.Column{}
 	for _, column := range columns {
 		columnsByID[column.ID] = column
 	}
-	placements, err := a.store.ListPlacementsByBoard(boardID)
+	placements, err := a.issues.PlacementsOnBoard(boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -210,25 +197,25 @@ func (a *API) openCardsOf(boardID string) ([]supportintelligence.NextWorkCard, e
 	if len(cardIDs) == 0 {
 		return []supportintelligence.NextWorkCard{}, nil
 	}
-	items, err := a.issueContent.GetItems(cardIDs)
+	items, err := a.issues.CardContent(cardIDs)
 	if err != nil {
-		return nil, &Refusal{Status: http.StatusBadGateway, Message: "reading the cards' content: " + err.Error()}
+		return nil, &refusal{status: http.StatusBadGateway, message: "reading the cards' content: " + err.Error()}
 	}
-	assignments, err := a.store.ListCardAssignmentsForCards(cardIDs)
-	if err != nil {
-		return nil, err
-	}
-	ladder, err := a.store.GetPriorityLadder(boardID)
+	assignments, err := a.issues.AssignmentsOfCards(cardIDs)
 	if err != nil {
 		return nil, err
 	}
-	placementsByCard := map[string]*model.Placement{}
+	ladder, err := a.issues.PriorityLadder(boardID)
+	if err != nil {
+		return nil, err
+	}
+	placementsByCard := map[string]*issuesmodel.Placement{}
 	for _, placement := range placements {
 		placementsByCard[placement.CardID] = placement
 	}
 	cards := []supportintelligence.NextWorkCard{}
 	for _, item := range items {
-		card, open := nextWorkCardOf(item, placementsByCard, columnsByID, assignments, ladder)
+		card, open := nextWorkCardOf(item, a.issues.CardIsHeld(item), placementsByCard, columnsByID, assignments, ladder)
 		if open {
 			cards = append(cards, card)
 		}
@@ -236,27 +223,27 @@ func (a *API) openCardsOf(boardID string) ([]supportintelligence.NextWorkCard, e
 	return cards, nil
 }
 
-func columnIsOpen(column *model.Column) bool {
+func columnIsOpen(column *issuesmodel.Column) bool {
 	if column == nil {
 		return false
 	}
-	if column.LifecycleState != nil && (*column.LifecycleState == model.TicketLifecycleResolved || *column.LifecycleState == model.TicketLifecycleClosed) {
+	if column.LifecycleState != nil && (*column.LifecycleState == issuesmodel.TicketLifecycleResolved || *column.LifecycleState == issuesmodel.TicketLifecycleClosed) {
 		return false
 	}
-	return column.WorkState == nil || (*column.WorkState != model.WorkStateDone && *column.WorkState != model.WorkStateDropped)
+	return column.WorkState == nil || (*column.WorkState != issuesmodel.WorkStateDone && *column.WorkState != issuesmodel.WorkStateDropped)
 }
 
-func nextWorkCardOf(item issuecontent.Item, placements map[string]*model.Placement, columns map[string]*model.Column,
-	assignments map[string][]model.CardAssignment, ladder *model.PriorityLadder) (supportintelligence.NextWorkCard, bool) {
+func nextWorkCardOf(item issuecontent.Item, held bool, placements map[string]*issuesmodel.Placement, columns map[string]*issuesmodel.Column,
+	assignments map[string][]issuesmodel.CardAssignment, ladder *issuesmodel.PriorityLadder) (supportintelligence.NextWorkCard, bool) {
 	cardID, _ := item["id"].(string)
 	status, _ := item["status"].(string)
 	placement := placements[cardID]
-	if placement == nil || status != "open" || itemIsHeld(item) {
+	if placement == nil || status != "open" || held {
 		return supportintelligence.NextWorkCard{}, false
 	}
 	contentVersion, _ := item["updated_at"].(string)
 	card := supportintelligence.NextWorkCard{CardID: cardID, ContentVersion: contentVersion, ColumnID: placement.ColumnID, PlacedAt: placement.CreatedAt,
-		Priority: model.PriorityOfNoteboardItem(item), LifecycleState: columns[placement.ColumnID].LifecycleState, AssigneeIDs: []string{}}
+		Priority: issuesmodel.PriorityOfNoteboardItem(item), LifecycleState: columns[placement.ColumnID].LifecycleState, AssigneeIDs: []string{}}
 	if level := ladder.LevelFor(card.Priority); level != nil {
 		card.PriorityLabel = level.Label
 	}
@@ -267,7 +254,7 @@ func nextWorkCardOf(item issuecontent.Item, placements map[string]*model.Placeme
 }
 
 func (a *API) nextWork(w http.ResponseWriter, r *http.Request) {
-	person := a.personActingUnderTheirOwnSignIn(w, r, "next work is offered to a person, under their own sign-in")
+	person := a.personActing(w, r, "next work is offered to a person, under their own sign-in")
 	if person == "" {
 		return
 	}
@@ -299,7 +286,7 @@ func (a *API) nextWork(w http.ResponseWriter, r *http.Request) {
 // nextWorkFeedback keeps a person's verdict on a recommendation, only while
 // the card would still be offered to them as they saw it.
 func (a *API) nextWorkFeedback(w http.ResponseWriter, r *http.Request) {
-	person := a.personActingUnderTheirOwnSignIn(w, r, "feedback on next work is a person's, under their own sign-in")
+	person := a.personActing(w, r, "feedback on next work is a person's, under their own sign-in")
 	if person == "" {
 		return
 	}

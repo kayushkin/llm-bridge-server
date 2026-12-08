@@ -60,7 +60,8 @@ type kanbanStoreHandlers struct {
 	// store is the module, for grant-store's check that a board exists.
 	store *issuesdb.Store
 	// api is the store's own, for mailstack's question of which messages a
-	// person sees through a ticket.
+	// person sees through a ticket, and for the support learning store's
+	// reads.
 	api *issuesapi.API
 	// messageTriggersEnabled is whether triggers send, for the start log.
 	messageTriggersEnabled bool
@@ -114,20 +115,6 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSLAEnabled) },
 		SettingName: config.SettingIssuesSLAEnabled,
 	})
-	// Classification learning, promotion with replay, and support
-	// intelligence likewise: each off until its stored setting is on.
-	api.SetClassificationLearning(issuesapi.Switch{
-		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesClassificationLearningEnabled) },
-		SettingName: config.SettingIssuesClassificationLearningEnabled,
-	})
-	api.SetClassificationPromotion(issuesapi.Switch{
-		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesClassificationPromotionEnabled) },
-		SettingName: config.SettingIssuesClassificationPromotionEnabled,
-	})
-	api.SetSupportIntelligence(issuesapi.Switch{
-		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSupportIntelligenceEnabled) },
-		SettingName: config.SettingIssuesSupportIntelligenceEnabled,
-	})
 	if owners.MessageTriggersEnabled {
 		api.SetMessageSender(issuesmultichat.NewInProcess(inprocesshttp.BaseURL, s.multichatInProcessClient(60*time.Second)))
 	}
@@ -176,6 +163,15 @@ func (s *Server) serveKanbanStore(w http.ResponseWriter, r *http.Request, mountP
 		httpjson.WriteJSONError(w, http.StatusServiceUnavailable, "kanban_store_off", errKanbanStoreOff.Error())
 		return
 	}
+	s.serveAsIssuesCaller(w, r, mountPrefix, "kanban-store", handlers.handler)
+}
+
+// serveAsIssuesCaller answers <mountPrefix>/<rest> with handler's /<rest>, as
+// the verified caller in issues' terms: a principal, with the session whose
+// agent sent the request when a session agent token did, or the internal
+// service. storeName names the store in this server's own refusals, and its
+// no-caller code (kanban_store_requires_a_caller).
+func (s *Server) serveAsIssuesCaller(w http.ResponseWriter, r *http.Request, mountPrefix, storeName string, handler http.Handler) {
 	var caller issuesapi.Caller
 	if principalID, identified := requestcaller.PrincipalIdentityOfRequest(r); identified {
 		verified, _ := requestcaller.FromRequest(r)
@@ -184,13 +180,13 @@ func (s *Server) serveKanbanStore(w http.ResponseWriter, r *http.Request, mountP
 		caller = issuesapi.Caller{InternalService: true}
 	} else {
 		// Request authorization lets nothing else through to a store route.
-		httpjson.WriteJSONError(w, http.StatusUnauthorized, "kanban_store_requires_a_caller",
+		httpjson.WriteJSONError(w, http.StatusUnauthorized, strings.ReplaceAll(storeName, "-", "_")+"_requires_a_caller",
 			mountPrefix+"/ answers a principal or this server's service token")
 		return
 	}
 	storePath, err := url.Parse(httproutes.EscapedPathAfterPrefix(r.URL, mountPrefix))
 	if err != nil {
-		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_path", fmt.Sprintf("the path after %s/ is not one kanban-store can read: %v", mountPrefix, err))
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_path", fmt.Sprintf("the path after %s/ is not one %s can read: %v", mountPrefix, storeName, err))
 		return
 	}
 	served := r.Clone(issuesapi.ContextWithCaller(r.Context(), caller))
@@ -207,7 +203,7 @@ func (s *Server) serveKanbanStore(w http.ResponseWriter, r *http.Request, mountP
 		}
 	}
 	login.RemoveCookieFromRequestHeader(served.Header, login.LoginSessionCookieName)
-	handlers.handler.ServeHTTP(w, served)
+	handler.ServeHTTP(w, served)
 }
 
 // handleIssuesAsCaller answers /issues/<rest> with kanban-store's

@@ -1,8 +1,10 @@
 # Ticketing backend: contracts
 
 Status, 2026-12-07: **sections 1 (AI suggestions), 3 (support duty), 4
-(routing), 5 (contractual SLA) and 6 (classification learning and support
-intelligence) are built**, in this module. Section 2
+(routing) and 5 (contractual SLA) are built**, in this module, and **section
+6 (classification learning and support intelligence) is built** in the
+support learning store (`internal/tasktracking/supportlearning`), whose
+README now holds it. Section 2
 (automation rules) is still proposed and nothing of it is built. The place these records live is decided
 (see *Where these records live*).
 
@@ -365,153 +367,14 @@ any report or export of tickets over a period.
   dashboard and a report page. `operational` in each row is what lets a page
   label the two kinds of timing apart.
 
-## 6. Classification learning and support intelligence (built)
+## 6. Classification learning and support intelligence (built, moved)
 
-Asked for on 2026-12-07 as the `learning` workstream of "Ticketing P3:
-reviewed classification learning and advisory support intelligence". Built on
-2026-12-07 as migration 0006 (tables `classification_datasets`,
-`classification_dataset_revisions`, `classification_dataset_items`,
-`classification_candidates`, `classification_evaluations`,
-`classification_evaluation_results`, `classification_promotions`,
-`classification_replays`, `classification_replay_items`,
-`incident_group_feedback`, `next_work_feedback`), the packages
-`classificationlearning` and `supportintelligence`, and the routes under
-`/boards/{id}/classification/{datasets,candidates,evaluations,promotion,replays,stale-cards,reports}`,
-`/boards/{id}/intelligence`, `/classification-datasets/{id}`,
-`/classification-dataset-revisions/{id}`, `/classification-candidates/{id}`,
-`/classification-evaluations/{id}` and `/classification-replays/{id}`. The
-contract is the README's *Classification learning* and *Support
-intelligence*. The suggestion adapter in the server was renamed to say what
-it now does: `suggestiongeneration` is `modeloperations`, and
-`issuesSuggestionOperations` is `issuesModelOperations`.
-
-### What was already there, and is reused
-
-| Need | What existed | How learning uses it |
-|---|---|---|
-| Taxonomy with history | `classification_taxonomy_revisions`, stable axis and value ids, archiving | A dataset revision names the taxonomy revision and digest it was frozen under; archived entries are counted out |
-| Policy with history | `classification_policy_revisions` | Reports group by policy revision; a replay records the one it ran under. No second policy record |
-| Model proposals | `classification_decisions`, immutable, with source, model evidence and revisions | What evaluations show and reports count; never ground truth |
-| Human judgement | `classification_reviews` (accept, correct, reject) and `classification_labels`, set only by a review | The only ground truth: a dataset item is a label joined to its review and judged decision |
-| Running a model | The operations service, `classification.run` and `board_classification.run`, settled on read | An evaluation is one `classification.run`; a replay card is one `board_classification.run` |
-| Board access | The gate, reading principal-store and grant-store at each request | Every read and write; record routes find their board first |
-| Versioned switch with a person's act | Routing's activations, SLA's publications | Promotion: rows, `If-Match`, a person only |
-
-### How the build met the rules above
-
-- **Rule 1, effects through owner commands.** Learning writes its own rows.
-  A replay's decisions are published by `board_classification.run` through
-  the existing publication route; no label, review, assignment, card or mail
-  is written. Tests hold that a replay leaves a corrected card's labels and
-  revision as they were, and that next work changes no assignment.
-- **Rule 2, authority when the effect happens.** Every read is held to the
-  caller's board access at the request; a revoked grant is a 404 at once.
-  Promotion, replay and feedback are a person's act under their own sign-in
-  (403 `person_required` for the service token or a session agent). An
-  operation is submitted as the person or service who asked, so the
-  operations service holds it to their organization, grants and budget.
-- **Rule 3, one effect per cause.** An evaluation's operation carries the
-  idempotency key `classification-evaluation:<id>`, a replay card's
-  `classification-replay-item:<id>`. A replay is idempotent on the
-  requester's key, and a unique index keeps one live item per card version.
-- **Rule 4, stale is not merged.** Freezing names the taxonomy revision it
-  expects (409); promotion takes `If-Match: "classification-promotion-<sequence>"`
-  (412); a replay whose board moved between plan and write is a 412; feedback
-  names the group or recommendation version it judged (412).
-- **Rule 5, nothing deleted.** Every row here is written once, apart from an
-  evaluation's and a replay item's state moving forward. A withdrawal is a
-  promotion row with no candidate.
-- **Rule 6, ids.** `classification_dataset_000001`,
-  `classification_dataset_revision_000001`, `classification_dataset_item_000001`,
-  `classification_candidate_000001`, `classification_evaluation_000001`,
-  `classification_promotion_000001`, `classification_replay_000001`,
-  `classification_replay_item_000001`, `incident_group_feedback_000001`,
-  `next_work_feedback_000001`. None is a reference type yet.
-
-### Decisions the request left open
-
-- **A dataset item is a label, not a review.** The label is what people
-  settled on for the card on that axis, after every later review; a review
-  that a later one superseded is not ground truth any more. Unreviewed and
-  rejected decisions set no label, so they cannot leak in.
-- **Items keep ids, not text.** The text stays in the judged decision; a
-  purged card's item is shown to no model and counted `source_removed`.
-- **A candidate is a model or role**, asked through the board classifier's
-  own prompt. Training a model is not built; neither is a ranking model. The
-  request's first priority was durable review and evaluation contracts.
-- **Promotion changes what a replay asks for, and nothing else.** It does not
-  change suggestions, which keep `issues.suggestions.model_role`, and does
-  not start any classification.
-- **Replay takes named cards.** A board-wide replay is the caller paging
-  `stale-cards` and asking for up to 100 at a time; there is no scheduled
-  replay, so there is nothing to switch on by accident.
-- **Failures are kept, not retried.** An evaluation is tried again only when a
-  person names the failed attempt, three attempts in all. A replay version
-  that failed three times is skipped until its text, the taxonomy, the policy
-  or the promoted model changes.
-- **No probability anywhere.** Evaluations and reports are counts. Next work
-  is an order with named keys. The model-reported confidence on a decision is
-  not read by anything here.
-- **Incident grouping reads labels and time only.** Subjects are never read,
-  so a generic subject cannot group tickets. A catch-all value on the axis
-  still groups like any other; feedback is how people say so.
-
-### Limits
-
-- The reference system (Echo.AI.Email.SupportHub at the pinned commit) is in
-  a private repository this server cannot reach. It was not read, and no
-  credentials were asked for. The contracts follow the request's description.
-- The Echo screens are not on this server, and the request does not name
-  them, so the inventory below is by capability, not by screen.
-- None of the new ids is a reference-store type; a chip will not draw them.
-- A replay list does not settle its items; reading one replay does.
-- An evaluation holds at most 1000 items, the most one `classification.run`
-  takes.
-
-### Capability inventory and staged wiring for the learning and intelligence screens
-
-Each row is built and tested in this module and is off until its switch is
-on. A screen keeps its fixture or "unavailable" label until the stage that
-wires it is done and its switch is on for that server; the vocabulary routes
-answer with every switch off and say which are on, so a screen can show the
-right label without guessing.
-
-| Capability | Routes | Generated types (`ts/model.ts`) | Switch |
-|---|---|---|---|
-| Reviewed-label datasets and frozen revisions | `/boards/{id}/classification/datasets`, `/classification-datasets/{id}/revisions`, `/classification-dataset-revisions/{id}/items` | `ClassificationDataset`, `ClassificationDatasetRevision`, `ClassificationDatasetItem`, `ClassificationDatasetExclusion` | `issues.classification_learning.enabled` |
-| Candidates | `/boards/{id}/classification/candidates` | `ClassificationCandidate` | the same |
-| Evaluations, metrics, per-item results | `/boards/{id}/classification/evaluations`, `/classification-evaluations/{id}`, `…/results` | `ClassificationEvaluation`, `ClassificationEvaluationMetrics`, `ClassificationAxisAgreement`, `ClassificationEvaluationResult` | the same |
-| Disagreement and drift reports | `/boards/{id}/classification/reports/{disagreement,drift}` | `ClassificationReport`, `ClassificationReportGroup` | the same |
-| Stale cards | `/boards/{id}/classification/stale-cards` | `ClassificationStaleCardPage` | the same |
-| Promotion and its history | `/boards/{id}/classification/promotion…` | `BoardClassificationPromotion`, `ClassificationPromotion` | also `issues.classification_learning.promotion_enabled` to change it |
-| Replay | `/boards/{id}/classification/replays`, `/classification-replays/{id}` | `ClassificationReplay`, `ClassificationReplayItem` | the same two |
-| Incident candidates and feedback | `/boards/{id}/intelligence/incident-candidates…` | `IncidentCandidates`, `IncidentCandidateGroup`, `IncidentGroupFeedback` | `issues.support_intelligence.enabled` |
-| Next work and feedback | `/boards/{id}/intelligence/next-work…` | `NextWork`, `NextWorkRecommendation`, `NextWorkFeedback` | the same |
-
-Stages, in the order the request asked for:
-
-1. **Read-only review data.** Datasets, revisions and items; the
-   disagreement and drift reports. Needs only the first switch, and runs no
-   model.
-2. **Evaluation.** Candidates and evaluations, with results. Runs models
-   through the operations service, so it spends against the organization's
-   budget; turn on only with a budget set.
-3. **Promotion.** A person promotes a candidate on a succeeded evaluation.
-   Changes nothing until a replay is asked for.
-4. **Replay.** Stale cards and replay. Publishes decisions to review; never
-   changes a label or assignment.
-5. **Advisory intelligence.** Incident candidates and next work, with
-   feedback. Independent of stages 1 to 4 but reads the labels stage 1 makes
-   valuable.
-
-### What the other workstreams need from this one, and it from them
-
-- **mail**: nothing either way. Incident grouping reads card placements and
-  labels, not mail.
-- **automation**: nothing is offered as a trigger. A rule that wants a
-  learning record reads its route.
-- **UI**: the generated types above and the two vocabulary routes are the
-  contract.
+Built in this module on 2026-12-07 (migration 0006) and moved the same day
+into the support learning store, `internal/tasktracking/supportlearning`,
+with its own Postgres module and routes at `/support-learning/`. This
+section's decisions, limits and capability inventory are in that store's
+README, with what the move left open; the rules above still bind it.
+Migration 0007 here drops the tables 0006 made.
 
 ## Automation and routing
 

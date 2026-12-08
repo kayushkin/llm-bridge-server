@@ -52,9 +52,8 @@ type API struct {
 	// files is file-store, which owns uploaded bytes. Nil until SetFileStore is
 	// called, and then every attachment route answers 503; see attachments.go.
 	files filestore.Files
-	// modelOperations runs a model for a suggestion, a classification
-	// evaluation or a replay. Nil until SetModelOperations is called, and
-	// then asking for any of them answers 503.
+	// modelOperations runs the model that writes a suggestion. Nil until
+	// SetModelOperations is called, and then asking for one answers 503.
 	modelOperations modeloperations.Operations
 	// cardContentLocker locks a card's content while a suggestion is
 	// accepted. Nil until SetCardContentLocker is called, and then accepting
@@ -65,14 +64,6 @@ type API struct {
 	// are called, which reads as off; see server_switch.go.
 	supportRouting *Switch
 	sla            *Switch
-	// classificationLearning, classificationPromotion and supportIntelligence
-	// are the server's switches for datasets, candidates, evaluations and the
-	// reports; for promotion and replay; and for incident candidates and next
-	// work. Nil until set, which reads as off; see classification_learning.go
-	// and support_intelligence.go.
-	classificationLearning  *Switch
-	classificationPromotion *Switch
-	supportIntelligence     *Switch
 	// now is the clock duty, routing and SLA read. Nil means time.Now.
 	now func() time.Time
 	// slaExportsInFlight counts export jobs started by startSLAExport that

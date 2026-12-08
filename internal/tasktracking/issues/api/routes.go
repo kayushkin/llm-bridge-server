@@ -52,8 +52,6 @@ func (a *API) routes() http.Handler {
 	handle("GET /work-states", anyone, a.workStates)
 	handle("GET /routing-vocabulary", anyone, a.routingVocabulary)
 	handle("GET /sla-vocabulary", anyone, a.slaVocabulary)
-	handle("GET /classification-learning-vocabulary", anyone, a.classificationLearningVocabulary)
-	handle("GET /support-intelligence-vocabulary", anyone, a.supportIntelligenceVocabulary)
 
 	// Lists the handler narrows to what the caller may view.
 	handle("GET /boards", anyone, a.listBoards)
@@ -134,41 +132,6 @@ func (a *API) routes() http.Handler {
 	// themselves are. Asking for an export is asking for what the report
 	// holds, so it is can_view too. Writing a revision, publishing,
 	// withdrawing and previewing: can_administer.
-	// Classification learning: reading a board's datasets, evaluations and
-	// reports needs view on it; freezing data, adding candidates and running
-	// evaluations need administer, and so do promotion and replay, which a
-	// person makes under their own sign-in. Each part has its switch.
-	learning := func(h http.HandlerFunc) http.HandlerFunc {
-		return a.requiringBoard(a.requiringClassificationLearning(h))
-	}
-	promotion := func(h http.HandlerFunc) http.HandlerFunc {
-		return a.requiringBoard(a.requiringClassificationPromotion(h))
-	}
-	handle("GET /boards/{board}/classification/datasets", onBoard(view), learning(a.listClassificationDatasets))
-	handle("POST /boards/{board}/classification/datasets", onBoard(administer), learning(a.createClassificationDataset))
-	handle("GET /boards/{board}/classification/candidates", onBoard(view), learning(a.listClassificationCandidates))
-	handle("POST /boards/{board}/classification/candidates", onBoard(administer), learning(a.createClassificationCandidate))
-	handle("GET /boards/{board}/classification/evaluations", onBoard(view), learning(a.listClassificationEvaluations))
-	handle("POST /boards/{board}/classification/evaluations", onBoard(administer), learning(a.requiringModelOperations(a.createClassificationEvaluation)))
-	handle("GET /boards/{board}/classification/promotion", onBoard(view), learning(a.boardClassificationPromotion))
-	handle("GET /boards/{board}/classification/promotion/history", onBoard(view), learning(a.classificationPromotionHistory))
-	handle("POST /boards/{board}/classification/promotion/promote", onBoard(administer), promotion(a.promoteClassificationCandidate))
-	handle("POST /boards/{board}/classification/promotion/withdraw", onBoard(administer), promotion(a.withdrawClassificationPromotion))
-	handle("GET /boards/{board}/classification/replays", onBoard(view), learning(a.listClassificationReplays))
-	handle("POST /boards/{board}/classification/replays", onBoard(administer), promotion(a.requiringModelOperations(a.createClassificationReplay)))
-	handle("GET /boards/{board}/classification/stale-cards", onBoard(view), learning(a.classificationStaleCards))
-	handle("GET /boards/{board}/classification/reports/disagreement", onBoard(view), learning(a.classificationDisagreementReport))
-	handle("GET /boards/{board}/classification/reports/drift", onBoard(view), learning(a.classificationDriftReport))
-
-	// Support intelligence is advice: reading incident candidates needs view;
-	// next work is offered to a person who may edit the board, and feedback
-	// on either is a person's own.
-	intelligence := func(h http.HandlerFunc) http.HandlerFunc { return a.requiringBoard(a.requiringSupportIntelligence(h)) }
-	handle("GET /boards/{board}/intelligence/incident-candidates", onBoard(view), intelligence(a.incidentCandidates))
-	handle("POST /boards/{board}/intelligence/incident-candidates/feedback", onBoard(edit), intelligence(a.incidentGroupFeedback))
-	handle("GET /boards/{board}/intelligence/next-work", onBoard(edit), intelligence(a.nextWork))
-	handle("POST /boards/{board}/intelligence/next-work/feedback", onBoard(edit), intelligence(a.nextWorkFeedback))
-
 	handle("GET /boards/{board}/sla", onBoard(view), a.requiringBoard(a.boardSLA))
 	handle("GET /boards/{board}/sla/revisions", onBoard(view), sla(a.listSLARevisions))
 	handle("POST /boards/{board}/sla/revisions", onBoard(administer), sla(a.createSLARevision))
@@ -263,52 +226,6 @@ func (a *API) routes() http.Handler {
 		return export.BoardID, nil
 	})
 	handle("GET /sla-exports/{export}", slaExportOf(view), a.requiringSLA(a.slaExport))
-	// A learning record is read by whoever may view its board now, and
-	// frozen again by whoever administers it.
-	datasetOf := a.boardOfRecord("dataset", "a classification dataset", func(id string) (string, error) {
-		dataset, err := a.store.GetClassificationDataset(id)
-		if err != nil {
-			return "", err
-		}
-		return dataset.BoardID, nil
-	})
-	handle("GET /classification-datasets/{dataset}", datasetOf(view), a.requiringClassificationLearning(a.classificationDataset))
-	handle("GET /classification-datasets/{dataset}/revisions", datasetOf(view), a.requiringClassificationLearning(a.listClassificationDatasetRevisions))
-	handle("POST /classification-datasets/{dataset}/revisions", datasetOf(administer), a.requiringClassificationLearning(a.freezeClassificationDatasetRevision))
-	datasetRevisionOf := a.boardOfRecord("revision", "a classification dataset revision", func(id string) (string, error) {
-		revision, err := a.store.GetClassificationDatasetRevision(id)
-		if err != nil {
-			return "", err
-		}
-		return revision.BoardID, nil
-	})
-	handle("GET /classification-dataset-revisions/{revision}", datasetRevisionOf(view), a.requiringClassificationLearning(a.classificationDatasetRevision))
-	handle("GET /classification-dataset-revisions/{revision}/items", datasetRevisionOf(view), a.requiringClassificationLearning(a.listClassificationDatasetItems))
-	candidateOf := a.boardOfRecord("candidate", "a classification candidate", func(id string) (string, error) {
-		candidate, err := a.store.GetClassificationCandidate(id)
-		if err != nil {
-			return "", err
-		}
-		return candidate.BoardID, nil
-	})
-	handle("GET /classification-candidates/{candidate}", candidateOf(view), a.requiringClassificationLearning(a.classificationCandidate))
-	evaluationOf := a.boardOfRecord("evaluation", "a classification evaluation", func(id string) (string, error) {
-		evaluation, err := a.store.GetClassificationEvaluation(id)
-		if err != nil {
-			return "", err
-		}
-		return evaluation.BoardID, nil
-	})
-	handle("GET /classification-evaluations/{evaluation}", evaluationOf(view), a.requiringClassificationLearning(a.classificationEvaluation))
-	handle("GET /classification-evaluations/{evaluation}/results", evaluationOf(view), a.requiringClassificationLearning(a.listClassificationEvaluationResults))
-	replayOf := a.boardOfRecord("replay", "a classification replay", func(id string) (string, error) {
-		replay, err := a.store.GetClassificationReplay(id)
-		if err != nil {
-			return "", err
-		}
-		return replay.BoardID, nil
-	})
-	handle("GET /classification-replays/{replay}", replayOf(view), a.requiringClassificationLearning(a.classificationReplay))
 	handle("GET /sla-exports/{export}/content", slaExportOf(view), a.requiringSLA(a.slaExportContent))
 	messageTriggerOf := a.boardOfRecord("trigger", "a message trigger", func(id string) (string, error) {
 		trigger, err := a.store.GetMessageTrigger(id)

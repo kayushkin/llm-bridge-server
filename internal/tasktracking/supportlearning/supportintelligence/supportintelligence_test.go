@@ -5,8 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/supportintelligence"
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/supportintelligence"
 )
 
 var start = time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
@@ -63,8 +64,8 @@ func TestAGroupKeepsItsKeyAndChangesItsVersionWhenACardJoins(t *testing.T) {
 
 func TestAProposalCountsOnlyWhenAskedForAndNobodyReviewedIt(t *testing.T) {
 	card := supportintelligence.IncidentCard{CardID: "card_a", PlacedAt: start}
-	unreviewed := &model.ClassificationDecision{ID: "decision_1", Selections: map[string][]string{"axis_1": {"value_outage"}}}
-	reviewed := &model.ClassificationDecision{ID: "decision_2", ReviewCount: 1, Selections: map[string][]string{"axis_1": {"value_outage"}}}
+	unreviewed := &issuesmodel.ClassificationDecision{ID: "decision_1", Selections: map[string][]string{"axis_1": {"value_outage"}}}
+	reviewed := &issuesmodel.ClassificationDecision{ID: "decision_2", ReviewCount: 1, Selections: map[string][]string{"axis_1": {"value_outage"}}}
 
 	if got := supportintelligence.IncidentEvidenceOf(card, "axis_1", nil, unreviewed, model.IncidentEvidenceReviewedLabels); len(got.ValueIDs) != 0 {
 		t.Fatalf("a proposal grouped a card under reviewed_labels: %+v", got)
@@ -76,7 +77,7 @@ func TestAProposalCountsOnlyWhenAskedForAndNobodyReviewedIt(t *testing.T) {
 	if got.EvidenceKind != model.IncidentMemberModelProposal || got.RecordID != "decision_1" {
 		t.Fatalf("an unreviewed proposal was not marked as one: %+v", got)
 	}
-	label := &model.ClassificationLabel{AxisID: "axis_1", ValueIDs: []string{"value_billing"}, OriginReviewID: "review_1"}
+	label := &issuesmodel.ClassificationLabel{AxisID: "axis_1", ValueIDs: []string{"value_billing"}, OriginReviewID: "review_1"}
 	got = supportintelligence.IncidentEvidenceOf(card, "axis_1", label, unreviewed, model.IncidentEvidenceReviewedLabelsAndProposals)
 	if got.EvidenceKind != model.IncidentMemberReviewedLabel || !slices.Equal(got.ValueIDs, []string{"value_billing"}) {
 		t.Fatalf("a proposal outranked the person's label: %+v", got)

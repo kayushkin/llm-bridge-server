@@ -4,8 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/classificationlearning"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/classificationlearning"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -114,12 +115,12 @@ func TestEachDecisionIsShownOnceAndARemovedSourceNotAtAll(t *testing.T) {
 
 func TestStaleReasonNamesWhatMoved(t *testing.T) {
 	version := classificationlearning.BoardClassificationVersion{TaxonomyRevision: 3, PolicyRevision: 2}
-	decision := func(taxonomyRevision, policyRevision int64, digest string) *model.ClassificationDecision {
-		return &model.ClassificationDecision{TaxonomyRevision: taxonomyRevision, PolicyRevision: policyRevision, SourceDigest: digest}
+	decision := func(taxonomyRevision, policyRevision int64, digest string) *issuesmodel.ClassificationDecision {
+		return &issuesmodel.ClassificationDecision{TaxonomyRevision: taxonomyRevision, PolicyRevision: policyRevision, SourceDigest: digest}
 	}
 	cases := []struct {
 		name   string
-		newest *model.ClassificationDecision
+		newest *issuesmodel.ClassificationDecision
 		want   model.ClassificationStaleCardReason
 		stale  bool
 	}{

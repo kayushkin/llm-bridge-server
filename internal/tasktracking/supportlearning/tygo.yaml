@@ -1,0 +1,18 @@
+# TypeScript types generated from the support learning store's Go wire types.
+# The Go structs in model are the source of truth; ts/ is a render of them.
+# Regenerate with ./generate-ts.sh after changing a wire type.
+#
+# A review action and a ticket lifecycle state are issues' own types, so they
+# come from issues' generated package rather than being copied here.
+packages:
+  - path: "github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
+    output_path: "ts/model.ts"
+    frontmatter: |
+      import type {
+        ClassificationReviewAction as IssuesClassificationReviewAction,
+        TicketLifecycleState as IssuesTicketLifecycleState,
+      } from "@kayushkin/kanban-store-types";
+    type_mappings:
+      "time.Time": "string"
+      "issuesmodel.ClassificationReviewAction": "IssuesClassificationReviewAction"
+      "issuesmodel.TicketLifecycleState": "IssuesTicketLifecycleState"

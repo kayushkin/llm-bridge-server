@@ -261,54 +261,14 @@ until a person publishes a revision on it.
 | `GET` | `/sla-exports/{id}/content` | The content, as `text/csv` or `application/json`, with `ETag: "sha256-<hex>"`. The same rule, checked again at each download. 409 `sla_export_not_completed` for a job with none |
 | `GET` | `/cards/{id}/sla` | `{"card_id","as_of","boards":[…]}`: how the ticket stands on each board it sits on that the caller may view; `?board_id=` for one. 404 `not_a_ticket_on_a_board` for a card that is no ticket. `can_view` |
 
-### Classification learning routes
+### Classification learning and support intelligence routes
 
-See [Classification learning](#classification-learning) for what these mean.
-Every route but `GET /classification-learning-vocabulary` is a 503
-`classification_learning_off` until the server setting
-`issues.classification_learning.enabled` is `true`. Promotion and replay are
-also a 503 `classification_promotion_off` until
-`issues.classification_learning.promotion_enabled` is `true`. Running an
-evaluation or a replay is a 503 `model_operations_unavailable` on a server
-that runs no model operations for issues.
-
-| Method | Path | Notes |
-|---|---|---|
-| `GET` | `/classification-learning-vocabulary` | Exclusion reasons, evaluation states and outcomes, replay item states, stale-card reasons, every bound, and each switch with whether it is on. Open to any signed-in caller |
-| `GET` `POST` | `/boards/{id}/classification/datasets` | List the board's datasets, or make one: `{"name":…,"axis_ids":[…]}`, axes of the current taxonomy, not archived. 409 `dataset_name_taken`. `can_view` to read, `can_administer` to make |
-| `GET` | `/classification-datasets/{id}` | One dataset (`classification_dataset_000001`) with `latest_revision`. `can_view` on its board |
-| `GET` `POST` | `/classification-datasets/{id}/revisions` | List its revisions, newest first, or freeze the next: `{"taxonomy_revision":N}`, the board's revision now (409 `taxonomy_revision_moved` otherwise). 201 a new revision; 200 the latest when the labels are unchanged. `can_view` to read, `can_administer` to freeze |
-| `GET` | `/classification-dataset-revisions/{id}` | One revision: taxonomy revision and digest, item count and digest, and what was left out and why. `can_view` |
-| `GET` | `/classification-dataset-revisions/{id}/items` | Its items in id order: card, axis, expected value ids, and the review, reviewer and decision behind each. `?limit=` (1–200, default 50), `?cursor=`. `can_view` |
-| `GET` `POST` | `/boards/{id}/classification/candidates` | List or add a candidate: `{"model":…,"note":…}`, a model-store model or role. `can_view` to read, `can_administer` to add |
-| `GET` | `/classification-candidates/{id}` | One candidate. `can_view` |
-| `GET` `POST` | `/boards/{id}/classification/evaluations` | List the newest (`?limit=`), or run a candidate over a dataset revision: `{"candidate_id":…,"dataset_revision_id":…,"retry_of":…}`. 201 a new attempt, running; 200 the attempt that already stands. 409 `evaluation_failed` (name it in `retry_of`), `evaluation_attempts_exhausted`, `dataset_revision_empty`; 404 `candidate_not_on_board`, `dataset_revision_not_on_board`. `can_administer` |
-| `GET` | `/classification-evaluations/{id}` | One evaluation, settled from its operation when it has ended: state, attempt, error, and `metrics` (per axis: agreed, disagreed, unanswered, source removed, and the most common confusions). `can_view` |
-| `GET` | `/classification-evaluations/{id}/results` | What the candidate answered for each item. `?outcome=`, `?limit=`, `?cursor=`. `can_view` |
-| `GET` | `/boards/{id}/classification/promotion` | `{"promotion_sequence","in_force","candidate","enabled"}`, with `ETag: "classification-promotion-<sequence>"`. `can_view` |
-| `GET` | `/boards/{id}/classification/promotion/history` | Every promotion and withdrawal, newest first. `can_view` |
-| `POST` | `/boards/{id}/classification/promotion/promote` | `{"candidate_id":…,"evaluation_id":…,"note":…}` with **`If-Match: "classification-promotion-<sequence>"`** (428 without, 412 `promotion_moved`). **A person only.** The evaluation must be the candidate's, succeeded, on a revision frozen under the board's taxonomy now. `can_administer` |
-| `POST` | `/boards/{id}/classification/promotion/withdraw` | `{"note":…}`, the same `If-Match`. **A person only.** 409 `nothing_promoted`. `can_administer` |
-| `GET` `POST` | `/boards/{id}/classification/replays` | List the newest (`?limit=`, 1–50, default 20), or ask for one: `{"idempotency_key":…,"candidate_id":…,"card_ids":[…],"reviewed_cards":"skip"\|"include"}`, at most 100 cards. **A person only.** 201 a new replay; 200 the same key and request again; 409 `idempotency_key_reused`, `candidate_not_promoted`, `classification_not_configured`; 412 `classification_moved`. `can_view` to read, `can_administer` to ask |
-| `GET` | `/classification-replays/{id}` | One replay with each card's state, settled from its operation. `can_view` |
-| `GET` | `/boards/{id}/classification/stale-cards` | Cards whose newest decision was not made under the board's taxonomy and policy now, from the card's text now, oldest placement first, each with its reason and whether it carries a label. `?limit=`. `total` counts all. `can_view` |
-| `GET` | `/boards/{id}/classification/reports/disagreement` | `?from=&to=` (RFC 3339, at most 366 days). What people did with each decision on each axis, grouped by taxonomy, policy and prompt revision and the model that answered. 400 `report_window_too_large` over 20000 decisions. `can_view` |
-| `GET` | `/boards/{id}/classification/reports/drift` | The same, with `&period_days=N`, split into periods from `from`. `can_view` |
-
-### Support intelligence routes
-
-See [Support intelligence](#support-intelligence) for what these mean. Every
-route but `GET /support-intelligence-vocabulary` is a 503
-`support_intelligence_off` until the server setting
-`issues.support_intelligence.enabled` is `true`.
-
-| Method | Path | Notes |
-|---|---|---|
-| `GET` | `/support-intelligence-vocabulary` | The rule names, evidence kinds, verdicts and the next-work ordering. Open to any signed-in caller |
-| `GET` | `/boards/{id}/intelligence/incident-candidates` | `?axis_id=&from=&to=&gap_minutes=&minimum_cards=&evidence=reviewed_labels\|reviewed_labels_and_proposals`, all required; at most 31 days and 5000 cards. Groups of tickets sharing one value set on the axis and placed close together, largest first, each with its key, version, members and their evidence, and people's feedback. `can_view` |
-| `POST` | `/boards/{id}/intelligence/incident-candidates/feedback` | `{"query":{…},"group_key":…,"group_version":…,"verdict":"same_incident"\|"not_same_incident","note":…}`. **A person only.** 412 `group_changed` (with `current`) when the group is no longer the version named. `can_edit` |
-| `GET` | `/boards/{id}/intelligence/next-work` | For the caller: open cards nobody holds and the caller's own, the caller's first, then highest priority, then earliest placed, at most 50, each with a `recommendation_version` and the caller's own feedback. **A person only.** `can_edit` |
-| `POST` | `/boards/{id}/intelligence/next-work/feedback` | `{"card_id":…,"recommendation_version":…,"verdict":"useful"\|"not_useful","note":…}`. **A person only.** 412 `recommendation_changed` when the card is no longer offered to the caller as that version. `can_edit` |
+Moved on 2026-12-07 into the support learning store
+(`internal/tasktracking/supportlearning`), which the server answers at
+`/support-learning/` with the same paths after the prefix:
+`/issues/boards/{id}/classification/datasets` is now
+`/support-learning/boards/{id}/classification/datasets`. Its README has the
+routes and what they mean.
 
 ### Columns
 
@@ -1515,97 +1475,15 @@ JSON. JSON content is the report's own shape with every row.
   minutes after it was asked for, which is what a restart mid-export leaves,
   reads as `failed`, `interrupted`; ask again. No job is retried by itself.
 
-### Classification learning
+### Classification learning and support intelligence
 
-People's reviews of a board's classification decisions are the only ground
-truth here. A model's decision is a proposal; it becomes evaluation data only
-through a person's review, and only as the label that review set.
-
-**Off until configured, twice over.** `issues.classification_learning.enabled`
-turns on datasets, candidates, evaluations, stale cards and the reports.
-`issues.classification_learning.promotion_enabled` turns on promotion and
-replay. Both are `false` by default, and nothing here runs on a timer: every
-evaluation and replay is a request someone makes.
-
-**Datasets.** A dataset names axes of a board. Freezing a revision reads the
-board's labels on those axes, each joined to the review that set it (`accept`
-or `correct`) and to the decision that review judged, under the taxonomy
-revision the caller names, which must be the board's now. Labels on an
-archived axis or value, labels whose judged decision's source was purged, and
-labels past 1000 are left out and counted by reason in `exclusions`. A
-revision keeps ids only, never text. Freezing the same labels under the same
-taxonomy revision answers the latest revision and writes nothing.
-
-**Candidates and evaluations.** A candidate is a model or model-store role
-the board classifier could be asked to use. An evaluation runs a candidate
-over a dataset revision as one `classification.run` operation: the taxonomy
-is the revision's, without archived entries, holding only the dataset's
-axes; each item shown is a judged decision's source, as the board classifier
-shows a card. Nothing polls: reading the evaluation settles it from the
-operation's receipt, compares each answer with the label (`agreed`,
-`disagreed`, `unanswered`, `source_removed`), and stores the results and
-`metrics`. **The metrics are counts over the dataset, not probabilities**, and
-nothing here turns a model's reported confidence into one. A failed attempt
-stays failed; another is asked for only by naming it in `retry_of`, three
-attempts at most per candidate and revision.
-
-**Promotion.** A person who administers the board promotes a candidate on the
-strength of one of its succeeded evaluations, against the promotion they read
-(`If-Match`), and may withdraw it. Promotion changes which model a replay asks
-for and nothing else: it does not change suggestions
-(`issues.suggestions.model_role` still names their role), does not classify
-anything, and does not touch a label.
-
-**Policy candidates are not a record here.** A board's policy is already
-revisioned, every decision names the policy revision it was made under, and
-the reports group by it, so a policy change is compared by the reports before
-and after it rather than by a second policy store.
-
-**Replay.** A person asks for named cards to be classified again with the
-promoted candidate. The replay is idempotent on the requester's key. Each card
-gets its own `board_classification.run`, which publishes a decision like any
-other and **never changes a label**: a corrected card keeps its correction,
-and the new decision is one more to review. A card is skipped, with the reason
-on its item, when it is not on the board, has no body, carries a label and the
-replay said `skip`, or its newest decision was made from the same text under
-the same revisions asking for the same model. A **version** of a card is its
-board, id, text digest, taxonomy and policy revisions and the model asked for;
-at most one replay item per version is ever live (a unique index), and a
-version that failed three times is skipped until something in it changes.
-Nothing retries a failure by itself. `GET /boards/{id}/classification/stale-cards`
-lists the cards worth replaying. Scheduled replay is not built.
-
-**Reports.** The disagreement report counts, for each decision published in a
-window and each axis it answered, what people did with it last (accepted,
-corrected, rejected, or not reviewed), with the most common corrections,
-grouped by taxonomy, policy and prompt revision and the model that answered.
-The drift report splits the same into periods. A window holding more than
-20000 decisions is refused, never cut short.
-
-### Support intelligence
-
-Advice, computed at each read from the board's records under the caller's
-board access, under a named rule. Nothing here assigns, moves or declares
-anything, and no number in it is a probability. The only writes are people's
-feedback, each naming the exact version of what they saw, so stale feedback is
-refused (412) rather than attached to something else. Off until
-`issues.support_intelligence.enabled` is `true`.
-
-**Incident candidates** (`shared-label-burst-v1`). Tickets placed on the board
-in a window that share exactly one value set on an axis, each placed within
-`gap_minutes` of the one before. Only a label a person set counts, unless the
-query asks for `reviewed_labels_and_proposals`, which adds an unreviewed
-decision's choice for a card with no label and marks the member
-`model_proposal`. **A ticket's subject and text are never read**, so tickets
-that share only a generic subject are never grouped by it. A group's key
-follows its axis, value set and first member; its version follows every
-member and its evidence.
-
-**Next work** (`next-work-v1`). For the person asking: open cards on the board
-(content open and not held, in a column that is not resolved, closed, done or
-dropped) that nobody holds or that they hold, theirs first, then highest
-priority, then earliest placed, then card id. **A card another person holds is
-never offered.** It is an order, not a score.
+In the support learning store since 2026-12-07
+(`internal/tasktracking/supportlearning`; its README has the rules). It keeps
+its own records in its own module, and reads this store's boards, cards,
+labels, reviews and decisions in Go through `api.SupportLearningReads`
+(`api/support_learning_calls.go`), never through this module's schema.
+Migration 0006 made its tables here, and migration 0007 drops them, refusing
+to start while any of them holds a row.
 
 ### Message triggers
 

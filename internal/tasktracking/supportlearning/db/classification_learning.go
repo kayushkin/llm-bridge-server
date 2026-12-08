@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -17,10 +16,39 @@ import (
 // Classification learning: datasets frozen from people's reviews, candidates,
 // evaluations and promotions. Replays are in classification_replay.go.
 //
-// A dataset item is read from a card's label, which only a person's review
-// sets, joined to that review and to the decision it judged. Nothing here
-// reads a decision nobody reviewed as an answer, and nothing here writes a
-// decision, a review or a label.
+// A dataset item comes from a card's label, which only a person's review
+// sets, joined to that review and to the decision it judged; issues reads
+// them and the API hands them over as ReviewedLabels. Nothing here takes a
+// decision nobody reviewed as an answer, and nothing here writes a decision,
+// a review or a label: those are issues'.
+
+// ClassificationNow reads a board's taxonomy and policy from issues at the
+// moment of the call. A write that checks them calls it while it holds the
+// store's lock, so the check is as late as this store can make it.
+type ClassificationNow func() (*msg.BoardClassification, error)
+
+// ReviewedLabelsNow reads, from issues at the moment of the call, a board's
+// taxonomy and the labels people set on some of its axes, from one snapshot.
+type ReviewedLabelsNow func(boardID string, axisIDs []string) (*ReviewedLabels, error)
+
+// ReviewedLabels is a board's taxonomy and the labels people set on some of
+// its axes, as issues read them together.
+type ReviewedLabels struct {
+	// TaxonomyRevision is 0 and Taxonomy nil for a board that never had a
+	// taxonomy.
+	TaxonomyRevision int64
+	Taxonomy         *msg.ClassificationTaxonomy
+	TaxonomyDigest   string
+	// Labels are newest review first.
+	Labels []ReviewedLabel
+}
+
+// ReviewedLabel is one card's label on one axis as a dataset item keeps it,
+// and whether the judged decision's source has been removed since.
+type ReviewedLabel struct {
+	Item          model.ClassificationDatasetItem
+	SourceRemoved bool
+}
 
 // The id prefixes of the records here.
 const (
@@ -98,26 +126,22 @@ func (s *Store) ListClassificationDatasets(boardID string) ([]model.Classificati
 	return queryAll(s.db, scanClassificationDataset, classificationDatasetSelect+` WHERE d.board_id = ? ORDER BY d.seq`, boardID)
 }
 
-// selectableAxesOf refuses axis ids the board's current taxonomy does not
-// have, or archives.
-func selectableAxesOf(run executor, boardID string, axisIDs []string) (taxonomyRevisionRecord, error) {
-	current, err := currentTaxonomyRevision(run, boardID)
-	if err != nil {
-		return current, err
-	}
-	if current.Taxonomy == nil {
-		return current, refuse(ClassificationRefusalConflict, "taxonomy_missing", "board %s has no taxonomy; set one before making a dataset", boardID)
+// selectableAxesOf refuses axis ids the board's taxonomy now does not have,
+// or archives.
+func selectableAxesOf(classification *msg.BoardClassification, boardID string, axisIDs []string) error {
+	if classification.Taxonomy == nil {
+		return refuse(ClassificationRefusalConflict, "taxonomy_missing", "board %s has no taxonomy; set one before making a dataset", boardID)
 	}
 	for _, axisID := range axisIDs {
-		axis, found := axisOfTaxonomy(*current.Taxonomy, axisID)
+		axis, found := axisOfTaxonomy(*classification.Taxonomy, axisID)
 		switch {
 		case !found:
-			return current, refuse(ClassificationRefusalInvalid, "axis_unknown", "axis %s is not in board %s's taxonomy", axisID, boardID)
+			return refuse(ClassificationRefusalInvalid, "axis_unknown", "axis %s is not in board %s's taxonomy", axisID, boardID)
 		case axis.Archived:
-			return current, refuse(ClassificationRefusalInvalid, "axis_archived", "axis %s is archived", axisID)
+			return refuse(ClassificationRefusalInvalid, "axis_archived", "axis %s is archived", axisID)
 		}
 	}
-	return current, nil
+	return nil
 }
 
 func axisOfTaxonomy(taxonomy msg.ClassificationTaxonomy, axisID string) (msg.ClassificationAxis, bool) {
@@ -129,16 +153,21 @@ func axisOfTaxonomy(taxonomy msg.ClassificationTaxonomy, axisID string) (msg.Cla
 	return msg.ClassificationAxis{}, false
 }
 
-// CreateClassificationDataset names a set of axes on a board. A name the
-// board already uses is a conflict.
-func (s *Store) CreateClassificationDataset(boardID string, request model.CreateClassificationDatasetRequest, createdBy string) (*model.ClassificationDataset, error) {
+// CreateClassificationDataset names a set of axes on a board, each one the
+// board's taxonomy has now and does not archive. A name the board already
+// uses is a conflict.
+func (s *Store) CreateClassificationDataset(boardID string, request model.CreateClassificationDatasetRequest, createdBy string, classificationNow ClassificationNow) (*model.ClassificationDataset, error) {
 	var dataset *model.ClassificationDataset
 	err := s.db.writeImmediately(func(run executor) error {
-		if _, err := selectableAxesOf(run, boardID, request.AxisIDs); err != nil {
+		classification, err := classificationNow()
+		if err != nil {
+			return err
+		}
+		if err := selectableAxesOf(classification, boardID, request.AxisIDs); err != nil {
 			return err
 		}
 		var existing int64
-		err := run.QueryRow(`SELECT seq FROM classification_datasets WHERE board_id = ? AND name = ?`, boardID, request.Name).Scan(&existing)
+		err = run.QueryRow(`SELECT seq FROM classification_datasets WHERE board_id = ? AND name = ?`, boardID, request.Name).Scan(&existing)
 		if err == nil {
 			return refuse(ClassificationRefusalConflict, "dataset_name_taken", "board %s already has a dataset named %q: %s", boardID, request.Name,
 				postgresstorage.FormatRecordID(ClassificationDatasetIDPrefix, existing))
@@ -161,45 +190,9 @@ func (s *Store) CreateClassificationDataset(boardID string, request model.Create
 	return dataset, err
 }
 
-// reviewedLabel is one card's label joined to the review that set it and the
-// decision that review judged.
-type reviewedLabel struct {
-	item          model.ClassificationDatasetItem
-	sourceRemoved bool
-}
-
-// reviewedLabelsOn reads the board's labels on the axes, newest review first.
-// The joins hold every row to the board: a label, its review and the judged
-// decision all name it.
-func reviewedLabelsOn(run executor, boardID string, axisIDs []string) ([]reviewedLabel, error) {
-	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(axisIDs)), ", ")
-	arguments := []any{boardID}
-	for _, axisID := range axisIDs {
-		arguments = append(arguments, axisID)
-	}
-	return queryAll(run, func(row scanner) (reviewedLabel, error) {
-		var label reviewedLabel
-		var valueIDs string
-		if err := row.Scan(&label.item.CardID, &label.item.AxisID, &valueIDs, &label.item.ReviewID, &label.item.ReviewAction,
-			&label.item.ReviewerPrincipalID, &label.item.ReviewedAt, &label.item.DecisionID, &label.item.SourceDigest, &label.sourceRemoved); err != nil {
-			return label, err
-		}
-		if err := json.Unmarshal([]byte(valueIDs), &label.item.ExpectedValueIDs); err != nil {
-			return label, fmt.Errorf("card %s label on axis %s does not parse: %w", label.item.CardID, label.item.AxisID, err)
-		}
-		return label, nil
-	}, `SELECT l.card_id, l.axis_id, l.value_ids, r.id, r.action, r.reviewer_principal_id, r.created_at, d.id, d.source_digest,
-		d.source_removed_at IS NOT NULL
-		FROM classification_labels l
-		JOIN classification_reviews r ON r.id = l.origin_review_id AND r.board_id = l.board_id
-		JOIN classification_decisions d ON d.id = r.decision_id AND d.board_id = l.board_id
-		WHERE l.board_id = ? AND r.action IN ('accept', 'correct') AND l.axis_id IN (`+placeholders+`)
-		ORDER BY r.created_at DESC, l.card_id, l.axis_id`, arguments...)
-}
-
 // datasetItemsFrom sorts labels into the items a revision keeps and the
 // count left out for each reason.
-func datasetItemsFrom(labels []reviewedLabel, taxonomy msg.ClassificationTaxonomy) ([]model.ClassificationDatasetItem, []model.ClassificationDatasetExclusion) {
+func datasetItemsFrom(labels []ReviewedLabel, taxonomy msg.ClassificationTaxonomy) ([]model.ClassificationDatasetItem, []model.ClassificationDatasetExclusion) {
 	counts := map[model.ClassificationDatasetExclusionReason]int{}
 	items := []model.ClassificationDatasetItem{}
 	for _, label := range labels {
@@ -210,7 +203,7 @@ func datasetItemsFrom(labels []reviewedLabel, taxonomy msg.ClassificationTaxonom
 		case len(items) >= MaximumClassificationDatasetItems:
 			counts[model.ClassificationDatasetExclusionOverLimit]++
 		default:
-			items = append(items, label.item)
+			items = append(items, label.Item)
 		}
 	}
 	exclusions := []model.ClassificationDatasetExclusion{}
@@ -226,12 +219,12 @@ func datasetItemsFrom(labels []reviewedLabel, taxonomy msg.ClassificationTaxonom
 	return items, exclusions
 }
 
-func exclusionOf(label reviewedLabel, taxonomy msg.ClassificationTaxonomy) (model.ClassificationDatasetExclusionReason, bool) {
-	axis, found := axisOfTaxonomy(taxonomy, label.item.AxisID)
+func exclusionOf(label ReviewedLabel, taxonomy msg.ClassificationTaxonomy) (model.ClassificationDatasetExclusionReason, bool) {
+	axis, found := axisOfTaxonomy(taxonomy, label.Item.AxisID)
 	if !found || axis.Archived {
 		return model.ClassificationDatasetExclusionArchivedAxis, true
 	}
-	for _, valueID := range label.item.ExpectedValueIDs {
+	for _, valueID := range label.Item.ExpectedValueIDs {
 		archived := true
 		for _, value := range axis.Values {
 			if value.ID == valueID {
@@ -242,7 +235,7 @@ func exclusionOf(label reviewedLabel, taxonomy msg.ClassificationTaxonomy) (mode
 			return model.ClassificationDatasetExclusionArchivedValue, true
 		}
 	}
-	if label.sourceRemoved {
+	if label.SourceRemoved {
 		return model.ClassificationDatasetExclusionSourceRemoved, true
 	}
 	return "", false
@@ -321,30 +314,26 @@ func (s *Store) ListClassificationDatasetRevisions(datasetID string) ([]model.Cl
 
 // FreezeClassificationDatasetRevision freezes the dataset's reviewed labels
 // as they are now, under the board's taxonomy revision now, which must be
-// expectedTaxonomyRevision. Labels the same as the latest revision's answer
-// that revision and write nothing.
-func (s *Store) FreezeClassificationDatasetRevision(datasetID string, expectedTaxonomyRevision int64, createdBy string) (*model.FreezeClassificationDatasetRevisionResult, error) {
+// expectedTaxonomyRevision; labelsNow reads both from issues. Labels the same
+// as the latest revision's answer that revision and write nothing.
+func (s *Store) FreezeClassificationDatasetRevision(datasetID string, expectedTaxonomyRevision int64, createdBy string, labelsNow ReviewedLabelsNow) (*model.FreezeClassificationDatasetRevisionResult, error) {
 	var result *model.FreezeClassificationDatasetRevisionResult
 	err := s.db.writeImmediately(func(run executor) error {
 		dataset, datasetSequence, err := classificationDatasetIn(run, datasetID)
 		if err != nil {
 			return err
 		}
-		current, err := currentTaxonomyRevision(run, dataset.BoardID)
+		current, err := labelsNow(dataset.BoardID, dataset.AxisIDs)
 		if err != nil {
 			return err
 		}
-		if current.Taxonomy == nil || current.Revision != expectedTaxonomyRevision {
+		if current.Taxonomy == nil || current.TaxonomyRevision != expectedTaxonomyRevision {
 			refusal := refuse(ClassificationRefusalConflict, "taxonomy_revision_moved", "board %s's taxonomy is at revision %d, not %d; read it again",
-				dataset.BoardID, current.Revision, expectedTaxonomyRevision)
-			refusal.Current = map[string]int64{"taxonomy_revision": current.Revision}
+				dataset.BoardID, current.TaxonomyRevision, expectedTaxonomyRevision)
+			refusal.Current = map[string]int64{"taxonomy_revision": current.TaxonomyRevision}
 			return refusal
 		}
-		labels, err := reviewedLabelsOn(run, dataset.BoardID, dataset.AxisIDs)
-		if err != nil {
-			return err
-		}
-		items, exclusions := datasetItemsFrom(labels, *current.Taxonomy)
+		items, exclusions := datasetItemsFrom(current.Labels, *current.Taxonomy)
 		digest, err := datasetItemsDigest(items)
 		if err != nil {
 			return err
@@ -355,7 +344,7 @@ func (s *Store) FreezeClassificationDatasetRevision(datasetID string, expectedTa
 			if err != nil {
 				return err
 			}
-			if latest.ItemsDigest == digest && latest.TaxonomyRevision == current.Revision {
+			if latest.ItemsDigest == digest && latest.TaxonomyRevision == current.TaxonomyRevision {
 				result = &model.FreezeClassificationDatasetRevisionResult{Revision: latest}
 				return nil
 			}
@@ -374,7 +363,7 @@ func (s *Store) FreezeClassificationDatasetRevision(datasetID string, expectedTa
 	return result, err
 }
 
-func insertDatasetRevision(run executor, datasetSequence, number int64, taxonomy taxonomyRevisionRecord, items []model.ClassificationDatasetItem,
+func insertDatasetRevision(run executor, datasetSequence, number int64, labels *ReviewedLabels, items []model.ClassificationDatasetItem,
 	digest string, exclusions []model.ClassificationDatasetExclusion, createdBy string) (string, error) {
 	encodedExclusions, err := marshalText(exclusions)
 	if err != nil {
@@ -383,7 +372,7 @@ func insertDatasetRevision(run executor, datasetSequence, number int64, taxonomy
 	var sequence int64
 	if err := run.QueryRow(`INSERT INTO classification_dataset_revisions (dataset_seq, revision, taxonomy_revision, taxonomy_digest, item_count,
 		items_digest, exclusions, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
-		datasetSequence, number, taxonomy.Revision, taxonomy.Digest, len(items), digest, encodedExclusions, createdBy, now()).Scan(&sequence); err != nil {
+		datasetSequence, number, labels.TaxonomyRevision, labels.TaxonomyDigest, len(items), digest, encodedExclusions, createdBy, now()).Scan(&sequence); err != nil {
 		return "", err
 	}
 	for _, item := range items {
@@ -465,46 +454,6 @@ func pageCursor(prefix, cursor string) (int64, error) {
 		return 0, ErrBadCursor
 	}
 	return sequence, nil
-}
-
-// ClassificationDecisionSources is the source of each named decision on the
-// board, by decision id. A decision whose source was removed, or that is not
-// on the board, is absent.
-func (s *Store) ClassificationDecisionSources(boardID string, decisionIDs []string) (map[string]msg.ClassificationSourceSnapshot, error) {
-	sources := map[string]msg.ClassificationSourceSnapshot{}
-	for _, decisionID := range decisionIDs {
-		var encoded sql.NullString
-		err := s.db.QueryRow(`SELECT source_snapshot FROM classification_decisions WHERE board_id = ? AND id = ? AND source_removed_at IS NULL`,
-			boardID, decisionID).Scan(&encoded)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !encoded.Valid {
-			continue
-		}
-		var source msg.ClassificationSourceSnapshot
-		if err := json.Unmarshal([]byte(encoded.String), &source); err != nil {
-			return nil, fmt.Errorf("decision %s source does not parse: %w", decisionID, err)
-		}
-		sources[decisionID] = source
-	}
-	return sources, nil
-}
-
-// ClassificationTaxonomyAtRevision is the board's taxonomy as it was at one
-// revision; ErrNotFound when the board never had that revision.
-func (s *Store) ClassificationTaxonomyAtRevision(boardID string, revision int64) (*msg.ClassificationTaxonomy, error) {
-	record, err := taxonomyRevisionNumbered(s.db, boardID, revision)
-	if err != nil {
-		return nil, err
-	}
-	if record.Taxonomy == nil {
-		return nil, ErrNotFound
-	}
-	return record.Taxonomy, nil
 }
 
 // ============================ Candidates ============================
@@ -906,8 +855,9 @@ func (s *Store) ListClassificationPromotions(boardID string) ([]model.Classifica
 
 // ChangeClassificationPromotion promotes a candidate or withdraws the
 // promotion, when the board's newest promotion is still expectedSequence (0
-// for a board never promoted).
-func (s *Store) ChangeClassificationPromotion(boardID string, change model.ClassificationPromotionChange, expectedSequence int64, personID string) error {
+// for a board never promoted). classificationNow reads the board's taxonomy
+// revision from issues for a promotion's check.
+func (s *Store) ChangeClassificationPromotion(boardID string, change model.ClassificationPromotionChange, expectedSequence int64, personID string, classificationNow ClassificationNow) error {
 	return s.db.writeImmediately(func(run executor) error {
 		state, err := boardClassificationPromotionIn(run, boardID)
 		if err != nil {
@@ -923,7 +873,7 @@ func (s *Store) ChangeClassificationPromotion(boardID string, change model.Class
 		switch change := change.(type) {
 		case *model.PromoteClassificationCandidateRequest:
 			note = change.Note
-			if candidateSequence, evaluationSequence, err = promotableCandidate(run, boardID, change, state); err != nil {
+			if candidateSequence, evaluationSequence, err = promotableCandidate(run, boardID, change, state, classificationNow); err != nil {
 				return err
 			}
 		case *model.WithdrawClassificationPromotionRequest:
@@ -941,7 +891,8 @@ func (s *Store) ChangeClassificationPromotion(boardID string, change model.Class
 // promotableCandidate holds a promotion to its rules: the candidate is the
 // board's and not already promoted, and the evaluation is its, succeeded, on
 // a dataset revision frozen under the board's taxonomy revision now.
-func promotableCandidate(run executor, boardID string, change *model.PromoteClassificationCandidateRequest, state *model.BoardClassificationPromotion) (sql.NullInt64, sql.NullInt64, error) {
+func promotableCandidate(run executor, boardID string, change *model.PromoteClassificationCandidateRequest, state *model.BoardClassificationPromotion,
+	classificationNow ClassificationNow) (sql.NullInt64, sql.NullInt64, error) {
 	none := sql.NullInt64{}
 	candidate, candidateSequence, err := classificationCandidateIn(run, change.CandidateID)
 	if errors.Is(err, ErrNotFound) || (err == nil && candidate.BoardID != boardID) {
@@ -967,114 +918,15 @@ func promotableCandidate(run executor, boardID string, change *model.PromoteClas
 	if err != nil {
 		return none, none, err
 	}
-	current, err := currentTaxonomyRevision(run, boardID)
+	current, err := classificationNow()
 	if err != nil {
 		return none, none, err
 	}
-	if revision.TaxonomyRevision != current.Revision {
+	if revision.TaxonomyRevision != current.TaxonomyRevision {
 		return none, none, refuse(ClassificationRefusalConflict, "evaluation_under_older_taxonomy",
 			"%s judged dataset revision %s, frozen under taxonomy revision %d; the board is at %d. Freeze a new revision and evaluate again",
-			evaluation.ID, revision.ID, revision.TaxonomyRevision, current.Revision)
+			evaluation.ID, revision.ID, revision.TaxonomyRevision, current.TaxonomyRevision)
 	}
 	evaluationSequence, err := recordSequence(ClassificationEvaluationIDPrefix, evaluation.ID)
 	return sql.NullInt64{Int64: candidateSequence, Valid: true}, sql.NullInt64{Int64: evaluationSequence, Valid: true}, err
-}
-
-// ============================ Reads across decisions ============================
-
-// NewestClassificationDecisions is the newest decision on the board for each
-// card it has one for, without source text, by card id.
-func (s *Store) NewestClassificationDecisions(boardID string) (map[string]*model.ClassificationDecision, error) {
-	decisions, err := queryAll(s.db, func(row scanner) (*model.ClassificationDecision, error) { return scanDecision(row, false) },
-		`SELECT DISTINCT ON (d.card_id) `+decisionColumns+` FROM classification_decisions d WHERE d.board_id = ? ORDER BY d.card_id, d.sequence DESC`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	byCard := map[string]*model.ClassificationDecision{}
-	for _, decision := range decisions {
-		byCard[decision.CardID] = decision
-	}
-	return byCard, nil
-}
-
-// LabeledCardsOnBoard is every card carrying a label on the board.
-func (s *Store) LabeledCardsOnBoard(boardID string) (map[string]bool, error) {
-	cards, err := queryAll(s.db, func(row scanner) (string, error) {
-		var cardID string
-		return cardID, row.Scan(&cardID)
-	}, `SELECT DISTINCT card_id FROM classification_labels WHERE board_id = ?`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	labeled := map[string]bool{}
-	for _, cardID := range cards {
-		labeled[cardID] = true
-	}
-	return labeled, nil
-}
-
-// LabelsOnAxis is each card's label on one axis of the board, by card id.
-func (s *Store) LabelsOnAxis(boardID, axisID string) (map[string]model.ClassificationLabel, error) {
-	type cardLabel struct {
-		cardID string
-		label  model.ClassificationLabel
-	}
-	labels, err := queryAll(s.db, func(row scanner) (cardLabel, error) {
-		var read cardLabel
-		var valueIDs string
-		if err := row.Scan(&read.cardID, &read.label.AxisID, &valueIDs, &read.label.OriginDecisionID, &read.label.OriginReviewID, &read.label.UpdatedAt); err != nil {
-			return read, err
-		}
-		return read, json.Unmarshal([]byte(valueIDs), &read.label.ValueIDs)
-	}, `SELECT card_id, axis_id, value_ids, origin_decision_id, origin_review_id, updated_at FROM classification_labels WHERE board_id = ? AND axis_id = ?`,
-		boardID, axisID)
-	if err != nil {
-		return nil, err
-	}
-	byCard := map[string]model.ClassificationLabel{}
-	for _, read := range labels {
-		byCard[read.cardID] = read.label
-	}
-	return byCard, nil
-}
-
-// ReportDecision is a decision with the reviews of it, for a report.
-type ReportDecision struct {
-	Decision model.ClassificationDecision
-	Reviews  []model.ClassificationReview
-}
-
-// CountClassificationDecisionsPublished counts the board's decisions
-// published in [from, to).
-func (s *Store) CountClassificationDecisionsPublished(boardID string, from, to time.Time) (int, error) {
-	var count int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM classification_decisions WHERE board_id = ? AND published_at >= ? AND published_at < ?`, boardID, from, to).Scan(&count)
-	return count, err
-}
-
-// ClassificationDecisionsPublished is the board's decisions published in
-// [from, to), oldest first, each with its reviews oldest first. The caller
-// bounds the window by counting first.
-func (s *Store) ClassificationDecisionsPublished(boardID string, from, to time.Time) ([]ReportDecision, error) {
-	decisions, err := queryAll(s.db, func(row scanner) (*model.ClassificationDecision, error) { return scanDecision(row, false) },
-		`SELECT `+decisionColumns+` FROM classification_decisions d WHERE d.board_id = ? AND d.published_at >= ? AND d.published_at < ? ORDER BY d.sequence`,
-		boardID, from, to)
-	if err != nil {
-		return nil, err
-	}
-	reviews, err := queryAll(s.db, func(row scanner) (*model.ClassificationReview, error) { return scanReview(row) },
-		`SELECT `+reviewColumns+` FROM classification_reviews WHERE decision_id IN (SELECT id FROM classification_decisions
-			WHERE board_id = ? AND published_at >= ? AND published_at < ?) ORDER BY created_at, id`, boardID, from, to)
-	if err != nil {
-		return nil, err
-	}
-	byDecision := map[string][]model.ClassificationReview{}
-	for _, review := range reviews {
-		byDecision[review.DecisionID] = append(byDecision[review.DecisionID], *review)
-	}
-	out := make([]ReportDecision, len(decisions))
-	for i, decision := range decisions {
-		out[i] = ReportDecision{Decision: *decision, Reviews: byDecision[decision.ID]}
-	}
-	return out, nil
 }

@@ -18,8 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/db"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/db"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -250,21 +251,23 @@ type reportGroupTally struct {
 
 // Report counts what people did with each decision on each axis it answered,
 // grouped by the taxonomy, policy and prompt revisions and the model that
-// answered. periodDays above 0 also splits the decisions into periods of that
-// many days from `from`, which makes the drift report.
-func Report(boardID string, from, to time.Time, periodDays int, decisions []db.ReportDecision) model.ClassificationReport {
+// answered; reviews holds each decision's reviews, oldest first, by decision
+// id. periodDays above 0 also splits the decisions into periods of that many
+// days from `from`, which makes the drift report.
+func Report(boardID string, from, to time.Time, periodDays int, decisions []*issuesmodel.ClassificationDecision,
+	reviews map[string][]issuesmodel.ClassificationReview) model.ClassificationReport {
 	tallies := map[reportGroupKey]*reportGroupTally{}
 	for _, decision := range decisions {
-		for axisID, selected := range decision.Decision.Selections {
-			key := reportGroupKey{taxonomyRevision: decision.Decision.TaxonomyRevision, policyRevision: decision.Decision.PolicyRevision,
-				promptRevision: decision.Decision.PromptRevision, resolvedModelID: decision.Decision.Model.ResolvedModelID, axisID: axisID}
+		for axisID, selected := range decision.Selections {
+			key := reportGroupKey{taxonomyRevision: decision.TaxonomyRevision, policyRevision: decision.PolicyRevision,
+				promptRevision: decision.PromptRevision, resolvedModelID: decision.Model.ResolvedModelID, axisID: axisID}
 			if periodDays > 0 {
-				key.periodStart = periodStartOf(from, decision.Decision.PublishedAt, periodDays)
+				key.periodStart = periodStartOf(from, decision.PublishedAt, periodDays)
 			}
 			if tallies[key] == nil {
 				tallies[key] = newReportGroupTally(key, periodDays > 0)
 			}
-			tallies[key].count(sortedCopy(selected), newestReviewOnAxis(decision.Reviews, axisID))
+			tallies[key].count(sortedCopy(selected), newestReviewOnAxis(reviews[decision.ID], axisID))
 		}
 	}
 	report := model.ClassificationReport{BoardID: boardID, From: from, To: to, PeriodDays: periodDays, Decisions: len(decisions), Groups: []model.ClassificationReportGroup{}}
@@ -288,25 +291,25 @@ func newReportGroupTally(key reportGroupKey, periodic bool) *reportGroupTally {
 	return &reportGroupTally{group: group, proposed: newValueSetCounter(), corrections: newValueSetCounter()}
 }
 
-func (tally *reportGroupTally) count(selected []string, review *model.ClassificationReview) {
+func (tally *reportGroupTally) count(selected []string, review *issuesmodel.ClassificationReview) {
 	tally.group.Decisions++
 	tally.proposed.add(selected, selected)
 	switch {
 	case review == nil:
 		tally.group.Unreviewed++
-	case review.Action == model.ClassificationReviewActionAccept:
+	case review.Action == issuesmodel.ClassificationReviewActionAccept:
 		tally.group.Accepted++
-	case review.Action == model.ClassificationReviewActionCorrect:
+	case review.Action == issuesmodel.ClassificationReviewActionCorrect:
 		tally.group.Corrected++
 		tally.corrections.add(selected, sortedCopy(review.Corrections[tally.group.AxisID]))
-	case review.Action == model.ClassificationReviewActionReject:
+	case review.Action == issuesmodel.ClassificationReviewActionReject:
 		tally.group.Rejected++
 	}
 }
 
 // newestReviewOnAxis is the last review, of reviews oldest first, that names
 // the axis; a later review stands over an earlier one.
-func newestReviewOnAxis(reviews []model.ClassificationReview, axisID string) *model.ClassificationReview {
+func newestReviewOnAxis(reviews []issuesmodel.ClassificationReview, axisID string) *issuesmodel.ClassificationReview {
 	for i := len(reviews) - 1; i >= 0; i-- {
 		if slices.Contains(reviews[i].AxisIDs, axisID) {
 			return &reviews[i]
@@ -351,7 +354,7 @@ type BoardClassificationVersion struct {
 // The model is not part of it: a decision made by another model under the
 // same revisions is current, and a replay is how a person asks for the
 // promoted model's.
-func StaleReason(newest *model.ClassificationDecision, version BoardClassificationVersion, sourceDigest string) (model.ClassificationStaleCardReason, bool) {
+func StaleReason(newest *issuesmodel.ClassificationDecision, version BoardClassificationVersion, sourceDigest string) (model.ClassificationStaleCardReason, bool) {
 	switch {
 	case newest == nil:
 		return model.ClassificationStaleNoDecision, true
@@ -368,7 +371,7 @@ func StaleReason(newest *model.ClassificationDecision, version BoardClassificati
 // IsCurrentFor says whether the card's newest decision was made from the same
 // text, under the same revisions, by asking for the same model: replaying it
 // would ask the same question again.
-func IsCurrentFor(newest *model.ClassificationDecision, version BoardClassificationVersion, sourceDigest, requestedModel string) bool {
+func IsCurrentFor(newest *issuesmodel.ClassificationDecision, version BoardClassificationVersion, sourceDigest, requestedModel string) bool {
 	_, stale := StaleReason(newest, version, sourceDigest)
 	return !stale && newest.Model.RequestedModel == requestedModel
 }

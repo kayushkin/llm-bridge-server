@@ -20,6 +20,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/noteboardsplit"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/notes"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
+	supportlearningdb "github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/db"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -78,6 +79,14 @@ func openIssuesModule(ctx context.Context, url string) (*sql.DB, error) {
 	return openPostgresModule(ctx, url, module)
 }
 
+func openSupportLearningModule(ctx context.Context, url string) (*sql.DB, error) {
+	module, err := supportlearningdb.Module()
+	if err != nil {
+		return nil, err
+	}
+	return openPostgresModule(ctx, url, module)
+}
+
 func openProjectStoreModule(ctx context.Context, url string) (*sql.DB, error) {
 	module, err := projects.Module()
 	if err != nil {
@@ -87,10 +96,11 @@ func openProjectStoreModule(ctx context.Context, url string) (*sql.DB, error) {
 }
 
 // enableTaskTrackingModules opens notes, issues (boards, cards and the
-// content of each issue) and project-store in Postgres, moves the todos an
-// older install kept in noteboard into issues, serves them from srv, and when
-// projects.session_filer.enabled is on starts the filer's passes. issues
-// calls the access stores in this process; project-store calls notes,
+// content of each issue), the support learning store and project-store in
+// Postgres, moves the todos an older install kept in noteboard into issues,
+// serves them from srv, and when projects.session_filer.enabled is on starts
+// the filer's passes. issues calls the access stores in this process, and
+// the support learning store reads issues; project-store calls notes,
 // issues,
 // repo-store, work-graph-store, the scheduler and this server's sessions,
 // briefs and one-shot router through their Go methods, in this process. Only
@@ -107,14 +117,16 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		notesDB.Close()
 		return nil, fmt.Errorf("issues: %w", err)
 	}
+	supportLearningDB, err := openSupportLearningModule(ctx, cfg.PostgresURL)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("support learning: %w", err), issuesDB.Close(), notesDB.Close())
+	}
 	projectStoreDB, err := openProjectStoreModule(ctx, cfg.PostgresURL)
 	if err != nil {
-		issuesDB.Close()
-		notesDB.Close()
-		return nil, fmt.Errorf("project-store: %w", err)
+		return nil, errors.Join(fmt.Errorf("project-store: %w", err), supportLearningDB.Close(), issuesDB.Close(), notesDB.Close())
 	}
 	closeModules := func() {
-		if err := errors.Join(projectStoreDB.Close(), issuesDB.Close(), notesDB.Close()); err != nil {
+		if err := errors.Join(projectStoreDB.Close(), supportLearningDB.Close(), issuesDB.Close(), notesDB.Close()); err != nil {
 			log.Printf("postgres: closing the task tracking modules: %v", err)
 		}
 	}
@@ -132,6 +144,10 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		return nil, fmt.Errorf("kanban-store: %w", err)
 	}
 	srv.EnableIssues(issuesdb.New(issuesDB), server.KanbanStoreOwners{IssueItems: issueItemsStore, Access: accessStores, MessageTriggersEnabled: kanbanMessageTriggersEnabled})
+	if err := srv.EnableSupportLearning(supportlearningdb.New(supportLearningDB)); err != nil {
+		closeModules()
+		return nil, err
+	}
 
 	settings := cfg.Settings
 	projectStore := projects.New(projectStoreDB)
@@ -162,7 +178,7 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 	srv.EnableProjects(&projects.Handlers{Store: projectStore, Owners: owners, SessionFiler: filer,
 		DecisionCapture: &projects.DecisionCapture{Store: projectStore, Owners: owners},
 		Rollups:         &projects.RollupCache{Store: projectStore, Owners: owners}})
-	log.Printf("postgres: notes open, served at /notes/; issues open, served at /issues/, the content of each at /issues/items (%s); project-store open, served at /projects/", srv.IssuesDescription())
+	log.Printf("postgres: notes open, served at /notes/; issues open, served at /issues/, the content of each at /issues/items (%s); the support learning store open, served at /support-learning/; project-store open, served at /projects/", srv.IssuesDescription())
 
 	if interval := settings.Duration(config.SettingProjectsRollupRefreshInterval); interval < 0 {
 		closeModules()

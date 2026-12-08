@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
 )
 
 // Classification learning: data for judging a board's classifier drawn only
@@ -123,13 +125,13 @@ type FreezeClassificationDatasetRevisionResult struct {
 // the review that set it and the decision that review judged. The expected
 // values are a person's: a model's answer alone never becomes an item.
 type ClassificationDatasetItem struct {
-	ID                string                     `json:"id"`
-	DatasetRevisionID string                     `json:"dataset_revision_id"`
-	CardID            string                     `json:"card_id"`
-	AxisID            string                     `json:"axis_id"`
-	ExpectedValueIDs  []string                   `json:"expected_value_ids"`
-	ReviewID          string                     `json:"review_id"`
-	ReviewAction      ClassificationReviewAction `json:"review_action"`
+	ID                string                                 `json:"id"`
+	DatasetRevisionID string                                 `json:"dataset_revision_id"`
+	CardID            string                                 `json:"card_id"`
+	AxisID            string                                 `json:"axis_id"`
+	ExpectedValueIDs  []string                               `json:"expected_value_ids"`
+	ReviewID          string                                 `json:"review_id"`
+	ReviewAction      issuesmodel.ClassificationReviewAction `json:"review_action"`
 	// ReviewerPrincipalID is a principal-store id.
 	ReviewerPrincipalID string    `json:"reviewer_principal_id"`
 	ReviewedAt          time.Time `json:"reviewed_at"`

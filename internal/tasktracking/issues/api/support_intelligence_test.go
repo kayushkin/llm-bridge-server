@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	learningmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
 )
 
 // Every name, id and body here is made up for the test.
@@ -21,20 +22,20 @@ func (lf *learningFixture) placeAt(cardID string, at time.Time) {
 	}
 }
 
-func incidentValues(query model.IncidentCandidatesQuery) string {
+func incidentValues(query learningmodel.IncidentCandidatesQuery) string {
 	values := url.Values{"axis_id": {query.AxisID}, "from": {query.From.Format(time.RFC3339Nano)}, "to": {query.To.Format(time.RFC3339Nano)},
 		"gap_minutes": {strconv.Itoa(query.GapMinutes)}, "minimum_cards": {strconv.Itoa(query.MinimumCards)}, "evidence": {string(query.Evidence)}}
 	return values.Encode()
 }
 
-func (lf *learningFixture) incidentCandidates(query model.IncidentCandidatesQuery) model.IncidentCandidates {
+func (lf *learningFixture) incidentCandidates(query learningmodel.IncidentCandidatesQuery) learningmodel.IncidentCandidates {
 	lf.t.Helper()
-	var candidates model.IncidentCandidates
-	decodeSuccessfulResponse(lf.t, lf.send(asPrincipal("principal_000004"), "GET", "/boards/"+lf.boardID+"/intelligence/incident-candidates?"+incidentValues(query), "", nil), &candidates)
+	var candidates learningmodel.IncidentCandidates
+	decodeSuccessfulResponse(lf.t, lf.send(asPrincipal("principal_000004"), "GET", "/support-learning/boards/"+lf.boardID+"/intelligence/incident-candidates?"+incidentValues(query), "", nil), &candidates)
 	return candidates
 }
 
-func memberIDs(group model.IncidentCandidateGroup) []string {
+func memberIDs(group learningmodel.IncidentCandidateGroup) []string {
 	ids := []string{}
 	for _, member := range group.Members {
 		ids = append(ids, member.CardID)
@@ -58,14 +59,14 @@ func TestTicketsAreGroupedByASharedLabelAndArrivalNeverByASharedSubject(t *testi
 	lf.label(late, "delivery", "delivery")
 	proposal := lf.publish(lf.publication(proposed, lf.nextOperation(), []string{lf.value("category", "delivery")}, []string{}), 201)
 
-	query := model.IncidentCandidatesQuery{AxisID: lf.axis("category").ID, From: start.Add(-time.Hour), To: start.Add(6 * time.Hour), GapMinutes: 30,
-		MinimumCards: 2, Evidence: model.IncidentEvidenceReviewedLabels}
+	query := learningmodel.IncidentCandidatesQuery{AxisID: lf.axis("category").ID, From: start.Add(-time.Hour), To: start.Add(6 * time.Hour), GapMinutes: 30,
+		MinimumCards: 2, Evidence: learningmodel.IncidentEvidenceReviewedLabels}
 	candidates := lf.incidentCandidates(query)
 	if candidates.CardsConsidered != 6 || len(candidates.Groups) != 1 || !slices.Equal(memberIDs(candidates.Groups[0]), []string{first, second}) {
 		t.Fatalf("six tickets all titled Help, two sharing a label within the gap; groups: %+v", candidates.Groups)
 	}
 	group := candidates.Groups[0]
-	if group.Rule != model.IncidentGroupingRule || group.Members[0].EvidenceKind != model.IncidentMemberReviewedLabel || group.ValueIDs[0] != lf.value("category", "delivery") {
+	if group.Rule != learningmodel.IncidentGroupingRule || group.Members[0].EvidenceKind != learningmodel.IncidentMemberReviewedLabel || group.ValueIDs[0] != lf.value("category", "delivery") {
 		t.Fatalf("the group's evidence: %+v", group)
 	}
 	for _, left := range []string{otherValue, late, proposed, unlabeled} {
@@ -75,12 +76,12 @@ func TestTicketsAreGroupedByASharedLabelAndArrivalNeverByASharedSubject(t *testi
 	}
 
 	withProposals := query
-	withProposals.Evidence = model.IncidentEvidenceReviewedLabelsAndProposals
+	withProposals.Evidence = learningmodel.IncidentEvidenceReviewedLabelsAndProposals
 	grouped := lf.incidentCandidates(withProposals).Groups
 	if len(grouped) != 1 || !slices.Equal(memberIDs(grouped[0]), []string{first, second, proposed}) {
 		t.Fatalf("with proposals: %+v", grouped)
 	}
-	if member := grouped[0].Members[2]; member.EvidenceKind != model.IncidentMemberModelProposal || member.RecordID != proposal.ID {
+	if member := grouped[0].Members[2]; member.EvidenceKind != learningmodel.IncidentMemberModelProposal || member.RecordID != proposal.ID {
 		t.Fatalf("the proposed member does not say it rests on an unreviewed decision: %+v", member)
 	}
 	if grouped[0].GroupKey != group.GroupKey || grouped[0].GroupVersion == group.GroupVersion {
@@ -98,17 +99,17 @@ func TestIncidentFeedbackNamesTheExactGroupAPersonSaw(t *testing.T) {
 		lf.label(cardID, "delivery", "delivery")
 		cards = append(cards, cardID)
 	}
-	query := model.IncidentCandidatesQuery{AxisID: lf.axis("category").ID, From: start.Add(-time.Hour), To: start.Add(time.Hour), GapMinutes: 30,
-		MinimumCards: 2, Evidence: model.IncidentEvidenceReviewedLabels}
+	query := learningmodel.IncidentCandidatesQuery{AxisID: lf.axis("category").ID, From: start.Add(-time.Hour), To: start.Add(time.Hour), GapMinutes: 30,
+		MinimumCards: 2, Evidence: learningmodel.IncidentEvidenceReviewedLabels}
 	group := lf.incidentCandidates(query).Groups[0]
-	request := model.IncidentGroupFeedbackRequest{Query: query, GroupKey: group.GroupKey, GroupVersion: group.GroupVersion, Verdict: model.IncidentGroupSameIncident}
-	path := "/boards/" + lf.boardID + "/intelligence/incident-candidates/feedback"
+	request := learningmodel.IncidentGroupFeedbackRequest{Query: query, GroupKey: group.GroupKey, GroupVersion: group.GroupVersion, Verdict: learningmodel.IncidentGroupSameIncident}
+	path := "/support-learning/boards/" + lf.boardID + "/intelligence/incident-candidates/feedback"
 
 	if w := lf.send(asService, "POST", path, "", request); w.Code != 403 || errorCode(t, w) != "person_required" {
 		t.Fatalf("the internal service gave feedback: %d %s", w.Code, w.Body.String())
 	}
 	mustStatus(t, lf.send(asPrincipal("principal_000004"), "POST", path, "", request), 403, "a viewer gives feedback")
-	var feedback model.IncidentGroupFeedback
+	var feedback learningmodel.IncidentGroupFeedback
 	decodeSuccessfulResponse(t, lf.send(asPrincipal(activePrincipal), "POST", path, "", request), &feedback)
 	if feedback.GivenBy != activePrincipal || !slices.Equal(feedback.CardIDs, cards) || feedback.GroupVersion != group.GroupVersion {
 		t.Fatalf("feedback: %+v", feedback)
@@ -151,14 +152,14 @@ func (lf *learningFixture) assignees(cardID string) []string {
 	return ids
 }
 
-func (lf *learningFixture) nextWork(principalID string) model.NextWork {
+func (lf *learningFixture) nextWork(principalID string) learningmodel.NextWork {
 	lf.t.Helper()
-	var work model.NextWork
-	decodeSuccessfulResponse(lf.t, lf.send(asPrincipal(principalID), "GET", "/boards/"+lf.boardID+"/intelligence/next-work", "", nil), &work)
+	var work learningmodel.NextWork
+	decodeSuccessfulResponse(lf.t, lf.send(asPrincipal(principalID), "GET", "/support-learning/boards/"+lf.boardID+"/intelligence/next-work", "", nil), &work)
 	return work
 }
 
-func recommendedCards(work model.NextWork) []string {
+func recommendedCards(work learningmodel.NextWork) []string {
 	ids := []string{}
 	for _, recommendation := range work.Recommendations {
 		ids = append(ids, recommendation.CardID)
@@ -186,7 +187,7 @@ func TestNextWorkNeverOffersAnotherPersonsCardAndChangesNoAssignment(t *testing.
 	if got := recommendedCards(work); !slices.Equal(got, []string{mine, unassigned, lf.cardID}) {
 		t.Fatalf("next work for %s: %v; want mine first, then unassigned by priority", activePrincipal, got)
 	}
-	if work.Rule != model.NextWorkRule || !work.Recommendations[0].AssignedToCaller || work.Recommendations[1].Position != 2 {
+	if work.Rule != learningmodel.NextWorkRule || !work.Recommendations[0].AssignedToCaller || work.Recommendations[1].Position != 2 {
 		t.Fatalf("next work: %+v", work)
 	}
 	for _, never := range []string{theirs, held, finished} {
@@ -200,27 +201,27 @@ func TestNextWorkNeverOffersAnotherPersonsCardAndChangesNoAssignment(t *testing.
 	if !slices.Equal(lf.assignees(theirs), []string{otherActivePrincipal}) || !slices.Equal(lf.assignees(mine), []string{activePrincipal}) || len(lf.assignees(unassigned)) != 0 {
 		t.Fatal("reading next work changed an assignment")
 	}
-	if w := lf.send(asService, "GET", "/boards/"+lf.boardID+"/intelligence/next-work", "", nil); w.Code != 403 || errorCode(t, w) != "person_required" {
+	if w := lf.send(asService, "GET", "/support-learning/boards/"+lf.boardID+"/intelligence/next-work", "", nil); w.Code != 403 || errorCode(t, w) != "person_required" {
 		t.Fatalf("next work for the internal service: %d %s", w.Code, w.Body.String())
 	}
-	mustStatus(t, lf.send(asPrincipal("principal_000004"), "GET", "/boards/"+lf.boardID+"/intelligence/next-work", "", nil), 403, "next work for a viewer")
+	mustStatus(t, lf.send(asPrincipal("principal_000004"), "GET", "/support-learning/boards/"+lf.boardID+"/intelligence/next-work", "", nil), 403, "next work for a viewer")
 }
 
 func TestNextWorkFeedbackIsRefusedOnceTheCardChanged(t *testing.T) {
 	lf := newLearningFixture(t)
 	cardID := lf.card("Refund for order 12")
-	path := "/boards/" + lf.boardID + "/intelligence/next-work/feedback"
+	path := "/support-learning/boards/" + lf.boardID + "/intelligence/next-work/feedback"
 	offered := lf.nextWork(activePrincipal).Recommendations
-	version := offered[slices.IndexFunc(offered, func(r model.NextWorkRecommendation) bool { return r.CardID == cardID })].RecommendationVersion
+	version := offered[slices.IndexFunc(offered, func(r learningmodel.NextWorkRecommendation) bool { return r.CardID == cardID })].RecommendationVersion
 
-	request := model.NextWorkFeedbackRequest{CardID: cardID, RecommendationVersion: version, Verdict: model.NextWorkUseful}
-	var feedback model.NextWorkFeedback
+	request := learningmodel.NextWorkFeedbackRequest{CardID: cardID, RecommendationVersion: version, Verdict: learningmodel.NextWorkUseful}
+	var feedback learningmodel.NextWorkFeedback
 	decodeSuccessfulResponse(t, lf.send(asPrincipal(activePrincipal), "POST", path, "", request), &feedback)
-	if feedback.GivenBy != activePrincipal || feedback.Rule != model.NextWorkRule {
+	if feedback.GivenBy != activePrincipal || feedback.Rule != learningmodel.NextWorkRule {
 		t.Fatalf("feedback: %+v", feedback)
 	}
 	again := lf.nextWork(activePrincipal).Recommendations
-	if mine := again[slices.IndexFunc(again, func(r model.NextWorkRecommendation) bool { return r.CardID == cardID })]; len(mine.Feedback) != 1 {
+	if mine := again[slices.IndexFunc(again, func(r learningmodel.NextWorkRecommendation) bool { return r.CardID == cardID })]; len(mine.Feedback) != 1 {
 		t.Fatalf("the recommendation does not carry the caller's feedback: %+v", mine)
 	}
 	if other := lf.nextWork(otherActivePrincipal).Recommendations; len(other[0].Feedback) != 0 {

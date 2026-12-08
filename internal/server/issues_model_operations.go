@@ -14,9 +14,9 @@ import (
 )
 
 // issuesModelOperations is this server's operations as the issues module
-// calls them to run a model: a suggestion, a classification evaluation or a
-// classification replay. The coordinator is built
-// after issues is enabled, so it is looked up at each call.
+// calls them to write a suggestion, and as the support learning store calls
+// them to run a classification evaluation or replay. The coordinator is
+// built after both are enabled, so it is looked up at each call.
 type issuesModelOperations struct {
 	server *Server
 }

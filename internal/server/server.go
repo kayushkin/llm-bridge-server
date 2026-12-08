@@ -173,6 +173,9 @@ type Server struct {
 	// kanbanStore answers /issues/ once EnableIssues
 	// has run (kanban_store_routes.go); nil answers them 503.
 	kanbanStore atomic.Pointer[kanbanStoreHandlers]
+	// supportLearning answers /support-learning/ once EnableSupportLearning
+	// has run (support_learning_routes.go); nil answers it 503.
+	supportLearning atomic.Pointer[supportLearningHandler]
 
 	// mailstack answers /mail/ once EnableMail has run.
 	mailstack atomic.Pointer[mail.Server]

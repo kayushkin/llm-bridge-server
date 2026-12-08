@@ -38,8 +38,8 @@ import (
 // gate has already held the caller to edit access on every board the card
 // sits on, read from grant-store for this request.
 
-// SetModelOperations joins the API to the operations that run a model:
-// suggestions, classification evaluations and replays.
+// SetModelOperations joins the API to the operations that write
+// suggestions.
 func (a *API) SetModelOperations(operations modeloperations.Operations) {
 	a.modelOperations = operations
 }
@@ -403,32 +403,52 @@ func (a *API) personDeciding(w http.ResponseWriter, r *http.Request) string {
 // when there is one.
 func (a *API) personActingUnderTheirOwnSignIn(w http.ResponseWriter, r *http.Request, rule string) string {
 	caller, _ := callerOf(r)
-	if caller.InternalService || caller.PrincipalID == "" {
-		writeSuggestionError(w, 403, "person_required", rule+"; the internal service names nobody", nil)
+	person, err := a.callerAsPerson(caller, rule)
+	if err != nil {
+		writeRefusal(w, err)
 		return ""
 	}
+	return person
+}
+
+// personRequiredRefusal is a 403 person_required: rule, then why the caller
+// is not a person acting under their own sign-in.
+func personRequiredRefusal(message string) *Refusal {
+	return &Refusal{Status: http.StatusForbidden, Message: message, body: codedRefusalBody{Code: "person_required", Error: message}}
+}
+
+// codedRefusalBody is a refusal's answer when it carries a code.
+type codedRefusalBody struct {
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
+// callerAsPerson is the caller when it is a person acting under their own
+// sign-in: a human principal-store holds, enabled, not the internal service
+// and not a session's agent. rule is the sentence that says only a person may
+// do this, which opens every refusal. A refusal is a *Refusal: 403
+// person_required, or 502 when principal-store cannot answer.
+func (a *API) callerAsPerson(caller Caller, rule string) (string, error) {
+	if caller.InternalService || caller.PrincipalID == "" {
+		return "", personRequiredRefusal(rule + "; the internal service names nobody")
+	}
 	if caller.SessionAgentOfSessionID != "" {
-		writeSuggestionError(w, 403, "person_required", rule+"; this request came from the agent of session "+caller.SessionAgentOfSessionID, nil)
-		return ""
+		return "", personRequiredRefusal(rule + "; this request came from the agent of session " + caller.SessionAgentOfSessionID)
 	}
 	principal, err := a.principals.Get(caller.PrincipalID)
 	if errors.Is(err, principalstore.ErrNotFound) {
-		writeSuggestionError(w, 403, "person_required", fmt.Sprintf("%s; principal-store has no %s", rule, caller.PrincipalID), nil)
-		return ""
+		return "", personRequiredRefusal(fmt.Sprintf("%s; principal-store has no %s", rule, caller.PrincipalID))
 	}
 	if err != nil {
-		writeError(w, 502, "principal-store check failed: "+err.Error())
-		return ""
+		return "", &Refusal{Status: http.StatusBadGateway, Message: "principal-store check failed: " + err.Error()}
 	}
 	if principal.Disabled() {
-		writeSuggestionError(w, 403, "person_required", fmt.Sprintf("%s; %s is disabled", rule, caller.PrincipalID), nil)
-		return ""
+		return "", personRequiredRefusal(fmt.Sprintf("%s; %s is disabled", rule, caller.PrincipalID))
 	}
 	if principal.Kind != principalstore.KindHuman {
-		writeSuggestionError(w, 403, "person_required", fmt.Sprintf("%s; %s is a %q principal", rule, caller.PrincipalID, principal.Kind), nil)
-		return ""
+		return "", personRequiredRefusal(fmt.Sprintf("%s; %s is a %q principal", rule, caller.PrincipalID, principal.Kind))
 	}
-	return caller.PrincipalID
+	return caller.PrincipalID, nil
 }
 
 func decisionNoteRefusal(note string) string {

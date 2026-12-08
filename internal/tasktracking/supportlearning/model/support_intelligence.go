@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
 )
 
 // Advisory support intelligence: tickets that may be one incident, and the
@@ -193,11 +195,11 @@ type NextWorkRecommendation struct {
 	AssignedToCaller      bool   `json:"assigned_to_caller"`
 	// Priority is the card's stored priority (higher is more urgent; 0 is
 	// unranked) and PriorityLabel its rung on the board's ladder, if any.
-	Priority       int                   `json:"priority"`
-	PriorityLabel  string                `json:"priority_label,omitempty"`
-	PlacedAt       time.Time             `json:"placed_at"`
-	ColumnID       string                `json:"column_id"`
-	LifecycleState *TicketLifecycleState `json:"lifecycle_state,omitempty"`
+	Priority       int                               `json:"priority"`
+	PriorityLabel  string                            `json:"priority_label,omitempty"`
+	PlacedAt       time.Time                         `json:"placed_at"`
+	ColumnID       string                            `json:"column_id"`
+	LifecycleState *issuesmodel.TicketLifecycleState `json:"lifecycle_state,omitempty"`
 	// Feedback is the caller's own verdicts on this card, newest first.
 	Feedback []NextWorkFeedback `json:"feedback"`
 }

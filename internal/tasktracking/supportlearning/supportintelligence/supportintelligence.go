@@ -18,7 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
 )
 
 func digestOf(prefix string, value any) (string, error) {
@@ -47,7 +48,7 @@ type IncidentCard struct {
 // person's label when it has one, else, when evidence allows proposals, the
 // newest decision's choice if nobody reviewed that decision. label and
 // newest may be nil.
-func IncidentEvidenceOf(card IncidentCard, axisID string, label *model.ClassificationLabel, newest *model.ClassificationDecision, evidence model.IncidentEvidence) IncidentCard {
+func IncidentEvidenceOf(card IncidentCard, axisID string, label *issuesmodel.ClassificationLabel, newest *issuesmodel.ClassificationDecision, evidence model.IncidentEvidence) IncidentCard {
 	switch {
 	case label != nil:
 		card.ValueIDs, card.EvidenceKind, card.RecordID = sortedCopy(label.ValueIDs), model.IncidentMemberReviewedLabel, label.OriginReviewID
@@ -161,7 +162,7 @@ type NextWorkCard struct {
 	PlacedAt       time.Time
 	Priority       int
 	PriorityLabel  string
-	LifecycleState *model.TicketLifecycleState
+	LifecycleState *issuesmodel.TicketLifecycleState
 	AssigneeIDs    []string
 }
 

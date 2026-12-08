@@ -9,10 +9,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/classificationlearning"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/db"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	issuesapi "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/api"
+	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/modeloperations"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/classificationlearning"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/db"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/model"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -31,46 +33,6 @@ const (
 	maximumClassificationStaleScan = 5000
 )
 
-// SetClassificationLearning gives the API the server's switch for datasets,
-// candidates, evaluations and the reports. Until it is called they are off.
-func (a *API) SetClassificationLearning(learning Switch) {
-	a.classificationLearning = learning.checked("SetClassificationLearning")
-}
-
-// SetClassificationPromotion gives the API the server's switch for promoting
-// a candidate and for replay. Until it is called both are off.
-func (a *API) SetClassificationPromotion(promotion Switch) {
-	a.classificationPromotion = promotion.checked("SetClassificationPromotion")
-}
-
-func (a *API) requiringClassificationLearning(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.classificationLearning.answeredOff(w, "classification_learning_off", "classification learning is off on this server") {
-			next(w, r)
-		}
-	}
-}
-
-func (a *API) requiringClassificationPromotion(next http.HandlerFunc) http.HandlerFunc {
-	return a.requiringClassificationLearning(func(w http.ResponseWriter, r *http.Request) {
-		if !a.classificationPromotion.answeredOff(w, "classification_promotion_off", "promoting a classification candidate and replay are off on this server") {
-			next(w, r)
-		}
-	})
-}
-
-// requiringModelOperations answers 503 when the server gave the API no way
-// to run a model.
-func (a *API) requiringModelOperations(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if a.modelOperations == nil {
-			writeCoded(w, http.StatusServiceUnavailable, "model_operations_unavailable", "this server runs no model operations for issues")
-			return
-		}
-		next(w, r)
-	}
-}
-
 // evaluationRefusal is a refusal that carries the evaluation it is about.
 type evaluationRefusal struct {
 	Code       string                          `json:"code"`
@@ -85,8 +47,51 @@ type replayRefusal struct {
 	Replay *model.ClassificationReplay `json:"replay"`
 }
 
-func writeClassificationLearningError(w http.ResponseWriter, err error) {
-	writeRefusal(w, classificationRefusal(err))
+// principalOf is who a person-made write is by: the caller's principal, or
+// empty for the internal service.
+func principalOf(r *http.Request) string {
+	caller, _ := issuesapi.CallerFrom(r.Context())
+	if caller.InternalService {
+		return ""
+	}
+	return caller.PrincipalID
+}
+
+// personActing is the caller when it is a person acting under their own
+// sign-in, or empty once it has answered issues' refusal. rule is the
+// sentence that says only a person may do this.
+func (a *API) personActing(w http.ResponseWriter, r *http.Request, rule string) string {
+	caller, _ := issuesapi.CallerFrom(r.Context())
+	person, err := a.issues.PersonActingUnderTheirOwnSignIn(caller, rule)
+	if err != nil {
+		writeRefusal(w, err)
+		return ""
+	}
+	return person
+}
+
+// classificationNow reads a board's taxonomy and policy from issues when a
+// write calls it, under the write's lock.
+func (a *API) classificationNow(boardID string) db.ClassificationNow {
+	return func() (*msg.BoardClassification, error) { return a.issues.BoardClassification(boardID) }
+}
+
+// reviewedLabelsNow reads a board's taxonomy and the labels people set on
+// some of its axes from issues, from one snapshot, as the items a dataset
+// revision keeps.
+func (a *API) reviewedLabelsNow(boardID string, axisIDs []string) (*db.ReviewedLabels, error) {
+	read, err := a.issues.ReviewedClassificationLabels(boardID, axisIDs)
+	if err != nil {
+		return nil, err
+	}
+	labels := &db.ReviewedLabels{TaxonomyRevision: read.TaxonomyRevision, Taxonomy: read.Taxonomy, TaxonomyDigest: read.TaxonomyDigest,
+		Labels: make([]db.ReviewedLabel, len(read.Labels))}
+	for i, label := range read.Labels {
+		labels.Labels[i] = db.ReviewedLabel{SourceRemoved: label.SourceRemoved, Item: model.ClassificationDatasetItem{CardID: label.CardID,
+			AxisID: label.AxisID, ExpectedValueIDs: label.ValueIDs, ReviewID: label.ReviewID, ReviewAction: label.ReviewAction,
+			ReviewerPrincipalID: label.ReviewerPrincipalID, ReviewedAt: label.ReviewedAt, DecisionID: label.DecisionID, SourceDigest: label.SourceDigest}}
+	}
+	return labels, nil
 }
 
 // listLimit reads ?limit=, defaultLimit when absent, at most maximum.
@@ -103,12 +108,8 @@ func listLimit(w http.ResponseWriter, r *http.Request, defaultLimit, maximum int
 	return limit, true
 }
 
-func (a *API) switchState(s *Switch, covers string) model.FeatureSwitchState {
-	state := model.FeatureSwitchState{Covers: covers, On: s.on()}
-	if s != nil {
-		state.Setting = s.SettingName
-	}
-	return state
+func switchState(part Switch, covers string) model.FeatureSwitchState {
+	return model.FeatureSwitchState{Setting: part.SettingName, Covers: covers, On: part.Enabled()}
 }
 
 func (a *API) classificationLearningVocabulary(w http.ResponseWriter, r *http.Request) {
@@ -129,9 +130,9 @@ func (a *API) classificationLearningVocabulary(w http.ResponseWriter, r *http.Re
 		MaximumReplayCards: model.MaximumClassificationReplayCards, MaximumReplayFailures: model.MaximumClassificationReplayFailures,
 		MaximumReportDays: model.MaximumClassificationReportDays, MaximumReportDecisions: model.MaximumClassificationReportDecisions,
 		Switches: []model.FeatureSwitchState{
-			a.switchState(a.classificationLearning, "datasets, candidates, evaluations, stale cards and the reports"),
-			a.switchState(a.classificationPromotion, "promoting a candidate, and replay"),
-			a.switchState(a.supportIntelligence, "incident candidates, next work and their feedback"),
+			switchState(a.switches.Learning, "datasets, candidates, evaluations, stale cards and the reports"),
+			switchState(a.switches.Promotion, "promoting a candidate, and replay"),
+			switchState(a.switches.Intelligence, "incident candidates, next work and their feedback"),
 		},
 	})
 }
@@ -141,7 +142,7 @@ func (a *API) classificationLearningVocabulary(w http.ResponseWriter, r *http.Re
 func (a *API) listClassificationDatasets(w http.ResponseWriter, r *http.Request) {
 	datasets, err := a.store.ListClassificationDatasets(r.PathValue("board"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string][]model.ClassificationDataset{"datasets": datasets})
@@ -152,9 +153,9 @@ func (a *API) createClassificationDataset(w http.ResponseWriter, r *http.Request
 	if !decodedValidJSON(w, r, &request) {
 		return
 	}
-	dataset, err := a.store.CreateClassificationDataset(r.PathValue("board"), request, principalOf(r))
+	dataset, err := a.store.CreateClassificationDataset(r.PathValue("board"), request, principalOf(r), a.classificationNow(r.PathValue("board")))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, dataset)
@@ -163,7 +164,7 @@ func (a *API) createClassificationDataset(w http.ResponseWriter, r *http.Request
 func (a *API) classificationDataset(w http.ResponseWriter, r *http.Request) {
 	dataset, err := a.store.GetClassificationDataset(r.PathValue("dataset"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, dataset)
@@ -172,7 +173,7 @@ func (a *API) classificationDataset(w http.ResponseWriter, r *http.Request) {
 func (a *API) listClassificationDatasetRevisions(w http.ResponseWriter, r *http.Request) {
 	revisions, err := a.store.ListClassificationDatasetRevisions(r.PathValue("dataset"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string][]model.ClassificationDatasetRevision{"revisions": revisions})
@@ -183,9 +184,9 @@ func (a *API) freezeClassificationDatasetRevision(w http.ResponseWriter, r *http
 	if !decodedValidJSON(w, r, &request) {
 		return
 	}
-	result, err := a.store.FreezeClassificationDatasetRevision(r.PathValue("dataset"), request.TaxonomyRevision, principalOf(r))
+	result, err := a.store.FreezeClassificationDatasetRevision(r.PathValue("dataset"), request.TaxonomyRevision, principalOf(r), a.reviewedLabelsNow)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	status := http.StatusOK
@@ -198,7 +199,7 @@ func (a *API) freezeClassificationDatasetRevision(w http.ResponseWriter, r *http
 func (a *API) classificationDatasetRevision(w http.ResponseWriter, r *http.Request) {
 	revision, err := a.store.GetClassificationDatasetRevision(r.PathValue("revision"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, revision)
@@ -211,7 +212,7 @@ func (a *API) listClassificationDatasetItems(w http.ResponseWriter, r *http.Requ
 	}
 	page, err := a.store.ListClassificationDatasetItems(r.PathValue("revision"), r.URL.Query().Get("cursor"), limit)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -222,7 +223,7 @@ func (a *API) listClassificationDatasetItems(w http.ResponseWriter, r *http.Requ
 func (a *API) listClassificationCandidates(w http.ResponseWriter, r *http.Request) {
 	candidates, err := a.store.ListClassificationCandidates(r.PathValue("board"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string][]model.ClassificationCandidate{"candidates": candidates})
@@ -235,7 +236,7 @@ func (a *API) createClassificationCandidate(w http.ResponseWriter, r *http.Reque
 	}
 	candidate, err := a.store.CreateClassificationCandidate(r.PathValue("board"), request, principalOf(r))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, candidate)
@@ -244,7 +245,7 @@ func (a *API) createClassificationCandidate(w http.ResponseWriter, r *http.Reque
 func (a *API) classificationCandidate(w http.ResponseWriter, r *http.Request) {
 	candidate, err := a.store.GetClassificationCandidate(r.PathValue("candidate"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, candidate)
@@ -267,7 +268,7 @@ func (a *API) evaluationMaterialOf(evaluation *model.ClassificationEvaluation) (
 	if err != nil {
 		return evaluationMaterial{}, err
 	}
-	taxonomy, err := a.store.ClassificationTaxonomyAtRevision(evaluation.BoardID, revision.TaxonomyRevision)
+	taxonomy, err := a.issues.ClassificationTaxonomyAtRevision(evaluation.BoardID, revision.TaxonomyRevision)
 	if err != nil {
 		return evaluationMaterial{}, err
 	}
@@ -279,7 +280,7 @@ func (a *API) evaluationMaterialOf(evaluation *model.ClassificationEvaluation) (
 	for _, item := range items {
 		decisionIDs = append(decisionIDs, item.DecisionID)
 	}
-	sources, err := a.store.ClassificationDecisionSources(evaluation.BoardID, decisionIDs)
+	sources, err := a.issues.ClassificationDecisionSources(evaluation.BoardID, decisionIDs)
 	return evaluationMaterial{axisIDs: revision.AxisIDs, taxonomy: classificationlearning.EvaluationTaxonomy(*taxonomy, revision.AxisIDs),
 		items: items, sources: sources}, err
 }
@@ -291,7 +292,7 @@ func (a *API) listClassificationEvaluations(w http.ResponseWriter, r *http.Reque
 	}
 	evaluations, err := a.store.ListClassificationEvaluations(r.PathValue("board"), limit)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string][]model.ClassificationEvaluation{"evaluations": evaluations})
@@ -305,15 +306,15 @@ func (a *API) createClassificationEvaluation(w http.ResponseWriter, r *http.Requ
 	if !decodedValidJSON(w, r, &request) {
 		return
 	}
-	board, err := a.store.GetBoard(r.PathValue("board"))
+	board, err := a.issues.Board(r.PathValue("board"))
 	if err != nil {
-		mapDBErr(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	evaluation, created, err := a.store.CreateClassificationEvaluation(db.NewClassificationEvaluation{BoardID: board.ID, CandidateID: request.CandidateID,
 		DatasetRevisionID: request.DatasetRevisionID, RetryOf: request.RetryOf, RequestedBy: principalOf(r)})
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	if !created {
@@ -443,7 +444,7 @@ func (a *API) answerSettledEvaluation(w http.ResponseWriter, ctx context.Context
 func (a *API) classificationEvaluation(w http.ResponseWriter, r *http.Request) {
 	evaluation, err := a.store.GetClassificationEvaluation(r.PathValue("evaluation"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	a.answerSettledEvaluation(w, r.Context(), evaluation, http.StatusOK)
@@ -461,7 +462,7 @@ func (a *API) listClassificationEvaluationResults(w http.ResponseWriter, r *http
 	}
 	page, err := a.store.ListClassificationEvaluationResults(r.PathValue("evaluation"), outcome, r.URL.Query().Get("cursor"), limit)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -481,10 +482,10 @@ func containsOutcome(outcome model.ClassificationEvaluationOutcome) bool {
 func (a *API) boardClassificationPromotion(w http.ResponseWriter, r *http.Request) {
 	state, err := a.store.BoardClassificationPromotion(r.PathValue("board"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
-	state.Enabled = a.classificationPromotion.on()
+	state.Enabled = a.switches.Promotion.Enabled()
 	w.Header().Set("ETag", entityTag(classificationPromotionETag, state.PromotionSequence))
 	writeJSON(w, http.StatusOK, state)
 }
@@ -492,7 +493,7 @@ func (a *API) boardClassificationPromotion(w http.ResponseWriter, r *http.Reques
 func (a *API) classificationPromotionHistory(w http.ResponseWriter, r *http.Request) {
 	promotions, err := a.store.ListClassificationPromotions(r.PathValue("board"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string][]model.ClassificationPromotion{"promotions": promotions})
@@ -512,7 +513,7 @@ func (a *API) changeClassificationPromotion(w http.ResponseWriter, r *http.Reque
 	model.ClassificationPromotionChange
 	Validate() error
 }) {
-	person := a.personActingUnderTheirOwnSignIn(w, r, "a classification candidate is promoted or withdrawn by a person, under their own sign-in")
+	person := a.personActing(w, r, "a classification candidate is promoted or withdrawn by a person, under their own sign-in")
 	if person == "" {
 		return
 	}
@@ -520,8 +521,8 @@ func (a *API) changeClassificationPromotion(w http.ResponseWriter, r *http.Reque
 	if !ok || !decodedValidJSON(w, r, change) {
 		return
 	}
-	if err := a.store.ChangeClassificationPromotion(r.PathValue("board"), change, expected, person); err != nil {
-		writeClassificationLearningError(w, err)
+	if err := a.store.ChangeClassificationPromotion(r.PathValue("board"), change, expected, person, a.classificationNow(r.PathValue("board"))); err != nil {
+		writeRefusal(w, err)
 		return
 	}
 	a.boardClassificationPromotion(w, r)
@@ -536,7 +537,7 @@ func (a *API) listClassificationReplays(w http.ResponseWriter, r *http.Request) 
 	}
 	replays, err := a.store.ListClassificationReplays(r.PathValue("board"), limit)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string][]model.ClassificationReplay{"replays": replays})
@@ -544,17 +545,17 @@ func (a *API) listClassificationReplays(w http.ResponseWriter, r *http.Request) 
 
 // replayBoardState is what a replay is planned from.
 type replayBoardState struct {
-	board     *model.Board
+	board     *issuesmodel.Board
 	version   classificationlearning.BoardClassificationVersion
 	candidate *model.ClassificationCandidate
 }
 
 func (a *API) replayBoardStateFor(boardID, candidateID string) (replayBoardState, error) {
-	board, err := a.store.GetBoard(boardID)
+	board, err := a.issues.Board(boardID)
 	if err != nil {
 		return replayBoardState{}, err
 	}
-	classification, err := a.store.BoardClassification(boardID)
+	classification, err := a.issues.BoardClassification(boardID)
 	if err != nil {
 		return replayBoardState{}, err
 	}
@@ -584,11 +585,11 @@ func (a *API) planReplay(state replayBoardState, request model.CreateClassificat
 	if err != nil {
 		return nil, err
 	}
-	newest, err := a.store.NewestClassificationDecisions(state.board.ID)
+	newest, err := a.issues.NewestClassificationDecisions(state.board.ID)
 	if err != nil {
 		return nil, err
 	}
-	labeled, err := a.store.LabeledCardsOnBoard(state.board.ID)
+	labeled, err := a.issues.LabeledCardsOnBoard(state.board.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -617,12 +618,12 @@ func (a *API) planReplay(state replayBoardState, request model.CreateClassificat
 }
 
 // cardsOnBoard is each card placed on the board, by card id.
-func (a *API) cardsOnBoard(boardID string) (map[string]*model.Placement, error) {
-	placements, err := a.store.ListPlacementsByBoard(boardID)
+func (a *API) cardsOnBoard(boardID string) (map[string]*issuesmodel.Placement, error) {
+	placements, err := a.issues.PlacementsOnBoard(boardID)
 	if err != nil {
 		return nil, err
 	}
-	byCard := map[string]*model.Placement{}
+	byCard := map[string]*issuesmodel.Placement{}
 	for _, placement := range placements {
 		byCard[placement.CardID] = placement
 	}
@@ -631,7 +632,7 @@ func (a *API) cardsOnBoard(boardID string) (map[string]*model.Placement, error) 
 
 // cardSources is the source digest of each of the cards on the board that
 // has text the classifier takes (a body), by card id.
-func (a *API) cardSources(cardIDs []string, onBoard map[string]*model.Placement) (map[string]string, error) {
+func (a *API) cardSources(cardIDs []string, onBoard map[string]*issuesmodel.Placement) (map[string]string, error) {
 	wanted := []string{}
 	for _, cardID := range cardIDs {
 		if onBoard[cardID] != nil {
@@ -642,7 +643,7 @@ func (a *API) cardSources(cardIDs []string, onBoard map[string]*model.Placement)
 	if len(wanted) == 0 {
 		return digests, nil
 	}
-	items, err := a.issueContent.GetItems(wanted)
+	items, err := a.issues.CardContent(wanted)
 	if err != nil {
 		return nil, fmt.Errorf("reading the cards' content: %w", err)
 	}
@@ -666,7 +667,7 @@ func (a *API) cardSources(cardIDs []string, onBoard map[string]*model.Placement)
 // again with the promoted candidate. Each card to submit gets its own
 // board_classification.run; nothing retries a failure.
 func (a *API) createClassificationReplay(w http.ResponseWriter, r *http.Request) {
-	person := a.personActingUnderTheirOwnSignIn(w, r, "a replay is asked for by a person, under their own sign-in")
+	person := a.personActing(w, r, "a replay is asked for by a person, under their own sign-in")
 	if person == "" {
 		return
 	}
@@ -676,7 +677,7 @@ func (a *API) createClassificationReplay(w http.ResponseWriter, r *http.Request)
 	}
 	state, err := a.replayBoardStateFor(r.PathValue("board"), request.CandidateID)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	planned, err := a.planReplay(state, request)
@@ -690,9 +691,10 @@ func (a *API) createClassificationReplay(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	replay, created, err := a.store.CreateClassificationReplay(db.NewClassificationReplay{BoardID: state.board.ID, Request: request, RequestDigest: requestDigest,
-		RequestedBy: person, TaxonomyRevision: state.version.TaxonomyRevision, PolicyRevision: state.version.PolicyRevision, Items: planned})
+		RequestedBy: person, TaxonomyRevision: state.version.TaxonomyRevision, PolicyRevision: state.version.PolicyRevision, Items: planned},
+		a.classificationNow(state.board.ID))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	if !created {
@@ -776,7 +778,7 @@ func (a *API) answerSettledReplay(w http.ResponseWriter, ctx context.Context, re
 	}
 	settled, err := a.store.GetClassificationReplay(replay.ID)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	writeJSON(w, status, settled)
@@ -785,7 +787,7 @@ func (a *API) answerSettledReplay(w http.ResponseWriter, ctx context.Context, re
 func (a *API) classificationReplay(w http.ResponseWriter, r *http.Request) {
 	replay, err := a.store.GetClassificationReplay(r.PathValue("replay"))
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	a.answerSettledReplay(w, r.Context(), replay, http.StatusOK)
@@ -803,9 +805,9 @@ func (a *API) classificationStaleCards(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	boardID := r.PathValue("board")
-	classification, err := a.store.BoardClassification(boardID)
+	classification, err := a.issues.BoardClassification(boardID)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	if classification.Taxonomy == nil || classification.Policy == nil {
@@ -822,27 +824,27 @@ func (a *API) classificationStaleCards(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) staleCardsOf(boardID string, version classificationlearning.BoardClassificationVersion, limit int) (*model.ClassificationStaleCardPage, error) {
-	placements, err := a.store.ListPlacementsByBoard(boardID)
+	placements, err := a.issues.PlacementsOnBoard(boardID)
 	if err != nil {
 		return nil, err
 	}
 	if len(placements) > maximumClassificationStaleScan {
-		return nil, &Refusal{Status: http.StatusConflict, Message: fmt.Sprintf("the board holds %d cards; stale cards are found on boards of at most %d", len(placements), maximumClassificationStaleScan)}
+		return nil, &refusal{status: http.StatusConflict, message: fmt.Sprintf("the board holds %d cards; stale cards are found on boards of at most %d", len(placements), maximumClassificationStaleScan)}
 	}
-	onBoard, cardIDs := map[string]*model.Placement{}, []string{}
+	onBoard, cardIDs := map[string]*issuesmodel.Placement{}, []string{}
 	for _, placement := range placements {
 		onBoard[placement.CardID] = placement
 		cardIDs = append(cardIDs, placement.CardID)
 	}
 	sources, err := a.cardSources(cardIDs, onBoard)
 	if err != nil {
-		return nil, &Refusal{Status: http.StatusBadGateway, Message: err.Error()}
+		return nil, &refusal{status: http.StatusBadGateway, message: err.Error()}
 	}
-	newest, err := a.store.NewestClassificationDecisions(boardID)
+	newest, err := a.issues.NewestClassificationDecisions(boardID)
 	if err != nil {
 		return nil, err
 	}
-	labeled, err := a.store.LabeledCardsOnBoard(boardID)
+	labeled, err := a.issues.LabeledCardsOnBoard(boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -905,9 +907,9 @@ func (a *API) classificationDriftReport(w http.ResponseWriter, r *http.Request) 
 // answerClassificationReport counts first, and refuses a window holding more
 // decisions than a report reads rather than cutting it short.
 func (a *API) answerClassificationReport(w http.ResponseWriter, boardID string, from, to time.Time, periodDays int) {
-	count, err := a.store.CountClassificationDecisionsPublished(boardID, from, to)
+	count, err := a.issues.CountClassificationDecisionsPublished(boardID, from, to)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
 	if count > model.MaximumClassificationReportDecisions {
@@ -915,10 +917,10 @@ func (a *API) answerClassificationReport(w http.ResponseWriter, boardID string, 
 			fmt.Sprintf("the window holds %d decisions; a report reads at most %d, so narrow it", count, model.MaximumClassificationReportDecisions))
 		return
 	}
-	decisions, err := a.store.ClassificationDecisionsPublished(boardID, from, to)
+	decisions, reviews, err := a.issues.ClassificationDecisionsPublished(boardID, from, to)
 	if err != nil {
-		writeClassificationLearningError(w, err)
+		writeRefusal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, classificationlearning.Report(boardID, from, to, periodDays, decisions))
+	writeJSON(w, http.StatusOK, classificationlearning.Report(boardID, from, to, periodDays, decisions, reviews))
 }

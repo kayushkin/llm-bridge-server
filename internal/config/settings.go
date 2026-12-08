@@ -90,6 +90,9 @@ var RetiredStoredSettingKeys = []string{
 	"file_store.maximum_file_bytes",
 	"file_store.inline_content_types",
 	"session_log.logstack_url",
+	"issues.classification_learning.enabled",
+	"issues.classification_learning.promotion_enabled",
+	"issues.support_intelligence.enabled",
 }
 
 // RenamedStoredSettingKeys maps an old stored key to the key that carries its
@@ -100,6 +103,12 @@ var RenamedStoredSettingKeys = map[string]string{
 	// moved from files.* with it.
 	"file_store.maximum_file_bytes":   SettingFilesMaximumFileBytes,
 	"file_store.inline_content_types": SettingFilesInlineContentTypes,
+	// Classification learning and support intelligence left issues for a
+	// store of their own on 2026-12-07, and their switches moved from
+	// issues.* with them.
+	"issues.classification_learning.enabled":           SettingSupportLearningClassificationEnabled,
+	"issues.classification_learning.promotion_enabled": SettingSupportLearningClassificationPromotionEnabled,
+	"issues.support_intelligence.enabled":              SettingSupportLearningIntelligenceEnabled,
 }
 
 // HarnessProxyEnvironmentVariable is the variable that names the backend the
@@ -308,6 +317,7 @@ func SettingDefinitions() []servicesettings.Definition {
 	definitions = append(definitions, sessionLogSettingDefinitions()...)
 	definitions = append(definitions, postgresDumpSettingDefinitions()...)
 	definitions = append(definitions, kanbanStoreSettingDefinitions()...)
+	definitions = append(definitions, supportLearningSettingDefinitions()...)
 	definitions = append(definitions, sessionReviewSettingDefinitions()...)
 	definitions = append(definitions, usageAndEvalSettingDefinitions()...)
 	definitions = append(definitions, mailSettingDefinitions()...)
@@ -402,14 +412,14 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 		seeds[SettingKeepAwakeEnabled] = "true"
 	}
 	for key, enabled := range map[string]bool{
-		SettingIssuesSupportRoutingEnabled:          c.IssuesSupportRoutingEnabled,
-		SettingIssuesSLAEnabled:                     c.IssuesSLAEnabled,
-		SettingIssuesClassificationLearningEnabled:  c.IssuesClassificationLearningEnabled,
-		SettingIssuesClassificationPromotionEnabled: c.IssuesClassificationPromotionEnabled,
-		SettingIssuesSupportIntelligenceEnabled:     c.IssuesSupportIntelligenceEnabled,
-		SettingMailTicketIntakeEnabled:              c.MailTicketIntakeEnabled,
-		SettingMailReplyDraftsEnabled:               c.MailReplyDraftsEnabled,
-		SettingMailOutboundEnabled:                  c.MailOutboundEnabled,
+		SettingIssuesSupportRoutingEnabled:                   c.IssuesSupportRoutingEnabled,
+		SettingIssuesSLAEnabled:                              c.IssuesSLAEnabled,
+		SettingSupportLearningClassificationEnabled:          c.SupportLearningClassificationEnabled,
+		SettingSupportLearningClassificationPromotionEnabled: c.SupportLearningClassificationPromotionEnabled,
+		SettingSupportLearningIntelligenceEnabled:            c.SupportLearningIntelligenceEnabled,
+		SettingMailTicketIntakeEnabled:                       c.MailTicketIntakeEnabled,
+		SettingMailReplyDraftsEnabled:                        c.MailReplyDraftsEnabled,
+		SettingMailOutboundEnabled:                           c.MailOutboundEnabled,
 	} {
 		if enabled {
 			seeds[key] = "true"
