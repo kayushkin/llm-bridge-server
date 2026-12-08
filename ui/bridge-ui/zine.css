@@ -766,7 +766,9 @@
 [data-theme="zine"] .bc-tray-views button[aria-pressed='true'] { background: var(--zine-ink); color: var(--zine-cream); }
 [data-theme="zine"] .bc-tray-approval,
 [data-theme="zine"] .bc-tray-fold,
-[data-theme="zine"] .bc-tray-notice { border-bottom: 1.5px dashed var(--border-subtle); }
+[data-theme="zine"] .bc-tray-notice,
+[data-theme="zine"] .bc-tray-loose-end,
+[data-theme="zine"] .bc-tray-remark { border-bottom: 1.5px dashed var(--border-subtle); }
 [data-theme="zine"] .bc-tray-fold { background: color-mix(in srgb, var(--zine-ink) 4%, var(--zine-cream)); }
 [data-theme="zine"] .bc-tray-fold-toggle b { font-family: 'Archivo Black', sans-serif; font-weight: 400; font-size: 10.5px; letter-spacing: 0.04em; }
 [data-theme="zine"] .bc-tray-notice-tag { font-family: 'Space Mono', monospace; font-size: 9.5px; background: color-mix(in srgb, var(--zine-ink) 12%, var(--zine-cream)); color: var(--zine-ink); }

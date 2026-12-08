@@ -8,12 +8,23 @@ import {
 } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
 import type { ChatBriefCard, OrchestratorRemark } from '../../chatBriefSections'
+import {
+  closeAllHoverLabel,
+  closeAllOffered,
+  closeProgressWords,
+  stepsClosingChat,
+} from '../../closeOpenItems'
+import { closeOrchestratorRemark, remarksPath } from '../../orchestratorRemarks'
+import { tooltip } from '../../tooltip'
 import { timeAgo } from '../../utils'
+import { useCloseInOrder } from './useCloseInOrder'
 import styles from './Chat.module.css'
 
 // One card per chat on the signals page: what the chat is for, what it is doing,
 // what it changed, the loose ends it left (things it said that wanted an answer
 // and never got one), the orchestrator's remarks on it, and its open questions.
+// Its notifications are listed under the page's To acknowledge, and counted here.
+// The chat's answer tray draws the same loose ends and remarks with the rows below.
 
 /** What each loose end kind is called on the card. */
 const looseEndKindLabel: Record<LooseEnd['kind'], string> = {
@@ -33,11 +44,21 @@ export interface OrchestratorRemarksState {
 
 /**
  * The orchestrator's open remarks, from orchestratord's GET /remarks through the
- * host's orchestrator path. A host with no orchestrator configured shows none.
- * Re-read whenever a brief changes, since the orchestrator remarks on what the
- * briefs show, and on the page's own Refresh.
+ * host's orchestrator path: every chat's, or only the chat `sessionId` names. A
+ * host with no orchestrator configured shows none. Re-read whenever a brief
+ * changes, since the orchestrator remarks on what the briefs show, and on the
+ * page's own Refresh.
+ *
+ * `closedFrom` says where the person is, for the reason a close records: "on the
+ * signals page".
  */
-export function useOrchestratorRemarks(): OrchestratorRemarksState {
+export function useOrchestratorRemarks({
+  sessionId,
+  closedFrom,
+}: {
+  sessionId?: string
+  closedFrom: string
+}): OrchestratorRemarksState {
   const { fetch: apiFetch, orchestratorBasePath } = useBridgeConfig()
   const [remarks, setRemarks] = useState<OrchestratorRemark[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -48,7 +69,7 @@ export function useOrchestratorRemarks(): OrchestratorRemarksState {
   useEffect(() => {
     if (!orchestratorBasePath) return undefined
     let live = true
-    apiFetch(`${orchestratorBasePath}/remarks`)
+    apiFetch(remarksPath(orchestratorBasePath, sessionId))
       .then(async response => {
         if (!response.ok) throw new Error(`GET /remarks answered ${response.status}`)
         const answer: unknown = await response.json()
@@ -64,19 +85,14 @@ export function useOrchestratorRemarks(): OrchestratorRemarksState {
     return () => {
       live = false
     }
-  }, [apiFetch, orchestratorBasePath, reloadToken])
+  }, [apiFetch, orchestratorBasePath, sessionId, reloadToken])
 
   const close = useCallback(
     async (remark: OrchestratorRemark) => {
-      const response = await apiFetch(`${orchestratorBasePath}/remarks/${encodeURIComponent(remark.id)}/close`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ because: 'closed by the person on the signals page' }),
-      })
-      if (!response.ok) throw new Error(`closing ${remark.id} answered ${response.status}`)
+      await closeOrchestratorRemark(apiFetch, orchestratorBasePath, remark, `closed by the person ${closedFrom}`)
       reload()
     },
-    [apiFetch, orchestratorBasePath, reload],
+    [apiFetch, orchestratorBasePath, closedFrom, reload],
   )
 
   return { remarks, error, reload, close }
@@ -103,6 +119,13 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
   const changes = sessionBriefChanges(brief)
   const looseEnds = openLooseEnds(brief)
   const openSession = useCallback(() => onSelectSession(brief.sessionId), [onSelectSession, brief.sessionId])
+  const noticeCount = card.notificationRequests.reduce((sum, request) => sum + request.signals.length, 0)
+  const closeAllSteps = stepsClosingChat({
+    signals: [...card.questionRequests, ...card.notificationRequests].flatMap(request => request.signals),
+    looseEnds,
+    remarks: card.remarks,
+  })
+  const closer = useCloseInOrder('on the signals page')
 
   return (
     <article className={styles.chatBriefCard} aria-label={`Brief of ${sessionName}`}>
@@ -112,7 +135,28 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
         </button>
         <span title={brief.updatedAt}>updated {timeAgo(brief.updatedAt)}</span>
         <span>{brief.revisionCount} {brief.revisionCount === 1 ? 'turn' : 'turns'}</span>
+        {noticeCount > 0 && (
+          <span>
+            {noticeCount} {noticeCount === 1 ? 'notice' : 'notices'} under To acknowledge
+          </span>
+        )}
+        {closeAllOffered(closeAllSteps) && (
+          <button
+            type="button"
+            className={`bc-ctrl-btn ${styles.bulkCloseButton}`}
+            disabled={closer.progress !== null}
+            {...tooltip(closeAllHoverLabel(closeAllSteps))}
+            onClick={() => void closer.run(closeAllSteps)}
+          >
+            {closer.progress !== null ? closeProgressWords('Closing', closer.progress) : 'Close all'}
+          </button>
+        )}
       </div>
+      {closer.report !== null && (
+        <p className={styles.bulkCloseReport} role="alert">
+          {closer.report}
+        </p>
+      )}
       <dl className={styles.chatBriefFields}>
         <dt>Goal</dt>
         <dd>{brief.overallGoal}</dd>
@@ -132,7 +176,9 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
         <LooseEndRow key={looseEnd.id} looseEnd={looseEnd} answerLooseEnd={answerLooseEnd} dismissLooseEnd={dismissLooseEnd} />
       ))}
 
-      {card.requests.length > 0 && <div className={styles.chatBriefRequests}>{card.requests.map(renderRequest)}</div>}
+      {card.questionRequests.length > 0 && (
+        <div className={styles.chatBriefRequests}>{card.questionRequests.map(renderRequest)}</div>
+      )}
 
       {changes.length > 0 && (
         <details className={styles.chatBriefHistory}>
@@ -152,7 +198,9 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
   )
 })
 
-function LooseEndRow({
+/** One loose end with an answer box, Answer and Dismiss. The signals page's cards
+ *  and the chat's answer tray both draw loose ends with it. */
+export function LooseEndRow({
   looseEnd,
   answerLooseEnd,
   dismissLooseEnd,
@@ -184,6 +232,7 @@ function LooseEndRow({
           type="text"
           className={styles.chatBriefLooseEndInput}
           placeholder="Answer — sent to the chat as a message"
+          aria-label={`Answer to: ${looseEnd.text}`}
           value={answer}
           disabled={busy}
           onChange={event => setAnswer(event.target.value)}
@@ -208,7 +257,9 @@ function LooseEndRow({
   )
 }
 
-function RemarkRow({ remark, closeRemark }: { remark: OrchestratorRemark; closeRemark: (remark: OrchestratorRemark) => Promise<void> }) {
+/** One orchestrator remark with Close. The signals page's cards and the chat's
+ *  answer tray both draw remarks with it. */
+export function RemarkRow({ remark, closeRemark }: { remark: OrchestratorRemark; closeRemark: (remark: OrchestratorRemark) => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   return (

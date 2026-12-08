@@ -7,6 +7,7 @@ import {
   useState,
   type JSX,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react'
 import {
   acknowledgeSignal,
@@ -14,16 +15,22 @@ import {
   answerTextOf,
   dismissSignal,
   HOOK_SOURCE_USER_INPUT,
+  openLooseEnds,
   SIGNAL_SEVERITY_WARN,
   useChatContext,
   useComposer,
   useOpenSignals,
   usePendingPermissions,
+  useSessionBriefs,
   type HookResolveInput,
   type PendingHook,
   type Signal,
   type SignalOption,
 } from '@kayushkin/chat-core'
+import { closeAllHoverLabel, closeProgressWords, stepsClosingChat, trayOffersCloseAll } from '../../closeOpenItems'
+import { tooltip } from '../../tooltip'
+import { LooseEndRow, RemarkRow, useOrchestratorRemarks } from './ChatBriefCards'
+import { useCloseInOrder } from './useCloseInOrder'
 import {
   answerAfterChoiceClick,
   answerAfterChoiceEdit,
@@ -35,7 +42,6 @@ import {
   composerTargetFor,
   composerTargetKey,
   EMPTY_TRAY_ANSWER,
-  noticesAreFolded,
   noticesInOrderRaised,
   pickedChoicesAsSent,
   questionAfter,
@@ -43,6 +49,7 @@ import {
   questionsSkippedWith,
   questionsWithOwnBox,
   questionTakingNumberKeys,
+  sectionIsFolded,
   sectionsHaveOwnSkip,
   skipFromHead,
   trayBodyMaximumHeightPixels,
@@ -88,18 +95,28 @@ export interface ComposerAnswering {
 }
 
 /** The answer tray: everything the open session is waiting on a person for,
- *  in one box on top of the composer.
+ *  in one box on top of the composer. It holds the same items as the chat's
+ *  card on the signals page, and the approvals besides.
  *
- *  Three things reach it:
+ *  Five things reach it:
  *
  *   - **Questions** (open signals of kind question). Each shows its words and
  *     its choices. The composer below is the text box and its one button sends
  *     picks and words together, through `answerQuestionsInOneReply`.
  *   - **Notices** (open signals of kind notification), folded to one line with
  *     a tick each and Clear all.
+ *   - **Loose ends** the chat's brief found it left unanswered, from
+ *     `useSessionBriefs` for this chat alone, each with the card's own answer
+ *     box, Answer and Dismiss (`LooseEndRow`), folded like the notices.
+ *   - **The orchestrator's remarks** on the chat, each with Close
+ *     (`RemarkRow`), folded like the notices.
  *   - **Parked tool calls with no signal behind them**: a permission gate,
  *     answered allow or deny, once. There is no record to answer and nothing
  *     to say beyond yes or no, so it keeps its own card.
+ *
+ *  Close all in the head closes the first four, in the order and with the stop
+ *  `closeOpenItems.ts` sets; it leaves the approvals, which only allow or deny
+ *  answers.
  *
  *  A parked request is "covered" when a signal row was minted from it, because
  *  the tray already draws that row as a question. When the signals read FAILS
@@ -133,9 +150,21 @@ export default function QuestionTray({
   const { signals, error: readError } = useOpenSignals(sessionId)
   const { pending, resolve } = usePendingPermissions(sessionId)
   const { draft, setDraft } = useComposer(sessionId)
+  const sessionBriefs = useSessionBriefs({ sessionId })
+  const orchestratorRemarks = useOrchestratorRemarks({ sessionId, closedFrom: "in the chat's answer tray" })
+  const closer = useCloseInOrder("in the chat's answer tray")
 
   const questions = useMemo(() => questionsInOrderAsked(signals), [signals])
   const notices = useMemo(() => noticesInOrderRaised(signals), [signals])
+  const looseEnds = useMemo(
+    () => sessionBriefs.briefs.filter((brief) => brief.sessionId === sessionId).flatMap((brief) => openLooseEnds(brief)),
+    [sessionBriefs.briefs, sessionId],
+  )
+  const remarks = useMemo(
+    () => orchestratorRemarks.remarks.filter((remark) => remark.session_id === sessionId),
+    [orchestratorRemarks.remarks, sessionId],
+  )
+  const closeAllSteps = useMemo(() => stepsClosingChat({ signals, looseEnds, remarks }), [signals, looseEnds, remarks])
   const approvals = useMemo(() => {
     const covered = new Set(signals.map((signal) => signal.requestId).filter((id) => id !== ''))
     return pending.filter((hook) => !covered.has(hook.requestId))
@@ -149,7 +178,12 @@ export default function QuestionTray({
   const [editing, setEditing] = useState<{ questionId: string; choiceValue: string; text: string } | null>(null)
   const [waitingWhenHidden, setWaitingWhenHidden] = useState<ReadonlySet<string> | null>(null)
   const [noticesFoldedByPerson, setNoticesFoldedByPerson] = useState<boolean | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [looseEndsFoldedByPerson, setLooseEndsFoldedByPerson] = useState<boolean | null>(null)
+  const [remarksFoldedByPerson, setRemarksFoldedByPerson] = useState<boolean | null>(null)
+  const [sending, setSending] = useState(false)
+  // A Close all run holds the tray's buttons as a send does, so an answer cannot
+  // go out to a question the run is about to dismiss.
+  const busy = sending || closer.progress !== null
   const [sendError, setSendError] = useState<string | null>(null)
 
   const currentQuestionId =
@@ -165,7 +199,12 @@ export default function QuestionTray({
     [approvals, questions],
   )
   const hidden = trayStaysHidden(waitingWhenHidden, questionAndApprovalKeys)
-  const nothingWaiting = questions.length === 0 && notices.length === 0 && approvals.length === 0
+  const nothingWaiting =
+    questions.length === 0 &&
+    notices.length === 0 &&
+    approvals.length === 0 &&
+    looseEnds.length === 0 &&
+    remarks.length === 0
 
   const target = useMemo(
     () => composerTargetFor({ questions, view, currentQuestionId, trayIsOpen: !hidden }),
@@ -204,7 +243,7 @@ export default function QuestionTray({
 
   const sendAnswers = useCallback(
     async (composerText: string, wordsToSend: TrayWords): Promise<boolean> => {
-      setBusy(true)
+      setSending(true)
       setSendError(null)
       try {
         await answerQuestionsInOneReply(
@@ -222,7 +261,7 @@ export default function QuestionTray({
         setSendError(error instanceof Error ? error.message : String(error))
         return false
       } finally {
-        setBusy(false)
+        setSending(false)
       }
     },
     [api, questions, target, setDraft],
@@ -307,26 +346,26 @@ export default function QuestionTray({
   }
 
   const skip = async (questionIds: readonly string[]): Promise<void> => {
-    setBusy(true)
+    setSending(true)
     setSendError(null)
     try {
       for (const id of questionIds) await dismissSignal(api, id)
     } catch (error) {
       setSendError(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(false)
+      setSending(false)
     }
   }
 
   const clearNotices = async (noticeIds: readonly string[]): Promise<void> => {
-    setBusy(true)
+    setSending(true)
     setSendError(null)
     try {
       for (const id of noticeIds) await acknowledgeSignal(api, id)
     } catch (error) {
       setSendError(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(false)
+      setSending(false)
     }
   }
 
@@ -359,6 +398,10 @@ export default function QuestionTray({
     null,
   )
   const [belowTheFold, setBelowTheFold] = useState<string | null>(null)
+  // Drawn for a failed signals read too, since that read failing can hide a
+  // question that blocks the session. A failed briefs or remarks read hides only
+  // items that block nothing, so it shows inside a tray drawn for something else
+  // and does not open one on every chat by itself.
   const drawn = !nothingWaiting || readError !== null
   useLayoutEffect(() => {
     const tray = trayRef.current
@@ -419,10 +462,18 @@ export default function QuestionTray({
     questions: questions.length,
     notices: notices.length,
     approvals: approvals.length,
+    looseEnds: looseEnds.length,
+    remarks: remarks.length,
   })
 
   if (hidden) {
-    const first = questions[0]?.title ?? notices.map((notice) => notice.title).join(' · ')
+    const first =
+      questions[0]?.title ??
+      [
+        ...notices.map((notice) => notice.title),
+        ...looseEnds.map((looseEnd) => looseEnd.text),
+        ...remarks.map((remark) => remark.text),
+      ].join(' · ')
     return (
       <section ref={trayRef} className="bc-tray bc-tray-hidden" role="region" aria-label="Waiting on you">
         <div className="bc-tray-slim">
@@ -441,7 +492,10 @@ export default function QuestionTray({
   const headSkip = skipFromHead(questions, view, currentQuestionId)
   const ownSkip = sectionsHaveOwnSkip(questions, view)
   const ownBoxIds = questionsWithOwnBox(questions, view)
-  const foldNotices = noticesAreFolded(noticesFoldedByPerson, questions.length > 0 || approvals.length > 0)
+  const questionOrApprovalWaiting = questions.length > 0 || approvals.length > 0
+  const foldNotices = sectionIsFolded(noticesFoldedByPerson, questionOrApprovalWaiting)
+  const foldLooseEnds = sectionIsFolded(looseEndsFoldedByPerson, questionOrApprovalWaiting)
+  const foldRemarks = sectionIsFolded(remarksFoldedByPerson, questionOrApprovalWaiting)
   const answeredCount = questions.filter((question) => answerTextOf(drafts[question.id]) !== '').length
   const bodyMaximumHeight =
     paneRoom === null
@@ -655,6 +709,17 @@ export default function QuestionTray({
             {headSkip.label}
           </button>
         )}
+        {trayOffersCloseAll(closeAllSteps) && (
+          <button
+            type="button"
+            className="bc-tray-link"
+            disabled={busy}
+            {...tooltip(closeAllHoverLabel(closeAllSteps))}
+            onClick={() => void closer.run(closeAllSteps)}
+          >
+            {closer.progress !== null ? closeProgressWords('Closing', closer.progress) : 'Close all'}
+          </button>
+        )}
         <button type="button" className="bc-tray-button" onClick={hide}>
           Hide <kbd className="bc-tray-key">esc</kbd>
         </button>
@@ -664,6 +729,15 @@ export default function QuestionTray({
         {/* Said out loud rather than swallowed. The parked calls below are still
             drawn, so this reports a degraded tray, not a dead one. */}
         {readError !== null && <p className="bc-tray-error">Couldn’t load this session’s questions: {readError}</p>}
+        {sessionBriefs.error !== null && <p className="bc-tray-error">Couldn’t load this chat’s loose ends: {sessionBriefs.error}</p>}
+        {orchestratorRemarks.error !== null && (
+          <p className="bc-tray-error">Couldn’t load the orchestrator’s remarks: {orchestratorRemarks.error}</p>
+        )}
+        {closer.report !== null && (
+          <p className="bc-tray-error" role="alert">
+            {closer.report}
+          </p>
+        )}
         {/* Approvals first: a parked tool call is frozen mid-turn right now. */}
         {approvals.map((hook) => (
           <div key={hook.requestId} data-tray-section="approval" className="bc-tray-approval">
@@ -671,20 +745,13 @@ export default function QuestionTray({
           </div>
         ))}
         {notices.length > 0 && (
-          <div className="bc-tray-notices">
-            <div className="bc-tray-fold">
-              <button
-                type="button"
-                className="bc-tray-fold-toggle"
-                aria-expanded={!foldNotices}
-                onClick={() => setNoticesFoldedByPerson(!foldNotices)}
-              >
-                <span className="bc-tray-fold-caret" aria-hidden>{foldNotices ? '▸' : '▾'}</span>
-                <b>{notices.length === 1 ? '1 notice' : `${notices.length} notices`}</b>
-                {foldNotices && (
-                  <span className="bc-tray-fold-words">{notices.map((notice) => notice.title).join(' · ')}</span>
-                )}
-              </button>
+          <TrayFold
+            className="bc-tray-notices"
+            folded={foldNotices}
+            onToggle={() => setNoticesFoldedByPerson(!foldNotices)}
+            countWords={notices.length === 1 ? '1 notice' : `${notices.length} notices`}
+            foldedWords={notices.map((notice) => notice.title).join(' · ')}
+            action={
               <button
                 type="button"
                 className="bc-tray-link"
@@ -693,34 +760,68 @@ export default function QuestionTray({
               >
                 Clear all
               </button>
-            </div>
-            {!foldNotices &&
-              notices.map((notice) => (
-                <div key={notice.id} className="bc-tray-notice" data-tray-section="notice">
-                  <span className={`bc-tray-notice-tag${notice.severity === SIGNAL_SEVERITY_WARN ? ' bc-tray-notice-tag-warn' : ''}`}>
-                    {notice.severity === SIGNAL_SEVERITY_WARN ? 'warn' : 'info'}
-                  </span>
-                  <div className="bc-tray-notice-words">
-                    <SignalInlineMarkdown text={notice.title} />
-                    {notice.body !== '' && (
-                      <div className="bc-tray-detail">
-                        <SignalBodyMarkdown text={notice.body} />
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="bc-tray-notice-clear"
-                    disabled={busy}
-                    aria-label={`Clear the notice: ${notice.title}`}
-                    title="Clear this notice"
-                    onClick={() => void clearNotices([notice.id])}
-                  >
-                    ✓
-                  </button>
+            }
+          >
+            {notices.map((notice) => (
+              <div key={notice.id} className="bc-tray-notice" data-tray-section="notice">
+                <span className={`bc-tray-notice-tag${notice.severity === SIGNAL_SEVERITY_WARN ? ' bc-tray-notice-tag-warn' : ''}`}>
+                  {notice.severity === SIGNAL_SEVERITY_WARN ? 'warn' : 'info'}
+                </span>
+                <div className="bc-tray-notice-words">
+                  <SignalInlineMarkdown text={notice.title} />
+                  {notice.body !== '' && (
+                    <div className="bc-tray-detail">
+                      <SignalBodyMarkdown text={notice.body} />
+                    </div>
+                  )}
                 </div>
-              ))}
-          </div>
+                <button
+                  type="button"
+                  className="bc-tray-notice-clear"
+                  disabled={busy}
+                  aria-label={`Clear the notice: ${notice.title}`}
+                  title="Clear this notice"
+                  onClick={() => void clearNotices([notice.id])}
+                >
+                  ✓
+                </button>
+              </div>
+            ))}
+          </TrayFold>
+        )}
+        {looseEnds.length > 0 && (
+          <TrayFold
+            className="bc-tray-loose-ends"
+            folded={foldLooseEnds}
+            onToggle={() => setLooseEndsFoldedByPerson(!foldLooseEnds)}
+            countWords={looseEnds.length === 1 ? '1 loose end' : `${looseEnds.length} loose ends`}
+            foldedWords={looseEnds.map((looseEnd) => looseEnd.text).join(' · ')}
+          >
+            {looseEnds.map((looseEnd) => (
+              <div key={looseEnd.id} className="bc-tray-loose-end" data-tray-section="loose_end">
+                <LooseEndRow
+                  looseEnd={looseEnd}
+                  answerLooseEnd={sessionBriefs.answerLooseEnd}
+                  dismissLooseEnd={sessionBriefs.dismissLooseEnd}
+                />
+              </div>
+            ))}
+          </TrayFold>
+        )}
+        {remarks.length > 0 && (
+          <TrayFold
+            className="bc-tray-remarks"
+            folded={foldRemarks}
+            onToggle={() => setRemarksFoldedByPerson(!foldRemarks)}
+            countWords={remarks.length === 1 ? '1 orchestrator remark' : `${remarks.length} orchestrator remarks`}
+            foldedWords={remarks.map((remark) => remark.text).join(' · ')}
+          >
+            {remarks.map((remark) => (
+              <div key={remark.id} className="bc-tray-remark" data-tray-section="remark">
+                <RemarkRow remark={remark} closeRemark={orchestratorRemarks.close} />
+              </div>
+            ))}
+          </TrayFold>
         )}
         {oneAtATime && (
           <div className="bc-tray-tabs" role="tablist" aria-label="Questions">
@@ -819,6 +920,41 @@ function WordsGoTo({
         ? 'this question'
         : `question ${questions.findIndex((question) => question.id === target.questionId) + 1}`
   return <span className="bc-tray-words-go">Your words below: {where} · </span>
+}
+
+/** A section of the tray that blocks nothing — notices, loose ends, remarks —
+ *  folded to one line of its count and its items' words, or open to its rows.
+ *  `action` sits at the end of the line, folded or not. */
+function TrayFold({
+  className,
+  folded,
+  onToggle,
+  countWords,
+  foldedWords,
+  action,
+  children,
+}: {
+  className: string
+  folded: boolean
+  onToggle: () => void
+  countWords: string
+  foldedWords: string
+  action?: ReactNode
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <div className={className}>
+      <div className="bc-tray-fold">
+        <button type="button" className="bc-tray-fold-toggle" aria-expanded={!folded} onClick={onToggle}>
+          <span className="bc-tray-fold-caret" aria-hidden>{folded ? '▸' : '▾'}</span>
+          <b>{countWords}</b>
+          {folded && <span className="bc-tray-fold-words">{foldedWords}</span>}
+        </button>
+        {action}
+      </div>
+      {!folded && children}
+    </div>
+  )
 }
 
 function PencilIcon(): JSX.Element {

@@ -10,7 +10,6 @@ import {
   composerPlaceholderFor,
   composerTargetFor,
   EMPTY_TRAY_ANSWER,
-  noticesAreFolded,
   noticesInOrderRaised,
   pickedChoicesAsSent,
   questionAfter,
@@ -20,6 +19,7 @@ import {
   questionsWithOwnBox,
   questionTakingNumberKeys,
   questionTrayViewFromStored,
+  sectionIsFolded,
   sectionsHaveOwnSkip,
   skipFromHead,
   TRANSCRIPT_ROOM_LEFT_BY_TRAY_PIXELS,
@@ -465,18 +465,33 @@ describe('skipping', () => {
   })
 })
 
-describe('the head line, notices and hiding', () => {
+describe('the head line, folds and hiding', () => {
+  const none = { questions: 0, notices: 0, approvals: 0, looseEnds: 0, remarks: 0 }
+
   it('counts by kind, and says nothing for one lone question', () => {
-    expect(trayHeadCounts({ questions: 1, notices: 0, approvals: 0 })).toEqual([])
-    expect(trayHeadCounts({ questions: 1, notices: 2, approvals: 0 })).toEqual(['1 question', '2 notices'])
-    expect(trayHeadCounts({ questions: 3, notices: 1, approvals: 1 })).toEqual(['1 approval', '3 questions', '1 notice'])
+    expect(trayHeadCounts({ ...none, questions: 1 })).toEqual([])
+    expect(trayHeadCounts({ ...none, questions: 1, notices: 2 })).toEqual(['1 question', '2 notices'])
+    expect(trayHeadCounts({ ...none, questions: 3, notices: 1, approvals: 1 })).toEqual(['1 approval', '3 questions', '1 notice'])
   })
 
-  it('folds notices beside a question, opens them alone, and obeys a click after that', () => {
-    expect(noticesAreFolded(null, true)).toBe(true)
-    expect(noticesAreFolded(null, false)).toBe(false)
-    expect(noticesAreFolded(false, true)).toBe(false)
-    expect(noticesAreFolded(true, false)).toBe(true)
+  it('counts the loose ends and remarks the chat card shows, after what blocks the session', () => {
+    expect(trayHeadCounts({ ...none, looseEnds: 1 })).toEqual(['1 loose end'])
+    // a lone question beside a loose end is counted: the line holds two kinds
+    expect(trayHeadCounts({ ...none, questions: 1, looseEnds: 2 })).toEqual(['1 question', '2 loose ends'])
+    expect(trayHeadCounts({ questions: 2, notices: 1, approvals: 1, looseEnds: 3, remarks: 1 })).toEqual([
+      '1 approval',
+      '2 questions',
+      '1 notice',
+      '3 loose ends',
+      '1 remark',
+    ])
+  })
+
+  it('folds a section that blocks nothing beside a question, opens it alone, and obeys a click after that', () => {
+    expect(sectionIsFolded(null, true)).toBe(true)
+    expect(sectionIsFolded(null, false)).toBe(false)
+    expect(sectionIsFolded(false, true)).toBe(false)
+    expect(sectionIsFolded(true, false)).toBe(true)
   })
 
   it('stays hidden until a question or approval arrives that was not there when it was hidden', () => {
@@ -541,6 +556,20 @@ describe('height and what is below', () => {
         { scrollTop: 0, clientHeight: 100 },
       ),
     ).toBe('↓ 1 more approval, 1 question, 1 notice below')
+  })
+
+  it('names loose ends and remarks below the fold', () => {
+    expect(
+      whatIsBelowTheFold(
+        [
+          { kind: 'question', topPixels: 0, bottomPixels: 80 },
+          { kind: 'loose_end', topPixels: 300, bottomPixels: 400 },
+          { kind: 'loose_end', topPixels: 400, bottomPixels: 500 },
+          { kind: 'remark', topPixels: 500, bottomPixels: 540 },
+        ],
+        { scrollTop: 0, clientHeight: 100 },
+      ),
+    ).toBe('↓ 2 more loose ends, 1 remark below')
   })
 
   it('does not count a question mostly in view as one more below', () => {

@@ -9,6 +9,9 @@ import {
 } from '@kayushkin/chat-core'
 import {
   backgroundSessionTypeLabel,
+  notificationPartOf,
+  questionPartOf,
+  requestsNewestFirst,
   sessionTypeOfRequest,
   signalSection,
 } from '../src/signalAttentionSections'
@@ -102,5 +105,54 @@ describe('sessionChipSignalShares', () => {
     const shares = sessionChipSignalShares(operator.requests, background.requests, 'autoworker-1')
     expect(shares.questionRequests).toEqual([])
     expect(shares.panelRequests.map(request => request.signals[0]!.id)).toEqual(['auto-note-1', 'auto-q'])
+  })
+})
+
+describe('a group split into what asks and what only reports', () => {
+  // One tool call can carry questions and notifications together; the signals page
+  // draws the questions on the chat's card and the notifications under To acknowledge.
+  const mixed = groupSignalsByRequest([
+    signal({ id: 'q1', request_id: 'req-mixed' }),
+    signal({ id: 'n1', request_id: 'req-mixed', kind: 'notification' }),
+    signal({ id: 'q2', request_id: 'req-mixed' }),
+  ])[0]!
+
+  it('keeps the request id and session on each part, and each signal in one part only', () => {
+    expect(questionPartOf(mixed)).toEqual({ ...mixed, signals: [mixed.signals[0], mixed.signals[2]] })
+    expect(notificationPartOf(mixed)).toEqual({ ...mixed, signals: [mixed.signals[1]] })
+  })
+
+  it('has no part for a kind the group does not hold', () => {
+    const [onlyQuestion] = groupSignalsByRequest([signal({ id: 'q', request_id: 'req-q' })])
+    const [onlyNotice] = groupSignalsByRequest([signal({ id: 'n', kind: 'notification' })])
+    expect(notificationPartOf(onlyQuestion!)).toBeNull()
+    expect(questionPartOf(onlyNotice!)).toBeNull()
+  })
+})
+
+describe('requestsNewestFirst', () => {
+  const at = (id: string, createdAt: string) => groupSignalsByRequest([signal({ id, kind: 'notification', created_at: createdAt })])[0]!
+
+  it('orders by the newest signal, as instants rather than text', () => {
+    const older = at('older', '2026-12-08T10:00:00Z')
+    // later by half a second, though as text "…00.5Z" sorts before "…00Z"
+    const fraction = at('fraction', '2026-12-08T10:00:00.5Z')
+    const newest = at('newest', '2026-12-08T11:00:00-01:00')
+    expect(requestsNewestFirst([older, fraction, newest]).map(request => request.signals[0]!.id)).toEqual([
+      'newest',
+      'fraction',
+      'older',
+    ])
+  })
+
+  it('keeps the given order for equal times and puts a time that does not parse last', () => {
+    const first = at('first', '2026-12-08T10:00:00Z')
+    const second = at('second', '2026-12-08T10:00:00Z')
+    const unknown = at('unknown', '')
+    expect(requestsNewestFirst([unknown, first, second]).map(request => request.signals[0]!.id)).toEqual([
+      'first',
+      'second',
+      'unknown',
+    ])
   })
 })

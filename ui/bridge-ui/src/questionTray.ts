@@ -442,23 +442,43 @@ function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
-/** The parts of the tray's head line after "Waiting on you". One lone
- *  question needs no count; anything more is counted by kind. */
-export function trayHeadCounts(counts: { questions: number; notices: number; approvals: number }): string[] {
-  if (counts.questions === 1 && counts.notices === 0 && counts.approvals === 0) return []
+/** How many of each kind the tray holds. Loose ends are what the chat's brief
+ *  found it left unanswered, and remarks are the orchestrator's on it: the same
+ *  items the chat's card on the signals page shows. */
+export interface TrayCounts {
+  questions: number
+  notices: number
+  approvals: number
+  looseEnds: number
+  remarks: number
+}
+
+/** Each kind's count in words, in the order the tray names them: what blocks the
+ *  session first. */
+function countsInWords(counts: TrayCounts): string[] {
   const parts: string[] = []
   if (counts.approvals > 0) parts.push(counted(counts.approvals, 'approval', 'approvals'))
   if (counts.questions > 0) parts.push(counted(counts.questions, 'question', 'questions'))
   if (counts.notices > 0) parts.push(counted(counts.notices, 'notice', 'notices'))
+  if (counts.looseEnds > 0) parts.push(counted(counts.looseEnds, 'loose end', 'loose ends'))
+  if (counts.remarks > 0) parts.push(counted(counts.remarks, 'remark', 'remarks'))
   return parts
 }
 
-/** Whether the notices are folded to their one line. A person's own click
- *  decides once they have clicked. Until then they start folded when a
- *  question or an approval is also waiting, so that gets the room, and open
- *  when notices are all there is. */
-export function noticesAreFolded(personFolded: boolean | null, somethingElseIsWaiting: boolean): boolean {
-  return personFolded ?? somethingElseIsWaiting
+/** The parts of the tray's head line after "Waiting on you". One lone
+ *  question needs no count; anything more is counted by kind. */
+export function trayHeadCounts(counts: TrayCounts): string[] {
+  const onlyOneQuestion =
+    counts.questions === 1 && counts.notices === 0 && counts.approvals === 0 && counts.looseEnds === 0 && counts.remarks === 0
+  return onlyOneQuestion ? [] : countsInWords(counts)
+}
+
+/** Whether a section that blocks nothing — the notices, the loose ends, the
+ *  remarks — is folded to its one line. A person's own click decides once they
+ *  have clicked. Until then it starts folded when a question or an approval is
+ *  waiting, so that gets the room, and open when nothing blocks the session. */
+export function sectionIsFolded(personFolded: boolean | null, questionOrApprovalWaiting: boolean): boolean {
+  return personFolded ?? questionOrApprovalWaiting
 }
 
 /** Whether the tray stays folded to its one line. It was hidden with certain
@@ -509,7 +529,7 @@ export function trayBodyMaximumHeightPixels({
 
 /** One section of the tray's body, measured from the top of what scrolls. */
 export interface TraySectionExtent {
-  kind: 'question' | 'notice' | 'approval'
+  kind: 'question' | 'notice' | 'approval' | 'loose_end' | 'remark'
   topPixels: number
   bottomPixels: number
 }
@@ -537,10 +557,13 @@ export function whatIsBelowTheFold(
   const below = pastTheFold.filter((section) => section.topPixels > fold - SECTION_SHOWING_ONLY_ITS_TITLE_PIXELS)
   if (below.length === 0) return '↓ the rest is below'
   const count = (kind: TraySectionExtent['kind']): number => below.filter((section) => section.kind === kind).length
-  const parts: string[] = []
-  if (count('approval') > 0) parts.push(counted(count('approval'), 'approval', 'approvals'))
-  if (count('question') > 0) parts.push(counted(count('question'), 'question', 'questions'))
-  if (count('notice') > 0) parts.push(counted(count('notice'), 'notice', 'notices'))
+  const parts = countsInWords({
+    approvals: count('approval'),
+    questions: count('question'),
+    notices: count('notice'),
+    looseEnds: count('loose_end'),
+    remarks: count('remark'),
+  })
   const [first, ...rest] = parts as [string, ...string[]]
   const firstWithMore = first.replace(/^(\d+) /, '$1 more ')
   return `↓ ${[firstWithMore, ...rest].join(', ')} below`

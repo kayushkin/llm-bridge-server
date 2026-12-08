@@ -1525,6 +1525,10 @@
 }
 .bc-tray-notice-clear:hover { border-color: var(--accent); color: var(--accent); }
 .bc-tray-notice-clear:disabled { opacity: 0.45; cursor: default; }
+/* A loose end or an orchestrator remark: the signals page's own row
+   (LooseEndRow, RemarkRow), set in the tray as a notice is. */
+.bc-tray-loose-end,
+.bc-tray-remark { padding: 6px 10px; border-bottom: 1px dashed var(--border); }
 /* A question's or notice's words show in full. The tray body, capped at about half
    the pane, is the one thing that scrolls: a box of its own here showed two lines
    and a scrollbar inside a body that scrolls as well. A code block too wide for

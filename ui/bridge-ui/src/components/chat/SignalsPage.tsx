@@ -1,20 +1,30 @@
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react'
 import { openLooseEnds, useOpenSignalsByAttention, useSessionBriefs, useSessionNames, type Signal, type SignalRequest } from '@kayushkin/chat-core'
 import { chatBriefSections } from '../../chatBriefSections'
+import {
+  closeAllOffered,
+  closeProgressWords,
+  closeStepsSummary,
+  stepsAcknowledgingNotifications,
+  type CloseStep,
+} from '../../closeOpenItems'
 import { ChatBriefCardView, useOrchestratorRemarks } from './ChatBriefCards'
 import { SignalRequestCard } from './SignalCard'
 import { RefChip } from './RefChip'
 import { backgroundSessionTypeLabel, sessionTypeOfRequest, signalSection } from '../../signalAttentionSections'
+import { tooltip } from '../../tooltip'
 import { timeAgo } from '../../utils'
+import { useCloseInOrder, type CloseInOrderState } from './useCloseInOrder'
 import styles from './Chat.module.css'
 import { PeerMessagesNeedingYou, useWaitingPeerMessages } from '../PeerMessageCards'
 import { withoutPeerMessageSignals } from '../../peerMessages'
 import { ConnectedServersPeerMessages, useConnectedServerWaitingCounts } from './ConnectedServersPeerMessages'
 
-/** How many background cards the open background section draws at a time. There
- *  were 319 on 2026-10-20, nearly all notifications with a markdown body, and
- *  drawing them all at once froze the page for over a second. */
-const BACKGROUND_PAGE_SIZE = 50
+/** How many cards To acknowledge and the open background section each draw at a
+ *  time. There were 319 background cards on 2026-10-20, nearly all notifications
+ *  with a markdown body, and drawing them all at once froze the page for over a
+ *  second. */
+const CARDS_DRAWN_AT_A_TIME = 50
 
 /**
  * Every open signal on a page of its own — the sidebar's "Needs you", opened out
@@ -29,9 +39,11 @@ const BACKGROUND_PAGE_SIZE = 50
  *
  * Same read and same split as the sidebar (`useOpenSignalsByAttention()`), so the two
  * share one cache entry and a card answered here leaves the sidebar count too. "Needs
- * you" is the operator's (interactive and herald sessions); background agents'
- * signals follow in a collapsed section of their own, with their own count, whose
- * cards are drawn only once it is opened.
+ * you" is the operator's (interactive and herald sessions): a card per chat holding
+ * what asks for an answer, the questions of chats with no brief, and every
+ * notification under To acknowledge, newest first, with Acknowledge all. Background
+ * agents' signals follow in a collapsed section of their own, with their own count
+ * and Acknowledge all, whose cards are drawn only once it is opened.
  */
 export default function SignalsPage({
   onSelectSession,
@@ -53,39 +65,43 @@ export default function SignalsPage({
   // Each chat's brief, the orchestrator's remarks on it and its open signals
   // are drawn as one card; the lists below hold only what no card drew.
   const sessionBriefs = useSessionBriefs()
-  const orchestratorRemarks = useOrchestratorRemarks()
+  const orchestratorRemarks = useOrchestratorRemarks({ closedFrom: 'on the signals page' })
   const chats = useMemo(
     () => chatBriefSections(sessionBriefs.briefs, operatorQuestions.requests, orchestratorRemarks.remarks),
     [sessionBriefs.briefs, operatorQuestions.requests, orchestratorRemarks.remarks],
   )
   const [quietChatsOpen, setQuietChatsOpen] = useState(false)
-  const needsYou = useMemo(() => {
-    const outside = new Set(chats.requestsOutsideCards)
-    const signalsOutside = new Set(chats.requestsOutsideCards.flatMap(request => request.signals))
-    return signalSection({
-      requests: operatorQuestions.requests.filter(request => outside.has(request)),
-      signals: operatorQuestions.signals.filter(signal => signalsOutside.has(signal)),
-    })
-  }, [operatorQuestions, chats.requestsOutsideCards])
+  const questionsOutsideCards = chats.questionRequestsOutsideCards
+  const toAcknowledge = chats.notificationsToAcknowledge
+  const toAcknowledgeSteps = useMemo(() => stepsAcknowledgingNotifications(toAcknowledge), [toAcknowledge])
+  const acknowledgeAll = useCloseInOrder('on the signals page')
+  const [toAcknowledgeShown, setToAcknowledgeShown] = useState(CARDS_DRAWN_AT_A_TIME)
   const chatsWaitingCount = chats.waiting.reduce((sum, card) => sum + card.waitingCount, 0)
+  const questionsOutsideCardsCount = questionsOutsideCards.reduce((sum, request) => sum + request.signals.length, 0)
   const peerMessages = useWaitingPeerMessages()
   // What waits on each connected server this one administers, by connection id.
   const { total: connectedServerWaitingCount, report: reportConnectedServerWaiting } = useConnectedServerWaitingCounts()
   const backgroundSection = useMemo(() => signalSection(background), [background])
+  const backgroundAcknowledgeSteps = useMemo(
+    () => stepsAcknowledgingNotifications(backgroundSection.requests),
+    [backgroundSection],
+  )
+  const acknowledgeAllBackground = useCloseInOrder('on the signals page')
   const sessionIds = useMemo(
     () => [
-      ...needsYou.requests.map(request => request.sessionId),
+      ...questionsOutsideCards.map(request => request.sessionId),
+      ...toAcknowledge.map(request => request.sessionId),
       ...backgroundSection.requests.map(request => request.sessionId),
       ...sessionBriefs.briefs.map(brief => brief.sessionId),
     ],
-    [needsYou, backgroundSection, sessionBriefs.briefs],
+    [questionsOutsideCards, toAcknowledge, backgroundSection, sessionBriefs.briefs],
   )
   const sessionName = useSessionNames(sessionIds)
 
   // A shut <details> still mounts its children, so the background cards are drawn
   // only once the section is opened, and then a page at a time.
   const [backgroundOpen, setBackgroundOpen] = useState(false)
-  const [backgroundShown, setBackgroundShown] = useState(BACKGROUND_PAGE_SIZE)
+  const [backgroundShown, setBackgroundShown] = useState(CARDS_DRAWN_AT_A_TIME)
 
   const renderRequest = (request: SignalRequest) => (
     <SignalsPageRequest
@@ -110,7 +126,9 @@ export default function SignalsPage({
     <div className={styles.signalsPage} role="region" aria-label="Signals needing you">
       <div className={styles.signalsPageHeader}>
         <h2 className={styles.signalsPageTitle}>Needs you</h2>
-        <span className={styles.inboxCount}>{chatsWaitingCount + needsYou.signalCount + peerMessages.waiting.length + connectedServerWaitingCount}</span>
+        <span className={styles.inboxCount}>
+          {chatsWaitingCount + questionsOutsideCardsCount + toAcknowledgeSteps.length + peerMessages.waiting.length + connectedServerWaitingCount}
+        </span>
         <span className={styles.signalsPageSpacer} />
         <button
           type="button"
@@ -132,7 +150,7 @@ export default function SignalsPage({
         {!available && (
           <p className={styles.signalsPageEmpty}>This bridge server has no signals route.</p>
         )}
-        {available && error === null && !loading && chats.waiting.length === 0 && needsYou.requests.length === 0 && peerMessages.waiting.length === 0 && connectedServerWaitingCount === 0 && (
+        {available && error === null && !loading && chats.waiting.length === 0 && questionsOutsideCards.length === 0 && toAcknowledge.length === 0 && peerMessages.waiting.length === 0 && connectedServerWaitingCount === 0 && (
           <p className={styles.signalsPageEmpty}>Nothing is waiting on you.</p>
         )}
 
@@ -182,18 +200,43 @@ export default function SignalsPage({
           </section>
         )}
 
-        {needsYou.questionRequests.length > 0 && (
+        {questionsOutsideCards.length > 0 && (
           <section className={styles.signalsPageSection}>
-            <h3 className={styles.signalsPageSectionTitle}>Questions · {needsYou.questionRequests.length}</h3>
-            {needsYou.questionRequests.map(renderRequest)}
+            <h3 className={styles.signalsPageSectionTitle}>Questions · {questionsOutsideCards.length}</h3>
+            {questionsOutsideCards.map(renderRequest)}
           </section>
         )}
-        {needsYou.notificationRequests.length > 0 && (
-          <section className={styles.signalsPageSection}>
-            <h3 className={styles.signalsPageSectionTitle}>
-              Notifications · {needsYou.notificationRequests.length}
-            </h3>
-            {needsYou.notificationRequests.map(renderRequest)}
+
+        {/* Every notification of the operator's chats, newest first: taken off the
+            chat cards and out of Questions, so those hold only what asks for an
+            answer. A card counts its own and its Close all acknowledges them. */}
+        {toAcknowledge.length > 0 && (
+          <section className={styles.signalsPageSection} aria-label="To acknowledge">
+            <div className={styles.signalsPageSectionHead}>
+              <h3 className={styles.signalsPageSectionTitle}>
+                To acknowledge · {toAcknowledgeSteps.length}
+                <span className={styles.signalsPageBackgroundNote}> — notices from your chats, newest first</span>
+              </h3>
+              {closeAllOffered(toAcknowledgeSteps) && (
+                <AcknowledgeAllButton steps={toAcknowledgeSteps} closer={acknowledgeAll} />
+              )}
+            </div>
+            {acknowledgeAll.report !== null && (
+              <p className={styles.bulkCloseReport} role="alert">
+                {acknowledgeAll.report}
+              </p>
+            )}
+            {toAcknowledge.slice(0, toAcknowledgeShown).map(renderRequest)}
+            {toAcknowledge.length > toAcknowledgeShown && (
+              <button
+                type="button"
+                className="bc-ctrl-btn"
+                onClick={() => setToAcknowledgeShown(shown => shown + CARDS_DRAWN_AT_A_TIME)}
+              >
+                Show {Math.min(CARDS_DRAWN_AT_A_TIME, toAcknowledge.length - toAcknowledgeShown)} more of{' '}
+                {toAcknowledge.length - toAcknowledgeShown}
+              </button>
+            )}
           </section>
         )}
 
@@ -205,7 +248,7 @@ export default function SignalsPage({
           >
             <summary className={styles.signalsPageBackgroundSummary}>
               Other chats · {chats.quiet.length}
-              <span className={styles.signalsPageBackgroundNote}> — nothing waiting on you; their goals and what they changed</span>
+              <span className={styles.signalsPageBackgroundNote}> — nothing to answer; their goals and what they changed</span>
             </summary>
             {quietChatsOpen && (
               <section className={styles.signalsPageSection}>
@@ -242,6 +285,21 @@ export default function SignalsPage({
                 needing you
               </span>
             </summary>
+            {backgroundOpen && closeAllOffered(backgroundAcknowledgeSteps) && (
+              <section className={styles.signalsPageSection} aria-label="Background notices">
+                <div className={styles.signalsPageSectionHead}>
+                  <span className={styles.signalsPageBackgroundNote}>
+                    {backgroundAcknowledgeSteps.length} notices from background agents
+                  </span>
+                  <AcknowledgeAllButton steps={backgroundAcknowledgeSteps} closer={acknowledgeAllBackground} />
+                </div>
+                {acknowledgeAllBackground.report !== null && (
+                  <p className={styles.bulkCloseReport} role="alert">
+                    {acknowledgeAllBackground.report}
+                  </p>
+                )}
+              </section>
+            )}
             {backgroundOpen && backgroundQuestions.length > 0 && (
               <section className={styles.signalsPageSection}>
                 <h3 className={styles.signalsPageSectionTitle}>
@@ -262,15 +320,31 @@ export default function SignalsPage({
               <button
                 type="button"
                 className="bc-ctrl-btn"
-                onClick={() => setBackgroundShown(shown => shown + BACKGROUND_PAGE_SIZE)}
+                onClick={() => setBackgroundShown(shown => shown + CARDS_DRAWN_AT_A_TIME)}
               >
-                Show {Math.min(BACKGROUND_PAGE_SIZE, backgroundHidden)} more of {backgroundHidden}
+                Show {Math.min(CARDS_DRAWN_AT_A_TIME, backgroundHidden)} more of {backgroundHidden}
               </button>
             )}
           </details>
         )}
       </div>
     </div>
+  )
+}
+
+/** Acknowledge all: acknowledges every notice in `steps`, one at a time, and stops at
+ *  the first refusal, which the section then shows under its title. */
+function AcknowledgeAllButton({ steps, closer }: { steps: readonly CloseStep[]; closer: CloseInOrderState }) {
+  return (
+    <button
+      type="button"
+      className={`bc-ctrl-btn ${styles.bulkCloseButton}`}
+      disabled={closer.progress !== null}
+      {...tooltip(`Acknowledges ${closeStepsSummary(steps)}. Stops at the first that fails.`)}
+      onClick={() => void closer.run(steps)}
+    >
+      {closer.progress !== null ? closeProgressWords('Acknowledging', closer.progress) : 'Acknowledge all'}
+    </button>
   )
 }
 
