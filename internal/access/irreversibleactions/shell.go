@@ -61,7 +61,8 @@ func parseShellLine(command, directory, home string, remote bool) (shellLine, er
 		case splitter.AtomUnparseable:
 			return shellLine{}, fmt.Errorf("%w: %s", ErrCommandUnparseable, atom.Reason)
 		case splitter.AtomReadRedirect:
-			line.reads = append(line.reads, shellRead{target: atom.Target, directory: directory, captured: atom.InCommandSubstitution})
+			target := substituteVariables(atom.Target, line.variables)
+			line.reads = append(line.reads, shellRead{target: target, directory: directory, captured: atom.InCommandSubstitution})
 		case splitter.AtomRedirect:
 			// A write redirect replaces a file's contents. Like the Write
 			// tool, that is ordinary work, not one of the actions this
@@ -86,7 +87,7 @@ func (line *shellLine) addCall(atom splitter.Atom, directory, home string, remot
 	}
 	switch path.Base(argv[0]) {
 	case "cd", "pushd":
-		return changedDirectory(argv, directory, home), nil
+		return changedDirectory(argv, line.variables, directory, home), nil
 	case "popd":
 		return "", nil
 	case "ssh":
@@ -176,11 +177,11 @@ func substituteVariables(word string, variables map[string]string) string {
 	})
 }
 
-func changedDirectory(argv []string, directory, home string) string {
+func changedDirectory(argv []string, variables map[string]string, directory, home string) string {
 	if len(argv) == 1 {
 		return home
 	}
-	target := argv[len(argv)-1]
+	target := substituteVariables(argv[len(argv)-1], variables)
 	if target == "-" {
 		return ""
 	}

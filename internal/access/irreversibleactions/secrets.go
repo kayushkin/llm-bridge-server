@@ -142,6 +142,7 @@ func (c *Classifier) classifySecretRead(command shellCommand, home string) []Fin
 	}
 	var findings []Finding
 	for _, operand := range operandsOf(args, nil) {
+		operand = substituteVariables(operand, command.variables)
 		if c.isSecretPath(operand, command.directory, home) {
 			findings = append(findings, newFinding(rule, command.line, operand))
 		}
@@ -172,6 +173,7 @@ func (c *Classifier) classifySecretUpload(command shellCommand, home string) []F
 		case strings.Contains(arg, "=@"):
 			_, file, _ = strings.Cut(arg, "=@")
 		}
+		file = substituteVariables(file, command.variables)
 		if file != "" && c.isSecretPath(file, command.directory, home) {
 			findings = append(findings, newFinding(RuleSecretFileUpload, command.line, file))
 		}
