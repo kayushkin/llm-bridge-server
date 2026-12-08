@@ -405,6 +405,9 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	if c.KeepAwakeGraceMinutes > 0 {
 		seeds[SettingKeepAwakeGraceMinutes] = strconv.Itoa(c.KeepAwakeGraceMinutes)
 	}
+	if c.ConversationArchiveUntouchedDays > 0 {
+		seeds[SettingConversationArchiveUntouchedDays] = strconv.Itoa(c.ConversationArchiveUntouchedDays)
+	}
 	if c.SessionHostHoldSessions {
 		seeds[SettingSessionHostHoldSessions] = "true"
 	}
