@@ -85,6 +85,27 @@ func TestRecorderLeavesOutAMessageAddress(t *testing.T) {
 	}
 }
 
+func TestRecorderNamesAMessageSendingToolOnlyWhenTheSettingDoes(t *testing.T) {
+	input, err := json.Marshal(map[string]string{"room": "made-up-room", "text": "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := prehookanswers.Payload{ToolName: "mcp__chat__send", ToolInput: input, ToolUseID: "toolu_test", CWD: "/work/app"}
+
+	logged := captureLog(t)
+	recordingService(t, map[string]string{recordOn: "true"}).recordIrreversibleActions("br_test", nil, payload)
+	if logged.Len() != 0 {
+		t.Fatalf("logged a tool no setting names: %q", logged.String())
+	}
+	recordingService(t, map[string]string{
+		recordOn: "true",
+		"LLMBRIDGE_IRREVERSIBLE_ACTIONS_MESSAGE_SENDING_TOOL_NAMES": "mcp__chat__send",
+	}).recordIrreversibleActions("br_test", nil, payload)
+	if line := logged.String(); !strings.Contains(line, "rule=message_sending_tool category=message_to_people") {
+		t.Fatalf("log line = %q", line)
+	}
+}
+
 func TestRecorderSaysWhenItCannotJudge(t *testing.T) {
 	logged := captureLog(t)
 	service := recordingService(t, map[string]string{recordOn: "true"})
