@@ -100,10 +100,16 @@ BACKUP_CHAT_LINKS_DROPIN=""
 # The job programs (scripts/job-programs.txt) go into ~/bin with the server,
 # since each calls the server's routes. The ones they replace are kept here,
 # and a rollback puts them back and removes any this run added.
-PROGRAMS_LIST="$REPO_DIR/scripts/job-programs.txt"
+# Both lists are copied into the build folder before anything is built, and
+# the build and the install read only those copies: the clone can move to a
+# newer commit while the deploy waits for sessions, and on 2026-12-08 the
+# install read a list one program longer than the build had, and rolled back.
+PROGRAMS_LIST="$BUILD_DIR/job-programs.txt"
+cp "$REPO_DIR/scripts/job-programs.txt" "$PROGRAMS_LIST"
 # The job scripts (scripts/job-scripts.txt) go into the same folder, copied
 # from this commit, and are kept and put back the same way.
-SCRIPTS_LIST="$REPO_DIR/scripts/job-scripts.txt"
+SCRIPTS_LIST="$BUILD_DIR/job-scripts.txt"
+cp "$REPO_DIR/scripts/job-scripts.txt" "$SCRIPTS_LIST"
 PROGRAMS_DIR="$HOME/bin"
 PROGRAMS_BACKUP_DIR="$HOME/.cache/llm-bridge-programs.backup-$STAMP"
 PROGRAMS_INSTALLED=""
