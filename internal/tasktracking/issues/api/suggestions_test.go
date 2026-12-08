@@ -21,8 +21,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuecontent"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/llmbridge"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/modeloperations"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/principalstore"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/suggestiongeneration"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -43,7 +43,7 @@ type submittedSuggestionOperation struct {
 	operationID string
 }
 
-func (f *fakeSuggestionOperations) ModelRole() string {
+func (f *fakeSuggestionOperations) SuggestionModelRole() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.modelRole
@@ -151,6 +151,13 @@ const (
 
 func newSuggestionHandler(t *testing.T) (http.Handler, *fakeGrantStore, *fakeNoteboard, *fakeSuggestionOperations, *sql.DB) {
 	t.Helper()
+	return newSuggestionHandlerWith(t, func(*api.API) {})
+}
+
+// newSuggestionHandlerWith is newSuggestionHandler with configure run on the
+// API before its handler is built.
+func newSuggestionHandlerWith(t *testing.T, configure func(*api.API)) (http.Handler, *fakeGrantStore, *fakeNoteboard, *fakeSuggestionOperations, *sql.DB) {
+	t.Helper()
 	grants := &fakeGrantStore{grantsByPrincipal: map[string][]grantstore.BoardGrant{}}
 	grantServer := httptest.NewServer(grants.handler())
 	t.Cleanup(grantServer.Close)
@@ -170,8 +177,9 @@ func newSuggestionHandler(t *testing.T) (http.Handler, *fakeGrantStore, *fakeNot
 	t.Cleanup(a.WaitForMessageTriggers)
 	a.SetPrincipalEnforcement(api.PrincipalEnforcement{Grants: grantstore.New(grantServer.URL, "grant-store-token")})
 	operations := &fakeSuggestionOperations{modelRole: suggestionRole, receipts: map[string]msg.OperationReceipt{}}
-	a.SetSuggestionGeneration(operations)
+	a.SetModelOperations(operations)
 	a.SetCardContentLocker(fakeCardContentLocker{content: content})
+	configure(a)
 	return callerFromTestHeaders(a.Handler()), grants, content, operations, pool
 }
 
@@ -423,7 +431,7 @@ func TestAnOperationThatFailsOrWritesTheWrongShapeFailsTheSuggestion(t *testing.
 
 	// A refused submission is a failed suggestion that says why.
 	f.operations.succeed(t, next.OperationID, msg.LLMCompletionResult{Parsed: json.RawMessage(`{"text":"second"}`)})
-	f.operations.refusal = &suggestiongeneration.Refusal{Status: 403, Code: "organization_not_allowed", Message: "the caller may not spend this organization's budget"}
+	f.operations.refusal = &modeloperations.Refusal{Status: 403, Code: "organization_not_allowed", Message: "the caller may not spend this organization's budget"}
 	_, w := f.ask(asPrincipal(activePrincipal), f.cardID, model.SuggestionChecklist, 403)
 	var refused struct {
 		Code       string           `json:"code"`

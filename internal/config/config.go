@@ -34,6 +34,15 @@ type Config struct {
 	IssuesSupportRoutingEnabled bool
 	// IssuesSLAEnabled seeds issues.sla.enabled.
 	IssuesSLAEnabled bool
+	// IssuesClassificationLearningEnabled,
+	// IssuesClassificationPromotionEnabled and
+	// IssuesSupportIntelligenceEnabled seed
+	// issues.classification_learning.enabled,
+	// issues.classification_learning.promotion_enabled and
+	// issues.support_intelligence.enabled.
+	IssuesClassificationLearningEnabled  bool
+	IssuesClassificationPromotionEnabled bool
+	IssuesSupportIntelligenceEnabled     bool
 	// MailTicketIntakeEnabled, MailReplyDraftsEnabled and MailOutboundEnabled
 	// seed mail.ticket_intake.enabled, mail.reply_drafts.enabled and
 	// mail.outbound.enabled.
@@ -417,6 +426,9 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		IssuesSuggestionsModelRole:            settings.ModelRole(SettingIssuesSuggestionsModelRole),
 		IssuesSupportRoutingEnabled:           settings.Boolean(SettingIssuesSupportRoutingEnabled),
 		IssuesSLAEnabled:                      settings.Boolean(SettingIssuesSLAEnabled),
+		IssuesClassificationLearningEnabled:   settings.Boolean(SettingIssuesClassificationLearningEnabled),
+		IssuesClassificationPromotionEnabled:  settings.Boolean(SettingIssuesClassificationPromotionEnabled),
+		IssuesSupportIntelligenceEnabled:      settings.Boolean(SettingIssuesSupportIntelligenceEnabled),
 		MailTicketIntakeEnabled:               settings.Boolean(SettingMailTicketIntakeEnabled),
 		MailReplyDraftsEnabled:                settings.Boolean(SettingMailReplyDraftsEnabled),
 		MailOutboundEnabled:                   settings.Boolean(SettingMailOutboundEnabled),

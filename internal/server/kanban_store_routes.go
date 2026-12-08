@@ -100,7 +100,7 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 	api.SetFileStore(kanbanFileStore{server: s})
 	// A suggestion is written by an operation of this server and accepted
 	// under a lock on the card's content, which the same module keeps.
-	api.SetSuggestionGeneration(issuesSuggestionOperations{server: s})
+	api.SetModelOperations(issuesModelOperations{server: s})
 	api.SetCardContentLocker(content)
 	// Support duty and routing answer only while their stored setting is
 	// on, read at each request so the switch takes effect at once.
@@ -113,6 +113,20 @@ func (s *Server) EnableIssues(store *issuesdb.Store, owners KanbanStoreOwners) {
 	api.SetSLA(issuesapi.Switch{
 		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSLAEnabled) },
 		SettingName: config.SettingIssuesSLAEnabled,
+	})
+	// Classification learning, promotion with replay, and support
+	// intelligence likewise: each off until its stored setting is on.
+	api.SetClassificationLearning(issuesapi.Switch{
+		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesClassificationLearningEnabled) },
+		SettingName: config.SettingIssuesClassificationLearningEnabled,
+	})
+	api.SetClassificationPromotion(issuesapi.Switch{
+		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesClassificationPromotionEnabled) },
+		SettingName: config.SettingIssuesClassificationPromotionEnabled,
+	})
+	api.SetSupportIntelligence(issuesapi.Switch{
+		Enabled:     func() bool { return s.settings.Boolean(config.SettingIssuesSupportIntelligenceEnabled) },
+		SettingName: config.SettingIssuesSupportIntelligenceEnabled,
 	})
 	if owners.MessageTriggersEnabled {
 		api.SetMessageSender(issuesmultichat.NewInProcess(inprocesshttp.BaseURL, s.multichatInProcessClient(60*time.Second)))

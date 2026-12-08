@@ -15,8 +15,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/db"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuecontent"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/modeloperations"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/principalstore"
-	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/suggestiongeneration"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -38,10 +38,10 @@ import (
 // gate has already held the caller to edit access on every board the card
 // sits on, read from grant-store for this request.
 
-// SetSuggestionGeneration joins the API to the operations that write
-// suggestions.
-func (a *API) SetSuggestionGeneration(operations suggestiongeneration.Operations) {
-	a.suggestionOperations = operations
+// SetModelOperations joins the API to the operations that run a model:
+// suggestions, classification evaluations and replays.
+func (a *API) SetModelOperations(operations modeloperations.Operations) {
+	a.modelOperations = operations
 }
 
 // SetCardContentLocker joins the API to the lock an acceptance takes on a
@@ -159,11 +159,11 @@ func (a *API) createSuggestion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, fmt.Sprintf("kind %q is not one of %v (GET /suggestion-kinds)", request.Kind, model.SuggestionKinds))
 		return
 	}
-	if a.suggestionOperations == nil {
+	if a.modelOperations == nil {
 		writeSuggestionError(w, 503, "suggestion_generation_not_configured", "this server has no operations service joined to issues, so no suggestion can be written", nil)
 		return
 	}
-	modelRole := a.suggestionOperations.ModelRole()
+	modelRole := a.modelOperations.SuggestionModelRole()
 	if modelRole == "" {
 		writeSuggestionError(w, 503, "suggestion_generation_off", "suggestions are switched off: issues.suggestions.model_role names no model-store role", nil)
 		return
@@ -236,12 +236,12 @@ func (a *API) createSuggestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	intent.IdempotencyKey = suggestionOperationIdempotencyPrefix + suggestion.ID
-	receipt, err := a.suggestionOperations.Submit(r.Context(), requestedBy, intent)
+	receipt, err := a.modelOperations.Submit(r.Context(), requestedBy, intent)
 	if err != nil {
 		// A refused or failed submission is a suggestion that failed, kept
 		// with its reason. Asking again makes a new one.
 		status, code, message := 502, "operation_not_submitted", err.Error()
-		var refused *suggestiongeneration.Refusal
+		var refused *modeloperations.Refusal
 		if errors.As(err, &refused) {
 			status, code, message = refused.Status, refused.Code, refused.Message
 		}
@@ -316,7 +316,7 @@ func suggestionPrompt(item issuecontent.Item, notes []model.CardNote) string {
 // afterwards. One whose operation still runs, and one in any other state, is
 // answered unchanged. An error is the operation that could not be read.
 func (a *API) settleGeneratingSuggestion(ctx context.Context, suggestion *model.Suggestion) (*model.Suggestion, error) {
-	if suggestion.State != model.SuggestionGenerating || a.suggestionOperations == nil {
+	if suggestion.State != model.SuggestionGenerating || a.modelOperations == nil {
 		return suggestion, nil
 	}
 	if suggestion.OperationID == "" {
@@ -326,7 +326,7 @@ func (a *API) settleGeneratingSuggestion(ctx context.Context, suggestion *model.
 		return a.store.FailSuggestion(suggestion.ID, "operation_not_recorded",
 			"no operation was recorded for this suggestion: the request that asked for it was cut off before its operation was submitted or recorded")
 	}
-	receipt, err := a.suggestionOperations.Read(ctx, suggestion.OperationID)
+	receipt, err := a.modelOperations.Read(ctx, suggestion.OperationID)
 	if err != nil {
 		return suggestion, err
 	}

@@ -387,16 +387,15 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	if c.KeepAwakeEnabled {
 		seeds[SettingKeepAwakeEnabled] = "true"
 	}
-	if c.IssuesSupportRoutingEnabled {
-		seeds[SettingIssuesSupportRoutingEnabled] = "true"
-	}
-	if c.IssuesSLAEnabled {
-		seeds[SettingIssuesSLAEnabled] = "true"
-	}
 	for key, enabled := range map[string]bool{
-		SettingMailTicketIntakeEnabled: c.MailTicketIntakeEnabled,
-		SettingMailReplyDraftsEnabled:  c.MailReplyDraftsEnabled,
-		SettingMailOutboundEnabled:     c.MailOutboundEnabled,
+		SettingIssuesSupportRoutingEnabled:          c.IssuesSupportRoutingEnabled,
+		SettingIssuesSLAEnabled:                     c.IssuesSLAEnabled,
+		SettingIssuesClassificationLearningEnabled:  c.IssuesClassificationLearningEnabled,
+		SettingIssuesClassificationPromotionEnabled: c.IssuesClassificationPromotionEnabled,
+		SettingIssuesSupportIntelligenceEnabled:     c.IssuesSupportIntelligenceEnabled,
+		SettingMailTicketIntakeEnabled:              c.MailTicketIntakeEnabled,
+		SettingMailReplyDraftsEnabled:               c.MailReplyDraftsEnabled,
+		SettingMailOutboundEnabled:                  c.MailOutboundEnabled,
 	} {
 		if enabled {
 			seeds[key] = "true"
