@@ -271,6 +271,15 @@ func buildTypes() []ReferenceType {
 			Access:     AccessByGrant,
 		},
 		{
+			Type: "goal", Service: "project-store", Glyph: "🎯",
+			Description: "A goal of a project: something wanted that finishes, and how to tell it is reached.",
+			Get:         "/goals/{id}", IDPatterns: []string{`goal_\d{6,}`},
+			LabelField: "statement",
+			Summary:    []SummaryField{text("state", "State"), text("done_when", "Done when"), seconds("target_at", "Target"), text("project_id", "Project")},
+			Page:       "/?view=projects&project={data.project_id}",
+			Access:     AccessByGrant,
+		},
+		{
 			Type: "principal", Service: "principal-store", Glyph: "🔑",
 			Description: "Someone or something that signs in, holds grants or is assigned work.",
 			Search:      "/principals?q=", Get: "/principals/{id}", IDPatterns: []string{PrincipalIDPattern},

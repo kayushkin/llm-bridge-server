@@ -225,6 +225,7 @@ func (s *Server) InProcessReferenceReaders() references.InProcessServices {
 		"note":          {Record: s.readNoteForReference, Search: s.searchNotesForReference},
 		"prediction":    {Record: s.readPredictionForReference, Search: s.searchPredictionsForReference},
 		"project":       {Record: s.readProjectForReference, Search: s.searchProjectsForReference},
+		"goal":          {Record: s.readGoalForReference},
 		"principal":     {Record: s.readPrincipalForReference, Search: s.searchPrincipalsForReference},
 		"scheduler_job": {Record: s.readSchedulerJobForReference},
 		"message":       {Record: s.readMultichatMessageForReference},
@@ -600,6 +601,15 @@ func (s *Server) readProjectForReference(_ context.Context, id string, _ referen
 	}
 	project, err := projectStore.Project(id)
 	return referenceAnswer(project, err, projects.ErrNotFound)
+}
+
+func (s *Server) readGoalForReference(_ context.Context, id string, _ references.InProcessAsker) (json.RawMessage, error) {
+	projectStore, err := s.projectStoreForReference()
+	if err != nil {
+		return nil, err
+	}
+	goal, err := projectStore.Goal(id)
+	return referenceAnswer(goal, err, projects.ErrNotFound)
 }
 
 func (s *Server) searchProjectsForReference(_ context.Context, query string, _ references.InProcessAsker) (json.RawMessage, error) {
