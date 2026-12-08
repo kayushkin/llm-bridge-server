@@ -14,6 +14,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/cron"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 )
 
@@ -75,7 +76,7 @@ func (c *Consumer) Handle(kind eventtriggers.MessageKind, data []byte) Dispositi
 	key := message.IdempotencyKey()
 	disposition := Done
 	for _, job := range jobs {
-		if !job.Enabled || job.EventTrigger == nil || job.EventTrigger.MessageKind != kind.Name {
+		if !job.Enabled || job.EventTrigger == nil || job.EventTrigger.MessageKind != kind.Name || comesOfSchedulerWork(job, message.Value()) {
 			continue
 		}
 		matched, err := eventtriggers.Matches(*job.EventTrigger, message)
@@ -121,6 +122,25 @@ func (c *Consumer) Handle(kind eventtriggers.MessageKind, data []byte) Dispositi
 		}
 	}
 	return disposition
+}
+
+// comesOfSchedulerWork reports whether a message comes of work the scheduler
+// started, so that it must not start the job: the job's own run finishing, or
+// a session stopping in a tree any agent job started. Either would let one run
+// start the next for ever — an agent job that follows session stops would
+// follow its own sessions, and two such jobs each other's.
+//
+// It cannot see a session a job's command started some other way (ask,
+// bridge-agent): a job that does that and follows session stops needs a
+// condition that leaves those sessions out.
+func comesOfSchedulerWork(job db.Job, message any) bool {
+	switch message := message.(type) {
+	case incomingmessages.SchedulerRunFinished:
+		return message.JobID == job.ID
+	case incomingmessages.SessionStoppedWorking:
+		return message.Origin == executor.AgentSessionOrigin || message.RootOrigin == executor.AgentSessionOrigin
+	}
+	return false
 }
 
 // IncomingMessages is the part of the incoming_messages module the consumer

@@ -44,14 +44,14 @@ func TestJobReferenceAnswersTheJobAndItsNewestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.FinishRun(run.ID, "error", "a long output"); err != nil {
+	if _, err := srv.store.FinishRun(run.ID, "error", "a long output"); err != nil {
 		t.Fatal(err)
 	}
 	second, err := srv.store.CreateRun(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.FinishRun(second.ID, "success", "fine"); err != nil {
+	if _, err := srv.store.FinishRun(second.ID, "success", "fine"); err != nil {
 		t.Fatal(err)
 	}
 	code, answer = read("scheduler_job_000001")

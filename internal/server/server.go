@@ -38,6 +38,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
+	"github.com/kayushkin/llm-bridge-server/internal/sessionsubscriptions"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/grants"
 	"github.com/kayushkin/llm-bridge-server/internal/agents"
@@ -96,6 +97,9 @@ type Server struct {
 	sessionReview atomic.Pointer[sessionReviewModule]
 	// incomingMessages answers /incoming-messages/ once its module is open.
 	incomingMessages atomic.Pointer[incomingmessages.Handlers]
+	// sessionSubscriptions answers /sessions/{id}/subscriptions once its
+	// module is open (session_subscriptions_routes.go).
+	sessionSubscriptions atomic.Pointer[sessionsubscriptions.Service]
 	// messagingRoutes answers /messaging/, /google-messages-web/ and
 	// /short-names/ once main enables them (messaging_routes.go).
 	messagingRoutes *messagingroutes.Routes
@@ -427,6 +431,7 @@ func (s *Server) routes() {
 	s.registerPredictionStoreRoutes()
 	s.registerSessionReviewRoutes()
 	s.registerIncomingMessagesRoutes()
+	s.registerSessionSubscriptionsRoutes()
 	s.messagingRoutes.Mount(s.mux)
 	s.registerToolStoreRoutes()
 	s.registerSkillStoreRoutes()

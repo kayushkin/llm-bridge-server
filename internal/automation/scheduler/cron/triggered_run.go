@@ -76,7 +76,7 @@ func (s *Scheduler) StartTriggeredRun(jobID int64, message eventtriggers.Message
 }
 
 func (s *Scheduler) finishRunWithoutExecuting(job db.Job, run *db.Run, startTime time.Time, output string) {
-	if err := s.store.FinishRun(run.ID, runstatus.Error, output); err != nil {
+	if err := s.finishRun(job, run, runstatus.Error, output); err != nil {
 		s.logRunFinishFailure(job, run, err)
 	}
 	if s.logger != nil {

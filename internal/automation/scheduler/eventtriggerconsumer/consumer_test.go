@@ -3,12 +3,14 @@ package eventtriggerconsumer
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/cron"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 )
 
@@ -158,5 +160,56 @@ func TestAnUndecodableMessageIsDiscarded(t *testing.T) {
 	consumer, _, _ := newConsumer(triggeredJob(1, "discord"))
 	if got := consumer.Handle(chatMessageKind(t), []byte(`{"is_direct_message":"yes"}`)); got != Discard {
 		t.Fatalf("disposition = %v, want Discard", got)
+	}
+}
+
+func messageKind(t *testing.T, name string) eventtriggers.MessageKind {
+	kind, known := eventtriggers.FindMessageKind(name)
+	if !known {
+		t.Fatalf("%s unknown", name)
+	}
+	return kind
+}
+
+func encoded(t *testing.T, message any) []byte {
+	data, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// A job that follows another job's runs is started by them, and never by
+// its own: one that named itself would start itself for ever.
+func TestAJobIsNotStartedByItsOwnRun(t *testing.T) {
+	follows := func(id, jobID int64) db.Job {
+		return db.Job{ID: id, Name: "follower", Type: "shell", Enabled: true, Command: "true", EventTrigger: &eventtriggers.Trigger{
+			MessageKind: incomingmessages.SchedulerRunFinishedKind,
+			Conditions:  []eventtriggers.Condition{{Field: "job_id", Equals: json.RawMessage(fmt.Sprint(jobID))}},
+		}}
+	}
+	consumer, _, starter := newConsumer(follows(7, 3), follows(8, 8))
+	kind := messageKind(t, incomingmessages.SchedulerRunFinishedKind)
+	consumer.Handle(kind, encoded(t, incomingmessages.SchedulerRunFinished{RunID: 100, JobID: 3, Status: "success"}))
+	consumer.Handle(kind, encoded(t, incomingmessages.SchedulerRunFinished{RunID: 101, JobID: 8, Status: "success"}))
+	if len(starter.started) != 1 || starter.started[0] != 7 {
+		t.Fatalf("started %v, want only job 7, by job 3's run", starter.started)
+	}
+}
+
+// A job that follows session stops is not started by the stop of a session an
+// agent job started, nor of one under it.
+func TestSessionsTheSchedulerStartedStartNoJob(t *testing.T) {
+	everyStop := db.Job{ID: 5, Name: "leftover check", Type: "shell", Enabled: true, Command: "true", EventTrigger: &eventtriggers.Trigger{MessageKind: incomingmessages.SessionStoppedWorkingKind}}
+	consumer, _, starter := newConsumer(everyStop)
+	kind := messageKind(t, incomingmessages.SessionStoppedWorkingKind)
+	stop := func(statusID, origin, rootOrigin string) []byte {
+		return encoded(t, incomingmessages.SessionStoppedWorking{StatusID: statusID, SessionID: statusID, State: "completed", Origin: origin, RootOrigin: rootOrigin})
+	}
+	consumer.Handle(kind, stop("br_job", executor.AgentSessionOrigin, executor.AgentSessionOrigin))
+	consumer.Handle(kind, stop("br_delegate", "bridge-agent", executor.AgentSessionOrigin))
+	consumer.Handle(kind, stop("br_chat", "frontend", "frontend"))
+	if len(starter.started) != 1 {
+		t.Fatalf("started %v, want one run, for the chat", starter.started)
 	}
 }

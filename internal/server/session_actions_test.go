@@ -365,7 +365,8 @@ func TestTheChildEnvironmentCarriesTheActionsAddressWithoutFileStore(t *testing.
 		name, value, _ := strings.Cut(variable, "=")
 		environment[name] = value
 	}
-	if environment[login.SessionActionsURLEnvironmentVariable] != "http://127.0.0.1:8160/sessions/br_buttons/actions" || environment[login.SessionPostingTokenEnvironmentVariable] == "" {
+	if environment[login.SessionActionsURLEnvironmentVariable] != "http://127.0.0.1:8160/sessions/br_buttons/actions" || environment[login.SessionPostingTokenEnvironmentVariable] == "" ||
+		environment[login.SessionSubscriptionsURLEnvironmentVariable] != "http://127.0.0.1:8160/sessions/br_buttons/subscriptions" {
 		t.Errorf("environment = %v", environment)
 	}
 	if _, has := environment[login.SessionFilesURLEnvironmentVariable]; has {

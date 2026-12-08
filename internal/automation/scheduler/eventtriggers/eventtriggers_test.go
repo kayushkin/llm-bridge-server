@@ -46,6 +46,7 @@ func TestValidateRefusesWhatCouldNotRun(t *testing.T) {
 		{"bad regex", Trigger{MessageKind: "chat_message_received", Conditions: []Condition{{Field: "body", Regex: "("}}}, "hi", "regex:"},
 		{"prompt names a missing field", Trigger{MessageKind: "chat_message_received"}, "{{.sender}} wrote", `map has no entry for key "sender"`},
 		{"prompt does not parse", Trigger{MessageKind: "chat_message_received"}, "{{.body", "prompt:"},
+		{"every run", Trigger{MessageKind: "scheduler_run_finished", Conditions: []Condition{{Field: "status", Equals: json.RawMessage(`"error"`)}}}, "", `event_trigger.conditions must hold {"field":"job_id"`},
 	}
 	for _, c := range cases {
 		got := Validate(c.trigger, c.prompt)
@@ -113,5 +114,18 @@ func TestRenderPromptFillsFieldsAMessageLeftOut(t *testing.T) {
 	}
 	if key := message.IdempotencyKey(); key != "$event" {
 		t.Fatalf("IdempotencyKey = %q", key)
+	}
+}
+
+func TestARunTriggerNamingItsJobIsHeld(t *testing.T) {
+	trigger := Trigger{MessageKind: "scheduler_run_finished", Conditions: []Condition{
+		{Field: "job_id", Equals: json.RawMessage(`76`)},
+		{Field: "status", Regex: `^(error|timeout)$`},
+	}}
+	if problem := Validate(trigger, "job {{.job_name}} ended {{.status}}"); problem != "" {
+		t.Fatalf("Validate = %q", problem)
+	}
+	if problem := CheckTrigger(Trigger{MessageKind: "session_stopped_working"}); problem != "" {
+		t.Fatalf("CheckTrigger = %q", problem)
 	}
 }

@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// Kind is one kind of message another service hands this server, with the Go
-// type its body decodes into.
+// Kind is one kind of message a service hands the feed, with the Go type its
+// body decodes into.
 type Kind struct {
 	Name        string
 	Description string
@@ -29,6 +29,16 @@ type Kind struct {
 // handed over by multichat.
 const ChatMessageReceivedKind = "chat_message_received"
 
+// SessionStoppedWorkingKind is a session that stopped working: its turn
+// ended, it asks a person something or for permission, or it ended. The
+// session core hands one over each time a session's state changes to one of
+// those.
+const SessionStoppedWorkingKind = "session_stopped_working"
+
+// SchedulerRunFinishedKind is a scheduler job's run that finished, however it
+// ended, handed over by the scheduler.
+const SchedulerRunFinishedKind = "scheduler_run_finished"
+
 // Kinds lists every kind this server takes.
 var Kinds = []Kind{
 	{
@@ -36,6 +46,18 @@ var Kinds = []Kind{
 		Description:          "A message a person sent on a bridged chat platform (WhatsApp, Telegram, Signal, Messenger, Discord, Slack, Google Messages), or to one of our bot accounts, handed over by multichat.",
 		MessageType:          reflect.TypeOf(ChatMessageReceived{}),
 		SourceMessageIDField: "event_id",
+	},
+	{
+		Name:                 SessionStoppedWorkingKind,
+		Description:          "A session stopped working: its turn ended (idle), it asks a person something (awaiting_user) or for permission (awaiting_permission), it was paused, or it ended (completed, error, aborted, disconnected). One message each time its state changes to one of those; a turn that ends with background tasks still running sends none until they finish, and one-shot model calls send none.",
+		MessageType:          reflect.TypeOf(SessionStoppedWorking{}),
+		SourceMessageIDField: "status_id",
+	},
+	{
+		Name:                 SchedulerRunFinishedKind,
+		Description:          "A scheduler job's run finished, however it ended. Its output stays in the scheduler, at GET /scheduler/api/jobs/{job_id}/runs.",
+		MessageType:          reflect.TypeOf(SchedulerRunFinished{}),
+		SourceMessageIDField: "run_id",
 	},
 }
 
@@ -76,8 +98,9 @@ func (kind Kind) DecodeBody(body []byte) (any, string, error) {
 	sourceID := ""
 	for index := 0; index < kind.MessageType.NumField(); index++ {
 		field := kind.MessageType.Field(index)
-		if strings.Split(field.Tag.Get("json"), ",")[0] == kind.SourceMessageIDField {
-			sourceID = value.Field(index).String()
+		// A number is an id too (a scheduler run's); zero is none.
+		if strings.Split(field.Tag.Get("json"), ",")[0] == kind.SourceMessageIDField && !value.Field(index).IsZero() {
+			sourceID = fmt.Sprint(value.Field(index).Interface())
 		}
 	}
 	if strings.TrimSpace(sourceID) == "" {
@@ -153,4 +176,61 @@ type ChatMessageAttachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"content_type,omitempty"`
 	SizeBytes   int    `json:"size_bytes"`
+}
+
+// SessionStoppedWorking is one change of a session's state to a state it
+// does not leave by itself: it waits on a person, sits between turns, or has
+// ended. The session core sends exactly these JSON names.
+type SessionStoppedWorking struct {
+	// StatusID is the session's id, the state and when it changed,
+	// "br_1:idle:2026-12-07T08:00:00.123Z": one change of state, kept once
+	// however often it is handed over.
+	StatusID  string `json:"status_id"`
+	SessionID string `json:"session_id"`
+	// State is the state the session changed to: any state in which no work
+	// is in flight (msg.SessionState.IsActive is false): idle,
+	// awaiting_user, awaiting_permission, waiting_on_approval, paused,
+	// completed, error, aborted or disconnected. A turn that ends with
+	// background tasks still running is still working, and sends nothing
+	// until they finish.
+	State string `json:"state"`
+	// Reason is why, from the session core's one list (GET
+	// /session-taxonomy): turn_complete, turn_complete_signal_question,
+	// mark_done_user, … The idle reaper ending a quiet session reads
+	// completed or aborted with idle_reaped, after the turn's own stop.
+	Reason       string `json:"reason"`
+	ReasonDetail string `json:"reason_detail,omitempty"`
+	// ChangedAt is when the session took on the state.
+	ChangedAt time.Time `json:"changed_at"`
+	// PrincipalID is the principal the session runs as, empty for none.
+	PrincipalID string `json:"principal_id,omitempty"`
+	// ManagerSessionID is the session that started this one under itself,
+	// empty for a session nobody manages.
+	ManagerSessionID string `json:"manager_session_id,omitempty"`
+	// Purpose and Origin say what the session is for and what started it:
+	// chat and frontend-dash, scheduled-task and scheduler, …
+	Purpose string `json:"purpose"`
+	Origin  string `json:"origin"`
+	// RootSessionID and RootOrigin name the session at the top of this one's
+	// tree and what started it; for a session nobody manages, the session
+	// itself and its own origin.
+	RootSessionID string `json:"root_session_id"`
+	RootOrigin    string `json:"root_origin"`
+	Harness       string `json:"harness"`
+	// Title is the session's title, for display only.
+	Title string `json:"title,omitempty"`
+}
+
+// SchedulerRunFinished is one run of a scheduler job that finished. The
+// scheduler sends exactly these JSON names, and keeps the run's output.
+type SchedulerRunFinished struct {
+	RunID int64 `json:"run_id"`
+	JobID int64 `json:"job_id"`
+	// JobName is the job's name, for display only.
+	JobName string `json:"job_name"`
+	// Status is how the run ended: success, error, timeout, interrupted (the
+	// server stopped while it ran) or panic.
+	Status     string    `json:"status"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
 }

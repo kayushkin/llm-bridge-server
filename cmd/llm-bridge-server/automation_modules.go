@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -19,6 +20,7 @@ import (
 	schedulercron "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/cron"
 	schedulerdb "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggerconsumer"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/logging"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/modelstoreroles"
@@ -26,8 +28,45 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/httproutes"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 )
+
+// jobIsFollowed reports whether an enabled job's event trigger or an open
+// session subscription waits for the job's runs to finish. Only such a job's
+// runs go to the feed: about 12,000 runs finish a day here (measured
+// 2026-12-07), nearly all of every-minute jobs nobody waits on, and the
+// scheduler keeps every run itself.
+func jobIsFollowed(ctx context.Context, store *schedulerdb.Store, srv *server.Server, jobID int64) (bool, error) {
+	jobs, err := store.ListJobs()
+	if err != nil {
+		return false, err
+	}
+	for _, job := range jobs {
+		if job.Enabled && job.EventTrigger != nil && eventtriggers.FollowsJob(*job.EventTrigger, jobID) {
+			return true, nil
+		}
+	}
+	subscriptions := srv.SessionSubscriptions()
+	if subscriptions == nil {
+		return false, fmt.Errorf("the session_subscriptions module is not open")
+	}
+	return subscriptions.FollowsJob(ctx, jobID)
+}
+
+// handOverFinishedRun hands the feed a scheduler_run_finished message. It
+// gives up after ten seconds, since the run's job cannot run again until it
+// returns.
+func handOverFinishedRun(ctx context.Context, feed *incomingmessages.Feed, run incomingmessages.SchedulerRunFinished) error {
+	body, err := json.Marshal(run)
+	if err != nil {
+		return err
+	}
+	accepting, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err = feed.Accept(accepting, incomingmessages.SchedulerRunFinishedKind, body, "")
+	return err
+}
 
 func openSchedulerModule(ctx context.Context, url string) (*sql.DB, error) {
 	module, err := schedulerdb.Module()
@@ -120,6 +159,26 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 		}
 	})
 	logger := logging.New()
+	// Jobs started by an incoming message read the incoming_messages module,
+	// from the scheduler's own position for each kind, and every run that
+	// finishes is handed to it when something follows its job.
+	feed := srv.IncomingMessagesFeed()
+	if feed == nil {
+		return fail(fmt.Errorf("the incoming_messages module is not open, so no event trigger could fire; open it before the scheduler"))
+	}
+	handOverRun := func(run incomingmessages.SchedulerRunFinished) {
+		followed, err := jobIsFollowed(ctx, store, srv, run.JobID)
+		if err != nil {
+			log.Printf("scheduler: ERROR whether anything follows job %d (%s): %v; its run %d goes to the feed", run.JobID, run.JobName, err, run.RunID)
+		}
+		if !followed && err == nil {
+			return
+		}
+		if err := handOverFinishedRun(ctx, feed, run); err != nil {
+			log.Printf("scheduler: ERROR run %d of job %d (%s) finished %s, and the feed was not told: %v", run.RunID, run.JobID, run.JobName, run.Status, err)
+		}
+	}
+	scheduler.SetRunFinishedObserver(handOverRun)
 	// Any run still marked running belongs to a process that is gone: only
 	// this process runs jobs, and it has not started one yet.
 	interrupted, err := store.ReconcileOrphanedRuns()
@@ -128,6 +187,7 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	}
 	for _, run := range interrupted {
 		logger.LogJobFinish(run.JobID, run.JobName, run.Schedule, run.RunID, runstatus.Interrupted, run.Output, run.FinishedAt.Sub(run.StartedAt))
+		handOverRun(incomingmessages.SchedulerRunFinished{RunID: run.RunID, JobID: run.JobID, JobName: run.JobName, Status: runstatus.Interrupted, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt})
 	}
 	log.Printf("scheduler: %d runs were going when the last process stopped, and are interrupted", len(interrupted))
 	scheduler.SetLogger(logger)
@@ -141,12 +201,6 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 		log.Printf("scheduler: %s is empty, so agent jobs start sessions as no principal: their agents hold no token, and a job with a workspace fails its run", config.SettingSchedulerAgentJobPrincipalID)
 	} else {
 		log.Printf("scheduler: agent jobs start sessions as %s, and their prompts name notes at %s", agentJobPrincipalID, notesURL)
-	}
-	// Jobs started by an incoming message read the incoming_messages module,
-	// from the scheduler's own position for each kind.
-	feed := srv.IncomingMessagesFeed()
-	if feed == nil {
-		return fail(fmt.Errorf("the incoming_messages module is not open, so no event trigger could fire; open it before the scheduler"))
 	}
 	triggersContext, stopTriggers := context.WithCancel(ctx)
 	closers = append(closers, stopTriggers)

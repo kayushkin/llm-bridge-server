@@ -225,6 +225,9 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, problem, "")
 			return
 		}
+		if !s.runTriggerIsSafe(w, 0, req.EventTrigger) {
+			return
+		}
 		if !s.modelRoleIsKnown(w, req.ModelRole) {
 			return
 		}
@@ -340,6 +343,9 @@ func (s *Server) handleJobSub(w http.ResponseWriter, r *http.Request) {
 			// the type it already has, and a patch read on its own cannot see that.
 			if problem := db.ValidateJob(patched, s.scheduler.BuiltinTasks()); problem != "" {
 				writeError(w, 400, problem, "")
+				return
+			}
+			if !s.runTriggerIsSafe(w, id, patched.EventTrigger) {
 				return
 			}
 			if patch.ModelRole != nil && !s.modelRoleIsKnown(w, *patch.ModelRole) {
@@ -638,4 +644,20 @@ func (s *Server) handleLatestRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, runs)
+}
+
+// runTriggerIsSafe answers 400 when a job with this trigger would start jobs
+// in a ring, or 500 when the jobs cannot be read, and reports whether it
+// answered nothing.
+func (s *Server) runTriggerIsSafe(w http.ResponseWriter, jobID int64, trigger *eventtriggers.Trigger) bool {
+	problem, err := s.store.RunTriggerProblem(jobID, trigger)
+	if err != nil {
+		writeError(w, 500, "failed to check the jobs the trigger follows", err.Error())
+		return false
+	}
+	if problem != "" {
+		writeError(w, 400, problem, "")
+		return false
+	}
+	return true
 }

@@ -44,6 +44,14 @@ func (broadcaster *wakeupBroadcaster) wakeAll() {
 	}
 }
 
+// Wake answers a channel that receives a value after messages of any kind
+// arrive, and a function that stops it. A reader that keeps several positions
+// of its own waits on it rather than following one kind; a value waiting is
+// not doubled, so the reader reads all that is new when it wakes.
+func (feed *Feed) Wake() (<-chan struct{}, func()) {
+	return feed.wakeups.subscribe()
+}
+
 // listenRetryDelay is how long Listen waits before it connects again.
 const listenRetryDelay = 5 * time.Second
 

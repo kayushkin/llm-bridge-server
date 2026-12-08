@@ -210,13 +210,20 @@ func main() {
 		log.Fatalf("background work: %v", err)
 	}
 
-	// What other services hand this server (multichat's chat messages), read
-	// by the chat links and the scheduler's event triggers.
+	// What services hand this server's feed (multichat's chat messages,
+	// sessions that stop working, scheduler runs that finish), read by the
+	// chat links, the scheduler's event triggers and the sessions'
+	// subscriptions.
 	closeIncomingMessages, err := enableIncomingMessages(context.Background(), cfg, srv)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
 	defer closeIncomingMessages()
+	closeSessionSubscriptions, err := enableSessionSubscriptions(context.Background(), cfg, srv)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer closeSessionSubscriptions()
 
 	// access: who may sign in and what they may use. Every request's principal
 	// is read from it, so it is not optional: a module that cannot be
@@ -377,6 +384,7 @@ func main() {
 	srv.Machines().StartMachineDiskUsage()                               // Record runners' finished deletions on the Machines page
 	srv.Machines().StartMachineStatsSampler(context.Background())        // Read this machine every minute, keep runners' readings, delete old ones
 	go srv.ChatLinks().Run(context.Background())                         // Deliver what people send linked conversations, and send the replies
+	go srv.SessionSubscriptions().Run(context.Background())              // Send each session the messages it subscribed to, and end what is over
 	go func() {                                                          // Keep what people send linked conversations, read from the incoming_messages module
 		if err := srv.ChatLinks().FollowIncomingMessages(context.Background(), srv.IncomingMessagesFeed(), nil); err != nil {
 			log.Fatalf("%v", err)

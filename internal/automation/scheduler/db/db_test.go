@@ -42,7 +42,7 @@ func TestRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishRun(run.ID, "success", "ok"); err != nil {
+	if _, err := s.FinishRun(run.ID, "success", "ok"); err != nil {
 		t.Fatal(err)
 	}
 	runs, err := s.ListRuns(j.ID, MaxRunsListed)

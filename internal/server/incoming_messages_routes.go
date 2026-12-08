@@ -1,21 +1,39 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/stoppedworking"
 )
 
-// What this server keeps of the messages people send: multichat's sync
-// worker and bot accounts, in this process, keep each one in the
-// incoming_messages module, read by the chat links, the scheduler's event
-// triggers and multichat's auto-reactor.
+// What services hand this server's feed: multichat's sync worker and bot
+// accounts keep each message a person sends, the session core each session
+// that stops working, and the scheduler each run that finishes. The chat
+// links, the scheduler's event triggers, multichat's auto-reactor and the
+// sessions' subscriptions read them.
 
 // EnableIncomingMessages serves GET /incoming-messages/{kind} from feed. main
 // calls it once the module is open; until then the route answers 503.
 func (s *Server) EnableIncomingMessages(feed *incomingmessages.Feed) {
 	s.incomingMessages.Store(&incomingmessages.Handlers{Feed: feed})
+}
+
+// StartHandingOverSessionStops hands the feed a session_stopped_working
+// message each time a session stops working, until ctx ends. main calls it
+// once the feed is enabled and before any session starts.
+func (s *Server) StartHandingOverSessionStops(ctx context.Context) error {
+	feed := s.IncomingMessagesFeed()
+	if feed == nil {
+		return errors.New("session stops: the incoming_messages module is not open")
+	}
+	stops := stoppedworking.New(stoppedworking.Dependencies{ReadSession: s.store.GetSession, Accept: feed.Accept})
+	go stops.Run(ctx)
+	s.harness.SetSessionStatusObserver(stops.Observe)
+	return nil
 }
 
 // IncomingMessagesFeed is the incoming_messages module, or nil while it is not

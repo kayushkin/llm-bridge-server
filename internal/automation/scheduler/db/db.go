@@ -477,10 +477,11 @@ func (s *Store) CreateRun(jobID int64) (*Run, error) {
 	return &Run{ID: id, JobID: jobID, Status: "running", StartedAt: now}, nil
 }
 
-func (s *Store) FinishRun(id int64, status, output string) error {
+// FinishRun records how a run ended, and answers the finish time it stored.
+func (s *Store) FinishRun(id int64, status, output string) (time.Time, error) {
 	now := storedNow()
 	_, err := s.db.Exec(`UPDATE runs SET status=$1, output=$2, finished_at=$3 WHERE id=$4`, status, []byte(output), now, id)
-	return err
+	return now, err
 }
 
 // MaxRunsListed is the most runs one read of a job's history answers.

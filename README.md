@@ -273,6 +273,9 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/send` | Send a message | owner |
 | `PUT` | `/sessions/{id}/starter` | Record which service started a session as another principal, for a session created before starters were recorded; the service must hold `can_start_sessions_as` on that principal | operator |
 | `POST` | `/sessions/{id}/stop` | End the session | owner |
+| `GET` | `/sessions/{id}/subscriptions` | The session's subscriptions, open and ended, newest first | owner, or the session's own agent |
+| `POST` | `/sessions/{id}/subscriptions` | Make the session wait for a message on the incoming messages feed (a kind and conditions on its fields); each match is sent into it as a report, until its maximum, its expiry or its end (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN; only a session that runs as an administrator or as no principal) | owner, or the session's own agent |
+| `POST` | `/sessions/{id}/subscriptions/{subscription_id}/end` | End a subscription; nothing more is sent | owner, or the session's own agent |
 | `GET` | `/sessions/{id}/tools/{tool_use_id}/snapshots` | File snapshots before and after an Edit or Write (snapshot-store) | owner |
 
 ### Signals

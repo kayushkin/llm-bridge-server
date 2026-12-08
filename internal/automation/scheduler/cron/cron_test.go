@@ -7,6 +7,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 )
 
 func testStore(t *testing.T) *db.Store {
@@ -143,5 +144,31 @@ func TestAJobCreatedDisabledIsNeverScheduled(t *testing.T) {
 	// 1 entry = the hold-clearing periodic task, and nothing else.
 	if got := len(sched.cron.Entries()); got != 1 {
 		t.Fatalf("cron has %d entries, want 1 (the hold-clearer alone)", got)
+	}
+}
+
+// The run-finished observer is told of a run once its finish is recorded,
+// with the finish time the store holds.
+func TestTheObserverIsToldOfAFinishedRun(t *testing.T) {
+	store := testStore(t)
+	sched := NewWithExecutor(store, func(string, time.Duration) executor.Result {
+		return executor.Result{Status: "error", Output: "exit status 1"}
+	})
+	var told []incomingmessages.SchedulerRunFinished
+	sched.SetRunFinishedObserver(func(run incomingmessages.SchedulerRunFinished) { told = append(told, run) })
+	job, err := store.CreateJob("backup", "* * * * *", "false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := sched.RunJobNow(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := store.ListRuns(job.ID, 1)
+	if err != nil || len(runs) != 1 || runs[0].FinishedAt == nil {
+		t.Fatalf("runs %+v (%v)", runs, err)
+	}
+	if len(told) != 1 || told[0].RunID != run.ID || told[0].JobID != job.ID || told[0].JobName != "backup" || told[0].Status != "error" || !told[0].FinishedAt.Equal(*runs[0].FinishedAt) || !told[0].StartedAt.Equal(runs[0].StartedAt) {
+		t.Fatalf("told %+v; stored %+v", told, runs[0])
 	}
 }

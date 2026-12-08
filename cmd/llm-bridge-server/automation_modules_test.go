@@ -62,6 +62,11 @@ func newSchedulerBoot(t *testing.T, settings map[string]string) *schedulerBoot {
 		t.Fatal(err)
 	}
 	t.Cleanup(closeIncomingMessages)
+	closeSessionSubscriptions, err := enableSessionSubscriptions(context.Background(), cfg, boot.server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeSessionSubscriptions)
 	return boot
 }
 
@@ -202,7 +207,19 @@ func TestTheSchedulerClosesTheRunsTheLastProcessLeftGoing(t *testing.T) {
 		}
 		stranded := strandRun(t, store, job)
 		finished := strandRun(t, store, job)
-		if err := store.FinishRun(finished.ID, "success", "done"); err != nil {
+		if _, err := store.FinishRun(finished.ID, "success", "done"); err != nil {
+			t.Fatal(err)
+		}
+		unfollowed, err := store.CreateJob("every minute", "* * * * *", "true")
+		if err != nil {
+			t.Fatal(err)
+		}
+		strandRun(t, store, unfollowed)
+		// A job that follows the digest's runs, so they go to the feed;
+		// nothing follows the every-minute job's.
+		if _, err := store.CreateJobFull(db.Job{Name: "after the digest", Type: "shell", Command: "true", Enabled: true,
+			EventTrigger: &eventtriggers.Trigger{MessageKind: incomingmessages.SchedulerRunFinishedKind, Conditions: []eventtriggers.Condition{
+				{Field: "job_id", Equals: []byte(fmt.Sprint(job.ID))}}}}); err != nil {
 			t.Fatal(err)
 		}
 		if err := boot.boot(t); err != nil {
@@ -213,6 +230,17 @@ func TestTheSchedulerClosesTheRunsTheLastProcessLeftGoing(t *testing.T) {
 		}
 		if status := runStatus(t, store, job, finished.ID); status != "success" {
 			t.Errorf("with %v, a finished run is %q after the boot; want it left success", settings, status)
+		}
+		// The interrupted run is a finished run like any other, so the feed
+		// is told of it; the run that had finished before is not told again,
+		// and the every-minute job's run is not told at all.
+		messages, err := boot.server.IncomingMessagesFeed().ReadAfter(context.Background(), incomingmessages.SchedulerRunFinishedKind, 0, 10)
+		if err != nil || len(messages) != 1 {
+			t.Fatalf("with %v, scheduler_run_finished messages %+v (%v); want the interrupted run's", settings, messages, err)
+		}
+		var told incomingmessages.SchedulerRunFinished
+		if err := json.Unmarshal(messages[0].Body, &told); err != nil || told.RunID != stranded.ID || told.JobID != job.ID || told.JobName != "nightly digest" || told.Status != "interrupted" {
+			t.Fatalf("with %v, told %+v (%v)", settings, told, err)
 		}
 		listed := boot.request(t, "GET", "/scheduler/api/jobs", "")
 		if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "nightly digest") {

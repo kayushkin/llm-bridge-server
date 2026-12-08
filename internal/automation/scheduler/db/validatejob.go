@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -151,6 +153,51 @@ func validateBuiltinTask(job Job, builtinTasks *backgroundwork.Registry) string 
 		return fmt.Sprintf("builtin_task %q names no scheduled task of this server", job.BuiltinTask)
 	}
 	return ""
+}
+
+// RunTriggerProblem reports why a job with this trigger would start jobs in a
+// ring, or "" when it would not. A job that follows the runs of a job whose
+// trigger follows this job's runs, directly or through others, would start
+// each of them for ever. It also refuses a trigger that follows a job that
+// does not exist, since a job made later could close a ring nobody checked.
+// Disabled jobs count, so enabling one cannot close a ring either. jobID is 0
+// for a job not yet created.
+func (s *Store) RunTriggerProblem(jobID int64, trigger *eventtriggers.Trigger) (string, error) {
+	if trigger == nil {
+		return "", nil
+	}
+	named := eventtriggers.FollowedJobs(*trigger)
+	for _, id := range named {
+		if _, err := s.GetJob(id); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Sprintf("event_trigger follows the runs of job %d, which does not exist", id), nil
+		} else if err != nil {
+			return "", fmt.Errorf("read job %d: %w", id, err)
+		}
+	}
+	visited := map[int64]bool{}
+	waiting := append([]int64(nil), named...)
+	for len(waiting) > 0 {
+		id := waiting[len(waiting)-1]
+		waiting = waiting[:len(waiting)-1]
+		if id == jobID {
+			return "event_trigger would start jobs in a ring: the runs it follows lead back to this job's own, so each job would start the next for ever", nil
+		}
+		if visited[id] {
+			continue
+		}
+		visited[id] = true
+		job, err := s.GetJob(id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("read job %d: %w", id, err)
+		}
+		if job.EventTrigger != nil {
+			waiting = append(waiting, eventtriggers.FollowedJobs(*job.EventTrigger)...)
+		}
+	}
+	return "", nil
 }
 
 // knownJobTypes lists the accepted types, sorted — map iteration order is

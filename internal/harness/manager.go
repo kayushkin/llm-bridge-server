@@ -88,6 +88,7 @@ type Manager struct {
 	turnEnd             TurnEndObserver             // optional; notified after each turn-end event is derived and fanned out
 	unpromptedTurnStart UnpromptedTurnStartObserver // optional; notified when the harness opens a turn nobody sent
 	sessionInfo         SessionInfoObserver         // optional; notified when a harness reports its session info
+	sessionStatus       SessionStatusObserver       // optional; notified after each session status is written
 	memory              sessionMemory               // each local harness process's own cgroup; see SetSessionCgroups
 
 	// folderResolver maps a session purpose to its sidebar folder, using the
@@ -180,6 +181,20 @@ func (m *Manager) SetSessionInfoObserver(fn SessionInfoObserver) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sessionInfo = fn
+}
+
+// SessionStatusObserver is called after each session status is written, with
+// the status as written. It is called on the path that wrote the status, in
+// the order the statuses were written, so it must return at once; one with
+// work to do queues it.
+type SessionStatusObserver func(bridgeID string, status msg.SessionStatus)
+
+// SetSessionStatusObserver registers the session-status observer. Passing
+// nil clears it. Called once at wiring time, before any session starts.
+func (m *Manager) SetSessionStatusObserver(fn SessionStatusObserver) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sessionStatus = fn
 }
 
 // ApplyDerivedSessionState writes a session state decided outside the raw
@@ -1406,6 +1421,12 @@ func (m *Manager) broadcastDerived(bridgeID string, ev *msg.Event) error {
 			// Hook-only sessions (no sessions row) hit this on every status.
 			log.Printf("[harness] failed to write session status for %s, not sent to log-store or subscribers: %v", bridgeID, storeErr)
 			return storeErr
+		}
+		m.mu.RLock()
+		observer := m.sessionStatus
+		m.mu.RUnlock()
+		if observer != nil && ev.Status != nil {
+			observer(bridgeID, *ev.Status)
 		}
 	} else if data, err := json.Marshal(ev); err == nil {
 		rowID, storeErr = m.SessionEvents().StoreSessionEvent(sessionEventRecord(bridgeID, ev, "", "", data))

@@ -71,6 +71,11 @@ type Bridge interface {
 // ErrSessionNotFound is the bridge holding no such session.
 var ErrSessionNotFound = errors.New("session not found")
 
+// AgentSessionOrigin is the origin of every session an agent job starts. The
+// event triggers read it to keep a job from being started again by the stops
+// of the sessions it started.
+const AgentSessionOrigin = "scheduler"
+
 // NewAgentExecutor takes the address of notes and the principal sessions run
 // as from the caller, which reads them from the service's settings; this
 // package reads no environment variable. notesURL is where a job's agent reads
@@ -297,7 +302,7 @@ func (e *AgentExecutor) newSessionRequest(agent, orchestrator, jobModelRole, ses
 		InstanceID:  instanceID,
 		AgentID:     agent,
 		Purpose:     "scheduled-task",
-		Origin:      "scheduler",
+		Origin:      AgentSessionOrigin,
 		Type:        msg.SessionTypeAutonomous,
 		PrincipalID: sessionPrincipalID,
 	}

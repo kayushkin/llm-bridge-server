@@ -11,6 +11,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/robfig/cron/v3"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/runstatus"
@@ -22,6 +23,7 @@ type Scheduler struct {
 	exec          func(command string, timeout time.Duration) executor.Result
 	agentExecutor *executor.AgentExecutor
 	logger        Logger
+	runFinished   RunFinishedObserver
 
 	// inFlight holds the jobs currently executing, so a tick that arrives while
 	// the previous run of the same job is still going is skipped rather than
@@ -136,6 +138,27 @@ func (s *Scheduler) SetLogger(logger Logger) {
 // SetAgentExecutor sets the agent executor for the scheduler
 func (s *Scheduler) SetAgentExecutor(agentExec *executor.AgentExecutor) {
 	s.agentExecutor = agentExec
+}
+
+// RunFinishedObserver is told of each run once its finish is recorded,
+// however it ended, on the run's own goroutine.
+type RunFinishedObserver func(incomingmessages.SchedulerRunFinished)
+
+// SetRunFinishedObserver sets the observer. Call it before Start.
+func (s *Scheduler) SetRunFinishedObserver(observer RunFinishedObserver) {
+	s.runFinished = observer
+}
+
+// finishRun records how a run ended and tells the observer.
+func (s *Scheduler) finishRun(job db.Job, run *db.Run, status, output string) error {
+	finishedAt, err := s.store.FinishRun(run.ID, status, output)
+	if err != nil {
+		return err
+	}
+	if s.runFinished != nil {
+		s.runFinished(incomingmessages.SchedulerRunFinished{RunID: run.ID, JobID: job.ID, JobName: job.Name, Status: status, StartedAt: run.StartedAt, FinishedAt: finishedAt})
+	}
+	return nil
 }
 
 // Start loads every enabled job with a schedule into the cron ticker and
@@ -281,7 +304,10 @@ func (s *Scheduler) recordJobPanic(job db.Job) {
 	// Try to record the panic as a failed run
 	run, err := s.store.CreateRun(job.ID)
 	if err == nil {
-		s.store.FinishRun(run.ID, "panic", fmt.Sprintf("panic: %v", r))
+		err = s.finishRun(job, run, "panic", fmt.Sprintf("panic: %v", r))
+	}
+	if err != nil {
+		log.Printf("recording the panic of job %d (%s) as a run: %v", job.ID, job.Name, err)
 	}
 }
 
@@ -408,7 +434,7 @@ func (s *Scheduler) runAcquiredJob(job db.Job, run *db.Run, prompt string, start
 	}
 	duration := time.Since(startTime)
 
-	if err := s.store.FinishRun(run.ID, result.Status, result.Output); err != nil {
+	if err := s.finishRun(job, run, result.Status, result.Output); err != nil {
 		s.logRunFinishFailure(job, run, err)
 	}
 

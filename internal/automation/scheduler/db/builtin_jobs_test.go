@@ -77,7 +77,7 @@ func TestEnsureBuiltinJobAdoptsTheOneShellJobThatRunsTheTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.FinishRun(run.ID, "success", "scanned"); err != nil {
+	if _, err := store.FinishRun(run.ID, "success", "scanned"); err != nil {
 		t.Fatal(err)
 	}
 

@@ -18,7 +18,7 @@ func TestReconcileOrphanedRuns(t *testing.T) {
 	orphanA, _ := s.CreateRun(job.ID)
 	orphanB, _ := s.CreateRun(job.ID)
 	done, _ := s.CreateRun(job.ID)
-	if err := s.FinishRun(done.ID, "success", "hi"); err != nil {
+	if _, err := s.FinishRun(done.ID, "success", "hi"); err != nil {
 		t.Fatal(err)
 	}
 

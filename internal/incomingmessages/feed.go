@@ -1,9 +1,10 @@
-// Package incomingmessages keeps what other services hand this server, such
-// as the messages people send on chat platforms that multichat delivers, and
-// lets readers in this process follow them in order.
+// Package incomingmessages keeps what services hand this server's feed — the
+// messages people send on chat platforms that multichat delivers, sessions
+// that stopped working, scheduler runs that finished — and lets readers in
+// this process follow them in order.
 //
-// A sender in this process (multichat's sync worker and bot accounts) hands
-// a message to Feed.Accept. The message is
+// A sender in this process (multichat's sync worker and bot accounts, the
+// session core, the scheduler) hands a message to Feed.Accept. The message is
 // kept in one row of incoming_messages, in the module of this package, and
 // the transaction that keeps it also sends a Postgres notification, which
 // Postgres delivers only once the row is committed. Each reader keeps the

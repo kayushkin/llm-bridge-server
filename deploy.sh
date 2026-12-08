@@ -438,6 +438,11 @@ echo "==> Installing bridge-button..."
 # How an agent puts a button in the chat, with the same token.
 install -m 755 "$REPO_DIR/scripts/bridge-button" "$HOME/bin/bridge-button"
 
+echo "==> Installing bridge-subscribe..."
+# How an agent waits for a message on the incoming messages feed, with the
+# same token.
+install -m 755 "$REPO_DIR/scripts/bridge-subscribe" "$HOME/bin/bridge-subscribe"
+
 echo "==> Installing bridge-image..."
 # How an agent makes images from a shell and shows them in the chat.
 install -m 755 "$REPO_DIR/scripts/bridge-image" "$HOME/bin/bridge-image"

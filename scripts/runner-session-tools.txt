@@ -13,4 +13,5 @@ cmd/bridge-sessions
 cmd/bridge-peer
 scripts/bridge-share-file
 scripts/bridge-button
+scripts/bridge-subscribe
 scripts/bridge-image

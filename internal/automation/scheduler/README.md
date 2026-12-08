@@ -29,7 +29,17 @@
 > /scheduler/api/event-trigger-message-kinds` lists each kind's fields), the
 > reader keeps its position per kind in `event_trigger_reader_positions`, and
 > a message a busy job could not take waits in `event_trigger_retries` and is
-> handled again 30 s later. Until 2026-11-29 a trigger named the NATS subject
+> handled again 30 s later. Two kinds come from the server itself:
+> `session_stopped_working`, a session whose turn ended, that waits on a
+> person, or that ended, which never starts a job when the scheduler started
+> that session or the root of its tree (`origin` or `root_origin`
+> `scheduler`); and `scheduler_run_finished`, a run that finished, which a
+> trigger takes only when it names one job that exists
+> (`{"field":"job_id","equals":76}`, 400 otherwise) and which never starts the
+> job whose run it was; a create or patch that would close jobs following each
+> other's runs into a ring is 400 too, disabled jobs included. The
+> scheduler hands a run over only when an enabled job's trigger or an open
+> session subscription follows its job. Until 2026-11-29 a trigger named the NATS subject
 > `messaging.inbound`; migration 0002 rewrote stored triggers, and
 > `import-scheduler` rewrites a standalone file's. The bus commands
 > (`scheduler.commands`) and the `scheduler.runs` publisher are gone, and the

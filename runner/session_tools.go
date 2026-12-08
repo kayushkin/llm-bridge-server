@@ -12,10 +12,11 @@ import (
 )
 
 // The commands an agent runs to reach its own session — bridge-button,
-// bridge-share-file, bridge-image, bridge-agent, bridge-sessions, bridge-peer
-// and bridge-mcp — reach a runner machine as one bundle per system: a gzipped
-// tar the bridge serves as `session-tools` (scripts/build-runner-session-tools.sh
-// makes it, from the list in scripts/runner-session-tools.txt). The runner
+// bridge-subscribe, bridge-share-file, bridge-image, bridge-agent,
+// bridge-sessions, bridge-peer and bridge-mcp — reach a runner machine as one
+// bundle per system: a gzipped tar the bridge serves as `session-tools`
+// (scripts/build-runner-session-tools.sh makes it, from the list in
+// scripts/runner-session-tools.txt). The runner
 // keeps the bundle current as it keeps its wrappers current, unpacks it into
 // its own folder, and puts that folder first on every harness child's PATH.
 // The commands post to the URLs in the session's environment, which name

@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# bridge-subscribe — wait for something to happen without polling for it. The
+# server watches the incoming messages feed for you and sends this session each
+# message that matches, which starts your next turn.
+#
+#   bridge-subscribe "<what you wait for>" --kind <kind> [--equals FIELD=TEXT | --equals FIELD:=JSON | --regex FIELD=PATTERN]... [--times N] [--expires 2h]
+#   bridge-subscribe list
+#   bridge-subscribe end <session_subscription_…>
+#   bridge-subscribe kinds
+#
+# For example, to hear when another session stops working, or when a
+# scheduler job's run finishes:
+#   bridge-subscribe "br_123 finished the migration" --kind session_stopped_working --equals session_id=br_123
+#   bridge-subscribe "the nightly digest ran" --kind scheduler_run_finished --equals job_id:=76
+#
+# Subscribe, then end your turn: a match arrives as a new message in this
+# session (a bridge report of kind "subscription") and starts a turn even when
+# you are idle or were reaped for being quiet. Do not sleep or poll meanwhile.
+#
+# The note is what you wait for, in your own words; every report repeats it,
+# since you may have forgotten by then. --kind names a kind of message, and
+# each --equals or --regex a condition on one of its fields; a message must
+# meet every condition. --equals FIELD=TEXT compares a string field;
+# FIELD:=JSON gives the value as JSON, for a number or a boolean (job_id:=76,
+# bot:=false). --regex is an RE2 pattern on a string field. `bridge-subscribe
+# kinds` lists the kinds and their fields; a subscription naming a wrong one is
+# refused with the list.
+#
+# A subscription always ends: after --times matches (default 1, at most 20);
+# when --expires runs out (seconds, or 30m, 6h, 3d; default a day, at most 7
+# days), and then you are told; when you end it; or when this session is
+# stopped for good or marked done. A session holds at most 20 open at once.
+# Each report quotes the whole message and says how many more may come.
+#
+# Only a session that runs as an administrator, or as no principal, may
+# subscribe. A session_stopped_working message never wakes the session it is
+# about, so a session cannot wait for itself.
+#
+# Works in any session llm-bridge-server spawned: it gives every harness child
+# LLM_BRIDGE_SESSION_SUBSCRIPTIONS_URL and a token that can post into that one
+# session and nothing else (internal/access/login/session_posting_token.go).
+# `kinds` reads the scheduler's list of kinds with LLM_BRIDGE_PRINCIPAL_TOKEN.
+set -euo pipefail
+
+usage() {
+  sed -n '6,9p' "$0" | sed 's/^#   /usage: /' >&2
+  exit 2
+}
+[ $# -ge 1 ] || usage
+if [ "$1" != kinds ]; then
+  : "${LLM_BRIDGE_SESSION_SUBSCRIPTIONS_URL:?is unset: this process was not started by an llm-bridge-server with subscriptions}"
+  : "${LLM_BRIDGE_SESSION_POSTING_TOKEN:?is unset: this process was not started by llm-bridge-server}"
+fi
+
+# call METHOD URL [BODY]: one request with the session posting token; prints
+# the answer, or says what went wrong and exits.
+call() {
+  local answer
+  local arguments=(--fail-with-body --silent --show-error -X "$1" "$2" -H "Authorization: Bearer $LLM_BRIDGE_SESSION_POSTING_TOKEN")
+  [ $# -lt 3 ] || arguments+=(-H "Content-Type: application/json" --data-binary "$3")
+  if ! answer=$(curl "${arguments[@]}"); then
+    echo "bridge-subscribe: $answer" >&2
+    exit 1
+  fi
+  echo "$answer"
+}
+
+case "$1" in
+  list)
+    [ $# -eq 1 ] || usage
+    call GET "$LLM_BRIDGE_SESSION_SUBSCRIPTIONS_URL"
+    exit 0 ;;
+  end)
+    [ $# -eq 2 ] || usage
+    [[ "$2" =~ ^session_subscription_[0-9]+$ ]] || { echo "bridge-subscribe: $2 is not a subscription id (session_subscription_…)" >&2; exit 2; }
+    call POST "$LLM_BRIDGE_SESSION_SUBSCRIPTIONS_URL/$2/end"
+    exit 0 ;;
+  kinds)
+    [ $# -eq 1 ] || usage
+    : "${LLM_BRIDGE_GATEWAY_URL:?is unset: this session runs as no principal; subscribe with a guess, and the refusal names every kind and field}"
+    : "${LLM_BRIDGE_PRINCIPAL_TOKEN:?is unset: this session runs as no principal; subscribe with a guess, and the refusal names every kind and field}"
+    if ! kinds=$(curl --fail-with-body --silent --show-error "$LLM_BRIDGE_GATEWAY_URL/scheduler/api/event-trigger-message-kinds" \
+      -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN"); then
+      echo "bridge-subscribe: $kinds" >&2
+      exit 1
+    fi
+    jq -r '.[] | "\(.message_kind): \(.description)\n  fields: \([.fields[] | "\(.name) (\(.type))"] | join(", "))\n"' <<<"$kinds"
+    exit 0 ;;
+  -*) usage ;;
+esac
+
+[ $# -ge 3 ] || usage
+request=$(jq -n --arg note "$1" '{note:$note, conditions:[]}')
+shift
+
+# seconds TEXT: a duration in seconds, from 90, 30m, 6h or 3d.
+seconds() {
+  [[ "$1" =~ ^([0-9]+)([smhd]?)$ ]] || { echo "bridge-subscribe: --expires $1 is not a duration such as 30m, 6h or 3d" >&2; exit 2; }
+  case "${BASH_REMATCH[2]}" in
+    d) echo $(( 10#${BASH_REMATCH[1]} * 86400 )) ;;
+    h) echo $(( 10#${BASH_REMATCH[1]} * 3600 )) ;;
+    m) echo $(( 10#${BASH_REMATCH[1]} * 60 )) ;;
+    *) echo $(( 10#${BASH_REMATCH[1]} )) ;;
+  esac
+}
+# condition FIELD JSON-VALUE-OR-PATTERN KEY
+condition() {
+  if [ "$3" = equals_json ]; then
+    jq -e . >/dev/null 2>&1 <<<"$2" || { echo "bridge-subscribe: --equals $1:=$2 is not JSON" >&2; exit 2; }
+    request=$(jq --arg field "$1" --argjson value "$2" '.conditions += [{field:$field, equals:$value}]' <<<"$request")
+  elif [ "$3" = equals ]; then
+    request=$(jq --arg field "$1" --arg value "$2" '.conditions += [{field:$field, equals:$value}]' <<<"$request")
+  else
+    request=$(jq --arg field "$1" --arg value "$2" '.conditions += [{field:$field, regex:$value}]' <<<"$request")
+  fi
+}
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case "$1" in
+    --kind)    request=$(jq --arg kind "$2" '.message_kind=$kind' <<<"$request") ;;
+    --equals)
+      [[ "$2" == *=* ]] || usage
+      field=${2%%=*} value=${2#*=}
+      if [[ "$field" == *: ]]; then condition "${field%:}" "$value" equals_json; else condition "$field" "$value" equals; fi ;;
+    --regex)
+      [[ "$2" == *=* ]] || usage
+      condition "${2%%=*}" "${2#*=}" regex ;;
+    --times)
+      [[ "$2" =~ ^[0-9]+$ ]] || { echo "bridge-subscribe: --times $2 is not a whole number" >&2; exit 2; }
+      request=$(jq --argjson times "$2" '.maximum_deliveries=$times' <<<"$request") ;;
+    --expires)
+      expires=$(seconds "$2")
+      request=$(jq --argjson seconds "$expires" '.expires_in_seconds=$seconds' <<<"$request") ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+
+record=$(call POST "$LLM_BRIDGE_SESSION_SUBSCRIPTIONS_URL" "$request")
+echo "$record"
+jq -r '"bridge-subscribe: \(.id) waits for \(.message_kind) until \(.expires_at), for at most \(.maximum_deliveries) message(s). End your turn now: a match starts your next one."' <<<"$record" >&2

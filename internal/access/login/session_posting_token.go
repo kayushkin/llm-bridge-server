@@ -50,6 +50,9 @@ const (
 	SessionFilesURLEnvironmentVariable     = "LLM_BRIDGE_SESSION_FILES_URL"
 	SessionActionsURLEnvironmentVariable   = "LLM_BRIDGE_SESSION_ACTIONS_URL"
 	SessionImagesURLEnvironmentVariable    = "LLM_BRIDGE_SESSION_IMAGES_URL"
+	// SessionSubscriptionsURLEnvironmentVariable is where bridge-subscribe
+	// makes, lists and ends the session's subscriptions.
+	SessionSubscriptionsURLEnvironmentVariable = "LLM_BRIDGE_SESSION_SUBSCRIPTIONS_URL"
 )
 
 // v2 tokens also carry the spawn they were minted for (session_posting_spawns
@@ -203,6 +206,7 @@ func (s *Service) sessionPostingEnvironmentForSpawn(session *store.Session, gate
 	environment := []string{
 		SessionPostingTokenEnvironmentVariable + "=" + s.HarnessChildTokenSigner().EncodeSessionPostingToken(session.SessionID, spawnKey),
 		SessionActionsURLEnvironmentVariable + "=" + sessionURL + "/actions",
+		SessionSubscriptionsURLEnvironmentVariable + "=" + sessionURL + "/subscriptions",
 	}
 	if s.FileStore() != nil {
 		environment = append(environment,

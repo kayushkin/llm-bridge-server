@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,5 +96,53 @@ func TestManager_ForcedStateWithNoProcessIsBroadcastWithAnAsOf(t *testing.T) {
 	row, _ := m.store.GetSession(bridgeID)
 	if row.State != string(msg.SessionAborted) || row.Status.AsOf != got[0].RowID {
 		t.Fatalf("session row: state=%q status=%+v", row.State, row.Status)
+	}
+}
+
+// The session-status observer sees every status the manager writes, in the
+// order written, each as stored, AsOf included.
+func TestManager_StatusObserverSeesEachWrittenStatusInOrder(t *testing.T) {
+	m := newTestManager(t)
+	const bridgeID = "br-status-observer"
+	if err := m.store.CreateSession(&store.Session{SessionID: bridgeID, Harness: msg.HarnessClaudeCode, State: string(msg.SessionIdle)}); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	var mu sync.Mutex
+	var observed []msg.SessionStatus
+	m.SetSessionStatusObserver(func(sessionID string, status msg.SessionStatus) {
+		if sessionID != bridgeID {
+			t.Errorf("observed %s", sessionID)
+		}
+		mu.Lock()
+		observed = append(observed, status)
+		mu.Unlock()
+	})
+	proc := &fakeProcess{sid: bridgeID, ch: make(chan msg.Event, 4)}
+	sub := m.Subscribe(bridgeID)
+	go m.readEvents(proc)
+	proc.ch <- msg.Event{Type: msg.EventUserMessage, BridgeSessionID: bridgeID, Harness: msg.HarnessClaudeCode, TurnID: "turn-1"}
+	proc.ch <- msg.Event{Type: msg.EventResult, BridgeSessionID: bridgeID, Harness: msg.HarnessClaudeCode, TurnID: "turn-1", Result: &msg.ResultEvent{Text: "done"}}
+	var statuses []StoredEvent
+	deadline := time.After(2 * time.Second)
+	for len(statuses) < 2 {
+		select {
+		case ev := <-sub:
+			statuses = append(statuses, statusEvents([]StoredEvent{ev})...)
+		case <-deadline:
+			t.Fatalf("streamed %d statuses; want 2", len(statuses))
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(observed) != 2 {
+		t.Fatalf("observed %+v; want the 2 streamed", observed)
+	}
+	for index := range observed {
+		if observed[index].AsOf != statuses[index].Status.AsOf || observed[index].State != statuses[index].Status.State {
+			t.Fatalf("status %d: observed %+v, streamed %+v", index, observed[index], statuses[index].Status)
+		}
+	}
+	if observed[0].State != msg.SessionModelGenerating || observed[1].State != msg.SessionIdle || observed[1].ChangedAt.Before(observed[0].ChangedAt) {
+		t.Fatalf("observed %+v; want model_generating then idle", observed)
 	}
 }

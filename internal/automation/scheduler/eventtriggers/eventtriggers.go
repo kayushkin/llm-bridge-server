@@ -1,10 +1,12 @@
-// Package eventtriggers decides which incoming messages start a scheduler job.
+// Package eventtriggers decides which incoming messages start a scheduler job,
+// and which a session's subscription (internal/sessionsubscriptions) sends it.
 //
 // A job runs either on a cron schedule or on an event trigger: a kind of
 // incoming message (internal/incomingmessages) and a list of conditions on the
 // fields of a message of that kind. Each message that meets every condition
 // starts one run, and the job's prompt is a text/template filled from that
-// message.
+// message. A subscription holds a trigger too, and each message that meets it
+// is sent to the session that made it.
 //
 // The package knows each kind's Go type, the one the sender's message decodes
 // into, so a trigger is checked when it is saved: a field the message does not
@@ -23,6 +25,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"text/template"
@@ -150,19 +153,65 @@ func (kind MessageKind) field(name string) (Field, bool) {
 // Validate reports why the trigger and the prompt it fills cannot run, or ""
 // if they can.
 func Validate(trigger Trigger, prompt string) string {
-	kind, known := FindMessageKind(trigger.MessageKind)
-	if !known {
-		return fmt.Sprintf("event_trigger.message_kind must be one of %s", strings.Join(MessageKindNames(), ", "))
+	if problem := CheckTrigger(trigger); problem != "" {
+		return "event_trigger." + problem
 	}
-	for i, condition := range trigger.Conditions {
-		if problem := validateCondition(kind, condition); problem != "" {
-			return fmt.Sprintf("event_trigger.conditions[%d]: %s", i, problem)
-		}
-	}
+	kind, _ := FindMessageKind(trigger.MessageKind)
 	if _, err := RenderPrompt(prompt, Message{kind: kind, value: reflect.New(kind.MessageType).Elem()}); err != nil {
 		return fmt.Sprintf("prompt: %s", err)
 	}
 	return ""
+}
+
+// CheckTrigger reports why the trigger cannot be held, or "" if it can. The
+// problem names the trigger's own fields: message_kind, conditions[0].
+func CheckTrigger(trigger Trigger) string {
+	kind, known := FindMessageKind(trigger.MessageKind)
+	if !known {
+		return fmt.Sprintf("message_kind must be one of %s", strings.Join(MessageKindNames(), ", "))
+	}
+	for i, condition := range trigger.Conditions {
+		if problem := validateCondition(kind, condition); problem != "" {
+			return fmt.Sprintf("conditions[%d]: %s", i, problem)
+		}
+	}
+	if kind.Name == incomingmessages.SchedulerRunFinishedKind && !namesOneJob(trigger.Conditions) {
+		return `conditions must hold {"field":"job_id","equals":<a job's id>}: a trigger on scheduler_run_finished follows the runs of one job it names, since two jobs that each followed every run would start each other for ever`
+	}
+	return ""
+}
+
+// FollowsJob reports whether the trigger waits for runs of the job to finish:
+// it is on scheduler_run_finished and a condition holds job_id equal to it.
+func FollowsJob(trigger Trigger, jobID int64) bool {
+	return slices.Contains(FollowedJobs(trigger), jobID)
+}
+
+// FollowedJobs lists the jobs whose runs a trigger on scheduler_run_finished
+// follows: the ids its job_id conditions name. Any other trigger follows none.
+func FollowedJobs(trigger Trigger) []int64 {
+	if trigger.MessageKind != incomingmessages.SchedulerRunFinishedKind {
+		return nil
+	}
+	var followed []int64
+	for _, condition := range trigger.Conditions {
+		var named int64
+		if condition.Field == "job_id" && json.Unmarshal(condition.Equals, &named) == nil {
+			followed = append(followed, named)
+		}
+	}
+	return followed
+}
+
+// namesOneJob reports whether the conditions hold a scheduler_run_finished
+// message to one job.
+func namesOneJob(conditions []Condition) bool {
+	for _, condition := range conditions {
+		if condition.Field == "job_id" && len(condition.Equals) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func validateCondition(kind MessageKind, condition Condition) string {
@@ -205,8 +254,8 @@ func decodeEquals(field Field, equals json.RawMessage) (reflect.Value, error) {
 
 // Message is one decoded message of a kind.
 type Message struct {
-	kind MessageKind
-	value   reflect.Value
+	kind  MessageKind
+	value reflect.Value
 }
 
 // DecodeMessage decodes a message of a kind.
@@ -216,6 +265,13 @@ func DecodeMessage(kind MessageKind, data []byte) (Message, error) {
 		return Message{}, fmt.Errorf("decode %s message: %w", kind.Name, err)
 	}
 	return Message{kind: kind, value: target.Elem()}, nil
+}
+
+// Value is the message as its kind's Go type: an
+// incomingmessages.ChatMessageReceived, SessionStoppedWorking or
+// SchedulerRunFinished.
+func (m Message) Value() any {
+	return m.value.Interface()
 }
 
 // IdempotencyKey is the value of the kind's IdempotencyField.
