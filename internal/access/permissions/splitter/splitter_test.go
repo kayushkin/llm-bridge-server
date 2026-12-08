@@ -137,8 +137,8 @@ func TestSplit_BashOptionClusterWithoutCIsNotAScript(t *testing.T) {
 	}
 }
 
-func TestSplitIncludingReads_ReportsReadRedirects(t *testing.T) {
-	atoms := SplitIncludingReads(`jq . < ~/secrets.json > out.json`)
+func TestSplitWithReads_ReportsReadRedirects(t *testing.T) {
+	atoms := SplitWith(`jq . < ~/secrets.json > out.json`, Options{Reads: true})
 	var reads, writes []string
 	for _, a := range atoms {
 		switch a.Kind {
@@ -416,4 +416,40 @@ func FuzzSplit(f *testing.F) {
 		atoms := Split(input)
 		_ = atoms
 	})
+}
+
+func TestSplit_RemovesTheBackslashesTheShellRemoves(t *testing.T) {
+	// Codex quotes a script holding both kinds of quote by joining a
+	// double-quoted span and a single-quoted one.
+	codexQuoted := `/bin/bash -lc "cd /srv/app && ps -p \""'$(cat server.pid)" -o pid'`
+	wantContains(t, calls(Split(codexQuoted)), "ps -p $(...) -o pid")
+	wantContains(t, calls(Split(codexQuoted)), "cat server.pid")
+	wantContains(t, calls(Split(`git commit -m "say \"hi\" to \$USER"`)), `git commit -m say "hi" to $USER`)
+	wantContains(t, calls(Split(`rm my\ file`)), "rm my file")
+	// Inside double quotes a backslash before any other character stays.
+	wantContains(t, calls(Split(`grep "a\.b" f`)), `grep a\.b f`)
+}
+
+func TestSplitWithAssignments_ReportsBareAssignments(t *testing.T) {
+	atoms := SplitWith(`dir=$(mktemp -d) && out="/tmp/x" && rm -rf "$dir" && FOO=1 env`, Options{Assignments: true})
+	var assignments []Atom
+	for _, atom := range atoms {
+		if atom.Kind == AtomAssignment {
+			assignments = append(assignments, atom)
+		}
+	}
+	if len(assignments) != 2 {
+		t.Fatalf("want 2 bare assignments (FOO=1 prefixes a command), got %+v", assignments)
+	}
+	if assignments[0].Name != "dir" || strings.Join(assignments[0].SubstitutedArgv, " ") != "mktemp -d" {
+		t.Errorf("dir: %+v", assignments[0])
+	}
+	if assignments[1].Name != "out" || assignments[1].Value != "/tmp/x" || assignments[1].SubstitutedArgv != nil {
+		t.Errorf("out: %+v", assignments[1])
+	}
+	for _, atom := range Split(`dir=$(mktemp -d)`) {
+		if atom.Kind == AtomAssignment {
+			t.Errorf("Split reported an assignment: %+v", atom)
+		}
+	}
 }

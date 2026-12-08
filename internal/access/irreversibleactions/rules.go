@@ -24,14 +24,14 @@ const (
 	RuleGitPushDelete         Rule = "git_push_delete"
 	RuleGitPushPrune          Rule = "git_push_prune"
 
-	RuleGitResetHard          Rule = "git_reset_hard"
-	RuleGitCheckoutDiscard    Rule = "git_checkout_discard"
-	RuleGitSwitchDiscard      Rule = "git_switch_discard"
-	RuleGitRestoreDiscard     Rule = "git_restore_discard"
-	RuleGitCleanForce         Rule = "git_clean_force"
-	RuleGitStashDrop          Rule = "git_stash_drop"
+	RuleGitResetHard           Rule = "git_reset_hard"
+	RuleGitCheckoutDiscard     Rule = "git_checkout_discard"
+	RuleGitSwitchDiscard       Rule = "git_switch_discard"
+	RuleGitRestoreDiscard      Rule = "git_restore_discard"
+	RuleGitCleanForce          Rule = "git_clean_force"
+	RuleGitStashDrop           Rule = "git_stash_drop"
 	RuleGitWorktreeRemoveForce Rule = "git_worktree_remove_force"
-	RuleGitRemoveForce        Rule = "git_rm_force"
+	RuleGitRemoveForce         Rule = "git_rm_force"
 
 	RuleGitBranchForceDelete Rule = "git_branch_force_delete"
 
@@ -44,13 +44,13 @@ const (
 	RuleDeleteWorkingTreeRoot    Rule = "delete_working_tree_root"
 	RuleDeleteTargetUnknown      Rule = "delete_target_unknown"
 
-	RuleMessageSendingTool    Rule = "message_sending_tool"
-	RuleMultichatSendCommand  Rule = "multichat_send_command"
-	RuleMessagingSendRoute    Rule = "messaging_send_route"
-	RuleMailSendRoute         Rule = "mail_send_route"
-	RuleChatServiceAPI        Rule = "chat_service_api"
-	RuleMailCommand           Rule = "mail_command"
-	RuleGitHubWrite           Rule = "github_write"
+	RuleMessageSendingTool   Rule = "message_sending_tool"
+	RuleMultichatSendCommand Rule = "multichat_send_command"
+	RuleMessagingSendRoute   Rule = "messaging_send_route"
+	RuleMailSendRoute        Rule = "mail_send_route"
+	RuleChatServiceAPI       Rule = "chat_service_api"
+	RuleMailCommand          Rule = "mail_command"
+	RuleGitHubWrite          Rule = "github_write"
 )
 
 // RuleDescription is what a rule catches and how far it can be taken back,

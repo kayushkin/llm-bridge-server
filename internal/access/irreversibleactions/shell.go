@@ -3,7 +3,9 @@ package irreversibleactions
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/permissions/splitter"
@@ -26,6 +28,8 @@ type shellCommand struct {
 	// captured is set inside $(...), whose output becomes a word, not text
 	// printed to the transcript.
 	captured bool
+	// variables are the paths the line assigned before this command, by name.
+	variables map[string]string
 }
 
 // shellRead is a < redirect: a file whose contents a command reads.
@@ -38,6 +42,9 @@ type shellRead struct {
 type shellLine struct {
 	commands []shellCommand
 	reads    []shellRead
+	// variables holds what the line has assigned so far. It is replaced,
+	// never changed, so each command keeps the map it saw.
+	variables map[string]string
 }
 
 // ErrCommandUnparseable is returned for a shell command the parser cannot
@@ -49,7 +56,7 @@ var ErrCommandUnparseable = errors.New("shell command cannot be parsed")
 // following cd so each knows its directory.
 func parseShellLine(command, directory, home string, remote bool) (shellLine, error) {
 	var line shellLine
-	for _, atom := range splitter.SplitIncludingReads(command) {
+	for _, atom := range splitter.SplitWith(command, splitter.Options{Reads: true, Assignments: true}) {
 		switch atom.Kind {
 		case splitter.AtomUnparseable:
 			return shellLine{}, fmt.Errorf("%w: %s", ErrCommandUnparseable, atom.Reason)
@@ -59,6 +66,8 @@ func parseShellLine(command, directory, home string, remote bool) (shellLine, er
 			// A write redirect replaces a file's contents. Like the Write
 			// tool, that is ordinary work, not one of the actions this
 			// package names.
+		case splitter.AtomAssignment:
+			line.assign(atom)
 		case splitter.AtomCall:
 			var err error
 			if directory, err = line.addCall(atom, directory, home, remote); err != nil {
@@ -98,8 +107,73 @@ func (line *shellLine) addCall(atom splitter.Atom, directory, home string, remot
 		remote:             remote,
 		argumentsFromInput: fromInput,
 		captured:           atom.InCommandSubstitution,
+		variables:          line.variables,
 	})
 	return directory, nil
+}
+
+// assign records the path a bare NAME=value gives NAME: the value itself
+// when it is plain text, a path inside the temporary directory for
+// $(mktemp ...), and nothing for any other value, which also forgets what
+// NAME held before.
+func (line *shellLine) assign(atom splitter.Atom) {
+	variables := maps.Clone(line.variables)
+	if variables == nil {
+		variables = map[string]string{}
+	}
+	switch {
+	case len(atom.SubstitutedArgv) > 0 && path.Base(atom.SubstitutedArgv[0]) == "mktemp":
+		variables[atom.Name] = path.Join(mktempDirectory(atom.SubstitutedArgv[1:]), "mktemp.XXXXXXXXXX")
+	case atom.Value != "" && !strings.ContainsAny(atom.Value, "$`"):
+		variables[atom.Name] = atom.Value
+	default:
+		delete(variables, atom.Name)
+	}
+	line.variables = variables
+}
+
+// mktempDirectory is where mktemp makes its file or directory: -p DIR or
+// --tmpdir=DIR, the directory of a template that names one, else /tmp
+// (mktemp's default when TMPDIR is unset).
+func mktempDirectory(args []string) string {
+	for i, arg := range args {
+		switch {
+		case (arg == "-p" || arg == "--tmpdir") && i+1 < len(args):
+			return args[i+1]
+		case strings.HasPrefix(arg, "--tmpdir="):
+			return strings.TrimPrefix(arg, "--tmpdir=")
+		case !strings.HasPrefix(arg, "-") && strings.Contains(arg, "/"):
+			return path.Dir(arg)
+		}
+	}
+	return "/tmp"
+}
+
+// parameterReference matches $NAME and the one-character special
+// parameters as the splitter flattens them (${NAME} becomes $NAME).
+var parameterReference = regexp.MustCompile(`\$([A-Za-z_][A-Za-z0-9_]*|[$!?#])`)
+
+// numericParameters expand to digits only, so they cannot move a path out
+// of the directory it names.
+var numericParameters = words("$", "!", "?", "#", "RANDOM", "PPID", "BASHPID", "UID", "EUID", "EPOCHSECONDS", "SECONDS", "LINENO")
+
+// substituteVariables puts each variable the line assigned into word, and a
+// digit for each numeric parameter. Any other reference stays, and the
+// caller treats the word as unknown.
+func substituteVariables(word string, variables map[string]string) string {
+	if !strings.Contains(word, "$") {
+		return word
+	}
+	return parameterReference.ReplaceAllStringFunc(word, func(reference string) string {
+		name := reference[1:]
+		if numericParameters[name] {
+			return "0"
+		}
+		if value, known := variables[name]; known {
+			return value
+		}
+		return reference
+	})
 }
 
 func changedDirectory(argv []string, directory, home string) string {
