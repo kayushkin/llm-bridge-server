@@ -22,6 +22,15 @@ func (s *Server) EnableProjects(handlers *projects.Handlers) {
 	s.projectStore.Store(handlers)
 }
 
+// projectGoalStore is the projects module's store, nil until EnableProjects.
+func (s *Server) projectGoalStore() *projects.Store {
+	handlers := s.projectStore.Load()
+	if handlers == nil {
+		return nil
+	}
+	return handlers.Store
+}
+
 // projectStoreRoute answers one route with the store's handler for it.
 func (s *Server) projectStoreRoute(route func(*projects.Handlers, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -10,5 +10,6 @@ func (s *Service) OnTurnEnd(bridgeID string, ev *msg.Event, state msg.SessionSta
 	go s.Peers.ReportPeerRequestTurnEnd(bridgeID, ev, state)
 	go s.ChatLinkService.OnTurnEnd(bridgeID, ev, state)
 	go s.BriefService.UpdateSessionBriefAtTurnEnd(bridgeID, state)
+	go s.GoalRunService.CheckGoalRunAtTurnEnd(bridgeID, state)
 	s.Signals.ClassifyTurnEnd(bridgeID, ev, state)
 }

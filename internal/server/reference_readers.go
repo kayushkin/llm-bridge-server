@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/kayushkin/llm-bridge/msg"
+
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
@@ -46,6 +48,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/gitactivity"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/items"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/predictions"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
@@ -216,6 +219,7 @@ func ownedImageReader(read func(ctx context.Context, scope ownership.Scope, id s
 func (s *Server) InProcessReferenceReaders() references.InProcessServices {
 	readers := map[string]references.InProcessReader{
 		"session":       {Record: s.readSessionForReference},
+		"goal_run":      {Record: s.readGoalRunForReference},
 		"repo":          {Record: s.readRepoForReference},
 		"commit":        {Record: s.readCommitForReference},
 		"note":          {Record: s.readNoteForReference, Search: s.searchNotesForReference},
@@ -436,20 +440,8 @@ func (s *Server) InProcessReferenceReaders() references.InProcessServices {
 // internal service, or for a principal who reaches it as that route lets
 // one.
 func (s *Server) readSessionForReference(ctx context.Context, id string, asker references.InProcessAsker) (json.RawMessage, error) {
-	if asker.PrincipalID != "" {
-		caller, err := s.callerOfReferenceAsker(ctx, asker.PrincipalID)
-		if err != nil {
-			return nil, err
-		}
-		if !caller.IsAdministrator {
-			reached, err := s.peers.SessionReachedByCaller(ctx, caller, id, true)
-			if err != nil {
-				return nil, fmt.Errorf("grant_store_unavailable: %w", err)
-			}
-			if !reached {
-				return nil, references.ErrRecordNotFound
-			}
-		}
+	if err := s.askerReachesSessionForReference(ctx, id, asker); err != nil {
+		return nil, err
 	}
 	session, err := s.store.GetSession(id)
 	if err != nil {
@@ -457,6 +449,49 @@ func (s *Server) readSessionForReference(ctx context.Context, id string, asker r
 		return nil, references.ErrRecordNotFound
 	}
 	return json.Marshal(session)
+}
+
+// askerReachesSessionForReference answers ErrRecordNotFound when the asker
+// may not reach the session, as the session routes answer 404.
+func (s *Server) askerReachesSessionForReference(ctx context.Context, sessionID string, asker references.InProcessAsker) error {
+	if asker.PrincipalID == "" {
+		return nil
+	}
+	caller, err := s.callerOfReferenceAsker(ctx, asker.PrincipalID)
+	if err != nil {
+		return err
+	}
+	if caller.IsAdministrator {
+		return nil
+	}
+	reached, err := s.peers.SessionReachedByCaller(ctx, caller, sessionID, true)
+	if err != nil {
+		return fmt.Errorf("grant_store_unavailable: %w", err)
+	}
+	if !reached {
+		return references.ErrRecordNotFound
+	}
+	return nil
+}
+
+// readGoalRunForReference is GET /goal-runs/{id}: the run and its checks,
+// for whoever reaches the run's session.
+func (s *Server) readGoalRunForReference(ctx context.Context, id string, asker references.InProcessAsker) (json.RawMessage, error) {
+	run, err := s.store.GoalRun(id)
+	if errors.Is(err, store.ErrGoalRunNotFound) {
+		return nil, references.ErrRecordNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.askerReachesSessionForReference(ctx, run.SessionID, asker); err != nil {
+		return nil, err
+	}
+	checks, err := s.store.GoalRunChecks(run.ID)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(msg.GoalRunView{Run: run, Checks: checks})
 }
 
 func (s *Server) readRepoForReference(_ context.Context, mention string, _ references.InProcessAsker) (json.RawMessage, error) {

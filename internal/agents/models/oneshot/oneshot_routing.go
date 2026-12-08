@@ -33,6 +33,7 @@ const (
 	OneShotCallerSessionActionsReview  = "session-actions-review"
 	OneShotCallerSessionActionModel    = "session-action-model-call"
 	OneShotCallerFirstMessagePlacement = "first-message-placement"
+	OneShotCallerGoalRunChecker        = "goal-run-checker"
 )
 
 // NewOneShotRouter builds the router from the server's stores and settings.

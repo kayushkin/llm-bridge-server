@@ -53,6 +53,8 @@ type Config struct {
 	SessionActionsReviewModelRole string
 	// PlacementFirstMessageModelRole seeds placement.first_message_model_role.
 	PlacementFirstMessageModelRole string
+	// GoalRunCheckerModelRole seeds goal_runs.checker_model_role.
+	GoalRunCheckerModelRole string
 	// ImageGenerationInstanceID seeds image_generation.instance_id.
 	ImageGenerationInstanceID string
 	// SessionRenamerModelRole seeds session_renamer.model_role; empty in a
@@ -434,6 +436,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		MailOutboundEnabled:                   settings.Boolean(SettingMailOutboundEnabled),
 		SessionActionsReviewModelRole:         settings.ModelRole(SettingSessionActionsReviewModelRole),
 		PlacementFirstMessageModelRole:        settings.ModelRole(SettingPlacementFirstMessageModelRole),
+		GoalRunCheckerModelRole:               settings.ModelRole(SettingGoalRunCheckerModelRole),
 		ImageGenerationInstanceID:             settings.String(SettingImageGenerationInstanceID),
 		SessionRenamerModelRole:               settings.ModelRole(SettingSessionRenamerModelRole),
 		OperationsGrantEnforcement:            settings.String(SettingOperationsGrantEnforcement),

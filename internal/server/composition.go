@@ -33,6 +33,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/sessionactions"
 	"github.com/kayushkin/llm-bridge-server/internal/sessionlog"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/briefs"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/goalruns"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/permissiongate"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionfiles"
@@ -196,6 +197,14 @@ func (s *Server) composeServices() {
 		TurnClassifier: s.turnClassifierForBriefs,
 		Sessions:       s.sessions,
 	}}
+	s.goalRunService = &goalruns.Service{Dependencies: goalruns.Dependencies{
+		Harness:       s.harness,
+		Store:         s.store,
+		Settings:      s.settings,
+		OneShotRouter: func() *modelrouting.Router { return s.oneShotRouter },
+		Sessions:      s.sessions,
+		ProjectGoals:  s.projectGoalStore,
+	}}
 	s.chatLinkService = &chatlinks.Service{Dependencies: chatlinks.Dependencies{
 		Store:             s.store,
 		Settings:          s.settings,
@@ -217,6 +226,7 @@ func (s *Server) composeServices() {
 		AgentStore:          func() *agents.Store { return s.agentStore },
 		BridgePrefs:         s.bridgePrefs,
 		BriefService:        s.briefService,
+		GoalRunService:      s.goalRunService,
 		BundleStore:         func() sessions.BundleStore { return s.bundleStore },
 		Cfg:                 s.cfg,
 		ChatLinkService:     s.chatLinkService,

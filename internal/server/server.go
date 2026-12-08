@@ -62,6 +62,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/mail"
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/briefs"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/goalruns"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/snapshots"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -265,6 +266,7 @@ type Server struct {
 	// grantStore and principalLookupCache as they are when it is asked.
 	grantChecker           *grantcheck.Checker
 	briefService           *briefs.Service
+	goalRunService         *goalruns.Service
 	operationRoutes        *operationroutes.Service
 	machineRoutes          *machineroutes.Service
 	messageSenders         *messagesender.Senders
@@ -492,6 +494,7 @@ func (s *Server) routes() {
 	// is still live. See signal_answer.go.
 
 	s.briefService.Mount(s.mux)
+	s.goalRunService.Mount(s.mux)
 
 	// Operations: asynchronous work with a durable receipt. See operations.go
 	// and docs/OPERATIONS.md in llm-bridge.

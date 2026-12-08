@@ -279,8 +279,17 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/goal-runs` | Goal runs across the caller's sessions (`?state=&session_id=&limit=`) | principal, own sessions only |
+| `GET` | `/goal-runs/{goal_run_id}` | One goal run with its checks | principal, own sessions only |
 | `GET` | `/session-briefs` | Briefs across chats (`?session_id=&loose_end_state=open&updated_since=&limit=`; `session_id` repeatable) | principal, own sessions only |
 | `GET` | `/sessions/{id}/brief` | One chat's brief: overall goal, current step, each turn's revision, and its loose ends | owner |
+| `GET` | `/sessions/{id}/goal-runs` | One session's goal runs with their checks, newest first | owner |
+| `POST` | `/sessions/{id}/goal-runs` | Start a goal run (`msg.StartGoalRunRequest`: objective, persistence `careful`/`steady`/`push`, `maximum_cost_usd`, optional continuation and time limits and `project_goal_id`); the objective is sent as the session's next message | owner |
+| `PATCH` | `/sessions/{id}/goal-runs/{goal_run_id}` | Change a goal run's objective, persistence or limits | owner |
+| `POST` | `/sessions/{id}/goal-runs/{goal_run_id}/mark-undone` | Mark a complete goal run undone (`{"note"}` on what is missing): the agent goes back to work and its project goal opens again | owner |
+| `POST` | `/sessions/{id}/goal-runs/{goal_run_id}/pause` | Pause an active goal run: it stops sending the agent back | owner |
+| `POST` | `/sessions/{id}/goal-runs/{goal_run_id}/resume` | Resume a paused, blocked or limited goal run (`{"note"}` optional); refused while a limit is still reached | owner |
+| `POST` | `/sessions/{id}/goal-runs/{goal_run_id}/stop` | End a goal run | owner |
 | `POST` | `/sessions/{id}/loose-ends/{loose_end_id}/answer` | Answer a loose end (`{"text"}`): sent to the session as a message quoting it | owner |
 | `POST` | `/sessions/{id}/loose-ends/{loose_end_id}/dismiss` | Close a loose end without an answer | owner |
 | `GET` | `/sessions/{id}/signals` | One session's signals | owner |

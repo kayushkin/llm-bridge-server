@@ -24,6 +24,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/machines/machineroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/peers"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/briefs"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/goalruns"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/parkedasks"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/signals"
@@ -38,6 +39,7 @@ type Dependencies struct {
 	AgentStore      func() *agents.Store
 	BridgePrefs     *BridgePrefsStore
 	BriefService    *briefs.Service
+	GoalRunService  *goalruns.Service
 	BundleStore     func() BundleStore
 	CfState         *harnesscatalog.ConformanceState
 	Cfg             *config.Config
