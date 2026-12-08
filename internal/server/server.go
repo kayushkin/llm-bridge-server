@@ -90,6 +90,9 @@ type Server struct {
 	// predictionStore answers /predictions/ once the Postgres module is
 	// open (prediction_store_routes.go); nil answers those routes 503.
 	predictionStore atomic.Pointer[predictions.Handlers]
+	// sessionReview answers /session-review/ and reviews chat turns once its
+	// Postgres module is open (session_review_routes.go); nil answers 503.
+	sessionReview atomic.Pointer[sessionReviewModule]
 	// incomingMessages answers /incoming-messages/ once its module is open.
 	incomingMessages atomic.Pointer[incomingmessages.Handlers]
 	// messagingRoutes answers /messaging/, /google-messages-web/ and
@@ -415,6 +418,7 @@ func (s *Server) routes() {
 	s.sessions.Mount(s.mux, s.touchingKeepAwake)
 	s.registerLoginAndStoreProxyRoutes()
 	s.registerPredictionStoreRoutes()
+	s.registerSessionReviewRoutes()
 	s.registerIncomingMessagesRoutes()
 	s.messagingRoutes.Mount(s.mux)
 	s.registerToolStoreRoutes()

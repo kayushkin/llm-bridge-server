@@ -227,6 +227,7 @@ func (s *Server) composeServices() {
 		BridgePrefs:         s.bridgePrefs,
 		BriefService:        s.briefService,
 		GoalRunService:      s.goalRunService,
+		TurnReviewer:        s.turnReviewer,
 		BundleStore:         func() sessions.BundleStore { return s.bundleStore },
 		Cfg:                 s.cfg,
 		ChatLinkService:     s.chatLinkService,

@@ -1524,6 +1524,22 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/references/types/{type}` | One reference type | anyone |
 | `GET` | `/references/vocabulary` | The summary formats, the access rules and the grant names the types use | anyone |
 
+### session review, mounted in this process
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/session-review/proposals` | Change proposals, newest first, drafts settled and applied ones with their later check: `state`, `failure_kind`, `limit` | operator |
+| `GET` | `/session-review/proposals/{id}` | One change proposal, with its later check once applied | operator |
+| `POST` | `/session-review/proposals/{id}/accept` | A person accepts a proposed change: `{"note"}`. 403 `person_required` for anyone else | operator |
+| `POST` | `/session-review/proposals/{id}/applied` | Record the change made for an accepted proposal: `{"change_ref","applied_at"}`; it starts the later check | operator |
+| `POST` | `/session-review/proposals/{id}/dismiss` | A person dismisses a proposal: `{"reason"}`, required. 403 `person_required` for anyone else | operator |
+| `GET` | `/session-review/runs` | The newest review runs with their groups: `limit` | operator |
+| `POST` | `/session-review/runs` | Group the findings of the last `window_days` (default 28) by failure kind and draft a proposal for each kind in enough chats. 201 | operator |
+| `GET` | `/session-review/runs/{id}` | One review run with each group's findings | operator |
+| `GET` | `/session-review/turn-reviews` | Turn reviews with their findings, newest first, after settling those whose operation ended: `session_id`, `state`, `limit` | operator |
+| `GET` | `/session-review/turn-reviews/{id}` | One turn review with its findings, settled first | operator |
+| `GET` | `/session-review/vocabulary` | The failure kinds a turn review judges by and the fix kinds a proposal may make | operator |
+
 ### usage-store, mounted in this process
 
 | Method | Route | What it does | Who may call |

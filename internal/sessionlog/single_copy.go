@@ -366,6 +366,18 @@ func (c *SingleCopy) FirstUserMessage(sessionID string) (string, error) {
 	return c.events.FirstUserMessageText(sessionID)
 }
 
+func (c *SingleCopy) LastFinishedTurn(sessionID, principalID string) (store.FinishedTurn, bool, error) {
+	row, found, err := c.events.LastFinishedTurn(sessionID, principalID)
+	if err != nil || !found {
+		return store.FinishedTurn{}, found, err
+	}
+	turn := store.FinishedTurn{ResultEventID: row.ResultEventID, TurnID: row.TurnID, EndedAt: row.EndedAt}
+	if row.FollowUp != nil {
+		turn.FollowUp = &store.FollowUp{UserMessageEventID: row.FollowUp.UserMessageEventID, Text: row.FollowUp.Text, PreviousReply: row.FollowUp.PreviousReply}
+	}
+	return turn, true, nil
+}
+
 func (c *SingleCopy) LatestScheduledWakeup(bridgeID string, callsLoggedSince time.Time) (*store.ScheduledWakeup, error) {
 	found, err := c.events.LatestToolCallWithResult(bridgeID, store.ClaudeCodeScheduleWakeupToolName, callsLoggedSince)
 	if err != nil || found == nil {

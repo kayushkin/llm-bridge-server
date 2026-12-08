@@ -9,7 +9,26 @@ func (s *Service) OnTurnEnd(bridgeID string, ev *msg.Event, state msg.SessionSta
 	go s.maybeAutoRename(bridgeID)
 	go s.Peers.ReportPeerRequestTurnEnd(bridgeID, ev, state)
 	go s.ChatLinkService.OnTurnEnd(bridgeID, ev, state)
-	go s.BriefService.UpdateSessionBriefAtTurnEnd(bridgeID, state)
+	go s.briefThenReviewTurn(bridgeID, state)
 	go s.GoalRunService.CheckGoalRunAtTurnEnd(bridgeID, state)
 	s.Signals.ClassifyTurnEnd(bridgeID, ev, state)
+}
+
+// TurnReviewer is the session review's turn-end pass as the session core
+// calls it (internal/sessions/sessionreview).
+type TurnReviewer interface {
+	ReviewTurnEnd(bridgeID string, state msg.SessionState)
+}
+
+// briefThenReviewTurn updates the chat's brief and then reviews the turn, in
+// that order: the review judges the problems the brief pass records as
+// dropped at this turn end.
+func (s *Service) briefThenReviewTurn(bridgeID string, state msg.SessionState) {
+	s.BriefService.UpdateSessionBriefAtTurnEnd(bridgeID, state)
+	if s.TurnReviewer == nil {
+		return
+	}
+	if reviewer := s.TurnReviewer(); reviewer != nil {
+		reviewer.ReviewTurnEnd(bridgeID, state)
+	}
 }

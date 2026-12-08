@@ -74,6 +74,9 @@ type Dependencies struct {
 	Signals       *signals.Service
 	Store         *store.Store
 	ToolRegistry  func() ToolRegistry
+	// TurnReviewer is the session review's turn-end pass, nil while its
+	// module is off.
+	TurnReviewer func() TurnReviewer
 }
 
 // ConversationArchive is what this package calls on the conversation

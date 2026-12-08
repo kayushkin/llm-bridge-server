@@ -55,6 +55,10 @@ type Reads interface {
 	LastActivityAt(sessionID string) (time.Time, error)
 	CurrentTurnText(sessionID string) (userMessage string, assistantTexts []string, err error)
 	FirstUserMessage(sessionID string) (string, error)
+	// LastFinishedTurn is the session's newest finished turn and, when
+	// principalID began it by answering the turn before, that answer and the
+	// reply. found is false when no turn has finished.
+	LastFinishedTurn(sessionID, principalID string) (turn store.FinishedTurn, found bool, err error)
 	LatestScheduledWakeup(bridgeID string, callsLoggedSince time.Time) (*store.ScheduledWakeup, error)
 	UserMessageLoggedSince(bridgeID string, since time.Time) (bool, error)
 	LastReportedBackgroundTasks(bridgeID string) ([]msg.BackgroundTask, error)

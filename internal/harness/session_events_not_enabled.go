@@ -72,6 +72,10 @@ func (sessionEventsNotEnabled) FirstUserMessage(string) (string, error) {
 	return "", ErrSessionEventLogNotEnabled
 }
 
+func (sessionEventsNotEnabled) LastFinishedTurn(string, string) (store.FinishedTurn, bool, error) {
+	return store.FinishedTurn{}, false, ErrSessionEventLogNotEnabled
+}
+
 func (sessionEventsNotEnabled) LatestScheduledWakeup(string, time.Time) (*store.ScheduledWakeup, error) {
 	return nil, ErrSessionEventLogNotEnabled
 }

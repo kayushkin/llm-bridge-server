@@ -17,6 +17,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionreview"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/predictions"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/storabletext"
@@ -241,6 +242,17 @@ func main() {
 		defer predictionStoreDB.Close()
 		srv.EnablePredictions(predictions.New(predictionStoreDB))
 		log.Printf("postgres: prediction-store open, served at /predictions/")
+		sessionReviewModule, err := sessionreview.Module()
+		if err != nil {
+			log.Fatalf("session review: %v", err)
+		}
+		sessionReviewDB, err := openPostgresModule(context.Background(), cfg.PostgresURL, sessionReviewModule)
+		if err != nil {
+			log.Fatalf("session review: %v", err)
+		}
+		defer sessionReviewDB.Close()
+		srv.EnableSessionReview(sessionreview.NewStore(sessionReviewDB))
+		log.Printf("postgres: session review open, served at /session-review/")
 		closeTaskTrackingModules, err := enableTaskTrackingModules(context.Background(), cfg, srv, accessStores)
 		if err != nil {
 			log.Fatalf("%v", err)
