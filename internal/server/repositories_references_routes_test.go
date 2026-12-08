@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/gitactivity"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // testReferenceAccess is principal-store and grant-store for reference-store
@@ -287,5 +289,42 @@ func TestAGrantOnAReferenceIsCheckedInProcess(t *testing.T) {
 		if !check.exists && !errors.Is(err, grants.ErrResourceNotFound) {
 			t.Errorf("%s %s: %v, want not found", check.resourceType, check.resourceID, err)
 		}
+	}
+}
+
+// A repository's home machine is set through the server's own route, which
+// takes only a machine sessions can start on: this server's own or a runner.
+func TestARepositoryHomeIsAMachineSessionsCanStartOn(t *testing.T) {
+	gated := newGatedTestServer(t, nil)
+	enableRepositoriesAndReferencesOnTestDatabase(t, gated.server)
+	for _, machine := range []*msg.Machine{
+		{ID: "m_runner_home", Name: "runner-home", Transport: msg.TransportRunner},
+		{ID: "m_ssh_home", Name: "ssh-home", Hostname: "ssh-home.internal", Transport: msg.TransportSSH},
+	} {
+		if err := gated.server.harnessStore.CreateMachine(machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	created := gated.requestAsServiceWithJSON(t, "POST", "/repos/repos", map[string]any{"name": "webapp"})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", created.Code, created.Body)
+	}
+	var repo repos.Repo
+	if err := json.Unmarshal(created.Body.Bytes(), &repo); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/repos/repos/%d/home-machine", repo.ID)
+	for machineID, want := range map[string]int{"m_unknown": http.StatusBadRequest, "m_ssh_home": http.StatusBadRequest} {
+		if response := gated.requestAsServiceWithJSON(t, "PUT", path, map[string]any{"machine_id": machineID}); response.Code != want {
+			t.Errorf("PUT %s machine %s = %d %s, want %d", path, machineID, response.Code, response.Body, want)
+		}
+	}
+	set := gated.requestAsServiceWithJSON(t, "PUT", path, map[string]any{"machine_id": "m_runner_home"})
+	if set.Code != http.StatusOK || !strings.Contains(set.Body.String(), `"home_machine_id":"m_runner_home"`) {
+		t.Fatalf("set the runner as home = %d %s", set.Code, set.Body)
+	}
+	cleared := gated.requestAsServiceWithJSON(t, "PUT", path, map[string]any{"machine_id": ""})
+	if cleared.Code != http.StatusOK || !strings.Contains(cleared.Body.String(), `"home_machine_id":""`) {
+		t.Fatalf("clear the home = %d %s", cleared.Code, cleared.Body)
 	}
 }

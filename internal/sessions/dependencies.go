@@ -64,14 +64,14 @@ type Dependencies struct {
 	// Repositories is every repository repo-store holds, with its home
 	// machine, which the first-message placement shows its model and
 	// places by.
-	Repositories func() ([]RepositoryForPlacement, error)
-	ResponseCache   *ResponseCache
-	SessionHub      *SessionHub
-	SessionLog      func() *SessionLogModule
-	Settings        *servicesettings.Registry
-	Signals         *signals.Service
-	Store           *store.Store
-	ToolRegistry    func() ToolRegistry
+	Repositories  func() ([]RepositoryForPlacement, error)
+	ResponseCache *ResponseCache
+	SessionHub    *SessionHub
+	SessionLog    func() *SessionLogModule
+	Settings      *servicesettings.Registry
+	Signals       *signals.Service
+	Store         *store.Store
+	ToolRegistry  func() ToolRegistry
 }
 
 // ConversationArchive is what this package calls on the conversation

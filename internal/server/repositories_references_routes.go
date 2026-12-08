@@ -263,6 +263,7 @@ func (s *Server) registerRepositoriesAndReferencesRoutes() {
 	s.mux.HandleFunc("POST /repos/repos/{id}/detect", repoStore)
 	s.mux.HandleFunc("PUT /repos/repos/{id}/provenance", repoStore)
 	s.mux.HandleFunc("PUT /repos/repos/{id}/identity", repoStore)
+	s.mux.HandleFunc("PUT /repos/repos/{id}/home-machine", repoStore)
 	s.mux.HandleFunc("GET /repos/repos/by-name/{name}", repoStore)
 	s.mux.HandleFunc("GET /repos/repos/by-mention/{mention}", repoStore)
 	s.mux.HandleFunc("GET /repos/by-path", repoStore)
