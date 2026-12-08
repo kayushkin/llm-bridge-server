@@ -25,9 +25,11 @@ type Call struct {
 	// hook payload's cwd). Relative paths resolve against it; empty leaves
 	// them unresolved.
 	CurrentDirectory string
-	// WorkingDirectory is the session's working directory: deleting below it
-	// is ordinary work, deleting it or anything outside it is not.
-	WorkingDirectory string
+	// WorkingDirectories are where the session's work lives: its working
+	// directory and the git worktrees of the repo in it. Deleting below one
+	// is ordinary work; deleting one, or anything outside them all, is not.
+	// Empty leaves such deletes unjudged.
+	WorkingDirectories []string
 	// DisposableDirectories are directories whose contents any session may
 	// delete, such as /tmp.
 	DisposableDirectories []string

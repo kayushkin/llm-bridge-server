@@ -8,7 +8,8 @@
 //
 //	{"session_id":"br_1","harness":"claude_code","tool_name":"Bash",
 //	 "tool_input":{"command":"git push -f"},"cwd":"/srv/app",
-//	 "working_directory":"/srv","home_directory":"/home/agent"}
+//	 "working_directories":["/srv/app","/srv/app-wt-fix"],
+//	 "home_directory":"/home/agent"}
 //
 // home_directory may be left out for calls made on the machine -home is from.
 //
@@ -35,12 +36,14 @@ import (
 )
 
 type replayCall struct {
-	SessionID        string          `json:"session_id"`
-	Harness          string          `json:"harness"`
-	ToolName         string          `json:"tool_name"`
-	ToolInput        json.RawMessage `json:"tool_input"`
-	CWD              string          `json:"cwd"`
-	WorkingDirectory string          `json:"working_directory"`
+	SessionID string          `json:"session_id"`
+	Harness   string          `json:"harness"`
+	ToolName  string          `json:"tool_name"`
+	ToolInput json.RawMessage `json:"tool_input"`
+	CWD       string          `json:"cwd"`
+	// WorkingDirectories are the session's working directory and its repo's
+	// worktrees, as the gate would read them.
+	WorkingDirectories []string `json:"working_directories"`
 	// HomeDirectory is the home of the machine the call ran on, when it is
 	// not -home (a runner machine's, say).
 	HomeDirectory string `json:"home_directory,omitempty"`
@@ -217,7 +220,7 @@ func replay(in io.Reader, classifier *irreversibleactions.Classifier, opts optio
 			ToolName:              call.ToolName,
 			ToolInput:             call.ToolInput,
 			CurrentDirectory:      call.CWD,
-			WorkingDirectory:      call.WorkingDirectory,
+			WorkingDirectories:    call.WorkingDirectories,
 			DisposableDirectories: disposable,
 			HomeDirectory:         home,
 		})
