@@ -106,6 +106,7 @@ func (s *Service) HandleCCPermissionPrehook(w http.ResponseWriter, r *http.Reque
 	// from /permission/codex-prehook/.
 	log.Printf("[prehook] %s bridge=%s tool=%s tool_use_id=%s",
 		r.URL.Path, bridgeID, payload.ToolName, payload.ToolUseID)
+	s.recordIrreversibleActions(bridgeID, sess, payload)
 
 	reviewedRead := false
 	if devin {
