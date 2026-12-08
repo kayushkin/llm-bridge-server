@@ -1,6 +1,6 @@
 {
   "name": "@kayushkin/repo-store-types",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript types for repo-store's wire format. Generated from the Go types in the root package — the Go package is the source of truth.",
   "type": "module",
   "types": "./model.ts",
