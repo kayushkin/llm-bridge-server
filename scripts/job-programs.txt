@@ -69,6 +69,10 @@ internal/connectedrecords/timeledger/cmd/time-ledger-import
 internal/connectedrecords/timeledger/cmd/time-ledger-review
 internal/connectedrecords/timeledger/cmd/time-ledger-weekly-summary
 
+# The way back in from a shell: sign-in-store make-link <principal_id>
+# asks this server for a one-time sign-in link.
+internal/access/signin/cmd/sign-in-store
+
 # Repositories and models.
 internal/repositories/gitactivity/cmd/work-graph-hook
 internal/agents/models/cmd/ms

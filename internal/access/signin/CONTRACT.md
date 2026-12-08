@@ -59,6 +59,10 @@ Each acts for the administrator the server that mounts it puts in the request co
 | POST | `/sessions/{id}/revoke` | `{"reason"}`, required: 200 with the session; 409 when revoked before |
 | POST | `/principals/{id}/discord-messages` | `{"body"}`: sends it to the one-to-one Discord chat of the person in people-store pointing at the principal, through multichat, so from the operator's own account; the body must say who it is from. 200 `{sent, person_id}`; 404 `unknown_principal` or `no_person`; 409 `no_chat` when there is no one-to-one Discord chat; 502 when people-store, principal-store or multichat fails |
 
+## The way back in from a shell
+
+`sign-in-store make-link <principal_id>` (`cmd/sign-in-store`, which `deploy.sh` installs in `~/bin`) keeps the name and arguments of the standalone service's command. It asks `POST /sign-in-links` with the service token, as the administrator its settings name, so the link is `sent_by` `operator`. It runs from a login shell (`sudo -iu`), so it reads its settings from `~/.config/sign-in-store/make-link.env` (owner-only, `SIGN_IN_STORE_MAKE_LINK_BRIDGE_URL`, `_BRIDGE_TOKEN_FILE`, `_BRIDGE_ADMINISTRATOR_PRINCIPAL_ID`) as well as the environment, and with none of them set it refuses. It prints the link on standard output and `make-link: made through llm-bridge-server at …` on standard error. With the server down, `llm-bridge-server make-sign-in-link` writes a `host_shell` link into Postgres itself.
+
 ## Open
 
 `GET /health`.

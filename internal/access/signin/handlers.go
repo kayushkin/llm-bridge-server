@@ -453,10 +453,21 @@ func (h *Handlers) sendDiscordMessage(w http.ResponseWriter, r *http.Request, ad
 	writeJSON(w, http.StatusOK, map[string]any{"sent": true, "person_id": person.ID})
 }
 
+// MakeSignInLinkRequest is the body of POST /sign-in-links.
+type MakeSignInLinkRequest struct {
+	PrincipalID string `json:"principal_id"`
+}
+
+// MadeSignInLink is the 201 answer of POST /sign-in-links: the link, the
+// address that holds its secret this once, and the principal's name.
+type MadeSignInLink struct {
+	Link        SignInLink `json:"link"`
+	URL         string     `json:"url"`
+	DisplayName string     `json:"display_name"`
+}
+
 func (h *Handlers) makeLink(w http.ResponseWriter, r *http.Request, administratorID string) {
-	var request struct {
-		PrincipalID string `json:"principal_id"`
-	}
+	var request MakeSignInLinkRequest
 	if !decodeBody(w, r, &request) {
 		return
 	}
@@ -479,7 +490,7 @@ func (h *Handlers) makeLink(w http.ResponseWriter, r *http.Request, administrato
 		return
 	}
 	log.Printf("[sign-in-link] %s made %s for %s (%s)", administratorID, link.ID, principal.ID, principal.DisplayName)
-	writeJSON(w, http.StatusCreated, map[string]any{"link": link, "url": h.config.SignInPageURL + "#" + secret, "display_name": principal.DisplayName})
+	writeJSON(w, http.StatusCreated, MadeSignInLink{Link: link, URL: h.config.SignInPageURL + "#" + secret, DisplayName: principal.DisplayName})
 }
 
 // listLimit reads ?limit=, 1 to maximumListLimit.
