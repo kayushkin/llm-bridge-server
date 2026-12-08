@@ -220,9 +220,8 @@ func (r *subagentRouter) ensureSession(toolUseID string, task *subagentTask) str
 	// names it, and discovery keys on that id. Claude Code names none, and
 	// discovery derives the key from the transcript's filename,
 	// subagents/agent-<task_id>.jsonl.
-	harnessSessionID := task.harnessSessionID
-	if harnessSessionID == "" {
-		harnessSessionID = "agent-" + task.taskID
+	if task.harnessSessionID == "" {
+		task.harnessSessionID = "agent-" + task.taskID
 	}
 	displayName := task.description
 	if displayName == "" {
@@ -230,7 +229,7 @@ func (r *subagentRouter) ensureSession(toolUseID string, task *subagentTask) str
 	}
 
 	bridgeID, created, err := r.manager.store.EnsureSubagentSession(
-		parent, harnessSessionID, displayName, r.manager.folderForPurpose(subagentPurpose))
+		parent, task.harnessSessionID, displayName, r.manager.folderForPurpose(subagentPurpose))
 	if err != nil {
 		r.warnOnce(toolUseID, "create session for task %s: %v", task.taskID, err)
 		return ""
@@ -318,6 +317,12 @@ func (r *subagentRouter) route(ev *msg.Event) string {
 	// Normally observe already minted this at task_started; the call here
 	// retries a mint that failed then.
 	if bridgeID := r.ensureSession(ev.HarnessParentID, task); bridgeID != "" {
+		// Claude Code puts the parent's native session id on every frame. The
+		// promoted row and its transcript use the subagent's synthetic id, so
+		// keep that id on the stored event too. ImportHistory indexes live
+		// events by this field before it decides whether to import the same
+		// transcript again. ev.Raw still holds the harness's original frame.
+		ev.HarnessSessionID = task.harnessSessionID
 		return bridgeID
 	}
 	return r.parentID

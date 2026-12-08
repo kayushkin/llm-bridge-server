@@ -150,6 +150,38 @@ func TestManager_SubagentFramesPromoteToOwnSession(t *testing.T) {
 	assertLacksBlockText(t, m, sub.SessionID, "spawning")
 }
 
+// A Claude Code subagent's live frames carry the parent process's native
+// session id. The promoted bridge session instead uses the synthetic
+// agent-<task-id> id that discovery later uses to import the same transcript.
+// Store the synthetic id on the routed event so ImportHistory sees the live
+// transcript and does not append a second copy of every tool call.
+func TestManager_SubagentLiveEventsBlockHistoryReimport(t *testing.T) {
+	m := newTestManager(t)
+	const parentID = "br-parent-history-deduplication"
+	const toolUseID = "toolu_history_deduplication"
+	const taskID = "historydeduplication"
+	seedParent(t, m, parentID)
+
+	proc := &fakeProcess{sid: parentID, ch: make(chan msg.Event, 8)}
+	waitForPumpExit := startEventPump(t, m, proc)
+	proc.ch <- taskStarted(parentID, toolUseID, taskID, "avoid duplicate history")
+	proc.ch <- msg.Event{
+		Type:             msg.EventToolCall,
+		BridgeSessionID:  parentID,
+		Harness:          msg.HarnessClaudeCode,
+		HarnessSessionID: "parent-native-session",
+		HarnessParentID:  toolUseID,
+		ToolCall:         &msg.ToolCallEvent{ToolID: "toolu_child_call", Name: "Bash", Input: json.RawMessage(`{"command":"true"}`)},
+	}
+	close(proc.ch)
+	waitForPumpExit()
+
+	subagent := findSubagent(t, m, parentID)
+	if _, held := m.logStoreAlreadyHoldsTranscript(subagent.HarnessSessionID); !held {
+		t.Fatalf("the live subagent event was not indexed under %q; history import would append it again", subagent.HarnessSessionID)
+	}
+}
+
 // TestManager_SubagentSettlesOnTerminalTask guards the state half: a subagent
 // emits no result event of its own, so only the parent's task status can
 // settle it, and that status decides the end state. Until 2026-10-19 a
