@@ -118,7 +118,7 @@ export function BoardMessageTriggersSection({ board }: { board: Board }) {
       {loadErrors.map(error => <div key={error} className="bridge-error bks-error">{error}</div>)}
 
       {triggers === null ? (
-        loadErrors.length === 0 && <div className="bi-loading">Loading…</div>
+        loadErrors.length === 0 && <div className="bi-loading bc-delayed-loading-message">Loading…</div>
       ) : (
         <div className="bks-triggers">
           {triggers.length === 0 && <span className="bks-help">No triggers on this board.</span>}

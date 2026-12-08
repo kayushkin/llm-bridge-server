@@ -739,7 +739,7 @@ export default function TurnList({
     return (
       <div {...rootProps}>
         <div className="bc-turns-body">
-          <div className="bc-turns-empty">Loading…</div>
+          <div className="bc-turns-empty bc-delayed-loading-message">Loading…</div>
         </div>
         {emptyStateStatus}
       </div>

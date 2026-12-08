@@ -228,7 +228,7 @@ export function BridgeSkills() {
         </div>
 
         {loading ? (
-          <div className="bsk-empty">Loading…</div>
+          <div className="bsk-empty bc-delayed-loading-message">Loading…</div>
         ) : filtered.length === 0 ? (
           <div className="bsk-empty">No skills match.</div>
         ) : (

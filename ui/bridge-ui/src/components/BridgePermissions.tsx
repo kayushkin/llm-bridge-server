@@ -140,7 +140,7 @@ function RulesTab({ apiFetch, basePath }: { apiFetch: ReturnType<typeof useBridg
     }
   }
 
-  if (loading) return <div className="bperm-loading">Loading rules…</div>
+  if (loading) return <div className="bperm-loading bc-delayed-loading-message">Loading rules…</div>
 
   return (
     <>

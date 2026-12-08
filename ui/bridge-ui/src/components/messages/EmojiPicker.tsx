@@ -235,7 +235,7 @@ export function EmojiPickerPanel({ onPick, onClose, heading, purpose, discordRoo
           if (first) onPick(first)
         }} />
       {error && <pre className={styles.error}>{error}</pre>}
-      {!groups && !error && <div className={styles.empty}>Loading…</div>}
+      {!groups && !error && <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>}
       {searching && results.length === 0 && <div className={styles.empty}>No emoji matches.</div>}
       <VirtualEmojiGrid sections={searching ? resultSections : sections} jumpBar={!searching}
         renderCell={choice => <EmojiCell key={choice.key} choice={choice} onPick={onPick} />} />

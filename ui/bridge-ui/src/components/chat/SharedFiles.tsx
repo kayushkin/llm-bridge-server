@@ -123,7 +123,7 @@ function TextFilePreview({ file, kind }: { file: SessionFile; kind: TextPreviewK
       }}
     >
       <summary>Preview</summary>
-      {state.status === 'loading' && <div className="bc-shared-file-preview-note">Loading…</div>}
+      {state.status === 'loading' && <div className="bc-shared-file-preview-note bc-delayed-loading-message">Loading…</div>}
       {state.status === 'failed' && (
         <div className="bc-shared-file-preview-note bc-shared-file-preview-error">Could not load: {state.message}</div>
       )}

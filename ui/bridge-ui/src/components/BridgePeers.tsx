@@ -222,7 +222,7 @@ function ConnectionsTable({ connections, levels, onChanged, onLevelsChanged }: {
         <tr><th>Server</th><th>How they reach each other</th><th>Access this server gives it</th><th>Access it gives this server</th><th></th></tr>
       </thead>
       <tbody>
-        {connections === null && <tr><td colSpan={5} className="bp-empty-inline">Loading…</td></tr>}
+        {connections === null && <tr><td colSpan={5} className="bp-empty-inline bc-delayed-loading-message">Loading…</td></tr>}
         {connections !== null && connections.length === 0 && <tr><td colSpan={5} className="bp-empty-inline">This server is connected to no other.</td></tr>}
         {sorted.map(view => {
           const { connection } = view
@@ -604,7 +604,7 @@ function InvitesTable({ invites }: { invites: PeerConnectionInvite[] | null }) {
         <tr><th>Passphrase</th><th>Made by</th><th>State</th></tr>
       </thead>
       <tbody>
-        {invites === null && <tr><td colSpan={3} className="bp-empty-inline">Loading…</td></tr>}
+        {invites === null && <tr><td colSpan={3} className="bp-empty-inline bc-delayed-loading-message">Loading…</td></tr>}
         {invites !== null && invites.length === 0 && <tr><td colSpan={3} className="bp-empty-inline">No passphrase has been made.</td></tr>}
         {sorted.map(invite => {
           const state = peerConnectionInviteState(invite, now)
@@ -629,7 +629,7 @@ function InvitesTable({ invites }: { invites: PeerConnectionInvite[] | null }) {
  *  act here as which principal. The mapping keys on the principal this server
  *  made for that server, so a server with no access given has nobody to map. */
 function MessagesWithConnectedServers({ connections }: { connections: PeerConnectionView[] | null }) {
-  if (connections === null) return <div className="bp-empty-inline">Loading…</div>
+  if (connections === null) return <div className="bp-empty-inline bc-delayed-loading-message">Loading…</div>
   const live = connections.filter(view => !peerConnectionIsRemoved(view))
   if (live.length === 0) return <div className="bp-empty-inline">No server is connected.</div>
   return (
@@ -648,7 +648,7 @@ function MessagesWithConnectedServers({ connections }: { connections: PeerConnec
 }
 
 function PeopleFromConnectedServers({ connections }: { connections: PeerConnectionView[] | null }) {
-  if (connections === null) return <div className="bp-empty-inline">Loading…</div>
+  if (connections === null) return <div className="bp-empty-inline bc-delayed-loading-message">Loading…</div>
   const mappable = connections.filter(view => !peerConnectionIsRemoved(view) && !!view.connection.peer_principal_id)
   if (mappable.length === 0) {
     return <div className="bp-empty-inline">This server gives no connected server access, so there is nobody to map yet.</div>
@@ -682,7 +682,7 @@ function PeopleOfOneServer({ serverName, peerPrincipalID }: { serverName: string
           <tr><th>Their person</th><th>Acts here as</th><th>Mapped by</th><th></th></tr>
         </thead>
         <tbody>
-          {mappings.rows === null && <tr><td colSpan={4} className="bp-empty-inline">Loading…</td></tr>}
+          {mappings.rows === null && <tr><td colSpan={4} className="bp-empty-inline bc-delayed-loading-message">Loading…</td></tr>}
           {mappings.rows !== null && mappings.rows.length === 0 && (
             <tr><td colSpan={4} className="bp-empty-inline">Nobody from {serverName} is mapped, so only its administrators get anything here.</td></tr>
           )}

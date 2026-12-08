@@ -73,7 +73,7 @@ export function GlbViewer({ url, label }: { url: string; label: string }) {
         </label>
         <button type="button" className={styles.linkButton} onClick={() => viewRef.current?.frame()}>Reset view</button>
         <a href={url} download>Download</a>
-        {loading && <span className={styles.muted}>Loading…</span>}
+        {loading && <span className={`${styles.muted} bc-delayed-loading-message`}>Loading…</span>}
       </div>
       {error && <pre className={styles.error}>{error}</pre>}
     </div>

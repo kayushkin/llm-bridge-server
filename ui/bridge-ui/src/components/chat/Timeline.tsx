@@ -120,7 +120,7 @@ export default function Timeline({ sessionId, style }: TimelineProps) {
     return (
       <div {...rootProps}>
         <div className="bc-timeline-body">
-          <div className="bc-timeline-empty">Loading…</div>
+          <div className="bc-timeline-empty bc-delayed-loading-message">Loading…</div>
         </div>
       </div>
     )

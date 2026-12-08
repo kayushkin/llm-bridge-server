@@ -280,7 +280,7 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
       {errors.map((e) => <p key={e} className={styles.error}>{e}</p>)}
       <div className={styles.scroll}>
         {!loaded ? (
-          <p className={styles.notice}>Loading…</p>
+          <p className={`${styles.notice} bc-delayed-loading-message`}>Loading…</p>
         ) : projectId ? (
           open ? (
             <ProjectPage

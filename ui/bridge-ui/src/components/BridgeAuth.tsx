@@ -222,7 +222,7 @@ export function BridgeAuth() {
       )}
 
       {loading ? (
-        <div className="ba-loading">Loading credentials...</div>
+        <div className="ba-loading bc-delayed-loading-message">Loading credentials...</div>
       ) : credentials.length === 0 ? (
         <div className="ba-empty">No credentials configured. Add an API key to get started.</div>
       ) : (

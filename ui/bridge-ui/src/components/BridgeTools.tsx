@@ -77,7 +77,7 @@ function ToolsPage() {
       </div>
 
       {loading ? (
-        <div className="bi-loading">Loading tools…</div>
+        <div className="bi-loading bc-delayed-loading-message">Loading tools…</div>
       ) : tools.length === 0 ? (
         <div className="bi-empty">No tools registered. Tool-store seeds locals on startup; check that it's running.</div>
       ) : (

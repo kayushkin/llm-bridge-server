@@ -230,7 +230,7 @@ function PrincipalsPage({ fetchFn, base, grantStoreBase }: { fetchFn: FetchFn; b
           ) : detailError && !detail ? (
             <div className="bridge-error bp-error">{detailError}</div>
           ) : !detail ? (
-            <div className="bp-empty">Loading…</div>
+            <div className="bp-empty bc-delayed-loading-message">Loading…</div>
           ) : (
             <PrincipalDetailView
               detail={detail}
@@ -273,7 +273,7 @@ export function PrincipalListView({ principals, selectedID, onSelect, loading, e
   return (
     <div className="bp-list-wrap">
       {error && <div className="bridge-error bp-error">Could not list principals: {error}</div>}
-      {loading && principals.length === 0 && !error && <div className="bp-empty">Loading…</div>}
+      {loading && principals.length === 0 && !error && <div className="bp-empty bc-delayed-loading-message">Loading…</div>}
       {!loading && principals.length === 0 && !error && <div className="bp-empty">No principals match.</div>}
       {principals.length > 0 && (
         <ul className="bp-list" aria-busy={loading}>
@@ -747,7 +747,7 @@ function PrincipalPicker({
         aria-label={placeholder}
       />
       {error && <div className="bridge-error bp-error">Could not search principals: {error}</div>}
-      {!error && candidates === null && <div className="bp-empty-inline">Loading…</div>}
+      {!error && candidates === null && <div className="bp-empty-inline bc-delayed-loading-message">Loading…</div>}
       {!error && candidates !== null && (
         <ul className="bp-picker-matches">
           {shown.map(p => (

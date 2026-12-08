@@ -70,7 +70,7 @@ export function BridgeHooks() {
         )}
       </header>
       {loadError && <div className="bridge-error">{loadError}</div>}
-      {!hooks || !options ? (loadError ? null : <div className="bi-loading">Loading…</div>) : (
+      {!hooks || !options ? (loadError ? null : <div className="bi-loading bc-delayed-loading-message">Loading…</div>) : (
         <>
           <HookComposer options={options} instances={instances} onCreate={body => write('POST', '/hooks', body)} />
           {scopesWidestFirst.map(kind => (

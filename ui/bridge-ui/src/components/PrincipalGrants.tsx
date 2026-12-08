@@ -83,7 +83,7 @@ export function PrincipalGrantsSection({ detail, access, onOpen }: {
       </p>
       {relationsError && <div className="bridge-error bp-error">Could not read the relations: {relationsError}</div>}
       {rowsError && <div className="bridge-error bp-error">Could not read these grants: {rowsError}</div>}
-      {relations === null && !relationsError && <div className="bp-empty-inline">Loading…</div>}
+      {relations === null && !relationsError && <div className="bp-empty-inline bc-delayed-loading-message">Loading…</div>}
       {relations?.map(relation => (
         <div key={`${detail.id}:${relation.name}`} className="bp-relation" data-relation={relation.name}>
           <h5 className="bp-relation-title">
@@ -258,7 +258,7 @@ export function ResourceGroup({
             onOpenVia={() => onOpen(row.principal_id)}
           />
         ))}
-        {rows === null && <li className="bp-empty-inline">Loading…</li>}
+        {rows === null && <li className="bp-empty-inline bc-delayed-loading-message">Loading…</li>}
         {rows !== null && total === 0 && <li className="bp-empty-inline">None.</li>}
       </ul>
       {error && <div className="bridge-error bp-error bp-membership-error">{error}</div>}
@@ -273,7 +273,7 @@ export function ResourceGroup({
             onFocus={() => setPickerOpen(true)}
             aria-label={`Grant ${withArticle(wording.singular)}`}
           />
-          {pickerOpen && candidates === null && !catalog.error && <div className="bp-empty-inline">Loading…</div>}
+          {pickerOpen && candidates === null && !catalog.error && <div className="bp-empty-inline bc-delayed-loading-message">Loading…</div>}
           {pickerOpen && candidates !== null && (
             <ul className="bp-picker-matches">
               {shown.map(option => (

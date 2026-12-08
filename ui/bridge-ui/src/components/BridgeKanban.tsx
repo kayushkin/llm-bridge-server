@@ -142,7 +142,7 @@ export function BridgeKanban() {
   }, [setSearchParams])
 
   if (!server) {
-    if (!loaded) return <div className="bi-loading">Loading servers…</div>
+    if (!loaded) return <div className="bi-loading bc-delayed-loading-message">Loading servers…</div>
     return (
       <div className="bridge-error">
         No server this one is connected to has the id {serverParam}.{error ? ` ${error}` : ''}{' '}
@@ -506,7 +506,7 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
             ? <div className="bi-empty">No boards. Create one to start.</div>
             : <div className="bi-empty">Select a board.</div>
         ) : !k.view ? (
-          <div className="bi-loading">Loading…</div>
+          <div className="bi-loading bc-delayed-loading-message">Loading…</div>
         ) : (
           <>
             {showNewColumn && (
@@ -2302,7 +2302,7 @@ function LinkedEmailRow({
       </div>
       {expanded && (
         <div className="bk-email-body">
-          {loading && <span className="bi-empty">Loading…</span>}
+          {loading && <span className="bi-empty bc-delayed-loading-message">Loading…</span>}
           {error && <span className="bridge-error">{error}</span>}
           {message && (
             <>
@@ -2512,7 +2512,7 @@ function AssigneePicker({
         </div>
       )}
       {directory.loading && !directory.error && (
-        <div className="bk-assignee-empty">Loading principals…</div>
+        <div className="bk-assignee-empty bc-delayed-loading-message">Loading principals…</div>
       )}
       {/* Matches are listed only when there is a directory to list from. A
           failed load with nothing cached must not present "no matches". */}

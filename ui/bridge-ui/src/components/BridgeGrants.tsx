@@ -163,7 +163,7 @@ function GrantsPage({ fetchFn, base }: { fetchFn: FetchFn; base: string }) {
           </tr>
         </thead>
         <tbody>
-          {grants === null && !grantsError && <tr><td colSpan={6} className="bp-empty-inline">Loading…</td></tr>}
+          {grants === null && !grantsError && <tr><td colSpan={6} className="bp-empty-inline bc-delayed-loading-message">Loading…</td></tr>}
           {grants !== null && grants.length === 0 && <tr><td colSpan={6} className="bp-empty-inline">No grants match.</td></tr>}
           {grants?.map(grant => {
             const catalog = catalogs[grant.resource_type]

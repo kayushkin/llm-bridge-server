@@ -108,7 +108,7 @@ function EditRenderer({ tool, running }: ToolRendererProps) {
       )}
       {running && <div className="bc-tool-output-code" style={{ opacity: 0.6 }}>Applying…</div>}
       {!running && state === 'loading' && !haveFastPath && (
-        <div className="bc-tool-output-code" style={{ opacity: 0.6 }}>Loading snapshot…</div>
+        <div className="bc-tool-output-code bc-delayed-loading-message" style={{ opacity: 0.6 }}>Loading snapshot…</div>
       )}
       {!running && state === 'error' && (
         <div className="bc-tool-output-code" style={{ opacity: 0.7 }}>Snapshot unavailable: {hint}</div>

@@ -104,7 +104,7 @@ function ConnectedServerSessions({ connectionId, serverName }: { connectionId: s
     <div className="pr-link-columns">
       <aside className="pr-link-list" aria-label="Sessions on the connected server">
         <NewSessionControl />
-        {loading && sessions.length === 0 && <p className="bp-empty-inline">Loading…</p>}
+        {loading && sessions.length === 0 && <p className="bp-empty-inline bc-delayed-loading-message">Loading…</p>}
         {!loading && sessions.length === 0 && <p className="bp-empty-inline">The connected server shows no session to this server.</p>}
         <ul className="bp-list">
           {sessions.map(s => (

@@ -1370,7 +1370,7 @@ export default function Sidebar({
         </div>
       )}
       {(loading || (!connected && !anyFilterActive)) && listedSessionCount === 0 ? (
-        <div className="bc-session-list-empty">
+        <div className="bc-session-list-empty bc-delayed-loading-message">
           {connected ? 'Loading sessions…' : 'Connecting…'}
         </div>
       ) : (

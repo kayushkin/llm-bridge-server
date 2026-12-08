@@ -92,7 +92,7 @@ export function BridgeEmoji() {
       {error && <pre className={styles.error}>{error}</pre>}
       {groupsError && <pre className={styles.error}>The unicode emoji did not load: {groupsError}</pre>}
       {writeError && <pre className={styles.error}>{writeError}</pre>}
-      {!catalog ? (error ? null : <div className={styles.empty}>Loading…</div>) : (
+      {!catalog ? (error ? null : <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>) : (
         <>
           <section className={styles.emojiPageSection}>
             <h3 className={styles.emojiPageHeading}>Settings</h3>

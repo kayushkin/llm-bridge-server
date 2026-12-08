@@ -58,7 +58,7 @@ export function MessageAccountPicker({ accounts, error, pickedAccountID, onPick 
           {entry.label}
         </button>
       ))}
-      {!accounts && !error && <span className={styles.muted}>loading accounts…</span>}
+      {!accounts && !error && <span className={`${styles.muted} bc-delayed-loading-message`}>loading accounts…</span>}
       {error && <span className={styles.accountPickerError}>Bot accounts are not listed: {error}</span>}
     </div>
   )
@@ -105,7 +105,7 @@ export function BridgeMessageAccountView({ account, accountPicker, conversationI
         </p>
       </header>
       {loadError && <pre className={styles.error}>{loadError}</pre>}
-      {!conversations ? (loadError ? null : <div className={styles.empty}>Loading…</div>) : (
+      {!conversations ? (loadError ? null : <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>) : (
         <div className={`${styles.columns} ${conversationID ? styles.columnsRoomOpen : ''}`}>
           <div className={styles.listColumn}>
             <div className={styles.filters}>
@@ -228,7 +228,7 @@ function AccountConversationThread({ account, conversation, conversations }: {
             {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
           </button>
         )}
-        {!messages ? (error ? null : <div className={styles.empty}>Loading…</div>) : (
+        {!messages ? (error ? null : <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>) : (
           messages.length === 0 ? <div className={styles.empty}>No messages.</div> : messages.map(message => (
             <AccountMessage key={message.id} message={message} sentByAccount={messageSentByAccount(message, account)} account={account} discordNames={discordNames} />
           ))

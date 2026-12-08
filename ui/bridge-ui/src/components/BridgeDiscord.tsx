@@ -157,7 +157,7 @@ function MessageLogTab({ deletedOnly, status, statusError, read }: {
             : <MessageRow key={message.id} message={message} page={page} discordNames={discordNames} />)}
         </ul>
       )}
-      {busy && <div className={styles.muted}>Loading…</div>}
+      {busy && <div className={`${styles.muted} bc-delayed-loading-message`}>Loading…</div>}
       {olderFrom && !busy && (
         <button type="button" className={styles.button} onClick={() => { void load(olderFrom) }}>Older messages</button>
       )}
@@ -271,7 +271,7 @@ function BridgeStatusTab({ status, error, problems, onReload }: {
         <button type="button" className={styles.button} onClick={onReload}>Reload</button>
       </div>
       {error && <pre className={styles.error}>{error}</pre>}
-      {!status && !error && <div className={styles.muted}>Loading…</div>}
+      {!status && !error && <div className={`${styles.muted} bc-delayed-loading-message`}>Loading…</div>}
       {status && (
         <>
           {problems.length > 0 && (

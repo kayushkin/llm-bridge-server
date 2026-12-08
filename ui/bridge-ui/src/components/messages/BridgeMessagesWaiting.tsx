@@ -63,7 +63,7 @@ export function BridgeMessagesWaiting() {
       {overview && overview.settings.tag_ids.length === 0 && (
         <div className={styles.empty}>No tag is chosen, so nobody counts yet. Open ⚙ Alert settings and pick one.</div>
       )}
-      {!overview ? (loading ? <div className={styles.empty}>Loading…</div> : null) : (
+      {!overview ? (loading ? <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div> : null) : (
         <div className={`${styles.columns} ${roomID ? styles.columnsRoomOpen : ''}`}>
           <div className={styles.listColumn}>
             {overview.waiting.length === 0 && <div className={styles.empty}>Nobody is waiting on you.</div>}
@@ -166,7 +166,7 @@ export function RoomThread({ roomID }: { roomID: string }) {
   const { conversation, missing, error, reload } = useConversationOf(roomID)
   if (error) return <pre className={styles.error}>{error}</pre>
   if (missing) return <div className={styles.empty}>multichat lists no conversation {roomID}.</div>
-  if (!conversation) return <div className={styles.empty}>Loading…</div>
+  if (!conversation) return <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>
   return (
     <ConversationThread key={conversation.room_id} conversations={[conversation]} onSent={() => { void reload() }} shortName={null}
       tagEditor={<Link className={styles.muted} to={`${routes.messageConversations}?room=${encodeURIComponent(roomID)}`}>Tags, links and visibility on Conversations ↗</Link>} />

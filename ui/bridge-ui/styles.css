@@ -12,6 +12,15 @@
    enters, lifts or slides. Not a theme variable; no host sets it. */
 :root { --bc-ease: cubic-bezier(0.22, 1, 0.36, 1); }
 
+/* A loading message waits 300 ms before it shows, then fades in over 200 ms, so
+   an answer that comes back quickly never flashes "Loading…" first (Vercel's
+   interface guidelines: a show delay of 150–300 ms). It hides the message only:
+   the element keeps its space, so nothing moves when it shows. Put the class on an
+   element that exists only while loading, never on one whose text later turns into
+   the content, or the content would wait as well. dash's own pages use it too. */
+.bc-delayed-loading-message { animation: bc-delayed-loading-message-appears 200ms ease-out 300ms backwards; }
+@keyframes bc-delayed-loading-message-appears { from { opacity: 0; } }
+
 /* ===== Shared bridge styles ===== */
 .bridge-error {
   background: #1a0a0a;

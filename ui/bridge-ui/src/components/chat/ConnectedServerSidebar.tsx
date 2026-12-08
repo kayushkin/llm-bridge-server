@@ -148,7 +148,7 @@ function ReadableServerTabBody({ server, open, onOpen, hideArchived }: {
           {connState === 'closed' ? 'Disconnected — list is frozen' : 'Reconnecting — list may be stale'}
         </div>
       )}
-      {loading && count === 0 && <div className="bc-session-list-empty">Loading sessions…</div>}
+      {loading && count === 0 && <div className="bc-session-list-empty bc-delayed-loading-message">Loading sessions…</div>}
       {!loading && count === 0 && (
         <div className="bc-session-list-empty">
           {filtered ? `No sessions on ${server.label} match` : `No sessions on ${server.label} that this server may see`}

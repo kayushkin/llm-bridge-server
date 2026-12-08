@@ -304,7 +304,7 @@ export function BridgeInstances() {
         </div>
       )}
 
-      {inst.loading && <div className="bi-loading">Loading...</div>}
+      {inst.loading && <div className="bi-loading bc-delayed-loading-message">Loading...</div>}
       {inst.error && <div className="bridge-error">{inst.error}</div>}
 
       {Array.from(groups.entries()).map(([harness, items]) => (

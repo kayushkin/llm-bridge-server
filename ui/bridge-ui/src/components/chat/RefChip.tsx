@@ -520,7 +520,7 @@ function SessionRefChipBody({
         peek={summary ? { status: sessionPeekStatus(summary) } : undefined}
         panelLabel="Session details"
       >
-        {loading && <div className="ref-chip-panel-loading">Loading session…</div>}
+        {loading && <div className="ref-chip-panel-loading bc-delayed-loading-message">Loading session…</div>}
         {error && <div className="ref-chip-panel-error">Couldn’t load session: {error}</div>}
         {data && (
           <SessionRefPanel
@@ -671,7 +671,7 @@ function SessionRefPanel({
 function SessionRefTranscript({ refId }: { refId: string }): JSX.Element {
   const { data, error, loading } = useSessionRefTranscript(refId, true);
 
-  if (loading) return <div className="ref-chip-panel-loading">Loading history…</div>;
+  if (loading) return <div className="ref-chip-panel-loading bc-delayed-loading-message">Loading history…</div>;
   if (error) return <div className="ref-chip-panel-error">Couldn’t load history: {error}</div>;
   if (!data) return <div className="ref-chip-panel-loading">No history.</div>;
   return <TranscriptBody model={data} />;

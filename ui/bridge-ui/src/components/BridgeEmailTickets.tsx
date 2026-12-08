@@ -71,7 +71,7 @@ export function BridgeEmailTickets() {
           </tbody>
         </table>
       )}
-      {loading && <div className="bi-loading">Loading…</div>}
+      {loading && <div className="bi-loading bc-delayed-loading-message">Loading…</div>}
       {nextBefore && !loading && (
         <button type="button" className="bet-more" onClick={() => void load(nextBefore)}>Load older tickets</button>
       )}

@@ -267,7 +267,7 @@ export function WorkGraphView({ initialRepoId = null, initialCommitSha = null, o
           {repoId === null && !pickerError && (
             <p className={styles.notice}>No session has moved a branch in the last {WORK_GRAPH_ACTIVITY_HOURS} hours. Pick a repo above.</p>
           )}
-          {repoId !== null && !shownGraph && !graphError && <p className={styles.notice}>Loading…</p>}
+          {repoId !== null && !shownGraph && !graphError && <p className={`${styles.notice} bc-delayed-loading-message`}>Loading…</p>}
           {shownGraph && (
             <div className={styles.graph} style={{ height: layout.rows.length * ROW_HEIGHT }}>
               <svg

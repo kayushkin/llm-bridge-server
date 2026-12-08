@@ -190,7 +190,7 @@ export function BridgeFiles() {
     })
   }
 
-  if (loading) return <div className="bfiles-container"><p>Loading…</p></div>
+  if (loading) return <div className="bfiles-container"><p className="bc-delayed-loading-message">Loading…</p></div>
   if (error) return (
     <div className="bfiles-container">
       <p className="bridge-error">Error: {error}</p>
@@ -375,7 +375,7 @@ function FileRow({ file, apiFetch, basePath, expanded, onToggle, onToggleEnabled
       </div>
       {expanded && (
         <div className="bfiles-file-body">
-          {loading && <p>Loading…</p>}
+          {loading && <p className="bc-delayed-loading-message">Loading…</p>}
           {err && <p className="bridge-error">{err}</p>}
           {content !== null && renderedFrom && (
             <>
@@ -480,7 +480,7 @@ function FileHistory({ fileID, apiFetch, basePath, onRestore }: {
       </button>
       {open && (
         <div className="bfiles-history-body">
-          {loading && <p>Loading…</p>}
+          {loading && <p className="bc-delayed-loading-message">Loading…</p>}
           {err && <p className="bridge-error">{err}</p>}
           {versions && versions.length === 0 && (
             <p className="bfiles-empty">No history yet — first save will create a version.</p>

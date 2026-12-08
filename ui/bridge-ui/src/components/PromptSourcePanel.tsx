@@ -125,7 +125,7 @@ export function PromptSourcePanel({ apiFetch, basePath, reloadSignal, onViews, o
   const selected = views.find(view => view.collection.id === selectedId) ?? null
   const tabs = useMemo(() => collectionsForTabs(views), [views])
 
-  if (loading) return <div className="bfiles-preview-section"><p>Loading the prompt source…</p></div>
+  if (loading) return <div className="bfiles-preview-section"><p className="bc-delayed-loading-message">Loading the prompt source…</p></div>
   if (error) return <div className="bfiles-preview-section"><p className="bridge-error">Prompt source: {error}</p></div>
 
   return (

@@ -86,7 +86,7 @@ export function BridgeMessageContacts() {
         </p>
       </header>
       {loadError && <pre className={styles.error}>{loadError}</pre>}
-      {!contacts ? (loadError ? null : <div className={styles.empty}>Loading…</div>) : (
+      {!contacts ? (loadError ? null : <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>) : (
         <>
           <TagManager tags={tags} write={writeTags} onDeleted={id => { if (tagID === id) setTagID(null) }} />
           <div className={styles.filters}>

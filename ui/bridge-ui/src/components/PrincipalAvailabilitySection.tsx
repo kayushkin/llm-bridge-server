@@ -271,7 +271,7 @@ function TimeOffList({ principalID, fetchFn, base }: { principalID: string; fetc
       <h5 className="bp-subsection-title">Time off</h5>
       {loadError && <div className="bridge-error bp-error">Could not read time off: {loadError}</div>}
       {rows === null
-        ? !loadError && <p className="bp-hint">loading…</p>
+        ? !loadError && <p className="bp-hint bc-delayed-loading-message">loading…</p>
         : rows.length === 0
           ? <p className="bp-hint">No time off booked.</p>
           : (

@@ -121,7 +121,7 @@ export function ProjectPage({
       </section>
 
       {slot?.error && <p className={styles.error}>{slot.error}</p>}
-      {!slot && <p className={styles.notice}>Loading…</p>}
+      {!slot && <p className={`${styles.notice} bc-delayed-loading-message`}>Loading…</p>}
 
       {rollup && (
         <div className={styles.pageColumns}>
@@ -643,7 +643,7 @@ function Activity({ projectId, onActivateSession }: { projectId: string; onActiv
       }
     >
       {error && <p className={styles.error}>{error}</p>}
-      {!answer && !error && <p className={styles.muted}>Loading…</p>}
+      {!answer && !error && <p className={`${styles.muted} bc-delayed-loading-message`}>Loading…</p>}
       {answer && events.length === 0 && <p className={styles.muted}>Nothing happened in the last {days} days.</p>}
       {activityByDay(shown).map((day) => (
         <div key={day.dayStart} className={styles.activityDay}>

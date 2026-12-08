@@ -172,7 +172,7 @@ function BundlesPage({ fetchFn, bundleStoreBase, repoStoreBase }: {
           )}
           {bundlesError && <p className={styles.error}>{bundlesError}</p>}
           {actionError && <p className={styles.error}>{actionError}</p>}
-          {!bundles && !bundlesError && <div className={styles.empty}>Loading bundles…</div>}
+          {!bundles && !bundlesError && <div className={`${styles.empty} bc-delayed-loading-message`}>Loading bundles…</div>}
           {bundles && bundles.length === 0 && <div className={styles.empty}>bundle-store holds no bundles.</div>}
           {bundles?.map(b => (
             <BundleCard
@@ -199,7 +199,7 @@ function BundlesPage({ fetchFn, bundleStoreBase, repoStoreBase }: {
                 onChange={e => setTaskTagsText(e.target.value)}
               />
               {reposError && <p className={styles.error}>{reposError}</p>}
-              {!repos && !reposError && <div className={styles.empty}>Loading repos…</div>}
+              {!repos && !reposError && <div className={`${styles.empty} bc-delayed-loading-message`}>Loading repos…</div>}
               {repos && repos.length === 0 && <div className={styles.empty}>repo-store holds no repos.</div>}
               {repos && repos.length > 0 && (
                 <ul className={styles.repoList}>

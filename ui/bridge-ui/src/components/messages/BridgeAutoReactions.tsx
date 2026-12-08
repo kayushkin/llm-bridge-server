@@ -216,7 +216,7 @@ function AccountAutoReactions() {
     <Section title="From your account"
       explanation="Your own account reacts, on any app multichat bridges (Discord, Google Messages, WhatsApp…), so people see you react. A rule only reacts to messages sent after it was made.">
       {error && <div className={styles.error}>{error}</div>}
-      {rules === null ? <div className={styles.empty}>Loading…</div>
+      {rules === null ? <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>
         : rules.length === 0 ? <div className={styles.empty}>No rules yet.</div>
           : rules.map(rule => (
             <RuleRow key={rule.id} emoji={rule.reaction_key} person={rule.sender_display_name || rule.sender_user_id}
@@ -303,7 +303,7 @@ function BotAutoReactions() {
     <Section title="From the Event-Manager bot"
       explanation="The bot reacts on Discord, in every channel and thread it can see. A channel that does not give it Add Reactions refuses it, and the refusal shows on the rule.">
       {error && <div className={styles.error}>{error}</div>}
-      {rules === null ? <div className={styles.empty}>Loading…</div>
+      {rules === null ? <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>
         : rules.length === 0 ? <div className={styles.empty}>No rules yet.</div>
           : rules.map(rule => (
             <RuleRow key={rule.id} emoji={autoReactionEmojiLabel(rule.emoji)} person={autoReactionPersonLabel(rule)}

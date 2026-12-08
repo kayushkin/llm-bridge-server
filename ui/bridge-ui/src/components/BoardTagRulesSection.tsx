@@ -102,7 +102,7 @@ export function BoardTagRulesSection({ board }: { board: Board }) {
       {loadError && <div className="bridge-error bks-error">{loadError}</div>}
 
       {stored === null ? (
-        !loadError && <div className="bi-loading">Loading…</div>
+        !loadError && <div className="bi-loading bc-delayed-loading-message">Loading…</div>
       ) : (
         <div className="bks-tag-rules">
           {drafts.length === 0 && <span className="bks-help">No tag rules: every card on this board gets the board’s defaults.</span>}

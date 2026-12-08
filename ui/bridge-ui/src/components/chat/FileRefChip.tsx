@@ -263,7 +263,7 @@ function FileContent({
     content.scrollTop = target.offsetTop - content.clientHeight / 2;
   }, [file.data]);
 
-  if (file.loading) return <div className="ref-chip-panel-loading">Loading {path}…</div>;
+  if (file.loading) return <div className="ref-chip-panel-loading bc-delayed-loading-message">Loading {path}…</div>;
   if (file.error || !file.data) return <div className="ref-chip-panel-error">{file.error ?? 'no content'}</div>;
 
   const changedAfterMessage = writtenAt !== null && Date.parse(file.data.modified_at) > Date.parse(writtenAt);

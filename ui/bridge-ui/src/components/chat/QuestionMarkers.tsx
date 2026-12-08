@@ -146,7 +146,7 @@ function SessionQuestionPanelBody({ sessionId }: { sessionId: string }) {
     return <p className={styles.questionPanelError}>Couldn’t load the question: {error}</p>
   }
   if (loading && requests.length === 0) {
-    return <p className={styles.questionPanelNote}>Loading…</p>
+    return <p className={`${styles.questionPanelNote} bc-delayed-loading-message`}>Loading…</p>
   }
   // `available === false` is the server answering 404 for /signals: this bridge-server
   // predates the route. Not an error and not "nothing is waiting" — the row's state says

@@ -531,7 +531,7 @@ export default function SessionHeader({
       {toolsCapabilityHeld && toolsOpen && (
         <div className={styles.toolsDrawer}>
           {infoLoading ? (
-            <div className={styles.toolsLoading}>Loading session tools…</div>
+            <div className={`${styles.toolsLoading} bc-delayed-loading-message`}>Loading session tools…</div>
           ) : info ? (
             <ToolsPanel info={toBridgeSessionInfo(info)} />
           ) : (

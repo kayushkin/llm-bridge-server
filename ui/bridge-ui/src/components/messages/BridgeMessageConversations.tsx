@@ -96,7 +96,7 @@ export function BridgeMessageConversations() {
           <h2 className={styles.title}>Conversations</h2>
           {accountPicker}
         </header>
-        {accountsError ? null : !accounts ? <div className={styles.empty}>Loading…</div>
+        {accountsError ? null : !accounts ? <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>
           : <pre className={styles.error}>message-store lists no bot account {accountID}.</pre>}
       </div>
     )
@@ -461,7 +461,7 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
       {shortNamesError && <pre className={styles.error}>Short names are not shown: {shortNamesError}</pre>}
       {contactsError && <pre className={styles.error}>Chats are listed by room, not by person: {contactsError}</pre>}
       {addressNotice && <pre className={styles.error} data-short-name-notice="">{addressNotice}</pre>}
-      {!conversations ? (loadError ? null : <div className={styles.empty}>Loading…</div>) : (
+      {!conversations ? (loadError ? null : <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>) : (
         <div className={`${styles.columns} ${roomID ? styles.columnsRoomOpen : ''}`}>
           <div className={styles.listColumn}>
             <div className={styles.filters}>
@@ -1132,7 +1132,7 @@ export function ConversationThread({ conversations, histories = NO_HISTORIES, st
             {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
           </button>
         )}
-        {!pages ? (error ? null : <div className={styles.empty}>Loading…</div>) : (
+        {!pages ? (error ? null : <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>) : (
           shownMessages.length === 0 ? <div className={styles.empty}>No messages.</div> : shownMessages.map(message => (
             <div key={`${message.roomID} ${message.event_id}`} data-event-id={message.event_id} data-room-id={message.roomID}
               className={`${styles.message} ${message.is_me ? styles.messageMine : ''}`}>

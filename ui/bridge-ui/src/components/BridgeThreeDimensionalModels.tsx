@@ -72,7 +72,7 @@ export function BridgeThreeDimensionalModels() {
           This host does not list 3D models (<code>threeDimensionalModelsBasePath</code> is empty), so there is nothing to show.
         </div>
       )}
-      {threeDimensionalModelsBasePath && !loaded && <div className={styles.empty}>Loading…</div>}
+      {threeDimensionalModelsBasePath && !loaded && <div className={`${styles.empty} bc-delayed-loading-message`}>Loading…</div>}
       {loaded && answer && sessions.length === 0 && repositories.length === 0 && (
         <div className={styles.empty}>No agent has made a model in the last {answer.window}.</div>
       )}

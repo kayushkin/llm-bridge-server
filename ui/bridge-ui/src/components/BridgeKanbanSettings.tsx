@@ -152,7 +152,7 @@ function KanbanSettingsPage({ fetchFn, base }: { fetchFn: FetchFn; base: string 
       {!boardID ? (
         <div className="bi-empty">{k.boards.length === 0 && !k.loading ? 'No boards.' : 'Select a board.'}</div>
       ) : !board ? (
-        loadError ? null : <div className="bi-loading">Loading…</div>
+        loadError ? null : <div className="bi-loading bc-delayed-loading-message">Loading…</div>
       ) : (
         <div className="bss-sections">
           <GeneralSection key={`general:${board.id}:${JSON.stringify(generalDraftOf(board))}`} board={board} onSave={savePatch} />
@@ -561,7 +561,7 @@ function ClassifierSection({ board, onSave, fetchFn, mailBasePath }: {
             <span className="bks-field-label">Mail accounts</span>
             {mailBasePath ? (
               <>
-                {accounts === null && !accountsError && <span className="bks-help">Loading mailstack's accounts…</span>}
+                {accounts === null && !accountsError && <span className="bks-help bc-delayed-loading-message">Loading mailstack's accounts…</span>}
                 {accounts && accounts.length === 0 && unlistedIDs.length === 0 && <span className="bks-help">mailstack lists no accounts.</span>}
                 <div className="bks-accounts">
                   {(accounts ?? []).map(account => (

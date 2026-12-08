@@ -330,7 +330,7 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
               {error && <div className="bc-orchestrator-error">{error}</div>}
             </>
           ) : (
-            <div className="bc-orchestrator-loading">Loading…</div>
+            <div className="bc-orchestrator-loading bc-delayed-loading-message">Loading…</div>
           )}
         </div>
       )}

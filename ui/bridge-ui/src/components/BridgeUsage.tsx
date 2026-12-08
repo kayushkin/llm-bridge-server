@@ -734,7 +734,7 @@ export function BridgeUsage() {
       )}
 
       {loading ? (
-        <div className="bu-loading">Loading...</div>
+        <div className="bu-loading bc-delayed-loading-message">Loading...</div>
       ) : (
         <>
           <div className="bu-totals-row">
@@ -758,7 +758,7 @@ export function BridgeUsage() {
             </div>
           )}
 
-          {loadingUsage && <div className="bu-loading-small">Loading session details...</div>}
+          {loadingUsage && <div className="bu-loading-small bc-delayed-loading-message">Loading session details...</div>}
           {usageError && <div className="bu-usage-error" role="alert">{usageError}</div>}
 
           {Array.from(harnessGroups.entries())

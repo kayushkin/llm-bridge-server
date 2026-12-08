@@ -132,7 +132,7 @@ export function BridgeAgents() {
     })
   }
 
-  if (loading) return <div className="bagents-container"><p>Loading...</p></div>
+  if (loading) return <div className="bagents-container"><p className="bc-delayed-loading-message">Loading...</p></div>
   if (error && agents.length === 0) return (
     <div className="bagents-container">
       <p className="bridge-error">Error: {error}</p>

@@ -152,7 +152,7 @@ function ServerMachines({ server, config, now }: { server: MachineStatsServer; c
   const overview = useMachineStatsOverview(serverConfig)
   const [openMachineID, setOpenMachineID] = useState<string | null>(null)
 
-  if (overview.loading && !overview.data) return <p className={`${styles.muted} ${styles.span}`}>Loading…</p>
+  if (overview.loading && !overview.data) return <p className={`${styles.muted} ${styles.span} bc-delayed-loading-message`}>Loading…</p>
   const answer = overview.data
   return (
     <>
@@ -596,7 +596,7 @@ function MachineHistory({ serverConfig, machineID }: { serverConfig: BridgeConfi
             {option.label}
           </button>
         ))}
-        {loading ? <span className={styles.muted}>Loading…</span> : null}
+        {loading ? <span className={`${styles.muted} bc-delayed-loading-message`}>Loading…</span> : null}
       </div>
       {error ? <p className={styles.error}>{error}</p> : null}
       {answer?.state === 'not reported' ? <p className={styles.notice}>{MACHINE_STATS_NOT_REPORTED_TEXT}</p> : null}

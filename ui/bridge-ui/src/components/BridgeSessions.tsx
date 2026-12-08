@@ -234,7 +234,7 @@ export function BridgeSessions() {
       )}
 
       {loading ? (
-        <div className="bs-loading">Loading...</div>
+        <div className="bs-loading bc-delayed-loading-message">Loading...</div>
       ) : sessions.length === 0 ? (
         <div className="bs-empty">No sessions match filters</div>
       ) : (

@@ -173,7 +173,7 @@ export function ProjectTimeline({
                 <span className={styles.timelineTotal}>{days.reduce((n, d) => n + d.commits, 0)}</span>
               </>
             ) : (
-              <span className={styles.timelineLoading} style={{ gridColumn: `span ${TIMELINE_DAYS + 1}` }}>Loading…</span>
+              <span className={`${styles.timelineLoading} bc-delayed-loading-message`} style={{ gridColumn: `span ${TIMELINE_DAYS + 1}` }}>Loading…</span>
             )}
           </div>
         ))}
@@ -256,7 +256,7 @@ export function StageBoard({
   const [over, setOver] = useState<string | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  if (!stages) return <p className={styles.muted}>Loading the stages…</p>
+  if (!stages) return <p className={`${styles.muted} bc-delayed-loading-message`}>Loading the stages…</p>
   const columns = projectsByStage(projects, stages)
 
   const move = async (projectId: string, stage: string) => {

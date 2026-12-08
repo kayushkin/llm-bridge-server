@@ -70,7 +70,7 @@ export function EmailRefChip({ locator, className }: { locator: string; classNam
     >
       {!parsed && <div className="ref-chip-panel-error">Not a mailstack locator: {locator}</div>}
       {parsed && !mailBasePath && <div className="ref-chip-panel-error">This host carries no mail service.</div>}
-      {parsed && mailBasePath && !message && !error && <div className="ref-chip-panel-loading">Loading email…</div>}
+      {parsed && mailBasePath && !message && !error && <div className="ref-chip-panel-loading bc-delayed-loading-message">Loading email…</div>}
       {/* Reported rather than hidden: a message can be gone upstream, or its
           account can have lost its credentials, and a chip that quietly
           shows an id would read as "this email has no subject". */}
