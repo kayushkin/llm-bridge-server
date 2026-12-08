@@ -48,6 +48,9 @@ const (
 	SettingKeepAwakeGraceMinutes             = "keep_awake.grace_minutes"
 	SettingSessionHostHoldSessions           = "session_host.hold_sessions_without_server"
 	SettingSessionHostHoldMinutes            = "session_host.hold_without_server_minutes"
+	SettingIrreversibleActionsRecord         = "irreversible_actions.record"
+	SettingIrreversibleActionsSecretPaths    = "irreversible_actions.secret_path_patterns"
+	SettingIrreversibleActionsDisposable     = "irreversible_actions.disposable_directories"
 	SettingSessionMemoryMaximumMegabytes     = "session_memory.maximum_megabytes"
 	SettingSessionMemorySwapMegabytes        = "session_memory.swap_maximum_megabytes"
 	SettingSessionMemoryStartMinimumFree     = "session_memory.start_minimum_free_megabytes"
@@ -187,6 +190,12 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "How many minutes the machine is kept awake after the last session stops running or was last sent a message, when keep_awake.enabled is on. 0 releases the hold as soon as no session runs."},
 		{Key: SettingSessionHostHoldSessions, EnvironmentVariable: "LLMBRIDGE_SESSION_HOST_HOLD_SESSIONS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Editable: true, Default: "false",
 			Description: "Ask runners to keep their harness processes running when their connection to this server drops, a restart of this server included, and to hand them back when it returns. Off, a runner ends every process when the connection drops. Leave it off while a harness's permission gate can fail open with this server away: a held process could then run a tool that no rule checked. A runner learns the setting when it next connects."},
+		{Key: SettingIrreversibleActionsRecord, EnvironmentVariable: "LLMBRIDGE_IRREVERSIBLE_ACTIONS_RECORD", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Editable: true, Default: "false",
+			Description: "Write to the log, as [irreversible-actions] lines, each action in a tool call that the irreversible-action rules would stop: a force push or remote branch delete, a git command that discards uncommitted work, a secret file printed or copied, a delete outside the session's working tree, a message sent to people. It changes no answer the permission gate gives: it measures the rules on live calls before anyone decides to enforce one."},
+		{Key: SettingIrreversibleActionsSecretPaths, EnvironmentVariable: "LLMBRIDGE_IRREVERSIBLE_ACTIONS_SECRET_PATH_PATTERNS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeStringList, Editable: true,
+			Description: "Secret files of this host beside the built-in ones (.env, ~/.ssh/id_*, ~/.netrc, *.pem and others), comma-separated. A pattern starts with ~/ or /, or is a bare file name; * matches within a folder and ** across folders. Read by irreversible_actions.record; a pattern it cannot read is an ERROR in the log on every tool call."},
+		{Key: SettingIrreversibleActionsDisposable, EnvironmentVariable: "LLMBRIDGE_IRREVERSIBLE_ACTIONS_DISPOSABLE_DIRECTORIES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeStringList, Editable: true, Default: DefaultIrreversibleActionsDisposable,
+			Description: "Folders whose contents any session may delete, comma-separated. ~/ is the home of the machine the session runs on; a ~/ folder counts only on this server's own machine, whose home is known. Read by irreversible_actions.record."},
 		{Key: SettingSessionHostHoldMinutes, EnvironmentVariable: "LLMBRIDGE_SESSION_HOST_HOLD_MINUTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "30",
 			Description: "How many minutes a held harness process may go on working with this server away, when session_host.hold_sessions_without_server is on. After that the runner interrupts its turn and keeps the process."},
 		{Key: SettingSessionMemoryMaximumMegabytes, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_MAXIMUM_MEGABYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "6144",
@@ -354,6 +363,10 @@ const (
 // accepts.
 var OperationsGrantEnforcementValues = []string{OperationsGrantEnforcementLenient, OperationsGrantEnforcementStrict}
 
+// DefaultIrreversibleActionsDisposable is irreversible_actions.disposable_directories
+// until someone changes it.
+const DefaultIrreversibleActionsDisposable = "/tmp,/var/tmp,/dev/shm,~/.cache"
+
 func (c *Config) StoredSettingSeeds() map[string]string {
 	optOut := make([]string, 0, len(c.SignalClassifierOptOut))
 	for harness, skipped := range c.SignalClassifierOptOut {
@@ -420,6 +433,15 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	}
 	if c.SessionHostHoldMinutes > 0 {
 		seeds[SettingSessionHostHoldMinutes] = strconv.Itoa(c.SessionHostHoldMinutes)
+	}
+	if c.IrreversibleActionsRecord {
+		seeds[SettingIrreversibleActionsRecord] = "true"
+	}
+	if patterns := strings.Join(c.IrreversibleActionsSecretPaths, ","); patterns != "" {
+		seeds[SettingIrreversibleActionsSecretPaths] = patterns
+	}
+	if directories := strings.Join(c.IrreversibleActionsDisposable, ","); directories != DefaultIrreversibleActionsDisposable {
+		seeds[SettingIrreversibleActionsDisposable] = directories
 	}
 	for key, megabytes := range map[string]int{
 		SettingSessionMemoryMaximumMegabytes: c.SessionMemory.MaximumMegabytes,

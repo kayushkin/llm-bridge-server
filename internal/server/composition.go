@@ -220,6 +220,8 @@ func (s *Server) composeServices() {
 		Signals:          s.signals,
 		Store:            s.store,
 		Sessions:         s.toolFiles,
+		Settings:         s.settings,
+		HarnessStore:     func() *machines.Store { return s.harnessStore },
 	}}
 	s.sessions.Dependencies = sessions.Dependencies{
 		PermissionGate:      permissionGate,

@@ -78,6 +78,12 @@ type Config struct {
 	// session_host.hold_without_server_minutes, each only when set.
 	SessionHostHoldSessions bool
 	SessionHostHoldMinutes  int
+	// IrreversibleActionsRecord, IrreversibleActionsSecretPaths and
+	// IrreversibleActionsDisposable seed the three irreversible_actions
+	// settings; the permission gate reads them from the settings record.
+	IrreversibleActionsRecord      bool
+	IrreversibleActionsSecretPaths []string
+	IrreversibleActionsDisposable  []string
 	// SessionMemory seeds the four session_memory settings.
 	SessionMemory SessionMemorySettings
 	// PeerAttachmentMaximumBytes and PeerAttachmentsMaximumTotalBytes seed
@@ -448,6 +454,9 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		KeepAwakeGraceMinutes:                 settings.Integer(SettingKeepAwakeGraceMinutes),
 		SessionHostHoldSessions:               settings.Boolean(SettingSessionHostHoldSessions),
 		SessionHostHoldMinutes:                settings.Integer(SettingSessionHostHoldMinutes),
+		IrreversibleActionsRecord:             settings.Boolean(SettingIrreversibleActionsRecord),
+		IrreversibleActionsSecretPaths:        settings.StringList(SettingIrreversibleActionsSecretPaths),
+		IrreversibleActionsDisposable:         settings.StringList(SettingIrreversibleActionsDisposable),
 		ImagesDir:                             settings.String("images.directory"),
 		SessionFilesDir:                       settings.String("session_files.directory"),
 		ConversationArchiveDir:                settings.String(SettingConversationArchiveDirectory),
