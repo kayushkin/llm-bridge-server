@@ -81,8 +81,8 @@ func (s *Service) restoreFromArchive(ctx context.Context, sess *store.Session, a
 	}
 	log.Printf("[conversation-archive] %s: restored conversation %s from %s (%d files)", sess.SessionID, archive.HarnessSessionID, archive.ID, restoredFiles)
 	return s.noteInConversation(sess.SessionID, fmt.Sprintf(
-		"This conversation was archived on %s, so %s's copy of it was not on disk. It was restored from %s (%d files) before resuming.",
-		archive.ArchivedAt.Local().Format("2006-01-02"), harnessDisplayName(archive.Harness), archive.ID, restoredFiles))
+		"This conversation was archived on %s, so %s's copy of it was not on disk. It was restored from %s (%s) before resuming.",
+		archive.ArchivedAt.Local().Format("2006-01-02"), harnessDisplayName(archive.Harness), archive.ID, fileCountText(restoredFiles)))
 }
 
 // eventHarnessSession is the one field rebuildFromEventLog reads of each
@@ -136,6 +136,14 @@ func (s *Service) rebuildFromEventLog(ctx context.Context, sess *store.Session, 
 	return s.noteInConversation(sess.SessionID, fmt.Sprintf(
 		"%s's copy of this conversation was missing from disk and not in the archive, so it was rebuilt from this session's event log (%d messages) before resuming. Summaries from any earlier compaction, and notes %s added on its own, are not in the log, so they are gone.",
 		harnessDisplayName(sess.Harness), messages, harnessDisplayName(sess.Harness)))
+}
+
+// fileCountText is "1 file" or "N files".
+func fileCountText(count int) string {
+	if count == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", count)
 }
 
 func harnessDisplayName(h msg.Harness) string {
