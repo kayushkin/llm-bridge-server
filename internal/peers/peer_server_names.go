@@ -36,8 +36,17 @@ func (s *Service) StampThisServersIdentity(header http.Header) {
 // request or answer of a connection. A header that is absent comes from a
 // server too old to say, and changes nothing.
 func (s *Service) NoteOtherServerIdentity(connectionID string, header http.Header) {
+	s.NoteOtherServerIdentityReportedAt(connectionID, header, time.Now())
+}
+
+// NoteOtherServerIdentityReportedAt records the identity the other server
+// reported at reportedAt. A response belongs to the request that caused it,
+// so its reportedAt is the request's start time, rather than its arrival time.
+// That stops a delayed response from replacing a name reported by a newer
+// incoming request.
+func (s *Service) NoteOtherServerIdentityReportedAt(connectionID string, header http.Header, reportedAt time.Time) {
 	s.noteOtherServerID(connectionID, header)
-	s.noteOtherServerName(connectionID, header)
+	s.noteOtherServerName(connectionID, header, reportedAt)
 }
 
 // noteOtherServerID records the id the other server reported. A server's id
@@ -72,7 +81,7 @@ func (s *Service) noteOtherServerID(connectionID string, header http.Header) {
 }
 
 // noteOtherServerName records the name the other server reported.
-func (s *Service) noteOtherServerName(connectionID string, header http.Header) {
+func (s *Service) noteOtherServerName(connectionID string, header http.Header, reportedAt time.Time) {
 	values, present := header[http.CanonicalHeaderKey(msg.ServerNameHeader)]
 	if !present || len(values) == 0 {
 		return
@@ -82,7 +91,7 @@ func (s *Service) noteOtherServerName(connectionID string, header http.Header) {
 		log.Printf("[peers] %s: the other server reported a name that cannot be shown (%q): %v", connectionID, values[0], err)
 		return
 	}
-	changed, err := s.Store.RecordPeerConnectionOtherServerName(connectionID, name, time.Now())
+	changed, err := s.Store.RecordPeerConnectionOtherServerName(connectionID, name, reportedAt)
 	if errors.Is(err, store.ErrPeerConnectionNotFound) {
 		return
 	}
@@ -120,6 +129,7 @@ func (s *Service) HandlePeerServerIdentity(w http.ResponseWriter, r *http.Reques
 // exchangeServerIdentities tells the other server this one's id and name, and
 // records its answer.
 func (s *Service) exchangeServerIdentities(ctx context.Context, connection store.PeerConnection) error {
+	requestStartedAt := time.Now()
 	response, err := s.sendOverPeerConnection(ctx, PeerHTTPClient, connection, http.MethodGet, peerServerNamePath, nil, nil, 0, true)
 	if err != nil {
 		return err
@@ -140,7 +150,7 @@ func (s *Service) exchangeServerIdentities(ctx context.Context, connection store
 	if answer.ID != "" {
 		answerHeader.Set(msg.ServerIDHeader, answer.ID)
 	}
-	s.NoteOtherServerIdentity(connection.ID, answerHeader)
+	s.NoteOtherServerIdentityReportedAt(connection.ID, answerHeader, requestStartedAt)
 	return nil
 }
 

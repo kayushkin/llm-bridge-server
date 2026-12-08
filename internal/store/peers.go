@@ -286,14 +286,17 @@ func (s *Store) RecordPeerConnectionOtherServerID(id, serverID string) (replaced
 
 // RecordPeerConnectionOtherServerName records the name the other server
 // reported for itself on a connection. It writes only when the name differs
-// from the one recorded, or none was ever recorded, and says whether it wrote.
+// from the one recorded and it was reported after the name already recorded.
+// This stops an old request's delayed response from overwriting a newer
+// incoming report. It says whether it wrote.
 func (s *Store) RecordPeerConnectionOtherServerName(id, name string, at time.Time) (bool, error) {
 	rowID, ok := rowIDOfPrefixed(peerConnectionIDPrefix, id)
 	if !ok {
 		return false, ErrPeerConnectionNotFound
 	}
 	result, err := s.db.Exec(`UPDATE peer_connections SET other_server_name = $1, other_server_name_reported_at = $2
-		WHERE id = $3 AND (other_server_name != $4 OR other_server_name_reported_at IS NULL)`, name, at.UTC(), rowID, name)
+		WHERE id = $3 AND (other_server_name != $4 OR other_server_name_reported_at IS NULL)
+			AND (other_server_name_reported_at IS NULL OR other_server_name_reported_at < $2)`, name, at.UTC(), rowID, name)
 	if err != nil {
 		return false, fmt.Errorf("record %s's other server name: %w", id, err)
 	}

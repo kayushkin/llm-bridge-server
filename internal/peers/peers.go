@@ -1210,9 +1210,10 @@ func (s *Service) sendOverPeerConnection(ctx context.Context, client *http.Clien
 		if err := socket.notAnswering(); err != nil {
 			return nil, err
 		}
+		requestStartedAt := time.Now()
 		response, err := socket.roundTrip(ctx, method, path, header, body)
 		if err == nil {
-			s.NoteOtherServerIdentity(connection.ID, response.Header)
+			s.NoteOtherServerIdentityReportedAt(connection.ID, response.Header, requestStartedAt)
 		}
 		return response, err
 	}
@@ -1236,11 +1237,12 @@ func (s *Service) sendOverPeerConnection(ctx context.Context, client *http.Clien
 		}
 		request.Header.Set(requestcaller.PeerConnectionCredentialHeader, credential)
 	}
+	requestStartedAt := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("%s %s%s: %w", method, connection.RemoteBaseURL, path, err)
 	}
-	s.NoteOtherServerIdentity(connection.ID, response.Header)
+	s.NoteOtherServerIdentityReportedAt(connection.ID, response.Header, requestStartedAt)
 	return response, nil
 }
 

@@ -43,6 +43,17 @@ func TestPeerRecordsRoundTripOnPostgres(t *testing.T) {
 	if written, err := s.RecordPeerConnectionOtherServerName(connection.ID, "other", now); err != nil || written {
 		t.Fatal(written, err)
 	}
+	newerNameAt := now.Add(time.Second)
+	if written, err := s.RecordPeerConnectionOtherServerName(connection.ID, "newer", newerNameAt); err != nil || !written {
+		t.Fatal(written, err)
+	}
+	if written, err := s.RecordPeerConnectionOtherServerName(connection.ID, "stale", newerNameAt.Add(-time.Millisecond)); err != nil || written {
+		t.Fatal(written, err)
+	}
+	storedConnection, err := s.GetPeerConnection(connection.ID)
+	if err != nil || storedConnection.OtherServerName != "newer" {
+		t.Fatal(storedConnection, err)
+	}
 	if _, written, err := s.RecordPeerConnectionOtherServerID(connection.ID, "server_x"); err != nil || !written {
 		t.Fatal(written, err)
 	}

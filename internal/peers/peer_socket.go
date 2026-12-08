@@ -769,6 +769,7 @@ func (s *Service) dialPeerSocketOnce(ctx context.Context, connection store.PeerC
 	header := http.Header{}
 	header.Set(requestcaller.PeerConnectionCredentialHeader, credential)
 	s.StampThisServersIdentity(header)
+	requestStartedAt := time.Now()
 	conn, response, err := PeerSocketDialer.DialContext(ctx, socketURL.String(), header)
 	if err != nil {
 		if response != nil {
@@ -778,7 +779,7 @@ func (s *Service) dialPeerSocketOnce(ctx context.Context, connection store.PeerC
 		}
 		return fmt.Errorf("dial %s: %w", socketURL, err)
 	}
-	s.NoteOtherServerIdentity(connection.ID, response.Header)
+	s.NoteOtherServerIdentityReportedAt(connection.ID, response.Header, requestStartedAt)
 	socket := NewPeerSocket(s, connection.ID, conn, true)
 	s.PeerSockets.open(socket)
 	defer s.PeerSockets.closed(socket)
