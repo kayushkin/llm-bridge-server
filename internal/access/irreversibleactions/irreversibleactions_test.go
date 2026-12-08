@@ -99,6 +99,13 @@ func TestShellCommands(t *testing.T) {
 		{"find without delete", "find . -name '*.go'", nil},
 		{"rsync delete", "rsync -a --delete dist/ ~/www/site/", []Rule{RuleDeleteOutsideWorkingTree}},
 		{"remote delete", "ssh build-box 'rm -rf ~/old'", []Rule{RuleDeleteTargetUnknown}},
+		{"remote delete in tmp", "ssh build-box 'rm -rf /tmp/build-1'", nil},
+		{"remote delete elsewhere", "ssh build-box 'rm -rf /srv/app/data'", []Rule{RuleDeleteTargetUnknown}},
+		{"mktemp variable", `dir=$(mktemp -d) && make -C src DESTDIR="$dir" && rm -rf "$dir"`, nil},
+		{"mktemp in a named directory", `dir=$(mktemp -d -p ~/bin) && rm -rf "$dir"`, []Rule{RuleDeleteOutsideWorkingTree}},
+		{"literal variable", `out=~/old-build; rm -rf "$out"`, []Rule{RuleDeleteOutsideWorkingTree}},
+		{"variable set again to the unknown", `out=/tmp/x; out=$1; rm -rf "$out"`, []Rule{RuleDeleteTargetUnknown}},
+		{"process id in a temp name", "rm -f /tmp/digest-$$.json /tmp/patch-${RANDOM}.json", nil},
 
 		{"print secret", "cat ~/.config/service-tokens.env", []Rule{RuleSecretFilePrint}},
 		{"grep secret", "grep TOKEN ~/.config/service-tokens.env", []Rule{RuleSecretFilePrint}},

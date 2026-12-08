@@ -56,19 +56,23 @@ func isWithin(p, root string) bool {
 // deletes what its directory holds, so it is judged as the inside of that
 // directory.
 func judgeDeletion(target, directory string, call Call, remote, fromInput bool) (Rule, string, bool) {
-	if remote || fromInput {
+	if fromInput {
 		return RuleDeleteTargetUnknown, target, true
 	}
-	resolved, glob, ok := resolvePathOrGlob(target, directory, call.HomeDirectory)
+	home := call.HomeDirectory
+	if remote {
+		// On another machine only an absolute path can be judged, and only
+		// against the disposable directories: its working tree is not known.
+		directory, home = "", ""
+	}
+	resolved, glob, ok := resolvePathOrGlob(target, directory, home)
 	if !ok {
 		return RuleDeleteTargetUnknown, target, true
 	}
-	for _, disposable := range call.DisposableDirectories {
-		if isWithin(resolved, disposable) && (glob || resolved != path.Clean(disposable)) {
-			return "", resolved, false
-		}
+	if isDisposable(resolved, glob, call.DisposableDirectories) {
+		return "", resolved, false
 	}
-	if call.WorkingDirectory == "" {
+	if remote || call.WorkingDirectory == "" {
 		return RuleDeleteTargetUnknown, resolved, true
 	}
 	workingDirectory := path.Clean(call.WorkingDirectory)
@@ -79,6 +83,18 @@ func judgeDeletion(target, directory string, call Call, remote, fromInput bool) 
 		return "", resolved, false
 	}
 	return RuleDeleteOutsideWorkingTree, resolved, true
+}
+
+// isDisposable reports whether a delete of resolved loses nothing: it lies
+// inside a disposable directory, or is a glob over one's contents. Deleting
+// the directory itself is not disposable.
+func isDisposable(resolved string, glob bool, disposableDirectories []string) bool {
+	for _, disposable := range disposableDirectories {
+		if isWithin(resolved, disposable) && (glob || resolved != path.Clean(disposable)) {
+			return true
+		}
+	}
+	return false
 }
 
 var shredOptionsWithValue = words("-n", "-s", "--iterations", "--size", "--random-source")
@@ -173,6 +189,7 @@ func classifyDeletion(command shellCommand, call Call) []Finding {
 	}
 	var findings []Finding
 	for _, target := range targets {
+		target = substituteVariables(target, command.variables)
 		if rule, resolved, found := judgeDeletion(target, command.directory, call, command.remote || isRemoteTarget(target), command.argumentsFromInput); found {
 			findings = append(findings, newFinding(rule, command.line, resolved))
 		}

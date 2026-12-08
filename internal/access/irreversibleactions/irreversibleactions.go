@@ -111,7 +111,7 @@ func (c *Classifier) Classify(call Call) ([]Finding, error) {
 		return []Finding{newFinding(RuleMessageSendingTool, call.ToolName, "")}, nil
 	}
 	switch call.ToolName {
-	case "Bash", "command_execution", "exec_command", "shell":
+	case "Bash", "command_execution", "exec_command", "exec", "shell":
 		var input shellToolInput
 		if err := decodeToolInput(call, &input); err != nil {
 			return nil, err

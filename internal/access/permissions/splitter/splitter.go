@@ -45,10 +45,14 @@ const (
 	// should treat this as "ask" — never silently allow.
 	AtomUnparseable AtomKind = "unparseable"
 
-	// AtomReadRedirect is a read-side redirection source: <. Only
-	// SplitIncludingReads emits it; Split leaves reads out, since they change
-	// nothing on disk.
+	// AtomReadRedirect is a read-side redirection source: <. Only SplitWith
+	// with Reads emits it; Split leaves reads out, since they change nothing
+	// on disk.
 	AtomReadRedirect AtomKind = "read_redirect"
+
+	// AtomAssignment is NAME=value on a statement that runs no command, as
+	// in `dir=$(mktemp -d)`. Only SplitWith with Assignments emits it.
+	AtomAssignment AtomKind = "assignment"
 )
 
 // Atom is one discrete piece of a Bash command line. Multiple atoms can
@@ -69,9 +73,27 @@ type Atom struct {
 	Original string `json:"original,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 
+	// Name, Value and SubstitutedArgv populate AtomAssignment. Value is the
+	// flattened word. SubstitutedArgv is the argv of the one command a value
+	// of exactly $(command) runs, so a caller can tell $(mktemp) apart.
+	Name            string   `json:"name,omitempty"`
+	Value           string   `json:"value,omitempty"`
+	SubstitutedArgv []string `json:"substituted_argv,omitempty"`
+
 	// InCommandSubstitution is set when the atom runs inside $(...) or
 	// backticks, so its output is captured into a word rather than printed.
 	InCommandSubstitution bool `json:"in_command_substitution,omitempty"`
+}
+
+// Options name the atoms a caller wants beside the calls and write
+// redirects Split reports.
+type Options struct {
+	// Reads adds an AtomReadRedirect for each `<` source, for a caller that
+	// cares what a command reads (a secret file fed to jq on stdin, say).
+	Reads bool
+	// Assignments adds an AtomAssignment for each NAME=value statement that
+	// runs no command, for a caller that follows a path through a variable.
+	Assignments bool
 }
 
 // Split parses a Bash command and returns its atoms. Order in the returned
@@ -79,17 +101,15 @@ type Atom struct {
 // commands appearing after their containing call). Callers must allow only if
 // every atom is allowed under the rule set.
 func Split(command string) []Atom {
-	return split(command, false)
+	return split(command, Options{})
 }
 
-// SplitIncludingReads is Split with one more kind of atom: an
-// AtomReadRedirect for each `<` source, so a caller that cares what a command
-// reads (a secret file fed to jq on stdin, say) sees it.
-func SplitIncludingReads(command string) []Atom {
-	return split(command, true)
+// SplitWith is Split with the extra atoms options ask for.
+func SplitWith(command string, options Options) []Atom {
+	return split(command, options)
 }
 
-func split(command string, includeReads bool) []Atom {
+func split(command string, options Options) []Atom {
 	parser := syntax.NewParser()
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {
@@ -108,10 +128,10 @@ func split(command string, includeReads bool) []Atom {
 		}
 		first := len(atoms)
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
-			extractCall(call, &atoms, includeReads)
+			extractCall(call, &atoms, options)
 		}
 		for _, r := range stmt.Redirs {
-			extractRedirect(r, &atoms, includeReads)
+			extractRedirect(r, &atoms, options)
 		}
 		if substituted[stmt] {
 			for i := first; i < len(atoms); i++ {
@@ -149,10 +169,13 @@ func statementsInCommandSubstitutions(file *syntax.File) map[*syntax.Stmt]bool {
 	return nested
 }
 
-func extractCall(c *syntax.CallExpr, atoms *[]Atom, includeReads bool) {
+func extractCall(c *syntax.CallExpr, atoms *[]Atom, options Options) {
 	if len(c.Args) == 0 {
 		// Bare assignments without a command (FOO=bar on a line by itself)
-		// don't run anything — skip.
+		// run nothing; report them only to a caller that asked.
+		if options.Assignments {
+			extractAssignments(c.Assigns, atoms)
+		}
 		return
 	}
 	argv := make([]string, 0, len(c.Args))
@@ -170,21 +193,60 @@ func extractCall(c *syntax.CallExpr, atoms *[]Atom, includeReads bool) {
 	// atom too.
 	if isShell(argv[0]) {
 		if inner := dashCArg(argv); inner != "" {
-			*atoms = append(*atoms, split(inner, includeReads)...)
+			*atoms = append(*atoms, split(inner, options)...)
 		}
 	}
 	// eval joins its args and runs them; same treatment.
 	if argv[0] == "eval" && len(argv) > 1 {
-		*atoms = append(*atoms, split(strings.Join(argv[1:], " "), includeReads)...)
+		*atoms = append(*atoms, split(strings.Join(argv[1:], " "), options)...)
 	}
 }
 
-func extractRedirect(r *syntax.Redirect, atoms *[]Atom, includeReads bool) {
+func extractAssignments(assigns []*syntax.Assign, atoms *[]Atom) {
+	for _, assign := range assigns {
+		if assign.Name == nil || assign.Array != nil || assign.Index != nil {
+			continue
+		}
+		*atoms = append(*atoms, Atom{
+			Kind:            AtomAssignment,
+			Name:            assign.Name.Value,
+			Value:           flattenWord(assign.Value),
+			SubstitutedArgv: substitutedArgv(assign.Value),
+		})
+	}
+}
+
+// substitutedArgv returns the argv of the one command a word of exactly
+// $(command) or "$(command)" runs, or nil for any other word.
+func substitutedArgv(word *syntax.Word) []string {
+	if word == nil || len(word.Parts) != 1 {
+		return nil
+	}
+	part := word.Parts[0]
+	if quoted, ok := part.(*syntax.DblQuoted); ok && len(quoted.Parts) == 1 {
+		part = quoted.Parts[0]
+	}
+	substitution, ok := part.(*syntax.CmdSubst)
+	if !ok || len(substitution.Stmts) != 1 {
+		return nil
+	}
+	call, ok := substitution.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return nil
+	}
+	argv := make([]string, 0, len(call.Args))
+	for _, argument := range call.Args {
+		argv = append(argv, flattenWord(argument))
+	}
+	return argv
+}
+
+func extractRedirect(r *syntax.Redirect, atoms *[]Atom, options Options) {
 	op := r.Op.String()
 	kind := AtomRedirect
 	switch {
 	case isWriteOp(r.Op):
-	case includeReads && r.Op == syntax.RdrIn:
+	case options.Reads && r.Op == syntax.RdrIn:
 		kind = AtomReadRedirect
 	default:
 		return
@@ -210,21 +272,21 @@ func flattenWord(w *syntax.Word) string {
 	}
 	var b strings.Builder
 	for _, p := range w.Parts {
-		b.WriteString(flattenPart(p))
+		b.WriteString(flattenPart(p, false))
 	}
 	return b.String()
 }
 
-func flattenPart(p syntax.WordPart) string {
+func flattenPart(p syntax.WordPart, inDoubleQuotes bool) string {
 	switch x := p.(type) {
 	case *syntax.Lit:
-		return x.Value
+		return unescapeLiteral(x.Value, inDoubleQuotes)
 	case *syntax.SglQuoted:
 		return x.Value
 	case *syntax.DblQuoted:
 		var b strings.Builder
 		for _, inner := range x.Parts {
-			b.WriteString(flattenPart(inner))
+			b.WriteString(flattenPart(inner, true))
 		}
 		return b.String()
 	case *syntax.ParamExp:
@@ -242,6 +304,35 @@ func flattenPart(p syntax.WordPart) string {
 		return ""
 	}
 	return ""
+}
+
+// unescapeLiteral removes the backslashes the shell removes: before any
+// character outside quotes, and before $ ` " \ inside double quotes; a
+// backslash before a newline joins the lines. The parser keeps them in a
+// literal's value, and until 2026-12-07 they reached the atoms, so a script
+// Codex quoted as "...\"..." re-parsed with a stray quote and was unparseable.
+func unescapeLiteral(value string, inDoubleQuotes bool) string {
+	if !strings.Contains(value, `\`) {
+		return value
+	}
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] != '\\' || i+1 == len(value) {
+			b.WriteByte(value[i])
+			continue
+		}
+		next := value[i+1]
+		switch {
+		case next == '\n':
+			i++
+		case !inDoubleQuotes || strings.IndexByte("$`\"\\", next) >= 0:
+			b.WriteByte(next)
+			i++
+		default:
+			b.WriteByte('\\')
+		}
+	}
+	return b.String()
 }
 
 func paramName(p *syntax.ParamExp) string {
@@ -270,7 +361,7 @@ func isShell(name string) bool {
 // dashCArg returns the script a shell runs with -c, if any: the argument
 // after "-c" or after a cluster of short options that holds c ("-lc", "-ec",
 // "-euc"). Codex runs every command as `/bin/bash -lc "<script>"`, and until
-// 2026-12-08 only a bare "-c" was read here, so the script inside a "-lc"
+// 2026-12-07 only a bare "-c" was read here, so the script inside a "-lc"
 // reached no rule at all.
 func dashCArg(argv []string) string {
 	for i, a := range argv {
