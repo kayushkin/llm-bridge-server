@@ -3505,6 +3505,25 @@
 .bc-machine-chip-dot-ok { background: #22c55e; box-shadow: 0 0 6px color-mix(in srgb, #22c55e 60%, transparent); }
 .bc-machine-chip-dot-fail { background: #ef4444; }
 .bc-machine-chip-dot-unknown { background: var(--border); }
+/* A session running away from its repository's home machine: the home could not take
+   it, so its copy of the repository may differ from the home's. */
+.bc-machine-chip-away { border-color: var(--warning); }
+.bc-machine-chip-away-mark {
+  color: var(--warning);
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+/* The Placement section of the session details menu. */
+.bc-placement-reason,
+.bc-placement-away,
+.bc-placement-repository,
+.bc-placement-related,
+.bc-placement-error { width: 100%; font-size: 0.75rem; line-height: 1.4; }
+.bc-placement-away { color: var(--warning); }
+.bc-placement-error { color: var(--error); }
+.bc-placement-dim { color: var(--text-dim); }
 
 /* Source chip + session-details dropdown — surfaces ManagedSession.source
  * (the field that buckets sessions into folders) plus the rest of the

@@ -52,6 +52,9 @@ import { SessionProjectControl } from './SessionProjectControl'
 import { PANE_KEYS, type PaneDrawable, type PaneKey, type PanesHidden } from './panePersistence'
 import type { CSSProperties } from 'react'
 import { tooltip } from '../../tooltip'
+import type { SessionPlacement } from '@kayushkin/llm-bridge-types'
+import { placementHomeAway, placementTooltipLines, useSessionPlacement, type SessionPlacementLookup } from '../../sessionPlacement'
+import { RefChip } from './RefChip'
 
 type SessionControls = ReturnType<typeof useSessionControls>
 type Settings = ReturnType<typeof useSessionSettings>
@@ -181,6 +184,10 @@ export default function SessionHeader({
   // is gone before anything is typed.
   const chipInstanceId = summary?.instanceId ?? pending?.instanceId
   const machineReachable = useInstanceReachable(chipInstanceId)
+  // Where the server placed the session and why — its repository's home machine, the
+  // open chats it continues — read before the pending-pane return for the same reason.
+  const placementLookup = useSessionPlacement(summary?.sessionId ?? null, summary?.instanceId ?? null, summary?.state ?? null)
+  const placement = placementLookup.state === 'found' ? placementLookup.placement : null
 
   const [toolsOpen, setToolsOpen] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
@@ -363,7 +370,7 @@ export default function SessionHeader({
 
         <HeaderIdentity
           harness={summary.harness ? { name: summary.harness, info: harnessInfo, basePath } : undefined}
-          machine={machine ? { machine, reachable: machineReachable } : undefined}
+          machine={machine ? { machine, reachable: machineReachable, placement } : undefined}
         />
 
         <SessionProjectControl sessionId={summary.sessionId} placement="row" />
@@ -465,6 +472,8 @@ export default function SessionHeader({
                   {summary.principalId && <StartedAsChip principalId={summary.principalId} />}
                 </div>
 
+                <PlacementSection lookup={placementLookup} />
+
                 {managed?.harnessConfig?.permissionMode !== undefined && (
                   <div className={styles.detailsSection}>
                     <span className={styles.detailsSectionLabel}>Permissions</span>
@@ -559,14 +568,14 @@ function HeaderIdentity({
   machine,
 }: {
   harness?: { name: string; info: { label?: string; image?: string; emoji?: string } | undefined; basePath: string }
-  machine?: { machine: Machine; reachable: boolean | null }
+  machine?: { machine: Machine; reachable: boolean | null; placement?: SessionPlacement | null }
 }) {
   if (!harness && !machine) return null
   return (
     <span className={`bc-header-identity ${styles.headerIdentity}`}>
       {harness && <HarnessMark harness={harness.name} info={harness.info} basePath={harness.basePath} />}
       {harness && machine && <span className={styles.headerIdentityRule} aria-hidden />}
-      {machine && <MachineMark machine={machine.machine} reachable={machine.reachable} />}
+      {machine && <MachineMark machine={machine.machine} reachable={machine.reachable} placement={machine.placement ?? null} />}
     </span>
   )
 }
@@ -613,12 +622,59 @@ function HarnessMark({
  *  `reachable === null` means unknown — no answer yet, or the status read failed — and is
  *  drawn as its own state rather than folded into "unreachable", because "I could not ask"
  *  and "I asked and it is down" are different facts. */
-function MachineMark({ machine, reachable }: { machine: Machine; reachable: boolean | null }) {
+function MachineMark({ machine, reachable, placement }: { machine: Machine; reachable: boolean | null; placement: SessionPlacement | null }) {
+  const away = placement ? placementHomeAway(placement) : null
+  const title = [machineTitle(machine, reachable), ...(placement ? placementTooltipLines(placement) : [])].join('\n')
   return (
-    <span className="bc-machine-chip" {...tooltip(machineTitle(machine, reachable))}>
+    <span className={`bc-machine-chip${away ? ' bc-machine-chip-away' : ''}`} {...tooltip(title)}>
       <span className="bc-machine-chip-emoji" aria-hidden>{machine.emoji || '🖥'}</span>
       <span className={`bc-machine-chip-dot ${reachableClass(reachable)}`} aria-hidden />
+      {away && <span className="bc-machine-chip-away-mark" aria-label={`away from ${away.repository}'s home, ${away.home}`}>away</span>}
     </span>
+  )
+}
+
+/** Where the server placed the session and why, in the details menu: the reason, the
+ *  repositories it works on with each one's home machine, a warning when it runs away
+ *  from the main one's home, and the open chats it continues. A session the server
+ *  recorded no placement for (a fork, a discovered session, one older than placements)
+ *  shows nothing; one whose record could not be read says so. */
+function PlacementSection({ lookup }: { lookup: SessionPlacementLookup }) {
+  if (lookup.state === 'loading' || lookup.state === 'not_recorded') return null
+  if (lookup.state === 'failed') {
+    return (
+      <div className={styles.detailsSection}>
+        <span className={styles.detailsSectionLabel}>Placement</span>
+        <span className="bc-placement-error">Could not read where it was placed: {lookup.error}</span>
+      </div>
+    )
+  }
+  const placement = lookup.placement
+  const away = placementHomeAway(placement)
+  return (
+    <div className={styles.detailsSection}>
+      <span className={styles.detailsSectionLabel}>Placement</span>
+      <span className="bc-placement-reason">
+        {placement.awaiting_first_message ? 'Waiting for the first message to decide. ' : ''}
+        {placement.reason}
+      </span>
+      {away && (
+        <span className="bc-placement-away">
+          Away from home: {away.repository} lives on {away.home}, so this machine's copy may differ. The agent was told to fetch, work on a branch and push.
+        </span>
+      )}
+      {(placement.repositories ?? []).map(repository => (
+        <span key={repository.repo_id} className="bc-placement-repository">
+          {repository.name} <span className="bc-placement-dim">home: {repository.home_machine_name}</span>
+        </span>
+      ))}
+      {(placement.related_sessions ?? []).map(related => (
+        <span key={related.session_id} className="bc-placement-related">
+          <span className="bc-placement-dim">continues</span> <RefChip kind="session" refId={related.session_id} />{' '}
+          <span className="bc-placement-dim">on {related.machine_name}</span>
+        </span>
+      ))}
+    </div>
   )
 }
 
