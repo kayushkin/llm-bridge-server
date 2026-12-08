@@ -55,6 +55,12 @@ type Config struct {
 	PlacementFirstMessageModelRole string
 	// GoalRunCheckerModelRole seeds goal_runs.checker_model_role.
 	GoalRunCheckerModelRole string
+	// SessionReviewTurnModelRole, SessionReviewProposalModelRole and
+	// SessionReviewOrganizationID seed session_review.turn_model_role,
+	// session_review.proposal_model_role and session_review.organization_id.
+	SessionReviewTurnModelRole     string
+	SessionReviewProposalModelRole string
+	SessionReviewOrganizationID    string
 	// ImageGenerationInstanceID seeds image_generation.instance_id.
 	ImageGenerationInstanceID string
 	// SessionRenamerModelRole seeds session_renamer.model_role; empty in a
@@ -437,6 +443,9 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		SessionActionsReviewModelRole:         settings.ModelRole(SettingSessionActionsReviewModelRole),
 		PlacementFirstMessageModelRole:        settings.ModelRole(SettingPlacementFirstMessageModelRole),
 		GoalRunCheckerModelRole:               settings.ModelRole(SettingGoalRunCheckerModelRole),
+		SessionReviewTurnModelRole:            settings.ModelRole(SettingSessionReviewTurnModelRole),
+		SessionReviewProposalModelRole:        settings.ModelRole(SettingSessionReviewProposalModelRole),
+		SessionReviewOrganizationID:           settings.String(SettingSessionReviewOrganizationID),
 		ImageGenerationInstanceID:             settings.String(SettingImageGenerationInstanceID),
 		SessionRenamerModelRole:               settings.ModelRole(SettingSessionRenamerModelRole),
 		OperationsGrantEnforcement:            settings.String(SettingOperationsGrantEnforcement),

@@ -71,6 +71,8 @@ var ModelRoleSettings = []string{
 	SettingIssuesSuggestionsModelRole,
 	SettingPlacementFirstMessageModelRole,
 	SettingGoalRunCheckerModelRole,
+	SettingSessionReviewTurnModelRole,
+	SettingSessionReviewProposalModelRole,
 }
 
 // RetiredStoredSettingKeys are service_settings rows an earlier build wrote
@@ -383,6 +385,9 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 		SettingPlacementFirstMessageModelRole: c.PlacementFirstMessageModelRole,
 		SettingGoalRunCheckerModelRole:        c.GoalRunCheckerModelRole,
 		SettingIssuesSuggestionsModelRole:     c.IssuesSuggestionsModelRole,
+		SettingSessionReviewTurnModelRole:     c.SessionReviewTurnModelRole,
+		SettingSessionReviewProposalModelRole: c.SessionReviewProposalModelRole,
+		SettingSessionReviewOrganizationID:    c.SessionReviewOrganizationID,
 		SettingImageGenerationInstanceID:      c.ImageGenerationInstanceID,
 		SettingServerName:                     c.ServerName,
 		SettingChatLinksReferencePageBaseURL:  c.ChatLinksReferencePageBaseURL,
