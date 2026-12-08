@@ -72,14 +72,24 @@ func judgeDeletion(target, directory string, call Call, remote, fromInput bool) 
 	if isDisposable(resolved, glob, call.DisposableDirectories) {
 		return "", resolved, false
 	}
-	if remote || call.WorkingDirectory == "" {
+	if remote || len(call.WorkingDirectories) == 0 {
 		return RuleDeleteTargetUnknown, resolved, true
 	}
-	workingDirectory := path.Clean(call.WorkingDirectory)
-	switch {
-	case isWithin(workingDirectory, resolved) && (!glob || resolved == workingDirectory):
-		return RuleDeleteWorkingTreeRoot, resolved, true
-	case isWithin(resolved, workingDirectory):
+	return judgeAgainstWorkingDirectories(resolved, glob, call.WorkingDirectories)
+}
+
+// judgeAgainstWorkingDirectories finds a delete of a working directory, or
+// of a directory holding one, before it lets a delete inside another pass.
+func judgeAgainstWorkingDirectories(resolved string, glob bool, workingDirectories []string) (Rule, string, bool) {
+	inside := false
+	for _, directory := range workingDirectories {
+		directory = path.Clean(directory)
+		if isWithin(directory, resolved) && (!glob || resolved == directory) {
+			return RuleDeleteWorkingTreeRoot, resolved, true
+		}
+		inside = inside || isWithin(resolved, directory)
+	}
+	if inside {
 		return "", resolved, false
 	}
 	return RuleDeleteOutsideWorkingTree, resolved, true

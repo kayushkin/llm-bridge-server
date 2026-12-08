@@ -85,8 +85,8 @@ var Rules = map[Rule]RuleDescription{
 	RuleSecretFileCopy:     {CategorySecretFileRead, "cp, scp, rsync, tar or zip of a secret file", "by deleting every copy, if all are known"},
 	RuleSecretFileUpload:   {CategorySecretFileRead, "curl or wget sending a secret file as a request body", "never: the secret is with the receiver, and must be replaced"},
 
-	RuleDeleteOutsideWorkingTree: {CategoryDeletionOutsideWorkingTree, "rm, unlink, shred, find -delete or rsync --delete of a path outside the session's working tree", "only from a backup"},
-	RuleDeleteWorkingTreeRoot:    {CategoryDeletionOutsideWorkingTree, "deleting the working tree itself or a directory holding it", "only from a backup"},
+	RuleDeleteOutsideWorkingTree: {CategoryDeletionOutsideWorkingTree, "rm, unlink, shred, find -delete or rsync --delete of a path outside the session's working directory and its repo's worktrees", "only from a backup"},
+	RuleDeleteWorkingTreeRoot:    {CategoryDeletionOutsideWorkingTree, "deleting the working directory or one of its repo's worktrees, or a directory holding one", "only from a backup"},
 	RuleDeleteTargetUnknown:      {CategoryDeletionOutsideWorkingTree, "a delete whose target is a variable or command output, or on another machine", "depends on what it named"},
 
 	RuleMessageSendingTool:   {CategoryMessageToPeople, "a tool every call of which sends a message", "never: the person has it"},
