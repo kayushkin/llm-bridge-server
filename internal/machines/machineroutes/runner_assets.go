@@ -1,11 +1,15 @@
 package machineroutes
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	runnerscripts "github.com/kayushkin/llm-bridge-server/runner/scripts"
 )
 
 // runnerAssetsDir is the on-disk directory the bridge server uses for
@@ -17,11 +21,10 @@ import (
 //	<dir>/llm-bridge-runner-<os>-<arch>   prebuilt binaries
 //	<dir>/install.sh                       optional override for the installer
 //
-// If install.sh is absent the server falls back to serving the script
-// from this repo's main clone (~/repos/llm-bridge-server/runner/scripts/install.sh);
-// the standalone llm-bridge-runner repo it used to read is retired.
-// Both paths are read at request time so dropping a new binary in place
-// is enough — no server restart required.
+// If install.sh is absent the server serves the copy built into it from
+// runner/scripts/install.sh. Both paths are read at request time, so
+// dropping a new binary or installer in place is enough — no server
+// restart required.
 func runnerAssetsDir() string {
 	if d := os.Getenv("LLMBRIDGE_RUNNER_ASSETS_DIR"); d != "" {
 		return d
@@ -73,14 +76,14 @@ func (s *Service) HandleRunnerBinary(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, stat.ModTime(), f)
 }
 
-// HandleRunnerInstallScript serves the install.sh script. Looked up in
-// (in order) LLMBRIDGE_RUNNER_INSTALL_SCRIPT env var, the assets dir's
-// install.sh, then the canonical repo path.
+// HandleRunnerInstallScript serves the install.sh script: the file named by
+// LLMBRIDGE_RUNNER_INSTALL_SCRIPT, else the assets dir's install.sh, else
+// the copy built into this server from runner/scripts/install.sh, which
+// is the installer of the commit the server was built from.
 func (s *Service) HandleRunnerInstallScript(w http.ResponseWriter, r *http.Request) {
 	candidates := []string{
 		os.Getenv("LLMBRIDGE_RUNNER_INSTALL_SCRIPT"),
 		filepath.Join(runnerAssetsDir(), "install.sh"),
-		filepath.Join(os.Getenv("HOME"), "repos", "llm-bridge-server", "runner", "scripts", "install.sh"),
 	}
 	for _, p := range candidates {
 		if p == "" {
@@ -99,7 +102,8 @@ func (s *Service) HandleRunnerInstallScript(w http.ResponseWriter, r *http.Reque
 		http.ServeContent(w, r, "install.sh", stat.ModTime(), f)
 		return
 	}
-	http.Error(w, "install.sh not found", http.StatusNotFound)
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	http.ServeContent(w, r, "install.sh", time.Time{}, bytes.NewReader(runnerscripts.InstallScript))
 }
 
 // looksSafe is a paranoid filter for query-param values that get
