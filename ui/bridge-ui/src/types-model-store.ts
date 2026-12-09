@@ -3,8 +3,8 @@
 // Every other store's types come from its own generated package; model-store
 // has none yet — no `ts/` directory and no tygo config — so there is nothing
 // to import. These mirror `ms.Model`/`ms.ModelStatus` in
-// ~/repos/model-store/store.go and the `/api/roles` answer built in
-// ~/repos/model-store/cmd/ms/serve.go. When model-store renders its own
+// internal/agents/models/store.go and the `/api/roles` answer built in
+// internal/agents/models/handlers.go. When model-store renders its own
 // package, import it and delete this file.
 
 /** One model in model-store's registry, as `GET /api/models` lists it. */

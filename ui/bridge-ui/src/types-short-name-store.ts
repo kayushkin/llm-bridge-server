@@ -3,7 +3,7 @@
 // Every other store's types come from its own generated package; short-name-store
 // has none yet (no `ts/` directory and no tygo config), so there is nothing to
 // import. These mirror `Namespace`, `ShortName` and `Resolution` in
-// ~/repos/short-name-store/model.go and its CONTRACT.md. When the store renders
+// internal/references/shortnames/model.go and its CONTRACT.md. When the store renders
 // its own package, import it and delete this file.
 
 /** A page that has short names under it. */
