@@ -176,9 +176,13 @@ type RoutingStrategy string
 
 const (
 	// RoutingStrategyLeastOpenCards and RoutingStrategyRoundRobin choose as
-	// the board's assignment pool does (AssignmentStrategy).
-	RoutingStrategyLeastOpenCards RoutingStrategy = RoutingStrategy(AssignmentStrategyLeastOpenCards)
-	RoutingStrategyRoundRobin     RoutingStrategy = RoutingStrategy(AssignmentStrategyRoundRobin)
+	// the board's assignment pool does (AssignmentStrategy), and carry the
+	// same strings. They are written as strings, not converted from
+	// AssignmentStrategy, because tygo renders a conversion as `any`, which
+	// is not valid TypeScript; TestRoutingConstantsMatchTheirSources keeps
+	// them equal.
+	RoutingStrategyLeastOpenCards RoutingStrategy = "least_open_cards"
+	RoutingStrategyRoundRobin     RoutingStrategy = "round_robin"
 	// RoutingStrategyWeighted gives each candidate cards in proportion to
 	// its weight: the next card goes to whoever this revision has routed the
 	// fewest cards to per unit of weight.
@@ -666,9 +670,11 @@ const (
 	// again leaves a card with no candidate alone.
 	RoutingHoldClosedPolicyLeavesUnassigned RoutingHoldCloseReason = "policy_leaves_unassigned"
 	// RoutingHoldClosedCardLeftBoard and RoutingHoldClosedCardFinished: the
-	// card is no longer waiting for anyone here.
-	RoutingHoldClosedCardLeftBoard RoutingHoldCloseReason = RoutingHoldCloseReason(RoutingCardLeftBoard)
-	RoutingHoldClosedCardFinished  RoutingHoldCloseReason = RoutingHoldCloseReason(RoutingCardFinished)
+	// card is no longer waiting for anyone here. Written as the same strings
+	// as RoutingCardLeftBoard and RoutingCardFinished rather than converted
+	// from them, for tygo (see RoutingStrategyLeastOpenCards).
+	RoutingHoldClosedCardLeftBoard RoutingHoldCloseReason = "card_left_board"
+	RoutingHoldClosedCardFinished  RoutingHoldCloseReason = "card_finished"
 	// RoutingHoldClosedCancelled: an administrator of the board closed it.
 	RoutingHoldClosedCancelled RoutingHoldCloseReason = "cancelled"
 )

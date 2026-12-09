@@ -1,7 +1,7 @@
 {
   "name": "@kayushkin/kanban-store-types",
   "version": "0.1.0",
-  "description": "TypeScript types for kanban-store's wire format. Generated from the Go types in internal/model — the Go package is the source of truth.",
+  "description": "TypeScript types for the issues store's wire format (cards, boards, routing). Generated from the Go types in internal/tasktracking/issues/model, which are the source of truth. The package keeps the name it had in kanban-store so its importers need no change.",
   "type": "module",
   "types": "./model.ts",
   "exports": {
@@ -10,17 +10,20 @@
       "default": "./model.ts"
     }
   },
-  "files": ["model.ts", "README.md"],
+  "files": [
+    "model.ts",
+    "README.md"
+  ],
   "dependencies": {
-    "@kayushkin/noteboard-types": "file:../../noteboard/ts",
-    "@kayushkin/file-store-types": "file:../../file-store/ts",
-    "@kayushkin/llm-bridge-types": "file:../../llm-bridge/ts"
+    "@kayushkin/noteboard-types": "file:../../items/ts",
+    "@kayushkin/file-store-types": "file:../../../filestorage/files/ts",
+    "@kayushkin/llm-bridge-types": "file:../../../../../llm-bridge/ts"
   },
   "license": "Apache-2.0",
   "author": "kayushkin",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kayushkin/kanban-store.git",
-    "directory": "ts"
+    "url": "git+https://github.com/kayushkin/llm-bridge-server.git",
+    "directory": "internal/tasktracking/issues/ts"
   }
 }
