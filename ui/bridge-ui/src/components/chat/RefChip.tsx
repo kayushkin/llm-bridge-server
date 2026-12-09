@@ -12,6 +12,7 @@ import { PrincipalReferenceChip } from './PrincipalReferenceChip';
 import { SchedulerJobReferenceChip } from './SchedulerJobReferenceChip';
 import { NoteOrTodoRefChip } from './NoteOrTodoReferenceChip';
 import { ProjectRefChip } from './ProjectReferenceChip';
+import { RepoReferenceChip } from './RepoReferenceChip';
 import { BridgeContext, useBridgeConfig } from '../../context';
 import { githubCommitUrl, shortSha, workGraphChatHref, type WorkGraphCommitAnswer } from '../../workGraph';
 import {
@@ -835,7 +836,7 @@ function LookedUpRefChip({
       if (message) return <MessageRefChip refId={refId} message={message} className={className} />;
     }
     if (match.type === 'repo') {
-      return <RepoRefChip refId={refId} repo={match.data as RepoStoreRepo} className={className} />;
+      return <RepoReferenceChip refId={refId} repo={match.data as RepoStoreRepo} className={className} />;
     }
     if (match.type === 'commit') {
       return (
@@ -1006,46 +1007,6 @@ function MessageRefChip({
       <RefRow label="App" value={message.platform} />
       <RefRow label="Sent" value={sent} badge={deleted ? 'deleted' : undefined} />
       {message.body && <div className="ref-chip-panel-body">{message.body}</div>}
-    </ReferenceChip>
-  );
-}
-
-/** A `repo:<name>` mention, resolved by repo-store: the repo's name on the
- *  chip, and in the panel its path and remote, with a link to its GitHub
- *  page. Open goes to the chat's work graph for it. */
-function RepoRefChip({
-  refId,
-  repo,
-  className,
-}: {
-  refId: string;
-  repo: RepoStoreRepo;
-  className?: string;
-}): JSX.Element {
-  const { routes } = useBridgeConfig();
-  const workGraphHref = routes.chat ? workGraphChatHref(routes.chat, repo.id) : '';
-  return (
-    <ReferenceChip
-      refId={refId}
-      kind="repo"
-      typeName="Repo"
-      glyph={<ReferenceChipIcon name="repo" />}
-      label={repo.name}
-      open={workGraphHref ? { href: workGraphHref, label: 'Work graph' } : null}
-      className={className}
-      peek={{ status: repo.path || undefined, content: repo.description || undefined }}
-    >
-      <div className="ref-chip-panel-title">{repo.name}</div>
-      {repo.description && <RefRow label="About" value={repo.description} />}
-      {repo.path && <RefRow label="Path" value={repo.path} />}
-      {repo.git_remote && <RefRow label="Remote" value={repo.git_remote} />}
-      {repo.github_url && (
-        <div className="ref-chip-panel-actions">
-          <a className="ref-chip-panel-btn" href={repo.github_url} target="_blank" rel="noreferrer">
-            GitHub ↗
-          </a>
-        </div>
-      )}
     </ReferenceChip>
   );
 }

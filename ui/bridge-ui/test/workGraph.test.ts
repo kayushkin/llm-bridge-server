@@ -11,6 +11,7 @@ import {
   sessionHue,
   sessionsInGraph,
   workGraphChatHref,
+  workGraphBranchOverlapsPath,
   workGraphRepoGraphPath,
   worktreeName,
   type WorkGraph,
@@ -171,6 +172,10 @@ describe('repo picker', () => {
 describe('small rules', () => {
   it('builds the graph path with the repo-store id', () => {
     expect(workGraphRepoGraphPath('/api/work-graph', 15, 300)).toBe('/api/work-graph/repos/15/graph?max_commits=300')
+  })
+
+  it('builds the branch-overlaps path with the repo-store id', () => {
+    expect(workGraphBranchOverlapsPath('/api/work-graph', 15)).toBe('/api/work-graph/repos/15/branch-overlaps')
   })
   it('lists the default branch first, then newest heads', () => {
     const old = { ...branch('old', 'a'), committed_at: 1 }

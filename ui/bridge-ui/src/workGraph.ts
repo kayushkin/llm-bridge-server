@@ -1,5 +1,6 @@
 import type {
   Branch,
+  BranchOverlapReport,
   BranchSession,
   Commit,
   CommitAnswer,
@@ -22,6 +23,7 @@ import type {
 
 export type {
   Branch as WorkGraphBranch,
+  BranchOverlapReport as WorkGraphBranchOverlapReport,
   BranchSession as WorkGraphBranchSession,
   Commit as WorkGraphCommit,
   CommitAnswer as WorkGraphCommitAnswer,
@@ -55,6 +57,11 @@ export function workGraphActivityPath(basePath: string, hours: number): string {
 
 export function workGraphRepoGraphPath(basePath: string, repoStoreId: number, maxCommits: number): string {
   return `${basePath}/repos/${encodeURIComponent(String(repoStoreId))}/graph?max_commits=${maxCommits}`
+}
+
+/** `GET {workGraphStoreBasePath}/repos/{repo_store_id}/branch-overlaps` */
+export function workGraphBranchOverlapsPath(basePath: string, repoStoreId: number): string {
+  return `${basePath}/repos/${encodeURIComponent(String(repoStoreId))}/branch-overlaps`
 }
 
 export function shortSha(sha: string): string {
