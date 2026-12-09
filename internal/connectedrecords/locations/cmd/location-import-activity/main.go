@@ -33,9 +33,9 @@ import (
 	"strings"
 	"time"
 
-	activitystore "github.com/kayushkin/activity-store"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/locations/internal/importclient"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/onlineactivity"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/recordsaccess"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -142,7 +142,7 @@ func readActivityPoints(activityStoreURL string, trustedBases []string) ([]locat
 		if response.StatusCode != http.StatusOK {
 			return nil, nil, fmt.Errorf("activity-store answered %d: %s", response.StatusCode, strings.TrimSpace(string(content)))
 		}
-		var page activitystore.ActivityPage
+		var page onlineactivity.ActivityPage
 		if err := json.Unmarshal(content, &page); err != nil {
 			return nil, nil, fmt.Errorf("activity-store's answer: %w", err)
 		}
@@ -163,7 +163,7 @@ func readActivityPoints(activityStoreURL string, trustedBases []string) ([]locat
 // pointOf is the point an activity says the user was at, or the reason it
 // gives none. Activities with no coordinates are the great majority and are
 // not reported.
-func pointOf(activity activitystore.Activity, trustedBases []string) (locations.ImportPoint, string) {
+func pointOf(activity onlineactivity.Activity, trustedBases []string) (locations.ImportPoint, string) {
 	if activity.Latitude == nil || activity.Longitude == nil {
 		return locations.ImportPoint{}, "activities with no coordinates"
 	}

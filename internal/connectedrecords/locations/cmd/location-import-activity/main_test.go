@@ -3,14 +3,14 @@ package main
 import (
 	"testing"
 
-	activitystore "github.com/kayushkin/activity-store"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/onlineactivity"
 )
 
 func TestOnlyCoordinatesFromATrustedBasisMakeAPoint(t *testing.T) {
 	latitude, longitude := 10.1, 20.1
-	located := func(basis string) activitystore.Activity {
-		return activitystore.Activity{ID: "activity_000001", OccurredAt: 5000, Latitude: &latitude, Longitude: &longitude,
-			Details: activitystore.Details{Locations: []activitystore.Location{
+	located := func(basis string) onlineactivity.Activity {
+		return onlineactivity.Activity{ID: "activity_000001", OccurredAt: 5000, Latitude: &latitude, Longitude: &longitude,
+			Details: onlineactivity.Details{Locations: []onlineactivity.Location{
 				{Name: "an area with no coordinates", Basis: "ignored"},
 				{Name: "this general area", Latitude: &latitude, Longitude: &longitude, Basis: basis}}}}
 	}
@@ -22,7 +22,7 @@ func TestOnlyCoordinatesFromATrustedBasisMakeAPoint(t *testing.T) {
 	if _, reason := pointOf(located("From your places (Home)"), []string{DefaultBasis}); reason == "" {
 		t.Error("a saved-home location made a point")
 	}
-	if _, reason := pointOf(activitystore.Activity{ID: "activity_000002", OccurredAt: 5000}, []string{DefaultBasis}); reason == "" {
+	if _, reason := pointOf(onlineactivity.Activity{ID: "activity_000002", OccurredAt: 5000}, []string{DefaultBasis}); reason == "" {
 		t.Error("an activity with no coordinates made a point")
 	}
 }
