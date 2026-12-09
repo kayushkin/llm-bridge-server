@@ -18,7 +18,8 @@ import (
 //	<dir>/install.sh                       optional override for the installer
 //
 // If install.sh is absent the server falls back to serving the script
-// from the runner repo's known path (~/repos/llm-bridge-runner/scripts/install.sh).
+// from this repo's main clone (~/repos/llm-bridge-server/runner/scripts/install.sh);
+// the standalone llm-bridge-runner repo it used to read is retired.
 // Both paths are read at request time so dropping a new binary in place
 // is enough — no server restart required.
 func runnerAssetsDir() string {
@@ -79,7 +80,7 @@ func (s *Service) HandleRunnerInstallScript(w http.ResponseWriter, r *http.Reque
 	candidates := []string{
 		os.Getenv("LLMBRIDGE_RUNNER_INSTALL_SCRIPT"),
 		filepath.Join(runnerAssetsDir(), "install.sh"),
-		filepath.Join(os.Getenv("HOME"), "repos", "llm-bridge-runner", "scripts", "install.sh"),
+		filepath.Join(os.Getenv("HOME"), "repos", "llm-bridge-server", "runner", "scripts", "install.sh"),
 	}
 	for _, p := range candidates {
 		if p == "" {

@@ -5,8 +5,8 @@ import (
 	"errors"
 )
 
-// The short-name-store contract is ~/repos/short-name-store/CONTRACT.md. This
-// file reads and writes only the parts the naming pass needs.
+// The short-name store's contract is internal/references/shortnames/CONTRACT.md.
+// This file reads and writes only the parts the naming pass needs.
 
 // EntityTypeMultichatRoom is the entity_type of a name that points at a
 // Matrix room, whose id is the entity_id verbatim.
