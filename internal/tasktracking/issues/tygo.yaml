@@ -2,10 +2,13 @@
 # internal/model are the source of truth; ts/ is a render of them. Regenerate
 # with ./generate-ts.sh after changing a wire type.
 #
-# A card's item is noteboard's record passed through unchanged, so its type
-# comes from noteboard's own generated package rather than being copied here.
-# The same for an attachment's file, which is file-store's record, and for a
-# board's taxonomy and classification records, which are llm-bridge's msg types.
+# A card's item is the items store's record passed through unchanged, so its
+# type comes from that store's generated file rather than being copied here.
+# The same for an attachment's file, which is the file store's record, and for
+# a board's taxonomy and classification records, which are llm-bridge's msg
+# types. They are imported by relative path, not by package name: a front end
+# links this folder as a package, and npm does not install a linked folder's
+# own dependencies, so a package-name import here would not resolve.
 packages:
   - path: "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
     output_path: "ts/model.ts"
@@ -13,8 +16,8 @@ packages:
     exclude_files:
       - "work_state_selection.go"
     frontmatter: |
-      import type { Item as NoteboardItem } from "@kayushkin/noteboard-types";
-      import type { File as FileStoreFile } from "@kayushkin/file-store-types";
+      import type { Item as NoteboardItem } from "../../items/ts/model";
+      import type { File as FileStoreFile } from "../../../filestorage/files/ts/model";
       import type {
         ClassificationTaxonomy as LLMBridgeClassificationTaxonomy,
         BoardClassification as LLMBridgeBoardClassification,
@@ -23,7 +26,7 @@ packages:
         ClassificationModelEvidence as LLMBridgeClassificationModelEvidence,
         ClassificationDecisionOrigin as LLMBridgeClassificationDecisionOrigin,
         OperationEvidence as LLMBridgeOperationEvidence,
-      } from "@kayushkin/llm-bridge-types";
+      } from "../../../../../llm-bridge/ts/msg";
     type_mappings:
       "json.RawMessage": "unknown"
       "time.Time": "string"

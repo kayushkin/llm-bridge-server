@@ -1,7 +1,7 @@
 {
   "name": "@kayushkin/kanban-store-types",
   "version": "0.1.0",
-  "description": "TypeScript types for the issues store's wire format (cards, boards, routing). Generated from the Go types in internal/tasktracking/issues/model, which are the source of truth. The package keeps the name it had in kanban-store so its importers need no change.",
+  "description": "TypeScript types for the issues store's wire format (cards, boards, routing). Generated from the Go types in internal/tasktracking/issues/model, which are the source of truth. It imports the items, file and llm-bridge types by relative path, so it needs no install. The package keeps the name it had in kanban-store so its importers need no change.",
   "type": "module",
   "types": "./model.ts",
   "exports": {
@@ -14,11 +14,6 @@
     "model.ts",
     "README.md"
   ],
-  "dependencies": {
-    "@kayushkin/noteboard-types": "file:../../items/ts",
-    "@kayushkin/file-store-types": "file:../../../filestorage/files/ts",
-    "@kayushkin/llm-bridge-types": "file:../../../../../llm-bridge/ts"
-  },
   "license": "Apache-2.0",
   "author": "kayushkin",
   "repository": {
