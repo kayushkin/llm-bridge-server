@@ -204,7 +204,15 @@ func findField(message []byte, number uint64, wireType uint64) ([]byte, error) {
 		start := position
 		if key&7 == wireLengthDelimited {
 			length, lengthRead := varint(message[position:])
+			if lengthRead == 0 {
+				return nil, errors.New("truncated field length")
+			}
 			start = position + lengthRead
+			// Compared before the conversion to int, which a length near
+			// 2^64 would turn negative and slip past the bounds check.
+			if length > uint64(len(message)-start) {
+				return nil, errors.New("truncated field")
+			}
 			size = lengthRead + int(length)
 		}
 		if position+size > len(message) {

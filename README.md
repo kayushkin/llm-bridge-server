@@ -1580,7 +1580,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
 | `GET` | `/usage/api/usage` | Token totals per agent, orchestrator and model over the last `day`, `week` and `month`, from model-store's old daily usage rows | operator |
-| `GET` | `/usage/api/usage/limits` | The latest limits snapshot of `anthropic` and `codex`, each with `stale_after` | operator |
+| `GET` | `/usage/api/usage/limits` | The latest limits snapshot of `anthropic`, `codex` and `devin`, each with `stale_after` | operator |
 | `POST` | `/usage/api/usage/limits/refresh` | Read `?provider=anthropic|codex|devin` now and keep the snapshot | operator |
 | `POST` | `/usage/api/usage/limits/watch` | The usage page is open: read limits on the watched interval for a while. 204 | operator |
 | `GET` | `/usage/api/usage/limits/{provider}` | One provider's latest limits snapshot; 404 when it has none | operator |

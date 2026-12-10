@@ -88,3 +88,19 @@ func TestReadFailsLoudlyOnAPayloadWithoutTheFields(t *testing.T) {
 		t.Fatalf("err = %v; want an empty folder named", err)
 	}
 }
+
+// A corrupt cache file is an error, never a panic: the limits refresher reads
+// it in the server's own process.
+func TestReadRefusesALengthThatRunsPastThePayload(t *testing.T) {
+	directory := t.TempDir()
+	for name, payload := range map[string][]byte{
+		"a length larger than any int": binary.AppendUvarint(protoKey(fieldPlanStatus, wireLengthDelimited), math.MaxUint64),
+		"a length past the end":        binary.AppendUvarint(protoKey(fieldPlanStatus, wireLengthDelimited), 50),
+		"a length cut short":           append(protoKey(fieldPlanStatus, wireLengthDelimited), 0x80),
+	} {
+		writeStatus(t, directory, "dddd", 100, payload, time.Now())
+		if _, _, err := (Reader{Directory: directory}).Read(); err == nil || !strings.Contains(err.Error(), "truncated") {
+			t.Errorf("%s: err = %v; want the truncation named", name, err)
+		}
+	}
+}
