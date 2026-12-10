@@ -352,7 +352,7 @@ type JobPatch struct {
 	SessionID          *string
 	WorkspaceID        *string
 	// BuiltinTask is the task a builtin job runs. The API takes it only to
-	// refuse a change to it: only the server sets it (BuiltinJobs).
+	// refuse a change to it: only the server sets it (EnsureBuiltinJob).
 	BuiltinTask *string
 	// EventTrigger is the trigger as JSON, as EncodeEventTrigger writes it;
 	// "" removes it.

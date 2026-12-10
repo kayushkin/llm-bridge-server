@@ -28,7 +28,7 @@ type fakeJobs struct {
 	runs []schedulerdb.RunHeader
 }
 
-func (jobs fakeJobs) ListJobs() ([]schedulerdb.Job, error)          { return jobs.jobs, nil }
+func (jobs fakeJobs) ListJobs() ([]schedulerdb.Job, error)         { return jobs.jobs, nil }
 func (jobs fakeJobs) LatestRuns() ([]schedulerdb.RunHeader, error) { return jobs.runs, nil }
 
 type fakeScheduler struct {
