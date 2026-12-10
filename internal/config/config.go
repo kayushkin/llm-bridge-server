@@ -98,6 +98,12 @@ type Config struct {
 	// DevinUSDPerACU seeds usage.devin.usd_per_acu the first start the key
 	// exists, when set; the stored row decides after.
 	DevinUSDPerACU float64
+	// StoredSettingValues seeds, by key, the stored settings no field of
+	// Config carries, such as the background-work switches, which are read
+	// only from the registry at the time of use. Load leaves it empty, since
+	// the registry it reads already holds them; a Config literal sets it to
+	// give a test server a value other than the declared default.
+	StoredSettingValues map[string]string
 	ImagesDir      string
 	// SessionFilesDir is where a file shared into a session is copied for its
 	// agent to read: <dir>/<session id>/<file id>/<filename>.

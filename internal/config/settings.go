@@ -482,5 +482,8 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	if c.SignalClassifierMaxChars > 0 {
 		seeds[SettingSignalClassifierMaximumCharacters] = strconv.Itoa(c.SignalClassifierMaxChars)
 	}
+	for key, value := range c.StoredSettingValues {
+		seeds[key] = value
+	}
 	return seeds
 }

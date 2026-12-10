@@ -883,6 +883,12 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/rules/summary` | Counts, the reactor's state and every rule with its run counts | operator |
 | `GET` | `/rules/vocabulary` | Sources, condition kinds, session fields, effect kinds, modes and rule states | operator |
 
+### Background work
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/background-work` | Everything this server does on its own: each built-in job and in-process pass with its switch, job, newest run, settings and problem | operator |
+
 ### budget-store, mounted in this process
 
 | Method | Route | What it does | Who may call |
