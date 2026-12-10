@@ -614,6 +614,7 @@ func (s *Server) handleAggregates(w http.ResponseWriter, r *http.Request) {
 			Model:            r.Model,
 			APICallUsage:     apiCallUsage,
 			SessionCostUSD:   r.SessionCostUSD,
+			SessionACU:       r.SessionACU,
 		})
 	}
 	writeJSON(w, out)

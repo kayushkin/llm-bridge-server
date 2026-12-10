@@ -144,6 +144,10 @@ type derivationState struct {
 	turnResultThisProcessUSD   float64
 	// sessionCostUSD is the last estimate emitted. It never goes down.
 	sessionCostUSD float64
+	// The per-turn result ACUs (msg.Cost.ACU) of a harness that bills in
+	// them: before this process, seeded like the dollars, and in it.
+	turnResultBeforeProcessACU float64
+	turnResultThisProcessACU   float64
 
 	// backgroundTasks is the harness's last report of every background task
 	// running inside its process — subagents, workflows, backgrounded shell
@@ -258,12 +262,14 @@ func (d *derivationState) seedStateReason(stored msg.SessionStatus) {
 // as costing before this harness process, and what its per-turn results summed
 // to. Call it after seedAPISpend: the API spend before this process is read off
 // the accumulator seedAPISpend just set.
-func (d *derivationState) seedSessionCost(totalUSD, turnResultUSD float64) {
+func (d *derivationState) seedSessionCost(totalUSD, turnResultUSD, turnResultACU float64) {
 	d.costBeforeProcessUSD = totalUSD
 	d.apiSpendBeforeProcessUSD = d.apiSpendUSD
 	d.turnResultBeforeProcessUSD = turnResultUSD
 	d.turnResultThisProcessUSD = 0
 	d.sessionCostUSD = totalUSD
+	d.turnResultBeforeProcessACU = turnResultACU
+	d.turnResultThisProcessACU = 0
 }
 
 // sessionCostEvent recomputes the cost estimate and returns the event carrying
@@ -280,6 +286,7 @@ func (d *derivationState) sessionCostEvent() *msg.SessionCostEvent {
 		TotalUSD:      d.sessionCostUSD,
 		APISpendUSD:   d.apiSpendUSD,
 		TurnResultUSD: d.turnResultBeforeProcessUSD + d.turnResultThisProcessUSD,
+		TotalACU:      d.turnResultBeforeProcessACU + d.turnResultThisProcessACU,
 	}
 }
 
@@ -684,8 +691,9 @@ func (d *derivationState) derive(ev *msg.Event) []msg.Event {
 
 	if ev.Type == msg.EventResult {
 		d.applyResultUsage(ev.Result)
-		if ev.Result != nil && ev.Result.Cost != nil && ev.Result.Cost.TotalUSD > 0 {
+		if ev.Result != nil && ev.Result.Cost != nil && (ev.Result.Cost.TotalUSD > 0 || ev.Result.Cost.ACU > 0) {
 			d.turnResultThisProcessUSD += ev.Result.Cost.TotalUSD
+			d.turnResultThisProcessACU += ev.Result.Cost.ACU
 			out = append(out, d.sessionCostDerived(ev))
 		}
 		out = append(out, msg.Event{
@@ -1092,6 +1100,7 @@ func (d *derivationState) applyResultUsage(r *msg.ResultEvent) {
 		d.cost.InputUSD += r.Cost.InputUSD
 		d.cost.OutputUSD += r.Cost.OutputUSD
 		d.cost.UpstreamCost += r.Cost.UpstreamCost
+		d.cost.ACU += r.Cost.ACU
 		// IsByok is sticky: once any contributing turn was BYOK we
 		// keep the flag set so consumers can show the right pricing
 		// caveat. (Mirrors how a single non-priced turn shouldn't

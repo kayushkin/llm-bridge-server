@@ -473,6 +473,10 @@ type SessionSpendDetail struct {
 	// resume; TurnResultUSD is the sum of per-turn result costs.
 	APISpendUSD   float64 `json:"api_spend_usd"`
 	TurnResultUSD float64 `json:"turn_result_usd"`
+	// TurnResultACU is the sum of per-turn result ACUs (msg.Cost.ACU), for
+	// a harness that bills in them: what msg.SessionCostEvent.TotalACU
+	// continues from on a resume.
+	TurnResultACU float64 `json:"turn_result_acu,omitempty"`
 }
 
 // RecordAPISpendBreakdown stores the session's per-call spend aggregate — token
@@ -485,9 +489,10 @@ type SessionSpendDetail struct {
 // It is one statement, one round trip: it runs for every api_call event a
 // harness reports, on the path that streams the event.
 func (s *Store) RecordAPISpendBreakdown(bridgeID string, detail SessionSpendDetail) error {
-	// The recorded turn_result_usd is kept; the statement writes it over
-	// whatever the new breakdown says.
+	// The recorded turn_result_usd and turn_result_acu are kept; the
+	// statement writes them over whatever the new breakdown says.
 	detail.TurnResultUSD = 0
+	detail.TurnResultACU = 0
 	next, err := json.Marshal(detail)
 	if err != nil {
 		return fmt.Errorf("marshal spend detail for %s: %w", bridgeID, err)
@@ -498,8 +503,10 @@ func (s *Store) RecordAPISpendBreakdown(bridgeID string, detail SessionSpendDeta
 			SELECT COALESCE(NULLIF(api_spend_detail, ''), '{}')::jsonb AS detail FROM sessions WHERE bridge_id = $1
 		), updated AS (
 			UPDATE sessions
-			   SET api_spend_detail = jsonb_set($2::jsonb, '{turn_result_usd}',
-			           to_jsonb(COALESCE((SELECT (detail ->> 'turn_result_usd')::double precision FROM current), 0)))::text,
+			   SET api_spend_detail = jsonb_set(jsonb_set($2::jsonb, '{turn_result_usd}',
+			           to_jsonb(COALESCE((SELECT (detail ->> 'turn_result_usd')::double precision FROM current), 0))),
+			           '{turn_result_acu}',
+			           to_jsonb(COALESCE((SELECT (detail ->> 'turn_result_acu')::double precision FROM current), 0)))::text,
 			       updated_at = $3
 			 WHERE bridge_id = $1
 			   AND $4::double precision >= COALESCE((SELECT (detail ->> 'api_spend_usd')::double precision FROM current), 0)
@@ -517,7 +524,8 @@ func (s *Store) RecordAPISpendBreakdown(bridgeID string, detail SessionSpendDeta
 }
 
 // RecordSessionCostReadingCeiling raises the session's recorded cost
-// (spend_usd) to totalUSD and its per-turn result total to turnResultUSD, and
+// (spend_usd) to totalUSD, its per-turn result total to turnResultUSD and its
+// per-turn result ACUs to turnResultACU, and
 // returns the cost now stored, which is never lower than what was there, and
 // the session's spend ceiling (max_budget_usd, 0 for none), in one statement:
 // the budget check runs on every session_cost event, on the path that streams
@@ -527,17 +535,21 @@ func (s *Store) RecordAPISpendBreakdown(bridgeID string, detail SessionSpendDeta
 // spend ceiling compares against. The GREATEST() is a backstop, not the
 // mechanism: the derivation seeds each harness process from the persisted row,
 // and it covers a failed seed read, which starts the estimate at zero.
-func (s *Store) RecordSessionCostReadingCeiling(bridgeID string, totalUSD, turnResultUSD float64) (spendUSD, maxBudgetUSD float64, err error) {
+func (s *Store) RecordSessionCostReadingCeiling(bridgeID string, totalUSD, turnResultUSD, turnResultACU float64) (spendUSD, maxBudgetUSD float64, err error) {
 	now := time.Now().UTC()
-	err = s.db.QueryRow(`UPDATE sessions
+	// Each per-turn total only rises, like spend_usd.
+	err = s.db.QueryRow(`WITH current AS (
+		    SELECT COALESCE(NULLIF(api_spend_detail, ''), '{}')::jsonb AS detail FROM sessions WHERE bridge_id = $4
+		)
+		UPDATE sessions
 		SET spend_usd        = GREATEST(spend_usd, $1),
-		    api_spend_detail = CASE
-		        WHEN $2::double precision > COALESCE((COALESCE(NULLIF(api_spend_detail, ''), '{}')::jsonb ->> 'turn_result_usd')::double precision, 0)
-		        THEN jsonb_set(COALESCE(NULLIF(api_spend_detail, ''), '{}')::jsonb, '{turn_result_usd}', to_jsonb($2::double precision))::text
-		        ELSE api_spend_detail END,
+		    api_spend_detail = jsonb_set(jsonb_set(current.detail,
+		        '{turn_result_usd}', to_jsonb(GREATEST($2::double precision, COALESCE((current.detail ->> 'turn_result_usd')::double precision, 0)))),
+		        '{turn_result_acu}', to_jsonb(GREATEST($5::double precision, COALESCE((current.detail ->> 'turn_result_acu')::double precision, 0))))::text,
 		    updated_at       = $3
+		FROM current
 		WHERE bridge_id = $4
-		RETURNING spend_usd, max_budget_usd`, totalUSD, turnResultUSD, now, bridgeID).Scan(&spendUSD, &maxBudgetUSD)
+		RETURNING spend_usd, max_budget_usd`, totalUSD, turnResultUSD, now, bridgeID, turnResultACU).Scan(&spendUSD, &maxBudgetUSD)
 	if err != nil {
 		return 0, 0, err
 	}

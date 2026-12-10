@@ -99,3 +99,25 @@ func TestAWindowLeavesOutSessionsThatUsedNothingInIt(t *testing.T) {
 		t.Errorf("window holding its events: %+v found=%v, want the session with cost 2.00", a, found)
 	}
 }
+
+// A harness that bills in ACUs: the window counts how much the session's ACU
+// total grew, from the highest total recorded before it.
+func TestAWindowCountsTheGrowthOfTheACUTotal(t *testing.T) {
+	s := newTestStore(t)
+	acuCost := func(totalACU float64) []byte {
+		body, _ := json.Marshal(map[string]any{"type": "session_cost", "session_cost": map[string]any{"total_usd": 0, "total_acu": totalACU}})
+		return body
+	}
+	mustStore(t, s, "devin", "session_cost", acuCost(1.25))
+	past := time.Now().UTC().Add(-48 * time.Hour)
+	if _, err := s.writer.Exec(`UPDATE session_usage_by_hour SET hour_start_unix = $2 WHERE session_id = $1`, "devin", hourStartUnixOf(past)); err != nil {
+		t.Fatalf("move the hour back: %v", err)
+	}
+	mustStore(t, s, "devin", "session_cost", acuCost(1.5))
+	mustStore(t, s, "devin", "session_cost", acuCost(2.0))
+
+	a, found := aggregateSince(t, s, time.Now(), "devin")
+	if !found || a.SessionACU != 0.75 || a.SessionCostUSD != 0 {
+		t.Errorf("window = %+v found=%v; want 0.75 ACU (2.0 less the 1.25 before it) and no dollars", a, found)
+	}
+}

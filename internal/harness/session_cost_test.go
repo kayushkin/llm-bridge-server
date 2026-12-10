@@ -36,7 +36,7 @@ func lastSessionCost(t *testing.T, out []msg.Event) *msg.SessionCostEvent {
 func TestSessionCost_TakesTheLargerLowerBoundPerProcess(t *testing.T) {
 	d := newDerivationState()
 	d.seedAPISpend(10, 5, msg.TokenUsage{}, nil, nil)
-	d.seedSessionCost(12, 11)
+	d.seedSessionCost(12, 11, 0)
 
 	// API spend leads: two calls, no result yet.
 	deriveWithoutStatus(d, apiCall(0.30))
@@ -72,7 +72,7 @@ func TestSessionCost_TakesTheLargerLowerBoundPerProcess(t *testing.T) {
 func TestSessionCost_ANewProcessStartsFromTheRecordedCost(t *testing.T) {
 	d := newDerivationState()
 	d.seedAPISpend(3.00, 0, msg.TokenUsage{}, nil, nil)
-	d.seedSessionCost(3.60, 3.60)
+	d.seedSessionCost(3.60, 3.60, 0)
 
 	cost := lastSessionCost(t, deriveWithoutStatus(d, apiCall(0.10)))
 	if !near(cost.TotalUSD, 3.70) {
@@ -92,5 +92,18 @@ func TestSessionCost_AnUnpricedResultEmitsNothing(t *testing.T) {
 		if ev.Type == msg.EventSessionCost {
 			t.Fatalf("unpriced result emitted %+v", ev.SessionCost)
 		}
+	}
+}
+
+// A harness that bills in ACUs reports no dollars; its result still emits a
+// session_cost, whose ACUs continue from what the session recorded.
+func TestSessionCost_ACUsAddUpFromTheRecordedTotal(t *testing.T) {
+	d := newDerivationState()
+	d.seedSessionCost(0, 0, 2.5)
+	acuResult := &msg.Event{Type: msg.EventResult, Result: &msg.ResultEvent{Text: "ok", Cost: &msg.Cost{ACU: 0.25}}}
+	deriveWithoutStatus(d, acuResult)
+	cost := lastSessionCost(t, deriveWithoutStatus(d, acuResult))
+	if !near(cost.TotalACU, 3.0) || cost.TotalUSD != 0 {
+		t.Fatalf("cost = %+v; want 3.0 ACU (2.5 recorded + two turns of 0.25) and no dollars", cost)
 	}
 }

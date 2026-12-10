@@ -1299,7 +1299,7 @@ func (m *Manager) deriveAndBroadcast(bridgeID string, src *msg.Event) {
 		// high-water mark, and a session's ceiling re-arms once per resume.
 		totalUSD, detail := m.persistedSpend(bridgeID)
 		d.seedAPISpend(detail.APISpendUSD, detail.Calls, detail.Usage, detail.ByModel, detail.ByQuerySource)
-		d.seedSessionCost(totalUSD, detail.TurnResultUSD)
+		d.seedSessionCost(totalUSD, detail.TurnResultUSD, detail.TurnResultACU)
 		m.derivation[bridgeID] = d
 	}
 	m.mu.Unlock()

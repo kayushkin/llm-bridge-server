@@ -72,7 +72,7 @@ func (m *Manager) enforceBudget(bridgeID string, ev *msg.Event) {
 		return
 	}
 
-	spendUSD, maxBudgetUSD, err := m.store.RecordSessionCostReadingCeiling(bridgeID, ev.SessionCost.TotalUSD, ev.SessionCost.TurnResultUSD)
+	spendUSD, maxBudgetUSD, err := m.store.RecordSessionCostReadingCeiling(bridgeID, ev.SessionCost.TotalUSD, ev.SessionCost.TurnResultUSD, ev.SessionCost.TotalACU)
 	if err != nil {
 		log.Printf("[harness] budget: failed to record cost for %s: %v", bridgeID, err)
 		return

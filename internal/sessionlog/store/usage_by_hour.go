@@ -41,7 +41,8 @@ func hourStartUnixOf(t time.Time) int64 {
 
 // hourlyUsage is what one session did in one hour, less its api calls: the
 // counts session_usage_by_hour holds. SessionCostTotalUSD is the highest
-// session_cost total seen, invalid when the hour held no session_cost event.
+// session_cost total seen, invalid when the hour held no session_cost event;
+// SessionACUTotal is the same for its ACUs, invalid when none carried any.
 type hourlyUsage struct {
 	TurnCount           int64
 	InputTokens         int64
@@ -50,6 +51,7 @@ type hourlyUsage struct {
 	CacheWriteTokens    int64
 	DurationMS          int64
 	SessionCostTotalUSD sql.NullFloat64
+	SessionACUTotal     sql.NullFloat64
 }
 
 // addToUsageByHourSQL adds to a session's hour, creating it at the first
@@ -59,8 +61,8 @@ const addToUsageByHourSQL = `
 	INSERT INTO session_usage_by_hour (
 		session_id, hour_start_unix, turn_count,
 		input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-		duration_ms, session_cost_total_usd
-	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		duration_ms, session_cost_total_usd, session_acu_total
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	ON CONFLICT (session_id, hour_start_unix) DO UPDATE SET
 		turn_count         = session_usage_by_hour.turn_count         + excluded.turn_count,
 		input_tokens       = session_usage_by_hour.input_tokens       + excluded.input_tokens,
@@ -73,12 +75,13 @@ const addToUsageByHourSQL = `
 			WHEN session_usage_by_hour.session_cost_total_usd IS NULL THEN excluded.session_cost_total_usd
 			WHEN excluded.session_cost_total_usd > session_usage_by_hour.session_cost_total_usd THEN excluded.session_cost_total_usd
 			ELSE session_usage_by_hour.session_cost_total_usd
-		END`
+		END,
+		session_acu_total = GREATEST(session_usage_by_hour.session_acu_total, excluded.session_acu_total)`
 
 func usageByHourArguments(sessionID string, hourStartUnix int64, u hourlyUsage) []any {
 	return []any{sessionID, hourStartUnix, u.TurnCount,
 		u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens,
-		u.DurationMS, u.SessionCostTotalUSD}
+		u.DurationMS, u.SessionCostTotalUSD, u.SessionACUTotal}
 }
 
 // addToAPICallUsageByHourSQL adds to a (session, hour, query source) total.
@@ -151,6 +154,7 @@ func (s *Store) addEventToUsageByHour(db statementWriter, hourStartUnix int64, s
 		_, err := db.Exec(addToUsageByHourSQL,
 			usageByHourArguments(sessionID, hourStartUnix, hourlyUsage{
 				SessionCostTotalUSD: sql.NullFloat64{Float64: ev.SessionCost.TotalUSD, Valid: true},
+				SessionACUTotal:     sql.NullFloat64{Float64: ev.SessionCost.TotalACU, Valid: ev.SessionCost.TotalACU > 0},
 			})...)
 		return err
 	default: // api_call
@@ -179,7 +183,7 @@ func (s *Store) addEventToUsageByHour(db statementWriter, hourStartUnix int64, s
 // ListSessionAggregatesSince returns, for every session that used anything
 // from the hour holding `since` on, what it did from then on: its turns, its
 // result events' tokens and duration, its api calls per query source, and how
-// much its session_cost total grew.
+// much its session_cost totals, in dollars and in ACUs, grew.
 //
 // The cost growth is the highest total seen in the window less the highest
 // seen before it. A session's first session_cost event already carries
@@ -230,6 +234,9 @@ func (s *Store) ListSessionAggregatesSince(since time.Time) ([]SessionAggregateR
 		       COALESCE(SUM(u.duration_ms), 0)::bigint,
 		       MAX(u.session_cost_total_usd),
 		       (SELECT MAX(b.session_cost_total_usd) FROM session_usage_by_hour b
+		         WHERE b.session_id = a.session_id AND b.hour_start_unix < $1),
+		       MAX(u.session_acu_total),
+		       (SELECT MAX(b.session_acu_total) FROM session_usage_by_hour b
 		         WHERE b.session_id = a.session_id AND b.hour_start_unix < $1)
 		FROM active a
 		LEFT JOIN session_usage_by_hour u
@@ -244,21 +251,24 @@ func (s *Store) ListSessionAggregatesSince(since time.Time) ([]SessionAggregateR
 	var out []SessionAggregateRow
 	for rows.Next() {
 		var r SessionAggregateRow
-		var costAtWindowEnd, costBeforeWindow sql.NullFloat64
+		var costAtWindowEnd, costBeforeWindow, acuAtWindowEnd, acuBeforeWindow sql.NullFloat64
 		if err := rows.Scan(&r.SessionID, &r.Model, &r.Turns,
 			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens,
-			&r.DurationMS, &costAtWindowEnd, &costBeforeWindow); err != nil {
+			&r.DurationMS, &costAtWindowEnd, &costBeforeWindow, &acuAtWindowEnd, &acuBeforeWindow); err != nil {
 			return nil, err
 		}
 		if costAtWindowEnd.Valid {
 			// costBeforeWindow.Float64 is 0 when no total was recorded before.
 			r.SessionCostUSD = costAtWindowEnd.Float64 - costBeforeWindow.Float64
 		}
+		if acuAtWindowEnd.Valid {
+			r.SessionACU = acuAtWindowEnd.Float64 - acuBeforeWindow.Float64
+		}
 		r.APICallUsage = apiCallUsageBySession[r.SessionID]
 		// As on the whole-life read, a session with no usage is left out: here
 		// one that only took a message in the window and has spent nothing yet.
 		if r.InputTokens == 0 && r.OutputTokens == 0 && r.CacheReadTokens == 0 &&
-			r.CacheWriteTokens == 0 && len(r.APICallUsage) == 0 && r.SessionCostUSD == 0 {
+			r.CacheWriteTokens == 0 && len(r.APICallUsage) == 0 && r.SessionCostUSD == 0 && r.SessionACU == 0 {
 			continue
 		}
 		out = append(out, r)

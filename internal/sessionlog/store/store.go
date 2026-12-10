@@ -618,8 +618,10 @@ type SessionAggregateRow struct {
 	Model            string
 	APICallUsage     []APICallUsageRow
 	// SessionCostUSD is set only by ListSessionAggregatesSince: how much the
-	// session's session_cost total grew inside the window.
+	// session's session_cost total grew inside the window; SessionACU how
+	// much its ACU total did.
 	SessionCostUSD float64
+	SessionACU     float64
 }
 
 // ListSessionAggregates returns per-session token totals from the sessions
