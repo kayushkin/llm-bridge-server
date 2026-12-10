@@ -70,6 +70,11 @@ import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
 import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
 import { ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
 import { machineStatsFixtureFetch, machineStatsFixtureHistory, machineStatsFixtureOverview } from '../test/fixtures/machineStatsFixture.ts'
+import { BackgroundWorkTaskRow } from '../src/components/BridgeBackgroundWork.tsx'
+import {
+  COPY_PROMPT_EDITS, DUMP_DATABASE, FILE_SESSIONS, NAME_SESSIONS, RECORD_USAGE, REMIND_ABOUT_TODOS, TIDY_SESSIONS, TRIAGE_QUESTIONS,
+  WATCH_CHATS, backgroundWorkFixtureRoles,
+} from '../test/fixtures/backgroundWorkFixture.ts'
 
 let failures = 0
 const check = (name, cond, detail) => {
@@ -2508,7 +2513,77 @@ console.log('Every file shared into a chat carries its reference chip')
     idInProse.includes('data-ref-kind="session-file"') && idInProse.includes('turntable.mp4'), idInProse)
 }
 
-agentDispatchChecks().then(sharedPollChecks).then(bridgePrefsChecks).then(peerMessageCardChecks).then(machinesChecks).then(
+// The Background work page's rows against made-up tasks: which control each
+// row draws for its switched_by, and what it shows beside it. The writes and
+// words themselves are held by test/backgroundWork.test.ts.
+function backgroundWorkChecks() {
+  console.log('\nBackground work')
+  const now = Date.parse('2026-12-10T12:00:00Z')
+  const roles = { phase: 'loaded', roles: backgroundWorkFixtureRoles }
+  const send = async () => null
+  const config = {
+    fetch: async () => new Response('{}'), basePath: '/api/bridge', schedulerBasePath: '/api/bridge/scheduler',
+    modelsBasePath: '/api/bridge/models', routes: DEFAULT_BRIDGE_ROUTES,
+  }
+  const row = (task, overrides = {}) => renderToStaticMarkup(h(MemoryRouter, null,
+    h(BridgeContext.Provider, { value: { ...config, ...overrides } }, h('ul', null, h(BackgroundWorkTaskRow, { task, roles, now, send })))))
+  const switchOf = html => /<input type="checkbox" role="switch"[^>]*>/.exec(html)?.[0] ?? ''
+
+  const tidy = row(TIDY_SESSIONS)
+  check('a job that is on draws a checked switch, its schedule, next run, newest run and Run now',
+    switchOf(tidy).includes('checked=""') && !switchOf(tidy).includes('disabled') && tidy.includes('value="15 4 * * *"') &&
+      tidy.includes('next run in 16h') && tidy.includes('last run: success 1h ago') && tidy.includes('>Run now<') && tidy.includes('>Show output<'), tidy)
+  check("a job's model role is a picker with the role in force chosen, its models beside it, and a link to the Models page",
+    /<option value="efficient" selected="">efficient — model-small, then model-medium<\/option>/.test(tidy) &&
+      tidy.includes('model-small, then model-medium</span>') && tidy.includes('href="/models"'), tidy)
+  check('a description shows its first sentence and offers the rest',
+    tidy.includes('Moves sessions nobody has touched in a month to the archive.') && !tidy.includes('leaves them in the list') && tidy.includes('>more<'), tidy)
+
+  const remind = row(REMIND_ABOUT_TODOS)
+  check('a job that is off and held draws an unchecked switch and its hold, and a failed newest run in the error color',
+    switchOf(remind) !== '' && !switchOf(remind).includes('checked') && remind.includes('held until') &&
+      remind.includes('bbw-run-failed') && remind.includes('data-enabled="false"'), remind)
+
+  const running = row(COPY_PROMPT_EDITS)
+  check('a run still going says so', running.includes('last run: running, started just now') && running.includes('bbw-run-running'), running)
+
+  const dump = row(DUMP_DATABASE)
+  check('a task with no job draws no switch, says why, and shows its problem prominently',
+    switchOf(dump) === '' && dump.includes('No switch') && dump.includes('role="alert"') && dump.includes('900101 and 900102') && !dump.includes('Run now'), dump)
+
+  const filer = row(FILE_SESSIONS)
+  check('a loop switched by a setting draws a switch, its role setting as a picker, and its other settings as Service settings rows',
+    switchOf(filer).includes('checked=""') && filer.includes('data-setting-key="filer.model_role"') &&
+      /<option value="balanced" selected="">/.test(filer) && filer.includes('data-setting-key="filer.wait"') &&
+      filer.includes('EXAMPLE_FILER_WAIT') && filer.includes('>Change<') && !filer.includes('data-setting-key="filer.enabled"'), filer)
+
+  const renamer = row(NAME_SESSIONS)
+  check('a pass switched by its model role draws the picker as its switch, Off first, and no checkbox',
+    switchOf(renamer) === '' && /<select[^>]*>\s*<option value="">Off<\/option>/.test(renamer) &&
+      /<option value="efficient" selected="">/.test(renamer) && renamer.includes('bbw-state-on'), renamer)
+
+  const triage = row(TRIAGE_QUESTIONS)
+  check('a pass whose role is empty is off, with Off chosen', /<option value="" selected="">Off<\/option>/.test(triage) && triage.includes('bbw-state-off'), triage)
+
+  const usage = row(RECORD_USAGE)
+  check('a task that is always on draws no switch and says it cannot be switched off here',
+    switchOf(usage) === '' && usage.includes('Always on: this cannot be switched off here.') && !usage.includes('<select'), usage)
+
+  const chats = row(WATCH_CHATS)
+  check('a switch the environment sets is drawn but cannot be moved, says why, and that it takes effect at the next restart',
+    switchOf(chats).includes('disabled=""') && chats.includes('read from EXAMPLE_CHATS_ENABLED where the server is started') &&
+      chats.includes('takes effect at the next restart'), chats)
+
+  const noScheduler = row(TIDY_SESSIONS, { schedulerBasePath: '' })
+  check('on a host that does not reach the scheduler, a job cannot be switched, saved or run, and the row says why',
+    switchOf(noScheduler).includes('disabled=""') && /<button[^>]*disabled=""[^>]*>Run now<\/button>/.test(noScheduler) &&
+      noScheduler.includes('schedulerBasePath is empty'), noScheduler)
+
+  const noModels = row(TIDY_SESSIONS, { modelsBasePath: '' })
+  check('a host without model-store gets no link to a Models page it cannot show', !noModels.includes('href="/models"'), noModels)
+}
+
+agentDispatchChecks().then(sharedPollChecks).then(bridgePrefsChecks).then(peerMessageCardChecks).then(machinesChecks).then(backgroundWorkChecks).then(
   () => {
     console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`)
     process.exit(failures === 0 ? 0 : 1)

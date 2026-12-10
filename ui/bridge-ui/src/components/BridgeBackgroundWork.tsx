@@ -122,7 +122,7 @@ export function BridgeBackgroundWork() {
           <SettingsSection key={section.group} id={`background-work:${section.group}`} title={label ?? section.group} scope="global"
             badges={label === null ? <span className="bh-flag bh-flag-warn" {...tooltip('The server sent a group this page has no name for; it is shown by its key.')}>unnamed group</span> : undefined}>
             <ul className="bh-list">
-              {section.tasks.map(task => <TaskRow key={task.key} task={task} roles={roles} now={now} send={send} />)}
+              {section.tasks.map(task => <BackgroundWorkTaskRow key={task.key} task={task} roles={roles} now={now} send={send} />)}
             </ul>
           </SettingsSection>
         )
@@ -131,7 +131,10 @@ export function BridgeBackgroundWork() {
   )
 }
 
-function TaskRow({ task, roles, now, send }: { task: TaskView; roles: ModelStoreRolesState; now: number; send: SendWrite }) {
+/** One task: its switch, title and flags, its problem, its description, its
+ *  role pickers, its job and the settings it reads. Exported for the render
+ *  check. */
+export function BackgroundWorkTaskRow({ task, roles, now, send }: { task: TaskView; roles: ModelStoreRolesState; now: number; send: SendWrite }) {
   const config = useBridgeConfig()
   const { basePath, schedulerBasePath, routes } = config
   const [busy, setBusy] = useState(false)
