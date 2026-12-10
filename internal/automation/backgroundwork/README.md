@@ -92,18 +92,89 @@ Writes go to the routes that own each record: the scheduler's for a job,
 
 Six scheduled tasks run a program that `deploy.sh` builds from the same commit
 and installs beside the server (`scripts/job-programs.txt`,
-`scripts/job-scripts.txt`): the reminder coordinator, the prediction sweep,
-model-poll, the harness tool review, the spend-ceiling guard and the nightly
-claude and codex update. Until now each read its address and token from an
-env file under `~/.config/llm-bridge-workers/`. As a built-in task it gets
-them from the server instead (`workerprograms`): `LLM_BRIDGE_URL` is this
-server's own loopback address, and `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN` is a
-token the server mints for the task's own service principal, keeps in memory
-only, and revokes when it starts again. Each task acts as its own principal,
-recorded in `background_work_principals` (task key → principal id); the
-server creates one in principal-store the first time a task runs with none,
-and an administrator can point a task at an existing one with
-`PUT /background-work/tasks/{key}/principal {"principal_id"}`.
+`scripts/job-scripts.txt`). Until 2026-12-10 each was a shell job that read
+its address and token from an env file only the first host had. As a
+built-in task (`workerprograms`) each gets them from the server, so a fresh
+server runs them with no env file.
+
+| Task | Program | Default schedule | Timeout | Starts sessions |
+|---|---|---|---|---|
+| `reminder_coordinator` | `reminder-coordinator` | `*/15 * * * *` | 5 min | yes, through ask |
+| `spend_ceiling_guard` | `spend-ceiling-guard` | `*/5 * * * *` | 5 min | no |
+| `prediction_resolve_sweep` | `prediction-resolve-sweep.sh` | `0 9 * * *` | 2 min | no |
+| `model_poll` | `model-poll` | `0 6 * * *` | 5 min | yes, through ask |
+| `harness_tool_review` | `harness-tool-review.sh` | `30 8 * * *` | 10 min | no |
+| `harness_cli_update` | `update-harness-clis.sh` | `15 4 * * *` | 10 min | no |
+
+All six are on by default. A shell job adopts into its task when some word
+of its command, or the value a `NAME=value` word assigns, is the program's
+file name or ends in `/<file name>`; quoted text is one word, so a title that
+mentions a program does not count.
+
+**A run** executes `<background_work.programs_directory>/<program>` directly,
+with no shell. The folder defaults to `productiondefaults.JobProgramsDirectory`
+(`~/bin`), the folder `deploy.sh` installs into; change both together. A
+missing program fails the run naming the folder, before any principal or
+token is made. The program leads a process group of its own, killed at the
+job's timeout and again when the program exits
+(`executor.RunProgramInItsOwnProcessGroup`). Its output is stdout and stderr
+together; a non-zero exit is an error whose text is that output and the exit
+status.
+
+**Its environment** is the server's without its secrets
+(`childprocessenv`; `LLMBRIDGE_POSTGRES_URL` is one), plus, replacing any
+value the server's own environment holds:
+
+- `LLM_BRIDGE_URL`: `httproutes.PublicBaseURL` of the listen address, the
+  address a harness child gets too. The server composes it once, in
+  `internal/server/background_work_worker_programs.go`.
+- `LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN`: the task's token, below.
+- For the two that start sessions, `LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID`
+  from `scheduler.agent_job_principal_id`, read at each run; empty fails the
+  run naming the setting, before a token is issued. And `ASK_BIN`, the `ask`
+  in the same folder.
+
+`PATH` is the server's. `harness-tool-review.sh` and `update-harness-clis.sh`
+put mise's shims first themselves, since `codex`, `node` and `npm` live under
+mise's Node and the server's `PATH` does not carry them.
+
+**Each task acts as its own principal**, recorded in
+`background_work_principals` (`task_key`, `principal_id`, `recorded_by`,
+`recorded_at`; bridge_core). The first run of a task with none makes one in
+principal-store: kind `service` (which holds tokens), named
+`Background work: <title>`, then made an administrator, and recorded with
+`recorded_by` `llm-bridge-server background work`; the log names it. If making
+it an administrator fails, the principal is recorded for nothing, the log
+says so, and the next run makes another. `PUT /background-work/tasks/{key}/principal
+{"principal_id"}` (operator route) points a task at another principal from its
+next run and records the administrator who did; it is 403
+`background_work_change_requires_a_principal` with no principal named, 404
+`unknown_task` for a task that runs no program, 400 `unknown_principal`, 403
+`principal_does_not_hold_service_principal_tokens` for anything but a service,
+and 400 `principal_disabled`. It answers the record and revokes the token held
+for the former principal. A principal named this way keeps its own grants: it
+needs no administrator flag, but it must reach what its program calls.
+
+**Tokens.** A task's first run in a process mints a token for its principal
+through the code `POST /service-principal-tokens` uses
+(`login.Service.IssueServicePrincipalToken`), with `created_by`
+`llm-bridge-server background work` and `background_work_task` set to the
+task's key on its `service_principal_tokens` row. The token is held in memory
+only: never written to disk, a log or a run's output. Every later run in the
+process carries it, after reading its row; one an administrator revoked is
+replaced. At start, before the scheduler runs anything, the server revokes
+every live token whose `background_work_task` is set and that was issued
+before the process started (`revoked_by` the same marker), and logs each.
+`GET /service-principal-tokens` lists them with every other token.
+
+**model-poll** needs no database address: it syncs through
+`POST /models/api/sync {"providers"}` and changes costs, priorities and
+switches through `POST /models/api/models/cost`, `/priority` and `/toggle`.
+
+**Model roles.** The only role these programs ask for is the scheduler's
+stored `herald_model_role`, which `ask` reads from `GET /scheduler/settings`
+when the reminder coordinator or model-poll starts a session. It is not one of
+the server's own settings, so no task lists it in `SettingKeys`.
 
 ## Switches that used to be environment-only
 

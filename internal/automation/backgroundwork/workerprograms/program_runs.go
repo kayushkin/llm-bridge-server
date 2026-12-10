@@ -87,3 +87,21 @@ func checkProgramIsInstalled(path string) error {
 	}
 	return nil
 }
+
+// Problem says why the task's next run would fail before its program starts,
+// or "" when nothing stops it: the program is not installed, or it starts
+// sessions and nothing names the principal they run as. It is the task's
+// row problem on the Background work page.
+func (programs *Programs) Problem(taskKey string) string {
+	program, known := workerProgramOfTask(taskKey)
+	if !known {
+		return fmt.Sprintf("%q is no worker program's task", taskKey)
+	}
+	if err := checkProgramIsInstalled(filepath.Join(programs.dependencies.ProgramsDirectory, program.fileName)); err != nil {
+		return err.Error()
+	}
+	if program.startsSessions && programs.dependencies.StartSessionsAsPrincipalID() == "" {
+		return fmt.Sprintf("%s starts sessions through ask, and %s is not set", program.fileName, config.SettingSchedulerAgentJobPrincipalID)
+	}
+	return ""
+}

@@ -450,3 +450,22 @@ func TestAMissingProgramIsAnErrorNamingTheFolder(t *testing.T) {
 		t.Fatalf("a principal was made for a program that is not there (%v)", err)
 	}
 }
+
+// A task's problem names what would stop its next run, and is empty once
+// nothing would.
+func TestATasksProblemNamesWhatWouldStopItsNextRun(t *testing.T) {
+	f := newFixture(t)
+	f.startSessionsAs = ""
+	programs := f.programsStartedAt(t, time.Now())
+	if problem := programs.Problem("model_poll"); !strings.Contains(problem, "is not installed") {
+		t.Fatalf("problem %q", problem)
+	}
+	f.installEnvironmentRecorder(t, "model-poll")
+	if problem := programs.Problem("model_poll"); !strings.Contains(problem, config.SettingSchedulerAgentJobPrincipalID) {
+		t.Fatalf("problem %q", problem)
+	}
+	f.startSessionsAs = testStartSessionsAsPrincipalID
+	if problem := programs.Problem("model_poll"); problem != "" {
+		t.Fatalf("problem %q", problem)
+	}
+}
