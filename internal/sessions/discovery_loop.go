@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 )
 
 const discoveryInterval = 5 * time.Second
@@ -30,11 +32,19 @@ func RunDiscoveryLoop(ctx context.Context, interval time.Duration, discover func
 	}
 }
 
+// discoveryOwnerPrincipalID is the principal that owns the sessions discovery
+// records, read from the stored setting each time so a change on the settings
+// page applies to the next pass. Empty leaves them unowned.
+func (s *Service) discoveryOwnerPrincipalID() string {
+	return s.Settings.String(config.SettingDiscoveryPrincipalID)
+}
+
 func (s *Service) validateDiscoveryPrincipal(ctx context.Context) error {
-	if s.Cfg.DiscoveryPrincipalID == "" {
+	ownerPrincipalID := s.discoveryOwnerPrincipalID()
+	if ownerPrincipalID == "" {
 		return nil
 	}
-	principal, err := s.PrincipalStore().Get(ctx, s.Cfg.DiscoveryPrincipalID, false)
+	principal, err := s.PrincipalStore().Get(ctx, ownerPrincipalID, false)
 	if err != nil {
 		return fmt.Errorf("discovery owner: %w", err)
 	}

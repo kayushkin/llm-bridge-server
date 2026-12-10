@@ -185,6 +185,10 @@ func TestCapabilityNamesAreConsumed(t *testing.T) {
 		"tools":         true,
 		"budget":        true,
 		"system_prompt": true,
+		// Startup discovery and GET /sessions/discover read this one, and the
+		// external activity watcher reads the other (internal/sessions).
+		harnesscatalog.CapabilityDiscoverSessions:      true,
+		harnesscatalog.CapabilityReportChangedSessions: true,
 	}
 	for h, caps := range harnesscatalog.HarnessCapabilities {
 		for _, c := range caps {

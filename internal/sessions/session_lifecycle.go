@@ -10,6 +10,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -492,14 +493,15 @@ func (s *Service) discoverOnce(ctx context.Context) error {
 	if err := s.validateDiscoveryPrincipal(ctx); err != nil {
 		return err
 	}
-	sessions, err := s.Harness.DiscoverSessions(ctx, "")
+	harnesses := harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityDiscoverSessions)
+	sessions, err := s.Harness.DiscoverSessions(ctx, harnesses)
 	if err != nil {
 		return err
 	}
 
 	// Build map of harness type → local instance ID.
 	// Discovery runs the harness binary locally, so sessions belong to the local instance.
-	localInstances := s.localInstancesByHarness([]msg.Harness{msg.HarnessClaudeCode, msg.HarnessCodex})
+	localInstances := s.localInstancesByHarness(harnesses)
 
 	// Announce the blast radius BEFORE writing any of it.
 	//
@@ -537,7 +539,7 @@ func (s *Service) discoverOnce(ctx context.Context) error {
 		if source == "" {
 			source, folder = s.DiscoverySourceFolder(ds.Prompt)
 		}
-		bridgeID, inserted, err := s.Store.UpsertDiscoveredSessionOwnedBy(ds.HarnessSessionID, ds.BridgeSessionID, displayName, string(ds.Harness), instanceID, source, folder, ds.CreatedAt, ds.UpdatedAt, s.Cfg.DiscoveryPrincipalID)
+		bridgeID, inserted, err := s.Store.UpsertDiscoveredSessionOwnedBy(ds.HarnessSessionID, ds.BridgeSessionID, displayName, string(ds.Harness), instanceID, source, folder, ds.CreatedAt, ds.UpdatedAt, s.discoveryOwnerPrincipalID())
 		// Lineage is resolved after every row exists, not here: discovery
 		// has no parent-before-child ordering, so linking inline drops
 		// every subagent that happened to be walked before its parent —

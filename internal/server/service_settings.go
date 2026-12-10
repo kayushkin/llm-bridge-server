@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
 	"strings"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
 
 	"github.com/kayushkin/llm-bridge-server/internal/peers"
 
@@ -73,6 +75,7 @@ func (s *Server) wireServiceSettings() {
 	}
 	s.settings.SetValidator(config.SettingOperationsGrantEnforcement, operationroutes.CheckOperationGrantEnforcementValue)
 	s.settings.SetValidator(config.SettingServerName, peers.CheckServerNameValue)
+	s.settings.SetValidator(config.SettingDiscoveryPrincipalID, s.checkDiscoveryOwnerValue)
 	s.settings.SetValidator(config.SettingKeepAwakeGraceMinutes, checkKeepAwakeGraceMinutesValue)
 	s.settings.SetValidator(config.SettingSessionHostHoldMinutes, checkSessionHostHoldMinutesValue)
 	for _, key := range []string{config.SettingSessionMemoryMaximumMegabytes, config.SettingSessionMemorySwapMegabytes, config.SettingSessionMemoryStartMinimumFree, config.SettingUsageDevinUSDPerACU} {
@@ -162,6 +165,28 @@ func checkSessionHostHoldMinutesValue(value string) error {
 	trimmed := strings.TrimSpace(value)
 	if strings.HasPrefix(trimmed, "-") || trimmed == "0" || trimmed == "" {
 		return errors.New("session_host.hold_without_server_minutes is 1 or more")
+	}
+	return nil
+}
+
+// checkDiscoveryOwnerValue refuses a discovery owner that discovery itself
+// would refuse at its next pass: a principal that is not an active human.
+// Empty is allowed and leaves discovered sessions unowned.
+func (s *Server) checkDiscoveryOwnerValue(principalID string) error {
+	if principalID == "" {
+		return nil
+	}
+	if s.principalStore == nil {
+		return fmt.Errorf("discovery owner %q cannot be checked: principal-store is not open in this server", principalID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	principal, err := s.principalStore.Get(ctx, principalID, false)
+	if err != nil {
+		return fmt.Errorf("discovery owner %q: %w", principalID, err)
+	}
+	if principal.Kind != "human" || principal.DisabledAt != 0 {
+		return fmt.Errorf("discovery owner %q must be an active human, not a %s%s", principalID, principal.Kind, map[bool]string{true: " that is disabled", false: ""}[principal.DisabledAt != 0])
 	}
 	return nil
 }

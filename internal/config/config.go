@@ -115,7 +115,9 @@ type Config struct {
 	// when the runner is reaching the bridge over a tunnel on
 	// localhost:port (the WSL-via-SSH-tunnel case).
 	PublicURL string
-	// DiscoveryPrincipalID explicitly owns local imports; empty leaves them unowned.
+	// DiscoveryPrincipalID seeds the stored discovery.principal_id once. The
+	// server reads the stored setting, never this field, so a change on the
+	// settings page applies to the next discovery pass.
 	DiscoveryPrincipalID string
 	// SkillStoreDataDirectory holds the files of every skill the skill-store
 	// module records (skills/<id>/) and the sources it clones (repos/<name>/);
@@ -476,7 +478,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		SignInDiscordApplicationID:                    settings.String("sign_in.discord_application_id"),
 		SignInDiscordClientSecretCredentialID:         settings.String("sign_in.discord_client_secret_credential_id"),
 		SignInDiscordRedirectURL:                      settings.String("sign_in.discord_redirect_url"),
-		DiscoveryPrincipalID:                          settings.String("discovery.principal_id"),
+		DiscoveryPrincipalID:                          settings.String(SettingDiscoveryPrincipalID),
 		SkillStoreDataDirectory:                       settings.String("skills.data_directory"),
 		SkillStoreInstallDirectory:                    settings.String("skills.install_directory"),
 		LocalToolsPinchtabURL:                         settings.String("local_tools.pinchtab_url"),
