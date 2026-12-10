@@ -1,0 +1,12 @@
+{
+  "name": "@kayushkin/background-work-types",
+  "version": "0.1.0",
+  "description": "TypeScript types for GET /background-work: every task the server runs on its own, with its switch, job, newest run and settings. Generated from the Go types — internal/automation/backgroundwork is the source of truth.",
+  "type": "module",
+  "types": "./index.ts",
+  "exports": { ".": { "types": "./index.ts", "default": "./index.ts" } },
+  "files": ["index.ts", "background-work.ts"],
+  "license": "Apache-2.0",
+  "author": "kayushkin",
+  "repository": { "type": "git", "url": "git+https://github.com/kayushkin/llm-bridge-server.git", "directory": "internal/automation/backgroundwork/ts" }
+}

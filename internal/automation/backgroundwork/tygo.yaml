@@ -1,0 +1,23 @@
+# TypeScript types generated from the Background work contract: the answer of
+# GET /background-work (View, TaskView, JobView, RunView) and the vocabularies
+# its fields draw from (Kind, SwitchedBy, Group). backgroundwork.go is the
+# source of truth; ts/ is a render of it. Regenerate with ./generate-ts.sh
+# after changing a wire type.
+#
+# tygo renders every type in the file, so Task and Registry, which never cross
+# the wire, land in ts/background-work.ts too; ts/index.ts exports only the
+# wire types. A setting in a task's row is llm-bridge's msg.ServiceSetting,
+# taken from llm-bridge's generated types rather than copied. The import is a
+# path to the sibling llm-bridge checkout, the one bridge-ui links as
+# @kayushkin/llm-bridge-types: a package name would be looked up from this
+# folder, where no node_modules holds it.
+packages:
+  - path: "github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
+    output_path: "ts/background-work.ts"
+    type_mappings:
+      "time.Time": "string"
+      "msg.ServiceSetting": "ServiceSetting"
+    include_files:
+      - "backgroundwork.go"
+    frontmatter: |
+      import type { ServiceSetting } from "../../../../../llm-bridge/ts/msg";
