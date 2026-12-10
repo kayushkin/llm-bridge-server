@@ -147,8 +147,12 @@ func adoptShellJob(tx *sql.Tx, job Job, defaults BuiltinJobDefaults) (Job, error
 	if err != nil {
 		return Job{}, err
 	}
-	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
-		return Job{}, fmt.Errorf("changed %d rows (%v), not one", changed, err)
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return Job{}, fmt.Errorf("counting the rows the adoption changed: %w", err)
+	}
+	if changed != 1 {
+		return Job{}, fmt.Errorf("the adoption changed %d rows, not one", changed)
 	}
 	return scanJob(tx.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE id = $1`, job.ID))
 }

@@ -113,7 +113,10 @@ func (s *Server) wireServiceSettings() {
 // Matrix, which would stop the server starting.
 func (s *Server) checkMessagingBackgroundWorkValue(value string) error {
 	on, err := strconv.ParseBool(value)
-	if err != nil || !on {
+	if err != nil {
+		return err
+	}
+	if !on {
 		return nil
 	}
 	if !s.settings.Boolean(config.SettingMessagingSendingEnabled) {

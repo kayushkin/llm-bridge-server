@@ -101,7 +101,7 @@ func scheduledTasks(dependencies Dependencies) []backgroundwork.Task {
 				if days < 1 {
 					return "", fmt.Errorf("%s is %d; a session must be quiet at least 1 day to be archived", config.SettingSessionsArchiveInactiveDays, days)
 				}
-				return callThisServer(ctx, dependencies, http.MethodPost, "/admin/archive-old", archiveOldRequest{InactiveDays: days})
+				return postToThisServer(ctx, dependencies, "/admin/archive-old", archiveOldRequest{InactiveDays: days})
 			},
 			SettingKeys: []string{config.SettingSessionsArchiveInactiveDays},
 		},
@@ -116,7 +116,7 @@ func scheduledTasks(dependencies Dependencies) []backgroundwork.Task {
 			DefaultEnabled:    true,
 			RecognizesCommand: commandContains("/files/scan"),
 			Run: func(ctx context.Context) (string, error) {
-				return callThisServer(ctx, dependencies, http.MethodPost, "/files/scan", nil)
+				return postToThisServer(ctx, dependencies, "/files/scan", nil)
 			},
 		},
 		{
@@ -131,7 +131,7 @@ func scheduledTasks(dependencies Dependencies) []backgroundwork.Task {
 			DefaultTimeout:    conversationArchiveTimeout,
 			RecognizesCommand: commandContains("/conversation-archives/passes"),
 			Run: func(ctx context.Context) (string, error) {
-				return callThisServer(ctx, dependencies, http.MethodPost, "/conversation-archives/passes", nil)
+				return postToThisServer(ctx, dependencies, "/conversation-archives/passes", nil)
 			},
 			SettingKeys: []string{config.SettingConversationArchiveUntouchedDays, config.SettingConversationArchiveDirectory},
 			Problem: func() string {
@@ -210,7 +210,7 @@ func scheduledTasks(dependencies Dependencies) []backgroundwork.Task {
 			DefaultEnabled:    false,
 			RecognizesCommand: commandContains("/session-review/runs"),
 			Run: func(ctx context.Context) (string, error) {
-				return callThisServer(ctx, dependencies, http.MethodPost, "/session-review/runs", struct{}{})
+				return postToThisServer(ctx, dependencies, "/session-review/runs", struct{}{})
 			},
 			SettingKeys: []string{config.SettingSessionReviewProposalModelRole, config.SettingSessionReviewOrganizationID, config.SettingOneShotInstanceByProvider},
 			Problem: func() string {
@@ -246,10 +246,11 @@ func postgresDumpSettings(dependencies Dependencies, log io.Writer) (postgresdum
 	}, nil
 }
 
-// callThisServer calls one of this server's routes in process as the
-// internal service, and answers the body it answered; a status outside 2xx
-// is an error carrying the body.
-func callThisServer(ctx context.Context, dependencies Dependencies, method, path string, body any) (string, error) {
+// postToThisServer posts body, or nothing when it is nil, to one of this
+// server's routes in process as the internal service, and answers the body
+// the route answered; a status outside 2xx is an error carrying the body.
+func postToThisServer(ctx context.Context, dependencies Dependencies, path string, body any) (string, error) {
+	const method = http.MethodPost
 	var requestBody io.Reader = http.NoBody
 	if body != nil {
 		encoded, err := json.Marshal(body)

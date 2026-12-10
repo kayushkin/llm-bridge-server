@@ -123,7 +123,10 @@ func (routes *Routes) CheckPassSwitches(dependencies PassDependencies) error {
 	for _, key := range passSwitchKeys {
 		dependencies.Settings.SetValidator(key, func(value string) error {
 			on, err := strconv.ParseBool(value)
-			if err != nil || !on {
+			if err != nil {
+				return err
+			}
+			if !on {
 				return nil
 			}
 			settings := readPassSettingsUnchecked(module, dependencies)

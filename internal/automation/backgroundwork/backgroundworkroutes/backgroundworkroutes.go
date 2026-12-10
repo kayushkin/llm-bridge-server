@@ -175,6 +175,8 @@ func (routes *Routes) continuousTaskEnabled(task backgroundwork.Task) bool {
 		return routes.dependencies.Settings.ModelRole(task.EnabledSettingKey) != ""
 	case backgroundwork.SwitchedByNothing:
 		return true
+	case backgroundwork.SwitchedBySchedulerJob:
+		panic(fmt.Sprintf("background work: continuous task %q is switched by a job, which the registry refuses", task.Key))
 	default:
 		panic(fmt.Sprintf("background work: task %q has switched_by %q, which the registry refuses", task.Key, task.SwitchedBy))
 	}

@@ -129,6 +129,8 @@ func (registry *Registry) add(task Task) error {
 			if task.EnabledSettingKey != "" {
 				return fmt.Errorf("background work: task %q cannot be switched off, so it names no setting", task.Key)
 			}
+		case SwitchedBySchedulerJob:
+			return fmt.Errorf("background work: continuous task %q has no job to be switched by", task.Key)
 		default:
 			return fmt.Errorf("background work: continuous task %q has unknown switched_by %q", task.Key, task.SwitchedBy)
 		}
