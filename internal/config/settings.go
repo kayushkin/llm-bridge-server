@@ -54,6 +54,7 @@ const (
 	SettingSessionMemoryStartWait            = "session_memory.start_wait"
 	SettingConversationArchiveUntouchedDays  = "conversation_archives.untouched_days"
 	SettingConversationArchiveDirectory      = "conversation_archives.directory"
+	SettingSessionsArchiveInactiveDays       = "sessions.archive_inactive_days"
 	SettingPeerAttachmentMaximumBytes        = "peer_messages.attachment_maximum_bytes"
 	SettingPeerAttachmentsMaximumTotalBytes  = "peer_messages.attachments_maximum_total_bytes"
 	SettingRepositoryCopiesDirectory         = "repository_copies.directory"
@@ -206,6 +207,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "How much of one session, in MiB, may sit in swap. 0 means none: a session swapping under its limit crawls instead of being stopped."},
 		{Key: SettingSessionMemoryStartMinimumFree, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_START_MINIMUM_FREE_MEGABYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "1536",
 			Description: "How much memory, in MiB, must be free on this machine before a session's harness process is started here: the lower of the kernel's MemAvailable and the room left under the service's memory.high. Below it the start waits, showing waiting_for_memory, for up to session_memory.start_wait. 0 never waits."},
+		{Key: SettingSessionsArchiveInactiveDays, EnvironmentVariable: "LLMBRIDGE_SESSIONS_ARCHIVE_INACTIVE_DAYS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "2",
+			Description: "How many days a session must have gone without an update before the session_archive job moves it into the Archive folder (POST /admin/archive-old with this as inactive_days). A session in an active state is never moved. Read at each run; at least 1."},
 		{Key: SettingConversationArchiveUntouchedDays, EnvironmentVariable: "LLMBRIDGE_CONVERSATION_ARCHIVE_UNTOUCHED_DAYS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "30",
 			Description: "How many days none of a conversation's files on this machine may have changed before an archive pass (POST /conversation-archives/passes) moves them into the conversation archive. A session whose conversation was archived gets it back before it resumes. 0 or less refuses every pass."},
 		{Key: SettingSessionMemoryStartWait, EnvironmentVariable: "LLMBRIDGE_SESSION_MEMORY_START_WAIT", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Editable: true, Default: "45s",

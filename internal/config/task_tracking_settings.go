@@ -7,7 +7,8 @@ import (
 
 // Keys of the settings of the task_tracking modules this server runs beside
 // prediction-store: noteboard needs none of its own, and project-store's are
-// these. Each is read once, at start.
+// these. The session filer's switch is stored and read before each pass; the
+// rest are read once, at start.
 const (
 	SettingProjectsSuggestionModelRole                        = "projects.suggestion_model_role"
 	SettingProjectsSessionFilerEnabled                        = "projects.session_filer.enabled"
@@ -30,8 +31,8 @@ func taskTrackingSettingDefinitions() []servicesettings.Definition {
 	return []servicesettings.Definition{
 		{Key: SettingProjectsSuggestionModelRole, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SUGGESTION_MODEL_ROLE", Kind: behavior, ValueType: text, Default: "balanced",
 			Description: "The model-store role this server's one-shot router asks for a project's suggested next steps (POST /projects/projects/{id}/suggestions). Empty refuses suggestions. Read at start."},
-		{Key: SettingProjectsSessionFilerEnabled, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_FILER_ENABLED", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Default: "false",
-			Description: "Run project-store's session filer in this server: a filing pass every projects.session_filer.interval, each filing chats under projects as POST /projects/session-filings/run does. Off by default, while the standalone project-store's scheduler job still runs the passes; the passes belong to bridge-worker once it exists. Read at start."},
+		{Key: SettingProjectsSessionFilerEnabled, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_FILER_ENABLED", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Editable: true, Default: "true",
+			Description: "Run project-store's session filer: a filing pass every projects.session_filer.interval, each filing chats under projects as POST /projects/session-filings/run does. Off, no pass runs on its own and that route still runs one. Read each time the work would run, so a change applies at once."},
 		{Key: SettingProjectsSessionFilerInterval, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_FILER_INTERVAL", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Default: "5m",
 			Description: "How long the session filer waits between passes when projects.session_filer.enabled is on, counted from the end of the last one. Read at start."},
 		{Key: SettingProjectsSessionFilerModelRole, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_FILER_MODEL_ROLE", Kind: behavior, ValueType: text, Default: "balanced",

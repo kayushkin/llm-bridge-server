@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,11 +14,13 @@ import (
 	"github.com/kayushkin/llm-bridge/servicesettings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/servertasks"
 	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
-	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 	"github.com/kayushkin/llm-bridge-server/internal/store/storetest"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
@@ -38,9 +42,12 @@ const schedulerBootTestSigningKey = "scheduler-boot-test-signing-key-of-32-bytes
 const schedulerBootTestNotesURL = "http://notes.invalid/notes"
 
 type schedulerBoot struct {
-	server   *server.Server
-	settings map[string]string
-	url      string
+	server *server.Server
+	// cfg is the configuration the server was built from: its settings are
+	// the server's own registry, with the stored values attached, so a
+	// change through PUT /settings reaches what the boot reads.
+	cfg *config.Config
+	url string
 }
 
 // newSchedulerBoot is a database and a server for one boot, with the
@@ -64,9 +71,9 @@ func newSchedulerBootWithoutIncomingMessages(t *testing.T, settings map[string]s
 	cfg := schedulerBootConfig(t, settings)
 	cfg.PostgresURL = database.URL()
 	return &schedulerBoot{
-		server:   server.New(storetest.New(t), nil, nil, nil, nil, nil, cfg),
-		settings: settings,
-		url:      database.URL(),
+		server: server.New(storetest.New(t), nil, nil, nil, nil, nil, cfg),
+		cfg:    cfg,
+		url:    database.URL(),
 	}
 }
 
@@ -93,17 +100,26 @@ func schedulerBootConfig(t *testing.T, settings map[string]string) *config.Confi
 	return cfg
 }
 
-// boot runs enableScheduler on the boot's database and stops what it started
-// when the test ends.
+// boot runs enableScheduler on the boot's database, with the background work
+// main builds, and stops what it started when the test ends.
 func (boot *schedulerBoot) boot(t *testing.T) error {
 	t.Helper()
-	cfg := schedulerBootConfig(t, boot.settings)
-	cfg.PostgresURL = boot.url
-	closeScheduler, err := enableScheduler(context.Background(), cfg, boot.server)
+	closeScheduler, err := enableScheduler(context.Background(), boot.cfg, boot.server, boot.backgroundWork(t))
 	if err == nil {
 		t.Cleanup(closeScheduler)
 	}
 	return err
+}
+
+// backgroundWork is the registry main builds, on the boot's server.
+func (boot *schedulerBoot) backgroundWork(t *testing.T) *backgroundwork.Registry {
+	t.Helper()
+	registry, err := servertasks.NewRegistry(servertasks.Dependencies{Settings: boot.cfg.Settings,
+		HTTPClientToThisServer: boot.server.HTTPClientToThisServer, PostgresURL: boot.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
 }
 
 // store opens the scheduler's tables on the boot's database, provisioning
@@ -155,10 +171,11 @@ func runStatus(t *testing.T, store *db.Store, job *db.Job, runID int64) string {
 	return ""
 }
 
+// runsOn is the boot settings with scheduler jobs running, the default, and
+// an agent job's notes address no test reaches.
 func runsOn(extra map[string]string) map[string]string {
 	settings := map[string]string{
-		"LLMBRIDGE_SCHEDULER_RUNS_ENABLED": "true",
-		"LLMBRIDGE_SCHEDULER_NOTES_URL":    schedulerBootTestNotesURL,
+		"LLMBRIDGE_SCHEDULER_NOTES_URL": schedulerBootTestNotesURL,
 	}
 	for name, value := range extra {
 		settings[name] = value
@@ -166,82 +183,104 @@ func runsOn(extra map[string]string) map[string]string {
 	return settings
 }
 
-// While scheduler.runs.enabled is off, the jobs are served and a run the last
-// process left going is not touched: a standalone scheduler may still own it.
-func TestTheSchedulerWithRunsOffServesItsJobsAndLeavesALiveRunAlone(t *testing.T) {
-	boot := newSchedulerBoot(t, nil)
-	store := boot.store(t)
-	job, err := store.CreateJob("nightly digest", "0 6 * * *", "true")
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := strandRun(t, store, job)
-	if err := boot.boot(t); err != nil {
-		t.Fatalf("enableScheduler with runs off = %v", err)
-	}
-
-	if status := runStatus(t, store, job, run.ID); status != "running" {
-		t.Errorf("a run left going, after a boot with runs off, is %q; want it still running", status)
-	}
-	listed := boot.request(t, "GET", "/scheduler/api/jobs", "")
-	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "nightly digest") {
-		t.Fatalf("GET /scheduler/api/jobs = %d %s", listed.Code, listed.Body)
-	}
-	ran := boot.request(t, "POST", "/scheduler/api/jobs/1/run", "")
-	if ran.Code != http.StatusServiceUnavailable || !strings.Contains(ran.Body.String(), config.SettingSchedulerRunsEnabled) {
-		t.Errorf("run now with runs off = %d %s; want 503 naming %s", ran.Code, ran.Body, config.SettingSchedulerRunsEnabled)
-	}
+// runsOff is runsOn with scheduler.runs.enabled off.
+func runsOff() map[string]string {
+	return runsOn(map[string]string{"LLMBRIDGE_SCHEDULER_RUNS_ENABLED": "false"})
 }
 
-// Runs on with no notes address would start agent jobs whose prompts name no
-// workspace, so the boot stops, naming both settings.
-func TestTheSchedulerRefusesRunsWithNoNotesAddress(t *testing.T) {
-	boot := newSchedulerBoot(t, map[string]string{"LLMBRIDGE_SCHEDULER_RUNS_ENABLED": "true"})
-	err := boot.boot(t)
-	if err == nil {
-		t.Fatal("enableScheduler with runs on and no notes address = nil; want a refusal")
-	}
-	for _, key := range []string{config.SettingSchedulerRunsEnabled, config.SettingSchedulerNotesURL} {
-		if !strings.Contains(err.Error(), key) {
-			t.Errorf("the refusal %q does not name %s", err, key)
+// Whether runs are on or off, the boot closes every run the last process left
+// going as interrupted before its first tick, and only those: only this
+// process runs jobs. With runs off the jobs are still served, and run now is
+// refused naming the switch.
+func TestTheSchedulerClosesTheRunsTheLastProcessLeftGoing(t *testing.T) {
+	for _, settings := range []map[string]string{runsOn(nil), runsOff()} {
+		boot := newSchedulerBoot(t, settings)
+		store := boot.store(t)
+		job, err := store.CreateJob("nightly digest", "0 6 * * *", "true")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stranded := strandRun(t, store, job)
+		finished := strandRun(t, store, job)
+		if err := store.FinishRun(finished.ID, "success", "done"); err != nil {
+			t.Fatal(err)
+		}
+		if err := boot.boot(t); err != nil {
+			t.Fatalf("enableScheduler with %v = %v", settings, err)
+		}
+		if status := runStatus(t, store, job, stranded.ID); status != "interrupted" {
+			t.Errorf("with %v, a run left going is %q after the boot; want interrupted", settings, status)
+		}
+		if status := runStatus(t, store, job, finished.ID); status != "success" {
+			t.Errorf("with %v, a finished run is %q after the boot; want it left success", settings, status)
+		}
+		listed := boot.request(t, "GET", "/scheduler/api/jobs", "")
+		if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "nightly digest") {
+			t.Fatalf("GET /scheduler/api/jobs = %d %s", listed.Code, listed.Body)
 		}
 	}
 }
 
-// With runs on, the boot closes every run the last process left going as
-// interrupted before its first tick, and only those.
-func TestTheSchedulerWithRunsOnClosesTheRunsTheLastProcessLeftGoing(t *testing.T) {
+// scheduler.runs.enabled is read each time a run would start: switched off
+// through PUT /settings, run now is refused naming it; switched on again, the
+// same job runs, with no restart.
+func TestTheRunsSwitchAppliesWithNoRestart(t *testing.T) {
 	boot := newSchedulerBoot(t, runsOn(nil))
 	store := boot.store(t)
 	job, err := store.CreateJob("nightly digest", "0 6 * * *", "true")
 	if err != nil {
 		t.Fatal(err)
 	}
-	stranded := strandRun(t, store, job)
-	finished := strandRun(t, store, job)
-	if err := store.FinishRun(finished.ID, "success", "done"); err != nil {
+	if err := boot.boot(t); err != nil {
 		t.Fatal(err)
 	}
-	if err := boot.boot(t); err != nil {
-		t.Fatalf("enableScheduler with runs on = %v", err)
+	runNowPath := fmt.Sprintf("/scheduler/api/jobs/%d/run", job.ID)
+
+	if switched := boot.request(t, "PUT", "/settings/"+config.SettingSchedulerRunsEnabled, `{"value":"false"}`); switched.Code != http.StatusOK {
+		t.Fatalf("PUT %s false = %d %s", config.SettingSchedulerRunsEnabled, switched.Code, switched.Body)
+	}
+	refused := boot.request(t, "POST", runNowPath, "")
+	if refused.Code != http.StatusServiceUnavailable || !strings.Contains(refused.Body.String(), config.SettingSchedulerRunsEnabled) {
+		t.Errorf("run now with runs switched off = %d %s; want 503 naming %s", refused.Code, refused.Body, config.SettingSchedulerRunsEnabled)
 	}
 
-	if status := runStatus(t, store, job, stranded.ID); status != "interrupted" {
-		t.Errorf("a run left going, after a boot with runs on, is %q; want interrupted", status)
+	if switched := boot.request(t, "PUT", "/settings/"+config.SettingSchedulerRunsEnabled, `{"value":"true"}`); switched.Code != http.StatusOK {
+		t.Fatalf("PUT %s true = %d %s", config.SettingSchedulerRunsEnabled, switched.Code, switched.Body)
 	}
-	if status := runStatus(t, store, job, finished.ID); status != "success" {
-		t.Errorf("a finished run, after a boot with runs on, is %q; want it left success", status)
+	if ran := boot.request(t, "POST", runNowPath, ""); ran.Code >= 300 {
+		t.Fatalf("run now with runs switched on again = %d %s", ran.Code, ran.Body)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		runs, err := store.ListRuns(job.ID, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) == 1 && runs[0].Status == "success" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("runs after run now = %+v; want one success", runs)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-// With runs on, the ticker starts, and starting clears every hold whose time
-// has run out; with runs off it does not.
-func TestTheSchedulerStartsItsTickerOnlyWithRunsOn(t *testing.T) {
-	for _, runsEnabled := range []bool{true, false} {
-		settings := map[string]string{}
-		if runsEnabled {
-			settings = runsOn(nil)
-		}
+// With no scheduler.notes_url, an agent job's prompt names this server's own
+// /notes at its listen address.
+func TestTheNotesAddressComesFromTheListenAddressWhenUnset(t *testing.T) {
+	if got := schedulerNotesURL(schedulerBootConfig(t, nil)); got != "http://127.0.0.1:0/notes" {
+		t.Errorf("notes address with none set = %q; want this server's own /notes", got)
+	}
+	if got := schedulerNotesURL(schedulerBootConfig(t, runsOn(nil))); got != schedulerBootTestNotesURL {
+		t.Errorf("notes address with one set = %q; want %q", got, schedulerBootTestNotesURL)
+	}
+}
+
+// Starting clears every hold whose time has run out, whether runs are on or
+// off.
+func TestTheSchedulerClearsExpiredHoldsAtStart(t *testing.T) {
+	for _, settings := range []map[string]string{runsOn(nil), runsOff()} {
 		boot := newSchedulerBoot(t, settings)
 		store := boot.store(t)
 		job, err := store.CreateJob("nightly digest", "0 6 * * *", "true")
@@ -252,14 +291,59 @@ func TestTheSchedulerStartsItsTickerOnlyWithRunsOn(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := boot.boot(t); err != nil {
-			t.Fatalf("enableScheduler with runs on = %t: %v", runsEnabled, err)
+			t.Fatalf("enableScheduler with %v: %v", settings, err)
 		}
 		after, err := store.GetJob(job.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cleared := after.HoldUntil == nil; cleared != runsEnabled {
-			t.Errorf("with runs on = %t, a hold that ran out an hour ago is cleared = %t; want %t", runsEnabled, cleared, runsEnabled)
+		if after.HoldUntil != nil {
+			t.Errorf("with %v, a hold that ran out an hour ago is still set after the boot", settings)
+		}
+	}
+}
+
+// The boot gives every scheduled task of the registry its built-in job, and
+// GET /background-work describes every task.
+func TestTheBootCreatesTheBuiltinJobsAndDescribesThem(t *testing.T) {
+	boot := newSchedulerBoot(t, runsOn(nil))
+	store := boot.store(t)
+	if err := boot.boot(t); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := store.ListJobs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobByTask := map[string]db.Job{}
+	for _, job := range jobs {
+		jobByTask[job.BuiltinTask] = job
+	}
+	registry := boot.backgroundWork(t)
+	for _, task := range registry.ScheduledTasks() {
+		job, found := jobByTask[task.Key]
+		if !found {
+			t.Errorf("no built-in job for %s after the boot", task.Key)
+			continue
+		}
+		if job.Type != db.JobTypeBuiltin || job.Schedule != task.DefaultSchedule || job.Enabled != task.DefaultEnabled || job.Name != task.Title {
+			t.Errorf("job of %s = %+v; want builtin on %q, enabled %t, named %q", task.Key, job, task.DefaultSchedule, task.DefaultEnabled, task.Title)
+		}
+	}
+	answered := boot.request(t, "GET", "/background-work", "")
+	if answered.Code != http.StatusOK {
+		t.Fatalf("GET /background-work = %d %s", answered.Code, answered.Body)
+	}
+	var view backgroundwork.View
+	if err := json.Unmarshal(answered.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Tasks) != len(registry.Tasks()) {
+		t.Fatalf("GET /background-work answered %d tasks; the registry has %d", len(view.Tasks), len(registry.Tasks()))
+	}
+	for _, task := range view.Tasks {
+		if task.Kind == backgroundwork.KindScheduled && (task.Job == nil || task.SwitchedBy != backgroundwork.SwitchedBySchedulerJob) {
+			t.Errorf("scheduled task %s = %+v; want its job, switched by it", task.Key, task)
 		}
 	}
 }
@@ -316,9 +400,8 @@ func TestTheSchedulerWithRunsOnWiresTheAgentExecutor(t *testing.T) {
 	}
 }
 
-// With runs on and no incoming_messages module open, the boot stops before
-// it touches a run, rather than booting on with event triggers that could
-// never fire.
+// With no incoming_messages module open, the boot stops before it touches a
+// run, rather than booting on with event triggers that could never fire.
 func TestTheSchedulerStopsTheBootWithoutIncomingMessages(t *testing.T) {
 	boot := newSchedulerBootWithoutIncomingMessages(t, runsOn(nil))
 	store := boot.store(t)
@@ -385,9 +468,7 @@ func TestAnIncomingMessageStartsATriggeredJobThroughTheBoot(t *testing.T) {
 // second boot on the same database starts.
 func TestTheSchedulerBootsAgainAfterItsCloseFunctionRuns(t *testing.T) {
 	boot := newSchedulerBoot(t, runsOn(nil))
-	cfg := schedulerBootConfig(t, boot.settings)
-	cfg.PostgresURL = boot.url
-	closeScheduler, err := enableScheduler(context.Background(), cfg, boot.server)
+	closeScheduler, err := enableScheduler(context.Background(), boot.cfg, boot.server, boot.backgroundWork(t))
 	if err != nil {
 		t.Fatalf("first boot = %v", err)
 	}

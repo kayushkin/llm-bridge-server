@@ -52,23 +52,22 @@ func (reader modelStoreTokenUsage) TokenUsageOverTheLastDays(days int) ([]usages
 }
 
 // enableUsageAndEvalStores opens usage-store and eval-store in Postgres and
-// serves them from srv. usage-store's limits refresher and spend refresher run
-// only when usage.limits_refresh.enabled and
-// usage.spend_refresh.enabled are on, and eval-store carries runs out
-// only when evaluations.runs.enabled is on: while the standalone services still
-// run, two processes reading the same providers would spend their rate limits
-// twice, and two runners would run one run twice. The returned function stops
-// the loops and closes the pools.
-func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *server.Server, models *models.Store) (func(), error) {
+// serves them from srv. usage-store's limits refresher and spend refresher and
+// eval-store's runner always start, and each acts only while its stored switch
+// (usage.limits_refresh.enabled, usage.spend_refresh.enabled,
+// evaluations.runs.enabled) is on at that moment. It answers the function that
+// stops the loops and closes the pools, and why spend refresh can do nothing
+// on this server whatever its switch says, or "" when it can.
+func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *server.Server, models *models.Store) (func(), string, error) {
 	settings := cfg.Settings
 	usageDB, err := openAgentsModule(ctx, cfg.PostgresURL, usage.Module)
 	if err != nil {
-		return nil, fmt.Errorf("usage-store: %w", err)
+		return nil, "", fmt.Errorf("usage-store: %w", err)
 	}
 	evalDB, err := openAgentsModule(ctx, cfg.PostgresURL, evaluations.Module)
 	if err != nil {
 		usageDB.Close()
-		return nil, fmt.Errorf("eval-store: %w", err)
+		return nil, "", fmt.Errorf("eval-store: %w", err)
 	}
 	loops, stopLoops := context.WithCancel(ctx)
 	var runner *evaluations.Runner
@@ -81,9 +80,9 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 			log.Printf("postgres: closing usage-store and eval-store: %v", err)
 		}
 	}
-	fail := func(err error) (func(), error) {
+	fail := func(err error) (func(), string, error) {
 		closeAll()
-		return nil, err
+		return nil, "", err
 	}
 
 	usageStore := usage.New(usageDB)
@@ -126,21 +125,26 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 		usageStore.SaveLimits, providers)
 
 	var collectors usagestorehttpapi.SpendCollectors
-	spendRefreshEnabled := settings.Boolean(config.SettingUsageSpendRefreshEnabled)
+	var spendRefreshProblem string
 	spendInterval := settings.Duration(config.SettingUsageSpendRefreshInterval)
-	if spendRefreshEnabled {
-		if spendInterval <= 0 {
-			return fail(fmt.Errorf("usage-store: %s is %s; it must be longer than nothing", config.SettingUsageSpendRefreshInterval, spendInterval))
-		}
-		if cfg.AuthStoreToken == "" {
-			return fail(fmt.Errorf("usage-store: %s is on, and auth_store.token is not set, so the admin key cannot be found", config.SettingUsageSpendRefreshEnabled))
-		}
+	if spendInterval <= 0 {
+		return fail(fmt.Errorf("usage-store: %s is %s; it must be longer than nothing", config.SettingUsageSpendRefreshInterval, spendInterval))
+	}
+	// The admin key is looked for once, at start, whatever the switch says, so
+	// switching spend refresh on later needs no restart. Without one the switch
+	// does nothing, and the background work page says why.
+	if cfg.AuthStoreToken == "" {
+		spendRefreshProblem = "auth_store.token is not set, so this server cannot find the Anthropic admin key and reads no spend; set it and restart"
+		log.Printf("usage-store: spend collection is off: %s", spendRefreshProblem)
+	} else {
 		collector, err := spendrefresh.DiscoverAnthropicCollector(ctx, authstoreclient.New(cfg.AuthStoreURL, cfg.AuthStoreToken, "usage-store"))
 		switch {
 		case err != nil:
-			log.Printf("usage-store: ERROR: spend collection is off: %v", err)
+			spendRefreshProblem = fmt.Sprintf("looking for the Anthropic admin key at start failed: %v; restart to look again", err)
+			log.Printf("usage-store: ERROR: spend collection is off: %s", spendRefreshProblem)
 		case collector == nil:
-			log.Printf("usage-store: ERROR: spend collection is off: auth-store holds no Anthropic admin key")
+			spendRefreshProblem = "auth-store held no Anthropic admin key at start; add one and restart"
+			log.Printf("usage-store: ERROR: spend collection is off: %s", spendRefreshProblem)
 		default:
 			collectors.Anthropic = collector
 		}
@@ -149,15 +153,13 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 	usageHandlers := usagestorehttpapi.New(usageStore, modelStoreTokenUsage{models: models}, anthropicLimits, codexLimits, devinLimits, limitsRefresher,
 		time.Duration(limitsStaleAfterIdleIntervals)*idleInterval, collectors)
 	srv.EnableUsage(usageHandlers)
-	if settings.Boolean(config.SettingUsageLimitsRefreshEnabled) {
-		go limitsRefresher.Run(loops, limitsRefreshCheckEvery)
-		log.Printf("usage-store: reading limits every %s, every %s while the usage page is open (codex: %t, devin: %t)", idleInterval, watchedInterval, codexLimits != nil, devinLimits != nil)
-	} else {
-		log.Printf("usage-store: %s is off, so this server reads no limits and they go stale", config.SettingUsageLimitsRefreshEnabled)
-	}
+	go limitsRefresher.Run(loops, limitsRefreshCheckEvery, func() bool { return settings.Boolean(config.SettingUsageLimitsRefreshEnabled) })
+	log.Printf("usage-store: reading limits every %s, every %s while the usage page is open, while %s is on (now %t; codex: %t, devin: %t)",
+		idleInterval, watchedInterval, config.SettingUsageLimitsRefreshEnabled, settings.Boolean(config.SettingUsageLimitsRefreshEnabled), codexLimits != nil, devinLimits != nil)
 	if collectors.Anthropic != nil {
-		go spendrefresh.Run(loops, usageStore, usageHandlers, collectors.Anthropic, spendInterval)
-		log.Printf("usage-store: reading per-key spend every %s", spendInterval)
+		go spendrefresh.Run(loops, usageStore, usageHandlers, collectors.Anthropic, spendInterval,
+			func() bool { return settings.Boolean(config.SettingUsageSpendRefreshEnabled) })
+		log.Printf("usage-store: reading per-key spend every %s while %s is on (now %t)", spendInterval, config.SettingUsageSpendRefreshEnabled, settings.Boolean(config.SettingUsageSpendRefreshEnabled))
 	}
 
 	defaultLimits, err := evaluations.ParseBudgetLimits(settings.StringMap(config.SettingEvaluationsDefaultBudgetLimits))
@@ -165,9 +167,8 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 		return fail(fmt.Errorf("eval-store: %s: %w", config.SettingEvaluationsDefaultBudgetLimits, err))
 	}
 	evalStore := evaluations.New(evalDB)
-	runsEnabled := settings.Boolean(config.SettingEvaluationsRunsEnabled)
 	runner, err = srv.EnableEvaluations(evalStore, server.EvalStoreOptions{
-		RunsEnabled:              runsEnabled,
+		RunsEnabled:              func() bool { return settings.Boolean(config.SettingEvaluationsRunsEnabled) },
 		OperationPollingInterval: settings.Duration(config.SettingEvaluationsOperationPollingInterval),
 		Defaults: evaluations.RunDefaults{
 			Concurrency:           settings.Integer(config.SettingEvaluationsDefaultConcurrency),
@@ -181,17 +182,16 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 	if err != nil {
 		return fail(err)
 	}
-	if runsEnabled {
-		interrupted, err := evalStore.MarkInterruptedRuns()
-		if err != nil {
-			return fail(fmt.Errorf("eval-store: marking the runs the last process left going: %w", err))
-		}
-		log.Printf("eval-store: runs are on; %d runs were going when this server last stopped, and are interrupted and can be resumed", interrupted)
-	} else {
-		log.Printf("eval-store: %s is off, so runs cannot start or resume here", config.SettingEvaluationsRunsEnabled)
+	// Only this process runs evaluations, so a run still marked going was cut
+	// off by the last stop, whatever the switch says now.
+	interrupted, err := evalStore.MarkInterruptedRuns()
+	if err != nil {
+		return fail(fmt.Errorf("eval-store: marking the runs the last process left going: %w", err))
 	}
+	log.Printf("eval-store: %d runs were going when this server last stopped, and are interrupted and can be resumed; runs start while %s is on (now %t)",
+		interrupted, config.SettingEvaluationsRunsEnabled, settings.Boolean(config.SettingEvaluationsRunsEnabled))
 	log.Printf("postgres: usage-store and eval-store open, served at /usage/ and /evaluations/")
-	return closeAll, nil
+	return closeAll, spendRefreshProblem, nil
 }
 
 func importUsageStoreCmd(args []string) {

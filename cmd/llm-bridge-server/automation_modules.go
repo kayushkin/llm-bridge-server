@@ -11,6 +11,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/backgroundworkroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/rules"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/api"
 	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
@@ -23,6 +25,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/runstatus"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/httproutes"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 )
 
@@ -35,15 +38,14 @@ func openSchedulerModule(ctx context.Context, url string) (*sql.DB, error) {
 }
 
 // enableAutomation opens the scheduler's and rule-store's modules in Postgres
-// and serves them from srv at /scheduler/ and /rules/. Neither acts on
-// its own unless its setting says so: scheduler.runs.enabled starts the cron
-// ticker, run now and the event triggers, and
-// rules.reactor.enabled starts the reactor. While the standalone
-// scheduler and rule-store run, a second process acting on the same jobs and
-// rules would run every job and decide every rule twice. The returned
-// function stops both and closes the pools.
-func enableAutomation(ctx context.Context, cfg *config.Config, srv *server.Server) (func(), error) {
-	closeScheduler, err := enableScheduler(ctx, cfg, srv)
+// and serves them from srv at /scheduler/ and /rules/. Both always start, and
+// each acts only while its stored switch is on at that moment:
+// scheduler.runs.enabled for the cron ticks, run now and the event triggers,
+// rules.reactor.enabled for the reactor. The scheduler runs the scheduled tasks
+// of backgroundWork as built-in jobs, and GET /background-work describes every
+// task. The returned function stops both and closes the pools.
+func enableAutomation(ctx context.Context, cfg *config.Config, srv *server.Server, backgroundWork *backgroundwork.Registry) (func(), error) {
+	closeScheduler, err := enableScheduler(ctx, cfg, srv, backgroundWork)
 	if err != nil {
 		return nil, err
 	}
@@ -58,15 +60,20 @@ func enableAutomation(ctx context.Context, cfg *config.Config, srv *server.Serve
 	}, nil
 }
 
-func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server) (func(), error) {
-	settings := cfg.Settings
-	runsEnabled := settings.Boolean(config.SettingSchedulerRunsEnabled)
-	notesURL := settings.String(config.SettingSchedulerNotesURL)
-	agentJobPrincipalID := settings.String(config.SettingSchedulerAgentJobPrincipalID)
-	if runsEnabled && notesURL == "" {
-		return nil, fmt.Errorf("scheduler: %s is on, so agent jobs run, but %s is not set: their prompts would name no workspace address",
-			config.SettingSchedulerRunsEnabled, config.SettingSchedulerNotesURL)
+// schedulerNotesURL is the notes address an agent job's prompt names:
+// scheduler.notes_url when it is set, otherwise this server's own /notes at
+// its listen address, so the address is decided in one place.
+func schedulerNotesURL(cfg *config.Config) string {
+	if notesURL := cfg.Settings.String(config.SettingSchedulerNotesURL); notesURL != "" {
+		return notesURL
 	}
+	return httproutes.PublicBaseURL(cfg.ListenAddr) + "/notes"
+}
+
+func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server, backgroundWork *backgroundwork.Registry) (func(), error) {
+	settings := cfg.Settings
+	notesURL := schedulerNotesURL(cfg)
+	agentJobPrincipalID := settings.String(config.SettingSchedulerAgentJobPrincipalID)
 
 	pool, err := openSchedulerModule(ctx, cfg.PostgresURL)
 	if err != nil {
@@ -103,44 +110,55 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	}
 
 	scheduler := schedulercron.New(store)
+	// Read at every tick, run now and triggered run, so switching runs on or
+	// off takes effect at once.
+	scheduler.SetRunsSwitch(func() bool { return settings.Boolean(config.SettingSchedulerRunsEnabled) },
+		config.SettingSchedulerRunsEnabled+" is off on this server")
+	settings.OnChange(func(key string) {
+		if key == config.SettingSchedulerRunsEnabled {
+			log.Printf("scheduler: %s is now %t", key, settings.Boolean(key))
+		}
+	})
 	logger := logging.New()
-	if !runsEnabled {
-		scheduler.SwitchRunsOff(config.SettingSchedulerRunsEnabled + " is off on this server")
+	// Any run still marked running belongs to a process that is gone: only
+	// this process runs jobs, and it has not started one yet.
+	interrupted, err := store.ReconcileOrphanedRuns()
+	if err != nil {
+		return fail(fmt.Errorf("closing the runs the last process left going: %w", err))
+	}
+	for _, run := range interrupted {
+		logger.LogJobFinish(run.JobID, run.JobName, run.Schedule, run.RunID, runstatus.Interrupted, run.Output, run.FinishedAt.Sub(run.StartedAt))
+	}
+	log.Printf("scheduler: %d runs were going when the last process stopped, and are interrupted", len(interrupted))
+	scheduler.SetLogger(logger)
+	// Agent jobs start their sessions through this server's session core, as
+	// the principal the setting names.
+	agents := executor.NewAgentExecutor(srv.SchedulerBridge(), notesURL, agentJobPrincipalID,
+		func() string { return storedSettings.ModelRole(schedulerconfig.SettingAgentJobModelRole) },
+		sessionmodelrole.SourcesChecker{Sources: srv.SchedulerModelRoleSources()})
+	scheduler.SetAgentExecutor(agents)
+	if agentJobPrincipalID == "" {
+		log.Printf("scheduler: %s is empty, so agent jobs start sessions as no principal: their agents hold no token, and a job with a workspace fails its run", config.SettingSchedulerAgentJobPrincipalID)
 	} else {
-		// Any run still marked running belongs to a process that is gone: this
-		// one has not started a job yet.
-		interrupted, err := store.ReconcileOrphanedRuns()
-		if err != nil {
-			return fail(fmt.Errorf("closing the runs the last process left going: %w", err))
-		}
-		for _, run := range interrupted {
-			logger.LogJobFinish(run.JobID, run.JobName, run.Schedule, run.RunID, runstatus.Interrupted, run.Output, run.FinishedAt.Sub(run.StartedAt))
-		}
-		log.Printf("scheduler: runs are on; %d runs were going when the last process stopped, and are interrupted", len(interrupted))
-		scheduler.SetLogger(logger)
-		// Agent jobs start their sessions through this server's session core,
-		// as the principal the setting names.
-		agents := executor.NewAgentExecutor(srv.SchedulerBridge(), notesURL, agentJobPrincipalID,
-			func() string { return storedSettings.ModelRole(schedulerconfig.SettingAgentJobModelRole) },
-			sessionmodelrole.SourcesChecker{Sources: srv.SchedulerModelRoleSources()})
-		scheduler.SetAgentExecutor(agents)
-		if agentJobPrincipalID == "" {
-			log.Printf("scheduler: %s is empty, so agent jobs start sessions as no principal: their agents hold no token, and a job with a workspace fails its run", config.SettingSchedulerAgentJobPrincipalID)
-		} else {
-			log.Printf("scheduler: agent jobs start sessions as %s", agentJobPrincipalID)
-		}
-		// Jobs started by an incoming message read the incoming_messages
-		// module, from the scheduler's own position for each kind.
-		feed := srv.IncomingMessagesFeed()
-		if feed == nil {
-			return fail(fmt.Errorf("the incoming_messages module is not open, so no event trigger could fire; open it before the scheduler"))
-		}
-		triggersContext, stopTriggers := context.WithCancel(ctx)
-		closers = append(closers, stopTriggers)
-		consumer := &eventtriggerconsumer.Consumer{Store: store, Starter: scheduler}
-		if err := consumer.Start(triggersContext, feed); err != nil {
-			return fail(fmt.Errorf("event triggers: %w", err))
-		}
+		log.Printf("scheduler: agent jobs start sessions as %s, and their prompts name notes at %s", agentJobPrincipalID, notesURL)
+	}
+	// Jobs started by an incoming message read the incoming_messages module,
+	// from the scheduler's own position for each kind.
+	feed := srv.IncomingMessagesFeed()
+	if feed == nil {
+		return fail(fmt.Errorf("the incoming_messages module is not open, so no event trigger could fire; open it before the scheduler"))
+	}
+	triggersContext, stopTriggers := context.WithCancel(ctx)
+	closers = append(closers, stopTriggers)
+	consumer := &eventtriggerconsumer.Consumer{Store: store, Starter: scheduler}
+	if err := consumer.Start(triggersContext, feed); err != nil {
+		return fail(fmt.Errorf("event triggers: %w", err))
+	}
+
+	// Every scheduled task gets its built-in job before the first tick.
+	scheduler.SetBuiltinTasks(backgroundWork)
+	if err := scheduler.EnsureBuiltinJobs(); err != nil {
+		return fail(err)
 	}
 	if err := scheduler.Start(); err != nil {
 		return fail(err)
@@ -151,11 +169,14 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	routes.SetLogger(logger)
 	srv.EnableScheduler(routes)
 	srv.EnableSchedulerJobReferences(routes)
-	if runsEnabled {
-		log.Printf("postgres: scheduler open, served at /scheduler/; jobs run here")
-	} else {
-		log.Printf("postgres: scheduler open, served at /scheduler/; %s is off, so no job runs here", config.SettingSchedulerRunsEnabled)
-	}
+	srv.EnableBackgroundWork(backgroundworkroutes.New(backgroundworkroutes.Dependencies{
+		Registry:  backgroundWork,
+		Jobs:      store,
+		Scheduler: scheduler,
+		Settings:  settings,
+	}))
+	log.Printf("postgres: scheduler open, served at /scheduler/; jobs run here while %s is on (now %t)",
+		config.SettingSchedulerRunsEnabled, settings.Boolean(config.SettingSchedulerRunsEnabled))
 	return closeAll, nil
 }
 
@@ -205,12 +226,12 @@ func openRuleStoreModule(ctx context.Context, url string) (*sql.DB, error) {
 // reads sessions from this server and cards and entity tags from kanban-store,
 // both in this process as the internal service, as the standalone rule-store
 // read them with the two service tokens; so it runs after kanban-store is
-// enabled. The reactor runs only while rules.reactor.enabled is on.
+// enabled. The reactor always starts and decides only while
+// rules.reactor.enabled is on.
 func enableRuleStore(ctx context.Context, cfg *config.Config, srv *server.Server) (func(), error) {
 	settings := cfg.Settings
-	reactorEnabled := settings.Boolean(config.SettingRulesReactorEnabled)
 	sweepInterval := settings.Duration(config.SettingRulesSweepInterval)
-	if reactorEnabled && sweepInterval <= 0 {
+	if sweepInterval <= 0 {
 		return nil, fmt.Errorf("rule-store: %s is %s; it must be longer than nothing", config.SettingRulesSweepInterval, sweepInterval)
 	}
 	kanbanClient, err := srv.IssuesHTTPClientAsInternalService()
@@ -241,30 +262,25 @@ func enableRuleStore(ctx context.Context, cfg *config.Config, srv *server.Server
 		hostOf(server.IssuesInProcessBaseURL): kanbanClient.Transport,
 	}}
 	reactor := rules.NewReactor(store, sessions, kanban, owners, sweepInterval)
+	reactor.SetSwitch(func() bool { return settings.Boolean(config.SettingRulesReactorEnabled) },
+		config.SettingRulesReactorEnabled+" is off on this server")
 
 	lifetime, stop := context.WithCancel(ctx)
-	if reactorEnabled {
-		// A live run left applying by the last process stopped mid-way. Its
-		// calls are not made again: the run says which answered.
-		interrupted, err := store.MarkInterruptedRuns()
-		if err != nil {
-			stop()
-			pool.Close()
-			return nil, fmt.Errorf("rule-store: marking the runs the last process left applying: %w", err)
-		}
-		go reactor.Run(lifetime)
-		log.Printf("rule-store: the reactor runs here, sweeping every %s; %d live runs were applying when the last process stopped, and are interrupted", sweepInterval, interrupted)
-	} else {
-		reactor.SwitchOff(config.SettingRulesReactorEnabled + " is off on this server")
+	// A live run left applying by the last process stopped mid-way: only this
+	// process runs the reactor. Its calls are not made again: the run says
+	// which answered.
+	interrupted, err := store.MarkInterruptedRuns()
+	if err != nil {
+		stop()
+		pool.Close()
+		return nil, fmt.Errorf("rule-store: marking the runs the last process left applying: %w", err)
 	}
+	go reactor.Run(lifetime)
 	routes := http.NewServeMux()
 	rules.RegisterHandlers(lifetime, routes, store, reactor, kanban)
 	srv.EnableRules(routes)
-	if reactorEnabled {
-		log.Printf("postgres: rule-store open, served at /rules/; its reactor runs here")
-	} else {
-		log.Printf("postgres: rule-store open, served at /rules/; %s is off, so no rule decides here", config.SettingRulesReactorEnabled)
-	}
+	log.Printf("postgres: rule-store open, served at /rules/; its reactor sweeps every %s while %s is on (now %t); %d live runs were applying when the last process stopped, and are interrupted",
+		sweepInterval, config.SettingRulesReactorEnabled, settings.Boolean(config.SettingRulesReactorEnabled), interrupted)
 	return func() {
 		stop()
 		if err := pool.Close(); err != nil {

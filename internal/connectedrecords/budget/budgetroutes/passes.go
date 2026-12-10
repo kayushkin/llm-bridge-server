@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,6 +101,53 @@ func checkPassSettings(settings passSettings) error {
 
 // readPassSettings reads the settings and checks them.
 func readPassSettings(module *Module, dependencies PassDependencies) (passSettings, error) {
+	settings := readPassSettingsUnchecked(module, dependencies)
+	return settings, checkPassSettings(settings)
+}
+
+// passSwitchKeys are the four stored switches of the passes, each a
+// person may turn on with PUT /settings/{key}.
+var passSwitchKeys = []string{config.SettingBudgetBankSyncEnabled, config.SettingBudgetRecurringBillDetectionEnabled,
+	config.SettingBudgetInterestMatchingEnabled, config.SettingBudgetTripMatchingEnabled}
+
+// CheckPassSwitches refuses, on write, turning on a pass whose settings the
+// next start would refuse: the switches apply at the next start, and
+// StartPasses stops a start whose settings could not run, so a switch turned
+// on here without its settings would keep the server from starting. The
+// server calls it after Enable.
+func (routes *Routes) CheckPassSwitches(dependencies PassDependencies) error {
+	module := routes.module.Load()
+	if module == nil {
+		return errors.New("budget-store passes: EnableBudget must run first")
+	}
+	for _, key := range passSwitchKeys {
+		dependencies.Settings.SetValidator(key, func(value string) error {
+			on, err := strconv.ParseBool(value)
+			if err != nil || !on {
+				return nil
+			}
+			settings := readPassSettingsUnchecked(module, dependencies)
+			switch key {
+			case config.SettingBudgetBankSyncEnabled:
+				settings.bankSync = true
+			case config.SettingBudgetRecurringBillDetectionEnabled:
+				settings.recurringBills = true
+			case config.SettingBudgetInterestMatchingEnabled:
+				settings.interests = true
+			case config.SettingBudgetTripMatchingEnabled:
+				settings.trips = true
+			}
+			if err := checkPassSettings(settings); err != nil {
+				return fmt.Errorf("the next start would refuse it: %w", err)
+			}
+			return nil
+		})
+	}
+	return nil
+}
+
+// readPassSettingsUnchecked reads the settings as they are now.
+func readPassSettingsUnchecked(module *Module, dependencies PassDependencies) passSettings {
 	settings := passSettings{
 		owners:                dependencies.Settings.StringList(config.SettingBudgetPassesOwnerPrincipalIDs),
 		interval:              dependencies.Settings.Duration(config.SettingBudgetPassesInterval),
@@ -118,7 +166,7 @@ func readPassSettings(module *Module, dependencies PassDependencies) (passSettin
 			settings.tripTimeZone = location
 		}
 	}
-	return settings, checkPassSettings(settings)
+	return settings
 }
 
 // StartPasses checks the pass settings and, when any pass is on, runs rounds

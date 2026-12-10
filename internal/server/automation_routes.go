@@ -25,9 +25,10 @@ import (
 // automationStores holds the two stores' handlers once main has opened their
 // modules; until then their routes answer 503.
 type automationStores struct {
-	scheduler atomic.Pointer[http.Handler]
-	jobs      atomic.Pointer[sessionactions.SchedulerJobs]
-	ruleStore atomic.Pointer[http.Handler]
+	scheduler      atomic.Pointer[http.Handler]
+	jobs           atomic.Pointer[sessionactions.SchedulerJobs]
+	ruleStore      atomic.Pointer[http.Handler]
+	backgroundWork atomic.Pointer[http.Handler]
 }
 
 const (
@@ -60,6 +61,23 @@ func (s *Server) SchedulerJobsInProcess() sessionactions.SchedulerJobs {
 // paths without the /rules prefix.
 func (s *Server) EnableRules(routes http.Handler) {
 	s.automationStores.ruleStore.Store(&routes)
+}
+
+// EnableBackgroundWork serves GET /background-work from routes, once the
+// scheduler it reads is running.
+func (s *Server) EnableBackgroundWork(routes http.Handler) {
+	s.automationStores.backgroundWork.Store(&routes)
+}
+
+// handleBackgroundWork answers GET /background-work, or 503 until the
+// scheduler is running.
+func (s *Server) handleBackgroundWork(w http.ResponseWriter, r *http.Request) {
+	routes := s.automationStores.backgroundWork.Load()
+	if routes == nil {
+		httpjson.WriteJSONError(w, http.StatusServiceUnavailable, "background_work_off", "this server's scheduler module is not open, so its background work cannot be described")
+		return
+	}
+	(*routes).ServeHTTP(w, r)
 }
 
 // schedulerHandler answers a scheduler path without the prefix, or 503 while
@@ -127,6 +145,7 @@ func (s *Server) registerAutomationRoutes() {
 	s.mux.HandleFunc("GET /scheduler/settings", s.schedulerRoute())
 	s.mux.HandleFunc("PUT /scheduler/settings/{key}", s.schedulerRoute())
 	s.registerRuleStoreRoutes()
+	s.mux.HandleFunc("GET /background-work", s.handleBackgroundWork)
 }
 
 func (s *Server) registerRuleStoreRoutes() {

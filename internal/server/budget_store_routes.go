@@ -22,9 +22,15 @@ func (s *Server) EnableBudget(store *budget.Store) error {
 }
 
 // StartBudgetStorePasses checks the pass settings and, when any pass is on,
-// runs rounds until ctx ends. main calls it after EnableBudget.
+// runs rounds until ctx ends, and from then on refuses turning on a pass
+// whose settings the next start would refuse. main calls it after
+// EnableBudget.
 func (s *Server) StartBudgetStorePasses(ctx context.Context) error {
-	return s.budgetRoutes.StartPasses(ctx, budgetroutes.PassDependencies{Settings: s.settings, Locations: s.locationStoreIfServed})
+	dependencies := budgetroutes.PassDependencies{Settings: s.settings, Locations: s.locationStoreIfServed}
+	if err := s.budgetRoutes.StartPasses(ctx, dependencies); err != nil {
+		return err
+	}
+	return s.budgetRoutes.CheckPassSwitches(dependencies)
 }
 
 // locationStoreIfServed is location-store, or nil while this server does not

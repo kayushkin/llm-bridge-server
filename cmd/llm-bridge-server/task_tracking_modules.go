@@ -185,17 +185,14 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		return nil, fmt.Errorf("project-store: %s is %s; it must be 0 or longer", config.SettingProjectsRollupRefreshInterval, interval)
 	}
 
-	if settings.Boolean(config.SettingProjectsSessionFilerEnabled) {
-		interval := settings.Duration(config.SettingProjectsSessionFilerInterval)
-		if interval <= 0 {
-			closeModules()
-			return nil, fmt.Errorf("project-store: %s is %s; it must be longer than nothing", config.SettingProjectsSessionFilerInterval, interval)
-		}
-		go srv.RunProjectStoreSessionFiler(ctx, interval)
-		log.Printf("project-store: the session filer runs a pass every %s", interval)
-	} else {
-		log.Printf("project-store: the session filer runs no passes here (%s is off); POST /projects/session-filings/run runs one", config.SettingProjectsSessionFilerEnabled)
+	filerInterval := settings.Duration(config.SettingProjectsSessionFilerInterval)
+	if filerInterval <= 0 {
+		closeModules()
+		return nil, fmt.Errorf("project-store: %s is %s; it must be longer than nothing", config.SettingProjectsSessionFilerInterval, filerInterval)
 	}
+	go srv.RunProjectStoreSessionFiler(ctx, filerInterval, func() bool { return settings.Boolean(config.SettingProjectsSessionFilerEnabled) })
+	log.Printf("project-store: the session filer runs a pass every %s while %s is on (now %t); POST /projects/session-filings/run runs one",
+		filerInterval, config.SettingProjectsSessionFilerEnabled, settings.Boolean(config.SettingProjectsSessionFilerEnabled))
 	return closeModules, nil
 }
 

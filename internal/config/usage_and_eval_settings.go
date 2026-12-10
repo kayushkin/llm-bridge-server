@@ -6,9 +6,10 @@ import (
 )
 
 // The settings of usage-store and eval-store, which run in this process from
-// their Postgres modules. Read them through cfg.Settings with these keys. Each
-// is read once, at start, but usage.devin.usd_per_acu, which only the usage
-// page reads.
+// their Postgres modules. Read them through cfg.Settings with these keys. The
+// three switches are stored and read each time their loop would act, and
+// usage.devin.usd_per_acu each time the usage page loads; the rest are read
+// once, at start.
 const (
 	SettingUsageLimitsRefreshEnabled         = "usage.limits_refresh.enabled"
 	SettingUsageLimitsRefreshIdleInterval    = "usage.limits_refresh.idle_interval"
@@ -44,8 +45,8 @@ func usageAndEvalSettingDefinitions() []servicesettings.Definition {
 		path     = msg.ServiceSettingKindPath
 	)
 	return []servicesettings.Definition{
-		{Key: SettingUsageLimitsRefreshEnabled, EnvironmentVariable: "LLMBRIDGE_USAGE_LIMITS_REFRESH_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
-			Description: "Read every subscription's limits into usage-store in this server: Anthropic's OAuth usage with the login in this user's ~/.claude/.credentials.json, and Codex's rate limits from codex app-server when usage.codex_command is set. Off by default, while the standalone usage-store still reads them; the reads belong to bridge-worker once it exists. Off, the limits the one-shot router and the usage page see go stale. Read at start."},
+		{Key: SettingUsageLimitsRefreshEnabled, EnvironmentVariable: "LLMBRIDGE_USAGE_LIMITS_REFRESH_ENABLED", Kind: behavior, ValueType: boolean, Editable: true, Default: "true",
+			Description: "Read every subscription's limits into usage-store: Anthropic's OAuth usage with the login in this user's ~/.claude/.credentials.json, Codex's rate limits from codex app-server when usage.codex_command is set, and Devin's from usage.devin_status_directory. Off, the limits the one-shot router and the usage page see go stale. Read each time the work would run, so a change applies at once."},
 		{Key: SettingUsageLimitsRefreshIdleInterval, EnvironmentVariable: "LLMBRIDGE_USAGE_LIMITS_REFRESH_IDLE_INTERVAL", Kind: behavior, ValueType: duration, Default: "15m",
 			Description: "How long the limits refresher waits between reads of a provider while nobody has the usage page open. A snapshot is stale three of these after it was taken. Anthropic's usage endpoint shares its rate limit with every Claude Code process on the login, so never set it short. Read at start."},
 		{Key: SettingUsageLimitsRefreshWatchedInterval, EnvironmentVariable: "LLMBRIDGE_USAGE_LIMITS_REFRESH_WATCHED_INTERVAL", Kind: behavior, ValueType: duration, Default: "2m",
@@ -56,8 +57,8 @@ func usageAndEvalSettingDefinitions() []servicesettings.Definition {
 			Description: "The Codex command usage-store starts as codex app-server to read Codex's rate limits: a path, or a name on PATH (the npm codex needs node on PATH too). Empty switches Codex limits off. Read at start."},
 		{Key: SettingUsageCodexTimeout, EnvironmentVariable: "LLMBRIDGE_USAGE_CODEX_TIMEOUT", Kind: behavior, ValueType: duration, Default: "30s",
 			Description: "The longest one codex app-server read of Codex's rate limits may take. Read at start."},
-		{Key: SettingUsageSpendRefreshEnabled, EnvironmentVariable: "LLMBRIDGE_USAGE_SPEND_REFRESH_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
-			Description: "Read what each Anthropic API key cost into usage-store in this server, every usage.spend_refresh.interval. It finds the admin key among auth-store's Anthropic credentials at start, with auth_store.url and auth_store.token, and every resolve shows in auth-store's audit trail. Off by default, while the standalone usage-store still reads it. Read at start."},
+		{Key: SettingUsageSpendRefreshEnabled, EnvironmentVariable: "LLMBRIDGE_USAGE_SPEND_REFRESH_ENABLED", Kind: behavior, ValueType: boolean, Editable: true, Default: "true",
+			Description: "Read what each Anthropic API key cost into usage-store, every usage.spend_refresh.interval. The server looks for the admin key among auth-store's Anthropic credentials once, at start, with auth_store.url and auth_store.token, whatever this says; with none found this does nothing until a restart finds one, and GET /background-work says so. Every resolve shows in auth-store's audit trail. Read each time the work would run, so a change applies at once."},
 		{Key: SettingUsageSpendRefreshInterval, EnvironmentVariable: "LLMBRIDGE_USAGE_SPEND_REFRESH_INTERVAL", Kind: behavior, ValueType: duration, Default: "1h",
 			Description: "How long the spend refresher waits between reads of per-key spend. Read at start."},
 		{Key: SettingUsageDevinStatusDirectory, EnvironmentVariable: "LLMBRIDGE_USAGE_DEVIN_STATUS_DIRECTORY", Kind: path, ValueType: text,
@@ -65,8 +66,8 @@ func usageAndEvalSettingDefinitions() []servicesettings.Definition {
 		{Key: SettingUsageDevinUSDPerACU, EnvironmentVariable: "LLMBRIDGE_USAGE_DEVIN_USD_PER_ACU", Kind: behavior, ValueType: decimal, Editable: true,
 			Description: "What one Devin ACU costs this account, in dollars. Devin reports a session's cost in ACUs only; the usage page multiplies by this to show dollars, and divides another harness's dollars by it to show ACUs, each marked as converted. Empty or 0 shows ACUs with no dollars. Read by the usage page each time it loads."},
 
-		{Key: SettingEvaluationsRunsEnabled, EnvironmentVariable: "LLMBRIDGE_EVALUATIONS_RUNS_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
-			Description: "Carry out eval-store runs in this server: POST /evaluations/runs/{id}/start and /resume make their model calls as llm.completion operations here. Off, both answer 503 and every other eval-store route still answers. Off by default, while the standalone eval-store still runs them; runs belong to bridge-worker once it exists. On, a run this server left going when it last stopped is marked interrupted at start. Read at start."},
+		{Key: SettingEvaluationsRunsEnabled, EnvironmentVariable: "LLMBRIDGE_EVALUATIONS_RUNS_ENABLED", Kind: behavior, ValueType: boolean, Editable: true, Default: "true",
+			Description: "Carry out eval-store runs: POST /evaluations/runs/{id}/start and /resume make their model calls as llm.completion operations here. Off, both answer 503 and every other eval-store route still answers. A run this server left going when it last stopped is marked interrupted at start, whatever this says. Read each time the work would run, so a change applies at once."},
 		{Key: SettingEvaluationsOrganizationID, EnvironmentVariable: "LLMBRIDGE_EVALUATIONS_ORGANIZATION_ID", Kind: wiring, ValueType: text,
 			Description: "The principal-store group an eval-store run's calls are billed to when the run names none; its monthly operation budget pays for them. Empty, a run that names none refuses to start. Read at start."},
 		{Key: SettingEvaluationsDefaultConcurrency, EnvironmentVariable: "LLMBRIDGE_EVALUATIONS_DEFAULT_CONCURRENCY", Kind: behavior, ValueType: integer, Default: "4",

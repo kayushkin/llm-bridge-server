@@ -45,11 +45,14 @@ var automationRouteAccessRules = map[string]RouteAccessRule{
 	"GET /rules/subjects/{type}/{id}":  ruleStoreRouteRule,
 	"GET /rules/activity":              ruleStoreRouteRule,
 	"GET /rules/summary":               ruleStoreRouteRule,
+
+	"GET /background-work": operatorRoute("every job and pass this server runs on its own, and the settings each reads, as GET /settings shows them"),
 }
 
 const (
-	routeGroupScheduler routeGroup = "scheduler, mounted in this process"
-	routeGroupRuleStore routeGroup = "rule-store, mounted in this process"
+	routeGroupScheduler      routeGroup = "scheduler, mounted in this process"
+	routeGroupRuleStore      routeGroup = "rule-store, mounted in this process"
+	routeGroupBackgroundWork routeGroup = "Background work"
 )
 
 var automationRouteDescriptions = map[string]routeDescription{
@@ -85,6 +88,8 @@ var automationRouteDescriptions = map[string]routeDescription{
 	"GET /rules/subjects/{type}/{id}":  {routeGroupRuleStore, "rule-store's copy of a subject and its state episode"},
 	"GET /rules/activity":              {routeGroupRuleStore, "The reactor's recent activity, newest first: `after`, `kind`, `limit`"},
 	"GET /rules/summary":               {routeGroupRuleStore, "Counts, the reactor's state and every rule with its run counts"},
+
+	"GET /background-work": {routeGroupBackgroundWork, "Everything this server does on its own: each built-in job and in-process pass with its switch, job, newest run, settings and problem"},
 }
 
 func init() {
@@ -100,5 +105,5 @@ func init() {
 		}
 		routeDescriptions[pattern] = description
 	}
-	routeGroupsInReadmeOrder = append(routeGroupsInReadmeOrder, routeGroupScheduler, routeGroupRuleStore)
+	routeGroupsInReadmeOrder = append(routeGroupsInReadmeOrder, routeGroupScheduler, routeGroupRuleStore, routeGroupBackgroundWork)
 }

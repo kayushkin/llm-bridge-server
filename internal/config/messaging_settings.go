@@ -10,7 +10,8 @@ import (
 // in the messaging module, gmessages-web-bridge in google_messages_web and
 // the short names in short_names, all of database.postgres_url. Synapse and
 // the mautrix bridges run outside, in Docker; these say where. Each is read
-// once, at start.
+// once, at start; messaging.background_work.enabled is stored, so a change
+// to it applies at the next start.
 const (
 	SettingMessagingSynapseURL                       = "messaging.synapse_url"
 	SettingMessagingMatrixToken                      = "messaging.matrix_token"
@@ -73,8 +74,8 @@ func messagingSettingDefinitions() []servicesettings.Definition {
 			Description: "The access token of the Matrix account the bridges are logged in as, which multichat acts as. Whoever holds it reads and sends as the operator on every bridged platform. Was multichat's MATRIX_TOKEN."},
 		{Key: SettingMessagingOwnerPrincipalID, EnvironmentVariable: "LLMBRIDGE_MESSAGING_OWNER_PRINCIPAL_ID", Kind: wiring, ValueType: text,
 			Description: "The principal whose chat accounts these are: multichat reads and writes the people records and message-store's records as this principal. principal-store's id (principal_000001)."},
-		{Key: SettingMessagingBackgroundWorkEnabled, EnvironmentVariable: "LLMBRIDGE_MESSAGING_BACKGROUND_WORK_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
-			Description: "Whether multichat's background work runs: the sync worker (it logs every message, accepts bridge invites, invites bridge bots and keeps each message a person sends in incoming_messages), the auto-reactor, the bot accounts' Discord connections and the linking passes. Off, the routes answer and the conversation list is kept, and nothing writes to Matrix or connects to Discord; turn it on only once the standalone multichat has stopped, so nothing runs twice."},
+		{Key: SettingMessagingBackgroundWorkEnabled, EnvironmentVariable: "LLMBRIDGE_MESSAGING_BACKGROUND_WORK_ENABLED", Kind: behavior, ValueType: boolean, Editable: true, Default: "false",
+			Description: "Whether multichat's background work runs: the sync worker (it logs every message, accepts bridge invites, invites bridge bots and keeps each message a person sends in incoming_messages), the auto-reactor, the bot accounts' Discord connections and the linking passes. Off, the routes answer and the conversation list is kept, and nothing writes to Matrix or connects to Discord. Off by default, since it needs messaging.synapse_url and the Matrix stack; turning it on is refused while messaging.sending.enabled is off. Read at start: a change applies at the next restart."},
 		{Key: SettingMessagingSendingEnabled, EnvironmentVariable: "LLMBRIDGE_MESSAGING_SENDING_ENABLED", Kind: behavior, ValueType: boolean, Default: "true",
 			Description: "Whether multichat may change anything on Synapse: send a message or file, react, redact, open a room or join one. Off, every such request is refused in this process before it leaves, and the route that asked answers the error; reading conversations and messages still works. Off is for a server that reads the operator's chats beside another that sends, such as a landing rehearsal; background work needs it on."},
 		{Key: SettingMessagingTelegramBridgeDatabasePath, EnvironmentVariable: "LLMBRIDGE_MESSAGING_TELEGRAM_BRIDGE_DATABASE_PATH", Kind: path, ValueType: text,

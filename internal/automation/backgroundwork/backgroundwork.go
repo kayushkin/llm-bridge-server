@@ -70,6 +70,12 @@ type Task struct {
 
 	// Every stored setting the task reads, shown and edited in its row.
 	SettingKeys []string
+
+	// Problem, when set, says why the task cannot work as its row shows on
+	// this server right now, or "" when it can: a setting its run needs is
+	// not set, or something it looked for at start was missing. The view
+	// answers it as the row's problem.
+	Problem func() string
 }
 
 var taskKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)

@@ -100,12 +100,15 @@ func (r *Refresher) watchedLocked() bool {
 }
 
 // Run reads every due provider, then checks again at least every checkEvery or
-// whenever MarkWatched is called, until ctx ends.
-func (r *Refresher) Run(ctx context.Context, checkEvery time.Duration) {
+// whenever MarkWatched is called, until ctx ends. It reads nothing while isOn
+// answers false, which it asks before each check.
+func (r *Refresher) Run(ctx context.Context, checkEvery time.Duration, isOn func() bool) {
 	ticker := time.NewTicker(checkEvery)
 	defer ticker.Stop()
 	for {
-		r.refreshDueProviders(ctx)
+		if isOn() {
+			r.refreshDueProviders(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return

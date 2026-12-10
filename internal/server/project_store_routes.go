@@ -44,18 +44,21 @@ func (s *Server) projectStoreRoute(route func(*projects.Handlers, http.ResponseW
 	}
 }
 
-// RunProjectStoreSessionFiler runs a filing pass, then waits interval, until
-// ctx ends. It is what the scheduler job that calls the standalone store's
-// POST /session-filings/run does, in this process; main starts it only when
-// projects.session_filer.enabled is on. A pass that fails, or fails to
-// judge some session, is logged and the next pass tries again, as the next
-// run of the job would.
-func (s *Server) RunProjectStoreSessionFiler(ctx context.Context, interval time.Duration) {
+// RunProjectStoreSessionFiler waits interval, then runs a filing pass when
+// isOn answers true, until ctx ends. It is what the scheduler job that called
+// the standalone store's POST /session-filings/run did, in this process; main
+// passes projects.session_filer.enabled as isOn, read before each pass. A
+// pass that fails, or fails to judge some session, is logged and the next
+// pass tries again, as the next run of the job would.
+func (s *Server) RunProjectStoreSessionFiler(ctx context.Context, interval time.Duration, isOn func() bool) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(interval):
+		}
+		if !isOn() {
+			continue
 		}
 		handlers := s.projectStore.Load()
 		if handlers == nil || handlers.SessionFiler == nil {

@@ -27,13 +27,18 @@ type Ingester struct {
 	Interval time.Duration
 	// SettleDelay is how long a renamed spool sits before it is read.
 	SettleDelay time.Duration
+	// IsOn is asked before each pass; while it answers false no pass runs and
+	// the spool waits. Nil runs every pass.
+	IsOn func() bool
 }
 
 // Run ingests until ctx ends. A failed pass is logged and tried again.
 func (ingester *Ingester) Run(ctx context.Context) {
 	for {
-		if err := ingester.Pass(ctx); err != nil {
-			log.Printf("ingest %s: %v", ingester.SpoolPath, err)
+		if ingester.IsOn == nil || ingester.IsOn() {
+			if err := ingester.Pass(ctx); err != nil {
+				log.Printf("ingest %s: %v", ingester.SpoolPath, err)
+			}
 		}
 		select {
 		case <-ctx.Done():

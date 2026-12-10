@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/servertasks"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
@@ -301,17 +302,29 @@ func main() {
 	closeAgentsStoreModules := enableAgentsStoreModules(context.Background(), srv, cfg)
 	defer closeAgentsStoreModules()
 
-	// usage-store and eval-store, in Postgres. Their background loops run only
-	// when their settings say so.
-	closeUsageAndEvalStores, err := enableUsageAndEvalStores(context.Background(), cfg, srv, mds)
+	// usage-store and eval-store, in Postgres. Their background loops act
+	// only while their stored switches are on.
+	closeUsageAndEvalStores, spendRefreshProblem, err := enableUsageAndEvalStores(context.Background(), cfg, srv, mds)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
 	defer closeUsageAndEvalStores()
 
+	// Everything this server does on its own, which the scheduler runs as
+	// built-in jobs and GET /background-work describes.
+	backgroundWork, err := servertasks.NewRegistry(servertasks.Dependencies{
+		Settings:               cfg.Settings,
+		HTTPClientToThisServer: srv.HTTPClientToThisServer,
+		PostgresURL:            cfg.PostgresURL,
+		SpendRefreshProblem:    spendRefreshProblem,
+	})
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+
 	// The scheduler and rule-store, in Postgres. Neither runs a job or
-	// decides a rule unless its setting says so.
-	closeAutomation, err := enableAutomation(context.Background(), cfg, srv)
+	// decides a rule while its stored switch is off.
+	closeAutomation, err := enableAutomation(context.Background(), cfg, srv, backgroundWork)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}

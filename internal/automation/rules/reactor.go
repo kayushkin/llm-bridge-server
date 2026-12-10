@@ -48,6 +48,11 @@ type Reactor struct {
 	changed map[string]bool
 	wake    chan struct{}
 	status  ReactorStatus
+
+	// isOn, when set, is read before every decision; while it answers false
+	// the reactor decides nothing and offReason says why. Nil decides.
+	isOn      func() bool
+	offReason string
 }
 
 // ReactorStatus is what GET /health reports about the reactor.
@@ -65,8 +70,9 @@ type ReactorStatus struct {
 	// UnknownFrames counts feed frames of a type this reader does not
 	// handle, by type, so a new frame type upstream is seen, not acted on.
 	UnknownFrames map[string]int `json:"unknown_frames"`
-	// SwitchedOffBecause, when set, says why this process decides nothing:
-	// the reactor does not run, and an activation is not checked.
+	// SwitchedOffBecause, when set, says why this process decides nothing
+	// now: the feed is still followed, but no rule is decided, no sweep runs
+	// and an activation is not checked.
 	SwitchedOffBecause string `json:"switched_off_because,omitempty"`
 }
 
@@ -76,21 +82,36 @@ func NewReactor(store *Store, bridge Sessions, facts SessionFacts, caller Effect
 		changed: map[string]bool{}, wake: make(chan struct{}, 1), status: ReactorStatus{UnknownFrames: map[string]int{}}}
 }
 
-// SwitchOff makes the reactor decide nothing, for reason: Run must then not
-// be called, and CheckRuleInBackground checks nothing. Rules, revisions,
-// activations and runs are still read and written. A process that holds a
-// copy of the rules while another process still decides them must not decide
-// them too.
-func (r *Reactor) SwitchOff(reason string) {
+// SetSwitch makes isOn the switch read before every decision. While it
+// answers false the reactor decides nothing, sweeps nothing and checks no
+// new activation, for offReason; it still follows the feed, so its copies of
+// the sessions are current when it is switched on again. Rules, revisions,
+// activations and runs are still read and written. Call it before Run.
+func (r *Reactor) SetSwitch(isOn func() bool, offReason string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.status.SwitchedOffBecause = reason
+	r.isOn = isOn
+	r.offReason = offReason
+}
+
+// SwitchOff makes the reactor decide nothing, for reason, for good.
+func (r *Reactor) SwitchOff(reason string) {
+	r.SetSwitch(func() bool { return false }, reason)
+}
+
+// switchedOffBecause answers why the reactor decides nothing now, or "".
+func (r *Reactor) switchedOffBecause() string {
+	r.mu.Lock()
+	isOn, offReason := r.isOn, r.offReason
+	r.mu.Unlock()
+	if isOn == nil || isOn() {
+		return ""
+	}
+	return offReason
 }
 
 func (r *Reactor) switchedOff() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.status.SwitchedOffBecause != ""
+	return r.switchedOffBecause() != ""
 }
 
 // Activity returns the reactor's recent activity after seq, newest first.
@@ -100,9 +121,11 @@ func (r *Reactor) Activity(after uint64, kind string, limit int) []Activity {
 
 // Status returns a copy of the reactor's status.
 func (r *Reactor) Status() ReactorStatus {
+	switchedOffBecause := r.switchedOffBecause()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := r.status
+	status.SwitchedOffBecause = switchedOffBecause
 	status.UnknownFrames = make(map[string]int, len(r.status.UnknownFrames))
 	for event, count := range r.status.UnknownFrames {
 		status.UnknownFrames[event] = count
@@ -124,10 +147,8 @@ func (r *Reactor) fail(err error) {
 }
 
 // Run follows the feed, works the changed sessions and sweeps until ctx ends.
+// While the switch is off it only follows the feed.
 func (r *Reactor) Run(ctx context.Context) {
-	if r.switchedOff() {
-		panic("rulestore: Run on a reactor that is switched off")
-	}
 	go r.follow(ctx)
 	go r.work(ctx)
 	ticker := time.NewTicker(r.sweepInterval)
@@ -137,7 +158,7 @@ func (r *Reactor) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if !r.sweeping.TryLock() {
+			if r.switchedOff() || !r.sweeping.TryLock() {
 				continue
 			}
 			if err := r.Sweep(ctx, true); err != nil {
@@ -399,8 +420,13 @@ func statesNamedBy(d Definition) []string {
 	return nil
 }
 
-// decide runs one rule against one subject and records a match.
+// decide runs one rule against one subject and records a match. While the
+// switch is off it decides nothing, so a change seen then is decided at the
+// subject's next change or sweep.
 func (r *Reactor) decide(ctx context.Context, rule ActiveRule, subject Subject, cause string) {
+	if r.switchedOff() {
+		return
+	}
 	triggerKey := subject.TriggerKey()
 	done, err := r.store.HasRun(rule.Revision.ID, subject.Type, subject.ID, triggerKey)
 	if err != nil {

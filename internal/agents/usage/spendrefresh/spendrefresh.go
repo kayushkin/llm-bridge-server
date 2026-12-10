@@ -75,10 +75,14 @@ type AdminHintRecorder interface {
 	SaveAdminHint(provider, hint string)
 }
 
-// Run reads per-key spend now and then every interval until ctx ends. A failed
-// fetch or write is logged and the next one tried.
-func Run(ctx context.Context, store *usage.Store, hints AdminHintRecorder, collector *spend.AnthropicKeyCollector, interval time.Duration) {
+// Run reads per-key spend now and then every interval until ctx ends, each
+// time isOn answers true. A failed fetch or write is logged and the next one
+// tried.
+func Run(ctx context.Context, store *usage.Store, hints AdminHintRecorder, collector *spend.AnthropicKeyCollector, interval time.Duration, isOn func() bool) {
 	refresh := func() {
+		if !isOn() {
+			return
+		}
 		result, err := collector.Fetch()
 		if err != nil {
 			log.Printf("[spend-refresh] anthropic: %v", err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,6 +75,7 @@ func (s *Server) wireServiceSettings() {
 	s.settings.SetValidator(config.SettingOperationsGrantEnforcement, operationroutes.CheckOperationGrantEnforcementValue)
 	s.settings.SetValidator(config.SettingServerName, peers.CheckServerNameValue)
 	s.settings.SetValidator(config.SettingKeepAwakeGraceMinutes, checkKeepAwakeGraceMinutesValue)
+	s.settings.SetValidator(config.SettingMessagingBackgroundWorkEnabled, s.checkMessagingBackgroundWorkValue)
 	s.settings.SetValidator(config.SettingSessionHostHoldMinutes, checkSessionHostHoldMinutesValue)
 	for _, key := range []string{config.SettingSessionMemoryMaximumMegabytes, config.SettingSessionMemorySwapMegabytes, config.SettingSessionMemoryStartMinimumFree, config.SettingUsageDevinUSDPerACU} {
 		s.settings.SetValidator(key, checkZeroOrMoreValue(key))
@@ -103,6 +105,22 @@ func (s *Server) wireServiceSettings() {
 	})
 	s.settings.OnChange(func(string) { s.retuneFromServiceSettings() })
 	s.retuneFromServiceSettings()
+}
+
+// checkMessagingBackgroundWorkValue refuses turning multichat's background work
+// on while messaging.sending.enabled is off: the switch applies at the next
+// start, and multichat refuses to start background work that cannot write to
+// Matrix, which would stop the server starting.
+func (s *Server) checkMessagingBackgroundWorkValue(value string) error {
+	on, err := strconv.ParseBool(value)
+	if err != nil || !on {
+		return nil
+	}
+	if !s.settings.Boolean(config.SettingMessagingSendingEnabled) {
+		return fmt.Errorf("%s is off, and multichat refuses to start background work that cannot write to Matrix, so the next start would fail",
+			config.SettingMessagingSendingEnabled)
+	}
+	return nil
 }
 
 // CheckSettingNamesAnEnabledInstance refuses an instance id harness-store does

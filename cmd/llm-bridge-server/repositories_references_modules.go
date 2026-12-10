@@ -106,19 +106,17 @@ func enableRepositoriesAndReferences(ctx context.Context, cfg *config.Config, sr
 	} else {
 		log.Printf("repo-store: the pull-request sync runs no passes here (%s is off)", config.SettingReposPullRequestSyncEnabled)
 	}
-	if settings.Boolean(config.SettingGitActivityIngestEnabled) {
-		ingester := &gitactivity.Ingester{
-			Store:       workGraph,
-			SpoolPath:   settings.String(config.SettingGitActivitySpoolPath),
-			RepoStore:   gitactivity.RepoStoreModule{Store: repoStore},
-			Interval:    2 * time.Second,
-			SettleDelay: 200 * time.Millisecond,
-		}
-		go ingester.Run(ctx)
-		log.Printf("work-graph-store: ingesting the git hook's spool %s", ingester.SpoolPath)
-	} else {
-		log.Printf("work-graph-store: not reading the git hook's spool (%s is off)", config.SettingGitActivityIngestEnabled)
+	ingester := &gitactivity.Ingester{
+		Store:       workGraph,
+		SpoolPath:   settings.String(config.SettingGitActivitySpoolPath),
+		RepoStore:   gitactivity.RepoStoreModule{Store: repoStore},
+		Interval:    2 * time.Second,
+		SettleDelay: 200 * time.Millisecond,
+		IsOn:        func() bool { return settings.Boolean(config.SettingGitActivityIngestEnabled) },
 	}
+	go ingester.Run(ctx)
+	log.Printf("work-graph-store: ingesting the git hook's spool %s while %s is on (now %t)",
+		ingester.SpoolPath, config.SettingGitActivityIngestEnabled, settings.Boolean(config.SettingGitActivityIngestEnabled))
 
 	// file-store.
 	dataDirectory := settings.String(config.SettingFilesDataDirectory)

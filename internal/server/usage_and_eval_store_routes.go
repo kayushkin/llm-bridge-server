@@ -91,8 +91,9 @@ func (s *Server) ReadUsageStoreLimits(context.Context) (map[string]modelrouting.
 
 // EvalStoreOptions are the eval-store settings the runner takes.
 type EvalStoreOptions struct {
-	// RunsEnabled is evaluations.runs.enabled: off, start and resume answer 503.
-	RunsEnabled              bool
+	// RunsEnabled reads evaluations.runs.enabled each time a run would start
+	// or resume: off, start and resume answer 503.
+	RunsEnabled              func() bool
 	Defaults                 evaluations.RunDefaults
 	OperationPollingInterval time.Duration
 }
@@ -104,15 +105,13 @@ type EvalStoreOptions struct {
 // process as the internal service (evalStoreInThisServer), as the standalone
 // eval-store called them with the service token alone.
 func (s *Server) EnableEvaluations(store *evaluations.Store, options EvalStoreOptions) (*evaluations.Runner, error) {
-	if options.RunsEnabled && options.OperationPollingInterval <= 0 {
+	if options.OperationPollingInterval <= 0 {
 		return nil, fmt.Errorf("eval-store: %s is %s; it must be longer than nothing", config.SettingEvaluationsOperationPollingInterval, options.OperationPollingInterval)
 	}
 	thisServer := evalStoreInThisServer{server: s}
 	bridge := &evaluations.BridgeOperations{Operations: thisServer, PollInterval: options.OperationPollingInterval}
 	runner := evaluations.NewRunner(store, bridge, thisServer, thisServer, options.Defaults)
-	if !options.RunsEnabled {
-		runner.SwitchRunsOff(config.SettingEvaluationsRunsEnabled + " is off on this server")
-	}
+	runner.SetRunsSwitch(options.RunsEnabled, config.SettingEvaluationsRunsEnabled+" is off on this server")
 	routes := http.NewServeMux()
 	evaluations.RegisterHandlers(routes, store, runner, bridge)
 	s.usageAndEvalStores.eval.Store(routes)

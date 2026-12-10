@@ -32,8 +32,10 @@ type Runner struct {
 	usage    UsageReader
 	defaults RunDefaults
 
-	// runsOffReason, when set, says why this process starts no run: StartRun
-	// refuses with ErrRunsOff, and every other route still answers.
+	// runsOn, when set, is read each time a run would start or resume; while
+	// it answers false StartRun refuses with ErrRunsOff, saying runsOffReason,
+	// and every other route still answers. Nil starts runs.
+	runsOn        func() bool
 	runsOffReason string
 
 	mutex   sync.Mutex
@@ -55,9 +57,20 @@ func NewRunner(store *Store, caller ModelCaller, catalog ModelCatalog, usage Usa
 		going: map[string]*goingRun{}, shutdown: shutdown, cancelShutdown: cancel}
 }
 
-// SwitchRunsOff makes the runner refuse to start or resume a run, saying why.
-// Call it before the runner serves a request.
-func (r *Runner) SwitchRunsOff(reason string) { r.runsOffReason = reason }
+// SetRunsSwitch makes isOn the switch read each time a run would start or
+// resume: while it answers false the runner refuses, saying offReason. A run
+// already going is not stopped by it. Call it before the runner serves a
+// request.
+func (r *Runner) SetRunsSwitch(isOn func() bool, offReason string) {
+	r.runsOn = isOn
+	r.runsOffReason = offReason
+}
+
+// SwitchRunsOff makes the runner refuse to start or resume a run, for good,
+// saying why. Call it before the runner serves a request.
+func (r *Runner) SwitchRunsOff(reason string) {
+	r.SetRunsSwitch(func() bool { return false }, reason)
+}
 
 // Close ends every going run without canceling the calls in flight on the
 // bridge: they finish there, and a resumed run collects them by their
@@ -139,7 +152,7 @@ func (r *Runner) CreateRun(ctx context.Context, request NewRun) (*Run, error) {
 // and verdicts that are missing are made. retryFailed also makes again the
 // ones that failed, under a new idempotency key.
 func (r *Runner) StartRun(id string, retryFailed bool) (*Run, error) {
-	if r.runsOffReason != "" {
+	if r.runsOn != nil && !r.runsOn() {
 		return nil, fmt.Errorf("%w: run %s cannot start here: %s", ErrRunsOff, id, r.runsOffReason)
 	}
 	run, err := r.store.GetRun(id)
