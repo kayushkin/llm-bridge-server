@@ -400,9 +400,9 @@ describe('session filings — what the filer left for a person', () => {
 })
 
 describe('noteOrIssuePath', () => {
-  it('sends a todo to the issues store and anything else to noteboard', () => {
-    expect(noteOrIssuePath('/api/noteboard', '/api/kanban', 'todo', 'a/b')).toBe('/api/kanban/api/items/a%2Fb')
-    expect(noteOrIssuePath('/api/noteboard', '/api/kanban', 'note', 'n1')).toBe('/api/noteboard/api/items/n1')
-    expect(noteOrIssuePath('/api/noteboard', '/api/kanban', 'rank', 'r1')).toBe('/api/noteboard/api/items/r1')
+  it('sends a todo to issues and anything else to notes', () => {
+    expect(noteOrIssuePath('/notes', '/issues', 'todo', 'a/b')).toBe('/issues/items/a%2Fb')
+    expect(noteOrIssuePath('/notes', '/issues', 'note', 'n1')).toBe('/notes/items/n1')
+    expect(noteOrIssuePath('/notes', '/issues', 'rank', 'r1')).toBe('/notes/items/r1')
   })
 })
