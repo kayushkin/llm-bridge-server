@@ -23,11 +23,17 @@
 #   LLM_BRIDGE_URL                      e.g. http://localhost:8160
 #   LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN  sent as Authorization: Bearer
 # Tools are <bridge>/tools/tools, the todo (an issue) <bridge>/issues/items
-# and the workspace (a note) <bridge>/notes/items. The scheduler job sources a
-# token file holding both.
-# `codex` must be on PATH. Any failure to reach the bridge or codex
-# exits non-zero, so the scheduler records the run as an error.
+# and the workspace (a note) <bridge>/notes/items. llm-bridge-server sets both
+# when it runs this as its background work task harness_tool_review
+# (internal/automation/backgroundwork/workerprograms), from the folder
+# deploy.sh installs it into.
+# `codex` is an npm package under mise's Node, so the script puts mise's shims
+# first on PATH itself, as update-harness-clis.sh does: the server's own PATH
+# does not carry them. Any failure to reach the bridge or codex exits
+# non-zero, so the scheduler records the run as an error.
 set -euo pipefail
+
+export PATH="$HOME/.local/share/mise/shims:$PATH"
 
 : "${LLM_BRIDGE_URL:?LLM_BRIDGE_URL must be set, e.g. http://localhost:8160}"
 : "${LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN:?LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN must be set: the bridge answers 401 without it}"

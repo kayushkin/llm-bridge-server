@@ -32,6 +32,12 @@
 //
 // Fire-and-forget, like the other curators: no state file, the stores ARE the
 // state. Holding is idempotent, so an already-held task is left alone.
+//
+// llm-bridge-server runs it as its background work task spend_ceiling_guard
+// (internal/automation/backgroundwork/workerprograms), from the folder
+// deploy.sh installs it into, and sets LLM_BRIDGE_URL and
+// LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN (a token the server issued for the task's
+// own principal) itself.
 package main
 
 import (

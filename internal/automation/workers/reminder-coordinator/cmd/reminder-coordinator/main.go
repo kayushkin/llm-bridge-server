@@ -31,6 +31,14 @@
 // always current and always in one place. Chat is the exception channel, not the
 // record. The calendar is opt-in per item (remind.channels), because a calendar
 // full of todos stops being a calendar.
+//
+// llm-bridge-server runs it as its background work task reminder_coordinator
+// (internal/automation/backgroundwork/workerprograms), from the folder
+// deploy.sh installs it into, and sets what it reads to reach the bridge:
+// LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN (a token the server
+// issued for the task's own principal), LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID
+// (scheduler.agent_job_principal_id, for the sessions ask starts) and ASK_BIN
+// (the ask installed beside it).
 package main
 
 import (

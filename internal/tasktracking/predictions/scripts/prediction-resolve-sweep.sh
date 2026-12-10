@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # prediction-resolve-sweep: keep ONE noteboard todo listing the open predictions
-# whose due date has passed. Runs as a scheduler shell job.
+# whose due date has passed. llm-bridge-server runs it as its background work
+# task prediction_resolve_sweep (internal/automation/backgroundwork/
+# workerprograms), from the folder deploy.sh installs it into.
 #
 # Why it exists: a calibration ledger scores resolved rows and nothing else. An
 # open row past its due date scores nothing, so predictions logged and never
@@ -8,16 +10,16 @@
 # put them back in front of the user.
 #
 # This script does NOT remind anyone. It sends no message, opens no session and
-# creates no job. ~/bin/reminder-coordinator (scheduler job 32) is the only thing
-# on this box that nudges the user, and it delivers this todo through the todo's
-# own schedule.remind.nag rule. Never add a cron job that nudges about a todo —
+# creates no job. The reminder coordinator (background work task
+# reminder_coordinator) is the only thing on this box that nudges the user,
+# and it delivers this todo through the todo's own schedule.remind.nag rule. Never add a cron job that nudges about a todo —
 # put the cadence on the todo and let the coordinator deliver it.
 set -euo pipefail
 
 # It reaches both stores through llm-bridge-server: LLM_BRIDGE_URL (e.g.
 # http://localhost:8160) and LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN, the caller's
-# service principal token; the scheduler job sources a token file that holds
-# both. Predictions are /predictions/predictions, and the todo, an issue, is
+# service principal token. The server sets both in the task's environment: its
+# own address, and a token it issued for the task's own service principal. Predictions are /predictions/predictions, and the todo, an issue, is
 # /issues/items.
 : "${LLM_BRIDGE_URL:?prediction-resolve-sweep: LLM_BRIDGE_URL is not set: where llm-bridge-server answers}"
 : "${LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN:?prediction-resolve-sweep: LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN is not set: the bridge answers 401 without it}"
