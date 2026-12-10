@@ -19,8 +19,10 @@ func (s *Server) composeWorkerPrograms() {
 		Store:                  s.store,
 		PrincipalStore:         func() workerprograms.PrincipalStore { return s.principalStore },
 		ServicePrincipalTokens: s.login,
-		ServerURL:              httproutes.PublicBaseURL(s.cfg.ListenAddr),
-		ProgramsDirectory:      s.settings.String(config.SettingBackgroundWorkProgramsDirectory),
+		ServerURL:              func() string { return httproutes.PublicBaseURL(s.cfg.ListenAddr) },
+		ProgramsDirectory: func() string {
+			return s.settings.String(config.SettingBackgroundWorkProgramsDirectory)
+		},
 		StartSessionsAsPrincipalID: func() string {
 			return s.settings.String(config.SettingSchedulerAgentJobPrincipalID)
 		},

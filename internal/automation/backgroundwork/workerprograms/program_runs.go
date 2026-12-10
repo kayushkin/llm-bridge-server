@@ -27,8 +27,9 @@ const (
 // exits non-zero, or is killed when ctx ends, is an error whose text is that
 // output followed by why.
 func (programs *Programs) run(ctx context.Context, program workerProgram) (string, error) {
-	path := filepath.Join(programs.dependencies.ProgramsDirectory, program.fileName)
-	if err := checkProgramIsInstalled(path); err != nil {
+	programsDirectory := programs.dependencies.ProgramsDirectory()
+	path := filepath.Join(programsDirectory, program.fileName)
+	if err := checkProgramIsInstalled(programsDirectory, program.fileName); err != nil {
 		return "", err
 	}
 	startSessionsAs := ""
@@ -43,7 +44,7 @@ func (programs *Programs) run(ctx context.Context, program workerProgram) (strin
 	if err != nil {
 		return "", err
 	}
-	environment := programs.environmentAdditions(program, held.token, startSessionsAs)
+	environment := programs.environmentAdditions(program, programsDirectory, held.token, startSessionsAs)
 	output, err := executor.RunProgramInItsOwnProcessGroup(ctx, path, nil, environment)
 	if err != nil {
 		if output != "" && output[len(output)-1] != '\n' {
@@ -57,27 +58,32 @@ func (programs *Programs) run(ctx context.Context, program workerProgram) (strin
 // environmentAdditions are the NAME=value pairs a run of the program sets:
 // this server's address and the task's token, the principal its sessions run
 // as when it starts any, and the ask beside it when it runs ask.
-func (programs *Programs) environmentAdditions(program workerProgram, token, startSessionsAs string) []string {
+func (programs *Programs) environmentAdditions(program workerProgram, programsDirectory, token, startSessionsAs string) []string {
 	environment := []string{
-		bridgeURLVariable + "=" + programs.dependencies.ServerURL,
+		bridgeURLVariable + "=" + programs.dependencies.ServerURL(),
 		bridgeServicePrincipalTokenVariable + "=" + token,
 	}
 	if program.startsSessions {
 		environment = append(environment, startSessionsAsPrincipalIDVariable+"="+startSessionsAs)
 	}
 	if program.usesAsk {
-		environment = append(environment, askProgramVariable+"="+filepath.Join(programs.dependencies.ProgramsDirectory, askProgramFileName))
+		environment = append(environment, askProgramVariable+"="+filepath.Join(programsDirectory, askProgramFileName))
 	}
 	return environment
 }
 
 // checkProgramIsInstalled refuses a run whose program is not an executable
-// file, naming the folder and the setting, before any token is issued for it.
-func checkProgramIsInstalled(path string) error {
+// file in an absolute folder, naming the folder and the setting, before any
+// token is issued for it.
+func checkProgramIsInstalled(programsDirectory, fileName string) error {
+	if !filepath.IsAbs(programsDirectory) {
+		return fmt.Errorf("%s is %q, not an absolute path, so %s cannot be found", config.SettingBackgroundWorkProgramsDirectory, programsDirectory, fileName)
+	}
+	path := filepath.Join(programsDirectory, fileName)
 	information, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s is not installed: %s holds no %s. deploy.sh installs it there; %s names another folder",
-			filepath.Base(path), filepath.Dir(path), filepath.Base(path), config.SettingBackgroundWorkProgramsDirectory)
+			fileName, programsDirectory, fileName, config.SettingBackgroundWorkProgramsDirectory)
 	}
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
@@ -97,7 +103,7 @@ func (programs *Programs) Problem(taskKey string) string {
 	if !known {
 		return fmt.Sprintf("%q is no worker program's task", taskKey)
 	}
-	if err := checkProgramIsInstalled(filepath.Join(programs.dependencies.ProgramsDirectory, program.fileName)); err != nil {
+	if err := checkProgramIsInstalled(programs.dependencies.ProgramsDirectory(), program.fileName); err != nil {
 		return err.Error()
 	}
 	if program.startsSessions && programs.dependencies.StartSessionsAsPrincipalID() == "" {

@@ -10,7 +10,6 @@ package workerprograms
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -35,12 +34,12 @@ type Dependencies struct {
 	// ServicePrincipalTokens issues the token a run carries, and checks a
 	// principal an administrator names for a task.
 	ServicePrincipalTokens ServicePrincipalTokenIssuer
-	// ServerURL is this server's own address, httproutes.PublicBaseURL of
-	// its listen address: LLM_BRIDGE_URL in every run.
-	ServerURL string
-	// ProgramsDirectory is background_work.programs_directory, the folder
-	// deploy.sh installs the programs into.
-	ProgramsDirectory string
+	// ServerURL answers this server's own address, httproutes.PublicBaseURL
+	// of its listen address: LLM_BRIDGE_URL in every run.
+	ServerURL func() string
+	// ProgramsDirectory answers background_work.programs_directory, the
+	// folder deploy.sh installs the programs into, read at each run.
+	ProgramsDirectory func() string
 	// StartSessionsAsPrincipalID answers scheduler.agent_job_principal_id,
 	// read at each run of a task whose program starts sessions.
 	StartSessionsAsPrincipalID func() string
@@ -131,19 +130,19 @@ var workerProgramsInPageOrder = []workerProgram{
 	},
 }
 
-// New checks the dependencies and answers the tasks' holder.
+// New checks the dependencies and answers the tasks' holder. A server a
+// test builds by hand may have no store; a run or a call that needs one then
+// fails, naming it.
 func New(dependencies Dependencies) (*Programs, error) {
 	switch {
-	case dependencies.Store == nil:
-		return nil, fmt.Errorf("workerprograms: no store")
 	case dependencies.PrincipalStore == nil:
 		return nil, fmt.Errorf("workerprograms: no principal store")
 	case dependencies.ServicePrincipalTokens == nil:
 		return nil, fmt.Errorf("workerprograms: nothing issues service principal tokens")
-	case dependencies.ServerURL == "":
-		return nil, fmt.Errorf("workerprograms: no server URL")
-	case !filepath.IsAbs(dependencies.ProgramsDirectory):
-		return nil, fmt.Errorf("workerprograms: %s is %q, not an absolute path", config.SettingBackgroundWorkProgramsDirectory, dependencies.ProgramsDirectory)
+	case dependencies.ServerURL == nil:
+		return nil, fmt.Errorf("workerprograms: nothing answers this server's URL")
+	case dependencies.ProgramsDirectory == nil:
+		return nil, fmt.Errorf("workerprograms: nothing answers %s", config.SettingBackgroundWorkProgramsDirectory)
 	case dependencies.StartSessionsAsPrincipalID == nil:
 		return nil, fmt.Errorf("workerprograms: nothing answers %s", config.SettingSchedulerAgentJobPrincipalID)
 	case dependencies.ProcessStartedAt.IsZero():

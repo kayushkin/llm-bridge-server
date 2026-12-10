@@ -70,8 +70,8 @@ func (f *fixture) programsStartedAt(t *testing.T, startedAt time.Time) *Programs
 		Store:                      f.store,
 		PrincipalStore:             func() PrincipalStore { return f.principals },
 		ServicePrincipalTokens:     tokenIssuer,
-		ServerURL:                  testServerURL,
-		ProgramsDirectory:          f.programsDirectory,
+		ServerURL:                  func() string { return testServerURL },
+		ProgramsDirectory:          func() string { return f.programsDirectory },
 		StartSessionsAsPrincipalID: func() string { return f.startSessionsAs },
 		ProcessStartedAt:           startedAt,
 	})

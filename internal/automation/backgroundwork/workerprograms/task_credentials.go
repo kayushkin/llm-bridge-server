@@ -12,11 +12,18 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 )
 
+// errNoStore is every call that needs the bridge core store on a server
+// built without one.
+var errNoStore = errors.New("background work: this server has no bridge core store, which keeps each task's principal and tokens")
+
 // tokenForRun answers the token a run of the task carries, making the
 // task's principal first when it has none. A task holds one token per
 // process, issued at its first run; a token an administrator revoked since
 // is replaced by a new one.
 func (programs *Programs) tokenForRun(ctx context.Context, taskKey string) (heldToken, error) {
+	if programs.dependencies.Store == nil {
+		return heldToken{}, errNoStore
+	}
 	programs.credentialsMutex.Lock()
 	defer programs.credentialsMutex.Unlock()
 	principalID, err := programs.principalOfTask(ctx, taskKey)
@@ -109,6 +116,9 @@ func (programs *Programs) makeTaskPrincipal(ctx context.Context, taskKey string)
 // calls it at start; a token only ever lived in that process's memory, so
 // none of them can be used by anything now.
 func (programs *Programs) RevokeTokensIssuedBeforeThisStart() error {
+	if programs.dependencies.Store == nil {
+		return errNoStore
+	}
 	revoked, err := programs.dependencies.Store.RevokeBackgroundWorkTokensIssuedBefore(programs.dependencies.ProcessStartedAt,
 		"the server process that held it in memory has ended")
 	if err != nil {

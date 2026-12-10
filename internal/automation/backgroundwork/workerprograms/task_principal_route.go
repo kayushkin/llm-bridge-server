@@ -73,6 +73,9 @@ func (programs *Programs) HandleSetTaskPrincipal(w http.ResponseWriter, r *http.
 // recordTaskPrincipal records the task's principal and revokes the token
 // held for a former one, so no run carries it again.
 func (programs *Programs) recordTaskPrincipal(taskKey, principalID, administratorID string) (store.BackgroundWorkPrincipal, error) {
+	if programs.dependencies.Store == nil {
+		return store.BackgroundWorkPrincipal{}, errNoStore
+	}
 	programs.credentialsMutex.Lock()
 	defer programs.credentialsMutex.Unlock()
 	former, hadOne, err := programs.dependencies.Store.BackgroundWorkPrincipalOf(taskKey)
