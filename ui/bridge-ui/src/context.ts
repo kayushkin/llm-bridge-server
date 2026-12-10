@@ -68,6 +68,12 @@ export interface BridgeRoutes {
    *  model-store role, and each role's ordered model list, editable. Needs
    *  `modelsBasePath`. */
   models: string
+  /** Everything the server does on its own: its built-in scheduler jobs and
+   *  the passes that run inside it, each with its switch, schedule, newest run
+   *  and the model roles it calls. Backed by llm-bridge-server's
+   *  `GET /background-work`; writes go to the scheduler's job routes
+   *  (`schedulerBasePath`) and the bridge's `PUT /settings/{key}`. */
+  backgroundWork: string
   /** The orchestrator's full review surface (WAL, prior versions, filters), linked
    *  from the sidebar's Orchestrator row and the in-chat orchestrator pane. */
   orchestrator: string
@@ -140,6 +146,7 @@ export const DEFAULT_BRIDGE_ROUTES: BridgeRoutes = {
   effectiveConfig: '/effective-config',
   serviceSettings: '/service-settings',
   models: '/models',
+  backgroundWork: '/background-work',
   hooks: '/hooks',
   orchestrator: '/orchestrator',
   card: '/card',
