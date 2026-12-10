@@ -65,7 +65,7 @@ var usageAndEvalStoreRouteDescriptions = map[string]routeDescription{
 	"GET /usage/api/usage/limits":                                 {routeGroupUsageStore, "The latest limits snapshot of `anthropic` and `codex`, each with `stale_after`"},
 	"GET /usage/api/usage/limits/{provider}":                      {routeGroupUsageStore, "One provider's latest limits snapshot; 404 when it has none"},
 	"GET /usage/api/usage/limits/{provider}/history":              {routeGroupUsageStore, "One provider's snapshot rows, oldest first: `window`, `since`, `until`, `limit`"},
-	"POST /usage/api/usage/limits/refresh":                        {routeGroupUsageStore, "Read `?provider=anthropic|codex` now and keep the snapshot"},
+	"POST /usage/api/usage/limits/refresh":                        {routeGroupUsageStore, "Read `?provider=anthropic|codex|devin` now and keep the snapshot"},
 	"POST /usage/api/usage/limits/watch":                          {routeGroupUsageStore, "The usage page is open: read limits on the watched interval for a while. 204"},
 	"GET /usage/api/usage/spend/keys":                             {routeGroupUsageStore, "Each account's API keys with their 24h, 7d and 30d spend, top-ups and remaining credit"},
 	"GET /usage/api/usage/spend/keys/{provider}/{api_key_id}/raw": {routeGroupUsageStore, "The provider's last answer about one key, as it came"},
