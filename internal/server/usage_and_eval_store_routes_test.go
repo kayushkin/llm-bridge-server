@@ -34,7 +34,7 @@ func enableUsageStoreOnTestDatabase(t *testing.T, server *Server) *usage.Store {
 		t.Fatal(err)
 	}
 	store := usage.New(postgrestest.NewDatabase(t, module).Open(module))
-	server.EnableUsage(usagestorehttpapi.New(store, nil, nil, nil, limitsWatchedNowhere{}, 45*time.Minute, usagestorehttpapi.SpendCollectors{}))
+	server.EnableUsage(usagestorehttpapi.New(store, nil, nil, nil, nil, limitsWatchedNowhere{}, 45*time.Minute, usagestorehttpapi.SpendCollectors{}))
 	return store
 }
 

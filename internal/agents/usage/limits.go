@@ -14,15 +14,22 @@ import (
 //   - Codex app-server rate limits (usedPercent 0-100, windowDurationMins, resetsAt unix sec)
 //
 // Both shapes are normalized here. ResetsAt is always unix seconds.
+//
+// Used, Limit and Unit are set for a window the provider counts in units
+// (Devin: ACUs used of the billing cycle's limit); UsedPercent is then
+// Used / Limit. A window reported as a percent alone leaves them unset.
 type LimitWindow struct {
-	UsedPercent   float64 `json:"used_percent"`
-	WindowMinutes *int64  `json:"window_minutes,omitempty"`
-	ResetsAt      *int64  `json:"resets_at,omitempty"` // unix seconds
+	UsedPercent   float64  `json:"used_percent"`
+	WindowMinutes *int64   `json:"window_minutes,omitempty"`
+	ResetsAt      *int64   `json:"resets_at,omitempty"` // unix seconds
+	Used          *float64 `json:"used,omitempty"`
+	Limit         *float64 `json:"limit,omitempty"`
+	Unit          string   `json:"unit,omitempty"`
 }
 
 // ProviderLimits is the latest snapshot for one provider.
 type ProviderLimits struct {
-	Provider   string                  `json:"provider"`              // "anthropic", "codex"
+	Provider   string                  `json:"provider"`              // "anthropic", "codex", "devin"
 	PlanType   string                  `json:"plan_type,omitempty"`   // "max", "plus", etc.
 	Tier       string                  `json:"tier,omitempty"`        // anthropic rate_limit_tier
 	Windows    map[string]*LimitWindow `json:"windows"`               // keyed by window name
@@ -57,8 +64,9 @@ func (s *Store) SaveLimits(p ProviderLimits, rawJSON []byte) error {
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO limit_snapshots
-			(snapshot_at, provider, window_key, used_percent, window_minutes, resets_at, plan_type, tier, source, raw_json)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			(snapshot_at, provider, window_key, used_percent, window_minutes, resets_at, plan_type, tier, source, raw_json,
+			 used_amount, limit_amount, unit)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''))
 	`)
 	if err != nil {
 		return err
@@ -73,6 +81,7 @@ func (s *Store) SaveLimits(p ProviderLimits, rawJSON []byte) error {
 		if _, err := stmt.Exec(
 			p.SnapshotAt, p.Provider, key, win.UsedPercent,
 			win.WindowMinutes, win.ResetsAt, p.PlanType, p.Tier, p.Source, rawStr,
+			win.Used, win.Limit, win.Unit,
 		); err != nil {
 			return err
 		}
@@ -97,7 +106,8 @@ func (s *Store) LatestLimits(provider string) (*ProviderLimits, error) {
 	snapAt := newest.Int64
 
 	rows, err := s.db.Query(`
-		SELECT window_key, used_percent, window_minutes, resets_at, plan_type, tier, source
+		SELECT window_key, used_percent, window_minutes, resets_at, plan_type, tier, source,
+		       used_amount, limit_amount, COALESCE(unit, '')
 		FROM limit_snapshots WHERE provider = $1 AND snapshot_at = $2
 		ORDER BY window_key
 	`, provider, snapAt)
@@ -115,11 +125,19 @@ func (s *Store) LatestLimits(provider string) (*ProviderLimits, error) {
 			resets     sql.NullInt64
 			plan, tier sql.NullString
 			source     string
+			used, lim  sql.NullFloat64
+			unit       string
 		)
-		if err := rows.Scan(&key, &usedPct, &winMin, &resets, &plan, &tier, &source); err != nil {
+		if err := rows.Scan(&key, &usedPct, &winMin, &resets, &plan, &tier, &source, &used, &lim, &unit); err != nil {
 			return nil, err
 		}
-		w := &LimitWindow{UsedPercent: usedPct}
+		w := &LimitWindow{UsedPercent: usedPct, Unit: unit}
+		if used.Valid {
+			w.Used = &used.Float64
+		}
+		if lim.Valid {
+			w.Limit = &lim.Float64
+		}
 		if winMin.Valid {
 			v := winMin.Int64
 			w.WindowMinutes = &v

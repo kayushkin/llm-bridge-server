@@ -13,6 +13,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/anthropic"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/codex"
+	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/devin"
 	usagestorehttpapi "github.com/kayushkin/llm-bridge-server/internal/agents/usage/httpapi"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/limitsrefresh"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/spendrefresh"
@@ -104,12 +105,22 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 		log.Printf("usage-store: ERROR: codex limits are off: %v", err)
 		codexLimits = nil
 	}
+	var devinLimits *devin.Reader
+	if directory := settings.String(config.SettingUsageDevinStatusDirectory); directory == "" {
+		log.Printf("usage-store: devin limits are off: %s is not set", config.SettingUsageDevinStatusDirectory)
+	} else {
+		devinLimits = &devin.Reader{Directory: directory}
+	}
 	providers := []limitsrefresh.Provider{{
 		Name:  "anthropic",
 		Fetch: func(context.Context) (*usage.ProviderLimits, []byte, error) { return anthropicLimits.Fetch() },
 	}}
 	if codexLimits != nil {
 		providers = append(providers, limitsrefresh.Provider{Name: "codex", Fetch: codexLimits.Read})
+	}
+	if devinLimits != nil {
+		providers = append(providers, limitsrefresh.Provider{Name: "devin",
+			Fetch: func(context.Context) (*usage.ProviderLimits, []byte, error) { return devinLimits.Read() }})
 	}
 	limitsRefresher := limitsrefresh.New(limitsrefresh.Intervals{Idle: idleInterval, Watched: watchedInterval, WatcherExpiry: watcherExpiry},
 		usageStore.SaveLimits, providers)
@@ -135,12 +146,12 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 		}
 	}
 
-	usageHandlers := usagestorehttpapi.New(usageStore, modelStoreTokenUsage{models: models}, anthropicLimits, codexLimits, limitsRefresher,
+	usageHandlers := usagestorehttpapi.New(usageStore, modelStoreTokenUsage{models: models}, anthropicLimits, codexLimits, devinLimits, limitsRefresher,
 		time.Duration(limitsStaleAfterIdleIntervals)*idleInterval, collectors)
 	srv.EnableUsage(usageHandlers)
 	if settings.Boolean(config.SettingUsageLimitsRefreshEnabled) {
 		go limitsRefresher.Run(loops, limitsRefreshCheckEvery)
-		log.Printf("usage-store: reading limits every %s, every %s while the usage page is open (codex: %t)", idleInterval, watchedInterval, codexLimits != nil)
+		log.Printf("usage-store: reading limits every %s, every %s while the usage page is open (codex: %t, devin: %t)", idleInterval, watchedInterval, codexLimits != nil, devinLimits != nil)
 	} else {
 		log.Printf("usage-store: %s is off, so this server reads no limits and they go stale", config.SettingUsageLimitsRefreshEnabled)
 	}

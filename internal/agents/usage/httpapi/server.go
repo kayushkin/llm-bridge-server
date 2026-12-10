@@ -17,6 +17,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/anthropic"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/boundedtext"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/codex"
+	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/devin"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/spend"
 )
 
@@ -26,6 +27,7 @@ type Server struct {
 	tokenUsage     TokenUsageReader
 	anthropic      *anthropic.Collector
 	codex          *codex.Reader
+	devin          *devin.Reader
 	limitsWatch    LimitsWatch
 	limitsStaleAge time.Duration
 	spendAnthropic *spend.AnthropicKeyCollector // nil when no admin key was discovered
@@ -68,13 +70,15 @@ type SpendCollectors struct {
 }
 
 // New builds the server. limitsStaleAge is how old a limits snapshot may be
-// before responses mark it stale. cx is nil when codex limits are off.
-func New(s *usage.Store, tokenUsage TokenUsageReader, ant *anthropic.Collector, cx *codex.Reader, limitsWatch LimitsWatch, limitsStaleAge time.Duration, sc SpendCollectors) *Server {
+// before responses mark it stale. cx is nil when codex limits are off, and
+// devinReader when Devin's are.
+func New(s *usage.Store, tokenUsage TokenUsageReader, ant *anthropic.Collector, cx *codex.Reader, devinReader *devin.Reader, limitsWatch LimitsWatch, limitsStaleAge time.Duration, sc SpendCollectors) *Server {
 	srv := &Server{
 		store:          s,
 		tokenUsage:     tokenUsage,
 		anthropic:      ant,
 		codex:          cx,
+		devin:          devinReader,
 		limitsWatch:    limitsWatch,
 		limitsStaleAge: limitsStaleAge,
 		spendAnthropic: sc.Anthropic,
@@ -176,7 +180,7 @@ func (s *Server) handleLimits(w http.ResponseWriter, r *http.Request) {
 // the answer of GET /api/usage/limits. A provider with no snapshot is nil.
 func (s *Server) LatestLimits() (map[string]*usage.ProviderLimits, error) {
 	out := map[string]*usage.ProviderLimits{}
-	for _, p := range []string{"anthropic", "codex"} {
+	for _, p := range []string{"anthropic", "codex", "devin"} {
 		snap, err := s.store.LatestLimits(p)
 		if err != nil {
 			return nil, fmt.Errorf("latest %s: %w", p, err)
@@ -269,6 +273,21 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		snap, raw, err := s.codex.Read(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err)
+			return
+		}
+		if err := s.store.SaveLimits(*snap, raw); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, snap)
+	case "devin":
+		if s.devin == nil {
+			writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("devin limits are off: usage.devin_status_directory is not set"))
+			return
+		}
+		snap, raw, err := s.devin.Read()
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, err)
 			return

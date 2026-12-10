@@ -19,7 +19,7 @@ import (
 func newSpendServer(t *testing.T) (*Server, *usage.Store) {
 	t.Helper()
 	store := newTestUsageStore(t)
-	return New(store, nil, nil, nil, nil, time.Hour, SpendCollectors{}), store
+	return New(store, nil, nil, nil, nil, nil, time.Hour, SpendCollectors{}), store
 }
 
 // newConfiguredSpendServer carries a non-nil Anthropic collector, which is the
@@ -28,7 +28,7 @@ func newConfiguredSpendServer(t *testing.T) (*Server, *usage.Store) {
 	t.Helper()
 	store := newTestUsageStore(t)
 	collectors := SpendCollectors{Anthropic: &spend.AnthropicKeyCollector{}}
-	return New(store, nil, nil, nil, nil, time.Hour, collectors), store
+	return New(store, nil, nil, nil, nil, nil, time.Hour, collectors), store
 }
 
 func daysAgoDate(n int) string {

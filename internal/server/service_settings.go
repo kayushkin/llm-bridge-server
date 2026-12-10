@@ -75,7 +75,7 @@ func (s *Server) wireServiceSettings() {
 	s.settings.SetValidator(config.SettingServerName, peers.CheckServerNameValue)
 	s.settings.SetValidator(config.SettingKeepAwakeGraceMinutes, checkKeepAwakeGraceMinutesValue)
 	s.settings.SetValidator(config.SettingSessionHostHoldMinutes, checkSessionHostHoldMinutesValue)
-	for _, key := range []string{config.SettingSessionMemoryMaximumMegabytes, config.SettingSessionMemorySwapMegabytes, config.SettingSessionMemoryStartMinimumFree} {
+	for _, key := range []string{config.SettingSessionMemoryMaximumMegabytes, config.SettingSessionMemorySwapMegabytes, config.SettingSessionMemoryStartMinimumFree, config.SettingUsageDevinUSDPerACU} {
 		s.settings.SetValidator(key, checkZeroOrMoreValue(key))
 	}
 	// Read at each local spawn, so a change applies to the next process.

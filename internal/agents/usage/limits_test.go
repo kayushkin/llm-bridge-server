@@ -85,3 +85,27 @@ func TestHistoryLimitsListsTheWindowsOfOneReadingByName(t *testing.T) {
 		}
 	}
 }
+
+func TestLatestLimitsKeepsAWindowCountedInUnits(t *testing.T) {
+	s := newTestStore(t)
+	used, limit := 34.5, 1200.0
+	if err := s.SaveLimits(ProviderLimits{Provider: "devin", SnapshotAt: 100, Source: "devin-cli-cache",
+		Windows: map[string]*LimitWindow{"cycle": {UsedPercent: 2.875, Used: &used, Limit: &limit, Unit: "ACU"}}}, nil); err != nil {
+		t.Fatalf("SaveLimits: %v", err)
+	}
+	latest, err := s.LatestLimits("devin")
+	if err != nil {
+		t.Fatalf("LatestLimits: %v", err)
+	}
+	window := latest.Windows["cycle"]
+	if window.Used == nil || *window.Used != 34.5 || window.Limit == nil || *window.Limit != 1200 || window.Unit != "ACU" {
+		t.Fatalf("cycle window = %+v; want 34.5 of 1200 ACU", window)
+	}
+	if err := s.SaveLimits(ProviderLimits{Provider: "anthropic", SnapshotAt: 100, Source: "api",
+		Windows: map[string]*LimitWindow{"five_hour": {UsedPercent: 10}}}, nil); err != nil {
+		t.Fatalf("SaveLimits: %v", err)
+	}
+	if percentOnly, err := s.LatestLimits("anthropic"); err != nil || percentOnly.Windows["five_hour"].Used != nil || percentOnly.Windows["five_hour"].Unit != "" {
+		t.Fatalf("a percent-only window came back with amounts: %+v, %v", percentOnly, err)
+	}
+}

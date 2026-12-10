@@ -95,7 +95,10 @@ type Config struct {
 	// first start each key exists; the stored row decides after.
 	FileStoreMaximumFileBytes   int
 	FileStoreInlineContentTypes []string
-	ImagesDir                   string
+	// DevinUSDPerACU seeds usage.devin.usd_per_acu the first start the key
+	// exists, when set; the stored row decides after.
+	DevinUSDPerACU float64
+	ImagesDir      string
 	// SessionFilesDir is where a file shared into a session is copied for its
 	// agent to read: <dir>/<session id>/<file id>/<filename>.
 	SessionFilesDir string
@@ -505,6 +508,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		PeerAttachmentsMaximumTotalBytes:              settings.Integer(SettingPeerAttachmentsMaximumTotalBytes),
 		FileStoreMaximumFileBytes:                     settings.Integer(SettingFilesMaximumFileBytes),
 		FileStoreInlineContentTypes:                   settings.StringList(SettingFilesInlineContentTypes),
+		DevinUSDPerACU:                                settings.Decimal(SettingUsageDevinUSDPerACU),
 	}
 	cfg.SessionMemory = SessionMemorySettings{
 		MaximumMegabytes:          settings.Integer(SettingSessionMemoryMaximumMegabytes),

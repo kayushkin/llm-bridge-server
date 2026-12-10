@@ -458,6 +458,9 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	if len(c.FileStoreInlineContentTypes) > 0 {
 		seeds[SettingFilesInlineContentTypes] = strings.Join(c.FileStoreInlineContentTypes, ",")
 	}
+	if c.DevinUSDPerACU > 0 {
+		seeds[SettingUsageDevinUSDPerACU] = strconv.FormatFloat(c.DevinUSDPerACU, 'f', -1, 64)
+	}
 	if c.PeerAttachmentsMaximumTotalBytes > 0 {
 		seeds[SettingPeerAttachmentsMaximumTotalBytes] = strconv.Itoa(c.PeerAttachmentsMaximumTotalBytes)
 	}

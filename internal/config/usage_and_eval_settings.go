@@ -7,7 +7,8 @@ import (
 
 // The settings of usage-store and eval-store, which run in this process from
 // their Postgres modules. Read them through cfg.Settings with these keys. Each
-// is read once, at start.
+// is read once, at start, but usage.devin.usd_per_acu, which only the usage
+// page reads.
 const (
 	SettingUsageLimitsRefreshEnabled         = "usage.limits_refresh.enabled"
 	SettingUsageLimitsRefreshIdleInterval    = "usage.limits_refresh.idle_interval"
@@ -17,6 +18,8 @@ const (
 	SettingUsageCodexTimeout                 = "usage.codex_timeout"
 	SettingUsageSpendRefreshEnabled          = "usage.spend_refresh.enabled"
 	SettingUsageSpendRefreshInterval         = "usage.spend_refresh.interval"
+	SettingUsageDevinStatusDirectory         = "usage.devin_status_directory"
+	SettingUsageDevinUSDPerACU               = "usage.devin.usd_per_acu"
 
 	SettingEvaluationsRunsEnabled              = "evaluations.runs.enabled"
 	SettingEvaluationsOrganizationID           = "evaluations.organization_id"
@@ -37,6 +40,8 @@ func usageAndEvalSettingDefinitions() []servicesettings.Definition {
 		boolean  = msg.ServiceSettingValueTypeBoolean
 		duration = msg.ServiceSettingValueTypeDuration
 		integer  = msg.ServiceSettingValueTypeInteger
+		decimal  = msg.ServiceSettingValueTypeDecimal
+		path     = msg.ServiceSettingKindPath
 	)
 	return []servicesettings.Definition{
 		{Key: SettingUsageLimitsRefreshEnabled, EnvironmentVariable: "LLMBRIDGE_USAGE_LIMITS_REFRESH_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
@@ -55,6 +60,10 @@ func usageAndEvalSettingDefinitions() []servicesettings.Definition {
 			Description: "Read what each Anthropic API key cost into usage-store in this server, every usage.spend_refresh.interval. It finds the admin key among auth-store's Anthropic credentials at start, with auth_store.url and auth_store.token, and every resolve shows in auth-store's audit trail. Off by default, while the standalone usage-store still reads it. Read at start."},
 		{Key: SettingUsageSpendRefreshInterval, EnvironmentVariable: "LLMBRIDGE_USAGE_SPEND_REFRESH_INTERVAL", Kind: behavior, ValueType: duration, Default: "1h",
 			Description: "How long the spend refresher waits between reads of per-key spend. Read at start."},
+		{Key: SettingUsageDevinStatusDirectory, EnvironmentVariable: "LLMBRIDGE_USAGE_DEVIN_STATUS_DIRECTORY", Kind: path, ValueType: text,
+			Description: "The Devin CLI's cache folder (~/.cache/devin/cli for the user it runs as), where it keeps the account status it fetches each time it starts a session. The limits refresher reads the billing cycle's ACUs used and the ACU limit from the newest user_status file there, as of when the CLI fetched it. Empty switches Devin limits off. Read at start."},
+		{Key: SettingUsageDevinUSDPerACU, EnvironmentVariable: "LLMBRIDGE_USAGE_DEVIN_USD_PER_ACU", Kind: behavior, ValueType: decimal, Editable: true,
+			Description: "What one Devin ACU costs this account, in dollars. Devin reports a session's cost in ACUs only; the usage page multiplies by this to show dollars, and divides another harness's dollars by it to show ACUs, each marked as converted. Empty or 0 shows ACUs with no dollars. Read by the usage page each time it loads."},
 
 		{Key: SettingEvaluationsRunsEnabled, EnvironmentVariable: "LLMBRIDGE_EVALUATIONS_RUNS_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
 			Description: "Carry out eval-store runs in this server: POST /evaluations/runs/{id}/start and /resume make their model calls as llm.completion operations here. Off, both answer 503 and every other eval-store route still answers. Off by default, while the standalone eval-store still runs them; runs belong to bridge-worker once it exists. On, a run this server left going when it last stopped is marked interrupted at start. Read at start."},

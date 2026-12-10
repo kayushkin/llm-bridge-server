@@ -43,7 +43,7 @@ func captureLog(t *testing.T) *bytes.Buffer {
 func unreadableSpendServer(t *testing.T) *Server {
 	t.Helper()
 	store, pool := newTestUsageStoreAndPool(t)
-	srv := New(store, nil, nil, nil, nil, time.Hour, SpendCollectors{})
+	srv := New(store, nil, nil, nil, nil, nil, time.Hour, SpendCollectors{})
 	saveMeta(t, store, "anthropic", "k1", "primary")
 	saveSpend(t, store, "anthropic", "k1", daysAgoDate(0), 250)
 	if err := pool.Close(); err != nil {
