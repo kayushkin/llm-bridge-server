@@ -191,41 +191,17 @@ Requires API keys via environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY, 
 
 			providers := args
 			if len(providers) == 0 {
-				providers = []string{"anthropic", "openai", "google"}
+				providers = ms.SyncableProviders
 			}
-
-			envVars := map[string]string{
-				"anthropic": "ANTHROPIC_API_KEY",
-				"openai":    "OPENAI_API_KEY",
-				"google":    "GOOGLE_API_KEY",
-			}
-
-			authStore := ms.DefaultAuthProfileStore()
-
-			for _, p := range providers {
-				envName, ok := envVars[p]
-				if !ok {
-					fmt.Printf("%-10s skipped (no sync support)\n", p)
-					continue
+			for _, result := range store.SyncProviders(providers, ms.DefaultAuthProfileStore()) {
+				switch {
+				case result.SkippedBecause != "":
+					fmt.Printf("%-10s skipped (%s)\n", result.Provider, result.SkippedBecause)
+				case result.Error != "":
+					fmt.Printf("%-10s error: %s\n", result.Provider, result.Error)
+				default:
+					fmt.Printf("%-10s +%d added, %d updated\n", result.Provider, len(result.AddedModelIDs), result.UpdatedCount)
 				}
-				// Try env var first, then aiauth
-				key := os.Getenv(envName)
-				if key == "" {
-					resolved, err := authStore.ResolveKey(p)
-					if err == nil && resolved != "" {
-						key = resolved
-					}
-				}
-				if key == "" {
-					fmt.Printf("%-10s skipped (no credentials: set %s or add aiauth profile)\n", p, envName)
-					continue
-				}
-				result, err := store.SyncProvider(p, key)
-				if err != nil {
-					fmt.Printf("%-10s error: %v\n", p, err)
-					continue
-				}
-				fmt.Printf("%-10s +%d added, %d updated\n", p, result.Added, result.Updated)
 			}
 			return nil
 		},

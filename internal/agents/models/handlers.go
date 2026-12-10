@@ -12,6 +12,9 @@ import (
 //
 //	GET  /api/models               all models with health, by priority then id
 //	POST /api/models/toggle        {"model": "<id>", "enabled": bool}
+//	POST /api/models/cost          {"model": "<id>", "input_cost": n, "output_cost": n}, per million tokens
+//	POST /api/models/priority      {"model": "<id>", "priority": n}
+//	POST /api/sync                 {"providers": [...]} reads each provider's live list, as `ms sync`
 //	GET  /api/roles                {"roles":{"best":…}, "models":{"best":[…]}, "canonical":[…]}
 //	POST /api/roles                {"role":…,"model":…} makes that the first model and keeps
 //	                               the fallbacks; {"role":…,"models":[…]} replaces the whole list
@@ -27,10 +30,104 @@ import (
 // read why they are gone rather than a 404 that looks like a wrong address.
 type Handlers struct {
 	store *Store
+	// providerKeys finds each provider's key for a sync: its environment
+	// variable, then the aiauth profiles. Read at each sync, so a key added
+	// since is used.
+	providerKeys func() *AuthProfileStore
 }
 
 // NewHandlers returns the route handlers over store.
-func NewHandlers(store *Store) *Handlers { return &Handlers{store: store} }
+func NewHandlers(store *Store) *Handlers {
+	return &Handlers{store: store, providerKeys: DefaultAuthProfileStore}
+}
+
+// decodeStrictBody reads a JSON body into target, refusing a field target
+// does not have, and answers 400 itself when it cannot.
+func decodeStrictBody(w http.ResponseWriter, r *http.Request, target any) bool {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		httpError(w, "invalid body: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+// modelCostChange is the body of POST /api/models/cost.
+type modelCostChange struct {
+	Model      string   `json:"model"`
+	InputCost  *float64 `json:"input_cost"`
+	OutputCost *float64 `json:"output_cost"`
+}
+
+// SetModelCost answers POST /api/models/cost: a model's list price in USD per
+// million input and output tokens, as `ms cost` sets it.
+func (h *Handlers) SetModelCost(w http.ResponseWriter, r *http.Request) {
+	var change modelCostChange
+	if !decodeStrictBody(w, r, &change) {
+		return
+	}
+	if change.Model == "" || change.InputCost == nil || change.OutputCost == nil || *change.InputCost < 0 || *change.OutputCost < 0 {
+		httpError(w, "model, input_cost and output_cost are required, and neither cost may be below 0", http.StatusBadRequest)
+		return
+	}
+	if err := h.store.SetCost(change.Model, *change.InputCost, *change.OutputCost); err != nil {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	jsonResponse(w, change)
+}
+
+// modelPriorityChange is the body of POST /api/models/priority.
+type modelPriorityChange struct {
+	Model    string `json:"model"`
+	Priority *int   `json:"priority"`
+}
+
+// SetModelPriority answers POST /api/models/priority: where a model sits in
+// failover, lower first, as `ms priority` sets it.
+func (h *Handlers) SetModelPriority(w http.ResponseWriter, r *http.Request) {
+	var change modelPriorityChange
+	if !decodeStrictBody(w, r, &change) {
+		return
+	}
+	if change.Model == "" || change.Priority == nil {
+		httpError(w, "model and priority are required", http.StatusBadRequest)
+		return
+	}
+	if err := h.store.SetPriority(change.Model, *change.Priority); err != nil {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	jsonResponse(w, change)
+}
+
+// providerSyncRequest is the body of POST /api/sync.
+type providerSyncRequest struct {
+	Providers []string `json:"providers"`
+}
+
+// providerSyncAnswer is the answer of POST /api/sync.
+type providerSyncAnswer struct {
+	Results []ProviderSync `json:"results"`
+}
+
+// SyncProviderModels answers POST /api/sync: each named provider's live model
+// list upserted as `ms sync` does it, keeping what a person set, with one
+// result per provider. A provider that is skipped or fails is reported in its
+// result and does not fail the request; an empty list syncs
+// SyncableProviders.
+func (h *Handlers) SyncProviderModels(w http.ResponseWriter, r *http.Request) {
+	var request providerSyncRequest
+	if !decodeStrictBody(w, r, &request) {
+		return
+	}
+	providers := request.Providers
+	if len(providers) == 0 {
+		providers = SyncableProviders
+	}
+	jsonResponse(w, providerSyncAnswer{Results: h.store.SyncProviders(providers, h.providerKeys())})
+}
 
 // ListModels answers GET /api/models.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +253,9 @@ func (h *Handlers) ModelTestGone(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) Register(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc("GET "+prefix+"/api/models", h.ListModels)
 	mux.HandleFunc("POST "+prefix+"/api/models/toggle", h.ToggleModel)
+	mux.HandleFunc("POST "+prefix+"/api/models/cost", h.SetModelCost)
+	mux.HandleFunc("POST "+prefix+"/api/models/priority", h.SetModelPriority)
+	mux.HandleFunc("POST "+prefix+"/api/sync", h.SyncProviderModels)
 	mux.HandleFunc("GET "+prefix+"/api/roles", h.ListRoles)
 	mux.HandleFunc("POST "+prefix+"/api/roles", h.SetRole)
 	mux.HandleFunc("GET "+prefix+"/api/roles/{role}", h.GetRole)

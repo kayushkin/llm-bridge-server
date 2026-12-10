@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # model-poll — daily model-store autopilot.
 #
-# Runs `ms sync openai anthropic` (upserts the live provider catalogs,
-# preserving user-set fields and only ADDING genuinely new models at priority
-# 100 with estimated costs), then:
+# Asks llm-bridge-server's model-store to sync openai and anthropic
+# (POST /models/api/sync, the sync `ms sync` runs: it upserts the live provider
+# catalogs, preserving user-set fields and only ADDING genuinely new models at
+# priority 100 with estimated costs, and answers the ids it added), then:
 #
 #   1. OpenAI (gpt / codex / o-series) — AUTO-APPLIED, no confirmation:
 #      - COSTS come from OpenRouter's models API (https://openrouter.ai/api/v1/models),
@@ -25,91 +26,98 @@
 # It does NOT touch the best/default/efficient roles: those live in model-store's
 # model_roles table and are set by the operator with `ms role set` (see step 3).
 #
-# Host-local: depends on ~/bin/ask (herald) and ~/bin/ms. This file is the
-# source; deploy.sh installs it as ~/bin/model-poll (scripts/job-scripts.txt),
-# which scheduler_job_000037 runs daily at 06:00. It calls ~/bin/ms because deploy.sh builds that one: an `ms`
-# built by hand in the repo clone is never rebuilt and runs old sync code.
+# This file is the source; deploy.sh installs it beside the job programs
+# (scripts/job-scripts.txt), and llm-bridge-server runs it from there as its
+# background work task model_poll (internal/automation/backgroundwork/
+# workerprograms). Every change goes through model-store's routes, so it needs
+# no database address. It runs `ask` from its own folder, where deploy.sh
+# installs ask too.
 set -uo pipefail
 
-MS="$HOME/bin/ms"
+PROGRAM_DIRECTORY="$(dirname "$(readlink -f "$0")")"
 OPENROUTER_API=https://openrouter.ai/api/v1/models
-ASK="$HOME/bin/ask"
+ASK="$PROGRAM_DIRECTORY/ask"
 PREFS="$HOME/.config/llm-bridge/bridge-prefs.json"
 
-# It reaches the registry through llm-bridge-server. Set all of:
-#   LLM_BRIDGE_URL                      e.g. http://localhost:8160; the list
-#                                       is <it>/models/api/models
-#   LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN  sent as Authorization: Bearer
-#   MS_POSTGRES_URL_FILE                a file (mode 600) holding the bridge's
-#                                       Postgres URL; `ms` opens the registry
-#                                       there and needs it as --postgres-url on
-#                                       every call
-#   ASK_ENVIRONMENT_FILE                ask's own token file, sourced for the
-#                                       one ask call, so ask starts its session
-#                                       with its own principal
-# The scheduler job sources a token file holding the first two.
+# It reaches the registry through llm-bridge-server, which sets all three in
+# the task's environment:
+#   LLM_BRIDGE_URL                             e.g. http://localhost:8160; the
+#                                              registry is <it>/models/api/…
+#   LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN         sent as Authorization: Bearer
+#   LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID  the principal ask's session runs as
+# ask reads the same three, so it starts its session with the task's own token.
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 HEADERS="$WORK_DIR/headers"  # curl and python read the credential here, never from argv
-for required in LLM_BRIDGE_URL LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN MS_POSTGRES_URL_FILE ASK_ENVIRONMENT_FILE; do
+for required in LLM_BRIDGE_URL LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID; do
   if [ -z "${!required:-}" ]; then
-    echo "[model-poll] $required is not set; it reaches the registry through llm-bridge-server and needs every one of LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN, MS_POSTGRES_URL_FILE and ASK_ENVIRONMENT_FILE" >&2
+    echo "[model-poll] $required is not set; it reaches the registry through llm-bridge-server and needs every one of LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID" >&2
     exit 1
   fi
 done
-postgres_url="$(cat "$MS_POSTGRES_URL_FILE")" || { echo "[model-poll] cannot read $MS_POSTGRES_URL_FILE" >&2; exit 1; }
-[ -n "$postgres_url" ] || { echo "[model-poll] $MS_POSTGRES_URL_FILE is empty" >&2; exit 1; }
-[ -r "$ASK_ENVIRONMENT_FILE" ] || { echo "[model-poll] cannot read $ASK_ENVIRONMENT_FILE" >&2; exit 1; }
-MS_ARGS=(--postgres-url "$postgres_url")
-STORE_API="${LLM_BRIDGE_URL%/}/models/api/models"
+[ -x "$ASK" ] || { echo "[model-poll] $ASK is not an installed program" >&2; exit 1; }
+MODELS_API="${LLM_BRIDGE_URL%/}/models/api"
+STORE_API="$MODELS_API/models"
 ( umask 077; printf 'Authorization: Bearer %s\n' "$LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN" > "$HEADERS" )
-
-ms() { "$MS" "${MS_ARGS[@]}" "$@"; }
-
-ask() { ( set -a; . "$ASK_ENVIRONMENT_FILE"; set +a; exec "$ASK" "$@" ); }
-
-snapshot() {  # "id<TAB>provider" per line, sorted the way comm compares
-  # Python's sort and comm's locale order disagree on "-" and ".", so comm
-  # warned "not in sorted order" and could miss a new model. Sort in the C
-  # locale and compare in it too.
-  curl -sfS -H @"$HEADERS" "$STORE_API" | python3 -c \
-    'import json,sys; print("\n".join(m["id"]+"\t"+m["provider"] for m in json.load(sys.stdin)))' \
-    | LC_ALL=C sort
-}
 
 claude_default() {  # concrete model id used as the claude_code default
   python3 -c 'import json;print(json.load(open("'"$PREFS"'"))["defaults"]["claude_code"]["model"])' 2>/dev/null
 }
 
-before=$(snapshot)
-
 echo "[model-poll] syncing openai + anthropic..."
-ms sync openai anthropic 2>&1
+if ! curl -sfS -H @"$HEADERS" -H 'Content-Type: application/json' \
+    -d '{"providers":["openai","anthropic"]}' "$MODELS_API/sync" -o "$WORK_DIR/sync.json"; then
+  echo "[model-poll] cannot reach model-store's sync at $MODELS_API/sync" >&2
+  exit 1
+fi
+# One line per provider, as `ms sync` prints it.
+python3 - "$WORK_DIR/sync.json" <<'PYEOF'
+import json, sys
+for result in json.load(open(sys.argv[1]))["results"]:
+    provider = result["provider"]
+    if result.get("skipped_because"):
+        print(f"{provider:<10} skipped ({result['skipped_because']})")
+    elif result.get("error"):
+        print(f"{provider:<10} error: {result['error']}")
+    else:
+        print(f"{provider:<10} +{len(result['added_model_ids'])} added, {result['updated_count']} updated")
+PYEOF
 
-after=$(snapshot)
-
-# Newly-present model ids (present after, absent before), split by provider.
-new=$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))
-new_openai=$(printf '%s\n' "$new" | awk -F'\t' '$2=="openai"{print $1}' | grep -v '^$' || true)
-new_anthropic=$(printf '%s\n' "$new" | awk -F'\t' '$2=="anthropic"{print $1}' | grep -v '^$' || true)
+added_by() {  # the model ids the sync added for one provider, one per line
+  python3 - "$WORK_DIR/sync.json" "$1" <<'PYEOF'
+import json, sys
+for result in json.load(open(sys.argv[1]))["results"]:
+    if result["provider"] == sys.argv[2]:
+        print("\n".join(result["added_model_ids"]))
+PYEOF
+}
+new_openai=$(added_by openai)
+new_anthropic=$(added_by anthropic)
 
 # ---------------------------------------------------------------------------
 # 1. OpenAI: re-price everything from OpenRouter; set priority for new models.
 # ---------------------------------------------------------------------------
 echo "[model-poll] pricing OpenAI models from OpenRouter + normalizing new ones..."
-NEW_OPENAI="$new_openai" MS="$MS" MS_ARGS="${MS_ARGS[*]}" STORE_API="$STORE_API" HEADERS="$HEADERS" OPENROUTER_API="$OPENROUTER_API" python3 - <<'PYEOF'
-import json, os, subprocess, urllib.request
-MS      = os.environ["MS"]
-# "--postgres-url <url>"; the URL holds no space.
-MS_ARGS = os.environ["MS_ARGS"].split()
+NEW_OPENAI="$new_openai" MODELS_API="$MODELS_API" STORE_API="$STORE_API" HEADERS="$HEADERS" OPENROUTER_API="$OPENROUTER_API" python3 - <<'PYEOF'
+import json, os, urllib.error, urllib.request
+MODELS_API = os.environ["MODELS_API"]
 STORE_HEADERS = [line.split(": ", 1) for line in open(os.environ["HEADERS"]).read().splitlines() if line]
 NEW     = set(x for x in os.environ["NEW_OPENAI"].split() if x)
 STALE   = {"gpt-4", "gpt-4-turbo", "o1", "o1-pro"}  # superseded, over-priced
 
-def ms(*a):
-    r = subprocess.run([MS, *MS_ARGS, *a], capture_output=True, text=True)
-    print(("  ok  " if r.returncode==0 else "  ERR ") + " ".join(a) +
-          ("" if r.returncode==0 else " :: "+r.stderr.strip()))
+def change(route, body, said):
+    """POST one change to model-store and print ok or ERR, as `ms` did."""
+    request = urllib.request.Request(f"{MODELS_API}/{route}", data=json.dumps(body).encode(), method="POST")
+    for name, value in STORE_HEADERS:
+        request.add_header(name, value)
+    request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=20):
+            print("  ok  " + said)
+    except urllib.error.HTTPError as error:
+        print("  ERR " + said + " :: HTTP " + str(error.code) + " " + error.read().decode(errors="replace").strip())
+    except (urllib.error.URLError, OSError) as error:
+        print("  ERR " + said + " :: " + str(error))
 
 def get_json(url, headers=()):
     request = urllib.request.Request(url)
@@ -165,9 +173,9 @@ for m in store:
     if m["id"] not in NEW: continue
     pol = new_model_policy(m["id"])
     if pol.get("enabled") is False and m["enabled"]:
-        ms("disable", m["id"])
+        change("models/toggle", {"model": m["id"], "enabled": False}, f"disable {m['id']}")
     if "prio" in pol and m["priority"] != pol["prio"]:
-        ms("priority", m["id"], str(pol["prio"]))
+        change("models/priority", {"model": m["id"], "priority": pol["prio"]}, f"priority {m['id']} {pol['prio']}")
 
 # 1b. Re-price EVERY openai model from OpenRouter; estimate only if unavailable.
 repriced = est = 0
@@ -180,7 +188,7 @@ for m in sorted(store, key=lambda x: x["id"]):
         p = heuristic_cost(m["id"]); src = "ESTIMATE"
     if abs(p[0]-m["input_cost"]) < 0.001 and abs(p[1]-m["output_cost"]) < 0.001:
         continue
-    ms("cost", m["id"], str(p[0]), str(p[1]))
+    change("models/cost", {"model": m["id"], "input_cost": p[0], "output_cost": p[1]}, f"cost {m['id']} {p[0]} {p[1]}")
     print(f"       ^ {m['id']} {m['input_cost']}/{m['output_cost']} -> {p[0]}/{p[1]} [{src}]")
     repriced += 1
     if src == "ESTIMATE": est += 1
@@ -209,9 +217,9 @@ $detail
 
 These run on your Claude Max subscription, so I did NOT change anything automatically. Your current claude_code default (bridge-prefs) is: $cur_default.
 Want me to point the 'best' role at one of these (\`ms role set best <model>\`), make it the claude_code default, set its real cost/priority, or leave it in the failover chain as-is?"
-  ask -from model-poll \
+  "$ASK" -from model-poll \
     -title "New Anthropic model(s) detected" \
-    -on-reply "Apply the user's choice through llm-bridge-server's model-store routes, sending -H \"Authorization: Bearer \$LLM_BRIDGE_PRINCIPAL_TOKEN\" on each: repoint a role with POST ${LLM_BRIDGE_URL%/}/models/api/roles {\"role\":\"best\",\"model\":\"<model>\"}, and switch a model on or off with POST ${LLM_BRIDGE_URL%/}/models/api/models/toggle {\"model\":\"<model>\",\"enabled\":true}. Cost and priority have no route: say the operator sets them with ms (it needs the bridge's Postgres URL, which a session does not hold). If they want a new default, set defaults.claude_code.model in ~/.config/llm-bridge/bridge-prefs.json to the concrete model id. Per the model-store reference note." \
+    -on-reply "Apply the user's choice through llm-bridge-server's model-store routes, sending -H \"Authorization: Bearer \$LLM_BRIDGE_PRINCIPAL_TOKEN\" on each: repoint a role with POST ${LLM_BRIDGE_URL%/}/models/api/roles {\"role\":\"best\",\"model\":\"<model>\"}, switch a model on or off with POST ${LLM_BRIDGE_URL%/}/models/api/models/toggle {\"model\":\"<model>\",\"enabled\":true}, set its list price with POST ${LLM_BRIDGE_URL%/}/models/api/models/cost {\"model\":\"<model>\",\"input_cost\":<USD per million>,\"output_cost\":<USD per million>}, and its place in failover with POST ${LLM_BRIDGE_URL%/}/models/api/models/priority {\"model\":\"<model>\",\"priority\":<n>}. If they want a new default, set defaults.claude_code.model in ~/.config/llm-bridge/bridge-prefs.json to the concrete model id. Per the model-store reference note." \
     "$msg" || echo "[model-poll] ask relay failed (non-fatal)"
 else
   echo "[model-poll] no new Anthropic models."
