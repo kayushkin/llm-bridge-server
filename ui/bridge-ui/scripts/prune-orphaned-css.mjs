@@ -5,7 +5,7 @@
 //
 // "Live" is every source that can put a class name on screen or assert on one:
 // this package's src/, scripts/ and test/, dash's src/ and e2e/, and chat-core's
-// src/. A class is referenced if its exact name appears in any of them, OR if it
+// src/ beside it (run from this package's folder). A class is referenced if its exact name appears in any of them, OR if it
 // begins with a prefix some template literal builds dynamically — the twenty
 // `bc-foo-${state}` sites are why a plain substring sweep would break styling
 // silently. A rule with several selectors keeps the ones that survive; a rule
@@ -18,7 +18,7 @@ import { homedir } from 'node:os'
 const ROOTS = [
   'src', 'scripts', 'test',
   join(homedir(), 'repos/dash/src'), join(homedir(), 'repos/dash/e2e'),
-  join(homedir(), 'repos/chat-core/src'),
+  '../chat-core/src',
 ]
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {

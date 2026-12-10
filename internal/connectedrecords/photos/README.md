@@ -10,7 +10,7 @@ What is known about each owner's own photos and videos: where each original is, 
 - **Faces and people.** A face model's findings, links to people-store persons that only move upward unless a person decides, and groups of faces a person names at once.
 - **Owners.** Every record has an owner (`owner_principal_id`), and a caller reaches only its own unless it sees every owner.
 
-Each photo has an id like `photo_000001`, so an agent's note or a timeline can cite it, and [bridge-ui](https://github.com/kayushkin/bridge-ui) draws it as a chip with the thumbnail, using the TypeScript types in `ts/` (`./generate-ts.sh` renders them from the Go wire types).
+Each photo has an id like `photo_000001`, so an agent's note or a timeline can cite it, and [bridge-ui](../../../ui/bridge-ui) draws it as a chip with the thumbnail, using the TypeScript types in `ts/` (`./generate-ts.sh` renders them from the Go wire types).
 
 It runs inside llm-bridge-server, at `/photos/`, on Postgres (schema `photos`). `CONTRACT.md` is the route table and the owner rules. The server builds the store with `New(db, thumbnails, people)`, where `thumbnails` keeps the thumbnails' bytes (file-store) and `people` says which persons an owner keeps (people-store), and mounts it with `RegisterHandlers`. `ImportStandaloneDatabase` moves a standalone store's file and thumbnails in.
 

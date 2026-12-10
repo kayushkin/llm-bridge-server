@@ -11,7 +11,7 @@ which serves its routes at `/journal/` and keeps its records in Postgres
 (schema `journal`, role `journal_module`). Until then it was a service of its
 own over SQLite; `ImportStandaloneDatabase` moves such a database in. Each
 entry has an id like `entry_000001`, so an agent's note, a timeline or another
-store can cite it, and [bridge-ui](https://github.com/kayushkin/bridge-ui)
+store can cite it, and [bridge-ui](../../../ui/bridge-ui)
 draws that id as a chip, using the TypeScript types in `ts/`.
 
 Every record has an owner, the principal who keeps it. A person reaches only

@@ -6,11 +6,12 @@
   "author": "Slava Kayushkin <slava@kayushkin.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kayushkin/chat-core.git"
+    "url": "git+https://github.com/kayushkin/llm-bridge-server.git",
+    "directory": "ui/chat-core"
   },
-  "homepage": "https://github.com/kayushkin/chat-core#readme",
+  "homepage": "https://github.com/kayushkin/llm-bridge-server/tree/main/ui/chat-core#readme",
   "bugs": {
-    "url": "https://github.com/kayushkin/chat-core/issues"
+    "url": "https://github.com/kayushkin/llm-bridge-server/issues"
   },
   "keywords": [
     "chat",

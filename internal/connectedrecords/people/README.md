@@ -12,7 +12,7 @@ at `/people/`, with its records in Postgres (schema `people`), and is
 one of the connected-records stores there: every record has an owner, the
 principal who keeps it, and a caller reaches only their own records unless
 they are an administrator. A journal entry, a chat message or an agent's note
-cites a person by id, and [bridge-ui](https://github.com/kayushkin/bridge-ui)
+cites a person by id, and [bridge-ui](../../../ui/bridge-ui)
 can draw that id as a chip using the TypeScript types in `ts/`.
 
 ## What it does

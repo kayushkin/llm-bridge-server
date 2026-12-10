@@ -157,7 +157,7 @@ Critical path is **P1 → P2 → P3 → P4 → P6**. Everything else either gate
 
 ### P8 — `/agents` UI + agent-store CRUD API
 
-**Repo:** `~/repos/agent-store` + `~/repos/bridge-ui` + `~/repos/dash`
+**Repo:** `~/repos/agent-store` + `~/repos/bridge-ui` + `~/repos/dash` (agent-store and bridge-ui have since moved into llm-bridge-server, at `internal/agents` and `ui/bridge-ui`)
 
 **Scope (decided 2026-05-10) — three core capabilities:**
 
