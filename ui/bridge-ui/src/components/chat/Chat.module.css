@@ -766,6 +766,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The harness runs something other than the pick (SessionSettings ModelChip). */
+.modelChipDiffers {
+  color: var(--warning);
+  font-weight: 700;
+}
 .modelChipSelect {
   position: absolute;
   inset: 0;

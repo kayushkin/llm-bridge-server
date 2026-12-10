@@ -21,18 +21,41 @@ import {
   type TokenUsageTotals,
   type UsagePeriod,
 } from '../sessionTokenUsage'
+import {
+  addUsageCost,
+  emptyUsageCost,
+  usageCostIsZero,
+  usageCostNote,
+  usageCostOf,
+  usageCostText,
+  type UsageCost,
+} from '../usageCost'
+import { fetchServiceSettings, putServiceSetting } from '../serviceSettings'
+import type { ServiceSettings } from '@kayushkin/llm-bridge-types'
+
+// The bridge setting holding what one Devin ACU costs; the page converts
+// between ACUs and dollars with it (usageCost.ts).
+const USD_PER_ACU_SETTING = 'usage.devin.usd_per_acu'
+
+/** The price per ACU in a settings description: 0 when it is not set. */
+function usdPerAcuOf(described: ServiceSettings): number {
+  const value = described.settings.find(setting => setting.key === USD_PER_ACU_SETTING)?.value ?? ''
+  const price = parseFloat(value)
+  return Number.isFinite(price) && price > 0 ? price : 0
+}
 
 // One session's row on this page: what it did inside the chosen window, from
 // its row of GET /sessions/aggregates?since= (msg.SessionAggregate). `tokens`
 // is read by sessionTokenUsageOf: the main conversation and its subagents
 // apart, each in the four kinds a model call is counted in. `cost` is how
-// much the session's cost estimate grew inside the window.
+// much the session's cost estimate grew inside the window, in dollars and
+// ACUs, each converted at the price per ACU where the harness did not report it.
 interface SessionUsage {
   sessionId: string
   harness: string
   instanceId: string
   tokens: SessionTokenUsage
-  cost: number
+  cost: UsageCost
   durationMs: number
   model: string
   turns: number
@@ -80,6 +103,10 @@ interface LimitWindow {
   used_percent: number
   window_minutes?: number
   resets_at?: number // unix seconds
+  // A window counted in units (Devin's ACUs per billing cycle).
+  used?: number
+  limit?: number
+  unit?: string
 }
 
 interface ProviderLimits {
@@ -229,11 +256,13 @@ const WINDOW_LABELS: Record<string, string> = {
   seven_day_cowork: '7-Day Cowork',
   weekly: 'Weekly',
   extra_usage: 'Extra Usage',
+  cycle: 'Billing cycle',
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Claude',
   codex: 'Codex',
+  devin: 'Devin',
 }
 
 const SPEND_PROVIDER_LABELS: Record<keyof SpendKeysResponse, string> = {
@@ -268,6 +297,11 @@ function LimitBar({ label, win }: { label: string; win: LimitWindow }) {
       <div className="bu-limit-track">
         <div className="bu-limit-fill" style={{ width: windowEnded ? '0%' : `${pct}%`, background: color }} />
       </div>
+      {win.used != null && win.limit != null && (
+        <span className="bu-limit-reset">
+          {win.used.toFixed(2)} of {win.limit.toFixed(2)} {win.unit ?? ''} used{win.resets_at == null && ' · reset time not reported'}
+        </span>
+      )}
       {untilResetMs != null && (
         <span className="bu-limit-reset">
           {windowEnded
@@ -293,6 +327,9 @@ export function BridgeUsage() {
   const [loading, setLoading] = useState(true)
   const [loadingUsage, setLoadingUsage] = useState(false)
   const [period, setPeriod] = useState<Period>('day')
+  const [usdPerAcu, setUsdPerAcu] = useState(0)
+  const [priceDraft, setPriceDraft] = useState<string | null>(null)
+  const [priceError, setPriceError] = useState<string | null>(null)
   const inst = useBridgeInstances()
 
   // The session list says which harness, instance and source each session is.
@@ -413,6 +450,23 @@ export function BridgeUsage() {
     }
   }, [apiFetch, expandedRaw, usageBasePath])
 
+  // The price per ACU is a bridge setting; read once, and written back through
+  // the same settings route the Service settings page uses.
+  useEffect(() => {
+    void fetchServiceSettings(apiFetch, basePath).then(answer => {
+      if (answer.phase === 'described') setUsdPerAcu(usdPerAcuOf(answer.described))
+      else setPriceError(answer.phase === 'failed' ? `Reading the price per ACU failed: ${answer.message}` : `Reading the price per ACU failed: the server answered ${answer.status}.`)
+    })
+  }, [apiFetch, basePath])
+  const savePrice = useCallback(async () => {
+    if (priceDraft === null) return
+    const result = await putServiceSetting(apiFetch, basePath, USD_PER_ACU_SETTING, priceDraft.trim())
+    if (!result.ok) { setPriceError(result.error); return }
+    setUsdPerAcu(usdPerAcuOf(result.described))
+    setPriceDraft(null)
+    setPriceError(null)
+  }, [apiFetch, basePath, priceDraft])
+
   useEffect(() => { fetchSessions() }, [fetchSessions])
   useEffect(() => { fetchAggregates() }, [fetchAggregates])
   // usage-store reads limits rarely unless told this page is being looked at.
@@ -457,14 +511,14 @@ export function BridgeUsage() {
     return () => clearInterval(t)
   }, [fetchSpend, usageBasePath])
 
-  type Totals = { tokens: TokenUsageTotals; cost: number; duration: number; turns: number }
+  type Totals = { tokens: TokenUsageTotals; cost: UsageCost; duration: number; turns: number }
   type SourceGroup = { source: string; sessions: SessionUsage[]; totals: Totals }
   type HarnessGroup = { harness: string; sources: Map<string, SourceGroup>; totals: Totals; sessionCount: number }
 
-  const emptyTotals = (): Totals => ({ tokens: emptyTokenUsageTotals(), cost: 0, duration: 0, turns: 0 })
+  const emptyTotals = (): Totals => ({ tokens: emptyTokenUsageTotals(), cost: emptyUsageCost(), duration: 0, turns: 0 })
   const addTotals = (t: Totals, u: SessionUsage) => {
     addTokenUsage(t.tokens, u.tokens)
-    t.cost += u.cost; t.duration += u.durationMs; t.turns += u.turns
+    addUsageCost(t.cost, u.cost); t.duration += u.durationMs; t.turns += u.turns
   }
 
   const harnessGroups = useMemo(() => {
@@ -475,7 +529,7 @@ export function BridgeUsage() {
         harness: u.placement?.harness ?? SESSIONS_NOT_IN_THE_LIST,
         instanceId: u.placement?.instanceId ?? '',
         tokens: u.tokens,
-        cost: u.costUsd,
+        cost: usageCostOf(u.costUsd, u.acu, usdPerAcu),
         durationMs: u.durationMs,
         model: u.model,
         turns: u.turns,
@@ -491,13 +545,14 @@ export function BridgeUsage() {
       h.sessionCount++
     }
     return groups
-  }, [sessions, aggregates])
+  }, [sessions, aggregates, usdPerAcu])
 
   const totals = useMemo(() => {
     const tokens = emptyTokenUsageTotals()
-    let cost = 0, duration = 0, count = 0
+    const cost = emptyUsageCost()
+    let duration = 0, count = 0
     for (const [, g] of harnessGroups) {
-      addTokenUsage(tokens, g.totals.tokens); cost += g.totals.cost
+      addTokenUsage(tokens, g.totals.tokens); addUsageCost(cost, g.totals.cost)
       duration += g.totals.duration; count += g.sessionCount
     }
     return { tokens, cost, duration, count }
@@ -555,7 +610,33 @@ export function BridgeUsage() {
       </div>
       <p className="bu-period-note">
         Tokens and cost used in {PERIOD_WORDS[period]}, by every session that worked in it, counted in whole clock hours.
+        Cost is in dollars and ACUs; a figure marked ≈ was converted at the price per ACU.
       </p>
+      <div className="bu-acu-price">
+        <span>Price per Devin ACU:</span>
+        {priceDraft === null ? (
+          <>
+            <span>{usdPerAcu > 0 ? `$${usdPerAcu}` : 'not set'}</span>
+            <button type="button" onClick={() => setPriceDraft(usdPerAcu > 0 ? String(usdPerAcu) : '')}>Edit</button>
+          </>
+        ) : (
+          <>
+            <span>$</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              aria-label="Price per Devin ACU, in dollars"
+              value={priceDraft}
+              onChange={e => setPriceDraft(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') void savePrice() }}
+            />
+            <button type="button" onClick={() => void savePrice()}>Save</button>
+            <button type="button" onClick={() => { setPriceDraft(null); setPriceError(null) }}>Cancel</button>
+          </>
+        )}
+        {priceError && <span className="bu-usage-error" role="alert">{priceError}</span>}
+      </div>
 
       {spend && (
         <div className="bu-spend-section">
@@ -713,7 +794,7 @@ export function BridgeUsage() {
           {Object.entries(limits).map(([provider, p]) => {
             if (!p) return null
             const stale = p.stale_after != null && Date.now() / 1000 > p.stale_after
-            const windowEntries = Object.entries(p.windows).filter(([, w]) => w.used_percent > 0 || w.resets_at != null)
+            const windowEntries = Object.entries(p.windows).filter(([, w]) => w.used_percent > 0 || w.resets_at != null || w.limit != null)
             if (windowEntries.length === 0) return null
             return (
               <div key={provider} className="bu-limits-provider">
@@ -743,7 +824,13 @@ export function BridgeUsage() {
             <TokenKindCard label="Output" kind="output" totals={totals.tokens} />
             <TokenKindCard label="Cache read" kind="cacheRead" totals={totals.tokens} />
             <TokenKindCard label="Cache write" kind="cacheWrite" totals={totals.tokens} />
-            {totals.cost > 0 && <div className="bu-total-card"><span className="bu-total-label">Cost</span><span className="bu-total-value">${totals.cost.toFixed(2)}</span></div>}
+            {!usageCostIsZero(totals.cost) && (
+              <div className="bu-total-card" title={usageCostNote(totals.cost, usdPerAcu) || undefined}>
+                <span className="bu-total-label">Cost</span>
+                <span className="bu-total-value">{usageCostText(totals.cost)}</span>
+                {totals.cost.acuWithoutPrice > 0 && <span className="bu-total-part">ACUs not priced</span>}
+              </div>
+            )}
             <div className="bu-total-card"><span className="bu-total-label">Time</span><span className="bu-total-value">{formatDuration(totals.duration)}</span></div>
           </div>
 
@@ -775,7 +862,9 @@ export function BridgeUsage() {
                   <span className="bu-harness-name">{harness}</span>
                   <span className="bu-harness-summary">
                     {group.sessionCount} sessions &middot; {tokenCountsText(groupTokens)}
-                    {group.totals.cost > 0 && ` \u00B7 $${group.totals.cost.toFixed(2)}`}
+                    {!usageCostIsZero(group.totals.cost) && (
+                      <span title={usageCostNote(group.totals.cost, usdPerAcu) || undefined}>{` \u00B7 ${usageCostText(group.totals.cost)}`}</span>
+                    )}
                   </span>
                 </div>
                 <TokenKindBar counts={groupTokens} />
@@ -804,12 +893,14 @@ export function BridgeUsage() {
                               </span>
                             )}
                           </span>
-                          {src.totals.cost > 0 && <span className="bu-source-cost">${src.totals.cost.toFixed(2)}</span>}
+                          {!usageCostIsZero(src.totals.cost) && (
+                            <span className="bu-source-cost" title={usageCostNote(src.totals.cost, usdPerAcu) || undefined}>{usageCostText(src.totals.cost)}</span>
+                          )}
                           {src.totals.duration > 0 && <span className="bu-source-duration">{formatDuration(src.totals.duration)}</span>}
                         </button>
                         {open && (
                           <div className="bu-session-list">
-                            {src.sessions.slice().sort((a, b) => b.cost - a.cost).map(u => {
+                            {src.sessions.slice().sort((a, b) => b.cost.usd - a.cost.usd || b.cost.acu - a.cost.acu).map(u => {
                               const instance = inst.instanceMap.get(u.instanceId)
                               return (
                                 <div key={u.sessionId} className="bu-session">
@@ -818,7 +909,9 @@ export function BridgeUsage() {
                                     {instance && <span className="bu-instance-label">{instance.name}</span>}
                                     <span className="bu-session-model">{u.model?.replace(/^claude-/, '').replace(/\[.*$/, '')}</span>
                                     <span>{u.turns} turns</span>
-                                    {u.cost > 0 && <span>${u.cost.toFixed(3)}</span>}
+                                    {!usageCostIsZero(u.cost) && (
+                                      <span title={usageCostNote(u.cost, usdPerAcu) || undefined}>{usageCostText(u.cost, true)}</span>
+                                    )}
                                     {u.durationMs > 0 && <span>{formatDuration(u.durationMs)}</span>}
                                   </div>
                                   <div className="bu-session-tokens" title={tokenUsageRecordNote(u.tokens.countedFrom)}>

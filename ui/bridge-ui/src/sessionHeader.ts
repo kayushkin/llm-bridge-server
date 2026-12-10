@@ -116,6 +116,36 @@ export function effortBarsFilled(effort: string): number | null {
   return index < 0 ? null : index + 1
 }
 
+/** What the model chip shows, from what was picked and what the harness reports
+ *  it runs (`SessionInfo.model` matched to the registry, `SessionInfo.effort`).
+ *  What runs wins when the harness reports it: a pick the harness refused, or
+ *  has not applied yet, must not look like what the session is doing. The pick
+ *  shows only where the harness reports nothing. `modelDiffers` and
+ *  `effortDiffers` say the two disagree, for the chip to mark and explain. */
+export interface ChipModelSetting {
+  name: string
+  effort: string
+  modelDiffers: boolean
+  effortDiffers: boolean
+}
+
+export function chipModelSetting(input: {
+  pickedModel: string
+  pickedShortName: string
+  runningModelValue: string
+  runningShortName: string
+  pickedEffort: string
+  reportedEffort: string
+}): ChipModelSetting {
+  const { pickedModel, pickedShortName, runningModelValue, runningShortName, pickedEffort, reportedEffort } = input
+  return {
+    name: runningShortName || pickedShortName,
+    effort: reportedEffort || pickedEffort,
+    modelDiffers: pickedModel !== '' && runningModelValue !== '' && pickedModel !== runningModelValue,
+    effortDiffers: pickedEffort !== '' && reportedEffort !== '' && pickedEffort !== reportedEffort,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The project picker
 // ---------------------------------------------------------------------------

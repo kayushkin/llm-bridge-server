@@ -3,6 +3,7 @@ import type { Project } from '@kayushkin/project-store-types'
 import { projectTree } from '../src/projects'
 import {
   EFFORT_LEVELS,
+  chipModelSetting,
   autoCompactNotch,
   contextTokenCount,
   contextUsageLine,
@@ -159,5 +160,29 @@ describe('popupShiftToStayInside', () => {
     // 600px wide in a 520px header: it can give back only the 12px it stood in from the left.
     expect(popupShiftToStayInside({ left: 320, right: 920 }, header, 8)).toBe(12)
     expect(popupShiftToStayInside({ left: 300, right: 900 }, header, 8)).toBe(0)
+  })
+})
+
+describe('chipModelSetting', () => {
+  const base = { pickedModel: '', pickedShortName: '', runningModelValue: '', runningShortName: '', pickedEffort: '', reportedEffort: '' }
+
+  it('names what the harness runs over a pick it refused', () => {
+    expect(chipModelSetting({ ...base, pickedModel: 'gemini-4-neon', pickedShortName: 'neon', runningModelValue: 'claude-opus-5-5', runningShortName: 'opus-5.5', pickedEffort: 'xhigh', reportedEffort: 'medium' }))
+      .toEqual({ name: 'opus-5.5', effort: 'medium', modelDiffers: true, effortDiffers: true })
+  })
+
+  it('agrees when the harness runs the pick', () => {
+    expect(chipModelSetting({ ...base, pickedModel: 'gemini-4-neon', pickedShortName: 'neon', runningModelValue: 'gemini-4-neon', runningShortName: 'neon', pickedEffort: 'xhigh', reportedEffort: 'xhigh' }))
+      .toEqual({ name: 'neon', effort: 'xhigh', modelDiffers: false, effortDiffers: false })
+  })
+
+  it('shows the pick where the harness reports nothing, and calls nothing a disagreement', () => {
+    expect(chipModelSetting({ ...base, pickedModel: 'gpt-6', pickedShortName: 'gpt-6', pickedEffort: 'high' }))
+      .toEqual({ name: 'gpt-6', effort: 'high', modelDiffers: false, effortDiffers: false })
+  })
+
+  it('names the running default when nothing is picked', () => {
+    expect(chipModelSetting({ ...base, runningModelValue: 'claude-opus-5', runningShortName: 'opus-5[1m]', reportedEffort: 'high' }))
+      .toEqual({ name: 'opus-5[1m]', effort: 'high', modelDiffers: false, effortDiffers: false })
   })
 })

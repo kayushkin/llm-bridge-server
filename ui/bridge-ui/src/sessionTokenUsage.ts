@@ -227,8 +227,10 @@ export interface SessionUsageInWindow {
    *  apart, because leaving it out would make the totals wrong. */
   placement?: SessionPlacement
   tokens: SessionTokenUsage
-  /** How much the session's cost estimate grew inside the window. */
+  /** How much the session's cost estimate grew inside the window, and how many
+   *  ACUs it reported in it (a harness that bills in ACUs, session_acu). */
   costUsd: number
+  acu: number
   durationMs: number
   model: string
   turns: number
@@ -246,6 +248,7 @@ export function sessionUsageInWindow(
     placement: placementById.get(a.session_id),
     tokens: sessionTokenUsageOf(a),
     costUsd: a.session_cost_usd ?? 0,
+    acu: a.session_acu ?? 0,
     durationMs: a.duration_ms,
     model: a.model ?? '',
     turns: a.turns,

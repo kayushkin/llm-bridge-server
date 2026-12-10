@@ -12,7 +12,7 @@ import {
 } from '@kayushkin/chat-core'
 import type { NewSessionTarget } from './useNewSessionTarget'
 import { shownSettingValue, type PendingSettingPick } from './sessionSettingPick'
-import { EFFORT_LEVELS, effortBarsFilled, effortLabel } from '../../sessionHeader'
+import { EFFORT_LEVELS, chipModelSetting, effortBarsFilled, effortLabel } from '../../sessionHeader'
 import { HeaderIcon } from './HeaderIcon'
 import styles from './Chat.module.css'
 
@@ -221,11 +221,11 @@ const MODEL_VARIANT_SUFFIX = /\[[^\]]+\]$/
 function matchRunningModel(
   models: { value: string; label: string; shortName: string }[],
   runningModel: string,
-): { short: string; full: string } {
-  if (!runningModel) return { short: '', full: '' }
+): { value: string; short: string; full: string } {
+  if (!runningModel) return { value: '', short: '', full: '' }
 
   const exact = models.find((m) => m.value === runningModel)
-  if (exact) return { short: exact.shortName || exact.value, full: exact.label }
+  if (exact) return { value: exact.value, short: exact.shortName || exact.value, full: exact.label }
 
   const variant = runningModel.match(MODEL_VARIANT_SUFFIX)?.[0] ?? ''
   if (variant) {
@@ -233,13 +233,14 @@ function matchRunningModel(
     const baseMatch = models.find((m) => m.value === base)
     if (baseMatch) {
       return {
+        value: baseMatch.value,
         short: `${baseMatch.shortName || baseMatch.value}${variant}`,
         full: `${baseMatch.label} ${variant}`,
       }
     }
   }
 
-  return { short: runningModel, full: runningModel }
+  return { value: runningModel, short: runningModel, full: runningModel }
 }
 
 function ModelPicker({ settings }: { settings: Settings }) {
@@ -348,10 +349,12 @@ export function SessionSettingsError({ controls }: { controls: SessionControls }
  *
  *  The whole chip is the model picker. A native `<select>` lies over it, invisible, so
  *  a click anywhere on the chip opens the browser's own list and the control keeps the
- *  name "Model" for a keyboard and a screen reader. The chip shows the picked model's
- *  short name, or, with no override set, the one the harness reports it is running;
- *  the title says which of the two it is. See `ModelPicker` for why the short name is
- *  never the model's full label.
+ *  name "Model" for a keyboard and a screen reader. The chip shows what the harness
+ *  reports it runs, model and effort, and the pick only where the harness reports
+ *  nothing (`chipModelSetting`): a pick the harness refused must not look like what
+ *  the session is doing. When the two disagree the chip carries a ≠ and the title
+ *  names both. See `ModelPicker` for why the short name is never the model's full
+ *  label.
  *
  *  The bars only show the effort level; it is changed in the ⋯ menu, like before. No
  *  bars are drawn for a level that is not known (`effortBarsFilled`). A harness with
@@ -361,28 +364,37 @@ export function ModelChip({ settings }: { settings: Settings }) {
   if (!anySettings) return null
 
   const canPickModel = capabilities.has('model') && models.length > 0
-  const effort = capabilities.has('effort') ? effortValue || reportedEffort : ''
+  const running = matchRunningModel(models, runningModel)
+  const picked = models.find((m) => m.value === modelValue)
+  const shown = chipModelSetting({
+    pickedModel: modelValue,
+    pickedShortName: modelValue ? picked?.shortName || modelValue : '',
+    runningModelValue: running.value,
+    runningShortName: running.short,
+    pickedEffort: capabilities.has('effort') ? effortValue : '',
+    reportedEffort: capabilities.has('effort') ? reportedEffort : '',
+  })
+  const effort = shown.effort
   const barsFilled = effortBarsFilled(effort)
   if (!canPickModel && barsFilled === null) return null
 
-  const running = matchRunningModel(models, runningModel)
-  const picked = models.find((m) => m.value === modelValue)
-  const name = modelValue ? picked?.shortName || modelValue : running.short
+  const name = shown.name
   const placeholder = running.short ? `auto (${running.short})` : 'Model'
-  // The model line names what the harness reports running, as the old picker's did,
-  // even when an override is set: the chip shows the override, and a mismatch between
-  // the two is what a reader needs the title for.
+  const pickedName = picked?.label ?? modelValue
   const modelTitle = running.short
-    ? `Model — running ${running.full}${modelValue ? '' : ' (harness default, no override set)'}`
+    ? `Model — running ${running.full}${modelValue ? '' : ' (harness default, no override set)'}${shown.modelDiffers ? `\nPicked ${pickedName}, which the harness refused or has not applied` : ''}`
     : modelValue
-      ? `Model — ${picked?.label ?? modelValue}`
+      ? `Model — ${pickedName}`
       : 'Model'
-  const title = barsFilled === null ? modelTitle : `${modelTitle}\nEffort: ${effortLabel(effort)}${effortValue ? '' : ' (harness default)'}`
+  const effortTitle = `\nEffort: ${effortLabel(effort)}${effortValue ? '' : ' (harness default)'}${shown.effortDiffers ? ` — picked ${effortLabel(effortValue)}, which the harness refused or has not applied` : ''}`
+  const title = barsFilled === null ? modelTitle : `${modelTitle}${effortTitle}`
+  const differs = shown.modelDiffers || shown.effortDiffers
 
   return (
     <span className={`bc-header-model ${styles.modelChip}`} title={title}>
       <HeaderIcon name="model" small />
       {canPickModel && <span className={styles.modelChipName}>{name || 'Model'}</span>}
+      {differs && <span className={styles.modelChipDiffers} aria-label="Differs from the picked setting">≠</span>}
       {barsFilled !== null && (
         <span className={`bc-header-effort ${styles.effortBars}`} role="img" aria-label={`Effort ${effortLabel(effort)}`}>
           {EFFORT_LEVELS.map((level, index) => (

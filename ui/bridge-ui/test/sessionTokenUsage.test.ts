@@ -143,6 +143,7 @@ describe('a window of time', () => {
           duration_ms: 9000,
           model: 'test-model',
           session_cost_usd: 12.5,
+          session_acu: 0.5,
           api_call_usage: [
             { query_source: 'agent:custom', calls: 7, input_tokens: 1, output_tokens: 2, cache_read_tokens: 3, cache_write_tokens: 4 },
           ],
@@ -158,6 +159,7 @@ describe('a window of time', () => {
     expect(usage.map(u => u.sessionId)).toEqual(['br_long', 'br_unlisted'])
     expect(usage[0].placement).toEqual({ sessionId: 'br_long', harness: 'claude_code', instanceId: 'instance_1', purpose: 'chat' })
     expect(usage[0].costUsd).toBe(12.5)
+    expect(usage[0].acu).toBe(0.5)
     expect(usage[0].turns).toBe(3)
     expect(usage[0].durationMs).toBe(9000)
     expect(usage[0].model).toBe('test-model')
@@ -165,6 +167,7 @@ describe('a window of time', () => {
     // A session the list does not hold keeps its usage and has no placement.
     expect(usage[1].placement).toBeUndefined()
     expect(usage[1].costUsd).toBe(0)
+    expect(usage[1].acu).toBe(0)
     expect(usage[1].tokens.mainConversation.output).toBe(40)
   })
 })

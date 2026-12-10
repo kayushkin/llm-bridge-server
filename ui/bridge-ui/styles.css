@@ -2126,6 +2126,9 @@
 .bu-total-value { font-size: 1.2em; font-weight: 600; }
 .bu-total-part { font-size: 0.72em; color: var(--text-dim); }
 .bu-period-note { margin: -12px 0 20px; font-size: 0.8em; color: var(--text-dim); }
+.bu-acu-price { display: flex; align-items: center; gap: 8px; margin: -8px 0 20px; font-size: 0.85em; color: var(--text-muted); }
+.bu-acu-price input { width: 6em; }
+.bu-acu-price .bu-usage-error { margin: 0; }
 .bu-usage-error { margin-bottom: 12px; font-size: 0.85em; color: #ef4444; }
 .bu-pies-note { flex-basis: 100%; margin: 0; font-size: 0.8em; color: var(--text-dim); }
 .bu-loading-small { color: var(--text-dim); font-size: 0.85em; margin-bottom: 12px; }
