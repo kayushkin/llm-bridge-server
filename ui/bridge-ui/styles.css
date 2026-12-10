@@ -7428,6 +7428,47 @@
 .bsv-source-stored { border-color: var(--accent); color: var(--accent); }
 .bsv-source-unset { opacity: 0.7; }
 
+/* Background work page (BridgeBackgroundWork): a section per group, a bh-row
+   per task. Colors come from the theme's variables only, so the zine, light
+   and dark themes all draw it. */
+.bbw-page { max-width: 1000px; }
+.bbw-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.bbw-task { gap: 6px; }
+.bbw-task-off .bh-event { color: var(--text-muted); }
+.bbw-switch { color: var(--text); }
+.bbw-state { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 0.85em; white-space: nowrap; }
+.bbw-state-on { border-color: var(--success); color: var(--success); }
+.bbw-state-off { color: var(--text-muted); }
+.bbw-state-unknown { border-style: dashed; color: var(--text-muted); }
+.bbw-problem {
+  padding: 6px 10px; border-radius: 6px; border: 1px solid var(--error); background: var(--error-bg); color: var(--error);
+  font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.bbw-warning { color: var(--warning); }
+.bbw-description { margin: 0; }
+.bbw-more { background: none; border: none; padding: 0 0 0 6px; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.bbw-line { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; font-size: 0.85em; }
+.bbw-role-label { color: var(--text-muted); font-family: var(--mono, monospace); font-size: 0.95em; }
+.bbw-role select { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 4px 8px; border-radius: 6px; font-size: 0.95em; max-width: 100%; }
+.bbw-role code, .bbw-job code { padding: 2px 6px; border-radius: 4px; background: var(--bg); }
+.bbw-schedule { display: inline-flex; align-items: center; gap: 6px; }
+.bbw-schedule input {
+  width: 16ch; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  padding: 4px 8px; border-radius: 6px; font-size: 0.95em; font-family: var(--mono, monospace);
+}
+.bbw-run { color: var(--text-muted); }
+.bbw-run-succeeded { color: var(--success); }
+.bbw-run-failed { color: var(--error); }
+.bbw-run-running { color: var(--accent); }
+.bbw-line-actions { margin-left: auto; display: flex; gap: 6px; }
+.bbw-output-panel { display: flex; flex-direction: column; gap: 4px; }
+.bbw-output {
+  margin: 0; max-height: 320px; overflow: auto; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font-family: var(--mono, monospace); font-size: 0.78em; line-height: 1.45;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.bbw-settings .bh-row { border-style: dashed; padding: 6px 8px; }
+
 /* ===== BridgeEmailTickets, CardsForEmail ===== */
 .bet-container { max-width: 1200px; }
 .bet-title { font-size: 1.3em; font-weight: 600; margin: 0 0 4px; }

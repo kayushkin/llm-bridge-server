@@ -90,7 +90,7 @@ function ServicePanel({ source, roles }: { source: ServiceSettingsSource; roles:
           <h4 className="bsv-group-title">{group.kind}</h4>
           {group.description && <p className="bss-help">{group.description}</p>}
           <ul className="bh-list">
-            {group.settings.map(setting => <SettingRow key={setting.key} setting={setting} describedSources={described.sources ?? []} roles={roles} onSave={save} />)}
+            {group.settings.map(setting => <ServiceSettingRow key={setting.key} setting={setting} describedSources={described.sources ?? []} roles={roles} onSave={save} />)}
           </ul>
         </div>
       ))}
@@ -98,9 +98,15 @@ function ServicePanel({ source, roles }: { source: ServiceSettingsSource; roles:
   )
 }
 
-function SettingRow({ setting, describedSources, roles, onSave }: {
+/** One service setting: its key, variable, where its value came from, what it
+ *  is for, the value in force, and Change for one the service stores. `onSave`
+ *  answers the service's refusal, or null once the write landed. The
+ *  Background work page draws each task's settings with it too, with no
+ *  `describedSources`, since its answer carries settings without the
+ *  service's legend. */
+export function ServiceSettingRow({ setting, describedSources = [], roles, onSave }: {
   setting: ServiceSetting
-  describedSources: ServiceSettings['sources']
+  describedSources?: ServiceSettings['sources']
   roles: ModelStoreRolesState
   onSave: (key: string, value: string) => Promise<string | null>
 }) {

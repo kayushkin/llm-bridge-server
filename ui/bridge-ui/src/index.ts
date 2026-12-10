@@ -117,6 +117,7 @@ export { BridgeEffectiveConfig } from './components/BridgeEffectiveConfig'
 export { BridgeHooks } from './components/BridgeHooks'
 export { BridgeServiceSettings } from './components/BridgeServiceSettings'
 export { BridgeModels } from './components/BridgeModels'
+export { BridgeBackgroundWork } from './components/BridgeBackgroundWork'
 export {
   isModelRoleSetting, roleModelsText, roleOptions, backgroundCallRowsOf, modelPriceText, addableModels, moveModel, removeModel,
   appendModel, roleModelsSaveBody, type RoleOption, type BackgroundCallRow,

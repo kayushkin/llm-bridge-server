@@ -35,6 +35,7 @@ import { BridgeConformance } from './components/BridgeConformance'
 import { BridgeEffectiveConfig } from './components/BridgeEffectiveConfig'
 import { BridgeServiceSettings } from './components/BridgeServiceSettings'
 import { BridgeModels } from './components/BridgeModels'
+import { BridgeBackgroundWork } from './components/BridgeBackgroundWork'
 import { BridgeHooks } from './components/BridgeHooks'
 import { BridgePreviews } from './components/BridgePreviews'
 import { BridgeThreeDimensionalModels } from './components/BridgeThreeDimensionalModels'
@@ -179,6 +180,12 @@ export const BRIDGE_PAGES: readonly BridgePage[] = [
   // and model-store's roles. The roles need model-store, so a host that does
   // not proxy it gets no tab.
   { route: 'models', label: 'Models', group: 'system', listed: true, available: BRIDGE_PAGE_AVAILABILITY.models, component: BridgeModels },
+  // Everything the server does on its own, each task with its switch,
+  // schedule, newest run and model roles. Reads the bridge server itself
+  // (`GET /background-work` on basePath), as Service settings does, so no
+  // store path gates it; a job's controls say so when the host does not reach
+  // the scheduler.
+  { route: 'backgroundWork', label: 'Background work', group: 'system', listed: true, component: BridgeBackgroundWork },
   // Reads the bridge server itself (`GET /services` on basePath), so no store
   // base path gates it; a host whose server lacks the route turns it off.
   { route: 'serviceInventory', label: 'Service inventory', group: 'system', listed: true, available: BRIDGE_PAGE_AVAILABILITY.serviceInventory, component: BridgeServiceInventory },
