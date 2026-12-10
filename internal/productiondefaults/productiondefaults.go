@@ -133,6 +133,13 @@ func SkillStoreInstallDirectory() string {
 	return filepath.Join(homeDirectory(), ".claude", "skills")
 }
 
+// JobProgramsDirectory is where deploy.sh installs the job programs and
+// scripts built from the same commit as this server, and where the background
+// work tasks that run one find it.
+func JobProgramsDirectory() string {
+	return filepath.Join(homeDirectory(), "bin")
+}
+
 // StandaloneModelStoreDatabasePath is the standalone model-store's SQLite
 // file, which this server read until the registry moved into Postgres. Only
 // the live harness test reads it now, to import a copy.

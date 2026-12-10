@@ -40,7 +40,16 @@ type ServicePrincipalToken struct {
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
 	RevokedBy    string     `json:"revoked_by,omitempty"`
 	RevokeReason string     `json:"revoke_reason,omitempty"`
+	// BackgroundWorkTask is the background work task the server issued the
+	// token for itself, or empty for a token an administrator issued. The
+	// server revokes every live one when it starts again.
+	BackgroundWorkTask string `json:"background_work_task,omitempty"`
 }
+
+// BackgroundWorkTokenIssuer is CreatedBy and RevokedBy of the tokens the
+// server issues and revokes for its background work: no administrator acts,
+// so the record names the server's background work instead of a principal.
+const BackgroundWorkTokenIssuer = "llm-bridge-server background work"
 
 // SessionStarter is one row of session_starters.
 type SessionStarter struct {
@@ -53,13 +62,13 @@ type SessionStarter struct {
 	Backfilled bool `json:"backfilled"`
 }
 
-const servicePrincipalTokenSelect = `SELECT id, principal_id, description, created_by, created_at, last_used_at, revoked_at, revoked_by, revoke_reason FROM service_principal_tokens`
+const servicePrincipalTokenSelect = `SELECT id, principal_id, description, created_by, created_at, last_used_at, revoked_at, revoked_by, revoke_reason, background_work_task FROM service_principal_tokens`
 
 func scanServicePrincipalToken(row rowScanner) (ServicePrincipalToken, error) {
 	var token ServicePrincipalToken
 	var rowID int64
 	var lastUsedAt, revokedAt sql.NullTime
-	if err := row.Scan(&rowID, &token.PrincipalID, &token.Description, &token.CreatedBy, &token.CreatedAt, &lastUsedAt, &revokedAt, &token.RevokedBy, &token.RevokeReason); err != nil {
+	if err := row.Scan(&rowID, &token.PrincipalID, &token.Description, &token.CreatedBy, &token.CreatedAt, &lastUsedAt, &revokedAt, &token.RevokedBy, &token.RevokeReason, &token.BackgroundWorkTask); err != nil {
 		return ServicePrincipalToken{}, err
 	}
 	token.ID = prefixedIDOf(servicePrincipalTokenIDPrefix, rowID)
@@ -76,8 +85,8 @@ func (s *Store) InsertServicePrincipalToken(token *ServicePrincipalToken, tokenH
 	}
 	token.CreatedAt = time.Now().UTC()
 	var rowID int64
-	if err := s.db.QueryRow(`INSERT INTO service_principal_tokens (principal_id, description, token_hash, created_by, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		token.PrincipalID, token.Description, tokenHash, token.CreatedBy, token.CreatedAt).Scan(&rowID); err != nil {
+	if err := s.db.QueryRow(`INSERT INTO service_principal_tokens (principal_id, description, token_hash, created_by, created_at, background_work_task) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+		token.PrincipalID, token.Description, tokenHash, token.CreatedBy, token.CreatedAt, token.BackgroundWorkTask).Scan(&rowID); err != nil {
 		return fmt.Errorf("insert service principal token: %w", err)
 	}
 	token.ID = prefixedIDOf(servicePrincipalTokenIDPrefix, rowID)
@@ -148,6 +157,33 @@ func (s *Store) RevokeServicePrincipalToken(id, revokedBy, reason string) (Servi
 		return ServicePrincipalToken{}, fmt.Errorf("revoke service principal token %s: %w", id, err)
 	}
 	return s.GetServicePrincipalToken(id)
+}
+
+// RevokeBackgroundWorkTokensIssuedBefore revokes every live token the server
+// issued for background work before the given time, the start of the process
+// that calls it, and answers the tokens it revoked. A token is
+// found by its background_work_task, never by its description.
+func (s *Store) RevokeBackgroundWorkTokensIssuedBefore(before time.Time, reason string) ([]ServicePrincipalToken, error) {
+	if reason == "" {
+		return nil, fmt.Errorf("revoke background work tokens: a reason is required")
+	}
+	rows, err := s.db.Query(`UPDATE service_principal_tokens SET revoked_at = $1, revoked_by = $2, revoke_reason = $3
+		WHERE background_work_task <> '' AND revoked_at IS NULL AND created_at < $4
+		RETURNING id, principal_id, description, created_by, created_at, last_used_at, revoked_at, revoked_by, revoke_reason, background_work_task`,
+		time.Now().UTC(), BackgroundWorkTokenIssuer, reason, before.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("revoke background work tokens: %w", err)
+	}
+	defer rows.Close()
+	revoked := []ServicePrincipalToken{}
+	for rows.Next() {
+		token, err := scanServicePrincipalToken(rows)
+		if err != nil {
+			return nil, fmt.Errorf("revoke background work tokens: %w", err)
+		}
+		revoked = append(revoked, token)
+	}
+	return revoked, rows.Err()
 }
 
 // RecordSessionStarter says which principal started a session that runs as
