@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Updates the Claude Code and Codex CLIs the bridge's harness wrappers exec
 # into, then fails unless each installed version is the one npm calls
-# latest. Scheduler job "nightly harness CLI update" runs it, and the
-# harness_live tests check that the job exists and that its last run passed
-# (internal/server/harness_cli_update_job_live_test.go).
+# latest. llm-bridge-server runs it nightly as its background work task
+# harness_cli_update (internal/automation/backgroundwork/workerprograms), from
+# the folder deploy.sh installs it into (scripts/job-scripts.txt), and the
+# harness_live tests check that the task's job is on and that its last run
+# passed (internal/server/harness_cli_update_job_live_test.go).
 #
 # Both CLIs are npm global packages under mise's Node on this host. A CLI
 # left behind shows a blocking update screen when it starts in a pty, and a

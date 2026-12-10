@@ -18,6 +18,9 @@ var agentStoreRunnerSeedRouteRule = runnerRoute("agent-store seed route for runn
 var agentsRegistryRouteAccessRules = map[string]RouteAccessRule{
 	"GET /models/api/models":              modelStoreRouteRule,
 	"POST /models/api/models/toggle":      modelStoreRouteRule,
+	"POST /models/api/models/cost":        modelStoreRouteRule,
+	"POST /models/api/models/priority":    modelStoreRouteRule,
+	"POST /models/api/sync":               modelStoreRouteRule,
 	"GET /models/api/roles":               modelStoreRouteRule,
 	"POST /models/api/roles":              modelStoreRouteRule,
 	"GET /models/api/roles/{role}":        modelStoreRouteRule,
@@ -38,6 +41,9 @@ const routeGroupModelStore routeGroup = "model-store, mounted in this process"
 var agentsRegistryRouteDescriptions = map[string]routeDescription{
 	"GET /models/api/models":              {routeGroupModelStore, "Every model with its health and aliases, by priority then id"},
 	"POST /models/api/models/toggle":      {routeGroupModelStore, "Switch a model on or off: `{\"model\",\"enabled\"}`"},
+	"POST /models/api/models/cost":        {routeGroupModelStore, "Set a model's list price per million tokens: `{\"model\",\"input_cost\",\"output_cost\"}`"},
+	"POST /models/api/models/priority":    {routeGroupModelStore, "Set a model's place in failover, lower first: `{\"model\",\"priority\"}`"},
+	"POST /models/api/sync":               {routeGroupModelStore, "Read each provider's live model list and add the new ones, keeping what a person set: `{\"providers\"}`; one result per provider, with the ids it added"},
 	"GET /models/api/roles":               {routeGroupModelStore, "Each role's first model, each role's list, and the canonical roles"},
 	"POST /models/api/roles":              {routeGroupModelStore, "Set a role's first model (`model`) or its whole list (`models`)"},
 	"GET /models/api/roles/{role}":        {routeGroupModelStore, "A role's first model, resolved"},

@@ -6,12 +6,18 @@
 #
 # Blank lines and lines starting with # are skipped.
 
-# scheduler_job_000076: one todo listing the overdue predictions.
+# Background work task prediction_resolve_sweep: one todo listing the overdue
+# predictions.
 internal/tasktracking/predictions/scripts/prediction-resolve-sweep.sh
-# scheduler_job_000037: new provider models, and a question when one matters.
+# Background work task model_poll: new provider models, and a question when one
+# matters.
 internal/agents/models/scripts/model-poll
-# scheduler_job_000089: harness tools that need a person to look at them.
+# Background work task harness_tool_review: harness tools that need a person to
+# look at them.
 internal/agents/tools/scripts/harness-tool-review.sh
+# Background work task harness_cli_update: keep Claude Code and Codex at npm's
+# latest.
+scripts/update-harness-clis.sh
 # scheduler_job_000101: start the contact review job when people wait.
 internal/messaging/scripts/contact-review-trigger.sh
 # scheduler_job_000121: weekly Synapse and mautrix bridge update.

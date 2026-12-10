@@ -835,12 +835,15 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/models/api/credentials/toggle` | 410: credentials moved to auth-store, as the standalone answered | operator |
 | `GET` | `/models/api/health` | `{"ok":true}` | operator |
 | `GET` | `/models/api/models` | Every model with its health and aliases, by priority then id | operator |
+| `POST` | `/models/api/models/cost` | Set a model's list price per million tokens: `{"model","input_cost","output_cost"}` | operator |
+| `POST` | `/models/api/models/priority` | Set a model's place in failover, lower first: `{"model","priority"}` | operator |
 | `POST` | `/models/api/models/test` | 410: live model testing was removed, as the standalone answered | operator |
 | `POST` | `/models/api/models/toggle` | Switch a model on or off: `{"model","enabled"}` | operator |
 | `GET` | `/models/api/roles` | Each role's first model, each role's list, and the canonical roles | operator |
 | `POST` | `/models/api/roles` | Set a role's first model (`model`) or its whole list (`models`) | operator |
 | `GET` | `/models/api/roles/{role}` | A role's first model, resolved | operator |
 | `GET` | `/models/api/roles/{role}/models` | Every model in a role's list, in the order to try them | operator |
+| `POST` | `/models/api/sync` | Read each provider's live model list and add the new ones, keeping what a person set: `{"providers"}`; one result per provider, with the ids it added | operator |
 
 ### scheduler, mounted in this process
 
@@ -888,6 +891,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
 | `GET` | `/background-work` | Everything this server does on its own: each built-in job and in-process pass with its switch, job, newest run, settings and problem | operator |
+| `PUT` | `/background-work/tasks/{key}/principal` | The service principal a worker program's task acts as from its next run: `{"principal_id"}`, a service holding tokens and not disabled. Records the administrator and revokes the token held for the former one | operator |
 
 ### budget-store, mounted in this process
 

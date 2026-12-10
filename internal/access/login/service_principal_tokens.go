@@ -90,7 +90,7 @@ func (s *Service) PrincipalOfServicePrincipalToken(ctx context.Context, r *http.
 		return "", requestcaller.NewCredentialError(http.StatusUnauthorized, "service_principal_token_revoked", fmt.Sprintf(
 			"service principal token %s was revoked at %s by %s: %s", record.ID, record.RevokedAt.Format(time.RFC3339), record.RevokedBy, record.RevokeReason))
 	}
-	principal, credentialError := s.principalThatHoldsServicePrincipalTokens(ctx, record.PrincipalID)
+	principal, credentialError := s.PrincipalThatHoldsServicePrincipalTokens(ctx, record.PrincipalID)
 	if credentialError != nil {
 		return "", credentialError
 	}
@@ -100,9 +100,9 @@ func (s *Service) PrincipalOfServicePrincipalToken(ctx context.Context, r *http.
 	return principal.ID, nil
 }
 
-// principalThatHoldsServicePrincipalTokens reads a principal and refuses one
+// PrincipalThatHoldsServicePrincipalTokens reads a principal and refuses one
 // whose kind principal-store says may not hold a service principal token.
-func (s *Service) principalThatHoldsServicePrincipalTokens(ctx context.Context, principalID string) (principals.Principal, *requestcaller.CredentialError) {
+func (s *Service) PrincipalThatHoldsServicePrincipalTokens(ctx context.Context, principalID string) (principals.Principal, *requestcaller.CredentialError) {
 	principal, err := s.PrincipalLookupCache().LookUp(ctx, principalID)
 	if errors.Is(err, principals.ErrNotFound) {
 		return principals.Principal{}, requestcaller.NewCredentialError(http.StatusBadRequest, "unknown_principal", fmt.Sprintf(
@@ -167,29 +167,40 @@ func (s *Service) HandleIssueServicePrincipalToken(w http.ResponseWriter, r *htt
 			"principal_id (a principal-store id, principal_000001) and description (what will hold the token) are both required")
 		return
 	}
-	principal, credentialError := s.principalThatHoldsServicePrincipalTokens(r.Context(), request.PrincipalID)
+	issued, credentialError := s.IssueServicePrincipalToken(r.Context(), store.ServicePrincipalToken{
+		PrincipalID: request.PrincipalID, Description: request.Description, CreatedBy: administratorID})
 	if credentialError != nil {
 		credentialError.Write(w)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusCreated)
+	httpjson.WriteJSON(w, issued)
+}
+
+// IssueServicePrincipalToken checks that principal-store lets the record's
+// principal hold a service principal token and that it is not disabled, mints
+// a token, and records it by its hash with the record's description, issuer
+// and background work task. POST /service-principal-tokens and the server's
+// own background work both issue through it, so a token is made and checked
+// one way. The token is answered once and never logged.
+func (s *Service) IssueServicePrincipalToken(ctx context.Context, record store.ServicePrincipalToken) (IssuedServicePrincipalToken, *requestcaller.CredentialError) {
+	principal, credentialError := s.PrincipalThatHoldsServicePrincipalTokens(ctx, record.PrincipalID)
+	if credentialError != nil {
+		return IssuedServicePrincipalToken{}, credentialError
+	}
 	if principal.DisabledAt != 0 {
-		httpjson.WriteJSONError(w, http.StatusBadRequest, "principal_disabled", fmt.Sprintf("principal %s is disabled", principal.ID))
-		return
+		return IssuedServicePrincipalToken{}, requestcaller.NewCredentialError(http.StatusBadRequest, "principal_disabled", fmt.Sprintf("principal %s is disabled", principal.ID))
 	}
 	token, err := mintServicePrincipalToken()
 	if err != nil {
-		httpjson.WriteJSONError(w, http.StatusInternalServerError, "token_not_minted", err.Error())
-		return
+		return IssuedServicePrincipalToken{}, requestcaller.NewCredentialError(http.StatusInternalServerError, "token_not_minted", err.Error())
 	}
-	record := store.ServicePrincipalToken{PrincipalID: principal.ID, Description: request.Description, CreatedBy: administratorID}
 	if err := s.Store.InsertServicePrincipalToken(&record, hashOfServicePrincipalToken(token)); err != nil {
-		httpjson.WriteJSONError(w, http.StatusInternalServerError, "store_failed", err.Error())
-		return
+		return IssuedServicePrincipalToken{}, requestcaller.NewCredentialError(http.StatusInternalServerError, "store_failed", err.Error())
 	}
-	log.Printf("[service-principal-token] %s issued %s for %s (%s)", administratorID, record.ID, record.PrincipalID, record.Description)
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusCreated)
-	httpjson.WriteJSON(w, IssuedServicePrincipalToken{Token: token, Record: record})
+	log.Printf("[service-principal-token] %s issued %s for %s (%s)", record.CreatedBy, record.ID, record.PrincipalID, record.Description)
+	return IssuedServicePrincipalToken{Token: token, Record: record}, nil
 }
 
 // HandleListServicePrincipalTokens: GET /service-principal-tokens.

@@ -328,6 +328,7 @@ func SettingDefinitions() []servicesettings.Definition {
 	definitions = append(definitions, mailSettingDefinitions()...)
 	definitions = append(definitions, messagingSettingDefinitions()...)
 	definitions = append(definitions, automationSettingDefinitions()...)
+	definitions = append(definitions, backgroundWorkSettingDefinitions()...)
 	definitions = append(definitions, photosAndLocationsSettingDefinitions()...)
 	definitions = append(definitions, budgetStoreSettingDefinitions()...)
 	definitions = append(definitions, possessionsSettingDefinitions()...)

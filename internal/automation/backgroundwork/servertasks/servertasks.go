@@ -35,6 +35,10 @@ type Dependencies struct {
 	// SpendRefreshProblem says why spend refresh can do nothing on this
 	// server whatever its switch says, or "" when it can.
 	SpendRefreshProblem string
+	// WorkerProgramTasks are the scheduled tasks that run the worker
+	// programs deploy.sh installs, built by the server that holds their
+	// principals and tokens.
+	WorkerProgramTasks []backgroundwork.Task
 }
 
 // postgresDumpTimeout bounds one dump or restore check. A restore check
@@ -49,7 +53,8 @@ const conversationArchiveTimeout = 3500 * time.Second
 // NewRegistry builds every task and checks each setting a task names against
 // the server's declared settings.
 func NewRegistry(dependencies Dependencies) (*backgroundwork.Registry, error) {
-	tasks := append(scheduledTasks(dependencies), continuousTasks(dependencies)...)
+	tasks := append(scheduledTasks(dependencies), dependencies.WorkerProgramTasks...)
+	tasks = append(tasks, continuousTasks(dependencies)...)
 	registry, err := backgroundwork.NewRegistry(tasks...)
 	if err != nil {
 		return nil, err

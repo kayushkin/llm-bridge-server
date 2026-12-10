@@ -23,9 +23,11 @@ var (
 // SyncResult holds the outcome of a provider sync.
 type SyncResult struct {
 	Provider string
-	Added    int
-	Updated  int
-	Err      error
+	// AddedModelIDs are the models the provider listed that the store did not
+	// have, added at priority 100 with estimated costs.
+	AddedModelIDs []string
+	Updated       int
+	Err           error
 }
 
 // SyncProvider fetches models from a provider's API and upserts them into the store.
@@ -129,7 +131,7 @@ func (s *Store) syncAnthropic(apiKey string) (*SyncResult, error) {
 		} else {
 			model.Priority = 100 // new models get default priority
 			model.InputCost, model.OutputCost = guessAnthropicCost(m.ID)
-			result.Added++
+			result.AddedModelIDs = append(result.AddedModelIDs, m.ID)
 		}
 		if err := s.AddModel(model); err != nil {
 			result.Err = err
@@ -262,7 +264,7 @@ func (s *Store) syncOpenAI(apiKey string) (*SyncResult, error) {
 		} else {
 			model.Priority = 100
 			model.MaxTokens, model.InputCost, model.OutputCost = guessOpenAICost(m.ID)
-			result.Added++
+			result.AddedModelIDs = append(result.AddedModelIDs, m.ID)
 		}
 		if err := s.AddModel(model); err != nil {
 			result.Err = err
@@ -435,7 +437,7 @@ func (s *Store) syncGoogle(apiKey string) (*SyncResult, error) {
 		} else {
 			model.Priority = 100
 			model.InputCost, model.OutputCost = guessGoogleCost(id)
-			result.Added++
+			result.AddedModelIDs = append(result.AddedModelIDs, id)
 		}
 		if err := s.AddModel(model); err != nil {
 			result.Err = err
