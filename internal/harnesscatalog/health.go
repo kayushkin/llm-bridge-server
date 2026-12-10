@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/hookvocabulary"
 
@@ -294,12 +295,38 @@ func SupportedPermissionModesFor(h msg.Harness) []string {
 // and spawns a fresh process per session, so the binary is its own deployment;
 // granting the cell before it lands advertises a Model dropdown that drops
 // what the user picks.
+// The two discovery capabilities say which harness wrappers can show this
+// server the sessions a person runs outside it, in a terminal. They are the
+// only list of such harnesses: startup discovery and the external activity
+// watcher both read them through HarnessesWithCapability.
+const (
+	// CapabilityDiscoverSessions: the wrapper answers -discover with every
+	// session on disk and -import-history with one session's events.
+	CapabilityDiscoverSessions = "discover_sessions"
+	// CapabilityReportChangedSessions: the wrapper answers -changed-since
+	// with the sessions whose files changed after a time, cheaply enough to
+	// ask every few seconds.
+	CapabilityReportChangedSessions = "report_changed_sessions"
+)
+
+// HarnessesWithCapability answers the harnesses whose row in
+// HarnessCapabilities holds capability, in msg.AllHarnesses order.
+func HarnessesWithCapability(capability string) []msg.Harness {
+	var harnesses []msg.Harness
+	for _, harness := range msg.AllHarnesses {
+		if slices.Contains(HarnessCapabilities[harness], capability) {
+			harnesses = append(harnesses, harness)
+		}
+	}
+	return harnesses
+}
+
 var HarnessCapabilities = map[msg.Harness][]string{
-	msg.HarnessClaudeCode: {"compact", "fork", "model", "effort", "tools", "system_prompt"},
-	msg.HarnessCodex:      {"compact", "fork", "model", "effort"},
+	msg.HarnessClaudeCode: {"compact", "fork", "model", "effort", "tools", "system_prompt", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
+	msg.HarnessCodex:      {"compact", "fork", "model", "effort", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
 	msg.HarnessOpenClaw:   {},
 	msg.HarnessInber:      {"compact", "fork", "model", "effort", "tools"},
-	msg.HarnessHermes:     {"model"},
+	msg.HarnessHermes:     {"model", CapabilityDiscoverSessions},
 	msg.HarnessAider:      {},
 	msg.HarnessGoose:      {},
 	msg.HarnessAutohand:   {},
@@ -319,7 +346,7 @@ var HarnessCapabilities = map[msg.Harness][]string{
 	// SessionInfo. fork is withheld (devin's ACP has no fork; the wrapper
 	// fails it with FORK_UNSUPPORTED), and tools is withheld (devin reads
 	// disabled_tools only at start and the wrapper reports no tool list).
-	msg.HarnessDevin:      {"compact", "model", "effort", "system_prompt"},
+	msg.HarnessDevin:      {"compact", "model", "effort", "system_prompt", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
 	msg.HarnessDatabricks: {},
 	msg.HarnessMock:       {"compact", "tools", "system_prompt"},
 }

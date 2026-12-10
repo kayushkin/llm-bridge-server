@@ -2127,17 +2127,11 @@ func (m *Manager) ChangedSessions(ctx context.Context, h msg.Harness, since time
 	return sessions, nil
 }
 
-// DiscoverSessions invokes a harness binary with -discover to find sessions
-// stored on disk by the underlying CLI tool.
-// If harness is empty, it discovers across all available harness types.
-func (m *Manager) DiscoverSessions(ctx context.Context, h msg.Harness) ([]msg.StoredSession, error) {
-	var harnesses []msg.Harness
-	if h != "" {
-		harnesses = []msg.Harness{h}
-	} else {
-		harnesses = discoverableHarnesses()
-	}
-
+// DiscoverSessions runs -discover for each harness in harnesses whose wrapper
+// is installed here, and answers every session they report. The caller names
+// the harnesses: the list of those that can discover is the harness catalog's
+// discover_sessions capability, which this package cannot import.
+func (m *Manager) DiscoverSessions(ctx context.Context, harnesses []msg.Harness) ([]msg.StoredSession, error) {
 	var all []msg.StoredSession
 	for _, hType := range harnesses {
 		binPath, ok := Available(hType)
@@ -2154,15 +2148,6 @@ func (m *Manager) DiscoverSessions(ctx context.Context, h msg.Harness) ([]msg.St
 	}
 
 	return all, nil
-}
-
-// discoverableHarnesses returns harness types that support -discover.
-func discoverableHarnesses() []msg.Harness {
-	return []msg.Harness{
-		msg.HarnessClaudeCode,
-		msg.HarnessCodex,
-		msg.HarnessHermes,
-	}
 }
 
 // runDiscover executes a harness binary with -discover and parses the JSON output.

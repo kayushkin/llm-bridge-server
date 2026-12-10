@@ -37,11 +37,6 @@ type Dependencies struct {
 	SpendRefreshProblem string
 }
 
-// discoveryPrincipalIDSettingKey is the owner of the sessions the external
-// session watcher records. It is written out here until internal/config
-// names it with a constant.
-const discoveryPrincipalIDSettingKey = "discovery.principal_id"
-
 // postgresDumpTimeout bounds one dump or restore check. A restore check
 // tries the scratch database's drop for 15 minutes on its own, and a dump of
 // a large database runs for many minutes.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1629,9 +1630,16 @@ func (s *Service) HandleDiscoverSessions(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	harnessFilter := msg.Harness(r.URL.Query().Get("harness"))
+	harnesses := harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityDiscoverSessions)
+	if filter := msg.Harness(r.URL.Query().Get("harness")); filter != "" {
+		if !slices.Contains(harnesses, filter) {
+			http.Error(w, fmt.Sprintf("harness %q cannot discover sessions; these can: %v", filter, harnesses), http.StatusBadRequest)
+			return
+		}
+		harnesses = []msg.Harness{filter}
+	}
 
-	sessions, err := s.Harness.DiscoverSessions(r.Context(), harnessFilter)
+	sessions, err := s.Harness.DiscoverSessions(r.Context(), harnesses)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1642,7 +1650,7 @@ func (s *Service) HandleDiscoverSessions(w http.ResponseWriter, r *http.Request)
 
 	// Build map of harness type → local instance ID.
 	// Discovery runs the harness binary locally, so sessions belong to the local instance.
-	localInstances := s.localInstancesByHarness([]msg.Harness{msg.HarnessClaudeCode, msg.HarnessCodex})
+	localInstances := s.localInstancesByHarness(harnesses)
 
 	// Same announcement, and the same reason, as AutoDiscover's — this route
 	// runs the identical import loop, so one HTTP call against an instance
@@ -1680,7 +1688,7 @@ func (s *Service) HandleDiscoverSessions(w http.ResponseWriter, r *http.Request)
 			folder,
 			ds.CreatedAt,
 			ds.UpdatedAt,
-			s.Cfg.DiscoveryPrincipalID,
+			s.discoveryOwnerPrincipalID(),
 		)
 		if err != nil {
 			log.Printf("[discover] failed to upsert session %s: %v", ds.HarnessSessionID, err)

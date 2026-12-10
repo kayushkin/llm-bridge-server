@@ -125,7 +125,7 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 			Group:       backgroundwork.GroupSessions,
 			Kind:        backgroundwork.KindContinuous,
 			SwitchedBy:  backgroundwork.SwitchedByNothing,
-			SettingKeys: []string{config.SettingExternalActivityPollInterval, discoveryPrincipalIDSettingKey},
+			SettingKeys: []string{config.SettingExternalActivityPollInterval, config.SettingDiscoveryPrincipalID},
 		},
 		{
 			Key:   "keep_awake",

@@ -30,6 +30,7 @@ const (
 	SettingQuestionTriageModelRole           = "question_triage.model_role"
 	SettingPromptDriftTaggerModelRole        = "prompt_drift_tagger.model_role"
 	SettingSessionRenamerModelRole           = "session_renamer.model_role"
+	SettingDiscoveryPrincipalID              = "discovery.principal_id"
 	SettingSessionIdleTimeout                = "session.idle_timeout"
 	SettingSessionPTYIdleTimeout             = "session.pty_idle_timeout"
 	SettingExternalActivityPollInterval      = "external_activity.poll_interval"
@@ -228,9 +229,10 @@ func SettingDefinitions() []servicesettings.Definition {
 		{Key: "tests.allow_production_addresses", EnvironmentVariable: productiondefaults.AllowInTestsEnvironmentVariable, Kind: behavior, ValueType: text,
 			Description: "Set to anything, lets a go test binary use this host's live addresses. Never set on a running server."},
 
+		{Key: SettingDiscoveryPrincipalID, EnvironmentVariable: "LLMBRIDGE_DISCOVERY_PRINCIPAL_ID", Kind: behavior, ValueType: text, Editable: true,
+			Description: "The principal that owns the sessions discovery finds on this machine's disk: Claude Code, Codex and Devin sessions run outside the bridge. It must be an active human. Empty leaves them unowned, so only an administrator sees them. A session that already has an owner keeps it."},
+
 		// Wiring.
-		{Key: "discovery.principal_id", EnvironmentVariable: "LLMBRIDGE_DISCOVERY_PRINCIPAL_ID", Kind: wiring, ValueType: text,
-			Description: "Explicit owner of local discovered sessions. Empty leaves imports unowned. Existing owners are never replaced."},
 		{Key: "listen_address", EnvironmentVariable: "LLMBRIDGE_LISTEN_ADDR", Kind: wiring, ValueType: text, Default: productiondefaults.ListenAddr,
 			Description: "The address this server listens on."},
 		{Key: "public_url", EnvironmentVariable: "LLMBRIDGE_PUBLIC_URL", Kind: wiring, ValueType: text,
@@ -388,6 +390,7 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 		SettingSessionIdleTimeout:              c.IdleTimeout.String(),
 		SettingSessionPTYIdleTimeout:           c.PTYIdleTimeout.String(),
 		SettingExternalActivityPollInterval:    c.ExternalActivityPollInterval.String(),
+		SettingDiscoveryPrincipalID:            c.DiscoveryPrincipalID,
 	}
 	// Seeded only when set, so a Config literal that leaves them out gets the
 	// declared defaults rather than an empty value.

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/harness"
+	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -63,7 +65,12 @@ func (s *Service) WatchExternalHarnessActivity(ctx context.Context) {
 			continue
 		}
 		passStart := time.Now()
-		for _, h := range []msg.Harness{msg.HarnessClaudeCode, msg.HarnessCodex} {
+		for _, h := range harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityReportChangedSessions) {
+			// A harness whose wrapper is not installed here has no sessions
+			// on this disk to report; asking it would only log an error.
+			if _, installed := harness.Available(h); !installed {
+				continue
+			}
 			err := s.importExternalActivity(ctx, h, since.Add(-externalActivityPassOverlap), started)
 			if ctx.Err() != nil {
 				return // stopped mid-pass; the killed wrapper is not an error
@@ -139,7 +146,7 @@ func (s *Service) RecordExternalSession(ctx context.Context, ds msg.StoredSessio
 	if source == "" {
 		source, folder = s.DiscoverySourceFolder(ds.Prompt)
 	}
-	bridgeID, inserted, err := s.Store.UpsertDiscoveredSessionOwnedBy(ds.HarnessSessionID, ds.BridgeSessionID, DisplayNameForDiscoveredSession(ds.Prompt, ds.Project), string(ds.Harness), instanceID, source, folder, ds.CreatedAt, ds.UpdatedAt, s.Cfg.DiscoveryPrincipalID)
+	bridgeID, inserted, err := s.Store.UpsertDiscoveredSessionOwnedBy(ds.HarnessSessionID, ds.BridgeSessionID, DisplayNameForDiscoveredSession(ds.Prompt, ds.Project), string(ds.Harness), instanceID, source, folder, ds.CreatedAt, ds.UpdatedAt, s.discoveryOwnerPrincipalID())
 	if err != nil {
 		log.Printf("[external-activity] ERROR record %s session %s: %v", ds.Harness, ds.HarnessSessionID, err)
 		return
