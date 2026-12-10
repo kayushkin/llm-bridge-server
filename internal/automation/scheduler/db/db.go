@@ -18,7 +18,7 @@ type Job struct {
 	Description string `json:"description,omitempty"`
 	Schedule    string `json:"schedule"`
 	Command     string `json:"command"`
-	Type        string `json:"type"`                 // "shell" or "agent"
+	Type        string `json:"type"`                 // "shell", "agent" or "builtin"
 	Agent       string `json:"agent,omitempty"`      // agent name (for type=agent)
 	Prompt      string `json:"prompt,omitempty"`     // prompt text (for type=agent)
 	ModelRole   string `json:"model_role,omitempty"` // model-store role the session starts on (for type=agent); empty takes the agent_job_model_role setting
@@ -28,10 +28,14 @@ type Job struct {
 	Orchestrator       string `json:"orchestrator,omitempty"` // "claude-code", "inber", etc. (for type=agent)
 	SessionID          string `json:"session_id,omitempty"`   // session to resume (for type=agent)
 	WorkspaceID        string `json:"workspace_id,omitempty"` // noteboard workspace holding this job's working memory (for type=agent)
+	// BuiltinTask is the key of the background-work task a builtin job runs
+	// (for type=builtin). Only the server sets it, when it creates or adopts
+	// the job at start; no route changes it.
+	BuiltinTask string `json:"builtin_task,omitempty"`
 	// EventTrigger, when set, runs the job on each bus message it matches
 	// instead of on Schedule, which is then empty. See internal/eventtriggers.
 	EventTrigger *eventtriggers.Trigger `json:"event_trigger,omitempty"`
-	TimeoutSecs  int                    `json:"timeout_seconds"` // per-job wall-clock cap; 0 means executor.DefaultTimeout
+	TimeoutSecs  int                    `json:"timeout_seconds"` // per-job wall-clock cap; 0 means the task's default for a builtin job, else executor.DefaultTimeout
 	Enabled      bool                   `json:"enabled"`
 	HoldUntil    *time.Time             `json:"hold_until,omitempty"`
 	CreatedAt    time.Time              `json:"created_at"`
@@ -239,6 +243,17 @@ func EnabledOnCreate(requested *bool) bool {
 // what it is handed. A caller that builds a Job literal and forgets Enabled
 // therefore gets a DISABLED job, which is the safe direction to be wrong in.
 func (s *Store) CreateJobFull(j Job) (*Job, error) {
+	return insertJob(s.db, j)
+}
+
+// rowQuerier is a pool or a transaction: insertJob writes through either.
+type rowQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// insertJob writes every field of j through querier and answers the job as
+// stored.
+func insertJob(querier rowQuerier, j Job) (*Job, error) {
 	now := storedNow()
 	if j.Type == "" {
 		j.Type = "shell"
@@ -248,9 +263,9 @@ func (s *Store) CreateJobFull(j Job) (*Job, error) {
 		return nil, err
 	}
 	var id int64
-	err = s.db.QueryRow(
-		`INSERT INTO jobs (name, description, schedule, command, type, agent, prompt, model_role, session_principal_id, orchestrator, session_id, workspace_id, event_trigger, timeout_seconds, enabled, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
-		j.Name, j.Description, j.Schedule, j.Command, j.Type, j.Agent, j.Prompt, j.ModelRole, j.SessionPrincipalID, j.Orchestrator, j.SessionID, j.WorkspaceID, eventTrigger, j.TimeoutSecs, j.Enabled, now, now,
+	err = querier.QueryRow(
+		`INSERT INTO jobs (name, description, schedule, command, type, agent, prompt, model_role, session_principal_id, orchestrator, session_id, workspace_id, builtin_task, event_trigger, timeout_seconds, enabled, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+		j.Name, j.Description, j.Schedule, j.Command, j.Type, j.Agent, j.Prompt, j.ModelRole, j.SessionPrincipalID, j.Orchestrator, j.SessionID, j.WorkspaceID, j.BuiltinTask, eventTrigger, j.TimeoutSecs, j.Enabled, now, now,
 	).Scan(&id)
 	if err != nil {
 		return nil, err
@@ -263,7 +278,7 @@ func (s *Store) CreateJobFull(j Job) (*Job, error) {
 
 // jobColumns is the column list every read of a job selects, in the order
 // scanJob reads it.
-const jobColumns = `id, name, description, schedule, command, type, agent, prompt, model_role, session_principal_id, orchestrator, session_id, workspace_id, event_trigger, timeout_seconds, enabled, hold_until, created_at, updated_at`
+const jobColumns = `id, name, description, schedule, command, type, agent, prompt, model_role, session_principal_id, orchestrator, session_id, workspace_id, builtin_task, event_trigger, timeout_seconds, enabled, hold_until, created_at, updated_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -272,7 +287,7 @@ type rowScanner interface {
 func scanJob(row rowScanner) (Job, error) {
 	var j Job
 	var eventTrigger string
-	if err := row.Scan(&j.ID, &j.Name, &j.Description, &j.Schedule, &j.Command, &j.Type, &j.Agent, &j.Prompt, &j.ModelRole, &j.SessionPrincipalID, &j.Orchestrator, &j.SessionID, &j.WorkspaceID, &eventTrigger, &j.TimeoutSecs, &j.Enabled, &j.HoldUntil, &j.CreatedAt, &j.UpdatedAt); err != nil {
+	if err := row.Scan(&j.ID, &j.Name, &j.Description, &j.Schedule, &j.Command, &j.Type, &j.Agent, &j.Prompt, &j.ModelRole, &j.SessionPrincipalID, &j.Orchestrator, &j.SessionID, &j.WorkspaceID, &j.BuiltinTask, &eventTrigger, &j.TimeoutSecs, &j.Enabled, &j.HoldUntil, &j.CreatedAt, &j.UpdatedAt); err != nil {
 		return Job{}, err
 	}
 	j.HoldUntil = inUTCOrNil(j.HoldUntil)
@@ -336,6 +351,9 @@ type JobPatch struct {
 	Orchestrator       *string
 	SessionID          *string
 	WorkspaceID        *string
+	// BuiltinTask is the task a builtin job runs. The API takes it only to
+	// refuse a change to it: only the server sets it (BuiltinJobs).
+	BuiltinTask *string
 	// EventTrigger is the trigger as JSON, as EncodeEventTrigger writes it;
 	// "" removes it.
 	EventTrigger *string
@@ -365,6 +383,7 @@ var patchColumns = []struct {
 	{"orchestrator", func(p JobPatch) (any, bool) { return patchValue(p.Orchestrator) }},
 	{"session_id", func(p JobPatch) (any, bool) { return patchValue(p.SessionID) }},
 	{"workspace_id", func(p JobPatch) (any, bool) { return patchValue(p.WorkspaceID) }},
+	{"builtin_task", func(p JobPatch) (any, bool) { return patchValue(p.BuiltinTask) }},
 	{"event_trigger", func(p JobPatch) (any, bool) { return patchValue(p.EventTrigger) }},
 	{"timeout_seconds", func(p JobPatch) (any, bool) { return patchValue(p.TimeoutSecs) }},
 	{"enabled", func(p JobPatch) (any, bool) { return patchValue(p.Enabled) }},

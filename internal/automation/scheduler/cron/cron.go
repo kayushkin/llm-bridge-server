@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
 	"github.com/robfig/cron/v3"
@@ -29,33 +30,58 @@ type Scheduler struct {
 	inFlightMu sync.Mutex
 	inFlight   map[int64]bool
 
-	// runsSwitchedOffBecause, when set, says why this process runs no job:
-	// no cron tick, no run now and no triggered run. The jobs and their
-	// history are still read and written. A server that holds a copy of the
-	// jobs while another process still runs them must not run them too.
-	runsSwitchedOffBecause string
+	// runsOn, when set, is the switch read each time a job would start: a
+	// cron tick, run now or a triggered run. While it answers false no job
+	// runs, and runsOffReason says why; the jobs and their history are still
+	// read and written. Nil runs every job.
+	runsOn        func() bool
+	runsOffReason string
+
+	// builtinTasks holds the tasks builtin jobs run. Nil knows none.
+	builtinTasks *backgroundwork.Registry
 }
 
 // ErrRunsSwitchedOff refuses a run on a process whose runs are switched off.
 var ErrRunsSwitchedOff = errors.New("this server runs no scheduler jobs")
 
-// SwitchRunsOff makes the scheduler run no job, for reason, from the next
-// Start on. Start then starts no ticker, Reload does nothing, and RunJobNow
-// and StartTriggeredRun answer ErrRunsSwitchedOff.
-func (s *Scheduler) SwitchRunsOff(reason string) {
-	s.runsSwitchedOffBecause = reason
+// SetRunsSwitch makes isOn the switch read each time a job would start. While
+// it answers false a cron tick starts nothing, and RunJobNow and
+// StartTriggeredRun answer ErrRunsSwitchedOff with offReason. Call it before
+// Start.
+func (s *Scheduler) SetRunsSwitch(isOn func() bool, offReason string) {
+	s.runsOn = isOn
+	s.runsOffReason = offReason
 }
 
-// RunsSwitchedOff answers whether runs are off, and why.
+// SwitchRunsOff makes the scheduler run no job, for reason, for good.
+func (s *Scheduler) SwitchRunsOff(reason string) {
+	s.SetRunsSwitch(func() bool { return false }, reason)
+}
+
+// RunsSwitchedOff answers whether runs are off now, and why.
 func (s *Scheduler) RunsSwitchedOff() (bool, string) {
-	return s.runsSwitchedOffBecause != "", s.runsSwitchedOffBecause
+	if s.runsOn == nil || s.runsOn() {
+		return false, ""
+	}
+	return true, s.runsOffReason
 }
 
 func (s *Scheduler) refuseRunWhenSwitchedOff() error {
-	if s.runsSwitchedOffBecause == "" {
-		return nil
+	if off, reason := s.RunsSwitchedOff(); off {
+		return fmt.Errorf("%w: %s", ErrRunsSwitchedOff, reason)
 	}
-	return fmt.Errorf("%w: %s", ErrRunsSwitchedOff, s.runsSwitchedOffBecause)
+	return nil
+}
+
+// SetBuiltinTasks gives the scheduler the tasks its builtin jobs run. Call it
+// before EnsureBuiltinJobs and Start.
+func (s *Scheduler) SetBuiltinTasks(registry *backgroundwork.Registry) {
+	s.builtinTasks = registry
+}
+
+// BuiltinTasks answers the tasks builtin jobs run, nil when none were given.
+func (s *Scheduler) BuiltinTasks() *backgroundwork.Registry {
+	return s.builtinTasks
 }
 
 // Logger interface for logging events
@@ -112,10 +138,9 @@ func (s *Scheduler) SetAgentExecutor(agentExec *executor.AgentExecutor) {
 	s.agentExecutor = agentExec
 }
 
+// Start loads every enabled job with a schedule into the cron ticker and
+// starts it. It starts whether or not runs are on: each tick reads the switch.
 func (s *Scheduler) Start() error {
-	if s.runsSwitchedOffBecause != "" {
-		return nil
-	}
 	// Clear any expired holds on startup
 	if cleared, err := s.store.ClearExpiredHolds(); err != nil {
 		log.Printf("warning: failed to clear expired holds: %v", err)
@@ -156,20 +181,19 @@ func (s *Scheduler) Stop() {
 }
 
 func (s *Scheduler) Reload() error {
-	if s.runsSwitchedOffBecause != "" {
-		return nil
-	}
 	s.Stop()
 	s.cron = cron.New()
 	return s.Start()
 }
 
 // RunJobNow runs a job outside its schedule. A shell job's run is returned
-// finished, with its output. An agent job's run is returned as soon as it is
-// created, still running: the run follows its session until the turn ends,
-// which takes minutes, and the callers — the API, the bus, and the bridge's
-// run-a-job button with its 30-second limit — would otherwise give up on a run
-// that is going fine. Read its outcome from GET /api/jobs/{id}/runs.
+// finished, with its output. An agent or builtin job's run is returned as soon
+// as it is created, still running: an agent run follows its session until the
+// turn ends, and a built-in task such as the Postgres dump takes minutes to
+// hours, and the callers — the API, the Background work page, and the
+// bridge's run-a-job button with its 30-second limit — would otherwise give
+// up on a run that is going fine. Read its outcome from GET
+// /api/jobs/{id}/runs.
 // It returns nil when the job was not run: on hold, deleted, or still running.
 func (s *Scheduler) RunJobNow(jobID int64) (*db.Run, error) {
 	if err := s.refuseRunWhenSwitchedOff(); err != nil {
@@ -182,7 +206,7 @@ func (s *Scheduler) RunJobNow(jobID int64) (*db.Run, error) {
 	if job.EventTrigger != nil {
 		return nil, ErrRunsOnEventTrigger
 	}
-	if job.Type != "agent" {
+	if job.Type != "agent" && job.Type != db.JobTypeBuiltin {
 		return s.executeJob(*job), nil
 	}
 	runCreated := make(chan *db.Run, 1)
@@ -196,11 +220,12 @@ func (s *Scheduler) RunJobNow(jobID int64) (*db.Run, error) {
 // NextRunAt is when this process will next start job on its schedule, after
 // now, in UTC: the first time its cron line names that falls after any hold,
 // read by the parser and in the time zone addJob gives the job to. False when
-// nothing will start it on a schedule: runs are switched off here, the job is
-// off, an event trigger starts it instead, its schedule does not parse (addJob
-// refuses such a job, so it never runs), or the line names no time to come.
+// nothing will start it on a schedule: runs are switched off here now, the
+// job is off, an event trigger starts it instead, its schedule does not parse
+// (addJob refuses such a job, so it never runs), or the line names no time to
+// come.
 func (s *Scheduler) NextRunAt(job db.Job, now time.Time) (time.Time, bool) {
-	if s.runsSwitchedOffBecause != "" || !job.Enabled || job.EventTrigger != nil {
+	if off, _ := s.RunsSwitchedOff(); off || !job.Enabled || job.EventTrigger != nil {
 		return time.Time{}, false
 	}
 	// cron.New's parser and location, the ones addJob's AddFunc uses.
@@ -224,6 +249,10 @@ func (s *Scheduler) NextRunAt(job db.Job, now time.Time) (time.Time, bool) {
 func (s *Scheduler) addJob(j db.Job) (cron.EntryID, error) {
 	job := j
 	id, err := s.cron.AddFunc(job.Schedule, func() {
+		// A tick while runs are off is dropped, as a tick during a hold is.
+		if off, _ := s.RunsSwitchedOff(); off {
+			return
+		}
 		defer s.recordJobPanic(job)
 		s.executeJob(job)
 	})
@@ -350,7 +379,10 @@ func (s *Scheduler) runAcquiredJob(job db.Job, run *db.Run, prompt string, start
 	}
 
 	var result executor.Result
-	if job.Type == "agent" {
+	switch job.Type {
+	case db.JobTypeBuiltin:
+		result = s.runBuiltinTask(job)
+	case "agent":
 		if s.agentExecutor == nil {
 			result = executor.Result{Status: runstatus.Error, Output: "agent executor not configured"}
 		} else {
@@ -367,7 +399,7 @@ func (s *Scheduler) runAcquiredJob(job db.Job, run *db.Run, prompt string, start
 				SessionWaitLimit: executor.AgentSessionWaitLimit(job.TimeoutSecs),
 			})
 		}
-	} else {
+	default:
 		timeout := executor.DefaultTimeout
 		if job.TimeoutSecs > 0 {
 			timeout = time.Duration(job.TimeoutSecs) * time.Second

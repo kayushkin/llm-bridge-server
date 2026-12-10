@@ -1,0 +1,180 @@
+package db
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+)
+
+// BuiltinJobDefaults is what the server creates a built-in job with when no
+// job runs its task yet: the task's own title, description and defaults.
+type BuiltinJobDefaults struct {
+	Task           string
+	Name           string
+	Description    string
+	Schedule       string
+	Enabled        bool
+	TimeoutSeconds int
+}
+
+// BuiltinJobOutcome is what EnsureBuiltinJob did for one task.
+//
+//sumtype:decl
+type BuiltinJobOutcome interface{ builtinJobOutcome() }
+
+// BuiltinJobFound: a job already names the task, and was left as it is.
+type BuiltinJobFound struct{ Job Job }
+
+// BuiltinJobCreated: no job named the task and no shell job ran it, so the
+// job was created with the task's defaults.
+type BuiltinJobCreated struct{ Job Job }
+
+// BuiltinJobAdopted: one shell job ran the task's command, and became the
+// task's job in place, keeping its id, schedule, on/off, hold, timeout and
+// runs. FormerCommand is the command it ran.
+type BuiltinJobAdopted struct {
+	Job           Job
+	FormerCommand string
+}
+
+// BuiltinJobAmbiguous: several shell jobs run the task's command, so none was
+// converted and the task has no job. MatchingJobIDs names them.
+type BuiltinJobAmbiguous struct{ MatchingJobIDs []int64 }
+
+func (BuiltinJobFound) builtinJobOutcome()     {}
+func (BuiltinJobCreated) builtinJobOutcome()   {}
+func (BuiltinJobAdopted) builtinJobOutcome()   {}
+func (BuiltinJobAmbiguous) builtinJobOutcome() {}
+
+// ShellJobsToAdopt answers the shell jobs among jobs that run a task's
+// command, as recognizes reads a command. When several do, the ones switched
+// off are set aside, so a person settles the choice by switching off the
+// extras; if exactly one is left on, it alone is answered. Otherwise every
+// match is answered, and more than one means none may be adopted.
+func ShellJobsToAdopt(jobs []Job, recognizes func(command string) bool) []Job {
+	var matching []Job
+	for _, job := range jobs {
+		if job.Type == DefaultJobType && recognizes(job.Command) {
+			matching = append(matching, job)
+		}
+	}
+	if len(matching) < 2 {
+		return matching
+	}
+	var switchedOn []Job
+	for _, job := range matching {
+		if job.Enabled {
+			switchedOn = append(switchedOn, job)
+		}
+	}
+	if len(switchedOn) == 1 {
+		return switchedOn
+	}
+	return matching
+}
+
+// EnsureBuiltinJob makes sure a job runs the task defaults names, in one
+// transaction: a job that names the task already is left alone; else the one
+// shell job that runs its command (ShellJobsToAdopt) is converted in place;
+// else, with no such job, one is created from defaults; with several, nothing
+// is written. Running it again changes nothing.
+func (s *Store) EnsureBuiltinJob(defaults BuiltinJobDefaults, recognizes func(command string) bool) (BuiltinJobOutcome, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("built-in job %s: begin: %w", defaults.Task, err)
+	}
+	defer rollbackUnlessCommitted(tx)
+	// No other writer may add or convert a job between the reads below and
+	// the write that follows them.
+	if _, err := tx.Exec(`LOCK TABLE jobs IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return nil, fmt.Errorf("built-in job %s: lock jobs: %w", defaults.Task, err)
+	}
+	existing, err := scanJob(tx.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE builtin_task = $1`, defaults.Task))
+	if err == nil {
+		return BuiltinJobFound{Job: existing}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("built-in job %s: read its job: %w", defaults.Task, err)
+	}
+	shellJobs, err := listJobsWhere(tx, `type = $1`, DefaultJobType)
+	if err != nil {
+		return nil, fmt.Errorf("built-in job %s: read the shell jobs: %w", defaults.Task, err)
+	}
+	var outcome BuiltinJobOutcome
+	switch toAdopt := ShellJobsToAdopt(shellJobs, recognizes); len(toAdopt) {
+	case 0:
+		created, err := insertJob(tx, Job{
+			Name: defaults.Name, Description: defaults.Description, Schedule: defaults.Schedule,
+			Type: JobTypeBuiltin, BuiltinTask: defaults.Task, TimeoutSecs: defaults.TimeoutSeconds, Enabled: defaults.Enabled,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("built-in job %s: create: %w", defaults.Task, err)
+		}
+		outcome = BuiltinJobCreated{Job: *created}
+	case 1:
+		adopted, err := adoptShellJob(tx, toAdopt[0], defaults)
+		if err != nil {
+			return nil, fmt.Errorf("built-in job %s: adopt shell job %d: %w", defaults.Task, toAdopt[0].ID, err)
+		}
+		outcome = BuiltinJobAdopted{Job: adopted, FormerCommand: toAdopt[0].Command}
+	default:
+		ids := make([]int64, 0, len(toAdopt))
+		for _, job := range toAdopt {
+			ids = append(ids, job.ID)
+		}
+		return BuiltinJobAmbiguous{MatchingJobIDs: ids}, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("built-in job %s: commit: %w", defaults.Task, err)
+	}
+	return outcome, nil
+}
+
+// adoptShellJob converts job into the built-in job of defaults.Task: its
+// name and description become the task's, its command is emptied, and the
+// description keeps what it ran, so nothing a person wrote is lost.
+func adoptShellJob(tx *sql.Tx, job Job, defaults BuiltinJobDefaults) (Job, error) {
+	now := storedNow()
+	note := []string{defaults.Description, "",
+		fmt.Sprintf("Before %s this was a shell job, which ran:", now.Format("2006-01-02")), job.Command}
+	if job.Description != "" {
+		note = append(note, "", "Its description was: "+job.Description)
+	}
+	result, err := tx.Exec(`UPDATE jobs SET type = $1, builtin_task = $2, command = '', name = $3, description = $4, updated_at = $5 WHERE id = $6`,
+		JobTypeBuiltin, defaults.Task, defaults.Name, strings.Join(note, "\n"), now, job.ID)
+	if err != nil {
+		return Job{}, err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+		return Job{}, fmt.Errorf("changed %d rows (%v), not one", changed, err)
+	}
+	return scanJob(tx.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE id = $1`, job.ID))
+}
+
+// listJobsWhere answers the jobs condition selects, by id.
+func listJobsWhere(tx *sql.Tx, condition string, arguments ...any) ([]Job, error) {
+	rows, err := tx.Query(`SELECT `+jobColumns+` FROM jobs WHERE `+condition+` ORDER BY id`, arguments...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []Job
+	for rows.Next() {
+		job, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs, rows.Err()
+}
+
+// rollbackUnlessCommitted ends tx when its function returns early. After a
+// commit the rollback has nothing to undo and its error says so.
+func rollbackUnlessCommitted(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		log.Printf("scheduler: ERROR rolling back: %v", err)
+	}
+}

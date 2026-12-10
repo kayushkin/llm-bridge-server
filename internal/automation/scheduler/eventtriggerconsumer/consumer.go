@@ -6,6 +6,7 @@ package eventtriggerconsumer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -97,6 +98,12 @@ func (c *Consumer) Handle(kind eventtriggers.MessageKind, data []byte) Dispositi
 			continue
 		}
 		outcome, runID, err := c.Starter.StartTriggeredRun(job.ID, message)
+		if errors.Is(err, cron.ErrRunsSwitchedOff) {
+			// Dropped for this job, as a cron tick is while runs are off:
+			// switching runs on again must not start a backlog.
+			log.Printf("event triggers: job %d (%s), message %s: not run: %v", job.ID, job.Name, key, err)
+			continue
+		}
 		if err != nil {
 			log.Printf("event triggers: job %d (%s), message %s: %v", job.ID, job.Name, key, err)
 			disposition = Redeliver

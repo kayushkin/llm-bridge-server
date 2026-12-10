@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,7 +24,20 @@ type APIError struct {
 	Error   string `json:"error"`
 	Status  int    `json:"status"`
 	Details string `json:"details,omitempty"`
+	// Code names the refusal for a caller to act on, where one is named:
+	// builtin_job and builtin_job_field.
+	Code string `json:"code,omitempty"`
 }
+
+// The refusals of a change only the server may make to a built-in job.
+const (
+	// ErrorCodeBuiltinJob: a built-in job cannot be created or deleted
+	// through the API, nor another job made into one.
+	ErrorCodeBuiltinJob = "builtin_job"
+	// ErrorCodeBuiltinJobField: a built-in job's type, builtin_task, name
+	// and description are the server's.
+	ErrorCodeBuiltinJobField = "builtin_job_field"
+)
 
 type Server struct {
 	store     *db.Store
@@ -171,6 +185,9 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			Orchestrator       string `json:"orchestrator"`
 			SessionID          string `json:"session_id"`
 			WorkspaceID        string `json:"workspace_id"`
+			// BuiltinTask is taken only to refuse it: only the server
+			// creates a built-in job.
+			BuiltinTask string `json:"builtin_task"`
 			// decodeStrict refuses an unknown field inside it too.
 			EventTrigger *eventtriggers.Trigger `json:"event_trigger"`
 			TimeoutSecs  int                    `json:"timeout_seconds"`
@@ -188,6 +205,10 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		if jobType == "" {
 			jobType = db.DefaultJobType
 		}
+		if jobType == db.JobTypeBuiltin || req.BuiltinTask != "" {
+			writeCodedError(w, http.StatusConflict, ErrorCodeBuiltinJob, "only the server creates a built-in job, one for each scheduled task it has; GET /background-work lists them")
+			return
+		}
 		if problem := db.ValidateJob(db.Job{
 			Name:         req.Name,
 			Schedule:     req.Schedule,
@@ -200,7 +221,7 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			TimeoutSecs:  req.TimeoutSecs,
 
 			SessionPrincipalID: req.SessionPrincipalID,
-		}); problem != "" {
+		}, s.scheduler.BuiltinTasks()); problem != "" {
 			writeError(w, 400, problem, "")
 			return
 		}
@@ -309,10 +330,15 @@ func (s *Server) handleJobSub(w http.ResponseWriter, r *http.Request) {
 				writeError(w, 400, err.Error(), "")
 				return
 			}
+			patched := applyJobPatch(*currentJob, patch)
+			if code, problem := refuseBuiltinJobChange(*currentJob, patched); problem != "" {
+				writeCodedError(w, http.StatusConflict, code, problem)
+				return
+			}
 			// Validate the job the patch would PRODUCE, not the patch itself.
 			// Clearing a shell job's command is only invalid in combination with
 			// the type it already has, and a patch read on its own cannot see that.
-			if problem := db.ValidateJob(applyJobPatch(*currentJob, patch)); problem != "" {
+			if problem := db.ValidateJob(patched, s.scheduler.BuiltinTasks()); problem != "" {
 				writeError(w, 400, problem, "")
 				return
 			}
@@ -356,6 +382,10 @@ func (s *Server) handleJobSub(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				writeError(w, 500, "failed to get job", err.Error())
+				return
+			}
+			if s.runsTaskOfThisServer(*jobToDelete) {
+				writeCodedError(w, http.StatusConflict, ErrorCodeBuiltinJob, fmt.Sprintf("job %d is the built-in job of task %s, which this server creates again at its next start; switch it off with PATCH {\"enabled\": false} instead", id, jobToDelete.BuiltinTask))
 				return
 			}
 
@@ -588,6 +618,14 @@ func writeError(w http.ResponseWriter, status int, msg, details string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(APIError{Error: msg, Status: status, Details: details})
+}
+
+func writeCodedError(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(APIError{Error: msg, Status: status, Code: code}); err != nil {
+		log.Printf("scheduler: writing a %d answer: %v", status, err)
+	}
 }
 
 // handleLatestRuns answers each job's newest run without its output, so a

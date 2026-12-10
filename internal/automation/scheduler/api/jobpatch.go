@@ -2,8 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 )
 
@@ -29,6 +32,10 @@ type jobPatchRequest struct {
 	Orchestrator       *string `json:"orchestrator"`
 	SessionID          *string `json:"session_id"`
 	WorkspaceID        *string `json:"workspace_id"`
+	// BuiltinTask is taken only to refuse a change to it (409
+	// builtin_job_field), so a client that sends a whole job back is not
+	// refused for an unknown field.
+	BuiltinTask *string `json:"builtin_task"`
 	// EventTrigger is raw so that null, which removes the trigger, differs
 	// from leaving the field out: a pointer decodes both as nil.
 	EventTrigger json.RawMessage `json:"event_trigger"`
@@ -65,6 +72,7 @@ func (r jobPatchRequest) toJobPatch() (db.JobPatch, error) {
 		SessionPrincipalID: r.SessionPrincipalID,
 		SessionID:          r.SessionID,
 		WorkspaceID:        r.WorkspaceID,
+		BuiltinTask:        r.BuiltinTask,
 		EventTrigger:       eventTrigger,
 		TimeoutSecs:        r.TimeoutSecs,
 		Enabled:            r.Enabled,
@@ -87,6 +95,7 @@ func applyJobPatch(job db.Job, patch db.JobPatch) db.Job {
 	assign(&job.Orchestrator, patch.Orchestrator)
 	assign(&job.SessionID, patch.SessionID)
 	assign(&job.WorkspaceID, patch.WorkspaceID)
+	assign(&job.BuiltinTask, patch.BuiltinTask)
 	if patch.EventTrigger != nil {
 		// toJobPatch wrote this string from a trigger it had just decoded.
 		job.EventTrigger, _ = db.DecodeEventTrigger(*patch.EventTrigger)
@@ -109,4 +118,51 @@ func decodeStrict(r *http.Request, target any) error {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target)
+}
+
+// refuseBuiltinJobChange answers the refusal of an edit that turns current
+// into patched, or "" when the edit is one a person may make. A built-in
+// job's type, task, name and description are the server's: its schedule,
+// on/off, hold and timeout stay editable. No other job may become one.
+func refuseBuiltinJobChange(current, patched db.Job) (code, problem string) {
+	if current.Type != db.JobTypeBuiltin {
+		if patched.Type == db.JobTypeBuiltin || patched.BuiltinTask != "" {
+			return ErrorCodeBuiltinJob, "only the server makes a built-in job; a job cannot be made into one"
+		}
+		return "", ""
+	}
+	var changed []string
+	for _, field := range []struct {
+		name            string
+		before, patched string
+	}{
+		{"type", current.Type, patched.Type},
+		{"builtin_task", current.BuiltinTask, patched.BuiltinTask},
+		{"name", current.Name, patched.Name},
+		{"description", current.Description, patched.Description},
+	} {
+		if field.before != field.patched {
+			changed = append(changed, field.name)
+		}
+	}
+	if len(changed) == 0 {
+		return "", ""
+	}
+	return ErrorCodeBuiltinJobField, fmt.Sprintf("job %d is the built-in job of task %s, whose %s the server sets; change its schedule, enabled, hold or timeout_seconds instead",
+		current.ID, current.BuiltinTask, strings.Join(changed, " and "))
+}
+
+// runsTaskOfThisServer answers whether job is the built-in job of a
+// scheduled task this server has, which it would create again if deleted. A
+// built-in job whose task the server no longer has may be deleted.
+func (s *Server) runsTaskOfThisServer(job db.Job) bool {
+	if job.Type != db.JobTypeBuiltin {
+		return false
+	}
+	registry := s.scheduler.BuiltinTasks()
+	if registry == nil {
+		return false
+	}
+	task, known := registry.Task(job.BuiltinTask)
+	return known && task.Kind == backgroundwork.KindScheduled
 }

@@ -81,13 +81,14 @@ func TestUpdateJobWritesEveryPatchableColumn(t *testing.T) {
 	jobType, agent, prompt, modelRole := "agent", "claude-code", "p", "balanced"
 	orchestrator, sessionID, workspaceID := "inber", "sess", "ws"
 	sessionPrincipalID := "principal_000042"
+	builtinTask := "prompt_file_scan"
 	timeout, enabled := 1800, false
 	eventTrigger := `{"message_kind":"chat_message_received","conditions":[{"field":"platform","equals":"discord"}]}`
 	patch := JobPatch{
 		Name: &name, Description: &description, Schedule: &schedule, Command: &command,
 		Type: &jobType, Agent: &agent, Prompt: &prompt, ModelRole: &modelRole,
 		SessionPrincipalID: &sessionPrincipalID, Orchestrator: &orchestrator, SessionID: &sessionID, WorkspaceID: &workspaceID,
-		EventTrigger: &eventTrigger, TimeoutSecs: &timeout, Enabled: &enabled,
+		BuiltinTask: &builtinTask, EventTrigger: &eventTrigger, TimeoutSecs: &timeout, Enabled: &enabled,
 	}
 	if got := len(patch.Changes()); got != len(PatchableColumns()) {
 		t.Fatalf("patch reports %d changes, want all %d patchable columns", got, len(PatchableColumns()))
@@ -101,6 +102,7 @@ func TestUpdateJobWritesEveryPatchableColumn(t *testing.T) {
 		ID: created.ID, Name: name, Description: description, Schedule: schedule,
 		Command: command, Type: jobType, Agent: agent, Prompt: prompt, ModelRole: modelRole,
 		SessionPrincipalID: sessionPrincipalID, Orchestrator: orchestrator, SessionID: sessionID, WorkspaceID: workspaceID,
+		BuiltinTask: builtinTask,
 		EventTrigger: &eventtriggers.Trigger{MessageKind: "chat_message_received", Conditions: []eventtriggers.Condition{
 			{Field: "platform", Equals: json.RawMessage(`"discord"`)},
 		}},

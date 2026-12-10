@@ -1,13 +1,13 @@
 package db
 
 import (
-	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/ownership"
-
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/ownership"
 	"github.com/robfig/cron/v3"
 )
 
@@ -39,7 +39,12 @@ var jobTypeRequirements = map[string][]requiredField{
 		{"agent", func(j Job) string { return j.Agent }},
 		{"prompt", func(j Job) string { return j.Prompt }},
 	},
+	JobTypeBuiltin: {{"builtin_task", func(j Job) string { return j.BuiltinTask }}},
 }
+
+// JobTypeBuiltin is the type of a job that runs a task compiled into the
+// server. Only the server creates one (BuiltinJobs); the API refuses to.
+const JobTypeBuiltin = "builtin"
 
 // ValidateJob reports why a job is unrunnable, or "" if it is fine. Every edge
 // that can produce a job runs it: POST /api/jobs, PATCH /api/jobs/{id}, and the
@@ -50,7 +55,10 @@ var jobTypeRequirements = map[string][]requiredField{
 // It returns a reason rather than an error because both HTTP callers put the
 // string straight into a 400 body, and the bus caller wraps it. An error type
 // would buy nothing neither of them would immediately unwrap.
-func ValidateJob(job Job) string {
+//
+// builtinTasks is the server's background work: a builtin job must name one
+// of its scheduled tasks. Nil knows no task.
+func ValidateJob(job Job, builtinTasks *backgroundwork.Registry) string {
 	if job.Name == "" {
 		return "name is required"
 	}
@@ -93,6 +101,9 @@ func ValidateJob(job Job) string {
 	if missing {
 		return fmt.Sprintf("%s is required for %s jobs", strings.Join(names, " and "), job.Type)
 	}
+	if problem := validateBuiltinTask(job, builtinTasks); problem != "" {
+		return problem
+	}
 	// Only an agent job starts a session, so a role on any other job would be
 	// stored, shown and never used — the fate of the model column it replaced.
 	if job.ModelRole != "" && job.Type != "agent" {
@@ -116,6 +127,28 @@ func ValidateJob(job Job) string {
 		if problem := eventtriggers.Validate(*job.EventTrigger, job.Prompt); problem != "" {
 			return problem
 		}
+	}
+	return ""
+}
+
+// validateBuiltinTask holds builtin_task to builtin jobs, and a builtin job to
+// a scheduled task the server has and to no command of its own.
+func validateBuiltinTask(job Job, builtinTasks *backgroundwork.Registry) string {
+	if job.Type != JobTypeBuiltin {
+		if job.BuiltinTask != "" {
+			return fmt.Sprintf("builtin_task is only for builtin jobs; a %s job runs no built-in task", job.Type)
+		}
+		return ""
+	}
+	if job.Command != "" {
+		return "a builtin job runs its task, so it has no command"
+	}
+	if builtinTasks == nil {
+		return fmt.Sprintf("builtin_task %q names no scheduled task of this server", job.BuiltinTask)
+	}
+	task, known := builtinTasks.Task(job.BuiltinTask)
+	if !known || task.Kind != backgroundwork.KindScheduled {
+		return fmt.Sprintf("builtin_task %q names no scheduled task of this server", job.BuiltinTask)
 	}
 	return ""
 }
