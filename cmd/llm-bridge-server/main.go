@@ -202,6 +202,13 @@ func main() {
 
 	srv := server.New(st, as, hs, hks, mds, ss, cfg)
 
+	// A worker program's task holds its token in memory only, so every token
+	// an earlier process issued for one is dead weight: revoke them before
+	// the scheduler runs anything.
+	if err := srv.RevokeBackgroundWorkTokensFromEarlierStarts(); err != nil {
+		log.Fatalf("background work: %v", err)
+	}
+
 	// What other services hand this server (multichat's chat messages), read
 	// by the chat links and the scheduler's event triggers.
 	closeIncomingMessages, err := enableIncomingMessages(context.Background(), cfg, srv)

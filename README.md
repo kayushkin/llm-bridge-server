@@ -886,6 +886,12 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/rules/summary` | Counts, the reactor's state and every rule with its run counts | operator |
 | `GET` | `/rules/vocabulary` | Sources, condition kinds, session fields, effect kinds, modes and rule states | operator |
 
+### Background work
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `PUT` | `/background-work/tasks/{key}/principal` | The service principal a worker program's task acts as from its next run: `{"principal_id"}`, a service holding tokens and not disabled. Records the administrator and revokes the token held for the former one | operator |
+
 ### budget-store, mounted in this process
 
 | Method | Route | What it does | Who may call |

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Daily report of the harness tools that need a person to look at them.
 #
-# Run by a scheduler shell job. It reads three things:
+# llm-bridge-server runs it every morning (below). It reads three things:
 #   1. tool-store harness rows tagged "unreviewed": tools a harness reported
 #      that nobody had registered, created switched off
 #      (POST /harness-tools/observed);

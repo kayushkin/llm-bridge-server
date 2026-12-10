@@ -37,8 +37,7 @@ func Run(command string, timeout time.Duration) Result {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	// A job runs without the server's secrets in its environment.
-	output, err := RunProgramInItsOwnProcessGroup(ctx, "sh", []string{"-c", command}, childprocessenv.EnvironmentWithoutServerSecrets())
+	output, err := RunProgramInItsOwnProcessGroup(ctx, "sh", []string{"-c", command}, nil)
 	if err != nil {
 		// ctx.Err() is the reliable signal here: on timeout the child is killed,
 		// so cmd.Run reports a signal error rather than anything timeout-shaped.
@@ -50,15 +49,20 @@ func Run(command string, timeout time.Duration) Result {
 	return Result{Status: runstatus.Success, Output: output}
 }
 
-// RunProgramInItsOwnProcessGroup runs program with arguments and exactly the
-// environment given, and answers what it wrote to stdout and stderr together.
+// RunProgramInItsOwnProcessGroup runs program with arguments in the server's
+// environment without its secrets, plus the NAME=value pairs in
+// environmentAdditions, which replace a variable of the same name; a secret
+// among them is dropped too. It answers what the program wrote to stdout and
+// stderr together.
 // The program leads a process group of its own, and the whole group is killed
 // when ctx ends and again when the program exits, so no grandchild outlives
 // the run holding its pipes. A program that does not start, exits non-zero or
 // is killed is an error; the output it wrote is answered with it.
-func RunProgramInItsOwnProcessGroup(ctx context.Context, program string, arguments []string, environment []string) (string, error) {
+func RunProgramInItsOwnProcessGroup(ctx context.Context, program string, arguments []string, environmentAdditions []string) (string, error) {
 	cmd := exec.CommandContext(ctx, program, arguments...)
-	cmd.Env = environment
+	// exec keeps the last value of a name that appears twice, so an addition
+	// replaces the server's own.
+	cmd.Env = childprocessenv.RemoveServerSecrets(append(childprocessenv.EnvironmentWithoutServerSecrets(), environmentAdditions...))
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

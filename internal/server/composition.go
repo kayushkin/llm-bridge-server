@@ -115,6 +115,7 @@ func (s *Server) composeServices() {
 		PrincipalStore: func() login.PrincipalStore { return s.principalStore },
 		Store:          s.store,
 	}}
+	s.composeWorkerPrograms()
 	s.sessionActions = &sessionactions.Service{Dependencies: sessionactions.Dependencies{
 		Harness:                s.harness,
 		HarnessStore:           func() *machines.Store { return s.harnessStore },

@@ -50,6 +50,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/skills"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/tools"
 	"github.com/kayushkin/llm-bridge-server/internal/authstoreclient"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/workerprograms"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations/operationroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
@@ -270,18 +271,21 @@ type Server struct {
 	chatLinkService *chatlinks.Service
 	// grantChecker answers what a principal's grants allow; it reads
 	// grantStore and principalLookupCache as they are when it is asked.
-	grantChecker           *grantcheck.Checker
-	briefService           *briefs.Service
-	goalRunService         *goalruns.Service
-	operationRoutes        *operationroutes.Service
-	machineRoutes          *machineroutes.Service
-	messageSenders         *messagesender.Senders
-	modelCredentials       *modelcredentials.Service
-	oneShot                *oneshot.Service
-	sessionActions         *sessionactions.Service
-	signals                *signals.Service
-	peers                  *peers.Service
-	login                  *login.Service
+	grantChecker     *grantcheck.Checker
+	briefService     *briefs.Service
+	goalRunService   *goalruns.Service
+	operationRoutes  *operationroutes.Service
+	machineRoutes    *machineroutes.Service
+	messageSenders   *messagesender.Senders
+	modelCredentials *modelcredentials.Service
+	oneShot          *oneshot.Service
+	sessionActions   *sessionactions.Service
+	signals          *signals.Service
+	peers            *peers.Service
+	login            *login.Service
+	// workerPrograms runs the worker programs' background work tasks and
+	// names the principal each acts as. See background_work_worker_programs.go.
+	workerPrograms         *workerprograms.Programs
 	sessions               *sessions.Service
 	harnessCatalog         *harnesscatalog.Service
 	toolFiles              *toolfiles.Service
@@ -440,6 +444,7 @@ func (s *Server) routes() {
 	s.registerPhotosAndLocationsRoutes()
 	s.registerBudgetStoreRoutes()
 	s.registerPossessionsRoutes()
+	s.workerPrograms.Mount(s.mux)
 	// This server's own settings, served the way every service serves them.
 	serviceSettingsHandler := servicesettings.Handler(s.settings, "/settings")
 	s.mux.Handle("GET /settings", serviceSettingsHandler)

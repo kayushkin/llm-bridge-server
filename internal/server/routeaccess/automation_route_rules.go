@@ -48,8 +48,9 @@ var automationRouteAccessRules = map[string]RouteAccessRule{
 }
 
 const (
-	routeGroupScheduler routeGroup = "scheduler, mounted in this process"
-	routeGroupRuleStore routeGroup = "rule-store, mounted in this process"
+	routeGroupScheduler      routeGroup = "scheduler, mounted in this process"
+	routeGroupRuleStore      routeGroup = "rule-store, mounted in this process"
+	routeGroupBackgroundWork routeGroup = "Background work"
 )
 
 var automationRouteDescriptions = map[string]routeDescription{
@@ -100,5 +101,5 @@ func init() {
 		}
 		routeDescriptions[pattern] = description
 	}
-	routeGroupsInReadmeOrder = append(routeGroupsInReadmeOrder, routeGroupScheduler, routeGroupRuleStore)
+	routeGroupsInReadmeOrder = append(routeGroupsInReadmeOrder, routeGroupScheduler, routeGroupRuleStore, routeGroupBackgroundWork)
 }
