@@ -43,7 +43,7 @@ export interface BridgeProviderProps {
    * Orchestrator row and the in-chat orchestrator-context pane say the
    * orchestrator isn't configured. */
   orchestratorBasePath?: string
-  /** Base path for the mailstack API as the host proxies it (dash: "/api/mail").
+  /** Base path for the mailstack API as the host proxies it (dash: "/api/bridge/mail/api").
    * If omitted, the kanban card drawer hides its email preview and deep link. */
   mailBasePath?: string
   /** Base path for multichat's API as the host proxies it (dash:
@@ -59,8 +59,8 @@ export interface BridgeProviderProps {
   /** Path to the host's own mail page (dash: "/mail"). Empty hides the deep link. */
   mailPagePath?: string
   /** people-store and journal-store as the host proxies them (dash:
-   * "/api/people", "/api/journal"), and the host's own pages for them (dash:
-   * "/people", "/journal"), which person and entry chips link to. */
+   * "/api/bridge/people", "/api/bridge/journal"), read only by the service
+   * settings page. */
   peopleBasePath?: string
   journalBasePath?: string
   photosBasePath?: string
@@ -71,10 +71,11 @@ export interface BridgeProviderProps {
   /** Base path for usage-store API. If omitted, spend/limits sections of the
    * Usage tab are hidden and only per-session aggregates are shown. */
   usageBasePath?: string
-  /** Base paths for seven services the settings page asks and nothing else
-   * does (dash: "/api/scheduler", "/api/log-store", "/api/jobs",
-   * "/api/quotes", "/api/predictions", "/api/events", "/api/authstore"). If
-   * one is omitted, the page does not list that service. */
+  /** Base paths for seven services the settings page asks (dash:
+   * "/api/bridge/scheduler", "/api/bridge/session-log", "/api/jobs",
+   * "/api/quotes", "/api/bridge/predictions", "/api/events", "/api/authstore").
+   * If one is omitted, the page does not list that service. A prediction chip
+   * also reads `{predictionsBasePath}/base-rates`. */
   schedulerBasePath?: string
   sessionLogBasePath?: string
   jobStoreBasePath?: string
@@ -91,12 +92,13 @@ export interface BridgeProviderProps {
   /** The host's list of .glb files agents make (dash: "/api/3d-models"). If
    * omitted, the 3D models page is hidden. */
   threeDimensionalModelsBasePath?: string
-  /** Base path for work-graph-store (dash: "/api/work-graph"). If omitted,
+  /** Base path for git activity, once work-graph-store (dash:
+   * "/api/bridge/git-activity"). If omitted,
    * the chat's work-graph view says it is not configured and nothing links to
    * it. */
   gitActivityBasePath?: string
   projectsBasePath?: string
-  /** Base path for model-store (dash: "/api/model-store"). If omitted, the
+  /** Base path for model-store (dash: "/api/bridge/models"). If omitted, the
    * Models page is hidden and a model_role setting cannot list the roles. */
   modelsBasePath?: string
   /** Optional render hook for per-harness Settings-tab extensions. Return null

@@ -1,6 +1,6 @@
 # @kayushkin/chat-core
 
-Framework-light data layer for **dash's chat** surface. The client renders from memory;
+Framework-light data layer for **bridge-ui's chat** surface. The client renders from memory;
 the network only reconciles in the background. Powers sub-10ms session switching, a warm
 cache of the most-recent sessions, optimistic mutations, and **non-destructive** OTel/rollout
 dedup (every source is kept and auditable — dedup only annotates the collapsed view).
@@ -8,11 +8,10 @@ dedup (every source is kept and auditable — dedup only annotates the collapsed
 - Wire contract (Go ↔ TS): [`docs/WIRE.md`](docs/WIRE.md)
 - Public API (what the page consumes): [`docs/PUBLIC-API.md`](docs/PUBLIC-API.md)
 
-The backends this client talks to are their own repos:
-[llm-bridge-server](https://github.com/kayushkin/llm-bridge-server) (gateway and SSE),
-[llm-bridge](https://github.com/kayushkin/llm-bridge) (canonical message types),
-[log-store](https://github.com/kayushkin/log-store) (event history and search) and
-[noteboard](https://github.com/kayushkin/noteboard) (the items behind ref chips).
+It lives in llm-bridge-server at `ui/chat-core`, and bridge-ui (`../bridge-ui`) draws the chat
+on top of it. The backends this client talks to are llm-bridge-server itself (the gateway,
+the event streams, the event history and the items behind ref chips) and
+[llm-bridge](https://github.com/kayushkin/llm-bridge) (canonical message types).
 The chat architecture and performance-baseline documents live in the `dash` repo,
 which is not public.
 

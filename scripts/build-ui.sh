@@ -5,9 +5,9 @@
 # Run this before building the server. A server compiled without it answers
 # /ui/ with 503 user_interface_not_built.
 #
-# bridge-ui still reads generated types from sibling repos (../<store>/ts, as
-# its package.json lists), so those checkouts must be present; scripts/bootstrap.sh
-# clones the Go siblings only.
+# bridge-ui reads each store's generated types from internal/<store>/ts in this
+# repository, and llm-bridge's from the sibling checkout ../llm-bridge/ts, which
+# scripts/bootstrap.sh clones.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"

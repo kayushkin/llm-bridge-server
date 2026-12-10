@@ -198,7 +198,7 @@ export interface BridgeConfig {
    * notes first and issues when notes has no such item. If either is empty,
    * those chips render but say lookup isn't configured. */
   notesBasePath: string
-  /** reference-store through the bridge (dash: "/api/bridge/reference-store"):
+  /** reference-store through the bridge (dash: "/api/bridge/references"):
    * the one list of reference types and lookups for the signed-in person.
    * The generic chip and the record page (`routes.reference`) need it. */
   referencesBasePath: string
@@ -283,22 +283,22 @@ export interface BridgeConfig {
    * whose contract is that every route has a component here. Empty hides the
    * "open in Mail" deep link while leaving the inline preview available. */
   mailPagePath: string
-  /** Base path for people-store as the host proxies it (dash: "/api/people"):
+  /** Base path for people-store as the host proxies it (dash: "/api/bridge/people"):
    * the people in the operator's own life, `person_000001`. Read by the
    * service settings page. A person id in prose resolves through the host's
    * resolver, not through this. Empty means the host does not carry it. */
   peopleBasePath: string
   /** Base path for journal-store as the host proxies it (dash:
-   * "/api/journal"): the operator's own writing, `entry_000001`. Read by the
+   * "/api/bridge/journal"): the operator's own writing, `entry_000001`. Read by the
    * service settings page. Empty means the host does not carry it. */
   journalBasePath: string
-  /** Base path for photo-store as the host proxies it (dash: "/api/photos"):
-   * the operator's own photos, `photo_000001`. A photo chip draws its
-   * thumbnail from `{base}/photos/{id}/thumbnail`. Empty means the host does
-   * not carry it, and a photo chip shows no picture. */
+  /** Base path for photo-store as the host proxies it (dash: "/api/bridge/photos"):
+   * the operator's own photos, `photo_000001`. Read only by the service
+   * settings page; the host draws photo chips itself. Empty means the host
+   * does not carry it. */
   photosBasePath: string
   /** Base path for message-store as the host proxies it (dash:
-   * "/api/message-store"), read only by `/service-settings`. The Messages
+   * "/api/bridge/messages"), read only by `/service-settings`. The Messages
    * pages reach message-store's records through multichat instead
    * (`multichatBasePath` + `/message-store`), so the host's front end calls
    * multichat alone for messages. */

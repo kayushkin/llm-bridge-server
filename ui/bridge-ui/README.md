@@ -1,13 +1,15 @@
 # @kayushkin/bridge-ui
 
-The whole bridge surface for an [llm-bridge-server](https://github.com/kayushkin/llm-bridge-server) backend, as one React component. `<Bridge>` routes its own pages — the chat at `/` (on [`@kayushkin/chat-core`](https://github.com/kayushkin/chat-core)), instances, sessions, auth, usage, settings, agents, files, skills, tools, permissions, kanban, a card page, principals, bundles, the orchestrator and conformance — draws the tab row, and mounts both providers. A host wires auth and where it proxies each backend, mounts `<Bridge>` at the root of a router, and is done.
+The whole bridge surface for an [llm-bridge-server](https://github.com/kayushkin/llm-bridge-server) backend, as one React component. `<Bridge>` routes its own pages — the chat at `/` (on [`@kayushkin/chat-core`](../chat-core)), instances, sessions, auth, usage, settings, agents, files, skills, tools, permissions, kanban, a card page, principals, bundles, the orchestrator and conformance — draws the tab row, and mounts both providers. A host wires auth and where it proxies each backend, mounts `<Bridge>` at the root of a router, and is done.
 
-llm-bridge-server does not serve this package: it has no embedded UI. To get a working UI on top of it, mount `<Bridge>` in a React app of your own, which is the host and owns the chrome, the auth and the proxying to each backend.
+This package lives in llm-bridge-server at `ui/bridge-ui`, beside chat-core at `ui/chat-core`. llm-bridge-server serves a build of the standalone launcher (below) at `/ui/` on its own address: `scripts/build-ui.sh` builds it and the `ui` Go package embeds it. For a UI with pages and a sign-in of your own, mount `<Bridge>` in a React app of your own, which is the host and owns the chrome, the auth and the proxying to each backend.
 
 ## Install
 
-```bash
-npm install @kayushkin/bridge-ui
+The package is not on npm. A host links this folder from a checkout of llm-bridge-server:
+
+```json
+"@kayushkin/bridge-ui": "file:../llm-bridge-server/ui/bridge-ui"
 ```
 
 Peer dependencies (host app must provide):
