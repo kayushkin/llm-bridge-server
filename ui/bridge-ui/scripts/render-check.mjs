@@ -2533,9 +2533,13 @@ function backgroundWorkChecks() {
   check('a job that is on draws a checked switch, its schedule, next run, newest run and Run now',
     switchOf(tidy).includes('checked=""') && !switchOf(tidy).includes('disabled') && tidy.includes('value="15 4 * * *"') &&
       tidy.includes('next run in 16h') && tidy.includes('last run: success 1h ago') && tidy.includes('>Run now<') && tidy.includes('>Show output<'), tidy)
-  check("a job's model role is a picker with the role in force chosen, its models beside it, and a link to the Models page",
+  check("a job's model role is a picker with the role in force chosen and its models beside its name, and a link to the Models page",
     /<option value="efficient" selected="">efficient — model-small, then model-medium<\/option>/.test(tidy) &&
-      tidy.includes('model-small, then model-medium</span>') && tidy.includes('href="/models"'), tidy)
+      /<a class="bbw-models-link" href="\/models"[^>]*>change its models<\/a>/.test(tidy), tidy)
+  const tidyWithoutRoles = renderToStaticMarkup(h(MemoryRouter, null, h(BridgeContext.Provider, { value: config },
+    h('ul', null, h(BackgroundWorkTaskRow, { task: TIDY_SESSIONS, roles: { phase: 'failed', error: 'model-store is down' }, now, send })))))
+  check('while model-store cannot be read, a role setting shows its role and why its models are not shown',
+    !tidyWithoutRoles.includes('<select') && tidyWithoutRoles.includes('<code class="">efficient</code>') && tidyWithoutRoles.includes('model-store is down'), tidyWithoutRoles)
   check('a description shows its first sentence and offers the rest',
     tidy.includes('Moves sessions nobody has touched in a month to the archive.') && !tidy.includes('leaves them in the list') && tidy.includes('>more<'), tidy)
 

@@ -44,7 +44,9 @@ function absoluteTimeText(iso: string): string {
  *  the page then reads the route again and draws what the server answers.
  *  Rules in `src/backgroundWork.ts`. */
 export function BridgeBackgroundWork() {
-  const { fetch: apiFetch, basePath } = useBridgeConfig()
+  const config = useBridgeConfig()
+  const { fetch: apiFetch, basePath, routes } = config
+  const modelsPage = bridgePageAvailableWithoutShellFlags('models', config) ? routes.models : ''
   const [view, setView] = useState<View | null>(null)
   const [notServed, setNotServed] = useState(false)
   const [readError, setReadError] = useState<string | null>(null)
@@ -100,6 +102,7 @@ export function BridgeBackgroundWork() {
           Everything this server does on its own: jobs it runs on a schedule, and passes that run inside it. Switch each one
           on or off, change a job&apos;s schedule or run it now, and choose the model role a task calls. After every change
           the page shows what the server answers.
+          {modelsPage && <> A model role names an ordered list of models; <Link className="bbw-models-link" to={modelsPage}>the Models page</Link> changes which models each role holds.</>}
         </p>
         <div className="bbw-toolbar">
           {view && <span className="bss-help">{backgroundWorkSummary(view)}</span>}
@@ -150,8 +153,7 @@ export function BackgroundWorkTaskRow({ task, roles, now, send }: { task: TaskVi
   const settings = rowSettingsOf(task)
   const roleSettings = settings.filter(isModelRoleSetting)
   const otherSettings = settings.filter(setting => !isModelRoleSetting(setting))
-  const callsAModelRole = taskSwitch.control === 'model_role' || roleSettings.length > 0
-  const modelsPage = callsAModelRole && bridgePageAvailableWithoutShellFlags('models', config) ? routes.models : ''
+  const modelsPage = bridgePageAvailableWithoutShellFlags('models', config) ? routes.models : ''
   const job = task.job ?? null
   const held = job ? heldUntil(job, now) : null
 
@@ -185,18 +187,13 @@ export function BackgroundWorkTaskRow({ task, roles, now, send }: { task: TaskVi
       </p>
       <SwitchNote taskSwitch={taskSwitch} locked={switchLocked} />
       {taskSwitch.control === 'model_role' && (
-        <RolePicker label="Model role" setting={taskSwitch.setting} offersOff roles={roles} busy={busy}
+        <RolePicker setting={taskSwitch.setting} offersOff roles={roles} busy={busy} modelsPage={modelsPage}
           onPick={role => { void write(roleSwitchWrite(basePath, taskSwitch.setting, role)) }} />
       )}
       {roleSettings.map(setting => (
-        <RolePicker key={setting.key} label={setting.key} setting={setting} offersOff={false} roles={roles} busy={busy}
+        <RolePicker key={setting.key} setting={setting} offersOff={false} roles={roles} busy={busy} modelsPage={modelsPage}
           onPick={role => { void write(settingWrite(basePath, setting.key, role)) }} />
       ))}
-      {modelsPage && (
-        <p className="bss-help">
-          A role names an ordered list of models. <Link to={modelsPage}>Change which models a role holds on the Models page</Link>.
-        </p>
-      )}
       {job && (
         <JobLine job={job} lastRun={task.last_run ?? null} now={now} busy={busy} outputOpen={outputOpen}
           onToggleOutput={() => setOutputOpen(v => !v)}
@@ -254,47 +251,54 @@ function SwitchNote({ taskSwitch, locked }: { taskSwitch: TaskSwitch; locked: st
   return null
 }
 
-/** A role picker that writes on pick, with the models the role in force holds
- *  beside it. As a task's switch it offers Off first. A setting read from the
- *  environment shows its role and why it cannot be changed. */
-function RolePicker({ label, setting, offersOff, roles, busy, onPick }: {
-  label: string
+/** A role picker that writes on pick. Its options are the Service settings
+ *  page's, each role with the models it holds, so the role in force shows its
+ *  models beside its name; where no picker can be drawn, the role is shown
+ *  with its models as a note. As a task's switch it offers Off first and is
+ *  labeled "Model role"; otherwise it is labeled with the setting's key. A
+ *  setting read from the environment shows its role and why it cannot be
+ *  changed. */
+function RolePicker({ setting, offersOff, roles, busy, modelsPage, onPick }: {
   setting: ServiceSetting
   offersOff: boolean
   roles: ModelStoreRolesState
   busy: boolean
+  modelsPage: string
   onPick: (role: string) => void
 }) {
   const locked = settingLockedReason(setting)
   const role = setting.value
-  let picker
-  if (locked) {
-    picker = <code className={role === '' ? 'bsv-unset' : ''}>{role === '' ? 'off' : role}</code>
-  } else if (offersOff) {
+  const shown = <code className={role === '' ? 'bsv-unset' : ''}>{role === '' ? (offersOff ? 'off' : 'not set') : role}</code>
+  let picker = shown
+  let pickerShowsModels = false
+  if (!locked && offersOff) {
     const options = modelRoleSwitchOptions(roles.phase === 'loaded' ? roles.roles : null, role)
+    pickerShowsModels = roles.phase === 'loaded'
     picker = (
-      <select aria-label={`${label} for this task; Off switches it off`} value={role} disabled={busy} onChange={e => onPick(e.target.value)}>
+      <select aria-label={`Model role for this task, ${setting.key}; Off switches it off`} value={role} disabled={busy} onChange={e => onPick(e.target.value)}>
         {options.map(option => <option key={option.role} value={option.role}>{option.label}</option>)}
       </select>
     )
-  } else if (roles.phase === 'loaded') {
+  } else if (!locked && roles.phase === 'loaded') {
+    pickerShowsModels = true
     picker = (
       <select aria-label={`Model role for ${setting.key}`} value={role} disabled={busy} onChange={e => onPick(e.target.value)}>
         {role === '' && <option value="" disabled>choose a role</option>}
         {roleOptions(roles.roles, role).map(option => <option key={option.role} value={option.role}>{option.label}</option>)}
       </select>
     )
-  } else {
-    picker = <code className={role === '' ? 'bsv-unset' : ''}>{role === '' ? 'not set' : role}</code>
   }
   return (
     <div className="bbw-line bbw-role" data-setting-key={setting.key}>
-      <span className="bbw-role-label" {...tooltip(setting.description)}>{label}</span>
+      {offersOff
+        ? <span className="bbw-role-label" {...tooltip(`${setting.key}: ${setting.description}`)}>Model role</span>
+        : <span className="bbw-role-label bbw-role-label-key" {...tooltip(setting.description)}>{setting.key}</span>}
       {picker}
-      {role !== '' && <RoleModelsNote role={role} roles={roles} />}
+      {role !== '' && !pickerShowsModels && <RoleModelsNote role={role} roles={roles} />}
       {roles.phase === 'loading' && !locked && <span className="bss-help bc-delayed-loading-message">reading model-store roles…</span>}
       {roles.phase === 'failed' && role === '' && <span className="bss-error">{roles.error}</span>}
       {locked && <span className="bss-help">{locked}</span>}
+      {modelsPage && role !== '' && <Link className="bbw-models-link" to={modelsPage}>change its models</Link>}
     </div>
   )
 }
