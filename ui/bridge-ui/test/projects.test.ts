@@ -36,6 +36,7 @@ import {
   newestDeploySeconds,
   projectRollupsPath,
   STRANDED_BRANCH_AGE_SECONDS,
+  noteOrIssuePath,
 } from '../src/projects'
 import type { ActivityEvent, Commit, LinkedNote } from '@kayushkin/project-store-types'
 
@@ -395,5 +396,13 @@ describe('session filings — what the filer left for a person', () => {
       filing('strong-newer', 'project_000002', 0.8, 25),
     ]).map((f) => f.id)
     expect(order).toEqual(['strong-newer', 'strong', 'weak', 'none-new', 'none-old'])
+  })
+})
+
+describe('noteOrIssuePath', () => {
+  it('sends a todo to the issues store and anything else to noteboard', () => {
+    expect(noteOrIssuePath('/api/noteboard', '/api/kanban', 'todo', 'a/b')).toBe('/api/kanban/api/items/a%2Fb')
+    expect(noteOrIssuePath('/api/noteboard', '/api/kanban', 'note', 'n1')).toBe('/api/noteboard/api/items/n1')
+    expect(noteOrIssuePath('/api/noteboard', '/api/kanban', 'rank', 'r1')).toBe('/api/noteboard/api/items/r1')
   })
 })

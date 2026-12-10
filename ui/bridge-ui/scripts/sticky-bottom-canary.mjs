@@ -17,12 +17,13 @@
 // and no scrollTop, so it cannot see any of this. Only a browser can.
 //
 // The load-bearing sequence is the one that reproduced the bug by hand:
-// open a long session, scroll to the TOP of every pane, then pick a different
-// session from the sidebar. Every pane that overflows must open at its
-// newest end. Before the fix, Thread opened 971px from the bottom.
+// open a long session, scroll to the TOP of both log panes, then pick a
+// different session from the sidebar. Each log pane that overflows must open
+// at its newest end. Before the fix, the transcript opened 971px from the
+// bottom.
 //
 // It also checks the other direction, which is the way a careless fix breaks
-// things: filtering the log the user is currently reading must NOT drag them
+// things: content growing above a reader who scrolled up must NOT drag them
 // to the bottom. A pin keyed on "the rows changed" passes the first check and
 // fails this one.
 //
@@ -31,11 +32,12 @@
 // is a library and should not carry a browser.
 //
 // ⚠ Selector traps, all of which cost a run to find:
-//   - Only the Turns pane is on by default. The other two are behind
-//     `.bc-pane-toggle[aria-label="Timeline"|"Thread"]`.
-//   - The scrolling element of each pane is `.bc-turns-body`, `.bc-thread`
-//     (inside `.bc-thread-wrap`) and `.bc-timeline-body`. The wrappers do
-//     not scroll.
+//   - Only the Turns pane is on by default. Shift-click Timeline in the
+//     `Pane visibility` group to add it beside Turns; a plain click replaces
+//     the current view. Their visible labels are accessible names, so find
+//     them by role instead of a CSS-module class name.
+//   - The scrolling element of each log pane is `.bc-turns-body` or
+//     `.bc-timeline-body`. Their wrappers do not scroll.
 //   - `.bc-session-item-main` is also what the sidebar's search results use;
 //     index into it only after the list has settled.
 //   - The first child of a pane is a position:sticky filter bar, on screen at
@@ -61,7 +63,6 @@ const check = (name, cond, detail) => {
 
 const PANES = {
   turns: '.bc-turns-body',
-  thread: '.bc-thread',
   timeline: '.bc-timeline-body',
 }
 
@@ -74,6 +75,10 @@ if (TOKEN) {
 const page = await ctx.newPage()
 page.on('console', m => { if (m.type() === 'error') console.log(`  [console.error] ${m.text().slice(0, 200)}`) })
 page.on('pageerror', e => console.log(`  [pageerror] ${String(e).slice(0, 200)}`))
+
+const paneTab = label => page
+  .getByRole('group', { name: 'Pane visibility' })
+  .getByRole('button', { name: label, exact: true })
 
 /** Distance from the bottom of every pane, plus how much each can scroll. */
 const measure = () => page.evaluate(panes => {
@@ -108,7 +113,7 @@ await page.waitForTimeout(8000)
 
 // --- 1. a session opened from cold starts at its newest end ------------------
 // Only the Turns pane is on by default, so this is the one pane there is to
-// measure here. The other two are measured after they are shown, which is a
+// measure here. The other one is measured after it is shown, which is a
 // different event and is checked separately below.
 console.log('\n1. the long session, opened cold')
 {
@@ -116,26 +121,25 @@ console.log('\n1. the long session, opened cold')
   check('turns is at the bottom', m.present && m.distance <= THRESHOLD, describe('turns', m))
 }
 
-// --- 1b. showing another pane must not cost the pin -------------------------
+// --- 1b. showing Timeline beside Turns must not cost the pin ----------------
 // Showing a pane reflows the ones already open narrower and therefore taller,
 // and the browser fires a scroll event for the growth with `scrollTop`
 // unchanged. Read as the reader scrolling away, that event drops stickiness
-// and the pin never comes back: measured at 416px after the first toggle and
-// 969px after the second, on a pane the reader had not touched.
-console.log('\n1b. showing the Timeline and Thread panes')
-await page.locator('.bc-pane-toggle[aria-label="Timeline"]').click({ timeout: 30000 })
+// and the pin never comes back: measured 416px from the bottom on a pane the
+// reader had not touched.
+console.log('\n1b. showing Timeline beside Turns')
+await paneTab('Timeline').click({ modifiers: ['Shift'], timeout: 30000 })
+await page.waitForSelector('.bc-timeline-body .bc-tl-item', { timeout: 120000 })
 await page.waitForTimeout(3000)
 {
   const m = (await measure()).turns
   check('turns held its pin while the Timeline pane opened',
     m.present && m.distance <= THRESHOLD, describe('turns', m))
 }
-await page.locator('.bc-pane-toggle[aria-label="Thread"]').click({ timeout: 30000 })
-await page.waitForSelector('.bc-timeline-body .bc-tl-item', { timeout: 120000 })
 await page.waitForTimeout(6000)
 const cold = await measure()
 for (const [name, m] of Object.entries(cold)) {
-  check(`${name} is at the bottom once every pane is shown`,
+  check(`${name} is at the bottom once both log panes are shown`,
     m.present && m.distance <= THRESHOLD, describe(name, m))
 }
 
@@ -210,8 +214,8 @@ console.log('\n2b. content growing above a scrolled-up reader must leave them al
   }
 }
 
-// --- 2. scroll every pane to the top ----------------------------------------
-console.log('\n2. scrolled to the top of every pane')
+// --- 2. scroll both log panes to the top ------------------------------------
+console.log('\n2. scrolled to the top of both log panes')
 await scrollAllToTop()
 await page.waitForTimeout(1500)
 const scrolledUp = await measure()
@@ -267,31 +271,9 @@ for (const [name, m] of Object.entries(switched)) {
 check('at least one pane overflowed, so the switch was measurable at all',
   measurable > 0, `${measurable} of ${Object.keys(PANES).length}`)
 
-// --- 4. the other direction: filtering must not move the reader -------------
-// Thread's filter chips rebuild the row list of the session the user is
-// reading. That is a different list, but it is not a different log, and a pin
-// that fires here yanks the page out from under them.
-console.log('\n4. filtering the log being read must not jump to the bottom')
-const chip = page.locator('.bc-thread-wrap .bc-filter-chip-on').first()
-if (await chip.count() === 0) {
-  console.log('  skip — no filter chip is on in this session')
-} else {
-  await page.evaluate(selector => { const el = document.querySelector(selector); if (el) el.scrollTop = 0 }, PANES.thread)
-  await page.waitForTimeout(800)
-  const before = (await measure()).thread
-  await chip.click({ timeout: 30000 })
-  await page.waitForTimeout(2500)
-  const after = (await measure()).thread
-  check('Thread is still scrolled up after a filter toggle',
-    after.overflow <= THRESHOLD || after.distance > THRESHOLD,
-    `${describe('before', before)} -> ${describe('after', after)}`)
-  await chip.click({ timeout: 30000 })
-  await page.waitForTimeout(1500)
-}
-
-// --- 5. a second switch, so the pin is not a one-shot -----------------------
+// --- 4. a second switch, so the pin is not a one-shot -----------------------
 // Still in the same page load: no navigation, no remount, the sidebar again.
-console.log('\n5. scrolled up again, then a second sidebar switch')
+console.log('\n4. scrolled up again, then a second sidebar switch')
 await scrollAllToTop()
 await page.waitForTimeout(1000)
 const second = page.locator('.bc-session-item-main').nth(usedIndex + 1)

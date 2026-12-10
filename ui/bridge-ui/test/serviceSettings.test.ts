@@ -63,6 +63,15 @@ describe('serviceSettingsSourcesOf', () => {
     expect(sources.map(s => [s.serviceName, s.basePath])).toEqual([['llm-bridge-server', ''], ['scheduler', '/scheduler']])
     expect(serviceSettingsURL(sources[0].basePath)).toBe('/settings')
   })
+  it('asks only the services a host in front of the bridge names', () => {
+    // dash reaches the bridge's stores under /api/bridge and proxies auth-store
+    // on its own, so it names the bridge, the scheduler and auth-store.
+    const sources = serviceSettingsSourcesOf({
+      basePath: '/api/bridge', issuesBasePath: '/api/bridge/issues', schedulerBasePath: '/api/bridge/scheduler', authStoreBasePath: '/api/authstore',
+      serviceSettingsSourceKeys: ['basePath', 'schedulerBasePath', 'authStoreBasePath'],
+    } as unknown as BridgeConfig)
+    expect(sources.map(s => s.configKey)).toEqual(['basePath', 'schedulerBasePath', 'authStoreBasePath'])
+  })
   it('builds the two routes of the convention', () => {
     expect(serviceSettingsURL('/api/bridge')).toBe('/api/bridge/settings')
     expect(serviceSettingURL('/api/bridge', 'session.idle_timeout')).toBe('/api/bridge/settings/session.idle_timeout')

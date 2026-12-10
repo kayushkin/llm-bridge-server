@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import {
   fileMentionOf,
   filesMatchingMention,
@@ -133,16 +133,50 @@ export function ImageRefChip({
   );
 }
 
+/**
+ * A markdown link to a path on the agent's machine — `[the notes](/work/notes.md)`,
+ * which a browser can open nowhere — as the chip of the file it names, reading as the
+ * link did. Only a file the session's own tools named gets a chip. Any other path is
+ * drawn as `children`, the link as it was written, since an absolute path is also how
+ * a link to one of the site's own pages is written. A file the session named but the
+ * server serves neither as text nor as a picture is drawn as the link's words, with
+ * the reason in its title: a link there would lead to a page that is not there.
+ */
+export function FileLinkChip({
+  path,
+  line,
+  label,
+  className,
+  children,
+}: {
+  path: string;
+  line: number | null;
+  label: string;
+  className?: string;
+  children: ReactNode;
+}): JSX.Element {
+  const place = useContext(FileMentionPlaceContext);
+  const mention = useMemo(() => ({ path, line }), [path, line]);
+  return (
+    <FileRefChipFromTools mentionText={label || path} className={className} place={place} mention={mention} writtenAsLink={children} />
+  );
+}
+
 function FileRefChipFromTools({
   mentionText,
   className,
   place,
   mention,
+  writtenAsLink,
 }: {
+  /** What the chip reads: the code span's text, or a link's words. */
   mentionText: string;
   className?: string;
   place: FileMentionPlace | null;
   mention: ReturnType<typeof fileMentionOf>;
+  /** Set when the mention was a markdown link: the link as it was written, drawn when
+   *  the session's tools named no such file. A code span is drawn as code instead. */
+  writtenAsLink?: ReactNode;
 }): JSX.Element {
   const files = useFilesNamedByTools(place?.sessionId ?? '');
   const matches = useMemo(
@@ -162,6 +196,7 @@ function FileRefChipFromTools({
     return { key: `files-named-by-tools:${first.path}`, src, name: first.path.split('/').pop() || first.path, sizeBytes: first.size, downloadHref: src };
   }, [images[0]?.path, images[0]?.size, place?.sessionId, api]);
   if (!place || !mention || matches.length === 0) {
+    if (writtenAsLink !== undefined) return <>{writtenAsLink}</>;
     return (
       <code title={files.error ? `could not list this session's files: ${files.error}` : undefined}>{mentionText}</code>
     );
@@ -171,7 +206,11 @@ function FileRefChipFromTools({
   }
   if (texts.length === 0) {
     const kinds = [...new Set(matches.map((match) => match.media_type))].join(', ');
-    return <code title={`the chat cannot open this file (${kinds}, ${formatBytes(matches[0]!.size)})`}>{mentionText}</code>;
+    const reason = `the chat cannot open this file (${kinds}, ${formatBytes(matches[0]!.size)})`;
+    if (writtenAsLink !== undefined) {
+      return <span className="bc-file-link-unopenable" title={`${mention.path} — ${reason}; ask the agent to share it`}>{mentionText}</span>;
+    }
+    return <code title={reason}>{mentionText}</code>;
   }
   return (
     <FileRefChipWithMatches

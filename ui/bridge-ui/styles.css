@@ -7479,8 +7479,16 @@
 .bc-shared-file-in-prose > .bc-image-thumb { display: block; }
 /* The card's heading: the fold button, the file's reference chip
    (src/components/chat/SessionFileChip.tsx) and its size. */
-.bc-shared-file-head { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 0.85em; }
+.bc-shared-file-head { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; font-size: 0.85em; }
 .bc-shared-file-size { color: var(--text-muted); white-space: nowrap; }
+/* A link to a file on the agent's machine that the chat cannot open
+   (FileLinkChip in components/chat/FileRefChip.tsx): its words, marked as not a link. */
+.bc-file-link-unopenable { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
+.bc-shared-file-action {
+  padding: 1px 8px; border: 1px solid var(--border); border-radius: 4px;
+  background: transparent; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+.bc-shared-file-action:hover { border-color: var(--accent); color: var(--accent); }
 .bc-shared-file-caption { color: var(--text-muted); font-size: 0.8em; max-width: min(640px, 100%); }
 .bc-file-fold {
   flex: none; width: 1.5em; height: 1.5em; padding: 0; border: 0; border-radius: 4px;
@@ -7738,6 +7746,18 @@ pre.bc-shared-file-preview-body { white-space: pre-wrap; overflow-wrap: anywhere
   background: transparent; color: var(--text); font: inherit; text-decoration: none; cursor: pointer;
 }
 .ref-chip-image-action:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ===== The viewer of a shared web page or PDF ===== */
+/* components/chat/SessionFileViewer.tsx. It borrows the image viewer's frame and bar
+   (.bc-gallery); the file fills what is left, on white, as a page expects. */
+.bc-file-viewer-stage { position: relative; flex: 1; min-height: 0; display: flex; }
+.bc-file-viewer-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+.bc-file-viewer-message { margin: auto; padding: 24px; color: #aaa; max-width: 70ch; overflow-wrap: anywhere; }
+.bc-file-viewer-error { color: #ff9a9a; }
+.bc-file-viewer-note {
+  padding: 1px 6px; border: 1px solid rgb(255 255 255 / 18%); border-radius: 4px;
+  color: #aaa; font-size: 0.8em; white-space: nowrap; cursor: help;
+}
 
 /* ===== Composer buttons: icon and word ===== */
 /* Each composer action carries an icon and a word (Composer.tsx). A wide screen

@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VList } from 'virtua'
 import { useTurns, selectTimeline, useSessionStatus } from '@kayushkin/chat-core'
 import { RefChip } from './RefChip'
@@ -7,6 +7,7 @@ import { formatHMS } from './bridgeAdapters'
 import { useSelectSession } from './useSelectSession'
 import { SubagentsChip } from './SessionStatusLine'
 import styles from './Chat.module.css'
+import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 
 interface TimelineProps {
   sessionId: string | null
@@ -106,6 +107,47 @@ export default function Timeline({ sessionId, style }: TimelineProps) {
     return out
   }, [timeline.turns, onActivateSubagent])
 
+  const timelineRef = useRef<HTMLDivElement>(null)
+  // Virtua starts at offset zero. A Timeline revealed beside Turns, or kept open
+  // while its session changes, must instead begin with the newest event in view.
+  // This is keyed to the session rather than the rows so new events do not pull a
+  // reader who has scrolled up back to the end.
+  const settledSession = useRef<string | null>(null)
+  const initialPinSession = useRef<string | null>(null)
+  const [initialPinning, setInitialPinning] = useState(false)
+  const scrollToNewestEvent = useCallback(() => {
+    const scroller = timelineRef.current?.querySelector<HTMLElement>(':scope > .bc-timeline-body')
+    if (scroller) scroller.scrollTop = scroller.scrollHeight
+  }, [])
+  useBeforePaintEffect(() => {
+    if (!sessionId || loading || rows.length === 0) return
+    if (settledSession.current === sessionId) return
+    settledSession.current = sessionId
+    initialPinSession.current = sessionId
+    setInitialPinning(true)
+    scrollToNewestEvent()
+  }, [sessionId, loading, rows.length, scrollToNewestEvent])
+  useEffect(() => {
+    if (!initialPinning || !sessionId) return
+    let frame = 0
+    let framesLeft = 90
+    const pinWhileVirtuaMeasures = () => {
+      if (initialPinSession.current !== sessionId) return
+      scrollToNewestEvent()
+      framesLeft--
+      if (framesLeft > 0) {
+        frame = requestAnimationFrame(pinWhileVirtuaMeasures)
+      } else {
+        initialPinSession.current = null
+        setInitialPinning(false)
+      }
+    }
+    frame = requestAnimationFrame(pinWhileVirtuaMeasures)
+    return () => {
+      cancelAnimationFrame(frame)
+    }
+  }, [initialPinning, scrollToNewestEvent, sessionId])
+
   if (!sessionId) {
     return (
       <div {...rootProps}>
@@ -137,7 +179,7 @@ export default function Timeline({ sessionId, style }: TimelineProps) {
   }
 
   return (
-    <div {...rootProps}>
+    <div {...rootProps} ref={timelineRef}>
       <VList className="bc-timeline-body">
         {more ? (
           <button key="__older__" className={styles.loadOlder} onClick={loadOlder}>

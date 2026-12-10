@@ -13,6 +13,7 @@ import {
   useSessionFileShown,
 } from './SessionFileChip'
 import { imageGroupFoldKey, sessionFileFoldKey } from '../../foldedSessionFiles'
+import { useOpenSessionFile } from './SessionFileViewer'
 import { imageGroupLabel } from '../../sessionFileReferences'
 
 export { galleryImageOfSharedFile }
@@ -144,7 +145,8 @@ function TextFilePreview({ file, kind }: { file: SessionFile; kind: TextPreviewK
 /**
  * One file shared into the session: its reference chip, then the picture when it is an
  * image the server serves inline, the player when it is such a video, and a preview to
- * unfold when it is text. The fold button puts the picture or video away and leaves
+ * unfold when it is text. Any file that is not drawn or played carries a Download
+ * button, and a View button when it is a web page or a PDF (`SessionFileViewer.tsx`). The fold button puts the picture or video away and leaves
  * the chip, whose panel still shows it.
  *
  * `inProse` is the card where an agent pasted the file's address as a markdown image:
@@ -170,6 +172,10 @@ export function SharedFileCard({
   const played = mayPlayAsVideo(file.media_type) && !undrawable
   const previewKind = inProse ? null : textPreviewKind(file)
   const foldable = drawn || played
+  // A file the card neither draws nor plays has nothing to click but its chip, so the
+  // card carries the two things a reader wants of it: the viewer when it is a web page
+  // or a PDF, and the download.
+  const fileViewer = useOpenSessionFile(file)
   const Block = inProse ? 'span' : 'div'
   return (
     <Block className={`bc-shared-file${inProse ? ' bc-shared-file-in-prose' : ''}`} data-file-id={file.file_id}>
@@ -177,6 +183,12 @@ export function SharedFileCard({
         {foldable && <FoldToggle folded={folded} onToggle={() => setFolded(!folded)} what={file.filename} />}
         <SessionFileChip file={file} personName={shown?.personName ?? null} showThumbnail={folded} />
         <span className="bc-shared-file-size">{formatBytes(file.size_bytes)}</span>
+        {!foldable && fileViewer.viewKind && (
+          <button type="button" className="bc-shared-file-action" onClick={fileViewer.open}>View</button>
+        )}
+        {!foldable && (
+          <a className="bc-shared-file-action" href={image.downloadHref} download={file.filename}>Download</a>
+        )}
       </span>
       {drawn && !folded ? (
         <ImageThumbnail image={image} onUndrawable={() => setUndrawable(true)} />
@@ -193,6 +205,7 @@ export function SharedFileCard({
       ) : null}
       {caption && !folded ? <span className="bc-shared-file-caption">{caption}</span> : null}
       {previewKind && <TextFilePreview file={file} kind={previewKind} />}
+      {fileViewer.viewer}
     </Block>
   )
 }

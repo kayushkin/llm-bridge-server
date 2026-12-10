@@ -17,7 +17,7 @@ import remarkGfm from 'remark-gfm'
 import { useTurns, remarkRefChips, useResolvableIdPatterns, useActiveSession, usePendingSession, toolIdOf, useFullEntry, newestSessionActions, sessionActionIdsPlacedInProse, useChatContext } from '@kayushkin/chat-core'
 import { RefChip } from './RefChip'
 import { referenceStructureComponents } from './ReferenceChipRun'
-import { FileMentionPlaceContext } from './FileRefChip'
+import { FileLinkChip, FileMentionPlaceContext } from './FileRefChip'
 import type { Entry, SessionFile, Turn } from '@kayushkin/chat-core'
 import { CappedText, ShortenedPayloadBar, ToolContext, ToolItem, useToolContext } from '../tools'
 import { isToolRunning, toToolEvent } from './toolEvents'
@@ -42,7 +42,7 @@ import { followsTheEndAfterScroll } from '../../transcriptFollowing'
 import { SharedFileCard, SharedImageGrid, ToolResultImageStrip, galleryImageOfSharedFile, galleryImageOfToolResult } from './SharedFiles'
 import { SessionImagesProvider, type GalleryImage } from './ImageGallery'
 import { SessionFileChip, SessionFilesContext, useSessionFileShown, type SessionFileShown } from './SessionFileChip'
-import { sessionFileAddressOf } from '../../sessionFileReferences'
+import { localPathOfLink, sessionFileAddressOf, sessionFileAtLocalPath } from '../../sessionFileReferences'
 import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { SessionActionEntry, SessionActionsContext } from './SessionActions'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
@@ -112,16 +112,36 @@ function useSessionFileAtAddress(address: string): SessionFileShown | null {
   return named && shown && shown.file.session_id === named.sessionId ? shown : null
 }
 
-/** A markdown image in a reply. One that points at a file shared into this session is
- *  that file's card, chip and fold included; any other is the plain picture. */
+/** A markdown image in a reply. One that points at a file shared into this session —
+ *  by its content address or by a path on the agent's machine — is that file's card,
+ *  chip and fold included; any other is the plain picture. */
 function ProseImage({ src, alt }: { src: string; alt: string }) {
-  const shown = useSessionFileAtAddress(src)
+  const atAddress = useSessionFileAtAddress(src)
+  const atLocalPath = useSessionFileAtLocalPath(useMemo(() => localPathOfLink(src)?.path ?? null, [src]))
+  const shown = atAddress ?? atLocalPath
   if (shown) return <SharedFileCard file={shown.file} inProse caption={alt} />
   return <img src={src} alt={alt} loading="lazy" />
 }
 
-/** A markdown link in a reply. One that points at a file shared into this session is
- *  that file's chip, reading as the link did; any other is the plain link. */
+/** The session file of the loaded transcript that a path on the agent's machine names,
+ *  or null: the copy the server made for the agent, or the place it was shared from. */
+function useSessionFileAtLocalPath(path: string | null): SessionFileShown | null {
+  const sessionFiles = useContext(SessionFilesContext)
+  const writtenAt = useContext(FileMentionPlaceContext)?.writtenAt ?? null
+  return useMemo(
+    () => (sessionFiles && path !== null ? sessionFileAtLocalPath(sessionFiles.values(), path, writtenAt) : null),
+    [sessionFiles, path, writtenAt],
+  )
+}
+
+/**
+ * A markdown link in a reply. One that points at a file shared into this session — by
+ * its content address, or by a path on the agent's machine, which a browser can open
+ * nowhere — is that file's chip, reading as the link did: the chip's panel has the
+ * viewer and the download. A link to any other path on the agent's machine is the chip
+ * of the file the session's tools named there, when they named one. Any other link is
+ * the plain link.
+ */
 function ProseLink({
   href,
   anchorProps,
@@ -131,12 +151,23 @@ function ProseLink({
   anchorProps: Record<string, unknown>
   children: ReactNode
 }) {
-  const shown = useSessionFileAtAddress(href ?? '')
+  const atAddress = useSessionFileAtAddress(href ?? '')
+  const local = useMemo(() => localPathOfLink(href ?? ''), [href])
+  const atLocalPath = useSessionFileAtLocalPath(local?.path ?? null)
+  const shown = atAddress ?? atLocalPath
+  const plainLink = <a href={href} {...anchorProps}>{children}</a>
   if (shown) {
     const words = plainTextOf(children).trim()
     return <SessionFileChip file={shown.file} personName={shown.personName} label={words || shown.file.filename} />
   }
-  return <a href={href} {...anchorProps}>{children}</a>
+  if (local) {
+    return (
+      <FileLinkChip path={local.path} line={local.line} label={plainTextOf(children).trim()}>
+        {plainLink}
+      </FileLinkChip>
+    )
+  }
+  return plainLink
 }
 
 /** The words inside a rendered markdown node, without their markup. */

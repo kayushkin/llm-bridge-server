@@ -31,12 +31,26 @@ export function imageNamedByMention<T extends MentionableImage>(
 ): T | null {
   const name = baseNameOf(mentionPath)
   if (!name) return null
-  const matches = images.filter((image) => image.sharedAt !== undefined && image.name === name)
+  return newestSharedNoLaterThan(
+    images.filter((image) => image.sharedAt !== undefined && image.name === name),
+    writtenAt,
+  )
+}
+
+/**
+ * Of several files a reference can mean, the one its writer could have meant: the
+ * newest shared no later than the message. A message with no time, or one written
+ * before all of them, gets the newest. Null when there are none.
+ */
+export function newestSharedNoLaterThan<T extends { sharedAt?: string }>(
+  matches: readonly T[],
+  writtenAt: string | null,
+): T | null {
   if (matches.length === 0) return null
   const newestFirst = [...matches].sort((a, b) => Date.parse(b.sharedAt!) - Date.parse(a.sharedAt!))
   if (writtenAt) {
     const written = Date.parse(writtenAt)
-    const before = newestFirst.find((image) => Date.parse(image.sharedAt!) <= written)
+    const before = newestFirst.find((shared) => Date.parse(shared.sharedAt!) <= written)
     if (before) return before
   }
   return newestFirst[0]!

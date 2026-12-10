@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { SessionFile } from '@kayushkin/chat-core'
 import {
   imageGroupLabel,
+  localPathOfLink,
   sessionFileAddressOf,
+  sessionFileAtLocalPath,
   sessionFileFacts,
   sessionFileGlyph,
   sessionFileKind,
   sessionFileSharerText,
+  sessionFileViewKind,
 } from '../src/sessionFileReferences'
 
 const formatBytes = (bytes: number) => `${bytes} B`
@@ -134,5 +137,85 @@ describe('sessionFileFacts', () => {
 describe('imageGroupLabel', () => {
   it('counts the pictures', () => {
     expect(imageGroupLabel(6)).toBe('6 images')
+  })
+})
+
+describe('localPathOfLink', () => {
+  it('reads the path an agent linked, decoding what the markdown reader encoded', () => {
+    expect(localPathOfLink('/srv/session-files/br_1/file_000042/Lineup%20-%20three%20fittings.zip')).toEqual({
+      path: '/srv/session-files/br_1/file_000042/Lineup - three fittings.zip',
+      line: null,
+    })
+  })
+
+  it('splits off the line an agent pointed at, written either way', () => {
+    expect(localPathOfLink('/work/app/server.go:42')).toEqual({ path: '/work/app/server.go', line: 42 })
+    expect(localPathOfLink('/work/app/server.go:42:7')).toEqual({ path: '/work/app/server.go', line: 42 })
+    expect(localPathOfLink('/work/app/server.go#L42-L50')).toEqual({ path: '/work/app/server.go', line: 42 })
+  })
+
+  it('reads nothing from a web address, a relative link or a protocol-relative one', () => {
+    expect(localPathOfLink('https://example.com/work/notes.md')).toBeNull()
+    expect(localPathOfLink('docs/notes.md')).toBeNull()
+    expect(localPathOfLink('//example.com/notes.md')).toBeNull()
+    expect(localPathOfLink('')).toBeNull()
+  })
+
+  it('reads nothing from a malformed escape', () => {
+    expect(localPathOfLink('/work/%E0%A4%A.md')).toBeNull()
+  })
+})
+
+describe('sessionFileAtLocalPath', () => {
+  const shownOf = (file: SessionFile) => ({ file })
+  const archive = sharedFile({
+    file_id: 'file_000050',
+    filename: 'fitting.zip',
+    media_type: 'application/zip',
+    path: '/srv/session-files/br_1700000000000000001/file_000050/fitting.zip',
+    source_path: '/tmp/renders/fitting.zip',
+    created_at: '2026-11-17T10:00:00Z',
+  })
+  const archiveAgain = sharedFile({
+    ...archive,
+    file_id: 'file_000051',
+    path: '/srv/session-files/br_1700000000000000001/file_000051/fitting.zip',
+    created_at: '2026-11-17T12:00:00Z',
+  })
+  const shared = [shownOf(sharedFile()), shownOf(archive), shownOf(archiveAgain)]
+
+  it("finds the file by the copy the server made for the agent, which names one record", () => {
+    expect(sessionFileAtLocalPath(shared, archive.path, null)?.file.file_id).toBe('file_000050')
+    expect(sessionFileAtLocalPath(shared, archiveAgain.path, '2026-11-17T09:00:00Z')?.file.file_id).toBe('file_000051')
+  })
+
+  it('finds the file by where it was shared from: the newest shared no later than the message', () => {
+    expect(sessionFileAtLocalPath(shared, '/tmp/renders/fitting.zip', '2026-11-17T11:00:00Z')?.file.file_id).toBe('file_000050')
+    expect(sessionFileAtLocalPath(shared, '/tmp/renders/fitting.zip', '2026-11-17T13:00:00Z')?.file.file_id).toBe('file_000051')
+  })
+
+  it('takes the newest when the message has no time or came before every share', () => {
+    expect(sessionFileAtLocalPath(shared, '/tmp/renders/fitting.zip', null)?.file.file_id).toBe('file_000051')
+    expect(sessionFileAtLocalPath(shared, '/tmp/renders/fitting.zip', '2026-11-17T08:00:00Z')?.file.file_id).toBe('file_000051')
+  })
+
+  it('never matches on the file name alone, or a file with no recorded origin', () => {
+    expect(sessionFileAtLocalPath(shared, '/elsewhere/fitting.zip', null)).toBeNull()
+    expect(sessionFileAtLocalPath(shared, '/elsewhere/hood.png', null)).toBeNull()
+    expect(sessionFileAtLocalPath([], archive.path, null)).toBeNull()
+  })
+})
+
+describe('sessionFileViewKind', () => {
+  it('opens a web page in the sandboxed frame and a PDF in the reader', () => {
+    expect(sessionFileViewKind('text/html')).toBe('page')
+    expect(sessionFileViewKind('text/html; charset=utf-8')).toBe('page')
+    expect(sessionFileViewKind('application/pdf')).toBe('pdf')
+  })
+
+  it('offers only the download for anything else', () => {
+    expect(sessionFileViewKind('application/zip')).toBeNull()
+    expect(sessionFileViewKind('image/svg+xml')).toBeNull()
+    expect(sessionFileViewKind('image/png')).toBeNull()
   })
 })

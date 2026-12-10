@@ -4,6 +4,7 @@
 // components/chat/SharedFiles.tsx.
 
 import type { SessionFile } from '@kayushkin/chat-core'
+import { newestSharedNoLaterThan } from './sessionImageMentions'
 
 /** The session and file a content address names. */
 export interface SessionFileAddress {
@@ -33,6 +34,55 @@ export function sessionFileAddressOf(address: string): SessionFileAddress | null
   }
 }
 
+/**
+ * The path on the agent's machine that a markdown link points at, or null when the
+ * link is not one to such a path.
+ *
+ * An agent that wants to hand over a file often links the path it sees the file at —
+ * `[Download the fitting](</home/agent/files/fitting.zip>)` — which a browser can open
+ * nowhere. The markdown reader hands the link over percent-encoded, so the path is
+ * decoded here, and a line an agent points at (`:42`, `#L42`) is split off. Only an
+ * absolute path counts. Whether it names a file is for the caller to find out from the
+ * records it holds: a link to one of the site's own pages is an absolute path too.
+ */
+export function localPathOfLink(address: string): { path: string; line: number | null } | null {
+  if (!address.startsWith('/') || address.startsWith('//')) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(address)
+  } catch {
+    // A malformed escape names nothing.
+    return null
+  }
+  const lineInFragment = /#L(\d+)(?:-L?\d+)?$/.exec(decoded)
+  if (lineInFragment) return { path: decoded.slice(0, lineInFragment.index), line: Number(lineInFragment[1]) }
+  const lineInSuffix = /:(\d+)(?:[-:]\d+)?$/.exec(decoded)
+  if (lineInSuffix) return { path: decoded.slice(0, lineInSuffix.index), line: Number(lineInSuffix[1]) }
+  return { path: decoded, line: null }
+}
+
+/**
+ * The shared file a path on the agent's machine names, or null.
+ *
+ * Two paths name a shared file: the copy the server made for the agent (`path`, which
+ * holds the file's id and so names one record), and the place the agent shared it from
+ * (`source_path`). An agent can share from one place several times — the same render
+ * made again — so a source path means the newest file shared from it no later than the
+ * message. Only the whole path matches, never the file name alone.
+ */
+export function sessionFileAtLocalPath<T extends { file: SessionFile }>(
+  shared: Iterable<T>,
+  path: string,
+  writtenAt: string | null,
+): T | null {
+  const fromHere: { shown: T; sharedAt: string }[] = []
+  for (const shown of shared) {
+    if (shown.file.path === path) return shown
+    if (shown.file.source_path === path) fromHere.push({ shown, sharedAt: shown.file.created_at })
+  }
+  return newestSharedNoLaterThan(fromHere, writtenAt)?.shown ?? null
+}
+
 /** How the chat shows a shared file: drawn, played, or only named. */
 export type SessionFileKind = 'image' | 'video' | 'file'
 
@@ -40,6 +90,18 @@ export function sessionFileKind(mediaType: string): SessionFileKind {
   if (mediaType.startsWith('image/')) return 'image'
   if (mediaType.startsWith('video/')) return 'video'
   return 'file'
+}
+
+/** How the chat can open a shared file that is neither drawn nor played, or null when
+ *  it can only be downloaded: a web page runs in a sandboxed frame, and a PDF opens in
+ *  the browser's own reader. The viewer is components/chat/SessionFileViewer.tsx. */
+export type SessionFileViewKind = 'page' | 'pdf'
+
+export function sessionFileViewKind(mediaType: string): SessionFileViewKind | null {
+  const bare = mediaType.split(';')[0]!.trim().toLowerCase()
+  if (bare === 'text/html') return 'page'
+  if (bare === 'application/pdf') return 'pdf'
+  return null
 }
 
 const GLYPH_BY_KIND: Record<SessionFileKind, string> = { image: '🖼', video: '🎬', file: '📄' }

@@ -2,6 +2,7 @@ import { createContext, useContext, useSyncExternalStore, useState, type JSX } f
 import { useChatContext, type SessionFile } from '@kayushkin/chat-core'
 import { AnchoredPanel, RefChip, timeAgo, truncate, useAnchoredPanel } from './RefChip'
 import { sharedFileGalleryKey, useOpenImage, type GalleryImage } from './ImageGallery'
+import { useOpenSessionFile } from './SessionFileViewer'
 import { formatBytes } from '../../toolPayloadPreview'
 import { chatKey } from './storageKeys'
 import { parseFoldedSessionFiles, withSessionFileFold } from '../../foldedSessionFiles'
@@ -21,7 +22,7 @@ import {
  * or link, and where an agent wrote its name or `file_…` id in prose. The chip's panel
  * says what the record is — its id, kind and size, who shared it into which chat and
  * when, and where it came from when the server recorded that — and offers the viewer
- * and the download. Folding a card leaves only the chip, so nothing folded is lost.
+ * (a picture's, or `SessionFileViewer.tsx` for a web page or a PDF) and the download. Folding a card leaves only the chip, so nothing folded is lost.
  */
 
 /** One file of the loaded transcript, with the name of the person who shared it when
@@ -198,6 +199,8 @@ function SessionFilePanel({ file, personName }: { file: SessionFile; personName:
   const kind = sessionFileKind(file.media_type)
   const image = galleryImageOfSharedFile(api, file)
   const viewer = useOpenImage(image)
+  // A web page or a PDF opens in the file viewer; any other file is only downloaded.
+  const fileViewer = useOpenSessionFile(file)
   // A long page shows its top across the panel's width rather than as a sliver.
   const [tall, setTall] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -241,9 +244,13 @@ function SessionFilePanel({ file, personName }: { file: SessionFile; personName:
         {kind === 'image' && (
           <button type="button" className="ref-chip-image-action" onClick={viewer.open}>View</button>
         )}
+        {fileViewer.viewKind && (
+          <button type="button" className="ref-chip-image-action" onClick={fileViewer.open}>View</button>
+        )}
         <a className="ref-chip-image-action" href={image.downloadHref} download={file.filename}>Download</a>
       </div>
       {viewer.viewer}
+      {fileViewer.viewer}
     </div>
   )
 }
