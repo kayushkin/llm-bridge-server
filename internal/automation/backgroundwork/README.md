@@ -23,7 +23,8 @@ second server got none of them.
   those again. A built-in job cannot be deleted (409 `builtin_job`) and its
   `type`, `builtin_task`, `name` and `description` cannot be changed (409
   `builtin_job_field`); switch it off instead. Its runs are ordinary scheduler
-  runs, with their output.
+  runs, with their output, and run now hands back the run while it runs, as
+  for an agent job.
 - **Continuous.** Work that runs inside the server and is not a scheduler job:
   a loop (the session filer, the rules reactor, git-activity ingest, usage
   refreshes, evaluation runs, messaging background work) or a pass at the end
@@ -39,17 +40,24 @@ start converts that job instead of adding a second one, so its id, schedule,
 on/off, hold and run history carry over. Each scheduled task says which shell
 commands are its own (`RecognizesCommand`: the route or program it called).
 Exactly one matching shell job is converted in place: type `builtin`,
-`builtin_task` set, `command` emptied, the old command kept in the job's
-description note and in the log. Two or more matching jobs convert none: the
-task gets no job, the log says `ERROR` with their ids, and the task's row on
-the page shows the problem until a person deletes or switches off the extras.
-This match runs once per task, only while no job names its key.
+`builtin_task` set, `command` emptied, the name set to the task's title, and
+the old command and description kept in the job's description and in the log.
+When several match and exactly one of them is switched on, that one is
+converted and the others are left as they are. Otherwise two or more matching
+jobs convert none: the task gets no job, the log says `ERROR` with their ids,
+and the task's row on the page shows the problem until a person deletes or
+switches off the extras and the server starts again. This match runs at each
+start, per task, only while no job names its key, in one transaction that
+locks the jobs table.
 
 ## The registry
 
 `backgroundwork.Registry` holds every `Task` in the order the page shows them.
 The server's composition builds it once, from code, before the scheduler
-starts. A task is:
+starts: `servertasks.NewRegistry` lists this server's tasks, and
+`Registry.CheckSettings` refuses a task that names a setting the server does
+not declare, or a switch that is not a boolean (`setting`) or a model role
+(`model_role`). A task is:
 
 | Field | Meaning |
 |---|---|
@@ -64,6 +72,7 @@ starts. A task is:
 | `EnabledSettingKey` | Continuous with `SwitchedBy` `setting` or `model_role`: the stored setting that switches it. |
 | `AppliesAtRestart` | Continuous only: the setting is read when the server starts, so a change takes effect at the next restart. |
 | `SettingKeys` | Every stored setting the task reads, model roles among them, which the page shows and edits in the task's row. |
+| `Problem` | Optional: why the task cannot work as its row shows right now, or `""`. Go only; the view answers it in `problem`. |
 
 ## GET /background-work
 
@@ -83,7 +92,9 @@ each with what the page needs and nothing it must compute:
   the helpers the Service settings page already uses.
 - `problem`: why the row cannot work as shown, or empty: scheduler runs are
   switched off on this server; the task has no job because adoption found
-  several; a setting the run needs is not set.
+  several; a setting the run needs is not set (the task's `Problem`); or, for
+  an `AppliesAtRestart` task, a setting changed since the server started,
+  which applies only at the next start.
 
 Writes go to the routes that own each record: the scheduler's for a job,
 `PUT /settings/{key}` for a setting. This route writes nothing.
@@ -111,7 +122,15 @@ and an administrator can point a task at an existing one with
 `rules.reactor.enabled`, `git_activity.ingest.enabled`,
 `usage.limits_refresh.enabled`, `usage.spend_refresh.enabled` and
 `evaluations.runs.enabled` are stored, editable settings, read each time the
-loop would act, and on by default. The environment seeds each once, as for
-every stored setting. `messaging.background_work.enabled` and the budget
-passes are stored and editable too but read at start (`AppliesAtRestart`), and
-stay off by default, since they need configuration a fresh server lacks.
+loop would act, and on by default. Each loop starts whatever its switch says,
+and the work only it does at start (closing the runs a stopped process left
+going) happens whatever its switch says. Spend refresh looks for the
+Anthropic admin key once, at start, whenever `auth_store.token` is set; with
+none found the switch does nothing until a restart finds one, and its row says
+so. The environment seeds each switch once, as for every stored setting.
+`messaging.background_work.enabled` and the budget passes are stored and
+editable too but read at start (`AppliesAtRestart`), and stay off by default,
+since they need configuration a fresh server lacks. Turning one on is refused
+when the next start would refuse its settings: messaging background work with
+`messaging.sending.enabled` off, bank sync with no Plaid environment, trip
+matching with no home markers or time zone.

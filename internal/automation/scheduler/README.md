@@ -4,9 +4,25 @@
 > Postgres module (`scheduler`), not as a service of its own: its routes are
 > the server's `/scheduler/<path>` (this README's `<path>`), operator only, and
 > the server authorizes each request, so `SCHEDULER_TOKEN` is gone. It runs no
-> job unless the server's `scheduler.runs.enabled` is on; off, the jobs, holds,
-> runs and stored model roles are read and written and run now answers 503.
-> `scheduler.notes_url` gives the address agent prompts name. **Event
+> job while the server's `scheduler.runs.enabled` is off: a stored setting, on
+> by default, read at every cron tick, run now and triggered run, so `PUT
+> /settings/scheduler.runs.enabled` applies at once. Off, the jobs, holds,
+> runs and stored model roles are read and written, run now answers 503, and
+> a message that would trigger a job is passed over, not kept for later. The
+> server closes every run the last process left going as `interrupted` at
+> start, whether runs are on or off, since only it runs jobs.
+> `scheduler.notes_url` gives the address agent prompts name; empty, it is the
+> server's own `/notes` at its listen address. **Built-in jobs** (type
+> `builtin`, field `builtin_task`) are the server's own scheduled work, listed
+> in `internal/automation/backgroundwork`: the server makes one per scheduled
+> task at start, or takes over the one shell job that ran the task's command,
+> and a run calls the task in process with a context cancelled at the job's
+> timeout (`timeout_seconds`, else the task's default, else 5 minutes). Its
+> output is what the task answered, or its error's text. `POST /api/jobs`
+> refuses to make one and `DELETE` refuses to remove one (409 `builtin_job`),
+> and `PATCH` refuses a change to its `type`, `builtin_task`, `name` or
+> `description` (409 `builtin_job_field`); its schedule, switch, hold and
+> timeout stay a person's to change. **Event
 > triggers** read the server's `incoming_messages` module: a job's
 > `event_trigger` names a message kind (`{"message_kind":
 > "chat_message_received", "conditions": […]}`; `GET
