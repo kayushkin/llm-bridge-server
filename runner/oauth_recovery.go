@@ -16,7 +16,10 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
 )
 
-var claudeAuthorizationURL = regexp.MustCompile(`https://claude\.com/cai/oauth/authorize\?[^[:space:]]+`)
+// claudeAuthorizationURL finds the sign-in address `claude auth login
+// --claudeai` prints. Older Claude Code printed it on claude.com under
+// /cai/oauth/authorize; 2.1.337 prints it on claude.ai under /oauth/authorize.
+var claudeAuthorizationURL = regexp.MustCompile(`https://claude\.(?:com/cai|ai)/oauth/authorize\?[^[:space:]]+`)
 
 // claudeLoginDeadline ends a login nobody finished, so an abandoned one does
 // not hold a waiting process until the runner restarts.
