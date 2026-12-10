@@ -94,7 +94,7 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 			Key:   "session_review_turn_judge",
 			Title: "Judge finished chat turns",
 			Description: "After a chat's turn settles, when the person's next message answered the reply or the brief recorded a dropped problem, one operation judges that evidence against the failure kinds " +
-				"the weekly session review counts; switched off, the review has nothing to count.",
+				"the session review counts; switched off, the review has nothing to count.",
 			Group:             backgroundwork.GroupSessions,
 			Kind:              backgroundwork.KindContinuous,
 			SwitchedBy:        backgroundwork.SwitchedByModelRole,
@@ -181,8 +181,8 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 		{
 			Key:   "prompt_drift_tagger",
 			Title: "Tag sections added in prompt files",
-			Description: "When a prompt-file edit adds sections, one model call proposes their tags, so the added sections can apply; " +
-				"switched off, such edits are still found and held, untagged, until a person tags them.",
+			Description: "When a prompt-file edit adds sections, one model call proposes their tags, which the added sections need before they apply; " +
+				"switched off, such edits are still found and held, untagged.",
 			Group:             backgroundwork.GroupUpkeep,
 			Kind:              backgroundwork.KindContinuous,
 			SwitchedBy:        backgroundwork.SwitchedByModelRole,
