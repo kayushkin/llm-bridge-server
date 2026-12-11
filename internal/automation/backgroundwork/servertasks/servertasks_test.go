@@ -58,9 +58,6 @@ func TestTheRegistryNamesOnlyDeclaredSettings(t *testing.T) {
 			t.Errorf("registry has no scheduled task %s", key)
 		}
 	}
-	if task, _ := registry.Task("external_session_watcher"); task.SwitchedBy != backgroundwork.SwitchedByNothing {
-		t.Errorf("external_session_watcher switched_by = %q, want always", task.SwitchedBy)
-	}
 }
 
 func TestCheckSettingsRefusesAnUndeclaredOrMistypedSetting(t *testing.T) {

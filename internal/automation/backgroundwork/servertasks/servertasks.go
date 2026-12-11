@@ -39,6 +39,10 @@ type Dependencies struct {
 	// programs deploy.sh installs, built by the server that holds their
 	// principals and tokens.
 	WorkerProgramTasks []backgroundwork.Task
+	// HarnessTasks are the Harnesses group's tasks (package harnesstasks):
+	// the watcher of sessions run outside the bridge, and each harness's
+	// switch and updater.
+	HarnessTasks []backgroundwork.Task
 }
 
 // postgresDumpTimeout bounds one dump or restore check. A restore check
@@ -55,6 +59,7 @@ const conversationArchiveTimeout = 3500 * time.Second
 func NewRegistry(dependencies Dependencies) (*backgroundwork.Registry, error) {
 	tasks := append(scheduledTasks(dependencies), dependencies.WorkerProgramTasks...)
 	tasks = append(tasks, continuousTasks(dependencies)...)
+	tasks = append(tasks, dependencies.HarnessTasks...)
 	registry, err := backgroundwork.NewRegistry(tasks...)
 	if err != nil {
 		return nil, err

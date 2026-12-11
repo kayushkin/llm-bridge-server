@@ -118,16 +118,6 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 			SettingKeys: []string{config.SettingSessionIdleTimeout, config.SettingSessionPTYIdleTimeout},
 		},
 		{
-			Key:   "external_session_watcher",
-			Title: "Show Claude Code, Codex and Devin sessions run outside the bridge",
-			Description: "Every external_activity.poll_interval, asks each harness wrapper which session files changed on disk and brings those conversations and their new turns into the session list, " +
-				"owned by discovery.principal_id; a poll interval of 0s pauses it, and such sessions are then found only at start.",
-			Group:       backgroundwork.GroupSessions,
-			Kind:        backgroundwork.KindContinuous,
-			SwitchedBy:  backgroundwork.SwitchedByNothing,
-			SettingKeys: []string{config.SettingExternalActivityPollInterval, config.SettingDiscoveryPrincipalID},
-		},
-		{
 			Key:   "keep_awake",
 			Title: "Keep this machine awake",
 			Description: "Holds a sleep block while any session here is working, and for keep_awake.grace_minutes after, " +
