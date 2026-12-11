@@ -1,0 +1,107 @@
+package inputhealth
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var start = time.Date(2026, 12, 3, 4, 0, 0, 0, time.UTC)
+
+func openBoard(t *testing.T, path string, now time.Time) *Board {
+	t.Helper()
+	board, err := Open(path, []string{"sweep", "kanban cards"}, 5*time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return board
+}
+
+// The four silent days: a sweep that fails on every tick is failing from its
+// first failure, counted, with the error that would have named the moved
+// route.
+func TestRepeatedFailuresReportWhenTheyBeganAndHowManyInARow(t *testing.T) {
+	board := openBoard(t, filepath.Join(t.TempDir(), "health.json"), start)
+	routeGone := errors.New("bridge GET /grant-store/principals/…: status 404: 404 page not found")
+	for tick := 0; tick < 3; tick++ {
+		if err := board.Record("sweep", routeGone, "", start.Add(time.Duration(tick)*2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := board.Report(start.Add(5 * time.Hour))
+	if report.Healthy {
+		t.Fatal("a failing sweep reported healthy")
+	}
+	sweep := report.Inputs[0]
+	if sweep.Status != StatusFailing || sweep.ConsecutiveFailures != 3 || !sweep.FailingSince.Equal(start) {
+		t.Errorf("sweep = %+v, want failing since the first failure, 3 in a row", sweep)
+	}
+	text := report.Text("sweep")
+	if !strings.Contains(text, "WARNING sweep FAILING: failing since 12-03 04:00Z (3 tries in a row): bridge GET /grant-store") {
+		t.Errorf("text does not name the failure:\n%s", text)
+	}
+}
+
+// One success clears the run of failures and keeps what it found.
+func TestASuccessClearsTheFailuresAndKeepsItsResult(t *testing.T) {
+	board := openBoard(t, filepath.Join(t.TempDir(), "health.json"), start)
+	board.Record("sweep", errors.New("down"), "", start)
+	board.Record("sweep", nil, "checked 3 finished sessions, nothing new left behind", start.Add(2*time.Hour))
+	board.Record("kanban cards", nil, "", start.Add(2*time.Hour))
+	report := board.Report(start.Add(3 * time.Hour))
+	if !report.Healthy {
+		t.Fatalf("report = %+v, want healthy", report)
+	}
+	text := report.Text("sweep")
+	if !strings.Contains(text, "every input read fine") || !strings.Contains(text, "Last sweep that worked, 12-03 06:00Z: checked 3 finished sessions") {
+		t.Errorf("text = %q", text)
+	}
+}
+
+// A reader that stopped altogether is stale: the dead-man case, where nothing
+// fails because nothing runs.
+func TestAnInputNotReadForTooLongIsStale(t *testing.T) {
+	board := openBoard(t, filepath.Join(t.TempDir(), "health.json"), start)
+	board.Record("sweep", nil, "", start)
+	board.Record("kanban cards", nil, "", start.Add(5*time.Hour))
+	report := board.Report(start.Add(6 * time.Hour))
+	if report.Healthy || report.Inputs[0].Status != StatusStale || report.Inputs[1].Status != StatusOK {
+		t.Errorf("report = %+v, want the sweep stale and the cards ok", report.Inputs)
+	}
+}
+
+// A new board gives each input stale_after to be read, so a first start is
+// not an alarm; after that an input never read is stale.
+func TestAnInputNeverReadIsStaleOnlyAfterStaleAfter(t *testing.T) {
+	board := openBoard(t, filepath.Join(t.TempDir(), "health.json"), start)
+	if report := board.Report(start.Add(4 * time.Hour)); !report.Healthy {
+		t.Errorf("a new board was unhealthy before stale_after: %+v", report.Inputs)
+	}
+	report := board.Report(start.Add(6 * time.Hour))
+	if report.Healthy || !strings.Contains(report.Inputs[0].Problem, "never read since orchestratord started") {
+		t.Errorf("report = %+v, want the never-read inputs stale", report.Inputs)
+	}
+}
+
+// The board outlives a restart: a failing sweep is still failing, with its
+// count, after orchestratord starts again.
+func TestTheBoardIsKeptAcrossARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "health.json")
+	board := openBoard(t, path, start)
+	board.Record("sweep", errors.New("down"), "", start)
+	board.Record("sweep", errors.New("down"), "", start.Add(2*time.Hour))
+	reopened := openBoard(t, path, start.Add(3*time.Hour))
+	sweep := reopened.Report(start.Add(3 * time.Hour)).Inputs[0]
+	if sweep.Status != StatusFailing || sweep.ConsecutiveFailures != 2 {
+		t.Errorf("after a restart, sweep = %+v", sweep)
+	}
+}
+
+func TestRecordingAnUnknownInputIsAnError(t *testing.T) {
+	board := openBoard(t, filepath.Join(t.TempDir(), "health.json"), start)
+	if err := board.Record("kanban card", nil, "", start); err == nil {
+		t.Error("a misspelled input was recorded")
+	}
+}
