@@ -73,7 +73,7 @@ type StreamResumePoint struct {
 // appears on neither the page nor the resumed stream and nothing reports it missing.
 func (s *Service) HandleSessionMessages(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if _, err := s.Harness.SyncCodexHistory(r.Context(), id); err != nil {
+	if err := s.syncCodexHistoryWhileReadingCodexFiles(r.Context(), id); err != nil {
 		httpjson.WriteJSONError(w, http.StatusBadGateway, "codex_history_sync_failed", err.Error())
 		return
 	}

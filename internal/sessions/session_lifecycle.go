@@ -493,7 +493,13 @@ func (s *Service) discoverOnce(ctx context.Context) error {
 	if err := s.validateDiscoveryPrincipal(ctx); err != nil {
 		return err
 	}
-	harnesses := harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityDiscoverSessions)
+	// A harness whose session file switch is off is not read.
+	var harnesses []msg.Harness
+	for _, h := range harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityDiscoverSessions) {
+		if s.ReadsSessionFilesOf(h) {
+			harnesses = append(harnesses, h)
+		}
+	}
 	sessions, err := s.Harness.DiscoverSessions(ctx, harnesses)
 	if err != nil {
 		return err

@@ -1079,7 +1079,7 @@ func (s *Service) HandleSessionEvents(w http.ResponseWriter, r *http.Request) {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for {
-			if _, err := s.Harness.SyncCodexHistory(syncCtx, bridgeID); err != nil {
+			if err := s.syncCodexHistoryWhileReadingCodexFiles(syncCtx, bridgeID); err != nil {
 				if syncCtx.Err() == nil {
 					syncErrors <- err
 				}

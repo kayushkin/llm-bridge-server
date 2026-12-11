@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/config"
@@ -45,10 +46,13 @@ const externalActivityPassOverlap = 2 * time.Second
 
 // WatchExternalHarnessActivity runs the watcher until ctx ends. The interval
 // is read from external_activity.poll_interval before each pass, so a change
-// takes effect without a restart; 0s or less pauses it.
+// takes effect without a restart; 0s or less pauses it. A harness whose
+// session file switch is off (ReadsSessionFilesOf) is skipped, and each
+// harness asks for the files changed since its own last pass, so one switched
+// back on catches up on what changed while it was off.
 func (s *Service) WatchExternalHarnessActivity(ctx context.Context) {
 	started := time.Now()
-	since := started
+	sinceByHarness := map[msg.Harness]time.Time{}
 	lastErrors := map[msg.Harness]string{}
 	for {
 		interval := s.Settings.Duration(config.SettingExternalActivityPollInterval)
@@ -66,10 +70,17 @@ func (s *Service) WatchExternalHarnessActivity(ctx context.Context) {
 		}
 		passStart := time.Now()
 		for _, h := range harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityReportChangedSessions) {
+			if !s.ReadsSessionFilesOf(h) {
+				continue
+			}
 			// A harness whose wrapper is not installed here has no sessions
 			// on this disk to report; asking it would only log an error.
 			if _, installed := harness.Available(h); !installed {
 				continue
+			}
+			since, passedBefore := sinceByHarness[h]
+			if !passedBefore {
+				since = started
 			}
 			err := s.importExternalActivity(ctx, h, since.Add(-externalActivityPassOverlap), started)
 			if ctx.Err() != nil {
@@ -88,9 +99,34 @@ func (s *Service) WatchExternalHarnessActivity(ctx context.Context) {
 				}
 				lastErrors[h] = message
 			}
+			sinceByHarness[h] = passStart
 		}
-		since = passStart
 	}
+}
+
+// ReadsSessionFilesOf says whether the server reads a harness's session files
+// on its own: the watcher's passes, startup discovery and the sync of a
+// discovered Codex session's history. A harness with a switch
+// (config.HarnessesWithSessionFileSwitches) is read while its
+// external_activity.<harness>.enabled is on, read at each use; any other is
+// always read.
+func (s *Service) ReadsSessionFilesOf(h msg.Harness) bool {
+	if !slices.Contains(config.HarnessesWithSessionFileSwitches, h) {
+		return true
+	}
+	return s.Settings.Boolean(config.SettingExternalActivityEnabled(h))
+}
+
+// syncCodexHistoryWhileReadingCodexFiles brings a discovered Codex session's
+// transcript up to date from its rollout file. With Codex's session file
+// switch off it reads nothing, and the history already stored is served as
+// it is.
+func (s *Service) syncCodexHistoryWhileReadingCodexFiles(ctx context.Context, sessionID string) error {
+	if !s.ReadsSessionFilesOf(msg.HarnessCodex) {
+		return nil
+	}
+	_, err := s.Harness.SyncCodexHistory(ctx, sessionID)
+	return err
 }
 
 // importExternalActivity is one pass for one harness.
