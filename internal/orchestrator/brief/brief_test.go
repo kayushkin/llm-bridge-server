@@ -27,11 +27,11 @@ func TestBriefStaysBounded(t *testing.T) {
 	for i := 0; i < MaxFinished+10; i++ {
 		finished = append(finished, Completion{SessionID: "s"})
 	}
-	var todos []todos.Todo
+	var openTodos []todos.Todo
 	for i := 0; i < maxTodos+10; i++ {
-		todos = append(todos, todos.Todo{ID: "t", Status: "open"})
+		openTodos = append(openTodos, todos.Todo{ID: "t", Status: "open"})
 	}
-	b := Assemble(nil, finished, todos, time.Now())
+	b := Assemble(nil, finished, openTodos, time.Now())
 	if len(b.NewlyFinished) != MaxFinished {
 		t.Fatalf("finished = %d, want cap %d", len(b.NewlyFinished), MaxFinished)
 	}
@@ -44,16 +44,16 @@ func TestBriefStaysBounded(t *testing.T) {
 }
 
 // TestTodoPriorityOrder pins the direction of the priority scale. A bigger
-// number is a more important todo — noteboard's own "priority" sort is
+// number is a more important todo — the issues store's own "priority" sort is
 // priority DESC and the reminder digest marks 3-and-above urgent — and this
 // test used to assert the opposite, so the brief led with the least important
 // rows while its own comment claimed "highest priority first".
 func TestTodoPriorityOrder(t *testing.T) {
-	todos := []todos.Todo{
+	openTodos := []todos.Todo{
 		{ID: "low", Priority: 0, Status: "open"},
 		{ID: "high", Priority: 5, Status: "open"},
 	}
-	b := Assemble(nil, nil, todos, time.Now())
+	b := Assemble(nil, nil, openTodos, time.Now())
 	if b.OpenTodos[0].ID != "high" {
 		t.Fatalf("first todo = %q, want the highest-priority one (%q)", b.OpenTodos[0].ID, "high")
 	}
@@ -64,13 +64,13 @@ func TestTodoPriorityOrder(t *testing.T) {
 // user files real todos, so a cap applied to the wrong end of the scale hides
 // every deliberate todo behind churn.
 func TestCapKeepsTheMostImportantTodos(t *testing.T) {
-	var todos []todos.Todo
+	var openTodos []todos.Todo
 	for i := 0; i < maxTodos+10; i++ {
-		todos = append(todos, todos.Todo{ID: "churn", Priority: 0, Status: "open"})
+		openTodos = append(openTodos, todos.Todo{ID: "churn", Priority: 0, Status: "open"})
 	}
-	todos = append(todos, todos.Todo{ID: "the-one-that-matters", Priority: 4, Status: "open"})
+	openTodos = append(openTodos, todos.Todo{ID: "the-one-that-matters", Priority: 4, Status: "open"})
 
-	b := Assemble(nil, nil, todos, time.Now())
+	b := Assemble(nil, nil, openTodos, time.Now())
 	if b.OpenTodos[0].ID != "the-one-that-matters" {
 		t.Fatalf("first todo = %q, want the priority-4 todo to survive the cap", b.OpenTodos[0].ID)
 	}

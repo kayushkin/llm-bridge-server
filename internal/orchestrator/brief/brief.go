@@ -96,7 +96,7 @@ type Brief struct {
 
 // Assemble builds a bounded brief from the current sessions, the completions
 // detected this sweep, and the open todos.
-func Assemble(sessions []bridgeclient.Session, finished []Completion, todos []todos.Todo, now time.Time) Brief {
+func Assemble(sessions []bridgeclient.Session, finished []Completion, openTodos []todos.Todo, now time.Time) Brief {
 	b := Brief{GeneratedAt: now}
 
 	for _, s := range sessions {
@@ -113,23 +113,23 @@ func Assemble(sessions []bridgeclient.Session, finished []Completion, todos []to
 
 	// Highest priority first, then most recently touched. A bigger number is a
 	// more important todo, which is the convention the rest of the box already
-	// runs on: noteboard's own "priority" sort is priority DESC, and the
+	// runs on: the issues store's own "priority" sort is priority DESC, and the
 	// reminder digest marks anything at 3 or above urgent. Nothing sets a todo
 	// to 0 on purpose — it is the zero value every machine-generated card
 	// carries — so ordering the other way fills this brief with exactly the rows
 	// nobody chose a priority for.
-	sort.Slice(todos, func(i, j int) bool {
-		if todos[i].Priority != todos[j].Priority {
-			return todos[i].Priority > todos[j].Priority
+	sort.Slice(openTodos, func(i, j int) bool {
+		if openTodos[i].Priority != openTodos[j].Priority {
+			return openTodos[i].Priority > openTodos[j].Priority
 		}
-		return todos[i].UpdatedAt.After(todos[j].UpdatedAt)
+		return openTodos[i].UpdatedAt.After(openTodos[j].UpdatedAt)
 	})
-	b.TodoTotal = len(todos)
-	if len(todos) > maxTodos {
-		todos = todos[:maxTodos]
+	b.TodoTotal = len(openTodos)
+	if len(openTodos) > maxTodos {
+		openTodos = openTodos[:maxTodos]
 		b.Truncated = true
 	}
-	for _, t := range todos {
+	for _, t := range openTodos {
 		b.OpenTodos = append(b.OpenTodos, TodoLine{
 			ID: t.ID, Title: t.Title, Priority: t.Priority, Status: t.Status,
 		})

@@ -15,6 +15,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/bridgeclient"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/orchestratorstore"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/persona"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 )
 
 // fakeBridge is the slice of llm-bridge-server the home session uses.
@@ -44,17 +46,8 @@ type fakeSession struct {
 func (f *fakeBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer principal-token" {
-		http.Error(w, "no token", http.StatusUnauthorized)
-		return
-	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/self":
-		w.Write([]byte(`{"principal_id":"principal_000155"}`))
-	case r.Method == http.MethodGet && r.URL.Path == "/grants/principals/principal_000155/effective" &&
-		r.URL.Query().Get("relation") == "can_start_sessions_as" && r.URL.Query().Get("resource_type") == "principal":
-		w.Write([]byte(`[{"id":"grant_000020","resource_id":"principal_000001"}]`))
 	case r.Method == http.MethodPost && r.URL.Path == "/sessions":
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
@@ -130,21 +123,54 @@ func newManager(t *testing.T, limit float64) (*Manager, *fakeBridge, *orchestrat
 	fake := &fakeBridge{sessions: map[string]*fakeSession{}}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
-	stateStore, err := orchestratorstore.Open(filepath.Join(t.TempDir(), "state.json"), limit)
+	module, err := orchestratorstore.Module()
 	if err != nil {
 		t.Fatal(err)
 	}
-	directory := filepath.Join(t.TempDir(), "home-session")
-	persona := filepath.Join(t.TempDir(), "persona.md")
-	if err := os.WriteFile(persona, []byte("You are Claxon.\n"), 0o644); err != nil {
+	stateStore := orchestratorstore.New(postgrestest.NewDatabase(t, module).Open(module, postgresstorage.ScanTimestampsInUTC))
+	if _, err := stateStore.UpdateSettings(context.Background(), nil, &limit); err != nil {
 		t.Fatal(err)
 	}
-	manager := New(bridgeclient.New(server.URL, "principal-token"), stateStore, Options{
-		Directory: directory, PersonaPath: persona,
-		Model: "claude-fable-5-1", Effort: "low", OrchestratorURL: "http://localhost:8310",
-		PersonaName: "Claxon",
-	})
+	options := Options{
+		Persona: persona.Addresses{
+			BridgeURL: "http://localhost:8160", HomeSessionPrincipalID: "principal_000001",
+			HomeSessionDirectory: filepath.Join(t.TempDir(), "home-session"), ChangelogPath: filepath.Join(t.TempDir(), "changelog.md"),
+		},
+		Model: "claude-fable-5-1", Effort: "low", PersonaName: "Claxon",
+	}
+	manager := New(bridgeclient.New(server.URL, server.Client()), stateStore, fixedOptions(options))
 	return manager, fake, stateStore
+}
+
+func fixedOptions(options Options) func(context.Context) (Options, error) {
+	return func(context.Context) (Options, error) { return options, nil }
+}
+
+func optionsOf(t *testing.T, manager *Manager) Options {
+	t.Helper()
+	options, err := manager.options(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return options
+}
+
+func homeSessionOf(t *testing.T, store *orchestratorstore.Store) (orchestratorstore.HomeSession, bool) {
+	t.Helper()
+	record, ok, err := store.HomeSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record, ok
+}
+
+func weekOf(t *testing.T, store *orchestratorstore.Store) orchestratorstore.WeekSpend {
+	t.Helper()
+	week, err := store.Week(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return week
 }
 
 func TestEnsureCreatesTheHomeSessionOnceAndReusesIt(t *testing.T) {
@@ -159,7 +185,7 @@ func TestEnsureCreatesTheHomeSessionOnceAndReusesIt(t *testing.T) {
 	request := fake.created[0]
 	for key, want := range map[string]any{
 		"harness": "claude_code", "principal_id": "principal_000001", "type": "interactive",
-		"purpose": "chat", "origin": "orchestrator", "working_dir": manager.options.Directory,
+		"purpose": "chat", "origin": "orchestrator", "working_dir": optionsOf(t, manager).Directory(),
 	} {
 		if request[key] != want {
 			t.Errorf("create %s = %v, want %v", key, request[key], want)
@@ -177,7 +203,7 @@ func TestEnsureCreatesTheHomeSessionOnceAndReusesIt(t *testing.T) {
 	if got := fake.sessions[first.SessionID].MaxBudget; got != 50 {
 		t.Errorf("ceiling = %v, want the week's 50", got)
 	}
-	record, ok := stateStore.HomeSession()
+	record, ok := homeSessionOf(t, stateStore)
 	if !ok || record.SessionID != first.SessionID {
 		t.Fatalf("state records %+v, want %s", record, first.SessionID)
 	}
@@ -212,11 +238,11 @@ func TestEnsureReplacesAHomeSessionTheBridgeNoLongerHasAndKeepsTheWeeksSpend(t *
 	if second.SessionID == first.SessionID || len(fake.created) != 2 {
 		t.Fatalf("after a 404 got %s with %d creates, want a new session", second.SessionID, len(fake.created))
 	}
-	record, _ := stateStore.HomeSession()
+	record, _ := homeSessionOf(t, stateStore)
 	if record.SessionID != second.SessionID || record.ReplacedSessionID != first.SessionID {
 		t.Fatalf("state records %+v, want %s replacing %s", record, second.SessionID, first.SessionID)
 	}
-	week, _ := stateStore.Week()
+	week := weekOf(t, stateStore)
 	if week.SpentUSD != 12 {
 		t.Errorf("week spent = %v, want the 12 the gone session spent", week.SpentUSD)
 	}
@@ -237,26 +263,26 @@ func TestEnsureReplacesAHomeSessionThatRunsInAnotherDirectory(t *testing.T) {
 	}
 	// The state directory moved: the session the bridge still has runs where
 	// the hook and the persona no longer are.
-	moved := manager.options
-	moved.Directory = filepath.Join(t.TempDir(), "moved-home-session")
-	second, err := New(manager.bridge, stateStore, moved).Ensure(context.Background())
+	moved := optionsOf(t, manager)
+	moved.Persona.HomeSessionDirectory = filepath.Join(t.TempDir(), "moved-home-session")
+	second, err := New(manager.bridge, stateStore, fixedOptions(moved)).Ensure(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.SessionID == first.SessionID || len(fake.created) != 2 {
 		t.Fatalf("after a move got %s with %d creates, want a new session", second.SessionID, len(fake.created))
 	}
-	if got := fake.created[1]["working_dir"]; got != moved.Directory {
-		t.Errorf("new session working_dir = %v, want %s", got, moved.Directory)
+	if got := fake.created[1]["working_dir"]; got != moved.Directory() {
+		t.Errorf("new session working_dir = %v, want %s", got, moved.Directory())
 	}
 	if _, stillThere := fake.sessions[first.SessionID]; !stillThere {
 		t.Errorf("the old session was removed from the bridge; it should stay as history")
 	}
-	record, _ := stateStore.HomeSession()
+	record, _ := homeSessionOf(t, stateStore)
 	if record.SessionID != second.SessionID || record.ReplacedSessionID != first.SessionID {
 		t.Fatalf("state records %+v, want %s replacing %s", record, second.SessionID, first.SessionID)
 	}
-	week, _ := stateStore.Week()
+	week := weekOf(t, stateStore)
 	if week.SpentUSD != 12 {
 		t.Errorf("week spent = %v, want the 12 the old session spent", week.SpentUSD)
 	}
@@ -294,12 +320,14 @@ func TestEnsureFollowsTheSpendIntoTheCeilingAndRepinsAMovedModelAndEffort(t *tes
 	if got := fake.sessions[session.SessionID].Effort; got != "low" {
 		t.Errorf("effort = %s, want re-pinned to low", got)
 	}
-	week, _ := stateStore.Week()
+	week := weekOf(t, stateStore)
 	if week.SpentUSD != 7.5 {
 		t.Errorf("week spent = %v, want 7.5 from the session's spend_usd", week.SpentUSD)
 	}
 	zero := 0.0
-	stateStore.UpdateSettings(nil, &zero)
+	if _, err := stateStore.UpdateSettings(context.Background(), nil, &zero); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := manager.Ensure(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -321,17 +349,18 @@ func TestSendGoesToTheHomeSession(t *testing.T) {
 
 func TestPrepareDirectoryWritesTheHookAndACopyOfThePersona(t *testing.T) {
 	manager, _, _ := newManager(t, 50)
-	if err := manager.PrepareDirectory(); err != nil {
+	if err := manager.PrepareDirectory(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	persona, err := os.ReadFile(filepath.Join(manager.options.Directory, "CLAUDE.md"))
-	if err != nil || string(persona) != "You are Claxon.\n" {
-		t.Fatalf("CLAUDE.md = %q, %v", persona, err)
+	directory := optionsOf(t, manager).Directory()
+	rendered, err := os.ReadFile(filepath.Join(directory, "CLAUDE.md"))
+	if err != nil || !strings.Contains(string(rendered), "You are **Claxon**") || !strings.Contains(string(rendered), "(`principal_000001`)") {
+		t.Fatalf("CLAUDE.md = %q, %v", rendered, err)
 	}
-	if info, _ := os.Lstat(filepath.Join(manager.options.Directory, "CLAUDE.md")); info.Mode()&os.ModeSymlink != 0 {
-		t.Fatal("CLAUDE.md is a link into the persona's repo; a write through it would dirty the repo")
+	if info, _ := os.Lstat(filepath.Join(directory, "CLAUDE.md")); info.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("CLAUDE.md is a link; a write through it would land elsewhere")
 	}
-	settings, err := os.ReadFile(filepath.Join(manager.options.Directory, ".claude", "settings.json"))
+	settings, err := os.ReadFile(filepath.Join(directory, ".claude", "settings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,54 +376,15 @@ func TestPrepareDirectoryWritesTheHookAndACopyOfThePersona(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := parsed.Hooks["UserPromptSubmit"][0].Hooks[0].Command
-	if !strings.Contains(command, "-X POST 'http://localhost:8310/home-session/changes?format=text'") || !strings.Contains(command, "WARNING") {
+	if !strings.Contains(command, `-X POST -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN" 'http://localhost:8160/orchestrator/home-session/changes?format=text'`) || !strings.Contains(command, "WARNING") {
 		t.Fatalf("hook command = %s", command)
 	}
 
-	// A persona edit reaches the copy; a persona that is gone is an error.
-	os.WriteFile(manager.options.PersonaPath, []byte("You are Claxon, edited.\n"), 0o644)
-	if err := manager.CopyPersona(); err != nil {
-		t.Fatal(err)
-	}
-	if persona, _ := os.ReadFile(filepath.Join(manager.options.Directory, "CLAUDE.md")); string(persona) != "You are Claxon, edited.\n" {
-		t.Fatalf("CLAUDE.md after the edit = %q", persona)
-	}
-	os.Remove(manager.options.PersonaPath)
-	if err := manager.CopyPersona(); err == nil {
-		t.Fatal("a missing persona was not an error")
-	}
-}
-
-// Both personas are rendered with the store addresses in force, so the
-// session reads the addresses orchestratord's settings name, not the
-// template.
-func TestThePersonasAreRenderedWithTheStoreAddresses(t *testing.T) {
-	manager, _, _ := newManager(t, 50)
-	manager.options.PersonaStores = persona.StoreAddresses{TodoItemsURL: "http://bridge.example/issues/items", StoreAuthorization: "-H token "}
-	os.WriteFile(manager.options.PersonaPath, []byte("Todos: curl -s {{.StoreAuthorization}}{{.TodoItemsURL}}\n"), 0o644)
-	if err := manager.PrepareDirectory(); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(manager.options.Directory, "CLAUDE.md")); string(got) != "Todos: curl -s -H token http://bridge.example/issues/items\n" {
-		t.Errorf("home persona = %q", got)
-	}
-	// A persona naming an address there is no field for stops the copy.
-	os.WriteFile(manager.options.PersonaPath, []byte("{{.NoSuchStoreURL}}"), 0o644)
-	if err := manager.CopyPersona(); err == nil {
+	// A persona that cannot be rendered stops the copy.
+	broken := optionsOf(t, manager)
+	broken.Persona.ChangelogPath = ""
+	if err := New(manager.bridge, nil, fixedOptions(broken)).CopyPersona(context.Background()); err == nil {
 		t.Fatal("a persona that does not render was copied")
-	}
-}
-
-func TestOrchestratorURLFromListen(t *testing.T) {
-	for listen, want := range map[string]string{
-		":8310": "http://localhost:8310", "0.0.0.0:8310": "http://localhost:8310", "127.0.0.1:9000": "http://127.0.0.1:9000",
-	} {
-		if got, err := OrchestratorURLFromListen(listen); err != nil || got != want {
-			t.Errorf("OrchestratorURLFromListen(%q) = %q, %v, want %q", listen, got, err, want)
-		}
-	}
-	if _, err := OrchestratorURLFromListen("8310"); err == nil {
-		t.Error("a listen address with no port separator was accepted")
 	}
 }
 
@@ -415,7 +405,7 @@ func TestEnsureKeepsTheHomeSessionWhenA404IsNotTheBridgesOwnMiss(t *testing.T) {
 	if len(fake.created) != 1 {
 		t.Fatalf("Ensure created %d sessions, want the first one kept", len(fake.created))
 	}
-	record, _ := stateStore.HomeSession()
+	record, _ := homeSessionOf(t, stateStore)
 	if record.SessionID != first.SessionID {
 		t.Fatalf("state records %s, want %s kept", record.SessionID, first.SessionID)
 	}
