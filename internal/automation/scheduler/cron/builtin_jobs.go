@@ -30,6 +30,7 @@ func (s *Scheduler) EnsureBuiltinJobs() error {
 			Schedule:       task.DefaultSchedule,
 			Enabled:        task.DefaultEnabled,
 			TimeoutSeconds: int(task.DefaultTimeout / time.Second),
+			FormerTasks:    task.FormerKeys,
 		}, task.RecognizesCommand)
 		if err != nil {
 			return fmt.Errorf("scheduler: %w", err)
@@ -48,6 +49,9 @@ func logBuiltinJobOutcome(task backgroundwork.Task, outcome db.BuiltinJobOutcome
 	case db.BuiltinJobAdopted:
 		log.Printf("scheduler: built-in task %s took over shell job %d, keeping its schedule %q, enabled %t and its runs; the command it ran, kept in its description, was: %s",
 			task.Key, outcome.Job.ID, outcome.Job.Schedule, outcome.Job.Enabled, outcome.FormerCommand)
+	case db.BuiltinJobRenamed:
+		log.Printf("scheduler: built-in task %s took over job %d of task %s, its key before it was renamed, keeping its schedule %q, enabled %t and its runs",
+			task.Key, outcome.Job.ID, outcome.FormerTask, outcome.Job.Schedule, outcome.Job.Enabled)
 	case db.BuiltinJobAmbiguous:
 		log.Printf("scheduler: ERROR built-in task %s has no job: shell jobs %v all run its command, so none was taken over. Delete or switch off all but one, and the next start takes that one over",
 			task.Key, outcome.MatchingJobIDs)

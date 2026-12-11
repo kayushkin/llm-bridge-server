@@ -17,6 +17,9 @@ type BuiltinJobDefaults struct {
 	Schedule       string
 	Enabled        bool
 	TimeoutSeconds int
+	// FormerTasks are the keys the task had before it was renamed. A built-in
+	// job that names one becomes the task's job when no job names Task.
+	FormerTasks []string
 }
 
 // BuiltinJobOutcome is what EnsureBuiltinJob did for one task.
@@ -39,6 +42,14 @@ type BuiltinJobAdopted struct {
 	FormerCommand string
 }
 
+// BuiltinJobRenamed: the built-in job of a key the task had before it was
+// renamed became the task's job in place, keeping its id, schedule, on/off,
+// hold, timeout and runs. FormerTask is the key it named.
+type BuiltinJobRenamed struct {
+	Job        Job
+	FormerTask string
+}
+
 // BuiltinJobAmbiguous: several shell jobs run the task's command, so none was
 // converted and the task has no job. MatchingJobIDs names them.
 type BuiltinJobAmbiguous struct{ MatchingJobIDs []int64 }
@@ -46,6 +57,7 @@ type BuiltinJobAmbiguous struct{ MatchingJobIDs []int64 }
 func (BuiltinJobFound) builtinJobOutcome()     {}
 func (BuiltinJobCreated) builtinJobOutcome()   {}
 func (BuiltinJobAdopted) builtinJobOutcome()   {}
+func (BuiltinJobRenamed) builtinJobOutcome()   {}
 func (BuiltinJobAmbiguous) builtinJobOutcome() {}
 
 // ShellJobsToAdopt answers the shell jobs among jobs that run a task's
@@ -76,10 +88,11 @@ func ShellJobsToAdopt(jobs []Job, recognizes func(command string) bool) []Job {
 }
 
 // EnsureBuiltinJob makes sure a job runs the task defaults names, in one
-// transaction: a job that names the task already is left alone; else the one
-// shell job that runs its command (ShellJobsToAdopt) is converted in place;
-// else, with no such job, one is created from defaults; with several, nothing
-// is written. Running it again changes nothing.
+// transaction: a job that names the task already is left alone; else a
+// built-in job that names one of the task's former keys is renamed to it;
+// else the one shell job that runs its command (ShellJobsToAdopt) is
+// converted in place; else, with no such job, one is created from defaults;
+// with several, nothing is written. Running it again changes nothing.
 func (s *Store) EnsureBuiltinJob(defaults BuiltinJobDefaults, recognizes func(command string) bool) (BuiltinJobOutcome, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -97,6 +110,16 @@ func (s *Store) EnsureBuiltinJob(defaults BuiltinJobDefaults, recognizes func(co
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("built-in job %s: read its job: %w", defaults.Task, err)
+	}
+	renamed, found, err := renameJobOfFormerTask(tx, defaults)
+	if err != nil {
+		return nil, fmt.Errorf("built-in job %s: %w", defaults.Task, err)
+	}
+	if found {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("built-in job %s: commit: %w", defaults.Task, err)
+		}
+		return renamed, nil
 	}
 	shellJobs, err := listJobsWhere(tx, `type = $1`, DefaultJobType)
 	if err != nil {
@@ -130,6 +153,35 @@ func (s *Store) EnsureBuiltinJob(defaults BuiltinJobDefaults, recognizes func(co
 		return nil, fmt.Errorf("built-in job %s: commit: %w", defaults.Task, err)
 	}
 	return outcome, nil
+}
+
+// renameJobOfFormerTask makes the built-in job of one of the task's former
+// keys the task's own: builtin_task, name and description become the task's,
+// and the description says which task the job ran before. found is false when
+// no job names a former key.
+func renameJobOfFormerTask(tx *sql.Tx, defaults BuiltinJobDefaults) (BuiltinJobRenamed, bool, error) {
+	for _, former := range defaults.FormerTasks {
+		job, err := scanJob(tx.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE builtin_task = $1`, former))
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return BuiltinJobRenamed{}, false, fmt.Errorf("read the job of former task %s: %w", former, err)
+		}
+		now := storedNow()
+		note := strings.Join([]string{defaults.Description, "",
+			fmt.Sprintf("Until %s this job ran task %s, named %q.", now.Format("2006-01-02"), former, job.Name)}, "\n")
+		if _, err := tx.Exec(`UPDATE jobs SET builtin_task = $1, name = $2, description = $3, updated_at = $4 WHERE id = $5`,
+			defaults.Task, defaults.Name, note, now, job.ID); err != nil {
+			return BuiltinJobRenamed{}, false, fmt.Errorf("rename job %d from task %s: %w", job.ID, former, err)
+		}
+		renamed, err := scanJob(tx.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE id = $1`, job.ID))
+		if err != nil {
+			return BuiltinJobRenamed{}, false, fmt.Errorf("read job %d back: %w", job.ID, err)
+		}
+		return BuiltinJobRenamed{Job: renamed, FormerTask: former}, true, nil
+	}
+	return BuiltinJobRenamed{}, false, nil
 }
 
 // adoptShellJob converts job into the built-in job of defaults.Task: its

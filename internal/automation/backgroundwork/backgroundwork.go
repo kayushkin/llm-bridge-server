@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/kayushkin/llm-bridge/msg"
@@ -46,6 +47,11 @@ const (
 	GroupProjectsAndWork Group = "projects_and_work"
 	GroupUpkeep          Group = "upkeep"
 	GroupRecords         Group = "records"
+	// GroupHarnesses holds the work the server does for each harness — its
+	// updater and the sync of its session files — under a section per
+	// harness (Task.Harness), and the work of the whole group, which names no
+	// harness, above them.
+	GroupHarnesses Group = "harnesses"
 )
 
 // Task is one piece of background work. See README.md for each field.
@@ -55,6 +61,13 @@ type Task struct {
 	Description string
 	Group       Group
 	Kind        Kind
+	// Harness is the harness whose section of GroupHarnesses shows the task,
+	// or empty for a task of no one harness.
+	Harness msg.Harness
+	// ActsAsPrincipal says the task's runs act as a service principal of its
+	// own (the worker programs), which the view reports and a person can
+	// change with PUT /background-work/tasks/{key}/principal.
+	ActsAsPrincipal bool
 
 	// Scheduled tasks only.
 	DefaultSchedule   string
@@ -62,6 +75,10 @@ type Task struct {
 	DefaultTimeout    time.Duration
 	RecognizesCommand func(command string) bool
 	Run               func(ctx context.Context) (output string, err error)
+	// FormerKeys are keys the task had before it was renamed. A built-in job
+	// that names one of them, while no job names Key, becomes the task's job
+	// at start, keeping its id, schedule, switch and runs.
+	FormerKeys []string
 
 	// Continuous tasks only.
 	SwitchedBy        SwitchedBy
@@ -108,6 +125,12 @@ func (registry *Registry) add(task Task) error {
 	if task.Title == "" || task.Description == "" {
 		return fmt.Errorf("background work: task %q needs a title and a description", task.Key)
 	}
+	if task.Harness != "" && task.Group != GroupHarnesses {
+		return fmt.Errorf("background work: task %q names harness %s, so it belongs in group %s, not %s", task.Key, task.Harness, GroupHarnesses, task.Group)
+	}
+	if err := registry.checkFormerKeys(task); err != nil {
+		return err
+	}
 	switch task.Kind {
 	case KindScheduled:
 		if task.DefaultSchedule == "" || task.Run == nil || task.RecognizesCommand == nil {
@@ -117,7 +140,7 @@ func (registry *Registry) add(task Task) error {
 			return fmt.Errorf("background work: scheduled task %q is switched by its job, not a setting", task.Key)
 		}
 	case KindContinuous:
-		if task.Run != nil || task.DefaultSchedule != "" || task.RecognizesCommand != nil {
+		if task.Run != nil || task.DefaultSchedule != "" || task.RecognizesCommand != nil || len(task.FormerKeys) > 0 {
 			return fmt.Errorf("background work: continuous task %q has no job, so no schedule, Run or RecognizesCommand", task.Key)
 		}
 		switch task.SwitchedBy {
@@ -139,6 +162,31 @@ func (registry *Registry) add(task Task) error {
 	}
 	registry.byKey[task.Key] = len(registry.tasks)
 	registry.tasks = append(registry.tasks, task)
+	return nil
+}
+
+// checkFormerKeys refuses a former key that is not snake_case, or that any
+// task holds as its key or former key: a job naming it would have two tasks
+// to become.
+func (registry *Registry) checkFormerKeys(task Task) error {
+	for _, former := range task.FormerKeys {
+		if !taskKeyPattern.MatchString(former) {
+			return fmt.Errorf("background work: task %q has former key %q, which is not snake_case", task.Key, former)
+		}
+		if former == task.Key {
+			return fmt.Errorf("background work: task %q names its own key as a former key", task.Key)
+		}
+		for _, other := range registry.tasks {
+			if other.Key == former || slices.Contains(other.FormerKeys, former) {
+				return fmt.Errorf("background work: tasks %q and %q both claim key %q", task.Key, other.Key, former)
+			}
+		}
+	}
+	for _, other := range registry.tasks {
+		if slices.Contains(other.FormerKeys, task.Key) {
+			return fmt.Errorf("background work: task %q has the key task %q had before", task.Key, other.Key)
+		}
+	}
 	return nil
 }
 
@@ -170,6 +218,43 @@ func (registry *Registry) ScheduledTasks() []Task {
 // View is the answer of GET /background-work.
 type View struct {
 	Tasks []TaskView `json:"tasks"`
+	// Harnesses describes each harness a task names, in the order its first
+	// task stands: what the page shows at the head of the harness's section.
+	Harnesses []HarnessView `json:"harnesses"`
+	// PrincipalChoices are the principals a task that acts as one may be
+	// pointed at: every principal principal-store marks
+	// holds_service_principal_tokens and not disabled, by name. Empty when no
+	// task acts as a principal.
+	PrincipalChoices []PrincipalView `json:"principal_choices"`
+}
+
+// HarnessView is the head of a harness's section: its name, and the version
+// of its command-line program installed here and the newest its updater saw.
+type HarnessView struct {
+	Harness msg.Harness `json:"harness"`
+	// Label, Emoji and Tint are the harness catalog's, for display only.
+	Label string `json:"label"`
+	Emoji string `json:"emoji,omitempty"`
+	Tint  string `json:"tint,omitempty"`
+	// Program is the command the version is read from, such as claude.
+	Program string `json:"program,omitempty"`
+	// InstalledVersion is what `<program> --version` says now, read at most a
+	// minute ago; InstalledVersionError says why it could not be read.
+	InstalledVersion       string     `json:"installed_version,omitempty"`
+	InstalledVersionError  string     `json:"installed_version_error,omitempty"`
+	InstalledVersionReadAt *time.Time `json:"installed_version_read_at,omitempty"`
+	// NewestVersion is the newest release the updater saw at its last run,
+	// at NewestVersionCheckedAt; empty when it has not run or could not read
+	// one.
+	NewestVersion          string     `json:"newest_version,omitempty"`
+	NewestVersionCheckedAt *time.Time `json:"newest_version_checked_at,omitempty"`
+}
+
+// PrincipalView is a principal-store principal: its id, and its name for
+// display only.
+type PrincipalView struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
 }
 
 // TaskView is one task as the page draws it.
@@ -178,6 +263,7 @@ type TaskView struct {
 	Title             string               `json:"title"`
 	Description       string               `json:"description"`
 	Group             Group                `json:"group"`
+	Harness           msg.Harness          `json:"harness,omitempty"`
 	Kind              Kind                 `json:"kind"`
 	Enabled           bool                 `json:"enabled"`
 	SwitchedBy        SwitchedBy           `json:"switched_by"`
@@ -187,6 +273,11 @@ type TaskView struct {
 	LastRun           *RunView             `json:"last_run,omitempty"`
 	Settings          []msg.ServiceSetting `json:"settings"`
 	Problem           string               `json:"problem,omitempty"`
+	// ActsAsPrincipal says the task's runs act as a service principal, which
+	// PUT /background-work/tasks/{key}/principal changes. Principal is the one
+	// recorded, absent until the task's first run makes one.
+	ActsAsPrincipal bool           `json:"acts_as_principal,omitempty"`
+	Principal       *PrincipalView `json:"principal,omitempty"`
 }
 
 // JobView is a scheduled task's built-in job.

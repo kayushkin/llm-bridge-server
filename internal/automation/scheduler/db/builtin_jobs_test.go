@@ -172,3 +172,65 @@ func TestShellJobsToAdoptLooksOnlyAtShellJobs(t *testing.T) {
 		t.Fatalf("got %+v, want job 2 alone, though it is off", matching)
 	}
 }
+
+// A task renamed in code takes over the built-in job of its former key in
+// place: same id, schedule, on/off and runs, the new key, name and
+// description, and the description says what the job ran before. A second
+// start finds it under the new key.
+func TestEnsureBuiltinJobTakesOverTheJobOfARenamedTask(t *testing.T) {
+	store := testStore(t)
+	former, err := store.EnsureBuiltinJob(BuiltinJobDefaults{
+		Task: "tool_update", Name: "Tool update", Description: "Updates two tools.", Schedule: "15 4 * * *", Enabled: true, TimeoutSeconds: 600,
+	}, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	formerJob := former.(BuiltinJobCreated).Job
+	schedule, off := "20 5 * * *", false
+	if err := store.UpdateJob(formerJob.ID, JobPatch{Schedule: &schedule, Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := store.CreateRun(formerJob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FinishRun(run.ID, "success", "updated"); err != nil {
+		t.Fatal(err)
+	}
+
+	renamedDefaults := BuiltinJobDefaults{
+		Task: "first_tool_update", Name: "Update the first tool", Description: "Updates the first tool.",
+		Schedule: "0 1 * * *", Enabled: true, TimeoutSeconds: 300, FormerTasks: []string{"tool_update"},
+	}
+	outcome, err := store.EnsureBuiltinJob(renamedDefaults, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed, isRenamed := outcome.(BuiltinJobRenamed)
+	if !isRenamed || renamed.FormerTask != "tool_update" {
+		t.Fatalf("got %#v, want the former task's job renamed", outcome)
+	}
+	job := renamed.Job
+	if job.ID != formerJob.ID || job.BuiltinTask != "first_tool_update" || job.Name != "Update the first tool" ||
+		job.Schedule != "20 5 * * *" || job.Enabled || job.Type != JobTypeBuiltin {
+		t.Fatalf("renamed %+v", job)
+	}
+	if !strings.HasPrefix(job.Description, "Updates the first tool.") || !strings.Contains(job.Description, `ran task tool_update, named "Tool update"`) {
+		t.Fatalf("description %q does not say what the job ran before", job.Description)
+	}
+	runs, err := store.ListRuns(job.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].ID != run.ID {
+		t.Fatalf("runs after the rename: %+v, want run %d kept", runs, run.ID)
+	}
+
+	again, err := store.EnsureBuiltinJob(renamedDefaults, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, isFound := again.(BuiltinJobFound); !isFound || found.Job.ID != job.ID {
+		t.Fatalf("second start: got %#v, want job %d found", again, job.ID)
+	}
+}

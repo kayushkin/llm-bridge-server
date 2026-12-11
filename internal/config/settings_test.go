@@ -105,7 +105,8 @@ func TestStoredSettingSeedsNameOnlyEditableSettings(t *testing.T) {
 			SettingGitActivityIngestEnabled: "true", SettingUsageLimitsRefreshEnabled: "true", SettingUsageSpendRefreshEnabled: "true", SettingEvaluationsRunsEnabled: "true",
 			SettingMessagingBackgroundWorkEnabled: "false", SettingBudgetBankSyncEnabled: "false", SettingBudgetRecurringBillDetectionEnabled: "false",
 			SettingBudgetInterestMatchingEnabled: "false", SettingBudgetTripMatchingEnabled: "false", SettingSessionsArchiveInactiveDays: "2",
-			SettingPostgresRestoreCheckExcludeSchemas: "session_log"}}).StoredSettingSeeds()
+			SettingPostgresRestoreCheckExcludeSchemas: "session_log", SettingExternalActivityEnabled(msg.HarnessClaudeCode): "true",
+			SettingExternalActivityEnabled(msg.HarnessCodex): "true", SettingExternalActivityEnabled(msg.HarnessDevin): "true"}}).StoredSettingSeeds()
 	for key := range seeds {
 		if !editable[key] {
 			t.Errorf("a seed names %s, which is not an editable setting", key)
