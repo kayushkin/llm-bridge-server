@@ -61,9 +61,12 @@ not declare, or a switch that is not a boolean (`setting`) or a model role
 
 | Field | Meaning |
 |---|---|
-| `Key` | Stable snake_case id, the job's `builtin_task`. Never renamed. |
+| `Key` | Stable snake_case id, the job's `builtin_task`. Rename only with `FormerKeys`. |
 | `Title`, `Description` | What the page shows. The description says what the task changes and what switching it off stops. |
-| `Group` | The page's section: `sessions`, `models`, `projects_and_work`, `upkeep`, `records`. |
+| `Group` | The page's section: `sessions`, `models`, `projects_and_work`, `upkeep`, `records`, `harnesses`. |
+| `Harness` | Optional, `harnesses` group only: the harness whose part of the group shows the task. |
+| `ActsAsPrincipal` | The task's runs act as a service principal of their own (*Worker programs*), which the view reports and a person can change. |
+| `FormerKeys` | Scheduled only: keys the task had before a rename. At start, while no job names `Key`, a built-in job naming one of them becomes the task's job, keeping its id, schedule, switch, hold and runs. No two tasks may share a former key. |
 | `Kind` | `scheduled` or `continuous`. |
 | `DefaultSchedule`, `DefaultEnabled`, `DefaultTimeout` | Scheduled only: what the job is created with. |
 | `RecognizesCommand` | Scheduled only: adoption of an older shell job, above. |
@@ -95,13 +98,69 @@ each with what the page needs and nothing it must compute:
   several; a setting the run needs is not set (the task's `Problem`); or, for
   an `AppliesAtRestart` task, a setting changed since the server started,
   which applies only at the next start.
+- `harness`: the task's `Harness`, or absent.
+- `acts_as_principal` and `principal`: for a task whose runs act as a service
+  principal, the one recorded for it (`id`, and `display_name` for display
+  only), absent until its first run makes one. A principal principal-store no
+  longer lists among those that hold service principal tokens, or has
+  disabled, is a `problem`.
+
+Beside the tasks the view answers:
+
+- `principal_choices`: every principal principal-store marks
+  `holds_service_principal_tokens` and not disabled, in principal-store's
+  order, which the page offers for a task's principal.
+- `harnesses`: one head for each harness a task names, in the order the
+  tasks first name them (*Harnesses*, below).
 
 Writes go to the routes that own each record: the scheduler's for a job,
 `PUT /settings/{key}` for a setting. This route writes nothing.
 
+## Harnesses
+
+The `harnesses` group is built by `harnesstasks` and holds the work the server
+does for each harness. Which harnesses get a part is read from
+`harnesscatalog`: every harness with the capability `report_changed_sessions`
+(Claude Code, Codex and Devin today), and every harness whose program an
+updater keeps. Nothing lists them by hand.
+
+- `external_session_watcher`, the whole group's task, always on: every
+  `external_activity.poll_interval` it asks the wrapper of each harness whose
+  session files it may read which sessions changed on disk, and brings them
+  into the session list, owned by `discovery.principal_id`. An interval of 0s
+  pauses it, which its row shows as a problem.
+- `harness_log_sync_<harness>`, one per harness that reports changed
+  sessions, switched by the stored boolean
+  `external_activity.<harness>.enabled` (on by default). Off, the watcher,
+  startup discovery and the discovery the watcher drives skip that harness's
+  files, and so does the Codex history sync: a discovered Codex session then
+  shows the history already brought in, and its rollout file is not read when
+  the session is opened or its event stream runs. `GET /sessions/discover`,
+  which a person asks for, still reads every harness. Its row has a problem
+  when the harness's wrapper is not installed, since the watcher then skips
+  it whatever the switch says.
+- `harness_update_<harness>`, one per harness whose program the updater knows
+  (`programs.go`: Claude Code and Codex from npm, Devin by its own `update`
+  command). Daily at 04:15, 04:20 and 04:25 by default, ten minutes at most,
+  switched on when it is made only where the harness's wrapper is installed.
+  A run reads the newest release (`npm view <package> version`, or Devin's
+  release manifest) and the installed one (`<program> --version`) through a
+  login shell, so it finds the program where a person's shell would; installs
+  only when they differ; records both in `harness_program_versions`
+  (bridge_core); and fails unless the program then reports the newest
+  release. Claude Code's updater was `harness_cli_update` until 2026-12-11,
+  which updated Claude Code and Codex together through
+  `update-harness-clis.sh`; its job became `harness_update_claude_code` by
+  `FormerKeys`, with its id, schedule, switch and runs.
+
+Each harness's head in the view (`backgroundwork.HarnessView`) carries the
+catalog's label, emoji and tint, the program, the installed version read at
+most a minute ago (or why it could not be read), and the newest release the
+updater last recorded, with when.
+
 ## Worker programs
 
-Six scheduled tasks run a program that `deploy.sh` builds from the same commit
+Five scheduled tasks run a program that `deploy.sh` builds from the same commit
 and installs beside the server (`scripts/job-programs.txt`,
 `scripts/job-scripts.txt`). Until 2026-12-10 each was a shell job that read
 its address and token from an env file only the first host had. As a
@@ -115,9 +174,8 @@ server runs them with no env file.
 | `prediction_resolve_sweep` | `prediction-resolve-sweep.sh` | `0 9 * * *` | 2 min | no |
 | `model_poll` | `model-poll` | `0 6 * * *` | 5 min | yes, through ask |
 | `harness_tool_review` | `harness-tool-review.sh` | `30 8 * * *` | 10 min | no |
-| `harness_cli_update` | `update-harness-clis.sh` | `15 4 * * *` | 10 min | no |
 
-All six are on by default. A shell job adopts into its task when some word
+All five are on by default. A shell job adopts into its task when some word
 of its command, or the value a `NAME=value` word assigns, is the program's
 file name or ends in `/<file name>`; quoted text is one word, so a title that
 mentions a program does not count.
@@ -145,9 +203,9 @@ value the server's own environment holds:
   run naming the setting, before a token is issued. And `ASK_BIN`, the `ask`
   in the same folder.
 
-`PATH` is the server's. `harness-tool-review.sh` and `update-harness-clis.sh`
-put mise's shims first themselves, since `codex`, `node` and `npm` live under
-mise's Node and the server's `PATH` does not carry them.
+`PATH` is the server's. `harness-tool-review.sh` puts mise's shims first
+itself, since `codex`, `node` and `npm` live under mise's Node and the
+server's `PATH` does not carry them.
 
 **Each task acts as its own principal**, recorded in
 `background_work_principals` (`task_key`, `principal_id`, `recorded_by`,
@@ -164,7 +222,9 @@ next run and records the administrator who did; it is 403
 `principal_does_not_hold_service_principal_tokens` for anything but a service,
 and 400 `principal_disabled`. It answers the record and revokes the token held
 for the former principal. A principal named this way keeps its own grants: it
-needs no administrator flag, but it must reach what its program calls.
+needs no administrator flag, but it must reach what its program calls. The
+Background work page shows each such task's principal in its card and offers
+the view's `principal_choices` to change it.
 
 **Tokens.** A task's first run in a process mints a token for its principal
 through the code `POST /service-principal-tokens` uses

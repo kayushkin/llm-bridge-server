@@ -15,6 +15,6 @@ const SettingBackgroundWorkProgramsDirectory = "background_work.programs_directo
 func backgroundWorkSettingDefinitions() []servicesettings.Definition {
 	return []servicesettings.Definition{
 		{Key: SettingBackgroundWorkProgramsDirectory, EnvironmentVariable: "LLMBRIDGE_BACKGROUND_WORK_PROGRAMS_DIRECTORY", Kind: msg.ServiceSettingKindPath, ValueType: msg.ServiceSettingValueTypeString, Default: productiondefaults.JobProgramsDirectory(),
-			Description: "The folder deploy.sh installs the job programs and scripts into (scripts/job-programs.txt and scripts/job-scripts.txt), built from the same commit as this server. The background work tasks that run a program — the reminder coordinator, the spend-ceiling guard, the overdue predictions sweep, model-poll, the harness tool review and the Claude Code and Codex update — run it from here, and the reminder coordinator's nudges run ask from here. Read at start."},
+			Description: "The folder deploy.sh installs the job programs and scripts into (scripts/job-programs.txt and scripts/job-scripts.txt), built from the same commit as this server. The background work tasks that run a program — the reminder coordinator, the spend-ceiling guard, the overdue predictions sweep, model-poll, and the harness tool review — run it from here, and the reminder coordinator's nudges run ask from here. Read at start."},
 	}
 }

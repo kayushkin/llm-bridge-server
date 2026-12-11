@@ -110,7 +110,7 @@ cp "$REPO_DIR/scripts/job-programs.txt" "$PROGRAMS_LIST"
 # from this commit, and are kept and put back the same way.
 SCRIPTS_LIST="$BUILD_DIR/job-scripts.txt"
 cp "$REPO_DIR/scripts/job-scripts.txt" "$SCRIPTS_LIST"
-# The server's background work runs six of them from the folder its
+# The server's background work runs five of them from the folder its
 # background_work.programs_directory setting names, whose default is this one
 # (productiondefaults.JobProgramsDirectory); change both together.
 PROGRAMS_DIR="$HOME/bin"
