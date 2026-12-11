@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 )
 
@@ -118,9 +119,22 @@ func (programs *Programs) programTaskEnvironment(task programTask, token string,
 			authStoreTokenVariable+"="+programs.dependencies.Settings.String(config.SettingAuthStoreToken))
 	}
 	if task.programsDirectoryOnPath {
-		environment = append(environment, "PATH="+programs.dependencies.ProgramsDirectory()+string(os.PathListSeparator)+os.Getenv("PATH"))
+		environment = append(environment, "PATH="+programs.dependencies.ProgramsDirectory()+string(os.PathListSeparator)+searchPathEveryProgramGets())
 	}
 	return environment
+}
+
+// searchPathEveryProgramGets is the PATH a program would get without the
+// task's own: the one in the environment every child of this server starts
+// from. The last entry wins, as it does when the program starts.
+func searchPathEveryProgramGets() string {
+	searchPath := ""
+	for _, entry := range childprocessenv.EnvironmentWithoutServerSecrets() {
+		if value, isSearchPath := strings.CutPrefix(entry, "PATH="); isSearchPath {
+			searchPath = value
+		}
+	}
+	return searchPath
 }
 
 // stepInvocations answers the starts one step makes: one, or one per item
@@ -266,46 +280,7 @@ func (programs *Programs) programTaskProblems(task programTask) []string {
 		}
 	}
 	for _, step := range task.steps {
-		if step.interpreterSettingKey != "" {
-			if err := checkScriptIsInstalled(programsDirectory, step.fileName); err != nil {
-				problems = append(problems, err.Error())
-			}
-			if interpreter := values[step.interpreterSettingKey]; interpreter == "" {
-				problems = append(problems, fmt.Sprintf("%s is empty: it names the interpreter that runs %s", step.interpreterSettingKey, step.fileName))
-			} else if err := checkExecutableFile(interpreter); err != nil {
-				problems = append(problems, fmt.Sprintf("%s: %v", step.interpreterSettingKey, err))
-			}
-		} else if err := checkProgramIsInstalled(programsDirectory, step.fileName); err != nil {
-			problems = append(problems, err.Error())
-		}
-		for _, argument := range step.arguments {
-			switch argument := argument.(type) {
-			case settingFlag:
-				if argument.required {
-					empty(argument.settingKey, step.fileName+" needs "+argument.flag)
-				}
-			case perItemSettingFlag:
-				empty(argument.settingKey, step.fileName+" runs once for each item, and there are none")
-			case positionalSetting:
-				if argument.required {
-					empty(argument.settingKey, step.fileName+" needs it")
-				}
-			case seededVariable:
-				if argument.required {
-					empty(argument.settingKey, step.fileName+" needs "+argument.name)
-				}
-			case serverSettingFlag:
-				empty(argument.settingKey, step.fileName+" needs "+argument.flag)
-			case serverSettingVariable:
-				empty(argument.settingKey, step.fileName+" needs "+argument.name)
-			case dateSettingFlag:
-				if value := values[argument.settingKey]; value != "" {
-					if _, err := dayOfDateSetting(value, programs.now()); err != nil {
-						problems = append(problems, fmt.Sprintf("%s: %v", argument.settingKey, err))
-					}
-				}
-			}
-		}
+		problems = append(problems, programs.stepProblems(step, values, programsDirectory)...)
 	}
 	if task.startsSessions && programs.dependencies.StartSessionsAsPrincipalID() == "" {
 		problems = append(problems, fmt.Sprintf("its programs start sessions, and %s is not set", config.SettingSchedulerAgentJobPrincipalID))
@@ -319,6 +294,71 @@ func (programs *Programs) programTaskProblems(task programTask) []string {
 		}
 	}
 	return problems
+}
+
+// stepProblems says what stops one step: its program or interpreter not
+// installed, or a setting it cannot do without.
+func (programs *Programs) stepProblems(step programStep, values map[string]string, programsDirectory string) []string {
+	var problems []string
+	if step.interpreterSettingKey != "" {
+		if err := checkScriptIsInstalled(programsDirectory, step.fileName); err != nil {
+			problems = append(problems, err.Error())
+		}
+		if interpreter := values[step.interpreterSettingKey]; interpreter == "" {
+			problems = append(problems, fmt.Sprintf("%s is empty: it names the interpreter that runs %s", step.interpreterSettingKey, step.fileName))
+		} else if err := checkExecutableFile(interpreter); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", step.interpreterSettingKey, err))
+		}
+	} else if err := checkProgramIsInstalled(programsDirectory, step.fileName); err != nil {
+		problems = append(problems, err.Error())
+	}
+	for _, argument := range step.arguments {
+		if problem := programs.argumentProblem(step, argument, values); problem != "" {
+			problems = append(problems, problem)
+		}
+	}
+	return problems
+}
+
+// argumentProblem says what is wrong with the setting one argument reads,
+// or nothing.
+func (programs *Programs) argumentProblem(step programStep, argument stepArgument, values map[string]string) string {
+	emptyBecause := func(key, why string) string {
+		if values[key] == "" {
+			return fmt.Sprintf("%s is empty: %s", key, why)
+		}
+		return ""
+	}
+	switch argument := argument.(type) {
+	case settingFlag:
+		if argument.required {
+			return emptyBecause(argument.settingKey, step.fileName+" needs "+argument.flag)
+		}
+	case perItemSettingFlag:
+		return emptyBecause(argument.settingKey, step.fileName+" runs once for each item, and there are none")
+	case positionalSetting:
+		if argument.required {
+			return emptyBecause(argument.settingKey, step.fileName+" needs it")
+		}
+	case seededVariable:
+		if argument.required {
+			return emptyBecause(argument.settingKey, step.fileName+" needs "+argument.name)
+		}
+	case serverSettingFlag:
+		return emptyBecause(argument.settingKey, step.fileName+" needs "+argument.flag)
+	case serverSettingVariable:
+		return emptyBecause(argument.settingKey, step.fileName+" needs "+argument.name)
+	case dateSettingFlag:
+		if value := values[argument.settingKey]; value != "" {
+			if _, err := dayOfDateSetting(value, programs.now()); err != nil {
+				return fmt.Sprintf("%s: %v", argument.settingKey, err)
+			}
+		}
+	case fixedFlag, listSettingFlag, serverAddressFlag, serverAddressVariable, dashTokenVariable:
+		// Nothing a person sets can stop these: an empty list passes no
+		// flag, and the server supplies the rest itself.
+	}
+	return ""
 }
 
 // checkScriptIsInstalled refuses a run whose script is not a file in the

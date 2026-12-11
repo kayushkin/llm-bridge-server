@@ -146,6 +146,8 @@ func (step programStep) matchAssignment(name, value string) ([]seedValue, bool) 
 			if name == dashTokenVariableName {
 				return nil, true
 			}
+		case fixedFlag, settingFlag, listSettingFlag, perItemSettingFlag, dateSettingFlag, serverSettingFlag, serverAddressFlag, positionalSetting:
+			// Flags and positional arguments name no variable.
 		}
 	}
 	return nil, false
@@ -199,6 +201,9 @@ func (step programStep) matchArguments(words []string) ([]seedValue, bool) {
 			seeds = append(seeds, seedValue{settingKey: argument.settingKey, value: value, isDate: true})
 		case serverSettingFlag, serverAddressFlag:
 			// The server passes its own value; the command's is set aside.
+		case fixedFlag, positionalSetting, seededVariable, serverSettingVariable, serverAddressVariable, dashTokenVariable:
+			// flagArgument answers only flags, and a fixed flag ended this
+			// word above.
 		}
 	}
 	for _, argument := range step.arguments {
@@ -228,6 +233,8 @@ func (step programStep) flagArgument(flag string) (stepArgument, bool) {
 			named = argument.flag
 		case serverAddressFlag:
 			named = argument.flag
+		case positionalSetting, seededVariable, serverSettingVariable, serverAddressVariable, dashTokenVariable:
+			// Not a flag.
 		}
 		if named != "" && named == flag {
 			return argument, true
@@ -359,50 +366,15 @@ func (programs *Programs) seedSettings(task programTask, commands []string) erro
 	if programs.dependencies.Settings == nil {
 		return errors.New("this server has no settings registry to keep the arguments in")
 	}
-	var order []string
-	single := map[string]string{}
-	lists := map[string][]string{}
-	var problems []string
-	for _, command := range commands {
-		seeds, matches := task.commandSeeds(command)
-		if !matches {
-			problems = append(problems, fmt.Sprintf("the command %q is not one the task can read", command))
-			continue
-		}
-		for _, seed := range seeds {
-			text, err := seededText(seed, programs.dependencies.HomeDirectory)
-			if err != nil {
-				problems = append(problems, err.Error())
-				continue
-			}
-			_, seenSingle := single[seed.settingKey]
-			_, seenList := lists[seed.settingKey]
-			if !seenSingle && !seenList {
-				order = append(order, seed.settingKey)
-			}
-			if seed.isList {
-				if !slices.Contains(lists[seed.settingKey], text) {
-					lists[seed.settingKey] = append(lists[seed.settingKey], text)
-				}
-				continue
-			}
-			if earlier, seen := single[seed.settingKey]; seen && earlier != text {
-				problems = append(problems, fmt.Sprintf("%s: the commands pass both %q and %q", seed.settingKey, earlier, text))
-				continue
-			}
-			single[seed.settingKey] = text
-		}
-	}
+	collected, problems := collectSeeds(task, commands, programs.dependencies.HomeDirectory)
 	current := programs.settingValues()
 	var toSet []string
-	for _, key := range order {
-		value, isSingle := single[key]
-		if !isSingle {
-			value = strings.Join(lists[key], ",")
-		}
-		switch held := current[key]; {
-		case held == value:
-		case held == "":
+	for _, key := range collected.order {
+		value := collected.value(key)
+		held := current[key]
+		switch held {
+		case value:
+		case "":
 			toSet = append(toSet, key, value)
 		default:
 			problems = append(problems, fmt.Sprintf("%s holds %q, and the commands pass %q; empty it or make it match, and the next start takes the jobs over", key, held, value))
@@ -417,6 +389,68 @@ func (programs *Programs) seedSettings(task programTask, commands []string) erro
 		}
 	}
 	return nil
+}
+
+// collectedSeeds is what a task's commands pass, by setting key, in the
+// order the keys first appear.
+type collectedSeeds struct {
+	order  []string
+	single map[string]string
+	lists  map[string][]string
+}
+
+// value is the text a setting would hold: its one value, or its list
+// joined by commas.
+func (collected collectedSeeds) value(key string) string {
+	if value, isSingle := collected.single[key]; isSingle {
+		return value
+	}
+	return strings.Join(collected.lists[key], ",")
+}
+
+// collectSeeds reads every command's values, and says which commands the
+// task cannot read and which values disagree or cannot be read.
+func collectSeeds(task programTask, commands []string, homeDirectory string) (collectedSeeds, []string) {
+	collected := collectedSeeds{single: map[string]string{}, lists: map[string][]string{}}
+	var problems []string
+	for _, command := range commands {
+		seeds, matches := task.commandSeeds(command)
+		if !matches {
+			problems = append(problems, fmt.Sprintf("the command %q is not one the task can read", command))
+			continue
+		}
+		for _, seed := range seeds {
+			text, err := seededText(seed, homeDirectory)
+			if err != nil {
+				problems = append(problems, err.Error())
+				continue
+			}
+			if problem := collected.add(seed, text); problem != "" {
+				problems = append(problems, problem)
+			}
+		}
+	}
+	return collected, problems
+}
+
+// add keeps one value, and says when it disagrees with one kept before.
+func (collected *collectedSeeds) add(seed seedValue, text string) string {
+	_, seenSingle := collected.single[seed.settingKey]
+	_, seenList := collected.lists[seed.settingKey]
+	if !seenSingle && !seenList {
+		collected.order = append(collected.order, seed.settingKey)
+	}
+	if seed.isList {
+		if !slices.Contains(collected.lists[seed.settingKey], text) {
+			collected.lists[seed.settingKey] = append(collected.lists[seed.settingKey], text)
+		}
+		return ""
+	}
+	if earlier, seen := collected.single[seed.settingKey]; seen && earlier != text {
+		return fmt.Sprintf("%s: the commands pass both %q and %q", seed.settingKey, earlier, text)
+	}
+	collected.single[seed.settingKey] = text
+	return ""
 }
 
 // settingValues answers the text of every setting in force, by key; a secret
