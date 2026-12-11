@@ -160,9 +160,6 @@ var olderCommandsByTask = map[string][]string{
 	"harness_tool_review": {
 		`set -a; . $HOME/.config/workers/command-line-tools.env; set +a; PATH="$HOME/.local/share/mise/shims:$PATH" exec $HOME/bin/harness-tool-review.sh`,
 	},
-	"harness_cli_update": {
-		"$HOME/repos/llm-bridge-server/scripts/update-harness-clis.sh",
-	},
 }
 
 // Commands no worker program task may take over.
@@ -210,6 +207,9 @@ func TestTheTasksMakeARegistryAndNameOnlyDeclaredSettings(t *testing.T) {
 		declared[definition.Key] = true
 	}
 	for _, task := range programs.Tasks() {
+		if !task.ActsAsPrincipal {
+			t.Errorf("task %s does not say it acts as a principal, so the page offers no principal picker for it", task.Key)
+		}
 		for _, key := range task.SettingKeys {
 			if !declared[key] {
 				t.Errorf("task %s names setting %s, which the server does not declare", task.Key, key)
@@ -316,11 +316,11 @@ func TestTheFirstRunMakesTheTaskPrincipalAndLaterRunsReuseItsToken(t *testing.T)
 	}
 
 	// Another task gets a principal of its own.
-	f.installEnvironmentRecorder(t, "update-harness-clis.sh")
-	runTask(t, programs, "harness_cli_update")
-	other, _, err := f.store.BackgroundWorkPrincipalOf("harness_cli_update")
+	f.installEnvironmentRecorder(t, "harness-tool-review.sh")
+	runTask(t, programs, "harness_tool_review")
+	other, _, err := f.store.BackgroundWorkPrincipalOf("harness_tool_review")
 	if err != nil || other.PrincipalID == recorded.PrincipalID {
-		t.Fatalf("harness_cli_update acts as %s, model_poll as %s (%v)", other.PrincipalID, recorded.PrincipalID, err)
+		t.Fatalf("harness_tool_review acts as %s, model_poll as %s (%v)", other.PrincipalID, recorded.PrincipalID, err)
 	}
 }
 
@@ -410,12 +410,12 @@ func TestAFailingProgramIsAnErrorCarryingItsOutput(t *testing.T) {
 // A run whose context ends kills the program and returns at once.
 func TestARunEndsWhenItsContextDoes(t *testing.T) {
 	f := newFixture(t)
-	f.installProgram(t, "update-harness-clis.sh", "sleep 60 & sleep 60")
+	f.installProgram(t, "harness-tool-review.sh", "sleep 60 & sleep 60")
 	programs := f.programsStartedAt(t, time.Now())
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, err := taskOf(t, programs, "harness_cli_update").Run(ctx)
+	_, err := taskOf(t, programs, "harness_tool_review").Run(ctx)
 	if err == nil || time.Since(started) > 15*time.Second {
 		t.Fatalf("after %s: %v", time.Since(started), err)
 	}

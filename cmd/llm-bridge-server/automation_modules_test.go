@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +14,11 @@ import (
 
 	"github.com/kayushkin/llm-bridge/servicesettings"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/backgroundworkroutes"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/harnesstasks"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/servertasks"
 	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
@@ -22,6 +26,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store/storetest"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 )
@@ -43,6 +48,8 @@ const schedulerBootTestNotesURL = "http://notes.invalid/notes"
 
 type schedulerBoot struct {
 	server *server.Server
+	// bridgeStore is the server's own store.
+	bridgeStore *store.Store
 	// cfg is the configuration the server was built from: its settings are
 	// the server's own registry, with the stored values attached, so a
 	// change through PUT /settings reaches what the boot reads.
@@ -75,10 +82,12 @@ func newSchedulerBootWithoutIncomingMessages(t *testing.T, settings map[string]s
 	database := postgrestest.NewDatabase(t)
 	cfg := schedulerBootConfig(t, settings)
 	cfg.PostgresURL = database.URL()
+	bridgeStore := storetest.New(t)
 	return &schedulerBoot{
-		server: server.New(storetest.New(t), nil, nil, nil, nil, nil, cfg),
-		cfg:    cfg,
-		url:    database.URL(),
+		server:      server.New(bridgeStore, nil, nil, nil, nil, nil, cfg),
+		bridgeStore: bridgeStore,
+		cfg:         cfg,
+		url:         database.URL(),
 	}
 }
 
@@ -116,15 +125,29 @@ func (boot *schedulerBoot) boot(t *testing.T) error {
 	return err
 }
 
-// backgroundWork is the registry main builds, on the boot's server.
-func (boot *schedulerBoot) backgroundWork(t *testing.T) *backgroundwork.Registry {
+// shellThatRunsNothing stands in for the login shell, so a boot never runs
+// the harnesses' programs.
+type shellThatRunsNothing struct{}
+
+func (shellThatRunsNothing) Run(context.Context, string) (string, error) {
+	return "", errors.New("a test runs no program")
+}
+
+// backgroundWork is the registry main builds, on the boot's server, and what
+// GET /background-work reads beside the scheduler, with no principals.
+func (boot *schedulerBoot) backgroundWork(t *testing.T) backgroundworkroutes.Dependencies {
 	t.Helper()
-	registry, err := servertasks.NewRegistry(servertasks.Dependencies{Settings: boot.cfg.Settings,
-		HTTPClientToThisServer: boot.server.HTTPClientToThisServer, PostgresURL: boot.url})
+	harnessTasks, err := harnesstasks.New(harnesstasks.Dependencies{Store: boot.bridgeStore, Settings: boot.cfg.Settings, Shell: shellThatRunsNothing{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return registry
+	registry, err := servertasks.NewRegistry(servertasks.Dependencies{Settings: boot.cfg.Settings,
+		HTTPClientToThisServer: boot.server.HTTPClientToThisServer, PostgresURL: boot.url, HarnessTasks: harnessTasks.Tasks()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backgroundworkroutes.Dependencies{Registry: registry, Harnesses: harnessTasks, TaskPrincipals: boot.bridgeStore.BackgroundWorkPrincipals,
+		ServicePrincipals: func(context.Context) ([]*principals.Principal, error) { return nil, nil }}
 }
 
 // store opens the scheduler's tables on the boot's database, provisioning
@@ -347,7 +370,7 @@ func TestTheBootCreatesTheBuiltinJobsAndDescribesThem(t *testing.T) {
 	for _, job := range jobs {
 		jobByTask[job.BuiltinTask] = job
 	}
-	registry := boot.backgroundWork(t)
+	registry := boot.backgroundWork(t).Registry
 	for _, task := range registry.ScheduledTasks() {
 		job, found := jobByTask[task.Key]
 		if !found {
@@ -372,6 +395,14 @@ func TestTheBootCreatesTheBuiltinJobsAndDescribesThem(t *testing.T) {
 	for _, task := range view.Tasks {
 		if task.Kind == backgroundwork.KindScheduled && (task.Job == nil || task.SwitchedBy != backgroundwork.SwitchedBySchedulerJob) {
 			t.Errorf("scheduled task %s = %+v; want its job, switched by it", task.Key, task)
+		}
+	}
+	if sections := harnesstasks.HarnessesWithSections(); len(view.Harnesses) != len(sections) {
+		t.Errorf("GET /background-work described %d harnesses; %d have sections", len(view.Harnesses), len(sections))
+	}
+	for _, harness := range view.Harnesses {
+		if harness.Label == "" || harness.InstalledVersionError == "" {
+			t.Errorf("harness %+v; want its label, and the version read the test refused", harness)
 		}
 	}
 }

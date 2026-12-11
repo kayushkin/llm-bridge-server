@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
 	schedulerdb "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -68,6 +70,34 @@ func testSettings(t *testing.T) *servicesettings.Registry {
 	return settings
 }
 
+// fakeHarnesses describes each harness it is asked about by its id.
+type fakeHarnesses struct{ asked *[]msg.Harness }
+
+func (harnesses fakeHarnesses) DescribeHarnesses(_ context.Context, asked []msg.Harness) ([]backgroundwork.HarnessView, error) {
+	if harnesses.asked != nil {
+		*harnesses.asked = asked
+	}
+	views := make([]backgroundwork.HarnessView, 0, len(asked))
+	for _, h := range asked {
+		views = append(views, backgroundwork.HarnessView{Harness: h, Label: "Label " + string(h), InstalledVersion: "1.0.0"})
+	}
+	return views, nil
+}
+
+func noTaskPrincipals() (map[string]store.BackgroundWorkPrincipal, error) {
+	return map[string]store.BackgroundWorkPrincipal{}, nil
+}
+
+func noServicePrincipals(context.Context) ([]*principals.Principal, error) { return nil, nil }
+
+// testDependencies is a view of the test registry with no harness and no
+// principal recorded.
+func testDependencies(t *testing.T, jobs Jobs, scheduler Scheduler, settings Settings) Dependencies {
+	t.Helper()
+	return Dependencies{Registry: testRegistry(t), Jobs: jobs, Scheduler: scheduler, Settings: settings,
+		Harnesses: fakeHarnesses{}, TaskPrincipals: noTaskPrincipals, ServicePrincipals: noServicePrincipals}
+}
+
 func scheduledTask(key string, problem string) backgroundwork.Task {
 	task := backgroundwork.Task{Key: key, Title: "Task " + key, Description: "Runs " + key + ".", Group: backgroundwork.GroupUpkeep, Kind: backgroundwork.KindScheduled,
 		DefaultSchedule: "0 4 * * *", RecognizesCommand: func(command string) bool { return strings.Contains(command, "/"+key) },
@@ -122,7 +152,7 @@ func TestTheViewDescribesEveryTaskAsThePageDrawsIt(t *testing.T) {
 		},
 		runs: []schedulerdb.RunHeader{{ID: 7, JobID: 12, Status: "success", StartedAt: started, FinishedAt: &started}},
 	}
-	routes := New(Dependencies{Registry: testRegistry(t), Jobs: jobs, Scheduler: fakeScheduler{next: next}, Settings: settings})
+	routes := New(testDependencies(t, jobs, fakeScheduler{next: next}, settings))
 	if err := settings.Set("restart.enabled", "true"); err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +206,8 @@ func TestTheViewDescribesEveryTaskAsThePageDrawsIt(t *testing.T) {
 
 func TestTheViewSaysWhenRunsAreOff(t *testing.T) {
 	jobs := fakeJobs{jobs: []schedulerdb.Job{{ID: 12, Schedule: "*/15 * * * *", Type: schedulerdb.JobTypeBuiltin, BuiltinTask: "scan", Enabled: true}}}
-	routes := New(Dependencies{Registry: testRegistry(t), Jobs: jobs, Scheduler: fakeScheduler{runsOff: true}, Settings: testSettings(t)})
-	view, err := routes.View()
+	routes := New(testDependencies(t, jobs, fakeScheduler{runsOff: true}, testSettings(t)))
+	view, err := routes.View(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,5 +217,83 @@ func TestTheViewSaysWhenRunsAreOff(t *testing.T) {
 	}
 	if loop := taskByKey(t, view, "loop"); loop.Problem != "" {
 		t.Errorf("a continuous task's problem with scheduler runs off = %q; want none", loop.Problem)
+	}
+}
+
+// A task that acts as a principal shows the one it acts as, named by
+// principal-store, with a problem when principal-store would refuse it; the
+// choices are the principals that hold service principal tokens and are not
+// disabled; and each harness a task names is described once, in the order
+// the tasks first name it.
+func TestTheViewShowsPrincipalsAndHarnesses(t *testing.T) {
+	worker := func(key string) backgroundwork.Task {
+		task := scheduledTask(key, "")
+		task.ActsAsPrincipal = true
+		return task
+	}
+	harnessTask := func(key string, harness msg.Harness) backgroundwork.Task {
+		return backgroundwork.Task{Key: key, Title: key, Description: key + ".", Group: backgroundwork.GroupHarnesses, Harness: harness,
+			Kind: backgroundwork.KindContinuous, SwitchedBy: backgroundwork.SwitchedByNothing}
+	}
+	registry, err := backgroundwork.NewRegistry(
+		worker("named"), worker("disabled"), worker("gone"), worker("fresh"), scheduledTask("plain", ""),
+		backgroundwork.Task{Key: "watcher", Title: "Watcher", Description: "Watches.", Group: backgroundwork.GroupHarnesses,
+			Kind: backgroundwork.KindContinuous, SwitchedBy: backgroundwork.SwitchedByNothing},
+		harnessTask("codex_sync", msg.HarnessCodex), harnessTask("claude_sync", msg.HarnessClaudeCode), harnessTask("codex_update", msg.HarnessCodex),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked []msg.Harness
+	dependencies := Dependencies{Registry: registry, Jobs: fakeJobs{}, Scheduler: fakeScheduler{}, Settings: testSettings(t), Harnesses: fakeHarnesses{asked: &asked},
+		TaskPrincipals: func() (map[string]store.BackgroundWorkPrincipal, error) {
+			return map[string]store.BackgroundWorkPrincipal{
+				"named":    {TaskKey: "named", PrincipalID: "principal_000010"},
+				"disabled": {TaskKey: "disabled", PrincipalID: "principal_000011"},
+				"gone":     {TaskKey: "gone", PrincipalID: "principal_000012"},
+				"plain":    {TaskKey: "plain", PrincipalID: "principal_000010"},
+			}, nil
+		},
+		ServicePrincipals: func(context.Context) ([]*principals.Principal, error) {
+			return []*principals.Principal{
+				{ID: "principal_000010", DisplayName: "Background work: named"},
+				{ID: "principal_000011", DisplayName: "Old service", DisabledAt: 1},
+				{ID: "principal_000013", DisplayName: "Spare service"},
+			}, nil
+		},
+	}
+	view, err := New(dependencies).View(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named := taskByKey(t, view, "named"); !named.ActsAsPrincipal || named.Principal == nil ||
+		*named.Principal != (backgroundwork.PrincipalView{ID: "principal_000010", DisplayName: "Background work: named"}) ||
+		strings.Contains(named.Problem, "principal") {
+		t.Errorf("named = %+v", named)
+	}
+	if disabled := taskByKey(t, view, "disabled"); disabled.Principal == nil || disabled.Principal.DisplayName != "Old service" || !strings.Contains(disabled.Problem, "disabled") {
+		t.Errorf("disabled = %+v; want its principal and a problem saying it is disabled", disabled)
+	}
+	if gone := taskByKey(t, view, "gone"); gone.Principal == nil || gone.Principal.ID != "principal_000012" || gone.Principal.DisplayName != "" ||
+		!strings.Contains(gone.Problem, "does not list") {
+		t.Errorf("gone = %+v; want the id it names and a problem", gone)
+	}
+	if fresh := taskByKey(t, view, "fresh"); !fresh.ActsAsPrincipal || fresh.Principal != nil {
+		t.Errorf("fresh = %+v; want no principal before its first run", fresh)
+	}
+	if plain := taskByKey(t, view, "plain"); plain.ActsAsPrincipal || plain.Principal != nil {
+		t.Errorf("plain = %+v; a task that acts as no principal shows none", plain)
+	}
+	if choices := view.PrincipalChoices; len(choices) != 2 || choices[0].ID != "principal_000010" || choices[1].ID != "principal_000013" {
+		t.Errorf("choices = %+v; want the two that are not disabled", choices)
+	}
+	if len(asked) != 2 || asked[0] != msg.HarnessCodex || asked[1] != msg.HarnessClaudeCode {
+		t.Errorf("asked about %v; want codex then claude_code, once each", asked)
+	}
+	if len(view.Harnesses) != 2 || view.Harnesses[0].Harness != msg.HarnessCodex {
+		t.Errorf("harnesses = %+v", view.Harnesses)
+	}
+	if sync := taskByKey(t, view, "codex_sync"); sync.Harness != msg.HarnessCodex || sync.Group != backgroundwork.GroupHarnesses {
+		t.Errorf("codex_sync = %+v", sync)
 	}
 }

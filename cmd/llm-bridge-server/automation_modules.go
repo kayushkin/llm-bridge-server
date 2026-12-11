@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
+	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/backgroundworkroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/rules"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/api"
@@ -81,9 +81,10 @@ func openSchedulerModule(ctx context.Context, url string) (*sql.DB, error) {
 // each acts only while its stored switch is on at that moment:
 // scheduler.runs.enabled for the cron ticks, run now and the event triggers,
 // rules.reactor.enabled for the reactor. The scheduler runs the scheduled tasks
-// of backgroundWork as built-in jobs, and GET /background-work describes every
-// task. The returned function stops both and closes the pools.
-func enableAutomation(ctx context.Context, cfg *config.Config, srv *server.Server, backgroundWork *backgroundwork.Registry) (func(), error) {
+// of backgroundWork.Registry as built-in jobs, and GET /background-work
+// describes every task from backgroundWork with the scheduler's jobs and the
+// settings filled in. The returned function stops both and closes the pools.
+func enableAutomation(ctx context.Context, cfg *config.Config, srv *server.Server, backgroundWork backgroundworkroutes.Dependencies) (func(), error) {
 	closeScheduler, err := enableScheduler(ctx, cfg, srv, backgroundWork)
 	if err != nil {
 		return nil, err
@@ -109,7 +110,7 @@ func schedulerNotesURL(cfg *config.Config) string {
 	return httproutes.PublicBaseURL(cfg.ListenAddr) + "/notes"
 }
 
-func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server, backgroundWork *backgroundwork.Registry) (func(), error) {
+func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server, backgroundWork backgroundworkroutes.Dependencies) (func(), error) {
 	settings := cfg.Settings
 	notesURL := schedulerNotesURL(cfg)
 	agentJobPrincipalID := settings.String(config.SettingSchedulerAgentJobPrincipalID)
@@ -210,7 +211,7 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	}
 
 	// Every scheduled task gets its built-in job before the first tick.
-	scheduler.SetBuiltinTasks(backgroundWork)
+	scheduler.SetBuiltinTasks(backgroundWork.Registry)
 	if err := scheduler.EnsureBuiltinJobs(); err != nil {
 		return fail(err)
 	}
@@ -223,12 +224,8 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	routes.SetLogger(logger)
 	srv.EnableScheduler(routes)
 	srv.EnableSchedulerJobReferences(routes)
-	srv.EnableBackgroundWork(backgroundworkroutes.New(backgroundworkroutes.Dependencies{
-		Registry:  backgroundWork,
-		Jobs:      store,
-		Scheduler: scheduler,
-		Settings:  settings,
-	}))
+	backgroundWork.Jobs, backgroundWork.Scheduler, backgroundWork.Settings = store, scheduler, settings
+	srv.EnableBackgroundWork(backgroundworkroutes.New(backgroundWork))
 	log.Printf("postgres: scheduler open, served at /scheduler/; jobs run here while %s is on (now %t)",
 		config.SettingSchedulerRunsEnabled, settings.Boolean(config.SettingSchedulerRunsEnabled))
 	return closeAll, nil
@@ -382,4 +379,25 @@ func importRuleStoreCmd(args []string) {
 	fmt.Printf("rule_activations: %d\n", counts.Activations)
 	fmt.Printf("subjects:         %d\n", counts.Subjects)
 	fmt.Printf("rule_runs:        %d\n", counts.Runs)
+}
+
+// principalsThatHoldServicePrincipalTokens answers every principal of a kind
+// principal-store says holds service principal tokens, disabled ones
+// included: the principals a background work task may act as, and the names
+// of those a task acts as now.
+func principalsThatHoldServicePrincipalTokens(directory *principals.Store) func(ctx context.Context) ([]*principals.Principal, error) {
+	return func(ctx context.Context) ([]*principals.Principal, error) {
+		var holders []*principals.Principal
+		for _, kind := range principals.KindDefinitions {
+			if !kind.HoldsServicePrincipalTokens {
+				continue
+			}
+			listed, err := directory.List(ctx, principals.Filter{Kind: kind.Name, IncludeDisabled: true})
+			if err != nil {
+				return nil, err
+			}
+			holders = append(holders, listed...)
+		}
+		return holders, nil
+	}
 }

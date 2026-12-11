@@ -1,19 +1,25 @@
 // Package backgroundworkroutes answers GET /background-work: every task of the
-// background-work registry with its job, newest run, settings and problem, as
-// the contract in internal/automation/backgroundwork/README.md says. It reads
-// the scheduler and the settings and writes nothing.
+// background-work registry with its job, newest run, settings, principal and
+// problem, the head of each harness's section, and the principals a task may
+// act as, as the contract in internal/automation/backgroundwork/README.md
+// says. It reads the scheduler, the settings and principal-store and writes
+// nothing.
 package backgroundworkroutes
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
 	schedulerdb "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -36,12 +42,26 @@ type Settings interface {
 	ModelRole(key string) string
 }
 
+// Harnesses describes the head of each harness's section of the Harnesses
+// group (harnesstasks.Harnesses).
+type Harnesses interface {
+	DescribeHarnesses(ctx context.Context, harnesses []msg.Harness) ([]backgroundwork.HarnessView, error)
+}
+
 // Dependencies is everything the view reads.
 type Dependencies struct {
 	Registry  *backgroundwork.Registry
 	Jobs      Jobs
 	Scheduler Scheduler
 	Settings  Settings
+	// Harnesses describes the harnesses the registry's tasks name.
+	Harnesses Harnesses
+	// TaskPrincipals answers the principal each task acts as, by task key
+	// (store.BackgroundWorkPrincipals).
+	TaskPrincipals func() (map[string]store.BackgroundWorkPrincipal, error)
+	// ServicePrincipals answers every principal principal-store marks
+	// holds_service_principal_tokens, disabled ones included.
+	ServicePrincipals func(ctx context.Context) ([]*principals.Principal, error)
 	// Now is the clock for next run times; nil is time.Now.
 	Now func() time.Time
 }
@@ -58,6 +78,12 @@ type Routes struct {
 // New reads the values the restart-only tasks started with, so build it at
 // start, after those tasks have read their settings.
 func New(dependencies Dependencies) *Routes {
+	switch {
+	case dependencies.Registry == nil, dependencies.Jobs == nil, dependencies.Scheduler == nil, dependencies.Settings == nil:
+		panic("backgroundworkroutes: the registry, jobs, scheduler and settings are all needed")
+	case dependencies.Harnesses == nil, dependencies.TaskPrincipals == nil, dependencies.ServicePrincipals == nil:
+		panic("backgroundworkroutes: the harnesses, task principals and service principals are all needed")
+	}
 	if dependencies.Now == nil {
 		dependencies.Now = time.Now
 	}
@@ -87,7 +113,7 @@ func describedSettings(settings Settings) map[string]msg.ServiceSetting {
 
 // ServeHTTP answers GET /background-work.
 func (routes *Routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	view, err := routes.View()
+	view, err := routes.View(r.Context())
 	if err != nil {
 		log.Printf("[background-work] ERROR: %v", err)
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "background_work_unreadable", err.Error())
@@ -96,8 +122,10 @@ func (routes *Routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	httpjson.WriteJSON(w, view)
 }
 
-// View builds the answer: every task in registry order.
-func (routes *Routes) View() (backgroundwork.View, error) {
+// View builds the answer: every task in registry order, each harness a task
+// names in the order the tasks first name it, and the principals a task may
+// act as.
+func (routes *Routes) View(ctx context.Context) (backgroundwork.View, error) {
 	jobs, err := routes.dependencies.Jobs.ListJobs()
 	if err != nil {
 		return backgroundwork.View{}, fmt.Errorf("reading the scheduler's jobs: %w", err)
@@ -117,20 +145,41 @@ func (routes *Routes) View() (backgroundwork.View, error) {
 		latestRunByJob[run.JobID] = run
 	}
 	described := describedSettings(routes.dependencies.Settings)
+	taskPrincipals, err := routes.dependencies.TaskPrincipals()
+	if err != nil {
+		return backgroundwork.View{}, fmt.Errorf("reading the principal each task acts as: %w", err)
+	}
+	servicePrincipals, err := routes.dependencies.ServicePrincipals(ctx)
+	if err != nil {
+		return backgroundwork.View{}, fmt.Errorf("reading the principals that hold service principal tokens: %w", err)
+	}
+	servicePrincipalByID := map[string]*principals.Principal{}
+	view := backgroundwork.View{Tasks: []backgroundwork.TaskView{}, Harnesses: []backgroundwork.HarnessView{}, PrincipalChoices: []backgroundwork.PrincipalView{}}
+	for _, principal := range servicePrincipals {
+		servicePrincipalByID[principal.ID] = principal
+		if principal.DisabledAt == 0 {
+			view.PrincipalChoices = append(view.PrincipalChoices, backgroundwork.PrincipalView{ID: principal.ID, DisplayName: principal.DisplayName})
+		}
+	}
 
 	now := routes.dependencies.Now()
-	view := backgroundwork.View{Tasks: []backgroundwork.TaskView{}}
+	var harnessesNamed []msg.Harness
 	for _, task := range routes.dependencies.Registry.Tasks() {
 		taskView := backgroundwork.TaskView{
 			Key:               task.Key,
 			Title:             task.Title,
 			Description:       task.Description,
 			Group:             task.Group,
+			Harness:           task.Harness,
 			Kind:              task.Kind,
 			SwitchedBy:        task.SwitchedBy,
 			EnabledSettingKey: task.EnabledSettingKey,
 			AppliesAtRestart:  task.AppliesAtRestart,
+			ActsAsPrincipal:   task.ActsAsPrincipal,
 			Settings:          []msg.ServiceSetting{},
+		}
+		if task.Harness != "" && !slices.Contains(harnessesNamed, task.Harness) {
+			harnessesNamed = append(harnessesNamed, task.Harness)
 		}
 		for _, key := range task.SettingKeys {
 			setting, found := described[key]
@@ -156,6 +205,15 @@ func (routes *Routes) View() (backgroundwork.View, error) {
 				problems = append(problems, changed)
 			}
 		}
+		if task.ActsAsPrincipal {
+			if recorded, found := taskPrincipals[task.Key]; found {
+				principalView, problem := principalOfTask(recorded.PrincipalID, servicePrincipalByID)
+				taskView.Principal = &principalView
+				if problem != "" {
+					problems = append(problems, problem)
+				}
+			}
+		}
 		if task.Problem != nil {
 			if problem := task.Problem(); problem != "" {
 				problems = append(problems, problem)
@@ -164,7 +222,29 @@ func (routes *Routes) View() (backgroundwork.View, error) {
 		taskView.Problem = strings.Join(problems, " ")
 		view.Tasks = append(view.Tasks, taskView)
 	}
+	if len(harnessesNamed) > 0 {
+		harnesses, err := routes.dependencies.Harnesses.DescribeHarnesses(ctx, harnessesNamed)
+		if err != nil {
+			return backgroundwork.View{}, fmt.Errorf("describing the harnesses: %w", err)
+		}
+		view.Harnesses = harnesses
+	}
 	return view, nil
+}
+
+// principalOfTask is the principal a task acts as, named by principal-store
+// when it holds service principal tokens, and what stops it acting.
+func principalOfTask(principalID string, servicePrincipalByID map[string]*principals.Principal) (backgroundwork.PrincipalView, string) {
+	principal, found := servicePrincipalByID[principalID]
+	if !found {
+		return backgroundwork.PrincipalView{ID: principalID},
+			fmt.Sprintf("It acts as %s, which principal-store does not list among the principals that hold service principal tokens, so no token can be issued for its runs.", principalID)
+	}
+	view := backgroundwork.PrincipalView{ID: principal.ID, DisplayName: principal.DisplayName}
+	if principal.DisabledAt != 0 {
+		return view, fmt.Sprintf("It acts as %s, which principal-store has disabled, so no token can be issued for its runs.", principal.ID)
+	}
+	return view, ""
 }
 
 func (routes *Routes) continuousTaskEnabled(task backgroundwork.Task) bool {

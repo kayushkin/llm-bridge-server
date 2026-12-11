@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/backgroundworkroutes"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/harnesstasks"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/servertasks"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
@@ -326,12 +328,17 @@ func main() {
 
 	// Everything this server does on its own, which the scheduler runs as
 	// built-in jobs and GET /background-work describes.
+	harnessTasks, err := harnesstasks.New(harnesstasks.Dependencies{Store: st, Settings: cfg.Settings})
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
 	backgroundWork, err := servertasks.NewRegistry(servertasks.Dependencies{
 		Settings:               cfg.Settings,
 		HTTPClientToThisServer: srv.HTTPClientToThisServer,
 		PostgresURL:            cfg.PostgresURL,
 		SpendRefreshProblem:    spendRefreshProblem,
 		WorkerProgramTasks:     srv.WorkerProgramTasks(),
+		HarnessTasks:           harnessTasks.Tasks(),
 	})
 	if err != nil {
 		log.Fatalf("%v", err)
@@ -339,7 +346,12 @@ func main() {
 
 	// The scheduler and rule-store, in Postgres. Neither runs a job or
 	// decides a rule while its stored switch is off.
-	closeAutomation, err := enableAutomation(context.Background(), cfg, srv, backgroundWork)
+	closeAutomation, err := enableAutomation(context.Background(), cfg, srv, backgroundworkroutes.Dependencies{
+		Registry:          backgroundWork,
+		Harnesses:         harnessTasks,
+		TaskPrincipals:    st.BackgroundWorkPrincipals,
+		ServicePrincipals: principalsThatHoldServicePrincipalTokens(accessStores.Principals),
+	})
 	if err != nil {
 		log.Fatalf("%v", err)
 	}

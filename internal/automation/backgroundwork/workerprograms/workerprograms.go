@@ -1,7 +1,7 @@
-// Package workerprograms is the six background work tasks that run a program
+// Package workerprograms is the background work tasks that run a program
 // deploy.sh installs beside the server: the reminder coordinator, the
-// spend-ceiling guard, the prediction sweep, model-poll, the harness tool
-// review and the harness CLI update. Each run gets the server's own address
+// spend-ceiling guard, the prediction sweep, model-poll and the harness tool
+// review. Each run gets the server's own address
 // and a token for the task's own service principal from the server, so a
 // fresh server runs them with no env file. The contract is "Worker programs"
 // in ../README.md.
@@ -123,11 +123,6 @@ var workerProgramsInPageOrder = []workerProgram{
 		description: "Keeps one todo listing the harness tools a person should look at: tools a harness reported that nobody registered, which stay off until reviewed, Claude Code tools no session has reported for 14 days, and Codex features that changed since the last run. Off, a new built-in tool stays off with nobody told.",
 		schedule:    "30 8 * * *", timeout: 10 * time.Minute, fileName: "harness-tool-review.sh",
 	},
-	{
-		taskKey: "harness_cli_update", title: "Claude Code and Codex update", group: backgroundwork.GroupUpkeep,
-		description: "Updates the Claude Code and Codex command-line programs to npm's latest, and fails when either is not at it afterwards. Off, they fall behind, and one that shows its update screen at start stops a session that types into it.",
-		schedule:    "15 4 * * *", timeout: 10 * time.Minute, fileName: "update-harness-clis.sh",
-	},
 }
 
 // New checks the dependencies and answers the tasks' holder. A server a
@@ -151,7 +146,7 @@ func New(dependencies Dependencies) (*Programs, error) {
 	return &Programs{dependencies: dependencies, heldTokens: map[string]heldToken{}}, nil
 }
 
-// Tasks answers the six tasks, in the order the Background work page shows
+// Tasks answers the tasks, in the order the Background work page shows
 // them.
 func (programs *Programs) Tasks() []backgroundwork.Task {
 	tasks := make([]backgroundwork.Task, 0, len(workerProgramsInPageOrder))
@@ -166,6 +161,7 @@ func (programs *Programs) Tasks() []backgroundwork.Task {
 			Description:       program.description,
 			Group:             program.group,
 			Kind:              backgroundwork.KindScheduled,
+			ActsAsPrincipal:   true,
 			DefaultSchedule:   program.schedule,
 			DefaultEnabled:    true,
 			DefaultTimeout:    program.timeout,
