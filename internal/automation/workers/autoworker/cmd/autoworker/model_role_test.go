@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -41,14 +41,14 @@ func TestALaneWhoseModelRoleCannotRunDispatchesNothing(t *testing.T) {
 	}
 }
 
-// readLaneModelRole reads the lane's own setting from the scheduler and checks
+// readLaneModelRole reads the lane's own setting from the bridge and checks
 // the role against the lane's harness.
 func TestReadLaneModelRoleReadsTheLanesSettingAndChecksItsHarness(t *testing.T) {
 	services := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/settings":
 			fmt.Fprintf(w, `{"service":"scheduler","settings":[{"key":%q,"value_type":"model_role","value":"default"},{"key":%q,"value_type":"model_role","value":"default"}]}`,
-				schedulerconfig.SettingAutoworkerAnthropicModelRole, schedulerconfig.SettingAutoworkerCodexModelRole)
+				workermodelroles.AutoworkerAnthropic, workermodelroles.AutoworkerCodex)
 		case "/api/roles/default":
 			fmt.Fprint(w, `{"id":"claude-test","provider":"anthropic"}`)
 		case "/harnesses":
@@ -61,12 +61,12 @@ func TestReadLaneModelRoleReadsTheLanesSettingAndChecksItsHarness(t *testing.T) 
 	defer services.Close()
 	read := readLaneModelRole(services.URL, sessionmodelrole.New(services.URL, services.URL))
 
-	anthropic := providerSpec{Name: "anthropic", Harness: msg.HarnessClaudeCode, ModelRoleSetting: schedulerconfig.SettingAutoworkerAnthropicModelRole}
+	anthropic := providerSpec{Name: "anthropic", Harness: msg.HarnessClaudeCode, ModelRoleSetting: workermodelroles.AutoworkerAnthropic}
 	if role, err := read(anthropic); err != nil || role != "default" {
 		t.Errorf("anthropic lane: %q %v, want default", role, err)
 	}
-	codex := providerSpec{Name: "codex", Harness: msg.HarnessCodex, ModelRoleSetting: schedulerconfig.SettingAutoworkerCodexModelRole}
-	if _, err := read(codex); err == nil || !strings.Contains(err.Error(), schedulerconfig.SettingAutoworkerCodexModelRole) || !strings.Contains(err.Error(), "runs only openai") {
+	codex := providerSpec{Name: "codex", Harness: msg.HarnessCodex, ModelRoleSetting: workermodelroles.AutoworkerCodex}
+	if _, err := read(codex); err == nil || !strings.Contains(err.Error(), workermodelroles.AutoworkerCodex) || !strings.Contains(err.Error(), "runs only openai") {
 		t.Errorf("codex lane on an anthropic model: err = %v, want a refusal naming the setting", err)
 	}
 }

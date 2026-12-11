@@ -131,15 +131,15 @@ func TestAModelRoleIsStoredByPutAndServedByGet(t *testing.T) {
 	var checked []string
 	server := storedSettingsServer(t, func(role string) error { checked = append(checked, role); return nil })
 
-	seeded := describedSetting(t, server, config.SettingKanbanScoperModelRole)
-	if seeded.Value != config.DefaultKanbanScoperModelRole || seeded.Source != msg.ServiceSettingSourceStored || !seeded.Editable {
+	seeded := describedSetting(t, server, config.SettingHeraldModelRole)
+	if seeded.Value != config.DefaultHeraldModelRole || seeded.Source != msg.ServiceSettingSourceStored || !seeded.Editable {
 		t.Fatalf("before any PUT = %+v, want the default, stored and editable", seeded)
 	}
 
-	if recorder := putSetting(server, config.SettingKanbanScoperModelRole, "balanced"); recorder.Code != http.StatusOK {
+	if recorder := putSetting(server, config.SettingHeraldModelRole, "balanced"); recorder.Code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", recorder.Code, recorder.Body)
 	}
-	if got := describedSetting(t, server, config.SettingKanbanScoperModelRole); got.Value != "balanced" {
+	if got := describedSetting(t, server, config.SettingHeraldModelRole); got.Value != "balanced" {
 		t.Errorf("after PUT = %+v, want balanced", got)
 	}
 	if len(checked) != 1 || checked[0] != "balanced" {
@@ -149,13 +149,13 @@ func TestAModelRoleIsStoredByPutAndServedByGet(t *testing.T) {
 
 func TestAModelRoleTheValidatorRefusesIsNotStored(t *testing.T) {
 	server := storedSettingsServer(t, func(role string) error { return errors.New("model-store has no role " + role) })
-	if recorder := putSetting(server, config.SettingKanbanScoperModelRole, "cheapest"); recorder.Code != http.StatusBadRequest {
+	if recorder := putSetting(server, config.SettingHeraldModelRole, "cheapest"); recorder.Code != http.StatusBadRequest {
 		t.Fatalf("PUT an unknown role = %d, want 400: %s", recorder.Code, recorder.Body)
 	}
-	if recorder := putSetting(server, config.SettingKanbanScoperModelRole, ""); recorder.Code != http.StatusBadRequest {
+	if recorder := putSetting(server, config.SettingHeraldModelRole, ""); recorder.Code != http.StatusBadRequest {
 		t.Fatalf("PUT an empty role = %d, want 400 (the setting is required): %s", recorder.Code, recorder.Body)
 	}
-	if got := describedSetting(t, server, config.SettingKanbanScoperModelRole); got.Value != config.DefaultKanbanScoperModelRole {
+	if got := describedSetting(t, server, config.SettingHeraldModelRole); got.Value != config.DefaultHeraldModelRole {
 		t.Errorf("after refused PUTs = %q, want the default untouched", got.Value)
 	}
 }
@@ -164,7 +164,7 @@ func TestAModelRoleIsNotStoredWhileModelStoreCannotBeAsked(t *testing.T) {
 	server := storedSettingsServer(t, func(string) error {
 		return fmt.Errorf("%w: model-store: connection refused", servicesettings.ErrSettingOwnerUnavailable)
 	})
-	if recorder := putSetting(server, config.SettingKanbanScoperModelRole, "balanced"); recorder.Code != http.StatusBadGateway {
+	if recorder := putSetting(server, config.SettingHeraldModelRole, "balanced"); recorder.Code != http.StatusBadGateway {
 		t.Fatalf("PUT with model-store down = %d, want 502: %s", recorder.Code, recorder.Body)
 	}
 }

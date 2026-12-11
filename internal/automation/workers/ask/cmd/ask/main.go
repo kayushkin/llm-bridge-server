@@ -67,7 +67,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionstarts"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/textcut"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
@@ -316,7 +316,7 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 // and checks that claude_code can run the model it resolves to. It returns the
 // role and that model.
 func readHeraldModelRole(ctx context.Context, schedulerURL string, checker sessionmodelrole.Checker) (string, string, error) {
-	role, err := schedulersettings.ReadModelRole(ctx, schedulerURL, schedulerconfig.SettingHeraldModelRole)
+	role, err := storedmodelroles.ReadModelRole(ctx, schedulerURL, schedulerconfig.SettingHeraldModelRole)
 	if err != nil {
 		return "", "", err
 	}

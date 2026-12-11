@@ -58,7 +58,6 @@ import (
 	"strings"
 	"time"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/boardvocabulary"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
@@ -68,7 +67,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/degradations"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulerjobs"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionstarts"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/textcut"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
@@ -155,7 +155,7 @@ func main() {
 	}
 
 	// Read once per tick: every fresh session this tick starts runs on it.
-	modelRole, err := schedulersettings.ReadModelRole(context.Background(), bridgestores.SchedulerURL(*bridgeURL), schedulerconfig.SettingKanbanDispatcherModelRole)
+	modelRole, err := storedmodelroles.ReadModelRole(context.Background(), *bridgeURL, workermodelroles.KanbanDispatcher)
 	if err != nil {
 		log.Fatalf("[dispatcher] %v", err)
 	}

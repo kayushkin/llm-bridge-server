@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kayushkin/llm-bridge/servicesettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 // The defaults that ship, and the wiring that carries them to the tick.
@@ -193,11 +193,11 @@ func TestTheTwoValuesThatDecideSpend(t *testing.T) {
 	if cfg.FilingModelRole != "" || cfg.MergeModelRole != "" {
 		t.Errorf("parseFlags set a model role (%q, %q); only run, reading the scheduler's settings, may", cfg.FilingModelRole, cfg.MergeModelRole)
 	}
-	if schedulerconfig.DefaultEmailClassifierModelRole != "default" {
-		t.Errorf("schedulerconfig.DefaultEmailClassifierModelRole is %q, want \"default\": filing runs every 15 minutes and a drift here is a silent bill", schedulerconfig.DefaultEmailClassifierModelRole)
+	if workermodelroles.DefaultEmailClassifier != "default" {
+		t.Errorf("workermodelroles.DefaultEmailClassifier is %q, want \"default\": filing runs every 15 minutes and a drift here is a silent bill", workermodelroles.DefaultEmailClassifier)
 	}
-	if schedulerconfig.DefaultEmailClassifierMergeModelRole != "balanced" {
-		t.Errorf("schedulerconfig.DefaultEmailClassifierMergeModelRole is %q, want \"balanced\"", schedulerconfig.DefaultEmailClassifierMergeModelRole)
+	if workermodelroles.DefaultEmailClassifierMerge != "balanced" {
+		t.Errorf("workermodelroles.DefaultEmailClassifierMerge is %q, want \"balanced\"", workermodelroles.DefaultEmailClassifierMerge)
 	}
 	for _, flagName := range []string{"-model", "-merge-model"} {
 		if _, err := parseFlags([]string{flagName, "balanced"}, noEnvironment, "/home/someone"); err == nil {

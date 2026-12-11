@@ -45,3 +45,12 @@ func (v ServiceSettingValues) Save(key, value string) error {
 	}
 	return nil
 }
+
+// Delete removes one key's row, so a setting that moved to another service
+// is not read here again.
+func (v ServiceSettingValues) Delete(key string) error {
+	if _, err := v.store.db.Exec(`DELETE FROM service_settings WHERE key = $1`, key); err != nil {
+		return fmt.Errorf("delete service_settings %s: %w", key, err)
+	}
+	return nil
+}

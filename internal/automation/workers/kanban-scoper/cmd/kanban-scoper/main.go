@@ -42,7 +42,6 @@ import (
 	"strings"
 	"time"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/boardvocabulary"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
@@ -50,7 +49,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/oneshot"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulerjobs"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -187,7 +187,7 @@ func run(cfg config) int {
 		return degraded.ExitCode()
 	}
 
-	if cfg.ModelRole, err = schedulersettings.ReadModelRole(ctx, bridgestores.SchedulerURL(cfg.BridgeURL), schedulerconfig.SettingKanbanScoperModelRole); err != nil {
+	if cfg.ModelRole, err = storedmodelroles.ReadModelRole(ctx, cfg.BridgeURL, workermodelroles.KanbanScoper); err != nil {
 		log.Fatal(err)
 	}
 

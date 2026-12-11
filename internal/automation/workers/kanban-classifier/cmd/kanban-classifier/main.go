@@ -61,7 +61,6 @@ import (
 	"strings"
 	"time"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/boardvocabulary"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgesession"
@@ -70,7 +69,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/oneshot"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulerjobs"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/textcut"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -270,7 +270,7 @@ func run() int {
 	// The model role is the scheduler's stored setting, changed on its
 	// settings page. A digest dump never reaches the model, so it needs none.
 	if !cfg.DumpDigest {
-		if cfg.ModelRole, err = schedulersettings.ReadModelRole(ctx, bridgestores.SchedulerURL(cfg.BridgeURL), schedulerconfig.SettingKanbanClassifierModelRole); err != nil {
+		if cfg.ModelRole, err = storedmodelroles.ReadModelRole(ctx, cfg.BridgeURL, workermodelroles.KanbanClassifier); err != nil {
 			log.Fatal(err)
 		}
 	}

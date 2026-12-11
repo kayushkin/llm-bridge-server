@@ -7,9 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
@@ -30,6 +32,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/httproutes"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 // jobIsFollowed reports whether an enabled job's event trigger or an open
@@ -147,6 +150,9 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	}
 	for _, key := range schedulerconfig.ModelRoleSettingKeys {
 		storedSettings.SetValidator(key, roles.CheckRole)
+	}
+	if err := moveWorkerModelRolesToServerSettings(store.ServiceSettingValues(), settings); err != nil {
+		return fail(err)
 	}
 
 	scheduler := schedulercron.New(store)
@@ -400,4 +406,42 @@ func principalsThatHoldServicePrincipalTokens(directory *principals.Store) func(
 		}
 		return holders, nil
 	}
+}
+
+// schedulerStoredSettings is the scheduler's stored settings as the move
+// reads and deletes them (schedulerdb.ServiceSettingValues).
+type schedulerStoredSettings interface {
+	Load() (map[string]string, error)
+	Delete(key string) error
+}
+
+// moveWorkerModelRolesToServerSettings moves each worker program's model
+// role, which the scheduler stored until 2026-12-11, into this server's own
+// setting, then deletes the scheduler's row, so it moves once. A role the
+// server refuses (one model-store no longer has) is logged and left in the
+// scheduler for the next start to try again; the server's setting keeps its
+// default meanwhile.
+func moveWorkerModelRolesToServerSettings(stored schedulerStoredSettings, settings *servicesettings.Registry) error {
+	held, err := stored.Load()
+	if err != nil {
+		return fmt.Errorf("read the scheduler's stored settings: %w", err)
+	}
+	for _, serverKey := range slices.Sorted(maps.Keys(config.BackgroundWorkModelRolesMovedFromScheduler)) {
+		schedulerKey := config.BackgroundWorkModelRolesMovedFromScheduler[serverKey]
+		value, isHeld := held[schedulerKey]
+		if !isHeld {
+			continue
+		}
+		if value != "" {
+			if err := settings.Set(serverKey, value); err != nil {
+				log.Printf("scheduler: ERROR moving model role %s = %q to this server's %s: %v; the scheduler keeps it, and the next start tries again", schedulerKey, value, serverKey, err)
+				continue
+			}
+		}
+		if err := stored.Delete(schedulerKey); err != nil {
+			return err
+		}
+		log.Printf("scheduler: moved model role %s = %q to this server's setting %s", schedulerKey, value, serverKey)
+	}
+	return nil
 }

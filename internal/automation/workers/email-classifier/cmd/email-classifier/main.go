@@ -51,7 +51,6 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/boundedtext"
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/email-classifier/completionoperation"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/email-classifier/principalstore"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
@@ -59,7 +58,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/degradations"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulerjobs"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -371,10 +371,10 @@ func run() int {
 	// The operator changes these on the scheduler's settings page. A digest
 	// dump makes no call, so it needs neither.
 	if !cfg.DumpDigest {
-		if cfg.FilingModelRole, err = schedulersettings.ReadModelRole(ctx, cfg.SchedulerURL, schedulerconfig.SettingEmailClassifierModelRole); err != nil {
+		if cfg.FilingModelRole, err = storedmodelroles.ReadModelRole(ctx, cfg.BridgeURL, workermodelroles.EmailClassifier); err != nil {
 			log.Fatal(err)
 		}
-		if cfg.MergeModelRole, err = schedulersettings.ReadModelRole(ctx, cfg.SchedulerURL, schedulerconfig.SettingEmailClassifierMergeModelRole); err != nil {
+		if cfg.MergeModelRole, err = storedmodelroles.ReadModelRole(ctx, cfg.BridgeURL, workermodelroles.EmailClassifierMerge); err != nil {
 			log.Fatal(err)
 		}
 	}

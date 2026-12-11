@@ -41,7 +41,6 @@ import (
 	"strings"
 	"time"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/boardvocabulary"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
@@ -49,8 +48,9 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/degradations"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulerjobs"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionstarts"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
@@ -102,7 +102,7 @@ type providerSpec struct {
 	SafeEnd     int           // minutes past local midnight, exclusive
 	WeekdayOnly bool          // if true, safe window only applies Mon–Fri
 	Cooldown    time.Duration // minimum time between fires
-	// ModelRoleSetting is the scheduler setting holding the model-store role
+	// ModelRoleSetting is the llm-bridge-server setting holding the model-store role
 	// this lane's sessions run on. One per lane, because a lane's harness runs
 	// one provider's models: a role whose first model is an OpenAI model cannot
 	// start a claude_code session, and the other way round.
@@ -119,7 +119,7 @@ var providers = []providerSpec{
 		SafeEnd:    24 * 60, // 24:00 PT — whole day (catch-up before reset)
 		Cooldown:   15 * time.Minute,
 
-		ModelRoleSetting: schedulerconfig.SettingAutoworkerAnthropicModelRole,
+		ModelRoleSetting: workermodelroles.AutoworkerAnthropic,
 	},
 	{
 		Name:       "codex",
@@ -130,7 +130,7 @@ var providers = []providerSpec{
 		SafeEnd:    6 * 60, // 06:00 PT
 		Cooldown:   2 * time.Hour,
 
-		ModelRoleSetting: schedulerconfig.SettingAutoworkerCodexModelRole,
+		ModelRoleSetting: workermodelroles.AutoworkerCodex,
 	},
 }
 
@@ -314,10 +314,11 @@ type workerStarter func(p providerSpec, modelRole, prompt string, maxBudgetUSD f
 type laneModelRoleReader func(p providerSpec) (string, error)
 
 // readLaneModelRole is the production laneModelRoleReader: the role in the
-// lane's scheduler setting, checked with model-store and llm-bridge-server.
-func readLaneModelRole(schedulerURL string, checker sessionmodelrole.Checker) laneModelRoleReader {
+// lane's setting on llm-bridge-server, checked with model-store and the
+// bridge.
+func readLaneModelRole(bridgeURL string, checker sessionmodelrole.Checker) laneModelRoleReader {
 	return func(p providerSpec) (string, error) {
-		role, err := schedulersettings.ReadModelRole(context.Background(), schedulerURL, p.ModelRoleSetting)
+		role, err := storedmodelroles.ReadModelRole(context.Background(), bridgeURL, p.ModelRoleSetting)
 		if err != nil {
 			return "", err
 		}
@@ -384,7 +385,7 @@ func main() {
 		}
 	}
 
-	os.Exit(run(cfg, readLaneModelRole(cfg.schedulerURL, sessionmodelrole.New(cfg.modelsURL, cfg.llmBridgeURL)), start))
+	os.Exit(run(cfg, readLaneModelRole(cfg.llmBridgeURL, sessionmodelrole.New(cfg.modelsURL, cfg.llmBridgeURL)), start))
 }
 
 // run is one tick, and returns the process exit status.

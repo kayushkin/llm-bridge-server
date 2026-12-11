@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
+
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -129,8 +130,8 @@ func TestTheTwoValuesThatDecideSpend(t *testing.T) {
 	if cfg.ModelRole != "" {
 		t.Errorf("parseFlags set the model role to %q; only run, reading the scheduler's settings, may", cfg.ModelRole)
 	}
-	if schedulerconfig.DefaultKanbanClassifierModelRole != "efficient" {
-		t.Errorf("schedulerconfig.DefaultKanbanClassifierModelRole is %q: this binary is the cheap-model curator and a drift here is a silent bill", schedulerconfig.DefaultKanbanClassifierModelRole)
+	if workermodelroles.DefaultKanbanClassifier != "efficient" {
+		t.Errorf("workermodelroles.DefaultKanbanClassifier is %q: this binary is the cheap-model curator and a drift here is a silent bill", workermodelroles.DefaultKanbanClassifier)
 	}
 	if _, err := parseFlags([]string{"-model", "claude-haiku-4-5-20251001"}, noEnvironment, "/home/agent"); err == nil {
 		t.Error("-model was accepted: a flag would be a second source that silently beats the settings page")

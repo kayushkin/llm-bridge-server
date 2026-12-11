@@ -34,14 +34,14 @@ import (
 	"strings"
 	"time"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/boardvocabulary"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/demoteam"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/issuesclient"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -118,7 +118,7 @@ func main() {
 		os.Exit(1)
 	}
 	if cfg.Dispatch || cfg.Review {
-		cfg.ModelRole, err = schedulersettings.ReadModelRole(context.Background(), bridgestores.SchedulerURL(cfg.BridgeURL), schedulerconfig.SettingDemoWorkerModelRole)
+		cfg.ModelRole, err = storedmodelroles.ReadModelRole(context.Background(), cfg.BridgeURL, workermodelroles.DemoWorker)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "demo-worker: %v\n", err)
 			os.Exit(1)

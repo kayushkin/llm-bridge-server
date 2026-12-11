@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
+
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -67,15 +69,15 @@ const (
 // BackgroundWorkModelRolesMovedFromScheduler names; the scheduler's start
 // moves each stored value here once.
 const (
-	SettingBackgroundWorkAutoworkerAnthropicModelRole  = "background_work.autoworker.anthropic_model_role"
-	SettingBackgroundWorkAutoworkerCodexModelRole      = "background_work.autoworker.codex_model_role"
-	SettingBackgroundWorkKanbanClassifierModelRole     = "background_work.kanban_classifier.model_role"
-	SettingBackgroundWorkKanbanScoperModelRole         = "background_work.kanban_scoper.model_role"
-	SettingBackgroundWorkKanbanDispatcherModelRole     = "background_work.kanban_dispatcher.model_role"
-	SettingBackgroundWorkEmailClassifierModelRole      = "background_work.email_classifier.model_role"
-	SettingBackgroundWorkEmailClassifierMergeModelRole = "background_work.email_classifier.merge_model_role"
-	SettingBackgroundWorkDemoMailGeneratorModelRole    = "background_work.demo_work_loop.mail_generator_model_role"
-	SettingBackgroundWorkDemoWorkerModelRole           = "background_work.demo_work_loop.worker_model_role"
+	SettingBackgroundWorkAutoworkerAnthropicModelRole  = workermodelroles.AutoworkerAnthropic
+	SettingBackgroundWorkAutoworkerCodexModelRole      = workermodelroles.AutoworkerCodex
+	SettingBackgroundWorkKanbanClassifierModelRole     = workermodelroles.KanbanClassifier
+	SettingBackgroundWorkKanbanScoperModelRole         = workermodelroles.KanbanScoper
+	SettingBackgroundWorkKanbanDispatcherModelRole     = workermodelroles.KanbanDispatcher
+	SettingBackgroundWorkEmailClassifierModelRole      = workermodelroles.EmailClassifier
+	SettingBackgroundWorkEmailClassifierMergeModelRole = workermodelroles.EmailClassifierMerge
+	SettingBackgroundWorkDemoMailGeneratorModelRole    = workermodelroles.DemoMailGenerator
+	SettingBackgroundWorkDemoWorkerModelRole           = workermodelroles.DemoWorker
 )
 
 // BackgroundWorkModelRolesMovedFromScheduler names, for each model role
@@ -149,23 +151,23 @@ func backgroundWorkProgramSettingDefinitions() []servicesettings.Definition {
 		{Key: SettingBackgroundWorkTimeLedgerReviewRole, EnvironmentVariable: backgroundWorkSettingVariable(SettingBackgroundWorkTimeLedgerReviewRole), Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeModelRole, Editable: true, Required: true, Default: "time-entry-reviewer",
 			Description: "The model-store role whose models review time entries (time-ledger-review -role). Read at each run."},
 
-		backgroundWorkModelRole(SettingBackgroundWorkEmailClassifierModelRole, string(msg.ModelRoleDefault), false,
+		backgroundWorkModelRole(SettingBackgroundWorkEmailClassifierModelRole, workermodelroles.DefaultEmailClassifier, false,
 			"The role email-classifier's filing pass and deadline backfill ask for, in the email classifier and the demo work loop. It reads each batch of new mail and decides which card it joins or whether it starts one. Default, not efficient: telling a task from a record is the judgment the cheap tier got wrong."),
-		backgroundWorkModelRole(SettingBackgroundWorkEmailClassifierMergeModelRole, string(msg.ModelRoleBalanced), false,
+		backgroundWorkModelRole(SettingBackgroundWorkEmailClassifierMergeModelRole, workermodelroles.DefaultEmailClassifierMerge, false,
 			"The role email-classifier's card-merge pass asks for. It makes one call per fifty cards, so it is where a cheaper role pays most; the efficient tier answered fifty-card batches with an empty list on 2026-09-24."),
-		backgroundWorkModelRole(SettingBackgroundWorkKanbanClassifierModelRole, string(msg.ModelRoleEfficient), false,
+		backgroundWorkModelRole(SettingBackgroundWorkKanbanClassifierModelRole, workermodelroles.DefaultKanbanClassifier, false,
 			"The role kanban-classifier asks for when it files an agent session onto the board."),
-		backgroundWorkModelRole(SettingBackgroundWorkKanbanScoperModelRole, string(msg.ModelRoleEfficient), false,
+		backgroundWorkModelRole(SettingBackgroundWorkKanbanScoperModelRole, workermodelroles.DefaultKanbanScoper, false,
 			"The role kanban-scoper asks for when it splits a goal card into sub-cards."),
-		backgroundWorkModelRole(SettingBackgroundWorkDemoMailGeneratorModelRole, string(msg.ModelRoleDefault), false,
+		backgroundWorkModelRole(SettingBackgroundWorkDemoMailGeneratorModelRole, workermodelroles.DefaultDemoMailGenerator, false,
 			"The role demo-mail-generator asks for when it writes the demo mailbox's messages."),
-		backgroundWorkModelRole(SettingBackgroundWorkAutoworkerAnthropicModelRole, string(msg.ModelRoleDefault), true,
+		backgroundWorkModelRole(SettingBackgroundWorkAutoworkerAnthropicModelRole, workermodelroles.DefaultAutoworkerAnthropic, true,
 			"The role autoworker's Claude Code lane starts its worker sessions on."),
-		backgroundWorkModelRole(SettingBackgroundWorkAutoworkerCodexModelRole, string(msg.ModelRoleBalanced), true,
+		backgroundWorkModelRole(SettingBackgroundWorkAutoworkerCodexModelRole, workermodelroles.DefaultAutoworkerCodex, true,
 			"The role autoworker's Codex lane starts its worker sessions on. The codex harness runs only OpenAI models."),
-		backgroundWorkModelRole(SettingBackgroundWorkKanbanDispatcherModelRole, string(msg.ModelRoleDefault), true,
+		backgroundWorkModelRole(SettingBackgroundWorkKanbanDispatcherModelRole, workermodelroles.DefaultKanbanDispatcher, true,
 			"The role kanban-dispatcher starts a session on for a board's Backlog card. It outranks the model of the bundle the board gives the card; a card whose instance's harness cannot run the role's first model is not dispatched."),
-		backgroundWorkModelRole(SettingBackgroundWorkDemoWorkerModelRole, string(msg.ModelRoleDefault), true,
+		backgroundWorkModelRole(SettingBackgroundWorkDemoWorkerModelRole, workermodelroles.DefaultDemoWorker, true,
 			"The role demo-worker starts its dispatch and review sessions on. It outranks the model of the bundle the board names."),
 	}
 }

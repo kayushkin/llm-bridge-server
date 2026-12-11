@@ -24,13 +24,13 @@ import (
 	"strings"
 	"time"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/demo-mail-generator/demomail"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/demoteam"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/oneshot"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/schedulersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -142,7 +142,7 @@ func run(cfg config) error {
 	// to curl its own output has to get shell quoting right on a body full of
 	// newlines and apostrophes, and a body mangled that way looks delivered.
 	// Go posts it instead.
-	modelRole, err := schedulersettings.ReadModelRole(ctx, bridgestores.SchedulerURL(cfg.BridgeURL), schedulerconfig.SettingDemoMailGeneratorModelRole)
+	modelRole, err := storedmodelroles.ReadModelRole(ctx, cfg.BridgeURL, workermodelroles.DemoMailGenerator)
 	if err != nil {
 		return err
 	}

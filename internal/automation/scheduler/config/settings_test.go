@@ -51,17 +51,8 @@ func TestLoadReadsTheSameValuesItAlwaysDid(t *testing.T) {
 		t.Errorf("Load = %+v, want %+v", got, want)
 	}
 	for key, want := range map[string]string{
-		SettingEmailClassifierModelRole:      "best",
-		SettingEmailClassifierMergeModelRole: "balanced",
-		SettingKanbanClassifierModelRole:     "efficient",
-		SettingKanbanScoperModelRole:         "default",
-		SettingDemoMailGeneratorModelRole:    "best",
-		SettingAutoworkerAnthropicModelRole:  "best",
-		SettingAutoworkerCodexModelRole:      "efficient",
-		SettingAgentJobModelRole:             "balanced",
-		SettingHeraldModelRole:               "efficient",
-		SettingKanbanDispatcherModelRole:     "best",
-		SettingDemoWorkerModelRole:           "balanced",
+		SettingAgentJobModelRole: "balanced",
+		SettingHeraldModelRole:   "efficient",
 	} {
 		if got := set.ModelRole(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)

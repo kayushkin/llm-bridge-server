@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workermodelroles"
+
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -225,17 +226,17 @@ func newStubModel(t *testing.T, subtasks ...Subtask) *stubModel {
 
 func (m *stubModel) URL() string { return m.server.URL }
 
-// newStubScheduler answers GET /settings with the scoper's model role, as the
-// scheduler service does.
-func newStubScheduler(t *testing.T) *httptest.Server {
+// newStubSettings answers GET /settings with the scoper's model role, as
+// llm-bridge-server does.
+func newStubSettings(t *testing.T) *httptest.Server {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Path != "/settings" {
-			t.Errorf("stub scheduler: unexpected %s %s", r.Method, r.URL.Path)
+			t.Errorf("stub settings: unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(500)
 			return
 		}
-		writeJSON(w, 200, msg.ServiceSettings{Service: "scheduler", Settings: []msg.ServiceSetting{{
-			Key: schedulerconfig.SettingKanbanScoperModelRole, ValueType: msg.ServiceSettingValueTypeModelRole, Value: stubModelRole,
+		writeJSON(w, 200, msg.ServiceSettings{Service: "llm-bridge-server", Settings: []msg.ServiceSetting{{
+			Key: workermodelroles.KanbanScoper, ValueType: msg.ServiceSettingValueTypeModelRole, Value: stubModelRole,
 		}}})
 	}))
 	t.Cleanup(server.Close)
@@ -243,12 +244,12 @@ func newStubScheduler(t *testing.T) *httptest.Server {
 }
 
 // newStubBridge is llm-bridge-server as the scoper reaches it: the board under
-// /issues, the scheduler's settings under /scheduler, and /oneshot at the
-// root, each answered by its stub with the prefix taken off.
-func newStubBridge(t *testing.T, issues, scheduler, oneshot http.Handler) *httptest.Server {
+// /issues, and its own /settings and /oneshot at the root, each answered by
+// its stub.
+func newStubBridge(t *testing.T, issues, settings, oneshot http.Handler) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/issues/", http.StripPrefix("/issues", issues))
-	mux.Handle("/scheduler/", http.StripPrefix("/scheduler", scheduler))
+	mux.Handle("/settings", settings)
 	mux.Handle("/", oneshot)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -258,7 +259,7 @@ func newStubBridge(t *testing.T, issues, scheduler, oneshot http.Handler) *httpt
 // testConfig wires a run at the three stubs, behind one bridge address, and
 // nowhere else.
 func testConfig(k *stubKanban, decomposer *stubModel) config {
-	bridge := newStubBridge(decomposer.t, k.server.Config.Handler, newStubScheduler(decomposer.t).Config.Handler, decomposer.server.Config.Handler)
+	bridge := newStubBridge(decomposer.t, k.server.Config.Handler, newStubSettings(decomposer.t).Config.Handler, decomposer.server.Config.Handler)
 	return config{
 		BridgeURL: bridge.URL,
 		BoardID:   stubBoardID,
