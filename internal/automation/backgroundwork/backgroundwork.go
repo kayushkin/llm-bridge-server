@@ -223,8 +223,8 @@ type View struct {
 	Harnesses []HarnessView `json:"harnesses"`
 	// PrincipalChoices are the principals a task that acts as one may be
 	// pointed at: every principal principal-store marks
-	// holds_service_principal_tokens and not disabled, by name. Empty when no
-	// task acts as a principal.
+	// holds_service_principal_tokens and is not disabled, in principal-store's
+	// order.
 	PrincipalChoices []PrincipalView `json:"principal_choices"`
 }
 
