@@ -28,8 +28,7 @@
 # (internal/automation/backgroundwork/workerprograms), from the folder
 # deploy.sh installs it into.
 # `codex` is an npm package under mise's Node, so the script puts mise's shims
-# first on PATH itself, as update-harness-clis.sh does: the server's own PATH
-# does not carry them. Any failure to reach the bridge or codex exits
+# first on PATH itself: the server's own PATH does not carry them. Any failure to reach the bridge or codex exits
 # non-zero, so the scheduler records the run as an error.
 set -euo pipefail
 
