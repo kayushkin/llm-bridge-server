@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useBudgetHalt, useManagedSession } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
 import { formatCost } from '../../utils'
+import { orchestratorRefusalText } from '../../orchestratorAnswers'
 import { budgetBannerTarget } from './budgetBannerTarget'
 import type { OrchestratorConfig } from './OrchestratorRow'
 
@@ -117,7 +118,7 @@ export default function BudgetBanner({ sessionId }: { sessionId: string | null }
       // its body says so and carries the saved config.
       if (body?.config) setOrchestratorConfig(body.config as OrchestratorConfig)
       else if (response.ok && body) setOrchestratorConfig(body as OrchestratorConfig)
-      if (!response.ok) return body?.error ?? `orchestrator /config: HTTP ${response.status}`
+      if (!response.ok) return orchestratorRefusalText(body) ?? `orchestrator /config: HTTP ${response.status}`
     } catch (e) {
       return e instanceof Error ? e.message : String(e)
     }

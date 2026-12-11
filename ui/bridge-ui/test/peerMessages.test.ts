@@ -244,15 +244,21 @@ describe('the approval picker says which machine an instance runs on', () => {
 })
 
 describe('the orchestrator places approved work', () => {
-  const settingsWith = (value: string) => ({
+  const settingsWith = (...pairs: Array<[string, string]>) => ({
     service: 'llm-bridge-server',
-    settings: [{ key: 'orchestrator.url', value, environment_variable: 'LLMBRIDGE_ORCHESTRATOR_URL', kind: 'behavior', value_type: 'text', description: '', source: 'stored' }],
+    settings: pairs.map(([key, value]) => ({ key, value, environment_variable: '', kind: 'behavior', value_type: 'text', description: '', source: 'stored' })),
   }) as unknown as Parameters<typeof orchestratorPlacesApprovals>[0]
 
-  it('reads the server’s own orchestrator.url', () => {
-    expect(orchestratorPlacesApprovals(settingsWith('http://localhost:9999'))).toBe(true)
-    expect(orchestratorPlacesApprovals(settingsWith('  '))).toBe(false)
-    expect(orchestratorPlacesApprovals({ service: 'llm-bridge-server', settings: [] } as unknown as Parameters<typeof orchestratorPlacesApprovals>[0])).toBe(false)
+  it('reads the server’s own orchestrator.enabled', () => {
+    expect(orchestratorPlacesApprovals(settingsWith(['orchestrator.enabled', 'true']))).toBe(true)
+    expect(orchestratorPlacesApprovals(settingsWith(['orchestrator.enabled', 'false']))).toBe(false)
+    expect(orchestratorPlacesApprovals(settingsWith())).toBe(false)
+  })
+
+  it('reads orchestrator.url on a server built before the orchestrator moved in, and only there', () => {
+    expect(orchestratorPlacesApprovals(settingsWith(['orchestrator.url', 'http://localhost:9999']))).toBe(true)
+    expect(orchestratorPlacesApprovals(settingsWith(['orchestrator.url', '  ']))).toBe(false)
+    expect(orchestratorPlacesApprovals(settingsWith(['orchestrator.enabled', 'false'], ['orchestrator.url', 'http://localhost:9999']))).toBe(false)
   })
 
   const handed = {

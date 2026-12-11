@@ -31,7 +31,6 @@ const SOURCE_FIELDS: ReadonlyArray<{ configKey: keyof BridgeConfig; serviceName:
   { configKey: 'notesBasePath', serviceName: 'notes' },
   { configKey: 'mailBasePath', serviceName: 'mailstack' },
   { configKey: 'multichatBasePath', serviceName: 'multichat' },
-  { configKey: 'orchestratorBasePath', serviceName: 'orchestrator' },
   { configKey: 'bridgeAdapterBasePath', serviceName: 'llm-bridge-adapter' },
   { configKey: 'schedulerBasePath', serviceName: 'scheduler' },
   { configKey: 'sessionLogBasePath', serviceName: 'log-store' },

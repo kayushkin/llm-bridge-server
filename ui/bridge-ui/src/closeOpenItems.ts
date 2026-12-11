@@ -124,7 +124,7 @@ export function closeStepWords(step: CloseStep): string {
  * press. A run counts the item as closed rather than stopping on it.
  *
  * Two refusals say that: llm-bridge-server's 409 with code `loose_end_not_open`, and
- * orchestratord's 409 for a remark, the one refusal it answers with that status. A
+ * the orchestrator's 409 for a remark, the one refusal it answers with that status. A
  * signal needs no rule: the server answers a second resolve as a success.
  */
 export function refusalSaysAlreadyClosed(step: CloseStep, refusal: { status: number; body: string }): boolean {

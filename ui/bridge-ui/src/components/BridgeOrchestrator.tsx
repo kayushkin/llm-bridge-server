@@ -55,7 +55,7 @@ export function BridgeOrchestrator(): JSX.Element {
 // --- the way into the orchestrator's chat ----------------------------------
 
 /** A link that opens the home session on the host's chat page, or the reason
- *  orchestratord could not name it. Nothing when the host mounts no chat route. */
+ *  the orchestrator could not name it. Nothing when the host mounts no chat route. */
 function HomeSessionLink(): JSX.Element | null {
   const { fetch: apiFetch, orchestratorBasePath, routes } = useBridgeConfig()
   const [sessionId, setSessionId] = useState<string | null>(null)
@@ -145,7 +145,7 @@ function Runs(): JSX.Element {
   )
 }
 
-// --- context inspector (the parts orchestratord injects into the orchestrator) ---
+// --- context inspector (the parts the orchestrator hands its home session) ---
 
 interface ContextVersion {
   part: string

@@ -2,12 +2,12 @@ import { openLooseEnds, type SessionBrief, type SignalRequest } from '@kayushkin
 import { notificationPartOf, questionPartOf, requestsNewestFirst } from './signalAttentionSections'
 
 // How the signals page joins each chat's brief (llm-bridge-server), the
-// orchestrator's remarks on it (orchestratord) and its open signals into one
+// orchestrator's remarks on it and its open signals into one
 // card per chat. The join is on the session id, the one id all three share.
 // Notifications are kept off the cards: the page lists every one of them under
 // To acknowledge, newest first, so a card holds only what asks for an answer.
 
-/** One remark the orchestrator left on a session, as orchestratord answers
+/** One remark the orchestrator left on a session, as the orchestrator answers
  *  GET /remarks. */
 export interface OrchestratorRemark {
   id: string

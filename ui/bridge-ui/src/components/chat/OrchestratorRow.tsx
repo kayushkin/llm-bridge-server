@@ -29,7 +29,7 @@ export interface OrchestratorConfig {
   home_session_id: string
 }
 
-// How often to re-read the settings: autonomous mode, and whether orchestratord answers.
+// How often to re-read the settings: autonomous mode, and whether the orchestrator answers.
 const CONFIG_POLL_MS = 30_000
 // The newest signal you have opened from the row. Older ones are waiting, not new.
 // The key the conductor dock used, so what you had seen there stays seen.
@@ -44,7 +44,7 @@ function readSeenUpTo(): string | null {
 }
 
 export interface OrchestratorRowProps {
-  /** The home session's id, from `GET /home-session`; null until orchestratord names it. */
+  /** The home session's id, from `GET /home-session`; null until the orchestrator names it. */
   homeSessionId: string | null
   /** Why the home session could not be found or opened, verbatim; shown on the row. */
   homeSessionError: string | null

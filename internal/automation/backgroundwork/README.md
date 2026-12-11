@@ -27,7 +27,8 @@ second server got none of them.
   for an agent job.
 - **Continuous.** Work that runs inside the server and is not a scheduler job:
   a loop (the session filer, the rules reactor, git-activity ingest, usage
-  refreshes, evaluation runs, messaging background work) or a pass at the end
+  refreshes, evaluation runs, messaging background work, the orchestrator,
+  whose sweep is the scheduled task `orchestrator_sweep`) or a pass at the end
   of a turn (the renamer, the turn-end classifier and its brief pass, question
   triage, the drift tagger, first-message placement, the command reviewer, the
   goal checker). Its on/off is a stored behavior setting, or for a pass that

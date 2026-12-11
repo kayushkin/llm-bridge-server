@@ -3,7 +3,7 @@
 // so the order of the rules is tested rather than read out of a component.
 //
 // The orchestrator is one long-lived llm-bridge session (the "home session", whose id
-// orchestratord hands out at `GET /home-session`). Its job is to keep the work moving, not
+// the orchestrator hands out at `GET /home-session`). Its job is to keep the work moving, not
 // to do it, so its usual state is `conducting`. It is the one that raises what needs a
 // person: the open questions and permission requests every session files as signals.
 

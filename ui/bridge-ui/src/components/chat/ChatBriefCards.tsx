@@ -35,7 +35,7 @@ const looseEndKindLabel: Record<LooseEnd['kind'], string> = {
 
 export interface OrchestratorRemarksState {
   remarks: OrchestratorRemark[]
-  /** Set when orchestratord could not be read; the cards then show no remarks
+  /** Set when the orchestrator could not be read; the cards then show no remarks
    *  and the page says why. Null when there is no orchestrator configured. */
   error: string | null
   reload: () => void
@@ -43,7 +43,7 @@ export interface OrchestratorRemarksState {
 }
 
 /**
- * The orchestrator's open remarks, from orchestratord's GET /remarks through the
+ * The orchestrator's open remarks, from the orchestrator's GET /remarks through the
  * host's orchestrator path: every chat's, or only the chat `sessionId` names. A
  * host with no orchestrator configured shows none. Re-read whenever a brief
  * changes, since the orchestrator remarks on what the briefs show, and on the

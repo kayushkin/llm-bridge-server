@@ -2,12 +2,12 @@ import type { OrchestratorRemark } from './chatBriefSections'
 import { refusalSaysAlreadyClosed } from './closeOpenItems'
 import type { FetchFn } from './types'
 
-// orchestratord's remark routes, through the host's orchestrator path: the read
+// The orchestrator's remark routes, through the host's orchestrator path: the read
 // (GET /remarks) and the close (POST /remarks/{id}/close). The signals page's cards,
 // the chat's answer tray and the bulk closes all go through these.
 
 /** GET /remarks: every open remark, or only one chat's when `sessionId` is given.
- *  orchestratord answers open remarks oldest first. */
+ *  The orchestrator answers open remarks oldest first. */
 export function remarksPath(orchestratorBasePath: string, sessionId?: string): string {
   return sessionId === undefined
     ? `${orchestratorBasePath}/remarks`
@@ -16,7 +16,7 @@ export function remarksPath(orchestratorBasePath: string, sessionId?: string): s
 
 /** Closes one remark, recording `because` with it. A remark someone already closed
  *  counts as closed (`refusalSaysAlreadyClosed`); any other refusal throws with the
- *  status and orchestratord's words. */
+ *  status and the orchestrator's words. */
 export async function closeOrchestratorRemark(
   apiFetch: FetchFn,
   orchestratorBasePath: string,

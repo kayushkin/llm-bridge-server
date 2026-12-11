@@ -185,7 +185,7 @@ describe('refusalSaysAlreadyClosed', () => {
     expect(refusalSaysAlreadyClosed(looseEndStep, { status: 409, body })).toBe(true)
   })
 
-  it("reads orchestratord's 409 for a remark as closed", () => {
+  it("reads the orchestrator's 409 for a remark as closed", () => {
     expect(refusalSaysAlreadyClosed(remarkStep, { status: 409, body: '{"error":"remark is already closed"}' })).toBe(true)
   })
 

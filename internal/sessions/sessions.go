@@ -336,8 +336,8 @@ func (s *Service) sessionCreationOfRequest(w http.ResponseWriter, r *http.Reques
 	}
 
 	// A principal creates sessions as itself, and as another principal only
-	// when it holds can_start_sessions_as on that one (a service such as
-	// orchestratord starting sessions that run as the person it works for);
+	// when it holds can_start_sessions_as on that one (a service starting
+	// sessions that run as the person it works for);
 	// the starter is then recorded with the session. An administrator and the
 	// internal service are not restricted here. Naming another principal
 	// without the grant is refused rather than overwritten, so a client bug

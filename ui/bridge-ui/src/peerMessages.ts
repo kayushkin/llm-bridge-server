@@ -292,10 +292,16 @@ export function peerMessageRefusalText(code: string): string | null {
 }
 
 /** Whether a server hands approved requests and patches to its orchestrator,
- *  which chooses the machine, read from the server's own `orchestrator.url`
- *  setting. Then the approval card has no instance picker; a server with
- *  none keeps the picker, since nothing else can start the session. */
+ *  which chooses the machine, read from the server's own settings. Then the
+ *  approval card has no instance picker; a server with none keeps the picker,
+ *  since nothing else can start the session. The orchestrator runs inside the
+ *  server, switched by `orchestrator.enabled`; a server built before it moved
+ *  in has no such setting and names a standalone orchestrator in
+ *  `orchestrator.url` instead, so a connected server's card follows the
+ *  setting that server has. */
 export function orchestratorPlacesApprovals(settings: ServiceSettings): boolean {
+  const enabled = settings.settings.find(setting => setting.key === 'orchestrator.enabled')
+  if (enabled) return enabled.value.trim() === 'true'
   return (settings.settings.find(setting => setting.key === 'orchestrator.url')?.value.trim() ?? '') !== ''
 }
 
