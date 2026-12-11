@@ -126,101 +126,21 @@ func (routes *Routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // names in the order the tasks first name it, and the principals a task may
 // act as.
 func (routes *Routes) View(ctx context.Context) (backgroundwork.View, error) {
-	jobs, err := routes.dependencies.Jobs.ListJobs()
+	sources, err := routes.readViewSources(ctx)
 	if err != nil {
-		return backgroundwork.View{}, fmt.Errorf("reading the scheduler's jobs: %w", err)
+		return backgroundwork.View{}, err
 	}
-	latestRuns, err := routes.dependencies.Jobs.LatestRuns()
-	if err != nil {
-		return backgroundwork.View{}, fmt.Errorf("reading the scheduler's newest runs: %w", err)
-	}
-	jobByTask := map[string]schedulerdb.Job{}
-	for _, job := range jobs {
-		if job.BuiltinTask != "" {
-			jobByTask[job.BuiltinTask] = job
-		}
-	}
-	latestRunByJob := map[int64]schedulerdb.RunHeader{}
-	for _, run := range latestRuns {
-		latestRunByJob[run.JobID] = run
-	}
-	described := describedSettings(routes.dependencies.Settings)
-	taskPrincipals, err := routes.dependencies.TaskPrincipals()
-	if err != nil {
-		return backgroundwork.View{}, fmt.Errorf("reading the principal each task acts as: %w", err)
-	}
-	servicePrincipals, err := routes.dependencies.ServicePrincipals(ctx)
-	if err != nil {
-		return backgroundwork.View{}, fmt.Errorf("reading the principals that hold service principal tokens: %w", err)
-	}
-	servicePrincipalByID := map[string]*principals.Principal{}
-	view := backgroundwork.View{Tasks: []backgroundwork.TaskView{}, Harnesses: []backgroundwork.HarnessView{}, PrincipalChoices: []backgroundwork.PrincipalView{}}
-	for _, principal := range servicePrincipals {
-		servicePrincipalByID[principal.ID] = principal
-		if principal.DisabledAt == 0 {
-			view.PrincipalChoices = append(view.PrincipalChoices, backgroundwork.PrincipalView{ID: principal.ID, DisplayName: principal.DisplayName})
-		}
-	}
-
-	now := routes.dependencies.Now()
+	view := backgroundwork.View{Tasks: []backgroundwork.TaskView{}, Harnesses: []backgroundwork.HarnessView{}, PrincipalChoices: sources.principalChoices}
 	var harnessesNamed []msg.Harness
 	for _, task := range routes.dependencies.Registry.Tasks() {
-		taskView := backgroundwork.TaskView{
-			Key:               task.Key,
-			Title:             task.Title,
-			Description:       task.Description,
-			Group:             task.Group,
-			Harness:           task.Harness,
-			Kind:              task.Kind,
-			SwitchedBy:        task.SwitchedBy,
-			EnabledSettingKey: task.EnabledSettingKey,
-			AppliesAtRestart:  task.AppliesAtRestart,
-			ActsAsPrincipal:   task.ActsAsPrincipal,
-			Settings:          []msg.ServiceSetting{},
+		taskView, err := routes.taskView(task, sources)
+		if err != nil {
+			return backgroundwork.View{}, err
 		}
+		view.Tasks = append(view.Tasks, taskView)
 		if task.Harness != "" && !slices.Contains(harnessesNamed, task.Harness) {
 			harnessesNamed = append(harnessesNamed, task.Harness)
 		}
-		for _, key := range task.SettingKeys {
-			setting, found := described[key]
-			if !found {
-				return backgroundwork.View{}, fmt.Errorf("task %q reads setting %q, which this server does not describe", task.Key, key)
-			}
-			taskView.Settings = append(taskView.Settings, setting)
-		}
-		var problems []string
-		if task.Kind == backgroundwork.KindScheduled {
-			taskView.SwitchedBy = backgroundwork.SwitchedBySchedulerJob
-			problems = append(problems, routes.scheduledTaskProblems(task, jobByTask, jobs)...)
-			if job, found := jobByTask[task.Key]; found {
-				taskView.Enabled = job.Enabled
-				taskView.Job = jobView(job, routes.dependencies.Scheduler, now)
-				if run, ran := latestRunByJob[job.ID]; ran {
-					taskView.LastRun = &backgroundwork.RunView{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
-				}
-			}
-		} else {
-			taskView.Enabled = routes.continuousTaskEnabled(task)
-			if changed := routes.changedSinceStart(task, described); changed != "" {
-				problems = append(problems, changed)
-			}
-		}
-		if task.ActsAsPrincipal {
-			if recorded, found := taskPrincipals[task.Key]; found {
-				principalView, problem := principalOfTask(recorded.PrincipalID, servicePrincipalByID)
-				taskView.Principal = &principalView
-				if problem != "" {
-					problems = append(problems, problem)
-				}
-			}
-		}
-		if task.Problem != nil {
-			if problem := task.Problem(); problem != "" {
-				problems = append(problems, problem)
-			}
-		}
-		taskView.Problem = strings.Join(problems, " ")
-		view.Tasks = append(view.Tasks, taskView)
 	}
 	if len(harnessesNamed) > 0 {
 		harnesses, err := routes.dependencies.Harnesses.DescribeHarnesses(ctx, harnessesNamed)
@@ -230,6 +150,121 @@ func (routes *Routes) View(ctx context.Context) (backgroundwork.View, error) {
 		view.Harnesses = harnesses
 	}
 	return view, nil
+}
+
+// viewSources is what View reads once, before it describes any task.
+type viewSources struct {
+	jobs                 []schedulerdb.Job
+	jobByTask            map[string]schedulerdb.Job
+	latestRunByJob       map[int64]schedulerdb.RunHeader
+	described            map[string]msg.ServiceSetting
+	taskPrincipals       map[string]store.BackgroundWorkPrincipal
+	servicePrincipalByID map[string]*principals.Principal
+	principalChoices     []backgroundwork.PrincipalView
+	now                  time.Time
+}
+
+// readViewSources reads the scheduler's jobs and newest runs, the settings,
+// the principal each task acts as and the principals that hold service
+// principal tokens.
+func (routes *Routes) readViewSources(ctx context.Context) (viewSources, error) {
+	jobs, err := routes.dependencies.Jobs.ListJobs()
+	if err != nil {
+		return viewSources{}, fmt.Errorf("reading the scheduler's jobs: %w", err)
+	}
+	latestRuns, err := routes.dependencies.Jobs.LatestRuns()
+	if err != nil {
+		return viewSources{}, fmt.Errorf("reading the scheduler's newest runs: %w", err)
+	}
+	taskPrincipals, err := routes.dependencies.TaskPrincipals()
+	if err != nil {
+		return viewSources{}, fmt.Errorf("reading the principal each task acts as: %w", err)
+	}
+	servicePrincipals, err := routes.dependencies.ServicePrincipals(ctx)
+	if err != nil {
+		return viewSources{}, fmt.Errorf("reading the principals that hold service principal tokens: %w", err)
+	}
+	sources := viewSources{
+		jobs:                 jobs,
+		jobByTask:            map[string]schedulerdb.Job{},
+		latestRunByJob:       map[int64]schedulerdb.RunHeader{},
+		described:            describedSettings(routes.dependencies.Settings),
+		taskPrincipals:       taskPrincipals,
+		servicePrincipalByID: map[string]*principals.Principal{},
+		principalChoices:     []backgroundwork.PrincipalView{},
+		now:                  routes.dependencies.Now(),
+	}
+	for _, job := range jobs {
+		if job.BuiltinTask != "" {
+			sources.jobByTask[job.BuiltinTask] = job
+		}
+	}
+	for _, run := range latestRuns {
+		sources.latestRunByJob[run.JobID] = run
+	}
+	for _, principal := range servicePrincipals {
+		sources.servicePrincipalByID[principal.ID] = principal
+		if principal.DisabledAt == 0 {
+			sources.principalChoices = append(sources.principalChoices, backgroundwork.PrincipalView{ID: principal.ID, DisplayName: principal.DisplayName})
+		}
+	}
+	return sources, nil
+}
+
+// taskView describes one task: its switch, job, newest run, settings,
+// principal and what stops it working.
+func (routes *Routes) taskView(task backgroundwork.Task, sources viewSources) (backgroundwork.TaskView, error) {
+	taskView := backgroundwork.TaskView{
+		Key:               task.Key,
+		Title:             task.Title,
+		Description:       task.Description,
+		Group:             task.Group,
+		Harness:           task.Harness,
+		Kind:              task.Kind,
+		SwitchedBy:        task.SwitchedBy,
+		EnabledSettingKey: task.EnabledSettingKey,
+		AppliesAtRestart:  task.AppliesAtRestart,
+		ActsAsPrincipal:   task.ActsAsPrincipal,
+		Settings:          []msg.ServiceSetting{},
+	}
+	for _, key := range task.SettingKeys {
+		setting, found := sources.described[key]
+		if !found {
+			return backgroundwork.TaskView{}, fmt.Errorf("task %q reads setting %q, which this server does not describe", task.Key, key)
+		}
+		taskView.Settings = append(taskView.Settings, setting)
+	}
+	var problems []string
+	if task.Kind == backgroundwork.KindScheduled {
+		taskView.SwitchedBy = backgroundwork.SwitchedBySchedulerJob
+		problems = append(problems, routes.scheduledTaskProblems(task, sources.jobByTask, sources.jobs)...)
+		if job, found := sources.jobByTask[task.Key]; found {
+			taskView.Enabled = job.Enabled
+			taskView.Job = jobView(job, routes.dependencies.Scheduler, sources.now)
+			if run, ran := sources.latestRunByJob[job.ID]; ran {
+				taskView.LastRun = &backgroundwork.RunView{ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
+			}
+		}
+	} else {
+		taskView.Enabled = routes.continuousTaskEnabled(task)
+		if changed := routes.changedSinceStart(task, sources.described); changed != "" {
+			problems = append(problems, changed)
+		}
+	}
+	if recorded, found := sources.taskPrincipals[task.Key]; found && task.ActsAsPrincipal {
+		principalView, problem := principalOfTask(recorded.PrincipalID, sources.servicePrincipalByID)
+		taskView.Principal = &principalView
+		if problem != "" {
+			problems = append(problems, problem)
+		}
+	}
+	if task.Problem != nil {
+		if problem := task.Problem(); problem != "" {
+			problems = append(problems, problem)
+		}
+	}
+	taskView.Problem = strings.Join(problems, " ")
+	return taskView, nil
 }
 
 // principalOfTask is the principal a task acts as, named by principal-store
