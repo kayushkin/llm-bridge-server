@@ -274,10 +274,14 @@ while IFS= read -r package; do
 done < <(job_programs)
 go build -o "$BUILD_DIR/programs/" "${PROGRAM_PACKAGES[@]}"
 # The job scripts are copied, not built; a missing one or a syntax error stops
-# the deploy here, before anything is touched.
+# the deploy here, before anything is touched. A Python script is parsed as
+# Python, without writing a bytecode cache; any other as bash.
 while IFS= read -r script; do
   [ -f "$REPO_DIR/$script" ] || { echo "ERROR: $SCRIPTS_LIST names $script, which is not a file here; the service was not touched"; exit 1; }
-  bash -n "$REPO_DIR/$script" || { echo "ERROR: $script does not parse; the service was not touched"; exit 1; }
+  case "$script" in
+    *.py) python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$REPO_DIR/$script" ;;
+    *) bash -n "$REPO_DIR/$script" ;;
+  esac || { echo "ERROR: $script does not parse; the service was not touched"; exit 1; }
   cp "$REPO_DIR/$script" "$BUILD_DIR/programs/$(basename "$script")"
 done < <(job_scripts)
 echo "    built: $(ls -lh "$BUILD_DIR/$BIN_NAME" | awk '{print $5}'), and $(find "$BUILD_DIR/programs" -type f | wc -l) job programs"
