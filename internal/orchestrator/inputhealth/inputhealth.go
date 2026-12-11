@@ -1,43 +1,37 @@
-// Package inputhealth keeps, for each input orchestratord reads, when it was
-// last read, when it last worked, and how it last failed, so that a failing
-// input is said out loud instead of looking like a quiet day.
+// Package inputhealth keeps, for each input the orchestrator reads, when it
+// was last read, when it last worked, and how it last failed, so that a
+// failing input is said out loud instead of looking like a quiet day.
 //
 // From 2026-12-03 to 2026-12-07 every sweep failed and every kanban card
 // lookup returned 404 after llm-bridge-server renamed its route prefixes. The
 // sweep's failures sat in the scheduler's run log and the card errors were
 // dropped, so the home session saw an empty week and nobody knew for four
 // days. Each read now records its outcome here; the home session's turn starts
-// with what is failing or stale, and GET /input-health answers 503 while
-// anything is, for healthcheck to alert on.
+// with what is failing or stale, and GET /orchestrator/input-health answers
+// 503 while anything is, for healthcheck to alert on.
 //
-// The board is kept in a JSON file, so a restart does not forget a failing
-// sweep or reset how long ago an input was last read.
+// The board is kept in the orchestrator module, so a restart does not forget
+// a failing sweep or reset how long ago an input was last read.
 package inputhealth
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/orchestratorstore"
 )
 
 // Reading is what the board knows about one input.
-type Reading struct {
-	Name          string    `json:"name"`
-	LastAttemptAt time.Time `json:"last_attempt_at,omitzero"`
-	LastSuccessAt time.Time `json:"last_success_at,omitzero"`
-	// FailingSince is the first failure of the current run of failures; zero
-	// while the input works.
-	FailingSince        time.Time `json:"failing_since,omitzero"`
-	ConsecutiveFailures int       `json:"consecutive_failures"`
-	LastError           string    `json:"last_error,omitempty"`
-	// LastResult says in a line what the last successful read found, when
-	// the reader has something to say: the sweep's receipt.
-	LastResult string `json:"last_result,omitempty"`
+type Reading = orchestratorstore.InputReading
+
+// ReadingStore keeps the readings: the orchestrator module, or a stand-in in
+// tests.
+type ReadingStore interface {
+	UpdateInputReading(ctx context.Context, name string, update func(Reading) Reading) error
+	InputReadings(ctx context.Context) (map[string]Reading, error)
 }
 
 // The status of one input in a report.
@@ -66,118 +60,64 @@ type Report struct {
 	Inputs     []InputReport `json:"inputs"`
 }
 
-// Board records the inputs' readings and keeps them in a file.
+// Board records the inputs' readings in a ReadingStore.
 type Board struct {
-	path       string
-	inputs     []string
-	staleAfter time.Duration
+	store  ReadingStore
+	inputs []string
 	// openedAt stands in for the last attempt of an input never read, so a
-	// new board gives each input staleAfter to be read before calling it
-	// stale.
+	// new board gives each input the stale time to be read before calling
+	// it stale.
 	openedAt time.Time
-
-	mu       sync.Mutex
-	readings map[string]Reading
 }
 
-// Open loads the board at path for the named inputs. An input not read within
-// staleAfter is stale. A missing file is an empty board.
-func Open(path string, inputs []string, staleAfter time.Duration, now time.Time) (*Board, error) {
-	if staleAfter <= 0 {
-		return nil, fmt.Errorf("stale_after must be a positive duration, not %s", staleAfter)
-	}
-	board := &Board{path: path, inputs: append([]string(nil), inputs...), staleAfter: staleAfter, openedAt: now, readings: map[string]Reading{}}
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return board, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read the input health board: %w", err)
-	}
-	var stored []Reading
-	if err := json.Unmarshal(data, &stored); err != nil {
-		return nil, fmt.Errorf("read the input health board at %s: %w", path, err)
-	}
-	for _, reading := range stored {
-		board.readings[reading.Name] = reading
-	}
-	return board, nil
+// NewBoard keeps the readings of the named inputs in store, from now.
+func NewBoard(store ReadingStore, inputs []string, now time.Time) *Board {
+	return &Board{store: store, inputs: append([]string(nil), inputs...), openedAt: now}
 }
 
 // Record notes one read of input: a success when err is nil, with result as
 // what it found (empty to keep the last result), or a failure. An input the
-// board was not opened with is an error, so a misspelled name is caught by
-// the first read rather than reported as never read.
-func (b *Board) Record(input string, err error, result string, at time.Time) error {
-	if !b.known(input) {
+// board was not made with is an error, so a misspelled name is caught by the
+// first read rather than reported as never read.
+func (b *Board) Record(ctx context.Context, input string, err error, result string, at time.Time) error {
+	if !slices.Contains(b.inputs, input) {
 		return fmt.Errorf("input health: %q is not one of the inputs %v", input, b.inputs)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	reading := b.readings[input]
-	reading.Name = input
-	reading.LastAttemptAt = at
-	if err == nil {
-		reading.LastSuccessAt = at
-		reading.FailingSince = time.Time{}
-		reading.ConsecutiveFailures = 0
-		reading.LastError = ""
-		if result != "" {
-			reading.LastResult = result
+	return b.store.UpdateInputReading(ctx, input, func(reading Reading) Reading {
+		reading.LastAttemptAt = at
+		if err == nil {
+			reading.LastSuccessAt = at
+			reading.FailingSince = time.Time{}
+			reading.ConsecutiveFailures = 0
+			reading.LastError = ""
+			if result != "" {
+				reading.LastResult = result
+			}
+			return reading
 		}
-	} else {
 		if reading.ConsecutiveFailures == 0 {
 			reading.FailingSince = at
 		}
 		reading.ConsecutiveFailures++
 		reading.LastError = err.Error()
-	}
-	b.readings[input] = reading
-	return b.persist()
+		return reading
+	})
 }
 
-func (b *Board) known(input string) bool {
-	for _, name := range b.inputs {
-		if name == input {
-			return true
-		}
-	}
-	return false
-}
-
-// persist writes the board. Caller holds the lock.
-func (b *Board) persist() error {
-	readings := make([]Reading, 0, len(b.readings))
-	for _, reading := range b.readings {
-		readings = append(readings, reading)
-	}
-	sort.Slice(readings, func(i, j int) bool { return readings[i].Name < readings[j].Name })
-	data, err := json.MarshalIndent(readings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(b.path), 0o755); err != nil {
-		return fmt.Errorf("write the input health board: %w", err)
-	}
-	temporary := b.path + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o644); err != nil {
-		return fmt.Errorf("write the input health board: %w", err)
-	}
-	if err := os.Rename(temporary, b.path); err != nil {
-		return fmt.Errorf("write the input health board: %w", err)
-	}
-	return nil
-}
-
-// Report is every input's status at now, in the order the board was opened
+// Report is every input's status at now, in the order the board was made
 // with. An input is failing while its last read failed, and stale when
 // nothing has tried to read it for longer than staleAfter.
-func (b *Board) Report(now time.Time) Report {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	report := Report{At: now, Healthy: true, StaleAfter: b.staleAfter.String()}
+func (b *Board) Report(ctx context.Context, now time.Time, staleAfter time.Duration) (Report, error) {
+	if staleAfter <= 0 {
+		return Report{}, fmt.Errorf("input health: the stale time must be above zero, not %s", staleAfter)
+	}
+	readings, err := b.store.InputReadings(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+	report := Report{At: now, Healthy: true, StaleAfter: staleAfter.String()}
 	for _, name := range b.inputs {
-		reading, ok := b.readings[name]
+		reading, ok := readings[name]
 		if !ok {
 			reading = Reading{Name: name}
 		}
@@ -190,12 +130,12 @@ func (b *Board) Report(now time.Time) Report {
 		case reading.ConsecutiveFailures > 0:
 			input.Status = StatusFailing
 			input.Problem = fmt.Sprintf("failing since %s (%d tries in a row): %s", clock(reading.FailingSince), reading.ConsecutiveFailures, reading.LastError)
-		case now.Sub(lastAttempt) > b.staleAfter:
+		case now.Sub(lastAttempt) > staleAfter:
 			input.Status = StatusStale
 			if reading.LastAttemptAt.IsZero() {
-				input.Problem = fmt.Sprintf("never read since orchestratord started at %s", clock(b.openedAt))
+				input.Problem = fmt.Sprintf("never read since the orchestrator started at %s", clock(b.openedAt))
 			} else {
-				input.Problem = fmt.Sprintf("not read since %s, more than %s ago", clock(reading.LastAttemptAt), b.staleAfter)
+				input.Problem = fmt.Sprintf("not read since %s, more than %s ago", clock(reading.LastAttemptAt), staleAfter)
 			}
 		}
 		if input.Status != StatusOK {
@@ -203,7 +143,7 @@ func (b *Board) Report(now time.Time) Report {
 		}
 		report.Inputs = append(report.Inputs, input)
 	}
-	return report
+	return report, nil
 }
 
 // Text is the report as the home session's turn reads it: one line naming

@@ -4,18 +4,17 @@
 // that session last received them. The session gets the whole of every part on
 // its first turn and only the lines that changed after that.
 //
-// What the session last received is the cursor, kept in one JSON file. Taking
-// the changes advances it; peeking does not.
+// What the session last received is the cursor, kept in the orchestrator
+// module. Taking the changes advances it; peeking does not.
 package changes
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/orchestratorstore"
 )
 
 // Part is one context part as it stands now. A part that could not be read
@@ -67,75 +66,46 @@ type Changes struct {
 }
 
 // Delivered is the cursor: the parts as one session last received them.
-type Delivered struct {
-	SessionID   string            `json:"session_id"`
-	DeliveredAt time.Time         `json:"delivered_at"`
-	Parts       map[string]string `json:"parts"`
+type Delivered = orchestratorstore.Delivered
+
+// DeliveredStore keeps the cursor: the orchestrator module, or a stand-in in
+// tests.
+type DeliveredStore interface {
+	AdvanceDelivered(ctx context.Context, advance func(previous Delivered) (Delivered, error)) error
+	LastDelivered(ctx context.Context) (Delivered, error)
 }
 
-// Cursor keeps Delivered in a file.
+// Cursor works out each delivery against the cursor in a DeliveredStore.
 type Cursor struct {
-	path string
-	mu   sync.Mutex
+	store DeliveredStore
 }
 
-func OpenCursor(path string) *Cursor { return &Cursor{path: path} }
+// NewCursor keeps the cursor in store.
+func NewCursor(store DeliveredStore) *Cursor { return &Cursor{store: store} }
 
-// Take works out the changes for sessionID and advances the cursor to parts.
-func (c *Cursor) Take(sessionID string, parts []Part, now time.Time) (Changes, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	previous, err := c.read()
+// Take works out the changes for sessionID and advances the cursor to parts,
+// in one step, so two turns never both take the same changes.
+func (c *Cursor) Take(ctx context.Context, sessionID string, parts []Part, now time.Time) (Changes, error) {
+	var changes Changes
+	err := c.store.AdvanceDelivered(ctx, func(previous Delivered) (Delivered, error) {
+		var next Delivered
+		changes, next = Compute(previous, sessionID, parts, now)
+		return next, nil
+	})
 	if err != nil {
-		return Changes{}, err
-	}
-	changes, next := Compute(previous, sessionID, parts, now)
-	if err := c.write(next); err != nil {
 		return Changes{}, err
 	}
 	return changes, nil
 }
 
 // Peek works out the changes for sessionID and leaves the cursor alone.
-func (c *Cursor) Peek(sessionID string, parts []Part, now time.Time) (Changes, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	previous, err := c.read()
+func (c *Cursor) Peek(ctx context.Context, sessionID string, parts []Part, now time.Time) (Changes, error) {
+	previous, err := c.store.LastDelivered(ctx)
 	if err != nil {
 		return Changes{}, err
 	}
 	changes, _ := Compute(previous, sessionID, parts, now)
 	return changes, nil
-}
-
-func (c *Cursor) read() (Delivered, error) {
-	b, err := os.ReadFile(c.path)
-	if os.IsNotExist(err) {
-		return Delivered{}, nil
-	}
-	if err != nil {
-		return Delivered{}, fmt.Errorf("read the delivered parts: %w", err)
-	}
-	var d Delivered
-	if err := json.Unmarshal(b, &d); err != nil {
-		return Delivered{}, fmt.Errorf("read the delivered parts at %s: %w", c.path, err)
-	}
-	return d, nil
-}
-
-func (c *Cursor) write(d Delivered) error {
-	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	tmp := c.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, c.path)
 }
 
 // Compute compares parts with what sessionID last received. A cursor kept for

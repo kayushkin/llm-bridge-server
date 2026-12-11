@@ -1,8 +1,8 @@
 package changes
 
 import (
+	"context"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -60,10 +60,10 @@ func parts(agents, tasks string) []Part {
 }
 
 func TestTheFirstTakeIsWholeAndLaterTakesCarryOnlyChanges(t *testing.T) {
-	cursor := OpenCursor(filepath.Join(t.TempDir(), "delivered.json"))
+	cursor := NewCursor(&deliveredInMemory{})
 	t0 := time.Date(2026, 10, 15, 2, 0, 0, 0, time.UTC)
 
-	first, err := cursor.Take("br_home", parts("a1\na2\n", "t1\n"), t0)
+	first, err := cursor.Take(context.Background(), "br_home", parts("a1\na2\n", "t1\n"), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestTheFirstTakeIsWholeAndLaterTakesCarryOnlyChanges(t *testing.T) {
 		t.Fatalf("first take = %+v, want every part whole", first)
 	}
 
-	second, err := cursor.Take("br_home", parts("a1\na3\n", "t1\n"), t0.Add(time.Minute))
+	second, err := cursor.Take(context.Background(), "br_home", parts("a1\na3\n", "t1\n"), t0.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,29 +86,29 @@ func TestTheFirstTakeIsWholeAndLaterTakesCarryOnlyChanges(t *testing.T) {
 	}
 
 	// A peek shows the same as a take would, and does not move the cursor.
-	peeked, err := cursor.Peek("br_home", parts("a1\na3\na4\n", "t1\n"), t0.Add(2*time.Minute))
+	peeked, err := cursor.Peek(context.Background(), "br_home", parts("a1\na3\na4\n", "t1\n"), t0.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	taken, err := cursor.Take("br_home", parts("a1\na3\na4\n", "t1\n"), t0.Add(2*time.Minute))
+	taken, err := cursor.Take(context.Background(), "br_home", parts("a1\na3\na4\n", "t1\n"), t0.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(peeked, taken) {
 		t.Fatalf("peek %+v and take %+v differ", peeked, taken)
 	}
-	if again, _ := cursor.Take("br_home", parts("a1\na3\na4\n", "t1\n"), t0.Add(3*time.Minute)); again.Parts[0].Status != StatusUnchanged {
+	if again, _ := cursor.Take(context.Background(), "br_home", parts("a1\na3\na4\n", "t1\n"), t0.Add(3*time.Minute)); again.Parts[0].Status != StatusUnchanged {
 		t.Fatalf("after the take, agents = %+v, want unchanged", again.Parts[0])
 	}
 }
 
 func TestANewHomeSessionStartsFromTheWholeOfEveryPart(t *testing.T) {
-	cursor := OpenCursor(filepath.Join(t.TempDir(), "delivered.json"))
+	cursor := NewCursor(&deliveredInMemory{})
 	now := time.Now()
-	if _, err := cursor.Take("br_old", parts("a\n", "t\n"), now); err != nil {
+	if _, err := cursor.Take(context.Background(), "br_old", parts("a\n", "t\n"), now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := cursor.Take("br_new", parts("a\n", "t\n"), now)
+	got, err := cursor.Take(context.Background(), "br_new", parts("a\n", "t\n"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,14 +118,14 @@ func TestANewHomeSessionStartsFromTheWholeOfEveryPart(t *testing.T) {
 }
 
 func TestAnUnreadablePartSaysSoAndKeepsItsCursor(t *testing.T) {
-	cursor := OpenCursor(filepath.Join(t.TempDir(), "delivered.json"))
+	cursor := NewCursor(&deliveredInMemory{})
 	now := time.Now()
-	if _, err := cursor.Take("br_home", parts("a1\n", "t1\n"), now); err != nil {
+	if _, err := cursor.Take(context.Background(), "br_home", parts("a1\n", "t1\n"), now); err != nil {
 		t.Fatal(err)
 	}
 	broken := parts("", "t1\n")
 	broken[0].Err = errors.New("bridge sessions: status 502")
-	got, err := cursor.Take("br_home", broken, now)
+	got, err := cursor.Take(context.Background(), "br_home", broken, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestAnUnreadablePartSaysSoAndKeepsItsCursor(t *testing.T) {
 		t.Fatalf("unreadable part = %+v\n%s", got.Parts[0], got.Text())
 	}
 	// When it can be read again, the diff is against what was last delivered.
-	recovered, err := cursor.Take("br_home", parts("a1\na2\n", "t1\n"), now)
+	recovered, err := cursor.Take(context.Background(), "br_home", parts("a1\na2\n", "t1\n"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,4 +173,22 @@ func TestAPartRewrittenMoreThanEditedIsSentWhole(t *testing.T) {
 	if small.Parts[0].Status != StatusChanged {
 		t.Errorf("a one-line edit = %+v, want the lines", small.Parts[0])
 	}
+}
+
+// deliveredInMemory keeps the cursor in memory for the tests.
+type deliveredInMemory struct {
+	delivered Delivered
+}
+
+func (d *deliveredInMemory) AdvanceDelivered(_ context.Context, advance func(previous Delivered) (Delivered, error)) error {
+	next, err := advance(d.delivered)
+	if err != nil {
+		return err
+	}
+	d.delivered = next
+	return nil
+}
+
+func (d *deliveredInMemory) LastDelivered(context.Context) (Delivered, error) {
+	return d.delivered, nil
 }
