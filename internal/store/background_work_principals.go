@@ -72,3 +72,25 @@ func (s *Store) RecordBackgroundWorkPrincipalIfNone(taskKey, principalID, record
 	}
 	return standing, nil
 }
+
+// BackgroundWorkPrincipals answers every task's recorded principal, by task
+// key.
+func (s *Store) BackgroundWorkPrincipals() (map[string]BackgroundWorkPrincipal, error) {
+	rows, err := s.db.Query(`SELECT task_key, principal_id, recorded_by, recorded_at FROM background_work_principals`)
+	if err != nil {
+		return nil, fmt.Errorf("read the principals background work tasks act as: %w", err)
+	}
+	defer rows.Close()
+	byTask := map[string]BackgroundWorkPrincipal{}
+	for rows.Next() {
+		var recorded BackgroundWorkPrincipal
+		if err := rows.Scan(&recorded.TaskKey, &recorded.PrincipalID, &recorded.RecordedBy, &recorded.RecordedAt); err != nil {
+			return nil, fmt.Errorf("read the principals background work tasks act as: %w", err)
+		}
+		byTask[recorded.TaskKey] = recorded
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the principals background work tasks act as: %w", err)
+	}
+	return byTask, nil
+}
