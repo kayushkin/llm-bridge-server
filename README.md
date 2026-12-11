@@ -1234,6 +1234,35 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/short-names/short-names/resolve` | What a `namespace` and `path` name, and that record's current name | operator |
 | `GET` | `/short-names/short-names/{id}` | One name by id (short_name_000001) | operator |
 
+### orchestrator, mounted in this process (503 `orchestrator_off` while `orchestrator.enabled` is off)
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/orchestrator/agent-summary` | Sessions here and on each connected server, grouped, with their cards, briefs and remarks: `window_hours`, `per_category` (15), `include_system`, `format=text` | operator |
+| `GET` | `/orchestrator/brief` | The chats that finished since the last sweep and the open todos, without moving the sweep's cursor: `format=text` | operator |
+| `GET` | `/orchestrator/config` | Autonomous mode, the weekly limit and the week's spend | operator |
+| `PUT` | `/orchestrator/config` | Set autonomous mode or the weekly limit: `{"enabled","week_limit_usd"}`; 502 `home_session_ceiling_not_set`, with `config`, when saved but the session's ceiling did not move | operator |
+| `POST` | `/orchestrator/config/reset-week` | Count the week's spend again from the home session's spend now | operator |
+| `GET` | `/orchestrator/context` | The newest version of each context part (agents, tasks, leftovers) | operator |
+| `POST` | `/orchestrator/context/snapshot` | Read and record the context parts now, then answer them | operator |
+| `GET` | `/orchestrator/context/{part}/history` | A context part's versions, newest first: `limit` (50) | operator |
+| `GET` | `/orchestrator/context/{part}/version/{id}` | One version of a context part | operator |
+| `GET` | `/orchestrator/cost` | The week's spend against its limit, the home session's spend, and the one-shot runs' cost windows | operator |
+| `GET` | `/orchestrator/home-session` | The home session's id, creating the session when there is none: `{"session_id"}` | operator |
+| `GET` | `/orchestrator/home-session/changes` | What the next home session turn would get, advancing nothing; 404 `no_home_session` before there is one | operator |
+| `POST` | `/orchestrator/home-session/changes` | What changed in the context parts since the home session's last turn, advancing its cursor; the session's hook calls it each turn: `format=text` | operator |
+| `POST` | `/orchestrator/home-session/messages` | Send the home session a message: `{"message","trigger"}`; 409 `autonomous_mode_off` for a trigger but `user` while autonomous mode is off, 429 `week_limit_reached` | operator |
+| `GET` | `/orchestrator/input-health` | Each input the orchestrator reads, with its last read, success and failure; 503 while any is failing or stale | operator |
+| `GET` | `/orchestrator/leftovers` | Leftovers, oldest first: the open ones, or `state` (open, dismissed, cleared; repeatable; `all`) | operator |
+| `POST` | `/orchestrator/leftovers/{id}/dismiss` | Mark an open leftover as meant to stay: `{"because"}`, required | operator |
+| `GET` | `/orchestrator/remarks` | The orchestrator's remarks on sessions, oldest first: `session_id` (repeatable), `include_closed=true` | operator |
+| `POST` | `/orchestrator/remarks` | Leave a remark on a session: `{"session_id","text"}`. 201 | operator |
+| `POST` | `/orchestrator/remarks/{id}/close` | Close a remark: `{"because"}` or no body; 409 `remark_closed` when it already is | operator |
+| `GET` | `/orchestrator/runs` | The one-shot runs from before the home session, newest first: `limit` (50) | operator |
+| `GET` | `/orchestrator/sweeps` | The newest 100 sweep receipts, oldest first, and the sweep sessions from before the sweep moved into code | operator |
+| `POST` | `/orchestrator/sweeps` | Run one sweep: what finished chats left unlanded in git, as leftovers, and a message to the home session about new ones; 502 `sweep_failed` | operator |
+| `GET` | `/orchestrator/task-history/{item}` | A todo's revisions, newest first, as the issues store answers them | operator |
+
 ### photo-store, mounted in this process
 
 | Method | Route | What it does | Who may call |

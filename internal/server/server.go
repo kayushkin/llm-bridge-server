@@ -62,6 +62,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/keepawake"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/mail"
+	"github.com/kayushkin/llm-bridge-server/internal/orchestrator"
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/briefs"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/goalruns"
@@ -95,6 +96,9 @@ type Server struct {
 	// sessionReview answers /session-review/ and reviews chat turns once its
 	// Postgres module is open (session_review_routes.go); nil answers 503.
 	sessionReview atomic.Pointer[sessionReviewModule]
+	// orchestrator answers /orchestrator/ once its Postgres module is open
+	// (orchestrator_routes.go); nil answers those routes 503.
+	orchestrator atomic.Pointer[orchestrator.Service]
 	// incomingMessages answers /incoming-messages/ once its module is open.
 	incomingMessages atomic.Pointer[incomingmessages.Handlers]
 	// sessionSubscriptions answers /sessions/{id}/subscriptions once its
@@ -430,6 +434,7 @@ func (s *Server) routes() {
 	s.registerLoginAndStoreProxyRoutes()
 	s.registerPredictionStoreRoutes()
 	s.registerSessionReviewRoutes()
+	s.registerOrchestratorRoutes()
 	s.registerIncomingMessagesRoutes()
 	s.registerSessionSubscriptionsRoutes()
 	s.messagingRoutes.Mount(s.mux)

@@ -164,6 +164,7 @@ func (s *Server) composeServices() {
 		Store:           s.store,
 		Server:          s,
 		SessionStarters: s.login,
+		Orchestrator:    orchestratorForPeers{server: s},
 	}}
 	s.operationRoutes = &operationroutes.Service{Dependencies: operationroutes.Dependencies{
 		GrantChecker:   s.grantChecker,

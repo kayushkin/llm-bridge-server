@@ -60,6 +60,7 @@ func NewRegistry(dependencies Dependencies) (*backgroundwork.Registry, error) {
 	tasks := append(scheduledTasks(dependencies), dependencies.WorkerProgramTasks...)
 	tasks = append(tasks, continuousTasks(dependencies)...)
 	tasks = append(tasks, dependencies.HarnessTasks...)
+	tasks = append(tasks, orchestratorTasks(dependencies)...)
 	registry, err := backgroundwork.NewRegistry(tasks...)
 	if err != nil {
 		return nil, err

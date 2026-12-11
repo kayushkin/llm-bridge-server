@@ -24,6 +24,7 @@ var StandalonePortsByStore = map[string]string{
 	"kanban-store":                       "8305",
 	"repo-store":                         "8306",
 	"bundle-store":                       "8307",
+	"orchestrator":                       "8310",
 	"prediction-store":                   "8313",
 	"principal-store":                    "8314",
 	"grant-store":                        "8315",
