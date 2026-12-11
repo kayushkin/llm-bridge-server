@@ -74,7 +74,17 @@ type Task struct {
 	DefaultEnabled    bool
 	DefaultTimeout    time.Duration
 	RecognizesCommand func(command string) bool
-	Run               func(ctx context.Context) (output string, err error)
+	// MergesMatchingJobs: every switched-on shell job RecognizesCommand
+	// matches becomes this one task's job at once, the first by id kept and
+	// the others switched off. For a task whose settings hold a list (boards,
+	// accounts) that older jobs each ran one item of. It needs
+	// SeedFromAdoptedCommands, which keeps every job's item.
+	MergesMatchingJobs bool
+	// SeedFromAdoptedCommands, when set, stores what the task keeps of the
+	// shell jobs it takes over (the arguments their commands passed) before
+	// the adoption commits. An error leaves every job as it was.
+	SeedFromAdoptedCommands func(commands []string) error
+	Run                     func(ctx context.Context) (output string, err error)
 	// FormerKeys are keys the task had before it was renamed. A built-in job
 	// that names one of them, while no job names Key, becomes the task's job
 	// at start, keeping its id, schedule, switch and runs.
@@ -139,9 +149,12 @@ func (registry *Registry) add(task Task) error {
 		if task.SwitchedBy != "" || task.EnabledSettingKey != "" || task.AppliesAtRestart {
 			return fmt.Errorf("background work: scheduled task %q is switched by its job, not a setting", task.Key)
 		}
+		if task.MergesMatchingJobs && task.SeedFromAdoptedCommands == nil {
+			return fmt.Errorf("background work: scheduled task %q merges the jobs it takes over, so it needs SeedFromAdoptedCommands to keep what each ran", task.Key)
+		}
 	case KindContinuous:
-		if task.Run != nil || task.DefaultSchedule != "" || task.RecognizesCommand != nil || len(task.FormerKeys) > 0 {
-			return fmt.Errorf("background work: continuous task %q has no job, so no schedule, Run or RecognizesCommand", task.Key)
+		if task.Run != nil || task.DefaultSchedule != "" || task.RecognizesCommand != nil || len(task.FormerKeys) > 0 || task.MergesMatchingJobs || task.SeedFromAdoptedCommands != nil {
+			return fmt.Errorf("background work: continuous task %q has no job, so no schedule, Run, RecognizesCommand, former keys or adoption", task.Key)
 		}
 		switch task.SwitchedBy {
 		case SwitchedBySetting, SwitchedByModelRole:

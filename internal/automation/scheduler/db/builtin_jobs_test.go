@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ func scanDefaults() BuiltinJobDefaults {
 }
 
 func recognizesFilesScan(command string) bool { return strings.Contains(command, "/files/scan") }
+
+var adoptsFilesScan = ShellJobAdoption{Recognizes: recognizesFilesScan}
 
 func createShellJob(t *testing.T, store *Store, name, command string, enabled bool) *Job {
 	t.Helper()
@@ -31,7 +34,7 @@ func TestEnsureBuiltinJobCreatesTheJobOnceWhenNoShellJobRunsTheTask(t *testing.T
 	store := testStore(t)
 	createShellJob(t, store, "unrelated", "echo hello", true)
 
-	outcome, err := store.EnsureBuiltinJob(scanDefaults(), recognizesFilesScan)
+	outcome, err := store.EnsureBuiltinJob(scanDefaults(), adoptsFilesScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +48,7 @@ func TestEnsureBuiltinJobCreatesTheJobOnceWhenNoShellJobRunsTheTask(t *testing.T
 		t.Fatalf("created %+v", job)
 	}
 
-	again, err := store.EnsureBuiltinJob(scanDefaults(), recognizesFilesScan)
+	again, err := store.EnsureBuiltinJob(scanDefaults(), adoptsFilesScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +84,7 @@ func TestEnsureBuiltinJobAdoptsTheOneShellJobThatRunsTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	outcome, err := store.EnsureBuiltinJob(scanDefaults(), recognizesFilesScan)
+	outcome, err := store.EnsureBuiltinJob(scanDefaults(), adoptsFilesScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +115,7 @@ func TestEnsureBuiltinJobAdoptsTheOneShellJobThatRunsTheTask(t *testing.T) {
 	if len(runs) != 1 || runs[0].ID != run.ID {
 		t.Errorf("runs %+v, want the shell job's run kept", runs)
 	}
-	if again, err := store.EnsureBuiltinJob(scanDefaults(), recognizesFilesScan); err != nil {
+	if again, err := store.EnsureBuiltinJob(scanDefaults(), adoptsFilesScan); err != nil {
 		t.Fatal(err)
 	} else if _, isFound := again.(BuiltinJobFound); !isFound {
 		t.Errorf("second start: got %#v, want found", again)
@@ -126,7 +129,7 @@ func TestEnsureBuiltinJobConvertsNothingWhenSeveralShellJobsRunTheTask(t *testin
 	first := createShellJob(t, store, "scan", "curl -X POST localhost:8160/files/scan", true)
 	second := createShellJob(t, store, "scan again", "curl -sfS -X POST http://127.0.0.1:8160/files/scan", true)
 
-	outcome, err := store.EnsureBuiltinJob(scanDefaults(), recognizesFilesScan)
+	outcome, err := store.EnsureBuiltinJob(scanDefaults(), adoptsFilesScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +155,7 @@ func TestEnsureBuiltinJobConvertsNothingWhenSeveralShellJobsRunTheTask(t *testin
 	if err := store.UpdateJob(first.ID, JobPatch{Enabled: &off}); err != nil {
 		t.Fatal(err)
 	}
-	outcome, err = store.EnsureBuiltinJob(scanDefaults(), recognizesFilesScan)
+	outcome, err = store.EnsureBuiltinJob(scanDefaults(), adoptsFilesScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +170,8 @@ func TestShellJobsToAdoptLooksOnlyAtShellJobs(t *testing.T) {
 		{ID: 2, Type: "shell", Command: "/files/scan", Enabled: false},
 		{ID: 3, Type: JobTypeBuiltin, BuiltinTask: "prompt_file_scan", Enabled: true},
 	}
-	matching := ShellJobsToAdopt(jobs, recognizesFilesScan)
-	if len(matching) != 1 || matching[0].ID != 2 {
+	matching, ambiguous := ShellJobsToAdopt(jobs, adoptsFilesScan)
+	if ambiguous || len(matching) != 1 || matching[0].ID != 2 {
 		t.Fatalf("got %+v, want job 2 alone, though it is off", matching)
 	}
 }
@@ -181,7 +184,7 @@ func TestEnsureBuiltinJobTakesOverTheJobOfARenamedTask(t *testing.T) {
 	store := testStore(t)
 	former, err := store.EnsureBuiltinJob(BuiltinJobDefaults{
 		Task: "tool_update", Name: "Tool update", Description: "Updates two tools.", Schedule: "15 4 * * *", Enabled: true, TimeoutSeconds: 600,
-	}, func(string) bool { return false })
+	}, ShellJobAdoption{Recognizes: func(string) bool { return false }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +205,7 @@ func TestEnsureBuiltinJobTakesOverTheJobOfARenamedTask(t *testing.T) {
 		Task: "first_tool_update", Name: "Update the first tool", Description: "Updates the first tool.",
 		Schedule: "0 1 * * *", Enabled: true, TimeoutSeconds: 300, FormerTasks: []string{"tool_update"},
 	}
-	outcome, err := store.EnsureBuiltinJob(renamedDefaults, func(string) bool { return false })
+	outcome, err := store.EnsureBuiltinJob(renamedDefaults, ShellJobAdoption{Recognizes: func(string) bool { return false }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,11 +229,103 @@ func TestEnsureBuiltinJobTakesOverTheJobOfARenamedTask(t *testing.T) {
 		t.Fatalf("runs after the rename: %+v, want run %d kept", runs, run.ID)
 	}
 
-	again, err := store.EnsureBuiltinJob(renamedDefaults, func(string) bool { return false })
+	again, err := store.EnsureBuiltinJob(renamedDefaults, ShellJobAdoption{Recognizes: func(string) bool { return false }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if found, isFound := again.(BuiltinJobFound); !isFound || found.Job.ID != job.ID {
 		t.Fatalf("second start: got %#v, want job %d found", again, job.ID)
+	}
+}
+
+func boardOfCommand(command string) string {
+	_, board, _ := strings.Cut(command, "-board ")
+	return board
+}
+
+// A task that merges takes every switched-on job running its command: the
+// first by id becomes its job, keeps its schedule and gets the sum of the
+// timeouts, and the others are switched off with a note. A job left off stays
+// as it was. The seed sees every taken command before anything is written.
+func TestEnsureBuiltinJobMergesTheSwitchedOnJobsOfATaskThatTakesAList(t *testing.T) {
+	store := testStore(t)
+	first := createShellJob(t, store, "curate a", "curate -board a", true)
+	setAside := createShellJob(t, store, "curate b", "curate -board b", false)
+	second := createShellJob(t, store, "curate c", "curate -board c", true)
+	createShellJob(t, store, "unrelated", "echo hello", true)
+
+	var seeded []string
+	adoption := ShellJobAdoption{
+		Recognizes:         func(command string) bool { return strings.HasPrefix(command, "curate ") },
+		MergesMatchingJobs: true,
+		Seed: func(commands []string) error {
+			for _, command := range commands {
+				seeded = append(seeded, boardOfCommand(command))
+			}
+			return nil
+		},
+	}
+	outcome, err := store.EnsureBuiltinJob(scanDefaults(), adoption)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, isMerged := outcome.(BuiltinJobMerged)
+	if !isMerged {
+		t.Fatalf("got %#v, want the jobs merged", outcome)
+	}
+	if merged.Job.ID != first.ID || !reflect.DeepEqual(merged.SwitchedOffJobIDs, []int64{second.ID}) ||
+		!reflect.DeepEqual(merged.FormerCommands, []string{"curate -board a", "curate -board c"}) {
+		t.Fatalf("merged %+v", merged)
+	}
+	if !reflect.DeepEqual(seeded, []string{"a", "c"}) {
+		t.Fatalf("seeded %v, want the boards of the two switched-on jobs", seeded)
+	}
+	kept, err := store.GetJob(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Type != JobTypeBuiltin || kept.BuiltinTask != "prompt_file_scan" || kept.TimeoutSecs != 180 || !kept.Enabled ||
+		kept.Schedule != "0 3 * * *" || !strings.Contains(kept.Description, "curate -board c") {
+		t.Fatalf("kept job %+v", kept)
+	}
+	switchedOff, err := store.GetJob(second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if switchedOff.Enabled || switchedOff.Type != "shell" || switchedOff.Command != "curate -board c" ||
+		!strings.Contains(switchedOff.Description, "built-in job") {
+		t.Fatalf("switched-off job %+v", switchedOff)
+	}
+	untouched, err := store.GetJob(setAside.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if untouched.Enabled || untouched.Type != "shell" || untouched.Description != "" {
+		t.Fatalf("the job that was off changed: %+v", untouched)
+	}
+}
+
+// A seed that refuses the commands writes nothing: the shell job stays a
+// shell job and no job is created.
+func TestEnsureBuiltinJobWritesNothingWhenTheSeedRefuses(t *testing.T) {
+	store := testStore(t)
+	job := createShellJob(t, store, "scan", "curl -X POST localhost:8160/files/scan?unknown=1", true)
+	refusal := errors.New("unknown argument")
+	adoption := ShellJobAdoption{Recognizes: recognizesFilesScan, Seed: func([]string) error { return refusal }}
+
+	outcome, err := store.EnsureBuiltinJob(scanDefaults(), adoption)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, isRefused := outcome.(BuiltinJobSeedRefused)
+	if !isRefused || !errors.Is(refused.Err, refusal) || !reflect.DeepEqual(refused.MatchingJobIDs, []int64{job.ID}) {
+		t.Fatalf("got %#v, want the seed's refusal", outcome)
+	}
+	jobs, err := store.ListJobs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].Type != "shell" || jobs[0].Command != job.Command {
+		t.Fatalf("jobs after a refused seed: %+v", jobs)
 	}
 }

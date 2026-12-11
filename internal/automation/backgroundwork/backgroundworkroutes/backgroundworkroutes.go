@@ -307,14 +307,20 @@ func (routes *Routes) scheduledTaskProblems(task backgroundwork.Task, jobByTask 
 	if _, found := jobByTask[task.Key]; found {
 		return problems
 	}
-	matching := schedulerdb.ShellJobsToAdopt(jobs, task.RecognizesCommand)
-	if len(matching) > 1 {
-		ids := make([]string, len(matching))
-		for index, job := range matching {
-			ids[index] = fmt.Sprintf("%d", job.ID)
-		}
+	matching, ambiguous := schedulerdb.ShellJobsToAdopt(jobs, schedulerdb.ShellJobAdoption{
+		Recognizes: task.RecognizesCommand, MergesMatchingJobs: task.MergesMatchingJobs,
+	})
+	ids := make([]string, len(matching))
+	for index, job := range matching {
+		ids[index] = fmt.Sprintf("%d", job.ID)
+	}
+	if ambiguous {
 		return append(problems, fmt.Sprintf("This task has no job: shell jobs %s all do its work, so the server converted none. "+
 			"Delete or switch off all but one, then restart the server, which converts the one left.", strings.Join(ids, ", ")))
+	}
+	if len(matching) > 0 {
+		return append(problems, fmt.Sprintf("This task has no job: shell jobs %s do its work, and the server takes them over when it starts, "+
+			"unless it cannot keep the arguments they pass, which its log names as an ERROR.", strings.Join(ids, ", ")))
 	}
 	return append(problems, "This task has no job yet; the server makes it when it starts.")
 }
