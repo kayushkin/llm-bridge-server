@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { JobView, RunView, TaskView, View } from '@kayushkin/background-work-types'
+import type { HarnessView, JobView, PrincipalView, RunView, TaskView, View } from '@kayushkin/background-work-types'
 import type { ServiceSetting } from '@kayushkin/llm-bridge-types'
 import type { Run } from '@kayushkin/scheduler-types'
 import { useBridgeConfig } from '../context'
 import { bridgePageAvailableWithoutShellFlags } from '../pageAvailability'
 import {
-  ALWAYS_ON_TEXT, BACKGROUND_WORK_NOT_SERVED_TEXT, appliesAtRestartText, backgroundWorkGroupLabel,
-  backgroundWorkHasRunningRun, backgroundWorkSections, backgroundWorkSummary, descriptionLead, fetchBackgroundWork,
-  fetchNewestRun, heldUntil, jobRunNowWrite, jobScheduleWrite, jobWritesUnavailableReason, lastRunText,
-  modelRoleSwitchOptions, relativeTimeText, roleSwitchWrite, rowSettingsOf, runOutputText, scheduleDraftChanged,
-  sendBackgroundWorkWrite, settingLockedReason, settingWrite, switchWrite, taskKindText, taskProblemText,
-  taskSwitchLockedReason, taskSwitchOf, type BackgroundWorkWrite, type TaskSwitch,
+  ALWAYS_ON_TEXT, BACKGROUND_WORK_NOT_SERVED_TEXT, OPEN_TASKS_STORAGE_KEY, appliesAtRestartText,
+  backgroundWorkGroupLabel, backgroundWorkHasRunningRun, backgroundWorkSections, backgroundWorkSummary, fetchBackgroundWork,
+  fetchNewestRun, groupIsPerHarness, harnessSubsectionsOf, harnessVersionState, heldUntil, installedVersionText,
+  jobRunNowWrite, jobScheduleWrite, jobWritesUnavailableReason, lastRunText, modelRoleSwitchOptions, newestVersionText, noRunText,
+  openTaskKeysStillListed, parseOpenTaskKeys, principalOptionsOf, relativeTimeText, roleSwitchWrite, rowSettingsOf,
+  runOutputText, scheduleDraftChanged, sendBackgroundWorkWrite, settingLockedReason, settingWrite, switchWrite,
+  taskAnchorId, taskKeyOfHash, taskKindText, taskPrincipalWrite, taskProblemText, taskSwitchLockedReason, taskSwitchOf,
+  tasksSummary, withTaskOpen, type BackgroundWorkWrite, type HarnessSubsection, type TaskSwitch,
 } from '../backgroundWork'
 import { isModelRoleSetting, roleOptions } from '../modelRoles'
 import { jobRunTone } from '../referenceStickers'
@@ -25,7 +27,7 @@ const RUNNING_RUN_REREAD_MILLISECONDS = 5_000
 /** How often the "in 55m" and "3h ago" words move on. */
 const CLOCK_TICK_MILLISECONDS = 30_000
 
-/** One write from a row: sends it, then the page reads GET /background-work
+/** One write from a card: sends it, then the page reads GET /background-work
  *  again, and answers the server's refusal or null. */
 type SendWrite = (write: BackgroundWorkWrite) => Promise<string | null>
 
@@ -36,13 +38,25 @@ function absoluteTimeText(iso: string): string {
   return Number.isNaN(time) ? iso : absoluteTimeFormat.format(new Date(time))
 }
 
+function storedOpenTaskKeys(): string[] {
+  return typeof localStorage === 'undefined' ? [] : parseOpenTaskKeys(localStorage.getItem(OPEN_TASKS_STORAGE_KEY))
+}
+
+function currentHash(): string {
+  return typeof window === 'undefined' ? '' : window.location.hash
+}
+
 /** Background work: everything this server does on its own, from its
- *  `GET /background-work`. A section per group, a row per task with its
- *  switch, a scheduled task's schedule, next run, newest run and output, and
- *  the settings it reads, model roles among them. Every write goes to the
- *  record that owns it — the scheduler's job, or the bridge's setting — and
- *  the page then reads the route again and draws what the server answers.
- *  Rules in `src/backgroundWork.ts`. */
+ *  `GET /background-work`. A section per group; in the Harnesses group, the
+ *  work of the whole group and then a part per harness, headed by its
+ *  program's installed version and the newest release its updater saw. Each
+ *  task is a card, closed until opened: closed, it shows its title, its
+ *  problem, its newest run and its switch; open, its description, role
+ *  pickers, the principal it acts as, its job and the settings it reads. This
+ *  browser keeps which cards are open, and `#task-<key>` in the address opens
+ *  one. Every write goes to the record that owns it, and the page then reads
+ *  the route again and draws what the server answers. Rules in
+ *  `src/backgroundWork.ts`. */
 export function BridgeBackgroundWork() {
   const config = useBridgeConfig()
   const { fetch: apiFetch, basePath, routes } = config
@@ -52,6 +66,9 @@ export function BridgeBackgroundWork() {
   const [readError, setReadError] = useState<string | null>(null)
   const [reading, setReading] = useState(true)
   const [now, setNow] = useState(() => Date.now())
+  const [openKeys, setOpenKeys] = useState<string[]>(storedOpenTaskKeys)
+  const [hashKey, setHashKey] = useState<string | null>(() => taskKeyOfHash(currentHash()))
+  const scrolledToHash = useRef<string | null>(null)
   const { state: roles } = useModelStoreRoles()
 
   const reload = useCallback(async () => {
@@ -68,7 +85,7 @@ export function BridgeBackgroundWork() {
       setNotServed(true)
       setReadError(null)
     } else {
-      // Keep the rows last read, so a failed re-read after a write does not
+      // Keep the cards last read, so a failed re-read after a write does not
       // empty the page; the error says they may be out of date.
       setReadError(answer.error)
     }
@@ -80,6 +97,26 @@ export function BridgeBackgroundWork() {
     const timer = setInterval(() => setNow(Date.now()), CLOCK_TICK_MILLISECONDS)
     return () => clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    const onHashChange = () => setHashKey(taskKeyOfHash(currentHash()))
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+
+  // A card the address names opens, once per naming, and comes into view.
+  useEffect(() => {
+    if (!view || hashKey === null || scrolledToHash.current === hashKey) return
+    if (!view.tasks.some(task => task.key === hashKey)) return
+    scrolledToHash.current = hashKey
+    setOpenKeys(open => withTaskOpen(open, hashKey, true))
+    requestAnimationFrame(() => document.getElementById(taskAnchorId(hashKey))?.scrollIntoView({ block: 'start' }))
+  }, [view, hashKey])
+
+  useEffect(() => {
+    if (!view) return
+    localStorage.setItem(OPEN_TASKS_STORAGE_KEY, JSON.stringify(openTaskKeysStillListed(openKeys, view)))
+  }, [openKeys, view])
 
   const runRunning = view !== null && backgroundWorkHasRunningRun(view)
   useEffect(() => {
@@ -94,26 +131,41 @@ export function BridgeBackgroundWork() {
     return result.ok ? null : result.error
   }, [apiFetch, reload])
 
+  const cardProps = (task: TaskView): BackgroundWorkTaskCardProps => ({
+    task, roles, now, send, principalChoices: view?.principal_choices ?? [],
+    open: openKeys.includes(task.key),
+    onToggle: () => setOpenKeys(open => withTaskOpen(open, task.key, !open.includes(task.key))),
+  })
+  const anyOpen = view !== null && view.tasks.some(task => openKeys.includes(task.key))
+
   return (
     <div className="bh-container bss-sections bbw-page">
-      <header>
+      <header className="bbw-header">
         <h2 className="bh-title">Background work</h2>
         <p className="bh-subtitle">
-          Everything this server does on its own: jobs it runs on a schedule, and passes that run inside it. Switch each one
-          on or off, change a job&apos;s schedule or run it now, and choose the model role a task calls. After every change
-          the page shows what the server answers.
-          {modelsPage && <> A model role names an ordered list of models; <Link className="bbw-models-link" to={modelsPage}>the Models page</Link> changes which models each role holds.</>}
+          Everything this server does on its own: jobs it runs on a schedule, and work that runs inside it. Open a card to
+          change its schedule, run it now, see its output or choose the model role it calls. After every change the page
+          shows what the server answers.
+          {modelsPage && <> <Link className="bbw-models-link" to={modelsPage}>The Models page</Link> changes which models each role holds.</>}
         </p>
         <div className="bbw-toolbar">
-          {view && <span className="bss-help">{backgroundWorkSummary(view)}</span>}
-          <button type="button" className="bp-cancel" disabled={reading} onClick={() => { void reload() }}>
-            {reading ? 'Reading…' : 'Refresh'}
-          </button>
+          {view && <span className="bbw-summary">{backgroundWorkSummary(view)}</span>}
+          <span className="bbw-toolbar-actions">
+            {view && view.tasks.length > 0 && (
+              <>
+                <button type="button" className="bp-cancel" onClick={() => setOpenKeys(view.tasks.map(task => task.key))}>Open all</button>
+                <button type="button" className="bp-cancel" disabled={!anyOpen} onClick={() => setOpenKeys([])}>Close all</button>
+              </>
+            )}
+            <button type="button" className="bp-cancel" disabled={reading} onClick={() => { void reload() }}>
+              {reading ? 'Reading…' : 'Refresh'}
+            </button>
+          </span>
         </div>
       </header>
       {readError && (
         <div className="bridge-error bss-error">
-          {view ? `Could not read the background work again, so the rows below may be out of date. ${readError}` : readError}
+          {view ? `Could not read the background work again, so the cards below may be out of date. ${readError}` : readError}
         </div>
       )}
       {notServed && <p className="bss-help">{BACKGROUND_WORK_NOT_SERVED_TEXT}</p>}
@@ -121,12 +173,22 @@ export function BridgeBackgroundWork() {
       {view && view.tasks.length === 0 && <p className="bss-help">The server lists no background work.</p>}
       {view && backgroundWorkSections(view).map(section => {
         const label = backgroundWorkGroupLabel(section.group)
+        const perHarness = groupIsPerHarness(section.group)
+        const parts = harnessSubsectionsOf(section.tasks, view.harnesses ?? [])
         return (
-          <SettingsSection key={section.group} id={`background-work:${section.group}`} title={label ?? section.group} scope="global"
+          <SettingsSection key={section.group} id={`background-work:${section.group}`} title={label ?? section.group}
+            scope={perHarness ? 'harness' : 'global'} help={tasksSummary(section.tasks)}
             badges={label === null ? <span className="bh-flag bh-flag-warn" {...tooltip('The server sent a group this page has no name for; it is shown by its key.')}>unnamed group</span> : undefined}>
-            <ul className="bh-list">
-              {section.tasks.map(task => <BackgroundWorkTaskRow key={task.key} task={task} roles={roles} now={now} send={send} />)}
-            </ul>
+            {parts.groupWide.length > 0 && (
+              <ul className="bbw-cards">
+                {parts.groupWide.map(task => <BackgroundWorkTaskCard key={task.key} {...cardProps(task)} />)}
+              </ul>
+            )}
+            {parts.harnesses.map(part => (
+              <HarnessPart key={part.harness} part={part} now={now}>
+                {part.tasks.map(task => <BackgroundWorkTaskCard key={task.key} {...cardProps(task)} />)}
+              </HarnessPart>
+            ))}
           </SettingsSection>
         )
       })}
@@ -134,28 +196,74 @@ export function BridgeBackgroundWork() {
   )
 }
 
-/** One task: its switch, title and flags, its problem, its description, its
- *  role pickers, its job and the settings it reads. Exported for the render
- *  check. */
-export function BackgroundWorkTaskRow({ task, roles, now, send }: { task: TaskView; roles: ModelStoreRolesState; now: number; send: SendWrite }) {
+/** One harness's part of a group: a head with its name and its program's
+ *  versions, then its cards. Exported for the render check. */
+export function HarnessPart({ part, now, children }: { part: HarnessSubsection; now: number; children: ReactNode }) {
+  const head: HarnessView = part.head ?? { harness: part.harness, label: part.harness }
+  const state = harnessVersionState(head)
+  const newest = newestVersionText(head, now)
+  const style = head.tint ? { '--bbw-harness-tint': head.tint } as CSSProperties : undefined
+  return (
+    <section className="bbw-harness" data-harness={part.harness} data-version-state={state} style={style}>
+      <header className="bbw-harness-head">
+        <span className="bbw-harness-name">
+          {head.emoji && <span className="bbw-harness-emoji" aria-hidden="true">{head.emoji}</span>}
+          <h4 className="bbw-harness-label">{head.label}</h4>
+        </span>
+        <span className="bbw-harness-versions">
+          <span className={`bbw-version ${head.installed_version_error ? 'bbw-version-error' : ''}`}
+            {...tooltip(head.installed_version_error
+              ? `${head.program} --version failed: ${head.installed_version_error}`
+              : head.installed_version_read_at ? `Read ${absoluteTimeText(head.installed_version_read_at)}` : null)}>
+            {installedVersionText(head)}
+          </span>
+          {newest && (
+            <span className="bbw-version bbw-version-newest" {...tooltip(head.newest_version_checked_at ? `The updater last checked ${absoluteTimeText(head.newest_version_checked_at)}` : null)}>
+              {newest}
+            </span>
+          )}
+          {state === 'behind' && <span className="bbw-flag bbw-flag-warn">behind</span>}
+          {state === 'current' && <span className="bbw-flag bbw-flag-good">up to date</span>}
+        </span>
+      </header>
+      <ul className="bbw-cards">{children}</ul>
+    </section>
+  )
+}
+
+export interface BackgroundWorkTaskCardProps {
+  task: TaskView
+  roles: ModelStoreRolesState
+  now: number
+  send: SendWrite
+  principalChoices: PrincipalView[]
+  open: boolean
+  onToggle: () => void
+}
+
+/** One task as a card. Closed: its title, a problem or hold, its newest run
+ *  and its switch. Open: its description, problem, role pickers, the
+ *  principal it acts as, its job and the settings it reads. Exported for the
+ *  render check. */
+export function BackgroundWorkTaskCard({ task, roles, now, send, principalChoices, open, onToggle }: BackgroundWorkTaskCardProps) {
   const config = useBridgeConfig()
   const { basePath, schedulerBasePath, routes } = config
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [wholeDescription, setWholeDescription] = useState(false)
   const [outputOpen, setOutputOpen] = useState(false)
 
   const taskSwitch = taskSwitchOf(task)
   const switchLocked = taskSwitchLockedReason(taskSwitch, schedulerBasePath)
   const problem = taskProblemText(task)
   const restart = appliesAtRestartText(task)
-  const { lead, more } = descriptionLead(task.description)
   const settings = rowSettingsOf(task)
   const roleSettings = settings.filter(isModelRoleSetting)
   const otherSettings = settings.filter(setting => !isModelRoleSetting(setting))
   const modelsPage = bridgePageAvailableWithoutShellFlags('models', config) ? routes.models : ''
   const job = task.job ?? null
   const held = job ? heldUntil(job, now) : null
+  const lastRun = task.last_run ?? null
+  const bodyId = `${taskAnchorId(task.key)}-body`
 
   const write = async (pending: BackgroundWorkWrite | null) => {
     if (!pending) return
@@ -167,53 +275,98 @@ export function BackgroundWorkTaskRow({ task, roles, now, send }: { task: TaskVi
   const saveSetting = (key: string, value: string) => send(settingWrite(basePath, key, value))
 
   return (
-    <li className={`bh-row bbw-task ${task.enabled ? '' : 'bbw-task-off'}`} data-task-key={task.key} data-enabled={task.enabled ? 'true' : 'false'}>
-      <div className="bh-row-head">
+    <li id={taskAnchorId(task.key)}
+      className={['bbw-card', open ? 'bbw-card-open' : '', task.enabled ? '' : 'bbw-card-off', problem ? 'bbw-card-problem' : ''].filter(Boolean).join(' ')}
+      data-task-key={task.key} data-enabled={task.enabled ? 'true' : 'false'} data-open={open ? 'true' : 'false'}>
+      <div className="bbw-card-head">
+        <button type="button" className="bbw-card-toggle" aria-expanded={open} aria-controls={open ? bodyId : undefined} onClick={onToggle}>
+          <span className="bbw-chevron" aria-hidden="true" />
+          <span className="bbw-card-title">{task.title}</span>
+        </button>
+        <span className="bbw-card-facts">
+          {problem && <span className="bbw-flag bbw-flag-problem" {...tooltip(problem)}>problem</span>}
+          {held && <span className="bbw-flag bbw-flag-warn" {...tooltip(`Held until ${absoluteTimeText(held)}`)}>held</span>}
+          {restart && <span className="bbw-flag bbw-flag-warn" {...tooltip(restart)}>at restart</span>}
+          {lastRun
+            ? (
+              <span className={`bbw-run bbw-run-${jobRunTone(lastRun.status)}`} {...tooltip(lastRunTooltip(lastRun))}>
+                {lastRunText(lastRun, now)}
+              </span>
+            )
+            : <span className="bbw-card-kind">{noRunText(task)}</span>}
+        </span>
         <SwitchHead taskSwitch={taskSwitch} title={task.title} locked={switchLocked} busy={busy}
           onSwitch={on => { void write(switchWrite(taskSwitch, on, { basePath, schedulerBasePath })) }} />
-        <span className="bh-event">{task.title}</span>
-        <span className="bh-flag">{taskKindText(task)}</span>
-        {held && <span className="bh-flag bh-flag-warn">held until {absoluteTimeText(held)}</span>}
-        {restart && <span className="bh-flag bh-flag-warn">{restart}</span>}
       </div>
-      {problem && <div className="bbw-problem" role="alert"><strong>Problem:</strong> {problem}</div>}
-      <p className="bss-help bbw-description">
-        {wholeDescription ? task.description.trim() : lead}
-        {more && (
-          <button type="button" className="bbw-more" aria-expanded={wholeDescription} onClick={() => setWholeDescription(v => !v)}>
-            {wholeDescription ? 'less' : 'more'}
-          </button>
-        )}
-      </p>
-      <SwitchNote taskSwitch={taskSwitch} locked={switchLocked} />
-      {taskSwitch.control === 'model_role' && (
-        <RolePicker setting={taskSwitch.setting} offersOff roles={roles} busy={busy} modelsPage={modelsPage}
-          onPick={role => { void write(roleSwitchWrite(basePath, taskSwitch.setting, role)) }} />
+      {open && (
+        <div className="bbw-card-body" id={bodyId}>
+          {problem && <div className="bbw-problem" role="alert"><strong>Problem:</strong> {problem}</div>}
+          <p className="bbw-description">{task.description.trim()}</p>
+          <p className="bbw-facts-line">
+            <span className="bh-flag">{taskKindText(task)}</span>
+            {held && <span className="bh-flag bh-flag-warn">held until {absoluteTimeText(held)}</span>}
+            {restart && <span className="bh-flag bh-flag-warn">{restart}</span>}
+          </p>
+          <SwitchNote taskSwitch={taskSwitch} locked={switchLocked} />
+          {taskSwitch.control === 'model_role' && (
+            <RolePicker setting={taskSwitch.setting} offersOff roles={roles} busy={busy} modelsPage={modelsPage}
+              onPick={role => { void write(roleSwitchWrite(basePath, taskSwitch.setting, role)) }} />
+          )}
+          {roleSettings.map(setting => (
+            <RolePicker key={setting.key} setting={setting} offersOff={false} roles={roles} busy={busy} modelsPage={modelsPage}
+              onPick={role => { void write(settingWrite(basePath, setting.key, role)) }} />
+          ))}
+          {task.acts_as_principal && (
+            <PrincipalPicker task={task} choices={principalChoices} busy={busy}
+              onPick={principalId => { void write(taskPrincipalWrite(basePath, task.key, principalId)) }} />
+          )}
+          {job && (
+            <JobLine job={job} lastRun={lastRun} now={now} busy={busy} outputOpen={outputOpen}
+              onToggleOutput={() => setOutputOpen(v => !v)}
+              onRunNow={() => { void write(jobRunNowWrite(schedulerBasePath, job.id)) }}
+              onSaveSchedule={schedule => write(jobScheduleWrite(schedulerBasePath, job.id, schedule))} />
+          )}
+          {job && outputOpen && (
+            <NewestRunOutput jobId={job.id} lastRunId={lastRun?.id ?? null} lastRunFinished={lastRun?.finished_at ?? null} />
+          )}
+          {otherSettings.length > 0 && (
+            <ul className="bh-list bbw-settings">
+              {otherSettings.map(setting => <ServiceSettingRow key={setting.key} setting={setting} roles={roles} onSave={saveSetting} />)}
+            </ul>
+          )}
+        </div>
       )}
-      {roleSettings.map(setting => (
-        <RolePicker key={setting.key} setting={setting} offersOff={false} roles={roles} busy={busy} modelsPage={modelsPage}
-          onPick={role => { void write(settingWrite(basePath, setting.key, role)) }} />
-      ))}
-      {job && (
-        <JobLine job={job} lastRun={task.last_run ?? null} now={now} busy={busy} outputOpen={outputOpen}
-          onToggleOutput={() => setOutputOpen(v => !v)}
-          onRunNow={() => { void write(jobRunNowWrite(schedulerBasePath, job.id)) }}
-          onSaveSchedule={schedule => write(jobScheduleWrite(schedulerBasePath, job.id, schedule))} />
-      )}
-      {job && outputOpen && (
-        <NewestRunOutput jobId={job.id} lastRunId={task.last_run?.id ?? null} lastRunFinished={task.last_run?.finished_at ?? null} />
-      )}
-      {otherSettings.length > 0 && (
-        <ul className="bh-list bbw-settings">
-          {otherSettings.map(setting => <ServiceSettingRow key={setting.key} setting={setting} roles={roles} onSave={saveSetting} />)}
-        </ul>
-      )}
-      {error && <div className="bridge-error bss-error">{error}</div>}
+      {error && <div className="bridge-error bss-error bbw-card-error">{error}</div>}
     </li>
   )
 }
 
-/** The front of a row: an on/off switch for a job or a boolean setting, or
+function lastRunTooltip(run: RunView): string {
+  return `Run ${run.id}, started ${absoluteTimeText(run.started_at)}${run.finished_at ? `, finished ${absoluteTimeText(run.finished_at)}` : ''}`
+}
+
+/** The principal a worker task acts as, and a picker of the principals it may
+ *  act as instead; a pick takes effect from the task's next run. */
+function PrincipalPicker({ task, choices, busy, onPick }: {
+  task: TaskView
+  choices: PrincipalView[]
+  busy: boolean
+  onPick: (principalId: string) => void
+}) {
+  const options = principalOptionsOf(task, choices)
+  return (
+    <div className="bbw-line bbw-principal" data-principal-id={task.principal?.id ?? ''}>
+      <span className="bbw-role-label" {...tooltip('Each run carries a token for this service principal, so the run can do only what grant-store gives it. A change applies from the next run.')}>Acts as</span>
+      <select aria-label={`The principal ${task.title} acts as`} value={task.principal?.id ?? ''} disabled={busy || choices.length === 0}
+        onChange={e => onPick(e.target.value)}>
+        {options.map(option => <option key={option.id} value={option.id} disabled={option.disabled}>{option.label}</option>)}
+      </select>
+      {choices.length === 0 && <span className="bss-help">No principal holds service principal tokens, so there is nothing to pick.</span>}
+    </div>
+  )
+}
+
+/** The end of a card's head: an on/off switch for a job or a boolean setting, or
  *  the task's state in a word when its switch is a role picker, it cannot be
  *  switched, or the page cannot switch it. */
 function SwitchHead({ taskSwitch, title, locked, busy, onSwitch }: {
@@ -326,7 +479,7 @@ function JobLine({ job, lastRun, now, busy, outputOpen, onToggleOutput, onRunNow
       {nextRun && job.next_run_at && <span className="bss-help" {...tooltip(absoluteTimeText(job.next_run_at))}>next run {nextRun}</span>}
       {lastRun
         ? (
-          <span className={`bbw-run bbw-run-${jobRunTone(lastRun.status)}`} {...tooltip(`Run ${lastRun.id}, started ${absoluteTimeText(lastRun.started_at)}${lastRun.finished_at ? `, finished ${absoluteTimeText(lastRun.finished_at)}` : ''}`)}>
+          <span className={`bbw-run bbw-run-${jobRunTone(lastRun.status)}`} {...tooltip(lastRunTooltip(lastRun))}>
             last run: {lastRunText(lastRun, now)}
           </span>
         )

@@ -10,12 +10,17 @@
 //   - a turn-end pass switched by its model role, on and off;
 //   - a loop that cannot be switched off;
 //   - a loop read at start whose switch is set by the environment;
-//   - a task in a group this page has no name for.
+//   - a worker task that acts as a principal, and one whose first run has
+//     not made its principal yet;
+//   - a task in a group this page has no name for;
+//   - a Harnesses group: a watcher for the whole group, then for each of
+//     three harnesses a session file switch and an updater, one harness up
+//     to date, one behind and one whose program cannot be read.
 // `backgroundWorkFixtureFetch` answers the page's reads from it, and records
 // every write without changing anything, so a test or a dev server can look
 // at what the page would send.
 
-import type { JobView, RunView, TaskView, View } from '@kayushkin/background-work-types'
+import type { HarnessView, JobView, PrincipalView, RunView, TaskView, View } from '@kayushkin/background-work-types'
 import type { ServiceSetting } from '@kayushkin/llm-bridge-types'
 import type { Run } from '@kayushkin/scheduler-types'
 import type { ModelStoreRoles } from '../../src/types-model-store'
@@ -64,9 +69,12 @@ export const TIDY_SESSIONS = task({
   })],
 })
 
+export const WORKER_PRINCIPAL: PrincipalView = { id: 'principal_000901', display_name: 'Background work: Remind about todos' }
+export const SPARE_PRINCIPAL: PrincipalView = { id: 'principal_000902', display_name: 'Spare service' }
+
 export const REMIND_ABOUT_TODOS = task({
   key: 'remind_about_todos', title: 'Remind about todos', group: 'records', kind: 'scheduled', switched_by: 'scheduler_job',
-  enabled: false,
+  enabled: false, acts_as_principal: true, principal: WORKER_PRINCIPAL,
   job: job({ id: 900002, schedule: '*/10 * * * *', enabled: false, hold_until: '2026-12-20T08:00:00Z' }),
   last_run: run({ id: 700021, status: 'error', started_at: '2026-12-09T20:00:00Z', finished_at: '2026-12-09T20:00:31Z' }),
 })
@@ -118,15 +126,81 @@ export const WATCH_CHATS = task({
   })],
 })
 
+export const REVIEW_TOOLS = task({
+  key: 'review_tools', title: 'Review new tools', group: 'models', kind: 'scheduled', switched_by: 'scheduler_job',
+  description: 'Keeps one todo listing the tools a person should look at. Switching it off leaves new tools off with nobody told.',
+  acts_as_principal: true,
+  job: job({ id: 900004, schedule: '30 8 * * *', next_run_at: '2026-12-11T08:30:00Z' }),
+})
+
 export const NEW_GROUP_TASK = task({
   key: 'count_widgets', title: 'Count widgets', group: 'widgets', kind: 'continuous', switched_by: 'always',
 })
 
+export const WATCH_OUTSIDE_SESSIONS = task({
+  key: 'watch_outside_sessions', title: 'Watch for sessions run outside the bridge', group: 'harnesses', kind: 'continuous', switched_by: 'always',
+  description: 'Every poll interval, asks the wrapper of each harness below whose session files it may read which of them changed, and brings those conversations into the session list.',
+  settings: [fixtureSetting({ key: 'outside.poll_interval', environment_variable: 'EXAMPLE_OUTSIDE_POLL_INTERVAL', value_type: 'duration', value: '10s', is_set: true, source: 'default', default_value: '10s' })],
+})
+
+function sessionFileSync(harness: string, label: string, on: boolean, problem?: string): TaskView {
+  const key = `outside.${harness}.enabled`
+  return task({
+    key: `sync_${harness}`, title: `Sync ${label} sessions run outside the bridge`, group: 'harnesses', harness, kind: 'continuous', switched_by: 'setting',
+    description: `Lets the watcher read ${label}'s session files. Off, the server reads none of them on its own.`,
+    enabled: on, enabled_setting_key: key, problem,
+    settings: [fixtureSetting({ key, environment_variable: `EXAMPLE_OUTSIDE_${harness.toUpperCase()}_ENABLED`, value_type: 'boolean', value: on ? 'true' : 'false', is_set: true, source: on ? 'default' : 'stored', default_value: 'true' })],
+  })
+}
+
+function updater(harness: string, label: string, over: Partial<TaskView>): TaskView {
+  return task({
+    key: `update_${harness}`, title: `Update ${label}`, group: 'harnesses', harness, kind: 'scheduled', switched_by: 'scheduler_job',
+    description: `Installs the newest release of ${label}'s program when the one here is older. A run fails unless the program names the newest release afterwards.`,
+    ...over,
+  })
+}
+
+export const SYNC_CLAUDE_CODE = sessionFileSync('claude_code', 'Claude Code', true)
+export const UPDATE_CLAUDE_CODE = updater('claude_code', 'Claude Code', {
+  job: job({ id: 900011, schedule: '15 4 * * *', next_run_at: '2026-12-11T04:15:00Z' }),
+  last_run: run({ id: 700111, started_at: '2026-12-10T04:15:00Z', finished_at: '2026-12-10T04:15:41Z' }),
+})
+export const SYNC_CODEX = sessionFileSync('codex', 'Codex', false)
+export const UPDATE_CODEX = updater('codex', 'Codex', {
+  job: job({ id: 900012, schedule: '20 4 * * *', next_run_at: '2026-12-11T04:20:00Z' }),
+  last_run: run({ id: 700112, status: 'error', started_at: '2026-12-10T04:20:00Z', finished_at: '2026-12-10T04:20:09Z' }),
+})
+export const SYNC_DEVIN = sessionFileSync('devin', 'Devin', true, 'llm-bridge-devin is not installed here, so the watcher skips Devin.')
+export const UPDATE_DEVIN = updater('devin', 'Devin', {
+  enabled: false, job: job({ id: 900013, schedule: '25 4 * * *', enabled: false }),
+})
+
+export const HARNESS_HEADS: HarnessView[] = [
+  {
+    harness: 'claude_code', label: 'Claude Code', emoji: '💻', tint: '#d97757', program: 'claude',
+    installed_version: '2.1.341', installed_version_read_at: '2026-12-10T11:59:30Z',
+    newest_version: '2.1.341', newest_version_checked_at: '2026-12-10T04:15:41Z',
+  },
+  {
+    harness: 'codex', label: 'Codex', emoji: '📖', tint: '#10a37f', program: 'codex',
+    installed_version: '0.177.1', installed_version_read_at: '2026-12-10T11:59:30Z',
+    newest_version: '0.178.0', newest_version_checked_at: '2026-12-10T04:20:09Z',
+  },
+  {
+    harness: 'devin', label: 'Devin', emoji: '🛰️', tint: '#2f6fed', program: 'devin',
+    installed_version_error: 'devin --version: exit status 127: bash: devin: command not found', installed_version_read_at: '2026-12-10T11:59:30Z',
+  },
+]
+
 export const backgroundWorkFixture: View = {
   tasks: [
-    NAME_SESSIONS, TRIAGE_QUESTIONS, RECORD_USAGE, FILE_SESSIONS, TIDY_SESSIONS, COPY_PROMPT_EDITS, DUMP_DATABASE,
+    NAME_SESSIONS, TRIAGE_QUESTIONS, RECORD_USAGE, REVIEW_TOOLS, FILE_SESSIONS, TIDY_SESSIONS, COPY_PROMPT_EDITS, DUMP_DATABASE,
     REMIND_ABOUT_TODOS, WATCH_CHATS, NEW_GROUP_TASK,
+    WATCH_OUTSIDE_SESSIONS, SYNC_CLAUDE_CODE, UPDATE_CLAUDE_CODE, SYNC_CODEX, UPDATE_CODEX, SYNC_DEVIN, UPDATE_DEVIN,
   ],
+  harnesses: HARNESS_HEADS,
+  principal_choices: [WORKER_PRINCIPAL, SPARE_PRINCIPAL],
 }
 
 export const NEWEST_RUN_OUTPUT: Run = {

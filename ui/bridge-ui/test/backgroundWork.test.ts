@@ -2,18 +2,21 @@ import { describe, expect, it } from 'vitest'
 import type { TaskView } from '@kayushkin/background-work-types'
 import {
   ALWAYS_ON_TEXT, APPLIES_AT_RESTART_TEXT, appliesAtRestartText, backgroundWorkGroupLabel, backgroundWorkHasRunningRun,
-  backgroundWorkSections, backgroundWorkSummary, backgroundWorkURL, descriptionLead, fetchBackgroundWork, fetchNewestRun,
-  heldUntil, jobEnabledWrite, jobRunNowWrite, jobScheduleWrite, jobWritesUnavailableReason, lastRunText,
-  modelRoleSwitchOptions, newestRunURL, refusalText, relativeTimeText, roleSwitchWrite, rowSettingsOf, runOutputText,
-  scheduleDraftChanged, schedulerJobURL, sendBackgroundWorkWrite, settingLockedReason, settingWrite, switchWrite,
-  taskKindText, taskProblemText, taskSwitchLockedReason, taskSwitchOf,
+  backgroundWorkSections, backgroundWorkSummary, backgroundWorkURL, compareReleases, fetchBackgroundWork, fetchNewestRun,
+  groupIsPerHarness, harnessSubsectionsOf, harnessVersionState, heldUntil, installedVersionText, jobEnabledWrite, jobRunNowWrite,
+  jobScheduleWrite, jobWritesUnavailableReason, lastRunText, modelRoleSwitchOptions, newestRunURL, newestVersionText, noRunText,
+  openTaskKeysStillListed, parseOpenTaskKeys, principalLabel, principalOptionsOf, refusalText, relativeTimeText, roleSwitchWrite,
+  rowSettingsOf, runOutputText, scheduleDraftChanged, schedulerJobURL, sendBackgroundWorkWrite, settingLockedReason, settingWrite,
+  switchWrite, taskAnchorId, taskKeyOfHash, taskKindText, taskPrincipalWrite, taskProblemText, taskSwitchLockedReason, taskSwitchOf,
+  tasksSummary, withTaskOpen,
 } from '../src/backgroundWork'
 import { DEFAULT_BRIDGE_ROUTES, type BridgeConfig } from '../src/context'
 import { BRIDGE_PAGES, groupForPath, navEntriesFor } from '../src/pages'
 import {
-  COPY_PROMPT_EDITS, DUMP_DATABASE, FILE_SESSIONS, NAME_SESSIONS, NEWEST_RUN_OUTPUT, NEW_GROUP_TASK, RECORD_USAGE,
-  REMIND_ABOUT_TODOS, TIDY_SESSIONS, TRIAGE_QUESTIONS, WATCH_CHATS, backgroundWorkFixture, backgroundWorkFixtureFetch,
-  backgroundWorkFixtureRoles, fixtureSetting, type RecordedWrite,
+  COPY_PROMPT_EDITS, DUMP_DATABASE, FILE_SESSIONS, HARNESS_HEADS, NAME_SESSIONS, NEWEST_RUN_OUTPUT, NEW_GROUP_TASK, RECORD_USAGE,
+  REMIND_ABOUT_TODOS, REVIEW_TOOLS, SPARE_PRINCIPAL, SYNC_CLAUDE_CODE, SYNC_CODEX, SYNC_DEVIN, TIDY_SESSIONS, TRIAGE_QUESTIONS,
+  UPDATE_CLAUDE_CODE, UPDATE_CODEX, UPDATE_DEVIN, WATCH_CHATS, WATCH_OUTSIDE_SESSIONS, WORKER_PRINCIPAL, backgroundWorkFixture,
+  backgroundWorkFixtureFetch, backgroundWorkFixtureRoles, fixtureSetting, type RecordedWrite,
 } from './fixtures/backgroundWorkFixture'
 
 const paths = { basePath: '/api/bridge', schedulerBasePath: '/api/bridge/scheduler', modelsBasePath: '/api/bridge/models' }
@@ -36,7 +39,7 @@ describe('where the page reads and writes', () => {
 describe('sections', () => {
   it('groups tasks where each group first appears, keeping the server order inside each', () => {
     const sections = backgroundWorkSections(backgroundWorkFixture)
-    expect(sections.map(s => s.group)).toEqual(['sessions', 'models', 'projects_and_work', 'upkeep', 'records', 'widgets'])
+    expect(sections.map(s => s.group)).toEqual(['sessions', 'models', 'projects_and_work', 'upkeep', 'records', 'widgets', 'harnesses'])
     expect(sections.find(s => s.group === 'upkeep')!.tasks.map(t => t.key)).toEqual(['tidy_old_sessions', 'copy_prompt_edits', 'dump_database'])
   })
 
@@ -46,22 +49,137 @@ describe('sections', () => {
     expect(backgroundWorkGroupLabel('projects_and_work')).toBe('Projects and work')
     expect(backgroundWorkGroupLabel('upkeep')).toBe('Upkeep')
     expect(backgroundWorkGroupLabel('records')).toBe('Records')
+    expect(backgroundWorkGroupLabel('harnesses')).toBe('Harnesses')
     expect(backgroundWorkGroupLabel(NEW_GROUP_TASK.group)).toBeNull()
     expect(backgroundWorkGroupLabel('toString')).toBeNull()
   })
 
   it('counts the tasks, those on, and those with a problem', () => {
-    expect(backgroundWorkSummary(backgroundWorkFixture)).toBe('10 tasks · 6 on · 1 with a problem')
-    expect(backgroundWorkSummary({ tasks: [RECORD_USAGE] })).toBe('1 task · 1 on')
+    expect(backgroundWorkSummary(backgroundWorkFixture)).toBe('18 tasks · 12 on · 2 with a problem')
+    expect(backgroundWorkSummary({ tasks: [RECORD_USAGE], harnesses: [], principal_choices: [] })).toBe('1 task · 1 on')
+    expect(tasksSummary([SYNC_CODEX, SYNC_DEVIN])).toBe('2 tasks · 1 on · 1 with a problem')
+  })
+
+  it('splits the Harnesses group into its own work and a part per harness, in the order the server describes them', () => {
+    const harnesses = backgroundWorkSections(backgroundWorkFixture).find(s => s.group === 'harnesses')!
+    const parts = harnessSubsectionsOf(harnesses.tasks, HARNESS_HEADS)
+    expect(parts.groupWide.map(t => t.key)).toEqual([WATCH_OUTSIDE_SESSIONS.key])
+    expect(parts.harnesses.map(p => [p.harness, p.head?.label, p.tasks.map(t => t.key)])).toEqual([
+      ['claude_code', 'Claude Code', [SYNC_CLAUDE_CODE.key, UPDATE_CLAUDE_CODE.key]],
+      ['codex', 'Codex', [SYNC_CODEX.key, UPDATE_CODEX.key]],
+      ['devin', 'Devin', [SYNC_DEVIN.key, UPDATE_DEVIN.key]],
+    ])
+    expect(groupIsPerHarness('harnesses')).toBe(true)
+    expect(groupIsPerHarness('upkeep')).toBe(false)
+  })
+
+  it('keeps a harness a task names but the server did not describe, by its key, after the described ones', () => {
+    const parts = harnessSubsectionsOf([UPDATE_CODEX, { ...UPDATE_DEVIN, harness: 'newcomer' }], [HARNESS_HEADS[1]])
+    expect(parts.harnesses.map(p => [p.harness, p.head?.harness ?? null])).toEqual([['codex', 'codex'], ['newcomer', null]])
+    // A head with no task is not drawn.
+    expect(harnessSubsectionsOf([UPDATE_CODEX], HARNESS_HEADS).harnesses.map(p => p.harness)).toEqual(['codex'])
+    // A group with no harness tasks is all group-wide work.
+    expect(harnessSubsectionsOf([TIDY_SESSIONS], HARNESS_HEADS)).toEqual({ groupWide: [TIDY_SESSIONS], harnesses: [] })
   })
 
   it('reads again soon only while a newest run has not finished', () => {
     expect(backgroundWorkHasRunningRun(backgroundWorkFixture)).toBe(true)
-    expect(backgroundWorkHasRunningRun({ tasks: [TIDY_SESSIONS, REMIND_ABOUT_TODOS, RECORD_USAGE] })).toBe(false)
+    expect(backgroundWorkHasRunningRun({ tasks: [TIDY_SESSIONS, REMIND_ABOUT_TODOS, RECORD_USAGE], harnesses: [], principal_choices: [] })).toBe(false)
   })
 })
 
-describe('which control a row shows', () => {
+describe('open and closed cards', () => {
+  it('starts every card closed, and reads only a stored list of keys', () => {
+    expect(parseOpenTaskKeys(null)).toEqual([])
+    expect(parseOpenTaskKeys('["tidy_old_sessions","update_codex"]')).toEqual(['tidy_old_sessions', 'update_codex'])
+    expect(parseOpenTaskKeys('not json')).toEqual([])
+    expect(parseOpenTaskKeys('{"tidy_old_sessions":true}')).toEqual([])
+    expect(parseOpenTaskKeys('["a",3,null,"b"]')).toEqual(['a', 'b'])
+  })
+
+  it('opens and closes one card without touching the others', () => {
+    expect(withTaskOpen(['a', 'b'], 'c', true)).toEqual(['a', 'b', 'c'])
+    expect(withTaskOpen(['a', 'b'], 'a', true)).toEqual(['b', 'a'])
+    expect(withTaskOpen(['a', 'b'], 'a', false)).toEqual(['b'])
+    expect(withTaskOpen([], 'a', false)).toEqual([])
+  })
+
+  it('names a card by #task-<key> in the address', () => {
+    expect(taskAnchorId('update_codex')).toBe('task-update_codex')
+    expect(taskKeyOfHash('#task-update_codex')).toBe('update_codex')
+    expect(taskKeyOfHash('#task-a%20b')).toBe('a b')
+    expect(taskKeyOfHash('#other')).toBeNull()
+    expect(taskKeyOfHash('')).toBeNull()
+  })
+
+  it('keeps only the open keys of tasks the server still lists', () => {
+    expect(openTaskKeysStillListed(['update_codex', 'gone_task', 'tidy_old_sessions'], backgroundWorkFixture)).toEqual(['update_codex', 'tidy_old_sessions'])
+  })
+
+  it('says, where a closed card shows its newest run, that a job has not run or that the work runs inside the server', () => {
+    expect(noRunText(UPDATE_DEVIN)).toBe('no runs yet')
+    expect(noRunText(SYNC_CODEX)).toBe('inside the server')
+  })
+})
+
+describe('harness versions', () => {
+  it('compares releases by their numbers, a pre-release before its release', () => {
+    expect(compareReleases('0.177.1', '0.178.0')).toBeLessThan(0)
+    expect(compareReleases('2.1.341', '2.1.341')).toBe(0)
+    expect(compareReleases('2.10.0', '2.9.9')).toBeGreaterThan(0)
+    expect(compareReleases('3000.17.16', '3000.17')).toBeGreaterThan(0)
+    expect(compareReleases('0.178.0-alpha.2', '0.178.0')).toBeLessThan(0)
+    expect(compareReleases('0.178.0', '0.178.0-alpha.2')).toBeGreaterThan(0)
+  })
+
+  it('calls a harness behind only when both versions are known and the installed one is older', () => {
+    expect(HARNESS_HEADS.map(harnessVersionState)).toEqual(['current', 'behind', 'unknown'])
+    expect(harnessVersionState({ ...HARNESS_HEADS[1], installed_version: '0.179.0' })).toBe('current')
+  })
+
+  it('names the installed version, or that it could not be read', () => {
+    expect(HARNESS_HEADS.map(installedVersionText)).toEqual(['claude 2.1.341', 'codex 0.177.1', 'devin: version not read'])
+    expect(installedVersionText({ harness: 'x', label: 'X', program: 'x' })).toBe('x: version not read yet')
+    expect(installedVersionText({ harness: 'x', label: 'X' })).toBe('no program tracked')
+  })
+
+  it('names the newest release and when the updater saw it, or that it has not', () => {
+    expect(newestVersionText(HARNESS_HEADS[0], NOW)).toBe('newest 2.1.341, checked 7h ago')
+    expect(newestVersionText(HARNESS_HEADS[2], NOW)).toBe('newest release not checked yet')
+    expect(newestVersionText({ harness: 'x', label: 'X' }, NOW)).toBe('')
+  })
+})
+
+describe('the principal a task acts as', () => {
+  it('PUTs the principal id to the task on the bridge', () => {
+    expect(taskPrincipalWrite('/api/bridge', 'remind_about_todos', 'principal_000902')).toEqual({
+      method: 'PUT', url: '/api/bridge/background-work/tasks/remind_about_todos/principal', body: { principal_id: 'principal_000902' },
+    })
+  })
+
+  it('labels a principal by its name and id, or its id alone', () => {
+    expect(principalLabel(SPARE_PRINCIPAL)).toBe('Spare service (principal_000902)')
+    expect(principalLabel({ id: 'principal_000903', display_name: '' })).toBe('principal_000903')
+  })
+
+  it("offers the server's choices, with the current one chosen among them", () => {
+    expect(principalOptionsOf(REMIND_ABOUT_TODOS, [WORKER_PRINCIPAL, SPARE_PRINCIPAL])).toEqual([
+      { id: WORKER_PRINCIPAL.id, label: principalLabel(WORKER_PRINCIPAL), disabled: false },
+      { id: SPARE_PRINCIPAL.id, label: principalLabel(SPARE_PRINCIPAL), disabled: false },
+    ])
+  })
+
+  it('shows a principal that is not among the choices, and a task with none yet, as lines that cannot be picked', () => {
+    expect(principalOptionsOf(REMIND_ABOUT_TODOS, [SPARE_PRINCIPAL])[0])
+      .toEqual({ id: WORKER_PRINCIPAL.id, label: `${principalLabel(WORKER_PRINCIPAL)}, not one it can be given now`, disabled: true })
+    expect(principalOptionsOf(REVIEW_TOOLS, [SPARE_PRINCIPAL])).toEqual([
+      { id: '', label: 'a principal of its own, made at its first run', disabled: true },
+      { id: SPARE_PRINCIPAL.id, label: principalLabel(SPARE_PRINCIPAL), disabled: false },
+    ])
+  })
+})
+
+describe('which control a card shows', () => {
   it('a scheduled task with a job: an on/off switch on the job', () => {
     expect(taskSwitchOf(TIDY_SESSIONS)).toEqual({ control: 'job', jobId: 900001, on: true })
     expect(taskSwitchOf(REMIND_ABOUT_TODOS)).toEqual({ control: 'job', jobId: 900002, on: false })
@@ -209,7 +327,7 @@ describe('reads', () => {
   it('reads the view from the bridge', async () => {
     const answer = await fetchBackgroundWork(backgroundWorkFixtureFetch(paths), paths.basePath)
     expect(answer.phase).toBe('loaded')
-    expect(answer.phase === 'loaded' && answer.view.tasks.length).toBe(10)
+    expect(answer.phase === 'loaded' && answer.view.tasks.length).toBe(18)
   })
 
   it('tells a server built before the route by its plain-text 404, and treats a JSON 404 as an error', async () => {
@@ -251,14 +369,6 @@ describe('words', () => {
   it('names how a task runs', () => {
     expect(taskKindText(TIDY_SESSIONS)).toBe('scheduled')
     expect(taskKindText(FILE_SESSIONS)).toBe('inside the server')
-  })
-
-  it('leads with the first sentence and says when more follows', () => {
-    expect(descriptionLead('Moves old sessions. Switching it off leaves them.')).toEqual({ lead: 'Moves old sessions.', more: true })
-    expect(descriptionLead('One sentence only.')).toEqual({ lead: 'One sentence only.', more: false })
-    expect(descriptionLead('Reads files, e.g. the log. Then stops.')).toEqual({ lead: 'Reads files, e.g. the log.', more: true })
-    expect(descriptionLead('First line\nsecond line')).toEqual({ lead: 'First line', more: true })
-    expect(descriptionLead('Runs `go test`. `make` follows.')).toEqual({ lead: 'Runs `go test`.', more: true })
   })
 
   it('shows a hold only while it is in force', () => {

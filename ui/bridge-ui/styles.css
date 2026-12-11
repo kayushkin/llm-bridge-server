@@ -7428,14 +7428,52 @@
 .bsv-source-stored { border-color: var(--accent); color: var(--accent); }
 .bsv-source-unset { opacity: 0.7; }
 
-/* Background work page (BridgeBackgroundWork): a section per group, a bh-row
-   per task. Colors come from the theme's variables only, so the zine, light
-   and dark themes all draw it. */
+/* Background work page (BridgeBackgroundWork): a section per group, a card
+   per task, closed until opened; in the Harnesses group a part per harness,
+   edged in the harness's own tint. Colors come from the theme's variables, and
+   a harness's tint from the server, so the zine, light and dark themes all
+   draw it. */
 .bbw-page { max-width: 1000px; }
-.bbw-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
-.bbw-task { gap: 6px; }
-.bbw-task-off .bh-event { color: var(--text-muted); }
-.bbw-switch { color: var(--text); }
+.bbw-header { display: flex; flex-direction: column; gap: 2px; }
+.bbw-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.bbw-summary { font-size: 0.85em; color: var(--text-muted); }
+.bbw-toolbar-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.bbw-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+.bbw-card { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); min-width: 0; }
+.bbw-card-problem { border-left: 3px solid var(--error); }
+.bbw-card-open { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.bbw-card-head { display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 4px; min-height: 38px; }
+.bbw-card-toggle {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: none; border-radius: 6px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.bbw-card-toggle:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.bbw-card-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bbw-chevron {
+  flex: none; width: 0; height: 0; border-left: 6px solid var(--text-muted); border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform 120ms ease;
+}
+.bbw-card-open .bbw-chevron { transform: rotate(90deg); }
+.bbw-card-title { font-weight: 600; font-size: 0.92em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bbw-card-off .bbw-card-title { color: var(--text-muted); font-weight: 500; }
+.bbw-card-facts { flex: none; display: flex; align-items: center; gap: 6px; font-size: 0.8em; }
+.bbw-card-kind { color: var(--text-dim); white-space: nowrap; }
+.bbw-card-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 14px 30px; border-top: 1px dashed var(--border); }
+.bbw-card-error { margin: 0 14px 10px 30px; }
+@media (max-width: 640px) {
+  .bbw-card-head { flex-wrap: wrap; }
+  .bbw-card-toggle { flex-basis: 100%; }
+  .bbw-card-facts { margin-left: 28px; }
+  .bbw-card-body { padding-left: 14px; }
+}
+
+.bbw-flag { padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); line-height: 1.7; white-space: nowrap; color: var(--text-muted); }
+.bbw-flag-problem { border-color: var(--error); color: var(--error); background: var(--error-bg); }
+.bbw-flag-warn { border-color: var(--warning); color: var(--warning); background: var(--warning-bg); }
+.bbw-flag-good { border-color: var(--success); color: var(--success); background: var(--success-bg); }
+
+.bbw-switch { color: var(--text); font-size: 0.85em; }
 .bbw-state { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 0.85em; white-space: nowrap; }
 .bbw-state-on { border-color: var(--success); color: var(--success); }
 .bbw-state-off { color: var(--text-muted); }
@@ -7445,20 +7483,22 @@
   font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .bbw-warning { color: var(--warning); }
-.bbw-description { margin: 0; }
-.bbw-more { background: none; border: none; padding: 0 0 0 6px; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.bbw-description { margin: 0; font-size: 0.88em; line-height: 1.5; color: var(--text); max-width: 72ch; }
+.bbw-facts-line { margin: 0; display: flex; gap: 6px; flex-wrap: wrap; font-size: 0.8em; }
 .bbw-line { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; font-size: 0.85em; }
-.bbw-role-label { color: var(--text-muted); }
+.bbw-role-label { color: var(--text-muted); min-width: 7ch; }
 .bbw-role-label-key { font-family: var(--mono, monospace); font-size: 0.95em; }
 .bbw-models-link { color: var(--accent); text-decoration: underline; }
-.bbw-role select { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 4px 8px; border-radius: 6px; font-size: 0.95em; max-width: 100%; }
-.bbw-role code, .bbw-job code { padding: 2px 6px; border-radius: 4px; background: var(--bg); }
+.bbw-role select, .bbw-principal select {
+  background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 4px 8px; border-radius: 6px; font-size: 0.95em; max-width: 100%;
+}
+.bbw-role code, .bbw-job code { padding: 2px 6px; border-radius: 4px; background: var(--bg-surface); }
 .bbw-schedule { display: inline-flex; align-items: center; gap: 6px; }
 .bbw-schedule input {
   width: 16ch; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); color: var(--text);
   padding: 4px 8px; border-radius: 6px; font-size: 0.95em; font-family: var(--mono, monospace);
 }
-.bbw-run { color: var(--text-muted); }
+.bbw-run { color: var(--text-muted); white-space: nowrap; }
 .bbw-run-succeeded { color: var(--success); }
 .bbw-run-failed { color: var(--error); }
 .bbw-run-running { color: var(--accent); }
@@ -7466,10 +7506,27 @@
 .bbw-output-panel { display: flex; flex-direction: column; gap: 4px; }
 .bbw-output {
   margin: 0; max-height: 320px; overflow: auto; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--text); font-family: var(--mono, monospace); font-size: 0.78em; line-height: 1.45;
+  background: var(--bg-surface); color: var(--text); font-family: var(--mono, monospace); font-size: 0.78em; line-height: 1.45;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .bbw-settings .bh-row { border-style: dashed; padding: 6px 8px; }
+
+/* A harness's part of the Harnesses group. */
+.bbw-harness {
+  --bbw-harness-tint: var(--accent);
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 10px 12px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--bbw-harness-tint) 35%, var(--border));
+  border-left: 4px solid var(--bbw-harness-tint);
+  background: color-mix(in srgb, var(--bbw-harness-tint) 5%, var(--bg-surface));
+}
+.bbw-harness-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
+.bbw-harness-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bbw-harness-emoji { font-size: 1.2em; line-height: 1; }
+.bbw-harness-label { margin: 0; font-size: 1em; font-weight: 700; color: var(--text); }
+.bbw-harness-versions { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; font-size: 0.8em; }
+.bbw-version { font-family: var(--mono, monospace); color: var(--text); white-space: nowrap; }
+.bbw-version-newest { color: var(--text-muted); }
+.bbw-version-error { color: var(--error); }
 
 /* ===== BridgeEmailTickets, CardsForEmail ===== */
 .bet-container { max-width: 1200px; }

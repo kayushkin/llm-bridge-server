@@ -70,10 +70,11 @@ import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
 import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
 import { ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
 import { machineStatsFixtureFetch, machineStatsFixtureHistory, machineStatsFixtureOverview } from '../test/fixtures/machineStatsFixture.ts'
-import { BackgroundWorkTaskRow } from '../src/components/BridgeBackgroundWork.tsx'
+import { BackgroundWorkTaskCard, HarnessPart } from '../src/components/BridgeBackgroundWork.tsx'
 import {
-  COPY_PROMPT_EDITS, DUMP_DATABASE, FILE_SESSIONS, NAME_SESSIONS, RECORD_USAGE, REMIND_ABOUT_TODOS, TIDY_SESSIONS, TRIAGE_QUESTIONS,
-  WATCH_CHATS, backgroundWorkFixtureRoles,
+  COPY_PROMPT_EDITS, DUMP_DATABASE, FILE_SESSIONS, HARNESS_HEADS, NAME_SESSIONS, RECORD_USAGE, REMIND_ABOUT_TODOS, REVIEW_TOOLS,
+  SPARE_PRINCIPAL, SYNC_CODEX, SYNC_DEVIN, TIDY_SESSIONS, TRIAGE_QUESTIONS, UPDATE_CLAUDE_CODE, UPDATE_DEVIN, WATCH_CHATS,
+  WORKER_PRINCIPAL, backgroundWorkFixtureRoles,
 } from '../test/fixtures/backgroundWorkFixture.ts'
 
 let failures = 0
@@ -2513,9 +2514,10 @@ console.log('Every file shared into a chat carries its reference chip')
     idInProse.includes('data-ref-kind="session-file"') && idInProse.includes('turntable.mp4'), idInProse)
 }
 
-// The Background work page's rows against made-up tasks: which control each
-// row draws for its switched_by, and what it shows beside it. The writes and
-// words themselves are held by test/backgroundWork.test.ts.
+// The Background work page's cards against made-up tasks: what a closed card
+// shows, which control an open card draws for its switched_by and what it
+// shows beside it, and a harness's head. The writes and words themselves are
+// held by test/backgroundWork.test.ts.
 function backgroundWorkChecks() {
   console.log('\nBackground work')
   const now = Date.parse('2026-12-10T12:00:00Z')
@@ -2525,9 +2527,54 @@ function backgroundWorkChecks() {
     fetch: async () => new Response('{}'), basePath: '/api/bridge', schedulerBasePath: '/api/bridge/scheduler',
     modelsBasePath: '/api/bridge/models', routes: DEFAULT_BRIDGE_ROUTES,
   }
-  const row = (task, overrides = {}) => renderToStaticMarkup(h(MemoryRouter, null,
-    h(BridgeContext.Provider, { value: { ...config, ...overrides } }, h('ul', null, h(BackgroundWorkTaskRow, { task, roles, now, send })))))
+  const principalChoices = [WORKER_PRINCIPAL, SPARE_PRINCIPAL]
+  const card = (task, overrides = {}, open = true) => renderToStaticMarkup(h(MemoryRouter, null,
+    h(BridgeContext.Provider, { value: { ...config, ...overrides } },
+      h('ul', null, h(BackgroundWorkTaskCard, { task, roles, now, send, principalChoices, open, onToggle: () => {} })))))
+  const row = (task, overrides = {}) => card(task, overrides, true)
   const switchOf = html => /<input type="checkbox" role="switch"[^>]*>/.exec(html)?.[0] ?? ''
+
+  const closed = card(UPDATE_CLAUDE_CODE, {}, false)
+  check('a closed card shows its title, its newest run and its switch, and nothing of its body',
+    closed.includes('aria-expanded="false"') && closed.includes('>Update Claude Code<') && closed.includes('success 7h ago') &&
+      switchOf(closed).includes('checked=""') && !closed.includes('bbw-card-body') && !closed.includes('>Run now<') &&
+      !closed.includes('value="15 4 * * *"') && closed.includes('id="task-update_claude_code"') && closed.includes('data-open="false"'), closed)
+  const closedProblem = card(SYNC_DEVIN, {}, false)
+  check('a closed card with a problem says so with a flag carrying the problem, and a continuous one says it runs inside the server',
+    closedProblem.includes('bbw-flag-problem') && closedProblem.includes('not installed here') && !closedProblem.includes('role="alert"') &&
+      closedProblem.includes('inside the server'), closedProblem)
+  const closedHeld = card(REMIND_ABOUT_TODOS, {}, false)
+  check('a closed card that is held says so, and one that has never run says that',
+    closedHeld.includes('>held<') && card(UPDATE_DEVIN, {}, false).includes('no runs yet'), closedHeld)
+  const opened = card(UPDATE_CLAUDE_CODE)
+  check('an open card shows its whole description, its schedule and Run now, and controls its body',
+    opened.includes('aria-expanded="true"') && opened.includes('aria-controls="task-update_claude_code-body"') &&
+      opened.includes('id="task-update_claude_code-body"') && opened.includes('A run fails unless the program names the newest release afterwards.') &&
+      opened.includes('>Run now<'), opened)
+
+  const remindPrincipal = row(REMIND_ABOUT_TODOS)
+  check('a task that acts as a principal shows it chosen in a picker of the principals it may act as',
+    remindPrincipal.includes(`data-principal-id="${WORKER_PRINCIPAL.id}"`) &&
+      new RegExp(`<option value="${WORKER_PRINCIPAL.id}" selected="">Background work: Remind about todos \\(${WORKER_PRINCIPAL.id}\\)</option>`).test(remindPrincipal) &&
+      remindPrincipal.includes(`<option value="${SPARE_PRINCIPAL.id}">`), remindPrincipal)
+  const reviewPrincipal = row(REVIEW_TOOLS)
+  check('a task whose first run has not made its principal says so in its picker',
+    /<option value="" disabled="" selected="">a principal of its own, made at its first run<\/option>/.test(reviewPrincipal), reviewPrincipal)
+  check('a task that acts as no principal has no picker', !row(TIDY_SESSIONS).includes('bbw-principal') && !row(SYNC_CODEX).includes('bbw-principal'), '')
+
+  const part = (head, tasks = []) => renderToStaticMarkup(h(MemoryRouter, null, h(BridgeContext.Provider, { value: config },
+    h(HarnessPart, { part: { harness: head.harness, head, tasks }, now }, null))))
+  const claudeHead = part(HARNESS_HEADS[0])
+  check("a harness's head shows its name, its program's installed and newest versions, and that it is up to date, in its tint",
+    claudeHead.includes('>Claude Code<') && claudeHead.includes('claude 2.1.341') && claudeHead.includes('newest 2.1.341, checked 7h ago') &&
+      claudeHead.includes('up to date') && claudeHead.includes('--bbw-harness-tint:#d97757') && claudeHead.includes('data-version-state="current"'), claudeHead)
+  const codexHead = part(HARNESS_HEADS[1])
+  check('a harness whose program is older than the newest release is marked behind',
+    codexHead.includes('>behind<') && codexHead.includes('data-version-state="behind"'), codexHead)
+  const devinHead = part(HARNESS_HEADS[2])
+  check('a harness whose program cannot be read says so, and that its updater has not checked',
+    devinHead.includes('devin: version not read') && devinHead.includes('bbw-version-error') && devinHead.includes('newest release not checked yet') &&
+      !devinHead.includes('up to date') && !devinHead.includes('>behind<'), devinHead)
 
   const tidy = row(TIDY_SESSIONS)
   check('a job that is on draws a checked switch, its schedule, next run, newest run and Run now',
@@ -2537,11 +2584,11 @@ function backgroundWorkChecks() {
     /<option value="efficient" selected="">efficient — model-small, then model-medium<\/option>/.test(tidy) &&
       /<a class="bbw-models-link" href="\/models"[^>]*>change its models<\/a>/.test(tidy), tidy)
   const tidyWithoutRoles = renderToStaticMarkup(h(MemoryRouter, null, h(BridgeContext.Provider, { value: config },
-    h('ul', null, h(BackgroundWorkTaskRow, { task: TIDY_SESSIONS, roles: { phase: 'failed', error: 'model-store is down' }, now, send })))))
+    h('ul', null, h(BackgroundWorkTaskCard, { task: TIDY_SESSIONS, roles: { phase: 'failed', error: 'model-store is down' }, now, send, principalChoices, open: true, onToggle: () => {} })))))
   check('while model-store cannot be read, a role setting shows its role and why its models are not shown',
     !tidyWithoutRoles.includes('<select') && tidyWithoutRoles.includes('<code class="">efficient</code>') && tidyWithoutRoles.includes('model-store is down'), tidyWithoutRoles)
-  check('a description shows its first sentence and offers the rest',
-    tidy.includes('Moves sessions nobody has touched in a month to the archive.') && !tidy.includes('leaves them in the list') && tidy.includes('>more<'), tidy)
+  check('an open card shows its whole description',
+    tidy.includes('Moves sessions nobody has touched in a month to the archive. Switching it off leaves them in the list.'), tidy)
 
   const remind = row(REMIND_ABOUT_TODOS)
   check('a job that is off and held draws an unchecked switch and its hold, and a failed newest run in the error color',

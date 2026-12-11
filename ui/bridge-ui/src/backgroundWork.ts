@@ -1,16 +1,19 @@
-// The Background work page's pure rules: where it reads and writes, which
-// control a task's row shows, what each write sends, and the words it shows for
-// a problem, a hold, a restart and a run. The server's GET /background-work
-// (internal/automation/backgroundwork/README.md) says everything the page draws;
-// nothing here computes whether a task is on. Writes go to the record that owns
-// each value: the scheduler's job routes for a job, PUT /settings/{key} for a
-// setting. `components/BridgeBackgroundWork.tsx` draws the page.
+// The Background work page's pure rules: where it reads and writes, how tasks
+// fall into groups and harness sections, which cards are open, which control a
+// task's card shows, what each write sends, and the words it shows for a
+// problem, a hold, a restart, a run and a harness's versions. The server's GET
+// /background-work (internal/automation/backgroundwork/README.md) says
+// everything the page draws; nothing here computes whether a task is on.
+// Writes go to the record that owns each value: the scheduler's job routes for
+// a job, PUT /settings/{key} for a setting, PUT
+// /background-work/tasks/{key}/principal for the principal a task acts as.
+// `components/BridgeBackgroundWork.tsx` draws the page.
 
 import {
-  GroupModels, GroupProjectsAndWork, GroupRecords, GroupSessions, GroupUpkeep,
+  GroupHarnesses, GroupModels, GroupProjectsAndWork, GroupRecords, GroupSessions, GroupUpkeep,
   KindContinuous, KindScheduled,
   SwitchedByModelRole, SwitchedByNothing, SwitchedBySchedulerJob, SwitchedBySetting,
-  type Group, type JobView, type RunView, type TaskView, type View,
+  type Group, type HarnessView, type JobView, type PrincipalView, type RunView, type TaskView, type View,
 } from '@kayushkin/background-work-types'
 import {
   ServiceSettingValueTypeBoolean, ServiceSettingValueTypeModelRole,
@@ -58,6 +61,13 @@ const GROUP_LABELS: Readonly<Record<Group, string>> = {
   [GroupProjectsAndWork]: 'Projects and work',
   [GroupUpkeep]: 'Upkeep',
   [GroupRecords]: 'Records',
+  [GroupHarnesses]: 'Harnesses',
+}
+
+/** Whether a group holds work done for each harness, which the settings
+ *  frame labels "Per harness" rather than "Global". */
+export function groupIsPerHarness(group: Group): boolean {
+  return group === GroupHarnesses
 }
 
 /** The page's name for a group, or null for one the contract did not define
@@ -86,6 +96,32 @@ export function backgroundWorkSections(view: View): BackgroundWorkSection[] {
   return sections
 }
 
+/** A harness's part of a group: the head the server describes (null when it
+ *  described none for a harness a task names), and its tasks in the server's
+ *  order. */
+export interface HarnessSubsection {
+  harness: string
+  head: HarnessView | null
+  tasks: TaskView[]
+}
+
+/** A group's tasks split as the page draws them: the tasks of the whole
+ *  group first, then a part per harness, in the order the server describes
+ *  the harnesses, then any harness a task names that it did not describe. */
+export function harnessSubsectionsOf(tasks: TaskView[], harnesses: HarnessView[]): { groupWide: TaskView[]; harnesses: HarnessSubsection[] } {
+  const groupWide = tasks.filter(task => !task.harness)
+  const subsections: HarnessSubsection[] = []
+  for (const head of harnesses ?? []) {
+    const own = tasks.filter(task => task.harness === head.harness)
+    if (own.length > 0) subsections.push({ harness: head.harness, head, tasks: own })
+  }
+  for (const task of tasks) {
+    if (!task.harness || subsections.some(subsection => subsection.harness === task.harness)) continue
+    subsections.push({ harness: task.harness, head: null, tasks: tasks.filter(other => other.harness === task.harness) })
+  }
+  return { groupWide, harnesses: subsections }
+}
+
 /** Whether a task's newest run has not finished, so the page reads again
  *  soon to show how it ends. */
 export function backgroundWorkHasRunningRun(view: View): boolean {
@@ -94,12 +130,146 @@ export function backgroundWorkHasRunningRun(view: View): boolean {
 
 /** One line for the page's header: "14 tasks · 11 on · 2 with a problem". */
 export function backgroundWorkSummary(view: View): string {
-  const tasks = view.tasks ?? []
+  return tasksSummary(view.tasks ?? [])
+}
+
+/** The same line for any set of tasks, such as one group's. */
+export function tasksSummary(tasks: TaskView[]): string {
   const on = tasks.filter(task => task.enabled).length
   const withProblem = tasks.filter(task => (task.problem ?? '') !== '').length
   const parts = [`${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}`, `${on} on`]
   if (withProblem > 0) parts.push(`${withProblem} with a problem`)
   return parts.join(' · ')
+}
+
+// ── Open and closed cards ───────────────────────────────────────────────────
+
+/** Where this browser keeps which cards are open: a JSON list of task keys.
+ *  Every card starts closed. */
+export const OPEN_TASKS_STORAGE_KEY = 'background-work:open-tasks'
+
+/** The keys a stored value names, or none for a value that is not a list of
+ *  strings, which is then written over at the next change. */
+export function parseOpenTaskKeys(stored: string | null): string[] {
+  if (stored === null) return []
+  try {
+    const parsed: unknown = JSON.parse(stored)
+    return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** The open keys after a card is opened or closed. */
+export function withTaskOpen(open: readonly string[], key: string, opened: boolean): string[] {
+  const without = open.filter(other => other !== key)
+  return opened ? [...without, key] : without
+}
+
+/** The id a card's anchor carries, so `#task-<key>` in the address opens it. */
+export function taskAnchorId(key: string): string {
+  return `task-${key}`
+}
+
+/** The task key an address's hash names, or null. */
+export function taskKeyOfHash(hash: string): string | null {
+  const match = /^#task-(.+)$/.exec(hash)
+  return match ? decodeURIComponent(match[1]) : null
+}
+
+/** The open keys worth keeping: those of tasks the server still lists, so a
+ *  task that went away does not stay in this browser for good. */
+export function openTaskKeysStillListed(open: readonly string[], view: View): string[] {
+  const listed = new Set((view.tasks ?? []).map(task => task.key))
+  return open.filter(key => listed.has(key))
+}
+
+// ── Harness versions ────────────────────────────────────────────────────────
+
+/** Whether the installed program is behind the newest release its updater
+ *  saw: `behind` when both are known and the installed one is older,
+ *  `current` when it is not, `unknown` otherwise. Releases compare by their
+ *  dotted numbers. */
+export type HarnessVersionState = 'current' | 'behind' | 'unknown'
+
+export function harnessVersionState(head: HarnessView): HarnessVersionState {
+  const installed = head.installed_version ?? ''
+  const newest = head.newest_version ?? ''
+  if (installed === '' || newest === '') return 'unknown'
+  return compareReleases(installed, newest) < 0 ? 'behind' : 'current'
+}
+
+/** Compares two release numbers part by part, as numbers; a release with a
+ *  suffix after the same numbers (2.0.0-beta.1) comes before the one with none. */
+export function compareReleases(left: string, right: string): number {
+  const parts = (release: string) => {
+    const [numbers, ...suffix] = release.split(/[-+]/)
+    return { numbers: numbers.split('.').map(part => Number.parseInt(part, 10) || 0), suffix: suffix.join('-') }
+  }
+  const a = parts(left)
+  const b = parts(right)
+  for (let index = 0; index < Math.max(a.numbers.length, b.numbers.length); index++) {
+    const difference = (a.numbers[index] ?? 0) - (b.numbers[index] ?? 0)
+    if (difference !== 0) return difference
+  }
+  if (a.suffix === b.suffix) return 0
+  if (a.suffix === '') return 1
+  if (b.suffix === '') return -1
+  return a.suffix < b.suffix ? -1 : 1
+}
+
+/** The installed version in a few words: "claude 2.1.341", or why it could
+ *  not be read, or that this harness has no program the page tracks. */
+export function installedVersionText(head: HarnessView): string {
+  if (!head.program) return 'no program tracked'
+  if (head.installed_version) return `${head.program} ${head.installed_version}`
+  if (head.installed_version_error) return `${head.program}: version not read`
+  return `${head.program}: version not read yet`
+}
+
+/** The newest release in a few words: "newest 2.1.341, checked 3h ago", or
+ *  that the updater has not seen one. */
+export function newestVersionText(head: HarnessView, nowMilliseconds: number): string {
+  if (!head.newest_version) return head.program ? 'newest release not checked yet' : ''
+  const checked = head.newest_version_checked_at ? relativeTimeText(head.newest_version_checked_at, nowMilliseconds) : ''
+  return checked === '' ? `newest ${head.newest_version}` : `newest ${head.newest_version}, checked ${checked}`
+}
+
+// ── The principal a task acts as ────────────────────────────────────────────
+
+/** `PUT /background-work/tasks/{key}/principal {"principal_id"}` on the
+ *  bridge: the task acts as that principal from its next run. */
+export function taskPrincipalWrite(basePath: string, taskKey: string, principalId: string): BackgroundWorkWrite {
+  return { method: 'PUT', url: `${basePath}/background-work/tasks/${encodeURIComponent(taskKey)}/principal`, body: { principal_id: principalId } }
+}
+
+/** One option of a task's principal picker. */
+export interface PrincipalOption {
+  id: string
+  label: string
+  /** An option that only shows what the task has now and cannot be picked. */
+  disabled: boolean
+}
+
+/** A principal in a word or two: its name with its id, or its id alone when
+ *  principal-store gave it no name. */
+export function principalLabel(principal: PrincipalView): string {
+  return principal.display_name ? `${principal.display_name} (${principal.id})` : principal.id
+}
+
+/** The picker's options: the server's choices, with the principal the task
+ *  acts as first when it is not among them, so the picker shows it; and, for
+ *  a task with none yet, a first line saying its first run makes one. */
+export function principalOptionsOf(task: TaskView, choices: PrincipalView[]): PrincipalOption[] {
+  const options: PrincipalOption[] = []
+  const current = task.principal ?? null
+  if (!current) {
+    options.push({ id: '', label: 'a principal of its own, made at its first run', disabled: true })
+  } else if (!choices.some(choice => choice.id === current.id)) {
+    options.push({ id: current.id, label: `${principalLabel(current)}, not one it can be given now`, disabled: true })
+  }
+  for (const choice of choices) options.push({ id: choice.id, label: principalLabel(choice), disabled: false })
+  return options
 }
 
 // ── The switch ──────────────────────────────────────────────────────────────
@@ -324,6 +494,12 @@ export function taskKindText(task: TaskView): string {
   return task.kind
 }
 
+/** What a closed card says where a task with no run shows its newest one:
+ *  that a scheduled task has not run, or that the work runs inside the server. */
+export function noRunText(task: TaskView): string {
+  return task.kind === KindScheduled ? 'no runs yet' : taskKindText(task)
+}
+
 export const APPLIES_AT_RESTART_TEXT = 'takes effect at the next restart'
 
 /** The note beside a task whose setting is read when the server starts, or
@@ -335,18 +511,6 @@ export function appliesAtRestartText(task: TaskView): string {
 /** Why the row cannot work as shown, in the server's words, or empty. */
 export function taskProblemText(task: TaskView): string {
   return (task.problem ?? '').trim()
-}
-
-/** The first sentence of a description, and whether more follows it. A
- *  sentence ends at a full stop, question or exclamation mark followed by a
- *  space and a capital, a digit or a quote, so "e.g. the" does not end one;
- *  a line break ends one too. */
-export function descriptionLead(description: string): { lead: string; more: boolean } {
-  const text = description.trim()
-  const end = /[.!?](?=\s+[A-Z0-9`"'(])|\n/.exec(text)
-  if (!end) return { lead: text, more: false }
-  const lead = text.slice(0, end.index + (end[0] === '\n' ? 0 : 1)).trim()
-  return { lead, more: text.slice(lead.length).trim() !== '' }
 }
 
 /** A hold still in force, or null: a hold whose time has passed holds nothing. */
