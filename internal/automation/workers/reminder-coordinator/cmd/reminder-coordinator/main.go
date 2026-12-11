@@ -43,11 +43,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 	"io"
 	"log"
 	"math"
@@ -59,6 +59,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/dashunittoken"
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/boundedtext"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
@@ -1871,53 +1874,9 @@ type GoogleCalendarMirror struct {
 }
 
 // ResolveDashToken reads the token out of the running dash-server unit rather
-// than keeping a copy. A rotated token is picked up on the next tick, and there
-// is no second place for it to go stale.
+// than keeping a copy (dashunittoken).
 func (g *GoogleCalendarMirror) ResolveDashToken() (string, error) {
-	command := exec.Command("systemctl", "--user", "show", "dash-server.service", "-p", "Environment")
-	// The child takes this process's environment without the server's secrets,
-	// with the two variables it needs set to the values in force.
-	command.Env = append(childprocessenv.EnvironmentWithoutServerSecrets(),
-		"XDG_RUNTIME_DIR="+g.RuntimeDirectory,
-		"DBUS_SESSION_BUS_ADDRESS="+g.SessionBusAddress,
-	)
-	output, err := command.Output()
-	if err != nil {
-		return "", fmt.Errorf("read dash-server.service environment: %w", err)
-	}
-	return dashTokenFromSystemdEnvironmentProperty(string(output))
-}
-
-// dashTokenFromSystemdEnvironmentProperty pulls DASH_TOKEN out of what
-// `systemctl show -p Environment` prints. That is one line per property, and the
-// whole space-separated variable list is the VALUE of a single `Environment=`
-// property:
-//
-//	Environment=DASH_PORT=8101 DASH_TOKEN=abc HOME=/home/…
-//
-// So the first field is `Environment=DASH_PORT=8101`, not `DASH_PORT=8101`.
-// Splitting on whitespace and asking each field for a `DASH_TOKEN=` prefix
-// cannot see the token when it is the FIRST variable in the unit — that one
-// field is `Environment=DASH_TOKEN=abc`. It works on this host only because
-// DASH_PORT happens to be declared first, which nothing guarantees: reorder the
-// unit file and every calendar read and write stops, reporting a unit that
-// "declares no DASH_TOKEN" while the unit plainly declares one. Strip the
-// property name first, then split.
-func dashTokenFromSystemdEnvironmentProperty(output string) (string, error) {
-	for _, line := range strings.Split(output, "\n") {
-		value, isEnvironment := strings.CutPrefix(strings.TrimSpace(line), "Environment=")
-		if !isEnvironment {
-			continue
-		}
-		for _, field := range strings.Fields(value) {
-			if token, found := strings.CutPrefix(field, "DASH_TOKEN="); found {
-				return token, nil
-			}
-		}
-	}
-	// Loud: without this, every calendar call would 401 and the mirror would look
-	// like it simply had nothing to do.
-	return "", fmt.Errorf("dash-server.service declares no DASH_TOKEN — refusing to guess")
+	return dashunittoken.Read(context.Background(), g.RuntimeDirectory, g.SessionBusAddress)
 }
 
 // CalendarEvent is one occurrence on the user's Google Calendar, already expanded

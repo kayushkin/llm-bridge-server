@@ -98,8 +98,8 @@ func (programs *Programs) makeTaskPrincipal(ctx context.Context, taskKey string)
 	if principalStore == nil {
 		return nil, errors.New("background work task " + taskKey + " has no principal, and this server has no principal-store to make one in")
 	}
-	program, _ := workerProgramOfTask(taskKey)
-	made, err := principalStore.Create(ctx, &principals.Principal{Kind: principals.KindService, DisplayName: "Background work: " + program.title})
+	title, _ := taskTitle(taskKey)
+	made, err := principalStore.Create(ctx, &principals.Principal{Kind: principals.KindService, DisplayName: "Background work: " + title})
 	if err != nil {
 		return nil, fmt.Errorf("make a service principal for background work task %s: %w", taskKey, err)
 	}

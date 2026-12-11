@@ -16,6 +16,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store/storetest"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
+	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
 const (
@@ -30,6 +31,32 @@ type fixture struct {
 	principals        *principals.Store
 	programsDirectory string
 	startSessionsAs   string
+	settings          *servicesettings.Registry
+	dashToken         string
+	now               time.Time
+}
+
+// memoryStoredValues keeps a test server's stored settings in a map.
+type memoryStoredValues map[string]string
+
+func (values memoryStoredValues) Load() (map[string]string, error) { return values, nil }
+func (values memoryStoredValues) Save(key, value string) error {
+	values[key] = value
+	return nil
+}
+
+// newSettings is the server's own settings registry over the environment
+// given, with its stored settings in memory.
+func newSettings(t *testing.T, environment map[string]string) *servicesettings.Registry {
+	t.Helper()
+	registry, err := config.NewSettingsRegistry(servicesettings.MapEnvironment(environment))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.AttachStoredValues(memoryStoredValues{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return registry
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -44,6 +71,9 @@ func newFixture(t *testing.T) *fixture {
 		principals:        principals.New(principalDatabase.Open(principalModule)),
 		programsDirectory: t.TempDir(),
 		startSessionsAs:   testStartSessionsAsPrincipalID,
+		settings:          newSettings(t, nil),
+		dashToken:         "a dash token",
+		now:               time.Date(2030, time.March, 15, 12, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -74,6 +104,10 @@ func (f *fixture) programsStartedAt(t *testing.T, startedAt time.Time) *Programs
 		ProgramsDirectory:          func() string { return f.programsDirectory },
 		StartSessionsAsPrincipalID: func() string { return f.startSessionsAs },
 		ProcessStartedAt:           startedAt,
+		Settings:                   f.settings,
+		DashToken:                  func(context.Context) (string, error) { return f.dashToken, nil },
+		HomeDirectory:              "/home/someone",
+		Now:                        func() time.Time { return f.now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +175,8 @@ func runTask(t *testing.T, programs *Programs, key string) string {
 	return output
 }
 
-// The commands older shell jobs ran each program with, with made-up paths.
+// The commands older shell jobs ran each program with, with made-up paths;
+// programTaskCommands (program_tasks_test.go) adds the program tasks'.
 var olderCommandsByTask = map[string][]string{
 	"reminder_coordinator": {
 		"set -a; . $HOME/.config/workers/reminder-coordinator.env; set +a; exec $HOME/bin/reminder-coordinator",
@@ -164,7 +199,7 @@ var olderCommandsByTask = map[string][]string{
 
 // Commands no worker program task may take over.
 var commandsOfOtherJobs = []string{
-	"set -a; . $HOME/.config/workers/command-line-tools.env; set +a; exec $HOME/bin/contact-review-trigger.sh",
+	"set -a; . $HOME/.config/workers/command-line-tools.env; set +a; exec $HOME/bin/contact-review-trigger.sh 4 5",
 	"$HOME/bin/ask -from someone -title 'model-poll said'",
 	"exec $HOME/bin/model-poll-archive",
 	"cat $HOME/.config/workers/reminder-coordinator.env",
@@ -176,18 +211,25 @@ var commandsOfOtherJobs = []string{
 func TestEachTaskRecognizesTheCommandsThatRanItsProgramAndNoOthers(t *testing.T) {
 	programs := newFixture(t).programsStartedAt(t, time.Now())
 	tasks := programs.Tasks()
-	if len(tasks) != len(olderCommandsByTask) {
-		t.Fatalf("%d tasks, %d with example commands", len(tasks), len(olderCommandsByTask))
+	commandsByTask := map[string][]string{}
+	for key, commands := range olderCommandsByTask {
+		commandsByTask[key] = commands
+	}
+	for key, commands := range programTaskCommands {
+		commandsByTask[key] = commands
+	}
+	if len(tasks) != len(commandsByTask) {
+		t.Fatalf("%d tasks, %d with example commands", len(tasks), len(commandsByTask))
 	}
 	for _, task := range tasks {
-		for commandTask, commands := range olderCommandsByTask {
+		for commandTask, commands := range commandsByTask {
 			for _, command := range commands {
 				if got, want := task.RecognizesCommand(command), commandTask == task.Key; got != want {
 					t.Errorf("task %s recognizes %q: %v, want %v", task.Key, command, got, want)
 				}
 			}
 		}
-		for _, command := range commandsOfOtherJobs {
+		for _, command := range append(append([]string(nil), commandsOfOtherJobs...), commandsNoProgramTaskTakes...) {
 			if task.RecognizesCommand(command) {
 				t.Errorf("task %s recognizes another job's command %q", task.Key, command)
 			}

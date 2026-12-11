@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
@@ -99,6 +100,9 @@ func checkProgramIsInstalled(programsDirectory, fileName string) error {
 // sessions and nothing names the principal they run as. It is the task's
 // row problem on the Background work page.
 func (programs *Programs) Problem(taskKey string) string {
+	if task, isProgramTask := programTaskOfKey(taskKey); isProgramTask {
+		return strings.Join(programs.programTaskProblems(task), "; ")
+	}
 	program, known := workerProgramOfTask(taskKey)
 	if !known {
 		return fmt.Sprintf("%q is no worker program's task", taskKey)

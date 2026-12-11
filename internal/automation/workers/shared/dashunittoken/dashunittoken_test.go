@@ -1,4 +1,4 @@
-package main
+package dashunittoken
 
 import "testing"
 
@@ -19,9 +19,9 @@ func TestDashTokenIsFoundWhereverItSitsInTheUnit(t *testing.T) {
 		{"the only variable", "Environment=DASH_TOKEN=secret\n"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			token, err := dashTokenFromSystemdEnvironmentProperty(testCase.output)
+			token, err := fromSystemdEnvironmentProperty(testCase.output)
 			if err != nil {
-				t.Fatalf("dashTokenFromSystemdEnvironmentProperty: %v", err)
+				t.Fatalf("fromSystemdEnvironmentProperty: %v", err)
 			}
 			if token != "secret" {
 				t.Errorf("token = %q, want %q", token, "secret")
@@ -42,7 +42,7 @@ func TestDashTokenRefusesToGuessWhenTheUnitDeclaresNone(t *testing.T) {
 		{"a name that merely ends in the token's name", "Environment=EXTRA_DASH_TOKEN=secret\n"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			token, err := dashTokenFromSystemdEnvironmentProperty(testCase.output)
+			token, err := fromSystemdEnvironmentProperty(testCase.output)
 			if err == nil {
 				t.Fatalf("got token %q, want a refusal", token)
 			}

@@ -1,6 +1,6 @@
-# The shell scripts deploy.sh copies from this commit into ~/bin, beside the
-# job programs (job-programs.txt): scripts scheduler jobs run, which reach the
-# stores through this server's routes. Each line is a file in this repository;
+# The scripts deploy.sh copies from this commit into ~/bin, beside the job
+# programs (job-programs.txt): scripts the background work tasks and scheduler
+# jobs run, which reach the stores through this server's routes. Each line is a file in this repository;
 # it is installed under its own file name, so a script that runs another from
 # its own folder (update-matrix-stack.sh runs bridge-status.sh) finds it there.
 #
@@ -15,12 +15,20 @@ internal/agents/models/scripts/model-poll
 # Background work task harness_tool_review: harness tools that need a person to
 # look at them.
 internal/agents/tools/scripts/harness-tool-review.sh
-# scheduler_job_000101: start the contact review job when people wait.
+# Background work task contact_review_trigger: start the contact review job
+# when people wait.
 internal/messaging/scripts/contact-review-trigger.sh
-# scheduler_job_000121: weekly Synapse and mautrix bridge update.
+# Background work task matrix_stack_update: the Synapse and mautrix bridge
+# update, which runs bridge-status.sh beside it.
 internal/messaging/scripts/update-matrix-stack.sh
 internal/messaging/scripts/bridge-status.sh
-# scheduler_job_000098: refresh the catalog of Discord custom emoji.
+# Background work task discord_emoji_refresh: refresh the catalog of Discord
+# custom emoji.
 internal/messaging/scripts/refresh-discord-emoji.sh
-# scheduler_job_000108: give every chat with no short name one.
+# Background work task chat_short_names: give every chat with no short name
+# one.
 internal/messaging/scripts/assign-short-names.sh
+# Background work task photo_faces: find the faces in new photos. It runs
+# through the interpreter background_work.photo_faces.python_interpreter
+# names, so it need not be executable.
+internal/connectedrecords/photos/face-finder/find_faces.py

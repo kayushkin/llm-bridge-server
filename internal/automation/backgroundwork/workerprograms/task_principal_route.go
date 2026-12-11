@@ -37,7 +37,7 @@ func (programs *Programs) HandleSetTaskPrincipal(w http.ResponseWriter, r *http.
 		return
 	}
 	taskKey := r.PathValue("key")
-	if _, known := workerProgramOfTask(taskKey); !known {
+	if _, known := taskTitle(taskKey); !known {
 		httpjson.WriteJSONError(w, http.StatusNotFound, "unknown_task", fmt.Sprintf(
 			"%q is no background work task that acts as a principal; only the tasks that run a worker program do", taskKey))
 		return

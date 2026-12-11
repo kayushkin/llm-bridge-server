@@ -75,6 +75,16 @@ var ModelRoleSettings = []string{
 	SettingGoalRunCheckerModelRole,
 	SettingSessionReviewTurnModelRole,
 	SettingSessionReviewProposalModelRole,
+	SettingBackgroundWorkTimeLedgerReviewRole,
+	SettingBackgroundWorkAutoworkerAnthropicModelRole,
+	SettingBackgroundWorkAutoworkerCodexModelRole,
+	SettingBackgroundWorkKanbanClassifierModelRole,
+	SettingBackgroundWorkKanbanScoperModelRole,
+	SettingBackgroundWorkKanbanDispatcherModelRole,
+	SettingBackgroundWorkEmailClassifierModelRole,
+	SettingBackgroundWorkEmailClassifierMergeModelRole,
+	SettingBackgroundWorkDemoMailGeneratorModelRole,
+	SettingBackgroundWorkDemoWorkerModelRole,
 }
 
 // RetiredStoredSettingKeys are service_settings rows an earlier build wrote
@@ -263,7 +273,7 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The absolute URL Entra ID sends the browser back to, which must reach GET /auth/entra/callback and be registered on the app exactly."},
 		{Key: "entra.authority_url", EnvironmentVariable: "LLMBRIDGE_ENTRA_AUTHORITY_URL", Kind: wiring, ValueType: text, Default: "https://login.microsoftonline.com",
 			Description: "The Entra ID login host. The issuer a token must carry is this, the tenant id and /v2.0. It exists so a test can point sign-in at a fake provider."},
-		{Key: "auth_store.url", EnvironmentVariable: "AUTH_STORE_URL", Kind: wiring, ValueType: text, Default: "http://127.0.0.1:8303",
+		{Key: SettingAuthStoreURL, EnvironmentVariable: "AUTH_STORE_URL", Kind: wiring, ValueType: text, Default: "http://127.0.0.1:8303",
 			Description: "auth-store, which resolves the credentials bound to a harness instance."},
 
 		// Paths.
@@ -311,7 +321,7 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The bearer token tool-store's in-process browser tool presents to PinchTab. Unset, it sends no Authorization header."},
 		{Key: "local_tools.brave_api_key", EnvironmentVariable: LocalToolsBraveAPIKeyEnvironmentVariable, Kind: secret, ValueType: text,
 			Description: "The Brave Search API key tool-store's in-process web_search tool sends. Unset, every web_search call answers that the key is not set. It is not the key an MCP brave-search server gets: that one is resolved from auth-store when the tool is provisioned."},
-		{Key: "auth_store.token", EnvironmentVariable: "AUTH_STORE_TOKEN", Kind: secret, ValueType: text,
+		{Key: SettingAuthStoreToken, EnvironmentVariable: "AUTH_STORE_TOKEN", Kind: secret, ValueType: text,
 			Description: "auth-store's bearer token. sign-in-store presents it to read multichat's token and Discord's client secret."},
 		{Key: "reference_store.service_token", EnvironmentVariable: ReferenceStoreServiceTokenEnvironmentVariable, Kind: secret, ValueType: text,
 			Description: "Not read: reference-store runs in this server. Declared because the shared token file this unit loads still sets it for the standalone reference-store, where it lets its holder look up any record for nobody: so GET /settings says only whether it is set, and no harness child gets it."},
