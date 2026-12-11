@@ -425,19 +425,19 @@ func TestAContextPartIsRecordedOnlyWhenItChanged(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newTestStore(t)
 	now := time.Now()
-	first, appended, err := store.RecordContextPart(ctx, "agents", "Agents", "one", 1, "turn", now)
+	first, appended, err := store.RecordContextPart(ctx, "agents", "Agents", "one", 1, true, "turn", now)
 	if err != nil || !appended {
 		t.Fatalf("first record: appended %v, err %v", appended, err)
 	}
-	same, appended, err := store.RecordContextPart(ctx, "agents", "Agents", "one", 1, "turn", now.Add(time.Second))
+	same, appended, err := store.RecordContextPart(ctx, "agents", "Agents", "one", 1, true, "turn", now.Add(time.Second))
 	if err != nil || appended || same.ID != first.ID {
 		t.Fatalf("unchanged record: appended %v, id %s, err %v", appended, same.ID, err)
 	}
-	second, appended, err := store.RecordContextPart(ctx, "agents", "Agents", "two", 1, "turn", now.Add(2*time.Second))
+	second, appended, err := store.RecordContextPart(ctx, "agents", "Agents", "two", 1, true, "turn", now.Add(2*time.Second))
 	if err != nil || !appended {
 		t.Fatalf("changed record: appended %v, err %v", appended, err)
 	}
-	if _, _, err := store.RecordContextPart(ctx, "tasks", "Tasks", "todo", 1, "turn", now); err != nil {
+	if _, _, err := store.RecordContextPart(ctx, "tasks", "Tasks", "todo", 1, true, "turn", now); err != nil {
 		t.Fatal(err)
 	}
 	current, err := store.CurrentContextParts(ctx)

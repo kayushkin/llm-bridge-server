@@ -37,6 +37,9 @@ var ErrUnknownRemark = errors.New("no such remark")
 // ErrRemarkClosed is a remark closed a second time.
 var ErrRemarkClosed = errors.New("remark is already closed")
 
+// ErrRemarkIncomplete is a remark with no session id or no text.
+var ErrRemarkIncomplete = errors.New("a remark needs a session_id and text")
+
 const remarkColumns = `seq, session_id, text, created_at, closed_at, closed_because`
 
 func scanRemark(row interface{ Scan(...any) error }) (Remark, error) {
@@ -55,7 +58,7 @@ func scanRemark(row interface{ Scan(...any) error }) (Remark, error) {
 func (s *Store) AddRemark(ctx context.Context, sessionID, text string, now time.Time) (Remark, error) {
 	sessionID, text = strings.TrimSpace(sessionID), strings.TrimSpace(text)
 	if sessionID == "" || text == "" {
-		return Remark{}, fmt.Errorf("a remark needs a session_id and text")
+		return Remark{}, ErrRemarkIncomplete
 	}
 	remark, err := scanRemark(s.db.QueryRowContext(ctx, `INSERT INTO remarks (session_id, text, created_at) VALUES ($1, $2, $3) RETURNING `+remarkColumns, sessionID, text, now))
 	if err != nil {

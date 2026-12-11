@@ -72,6 +72,9 @@ const SmallestCeilingUSD = 0.000001
 // record.
 var ErrNoHomeSession = errors.New("no home session on record")
 
+// ErrNegativeWeekLimit is a weekly limit below zero.
+var ErrNegativeWeekLimit = errors.New("the weekly limit is below zero")
+
 // state is the module's one row of state, with the home session when there is
 // one, read inside a locked transaction.
 type state struct {
@@ -163,7 +166,7 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 // A limit below zero is refused.
 func (s *Store) UpdateSettings(ctx context.Context, enabled *bool, weekLimitUSD *float64) (Settings, error) {
 	if weekLimitUSD != nil && *weekLimitUSD < 0 {
-		return Settings{}, fmt.Errorf("week_limit_usd %v is below zero", *weekLimitUSD)
+		return Settings{}, fmt.Errorf("week_limit_usd %v: %w", *weekLimitUSD, ErrNegativeWeekLimit)
 	}
 	var settings Settings
 	err := s.withState(ctx, time.Now(), func(tx *sql.Tx, current *state) error {

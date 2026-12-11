@@ -77,6 +77,12 @@ var ErrUnknownLeftover = errors.New("no such leftover")
 // ErrLeftoverNotOpen is a dismissal of a leftover that is not open.
 var ErrLeftoverNotOpen = errors.New("leftover is not open")
 
+// ErrUnknownLeftoverState is a state no leftover can be in.
+var ErrUnknownLeftoverState = errors.New("not a leftover state")
+
+// ErrDismissalNeedsAReason is a dismissal with no reason.
+var ErrDismissalNeedsAReason = errors.New("a dismissal needs a reason (because)")
+
 // LeftoverChanges is what one sweep did to the leftovers.
 type LeftoverChanges struct {
 	Opened  []Leftover
@@ -264,7 +270,7 @@ func (s *Store) LeftoverSessionsToCheck(ctx context.Context) ([]string, error) {
 func (s *Store) Leftovers(ctx context.Context, states ...string) ([]Leftover, error) {
 	for _, state := range states {
 		if !slices.Contains(LeftoverStates, state) {
-			return nil, fmt.Errorf("%q is not a leftover state (%s)", state, strings.Join(LeftoverStates, ", "))
+			return nil, fmt.Errorf("%q (%s): %w", state, strings.Join(LeftoverStates, ", "), ErrUnknownLeftoverState)
 		}
 	}
 	if len(states) == 0 {
@@ -279,7 +285,7 @@ func (s *Store) Leftovers(ctx context.Context, states ...string) ([]Leftover, er
 func (s *Store) DismissLeftover(ctx context.Context, id, because string, now time.Time) (Leftover, error) {
 	because = strings.TrimSpace(because)
 	if because == "" {
-		return Leftover{}, fmt.Errorf("a dismissal needs a reason (because)")
+		return Leftover{}, ErrDismissalNeedsAReason
 	}
 	sequence, err := postgresstorage.ParseRecordID("leftover", id)
 	if err != nil {

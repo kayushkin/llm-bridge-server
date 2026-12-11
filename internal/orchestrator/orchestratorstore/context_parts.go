@@ -18,8 +18,8 @@ type ContextPartVersion struct {
 	Timestamp time.Time `json:"timestamp"`
 	Content   string    `json:"content"`
 	Tokens    int       `json:"tokens"`
-	// RanOrchestrator says whether the update ran a one-shot orchestrator
-	// turn; only versions from before the home session say yes.
+	// RanOrchestrator says whether the version was read for an orchestrator
+	// turn: a home session turn, or before 2026-10-15 a one-shot run.
 	RanOrchestrator bool `json:"ran_orchestrator"`
 	// Note says what caused the update.
 	Note string `json:"note"`
@@ -46,9 +46,10 @@ func scanContextPartVersion(row interface{ Scan(...any) error }) (ContextPartVer
 
 // RecordContextPart appends a version of a part when its content differs from
 // the part's newest version, and answers the newest version and whether it
-// appended one. A new version's id is its time in nanoseconds and its number,
-// the form the standalone orchestratord gave them.
-func (s *Store) RecordContextPart(ctx context.Context, part, title, content string, tokens int, note string, now time.Time) (ContextPartVersion, bool, error) {
+// appended one. ranOrchestrator says the version was read for a home session
+// turn. A new version's id is its time in nanoseconds and its number, the
+// form the standalone orchestratord gave them.
+func (s *Store) RecordContextPart(ctx context.Context, part, title, content string, tokens int, ranOrchestrator bool, note string, now time.Time) (ContextPartVersion, bool, error) {
 	var recorded ContextPartVersion
 	appended := false
 	err := s.inLockedTransaction(ctx, func(tx *sql.Tx) error {
@@ -64,7 +65,7 @@ func (s *Store) RecordContextPart(ctx context.Context, part, title, content stri
 		if err := tx.QueryRowContext(ctx, `SELECT nextval(pg_get_serial_sequence('context_part_versions', 'seq'))`).Scan(&sequence); err != nil {
 			return fmt.Errorf("orchestrator: numbering a version of %s: %w", part, err)
 		}
-		recorded = ContextPartVersion{ID: fmt.Sprintf("%d-%d", now.UnixNano(), sequence), Part: part, Title: title, Timestamp: now, Content: content, Tokens: tokens, Note: note}
+		recorded = ContextPartVersion{ID: fmt.Sprintf("%d-%d", now.UnixNano(), sequence), Part: part, Title: title, Timestamp: now, Content: content, Tokens: tokens, RanOrchestrator: ranOrchestrator, Note: note}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO context_part_versions (seq, `+contextPartVersionColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			sequence, recorded.ID, recorded.Part, recorded.Title, recorded.Timestamp, recorded.Content, recorded.Tokens, recorded.RanOrchestrator, recorded.Note); err != nil {
 			return fmt.Errorf("orchestrator: recording a version of %s: %w", part, err)
