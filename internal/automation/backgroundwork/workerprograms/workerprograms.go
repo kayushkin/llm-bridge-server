@@ -146,8 +146,8 @@ var workerProgramsInPageOrder = []workerProgram{
 }
 
 // New checks the dependencies and answers the tasks' holder. A server a
-// test builds by hand may have no store; a run or a call that needs one then
-// fails, naming it.
+// test builds by hand may have no store or settings registry; a run or a
+// call that needs one then fails, naming it.
 func New(dependencies Dependencies) (*Programs, error) {
 	switch {
 	case dependencies.PrincipalStore == nil:
@@ -162,8 +162,6 @@ func New(dependencies Dependencies) (*Programs, error) {
 		return nil, fmt.Errorf("workerprograms: nothing answers %s", config.SettingSchedulerAgentJobPrincipalID)
 	case dependencies.ProcessStartedAt.IsZero():
 		return nil, fmt.Errorf("workerprograms: no process start time")
-	case dependencies.Settings == nil:
-		return nil, fmt.Errorf("workerprograms: no settings registry")
 	case dependencies.DashToken == nil:
 		return nil, fmt.Errorf("workerprograms: nothing reads dash's token")
 	case !filepath.IsAbs(dependencies.HomeDirectory):
