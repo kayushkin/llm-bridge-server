@@ -44,7 +44,6 @@ const (
 	SettingServerName                        = "server.name"
 	SettingChatLinksReferencePageBaseURL     = "chat_links.reference_page_base_url"
 	SettingSelfUpdateCommand                 = "self_update.command"
-	SettingOrchestratorURL                   = "orchestrator.url"
 	SettingKeepAwakeEnabled                  = "keep_awake.enabled"
 	SettingKeepAwakeGraceMinutes             = "keep_awake.grace_minutes"
 	SettingSessionHostHoldSessions           = "session_host.hold_sessions_without_server"
@@ -85,6 +84,7 @@ var ModelRoleSettings = []string{
 	SettingBackgroundWorkEmailClassifierMergeModelRole,
 	SettingBackgroundWorkDemoMailGeneratorModelRole,
 	SettingBackgroundWorkDemoWorkerModelRole,
+	SettingOrchestratorHomeSessionModelRole,
 }
 
 // RetiredStoredSettingKeys are service_settings rows an earlier build wrote
@@ -105,6 +105,9 @@ var RetiredStoredSettingKeys = []string{
 	"issues.classification_learning.enabled",
 	"issues.classification_learning.promotion_enabled",
 	"issues.support_intelligence.enabled",
+	// The standalone orchestratord's address; the orchestrator runs in this
+	// server since 2026-12, switched by orchestrator.enabled.
+	"orchestrator.url",
 }
 
 // RenamedStoredSettingKeys maps an old stored key to the key that carries its
@@ -198,8 +201,6 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "What this server calls itself: shown at the top of its own session list, and reported to every server it is connected to, which shows it as this server's name. Empty means it has none, and is shown as such."},
 		{Key: SettingSelfUpdateCommand, EnvironmentVariable: "LLMBRIDGE_SELF_UPDATE_COMMAND", Kind: behavior, ValueType: text, Editable: true,
 			Description: "The shell command this server runs, detached, when an administrator approves an \"update ready\" notice from a connected server: it pulls, builds, tests and restarts whatever this host runs. It is given LLMBRIDGE_SELF_UPDATE_RESULT_FILE, where it writes {\"result\":\"succeeded\"|\"failed\",\"detail\":…,\"versions\":[{\"repo\",\"commit\"}]} as JSON, LLMBRIDGE_SELF_UPDATE_OPERATION_ID, and LLMBRIDGE_SELF_UPDATE_COMMITS, the notice's commits as JSON [{\"repo\",\"commit\"}]. It must outlive a restart of this server: under systemd with the default KillMode, start the work in a unit of its own (systemd-run). Empty means this server takes no updates from a notice."},
-		{Key: SettingOrchestratorURL, EnvironmentVariable: "LLMBRIDGE_ORCHESTRATOR_URL", Kind: behavior, ValueType: text, Editable: true,
-			Description: "Where the orchestrator answers. An administrator may hand an approved request from a connected server to it instead of starting a session on an instance; it is sent to the orchestrator's POST /home-session/messages. Empty means no handoff is offered."},
 		{Key: SettingKeepAwakeEnabled, EnvironmentVariable: "LLMBRIDGE_KEEP_AWAKE_ENABLED", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Editable: true, Default: "false",
 			Description: "Hold the machine awake while any session on this server is running, and for keep_awake.grace_minutes after the last one stops or was last sent a message. It cannot wake a machine that is already asleep, or stop a closed lid from putting it to sleep."},
 		{Key: SettingPeerAttachmentMaximumBytes, EnvironmentVariable: "LLMBRIDGE_PEER_ATTACHMENT_MAXIMUM_BYTES", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "52428800",
@@ -334,6 +335,7 @@ func SettingDefinitions() []servicesettings.Definition {
 	definitions = append(definitions, kanbanStoreSettingDefinitions()...)
 	definitions = append(definitions, supportLearningSettingDefinitions()...)
 	definitions = append(definitions, sessionReviewSettingDefinitions()...)
+	definitions = append(definitions, orchestratorSettingDefinitions()...)
 	definitions = append(definitions, usageAndEvalSettingDefinitions()...)
 	definitions = append(definitions, mailSettingDefinitions()...)
 	definitions = append(definitions, messagingSettingDefinitions()...)
@@ -420,7 +422,6 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 		SettingServerName:                     c.ServerName,
 		SettingChatLinksReferencePageBaseURL:  c.ChatLinksReferencePageBaseURL,
 		SettingSelfUpdateCommand:              c.SelfUpdateCommand,
-		SettingOrchestratorURL:                c.OrchestratorURL,
 	} {
 		if value != "" {
 			seeds[key] = value

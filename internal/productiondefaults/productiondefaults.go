@@ -140,6 +140,20 @@ func JobProgramsDirectory() string {
 	return filepath.Join(homeDirectory(), "bin")
 }
 
+// OrchestratorHomeSessionDirectory is the orchestrator's home session's
+// working directory, outside every repo, where it writes the persona and the
+// hook. It is where the standalone orchestratord kept it: the server cannot
+// move a session, so a different folder would start a new home session.
+func OrchestratorHomeSessionDirectory() string {
+	return filepath.Join(homeDirectory(), ".local", "state", "orchestrator", "home-session")
+}
+
+// OrchestratorChangelogPath is the file the orchestrator's home session keeps
+// its changelog in, where the standalone orchestratord's persona put it.
+func OrchestratorChangelogPath() string {
+	return filepath.Join(homeDirectory(), ".local", "state", "orchestrator", "changelog.md")
+}
+
 // StandaloneModelStoreDatabasePath is the standalone model-store's SQLite
 // file, which this server read until the registry moved into Postgres. Only
 // the live harness test reads it now, to import a copy.

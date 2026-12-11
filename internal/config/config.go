@@ -73,10 +73,9 @@ type Config struct {
 	ServerName string
 	// ChatLinksReferencePageBaseURL seeds chat_links.reference_page_base_url.
 	ChatLinksReferencePageBaseURL string
-	// SelfUpdateCommand and OrchestratorURL seed self_update.command and
-	// orchestrator.url; both are read from the settings record when used.
+	// SelfUpdateCommand seeds self_update.command, read from the settings
+	// record when used.
 	SelfUpdateCommand     string
-	OrchestratorURL       string
 	KeepAwakeEnabled      bool
 	KeepAwakeGraceMinutes int
 	// SessionHostHoldSessions and SessionHostHoldMinutes seed
@@ -463,7 +462,6 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		ServerName:                                    settings.String(SettingServerName),
 		ChatLinksReferencePageBaseURL:                 settings.String(SettingChatLinksReferencePageBaseURL),
 		SelfUpdateCommand:                             settings.String(SettingSelfUpdateCommand),
-		OrchestratorURL:                               settings.String(SettingOrchestratorURL),
 		KeepAwakeEnabled:                              settings.Boolean(SettingKeepAwakeEnabled),
 		KeepAwakeGraceMinutes:                         settings.Integer(SettingKeepAwakeGraceMinutes),
 		SessionHostHoldSessions:                       settings.Boolean(SettingSessionHostHoldSessions),

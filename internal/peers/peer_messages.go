@@ -928,10 +928,10 @@ func (s *Service) undoApproval(w http.ResponseWriter, message store.PeerMessage,
 	httpjson.WriteJSONError(w, status, code, detail)
 }
 
-// orchestratorBaseURL is the orchestrator approved requests and patches are
-// handed to, or empty on a server that has none.
-func (s *Service) orchestratorBaseURL() string {
-	return strings.TrimRight(strings.TrimSpace(s.Settings.String(config.SettingOrchestratorURL)), "/")
+// orchestratorPlaces says whether approved requests and patches are handed to
+// the orchestrator, which runs in this server while orchestrator.enabled is on.
+func (s *Service) orchestratorPlaces() bool {
+	return s.Settings.Boolean(config.SettingOrchestratorEnabled)
 }
 
 // HandleApprovePeerMessage: POST /peer-messages/{id}/approve. An
@@ -965,17 +965,17 @@ func (s *Service) HandleApprovePeerMessage(w http.ResponseWriter, r *http.Reques
 			"%s's files have not all arrived and been verified here yet; approve it once they have (GET /peer-messages/%s shows each, and POST …/attachments/{id}/retry fetches one again)", message.ID, message.ID))
 		return
 	}
-	orchestrator := s.orchestratorBaseURL()
+	orchestratorPlaces := s.orchestratorPlaces()
 	switch message.Kind {
 	case msg.PeerMessageKindRequest, msg.PeerMessageKindPatch:
-		if orchestrator != "" && approval.InstanceID != "" {
+		if orchestratorPlaces && approval.InstanceID != "" {
 			httpjson.WriteJSONError(w, http.StatusConflict, "orchestrator_places_sessions", fmt.Sprintf(
-				"this server hands approved requests and patches to its orchestrator (%s), which chooses the instance; approve with {}", config.SettingOrchestratorURL))
+				"this server hands approved requests and patches to its orchestrator (%s is on), which chooses the instance; approve with {}", config.SettingOrchestratorEnabled))
 			return
 		}
-		if orchestrator == "" && approval.InstanceID == "" {
+		if !orchestratorPlaces && approval.InstanceID == "" {
 			httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf(
-				"%s is empty, so approving a request or patch here takes {instance_id}", config.SettingOrchestratorURL))
+				"%s is off, so approving a request or patch here takes {instance_id}", config.SettingOrchestratorEnabled))
 			return
 		}
 		if approval.InstanceID != "" {
@@ -1001,7 +1001,7 @@ func (s *Service) HandleApprovePeerMessage(w http.ResponseWriter, r *http.Reques
 	switch message.Kind {
 	case msg.PeerMessageKindRequest, msg.PeerMessageKindPatch:
 		if approval.InstanceID == "" {
-			placementSessionID, status, code, detail := s.askOrchestratorToPlacePeerMessage(r.Context(), orchestrator, decided, connection)
+			placementSessionID, status, code, detail := s.askOrchestratorToPlacePeerMessage(r.Context(), decided, connection)
 			if code != "" {
 				s.undoApproval(w, message, status, code, detail)
 				return
@@ -1249,39 +1249,24 @@ func PeerPlacementPrompt(message store.PeerMessage, connection store.PeerConnect
 // askOrchestratorToPlacePeerMessage sends an approved request or patch to the
 // orchestrator's home session, as the operator's own message (an
 // administrator approved it), and returns that session's id.
-func (s *Service) askOrchestratorToPlacePeerMessage(ctx context.Context, base string, message store.PeerMessage, connection store.PeerConnection) (string, int, string, string) {
+func (s *Service) askOrchestratorToPlacePeerMessage(ctx context.Context, message store.PeerMessage, connection store.PeerConnection) (string, int, string, string) {
 	firstMessage, firstMessageTitle, err := s.framedPeerMessagePrompt(message, connection)
 	if err != nil {
 		return "", http.StatusInternalServerError, "patch_unreadable", err.Error()
 	}
-	prompt := PeerPlacementPrompt(message, connection, firstMessage, firstMessageTitle)
-	data, err := json.Marshal(map[string]string{"message": prompt, "trigger": "user"})
-	if err != nil {
-		return "", http.StatusInternalServerError, "invalid_request", err.Error()
+	if s.Orchestrator == nil {
+		return "", http.StatusConflict, "orchestrator_unreachable", "this server was built with no orchestrator to hand the message to"
 	}
 	callContext, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	request, err := http.NewRequestWithContext(callContext, http.MethodPost, base+"/home-session/messages", bytes.NewReader(data))
+	sessionID, err := s.Orchestrator.SendToHomeSession(callContext, PeerPlacementPrompt(message, connection, firstMessage, firstMessageTitle))
 	if err != nil {
-		return "", http.StatusInternalServerError, "orchestrator_unreachable", err.Error()
+		return "", http.StatusConflict, "orchestrator_refused", "the orchestrator did not take it: " + err.Error()
 	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return "", http.StatusConflict, "orchestrator_unreachable", err.Error()
+	if sessionID == "" {
+		return "", http.StatusConflict, "orchestrator_refused", "the orchestrator's answer names no session"
 	}
-	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, 1<<16))
-	if response.StatusCode != http.StatusOK {
-		return "", http.StatusConflict, "orchestrator_refused", fmt.Sprintf("the orchestrator answered %d: %s", response.StatusCode, strings.TrimSpace(string(answer)))
-	}
-	var taken struct {
-		SessionID string `json:"session_id"`
-	}
-	if err := json.Unmarshal(answer, &taken); err != nil || taken.SessionID == "" {
-		return "", http.StatusConflict, "orchestrator_refused", "the orchestrator's answer names no session: " + strings.TrimSpace(string(answer))
-	}
-	return taken.SessionID, 0, "", ""
+	return sessionID, 0, "", ""
 }
 
 // HandleDeclinePeerMessage: POST /peer-messages/{id}/decline {reason}. The

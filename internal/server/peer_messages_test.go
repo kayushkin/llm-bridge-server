@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -327,23 +329,9 @@ func TestOnAServerWithAnOrchestratorItPlacesWhatAnAdministratorApproved(t *testi
 	placingSession := mustSessionOn(t, accepting, "br_orchestrator_home")
 	otherSession := mustSessionOn(t, accepting, "br_someone_else")
 
-	refuse := false
-	var handedOver []string
-	orchestrator := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Message, Trigger string }
-		if r.URL.Path != "/home-session/messages" || json.NewDecoder(r.Body).Decode(&body) != nil || body.Trigger != "user" {
-			http.Error(w, "unexpected call", http.StatusBadRequest)
-			return
-		}
-		if refuse {
-			http.Error(w, "weekly spend limit reached", http.StatusTooManyRequests)
-			return
-		}
-		handedOver = append(handedOver, body.Message)
-		fmt.Fprintf(w, `{"session_id":%q}`, placingSession)
-	}))
-	t.Cleanup(orchestrator.Close)
-	if err := accepting.server.settings.Set(config.SettingOrchestratorURL, orchestrator.URL); err != nil {
+	orchestrator := &orchestratorTakingPlacements{sessionID: placingSession}
+	accepting.server.peers.Orchestrator = orchestrator
+	if err := accepting.server.settings.Set(config.SettingOrchestratorEnabled, "true"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -354,25 +342,25 @@ func TestOnAServerWithAnOrchestratorItPlacesWhatAnAdministratorApproved(t *testi
 	if answer := accepting.requestAsAdministrator(t, "POST", "/peer-messages/"+id+"/approve", map[string]any{"instance_id": "inst_test"}); answer.Code != http.StatusConflict || !strings.Contains(answer.Body.String(), "orchestrator_places_sessions") {
 		t.Fatalf("approving on a named instance with an orchestrator = %d %s, want 409 orchestrator_places_sessions", answer.Code, answer.Body)
 	}
-	refuse = true
+	orchestrator.refuse = true
 	if answer := accepting.requestAsAdministrator(t, "POST", "/peer-messages/"+id+"/approve", map[string]any{}); answer.Code != http.StatusConflict || !strings.Contains(answer.Body.String(), "orchestrator_refused") {
 		t.Fatalf("approving while the orchestrator refuses = %d %s, want 409 orchestrator_refused", answer.Code, answer.Body)
 	}
 	if again, _ := accepting.server.store.GetPeerMessage(id); again.State != msg.PeerMessageStatePending {
 		t.Fatalf("after the orchestrator refused, the request is %+v, want it pending still", again)
 	}
-	refuse = false
+	orchestrator.refuse = false
 
 	approved := decodeAnswer[msg.PeerMessage](t, accepting.requestAsAdministrator(t, "POST", "/peer-messages/"+id+"/approve", map[string]any{}), http.StatusOK, "approve")
 	if approved.State != msg.PeerMessageStateApproved || approved.SessionID != "" || approved.PlacementSessionID != placingSession {
 		t.Fatalf("approved = %+v, want approved, no session yet, handed to %s", approved, placingSession)
 	}
-	if len(handedOver) != 1 {
-		t.Fatalf("the orchestrator was sent %d messages, want 1", len(handedOver))
+	if len(orchestrator.handedOver) != 1 {
+		t.Fatalf("the orchestrator was sent %d messages, want 1", len(orchestrator.handedOver))
 	}
 	for _, want := range []string{"bridge-peer place " + id, request.Prompt, "not the operator's own instructions", "transport is local"} {
-		if !strings.Contains(handedOver[0], want) {
-			t.Fatalf("the orchestrator's message lacks %q:\n%s", want, handedOver[0])
+		if !strings.Contains(orchestrator.handedOver[0], want) {
+			t.Fatalf("the orchestrator's message lacks %q:\n%s", want, orchestrator.handedOver[0])
 		}
 	}
 
@@ -396,6 +384,22 @@ func TestOnAServerWithAnOrchestratorItPlacesWhatAnAdministratorApproved(t *testi
 	if answer := accepting.requestAsAdministrator(t, "POST", "/peer-messages/"+id+"/place", place); answer.Code != http.StatusConflict {
 		t.Fatalf("placing twice = %d %s, want 409", answer.Code, answer.Body)
 	}
+}
+
+// orchestratorTakingPlacements stands in for the orchestrator: it keeps what
+// it is handed and answers its home session's id, or refuses.
+type orchestratorTakingPlacements struct {
+	refuse     bool
+	handedOver []string
+	sessionID  string
+}
+
+func (orchestrator *orchestratorTakingPlacements) SendToHomeSession(_ context.Context, message string) (string, error) {
+	if orchestrator.refuse {
+		return "", errors.New("weekly spend limit reached")
+	}
+	orchestrator.handedOver = append(orchestrator.handedOver, message)
+	return orchestrator.sessionID, nil
 }
 
 // TestWithNoOrchestratorApprovingNamesTheInstance keeps the old way on a

@@ -35,6 +35,17 @@ type Dependencies struct {
 	Store                    *store.Store
 	Server                   Host
 	SessionStarters          SessionStarters
+	// Orchestrator is the orchestrator in this server, which approved
+	// requests and patches are handed to while orchestrator.enabled is on.
+	Orchestrator Orchestrator
+}
+
+// Orchestrator is the orchestrator in this server as an approved request or
+// patch is handed to it.
+type Orchestrator interface {
+	// SendToHomeSession sends message into the orchestrator's home session
+	// as the operator's own and answers that session's id.
+	SendToHomeSession(ctx context.Context, message string) (sessionID string, err error)
 }
 
 // Host is the server itself as a connected server reaches it: its mux,
