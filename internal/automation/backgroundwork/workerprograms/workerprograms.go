@@ -216,6 +216,7 @@ func (programs *Programs) programTaskOf(task programTask) backgroundwork.Task {
 		DefaultSchedule: task.schedule,
 		DefaultEnabled:  false,
 		DefaultTimeout:  task.timeout,
+		ActsAsPrincipal: true,
 		RecognizesCommand: func(command string) bool {
 			_, matches := task.commandSeeds(command)
 			return matches

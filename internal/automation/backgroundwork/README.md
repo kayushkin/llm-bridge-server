@@ -329,7 +329,7 @@ aside, and the server's own passed instead: `-discord-signup-store-url` from
 from `locations.geonames_directory`, the face finder's `--store-url` and
 `MULTICHAT_URL` from the server's own address, and `DASH_TOKEN` from dash.
 
-**A run's environment** is the six's (address and token), plus what the
+**A run's environment** is the five's (address and token), plus what the
 task's programs need:
 
 - `LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID` for the autoworker, the
