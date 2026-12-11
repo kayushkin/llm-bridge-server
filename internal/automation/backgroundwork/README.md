@@ -50,6 +50,26 @@ switches off the extras and the server starts again. This match runs at each
 start, per task, only while no job names its key, in one transaction that
 locks the jobs table.
 
+A task whose settings hold a list (boards, accounts) that older jobs each ran
+one item of sets `MergesMatchingJobs`: every matching job that is switched on
+becomes its one job at once. The first by id is converted in place as above,
+keeping its schedule, switch and runs, with every command in its description
+and a timeout the sum of theirs when each had one (else 0, the task's
+default); the others are switched off and left as shell jobs, each with a
+note naming the job that runs it now. A matching job that was off is left
+alone; when every match is off, all of them merge into one job that stays
+off.
+
+A task with `SeedFromAdoptedCommands` keeps what the commands passed: before
+anything is written, the server hands it every command it is about to take
+over, and the task stores their arguments in its settings. A seed that
+refuses (an argument it cannot read, commands that disagree, a setting that
+already holds something else) writes nothing: the jobs stay shell jobs, the
+task gets no job, the log says `ERROR` with the reason, and the task's row
+shows it until the next start takes the jobs over. Settings are written
+outside the jobs' transaction, so a start that fails after seeding leaves
+the settings seeded; the next start finds the same values and goes on.
+
 ## The registry
 
 `backgroundwork.Registry` holds every `Task` in the order the page shows them.
@@ -70,6 +90,8 @@ not declare, or a switch that is not a boolean (`setting`) or a model role
 | `Kind` | `scheduled` or `continuous`. |
 | `DefaultSchedule`, `DefaultEnabled`, `DefaultTimeout` | Scheduled only: what the job is created with. |
 | `RecognizesCommand` | Scheduled only: adoption of an older shell job, above. |
+| `MergesMatchingJobs` | Scheduled only: several switched-on matching jobs become the one job, above. Needs `SeedFromAdoptedCommands`. |
+| `SeedFromAdoptedCommands` | Scheduled only, optional: keeps the arguments of the commands taken over, before the adoption is written. An error writes nothing. |
 | `Run` | Scheduled only: does one run and returns its output, or an error whose text is the run's output. Gets a context cancelled at the job's timeout. |
 | `SwitchedBy` | Continuous only: `setting`, `model_role` or `always`. |
 | `EnabledSettingKey` | Continuous with `SwitchedBy` `setting` or `model_role`: the stored setting that switches it. |
@@ -160,12 +182,14 @@ updater last recorded, with when.
 
 ## Worker programs
 
-Five scheduled tasks run a program that `deploy.sh` builds from the same commit
-and installs beside the server (`scripts/job-programs.txt`,
-`scripts/job-scripts.txt`). Until 2026-12-10 each was a shell job that read
-its address and token from an env file only the first host had. As a
-built-in task (`workerprograms`) each gets them from the server, so a fresh
-server runs them with no env file.
+Every scheduled task in `workerprograms` runs a program that `deploy.sh`
+builds from the same commit and installs beside the server
+(`scripts/job-programs.txt`, `scripts/job-scripts.txt`). Each was a shell job
+that read its address and token from an env file only the first host had. As
+a built-in task each gets them from the server, so a fresh server runs them
+with no env file. Five run their program with no arguments (below); the
+program tasks run one or more programs with arguments kept in settings
+("Program tasks", after them).
 
 | Task | Program | Default schedule | Timeout | Starts sessions |
 |---|---|---|---|---|
@@ -242,10 +266,98 @@ before the process started (`revoked_by` the same marker), and logs each.
 `POST /models/api/sync {"providers"}` and changes costs, priorities and
 switches through `POST /models/api/models/cost`, `/priority` and `/toggle`.
 
-**Model roles.** The only role these programs ask for is the scheduler's
-stored `herald_model_role`, which `ask` reads from `GET /scheduler/settings`
-when the reminder coordinator or model-poll starts a session. It is not one of
-the server's own settings, so no task lists it in `SettingKeys`.
+**Model roles.** The only role the five ask for is the scheduler's stored
+`herald_model_role`, which `ask` reads from `GET /scheduler/settings` when the
+reminder coordinator or model-poll starts a session. It is not one of the
+server's own settings, so no task lists it in `SettingKeys`.
+
+### Program tasks
+
+Twenty-five more tasks (`program_tasks.go`) each run one or more programs, in
+order, stopping at the first that fails, with arguments the server keeps in
+stored settings. Each replaced a shell job, or several, whose command passed
+those arguments. Every one starts off on a fresh server, since its arguments
+name things only a host has (boards, accounts, folders); the adoption keeps
+each old job's switch.
+
+| Task | Group | Programs | Took over |
+|---|---|---|---|
+| `autoworker` | projects and work | `autoworker` | one job |
+| `autoworker_reviewer` | projects and work | `autoworker-reviewer` | one job |
+| `kanban_curator` | projects and work | `kanban-curator`, once per board | one job per board, merged |
+| `kanban_classifier`, `kanban_scoper`, `kanban_dispatcher` | projects and work | the program of the name | one job each |
+| `email_classifier` | projects and work | `email-classifier` | one job |
+| `demo_work_loop` | projects and work | `demo-mail-generator`, `email-classifier`, `demo-worker` three times | one job |
+| `discord_emoji_refresh`, `chat_short_names`, `contact_review_trigger` | records | multichat's scripts | one job each |
+| `people_multichat_import`, `multichat_message_import` | records | the importers | one job each |
+| `photo_faces` | records | `find_faces.py`, `photo-match-people`, `photo-group-faces`, `photo-guess-face-groups` | one job |
+| `discord_bot_message_import` | records | `message-import-discord-bot`, once per account | one job per account, merged |
+| `discord_bot_message_reread` | records | the same with `-full` | one job per account, merged |
+| `journal_discord_timeline`, `journal_calendar_timeline` | records | the timeline programs | one job each |
+| `location_calendar_match`, `location_phone_points`, `calendar_google_sync` | records | the location and calendar programs | one job each |
+| `time_ledger_import`, `time_ledger_gather_evidence`, `time_ledger_review` | records | the time ledger programs | one job each |
+| `matrix_stack_update` | upkeep | `update-matrix-stack.sh` | one job |
+
+**Arguments live in settings, not on the job.** Each flag a program takes
+from the host is a stored behavior setting, `background_work.<task>.<name>`,
+declared in `internal/config/background_work_program_settings.go`, shown and
+edited in the task's row and read at each run; an empty one leaves the flag
+out, so the program's own default applies. A setting several tasks pass, such
+as the records owner's person, calendar and time zone, is one setting under
+`background_work.records_owner.*`. A list setting (boards, accounts, Discord
+servers) is comma-separated: a step that runs once per item runs every item
+and then fails if any did. Dates are a date or an offset (`-60 days`,
+`+2 years`) counted from the day of the run in the server's time zone. The
+settings were chosen over arguments kept on the job because a person can see
+and change each one, typed, on the page, and one value several tasks share is
+kept once.
+
+**Recognizing an older command is strict.** A command is a task's only when
+its programs, in order, are the task's steps, each passed only flags its step
+knows and every fixed flag the step passes (`-full`, `-promote`), and nothing
+else runs but the plumbing older jobs wrapped programs in (sourcing an env
+file, `set`, `cd`, `echo`, `export PATH=…`, `exec`, `nice -n N`). A
+`NAME=value` assignment must be one the step knows. So a job that does more,
+or runs the program another way, stays a shell job.
+
+**Seeding** stores each argument the commands passed, with a leading `~/` or
+`$HOME` made the home folder; any other shell expansion is refused, since the
+server could only guess what it stood for. `$(date -d '<offset>' +%F)` seeds
+the offset. Values the server already holds for another reason are set
+aside, and the server's own passed instead: `-discord-signup-store-url` from
+`messaging.discord_signup_store_url`, `LOCATION_STORE_GEONAMES_DIRECTORY`
+from `locations.geonames_directory`, the face finder's `--store-url` and
+`MULTICHAT_URL` from the server's own address, and `DASH_TOKEN` from dash.
+
+**A run's environment** is the six's (address and token), plus what the
+task's programs need:
+
+- `LLM_BRIDGE_START_SESSIONS_AS_PRINCIPAL_ID` for the autoworker, the
+  dispatcher and the demo loop, from `scheduler.agent_job_principal_id`.
+- `LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID` for every connected-records task,
+  from `background_work.records_owner.principal_id`. No shell job named it, so
+  nothing seeds it: set it once, or the records tasks report it empty.
+- `AUTH_STORE_URL` and `AUTH_STORE_TOKEN` for the Discord bot imports, from
+  this server's own `auth_store.url` and `auth_store.token`.
+- `DASH_TOKEN` for the two tasks that read Google Calendar through dash, read
+  from dash's running unit at each run (`workers/shared/dashunittoken`, the
+  reader the reminder coordinator uses) and never stored; `DASH_URL` from
+  `background_work.dash_url` when set.
+- For the demo loop, `PATH` with the programs folder first, as its job had.
+
+**Secrets.** No task stores a secret in a setting. The one secret an older
+job sourced beyond its token, the Discord bot imports' auth-store token, is
+the same credential the server already holds as `auth_store.token` (a secret
+setting, set where the server starts), so the task passes that. dash's token
+stays in dash's unit.
+
+**Model roles.** The model roles the autoworker, the kanban workers, the email
+classifier and the demo programs read are this server's settings
+(`background_work.<task>.*model_role`, named in `workers/shared/workermodelroles`),
+listed on each task, and each program reads them from `GET /settings` with its
+own token (`workers/shared/storedmodelroles`). Until 2026-12-11 they were the
+scheduler's; the scheduler's start moves each stored value across once and
+deletes its row. `time_ledger_review` passes its role as `-role`.
 
 ## Switches that used to be environment-only
 

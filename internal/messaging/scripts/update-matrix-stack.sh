@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs new releases of Synapse and the mautrix bridges, one run a week from
-# a scheduler shell job.
+# the background work task matrix_stack_update.
 #
 #   1. Pulls every compose service whose image is a `:latest` tag. A pinned tag
 #      (the Python mautrix-telegram) and a service in a profile (retired) are
@@ -18,13 +18,14 @@
 #   5. Keeps the newest three backups and their `before-` tags, and removes older ones.
 #
 # Any failure files a todo naming what failed and how to roll back,
-# and exits non-zero so the scheduler run shows `error`.
+# and exits non-zero so the task's run shows `error`.
 #
 # --dry-run pulls and reports which services have a new image, and touches no
 # running container.
 #
 # Needs MULTICHAT_COMPOSE_DIR, MATRIX_BACKUP_DIR and membership of the docker
-# group, and LLM_BRIDGE_URL and LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN for the todo,
+# group, and LLM_BRIDGE_URL and LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN for the todo
+# (the task sets all four, the first two from its settings),
 # an issue at <bridge>/issues/items, posted with the token as a bearer header.
 # It calls bridge-status.sh from its own folder, so the two are installed side
 # by side (scripts/job-scripts.txt).

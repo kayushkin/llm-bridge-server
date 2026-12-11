@@ -139,13 +139,15 @@ The `SCHEDULER_…_MODEL_ROLE` variable seeds the stored value once, on the firs
 start after the setting exists; after that it is ignored, and `GET /settings`
 says so in the setting's notes.
 
-| key (variable to seed it) | seeded with | asked for before | used by |
-|---|---|---|---|
-| `email_classifier_model_role` (`SCHEDULER_EMAIL_CLASSIFIER_MODEL_ROLE`) | `default` | `claude-sonnet-4-6` | email-classifier filing and deadline backfill, as `llm.completion` operations |
-| `email_classifier_merge_model_role` (`SCHEDULER_EMAIL_CLASSIFIER_MERGE_MODEL_ROLE`) | `balanced` | `balanced` | email-classifier card-merge pass, as `llm.completion` operations |
-| `kanban_classifier_model_role` (`SCHEDULER_KANBAN_CLASSIFIER_MODEL_ROLE`) | `efficient` | `claude-haiku-4-5-20251001` on `-oneshot-instance` | kanban-classifier, through the bridge's `POST /oneshot` |
-| `kanban_scoper_model_role` (`SCHEDULER_KANBAN_SCOPER_MODEL_ROLE`) | `efficient` | `claude-haiku-4-5-20251001` on `-oneshot-instance` | kanban-scoper, through `POST /oneshot` |
-| `demo_mail_generator_model_role` (`SCHEDULER_DEMO_MAIL_GENERATOR_MODEL_ROLE`) | `default` | `claude-sonnet-4-6` on `inst-cc-local` | demo-mail-generator, through `POST /oneshot` |
+Since 2026-12-11 the roles of the worker programs the background work tasks
+run — email-classifier's two, kanban-classifier's, kanban-scoper's,
+demo-mail-generator's, autoworker's two lanes, kanban-dispatcher's and
+demo-worker's — are llm-bridge-server's own settings
+(`background_work.<task>.*model_role`), shown beside each task on the
+Background work page, and the programs read them from the server's
+`GET /settings`. The server's start moved each value this service held,
+and deleted its row here. The scheduler keeps `agent_job_model_role` and
+`herald_model_role`, below.
 
 `POST /oneshot` tries the role's models in order, each on the instance that
 serves its provider, and names every attempt when all fail. An `llm.completion`
@@ -169,12 +171,8 @@ autoworker lane records a shortfall, naming the role, the model and the harness.
 
 | key (variable to seed it) | seeded with | ran on before (the bridge's harness default) | used by |
 |---|---|---|---|
-| `autoworker_anthropic_model_role` (`SCHEDULER_AUTOWORKER_ANTHROPIC_MODEL_ROLE`) | `default` | `claude-opus-5-5` | autoworker's anthropic lane (claude_code, `autoworker-anthropic-…`), read when the lane fires |
-| `autoworker_codex_model_role` (`SCHEDULER_AUTOWORKER_CODEX_MODEL_ROLE`) | `balanced` | `gpt-5.6-terra` | autoworker's codex lane (codex runs only openai models, `autoworker-codex-…`), read when the lane fires |
 | `agent_job_model_role` (`SCHEDULER_AGENT_JOB_MODEL_ROLE`) | `default` | `claude-opus-5-5` | every `type: agent` job that names no `model_role`, read when the job runs |
 | `herald_model_role` (`SCHEDULER_HERALD_MODEL_ROLE`) | `default` | `claude-opus-5-5` | `ask`'s new `herald-…` sessions; a reused `-session` keeps its model |
-| `kanban_dispatcher_model_role` (`SCHEDULER_KANBAN_DISPATCHER_MODEL_ROLE`) | `default` | `claude-opus-5-5` (board instance `inst-cc-local`, no bundle model) | kanban-dispatcher's fresh `tcl-…` sessions, read once per tick; a revived sibling session keeps its model |
-| `demo_worker_model_role` (`SCHEDULER_DEMO_WORKER_MODEL_ROLE`) | `default` | `claude-opus-5-5` (board instance `inst-cc-local`, bundle 9 names no model) | demo-worker's `demo-…` dispatch and review sessions, read at start |
 
 An agent job's own `model_role` field (POST and PATCH) outranks
 `agent_job_model_role`. It is checked against

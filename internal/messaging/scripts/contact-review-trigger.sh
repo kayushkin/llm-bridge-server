@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Starts the contact review agent job when people-store's review queue holds
-# handles and no review session holds a claim. Run from a scheduler shell job
-# (scheduler_job_000101), with LLM_BRIDGE_URL and
-# LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN set (the job sources a token file holding
-# both):
+# handles and no review session holds a claim. The background work task
+# contact_review_trigger runs it, with LLM_BRIDGE_URL and
+# LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN set to the server's address and the
+# task's token:
 #   contact-review-trigger.sh <agent job id>
 # The scheduler is <bridge>/scheduler and people-store <bridge>/people, and
 # every call carries the token as a bearer header.
