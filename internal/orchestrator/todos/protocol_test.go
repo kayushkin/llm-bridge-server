@@ -83,7 +83,7 @@ func TestRevisionsPreservesTheServersNewestFirstOrder(t *testing.T) {
 // about noteboard that its callers keep assuming away. ListRevisions selects by
 // item_id with no existence check, so GET /api/items/<nonsense>/revisions
 // answers 200 [] — while GET /api/items/<nonsense> answers 404. A typo'd id
-// therefore reads as "this card has no history", and orchestratord's
+// therefore reads as "this card has no history", and the orchestrator's
 // /task-history/{item} route passes that through.
 //
 // This test exists to stop someone "fixing" the ambiguity in the client by

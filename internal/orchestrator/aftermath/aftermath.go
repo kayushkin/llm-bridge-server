@@ -5,8 +5,8 @@
 //
 // Every sweep used to work this out by hand, with the same handful of curl
 // and git loops per finished session (measured 2026-10-20: 3 to 9 tool calls
-// a sweep). orchestratord now does it once, with no model, and puts the answer in
-// the sweep's message.
+// a sweep). The orchestrator now does it once, with no model, and puts the
+// answer in the sweep's message.
 package aftermath
 
 import (
@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 )
 
 // Client reads work-graph-store and repo-store and runs git in the repos.
@@ -46,6 +48,7 @@ func New(workGraphURL, repoStoreURL string, httpClient *http.Client) *Client {
 
 func runGit(ctx context.Context, directory string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, args...)...)
+	command.Env = childprocessenv.EnvironmentWithoutServerSecrets()
 	output, err := command.Output()
 	if err != nil {
 		var exitError *exec.ExitError

@@ -271,16 +271,16 @@ func (c Changes) Text() string {
 func (c Changes) Heading() string {
 	at := c.At.UTC().Format("2006-01-02 15:04Z")
 	if c.Full {
-		return fmt.Sprintf("## orchestratord context, %s: the whole of every part, because this is the first turn orchestratord has seen in home session %s. Later turns carry only the lines that changed.", at, c.SessionID)
+		return fmt.Sprintf("## orchestrator context, %s: the whole of every part, because this is the first turn the orchestrator has seen in home session %s. Later turns carry only the lines that changed.", at, c.SessionID)
 	}
 	changed := false
 	for _, part := range c.Parts {
 		changed = changed || part.Status != StatusUnchanged
 	}
 	if !changed {
-		return fmt.Sprintf("## orchestratord context, %s: nothing changed since the last turn (%s).", at, c.Since.UTC().Format("2006-01-02 15:04Z"))
+		return fmt.Sprintf("## orchestrator context, %s: nothing changed since the last turn (%s).", at, c.Since.UTC().Format("2006-01-02 15:04Z"))
 	}
-	return fmt.Sprintf("## orchestratord context, %s: what changed since the last turn (%s). \"+\" is a line added, \"-\" a line removed; lines not shown are as they were.", at, c.Since.UTC().Format("2006-01-02 15:04Z"))
+	return fmt.Sprintf("## orchestrator context, %s: what changed since the last turn (%s). \"+\" is a line added, \"-\" a line removed; lines not shown are as they were.", at, c.Since.UTC().Format("2006-01-02 15:04Z"))
 }
 
 func (p PartChange) summary() string {
