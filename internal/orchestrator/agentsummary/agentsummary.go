@@ -247,12 +247,7 @@ func Assemble(ctx context.Context, sessions []bridgeclient.Session, peers Peers,
 	selected := map[Category][]bridgeclient.Session{}
 	for _, s := range sessions {
 		cat := Categorize(s)
-		if cat == CatSystem && !opts.IncludeSystem {
-			filtered[string(cat)]++
-			continue
-		}
-		relevant := isActive(s.State) || parseTime(s.UpdatedAt).After(cutoff)
-		if !relevant {
+		if !opts.inWindow(s, cat, cutoff) {
 			filtered[string(cat)]++
 			continue
 		}
@@ -267,14 +262,9 @@ func Assemble(ctx context.Context, sessions []bridgeclient.Session, peers Peers,
 	capped := map[Category][]bridgeclient.Session{}
 	var toFetch []string
 	for _, cat := range order {
-		list := selected[cat]
+		list := opts.capped(selected[cat], filtered, string(cat))
 		if len(list) == 0 {
 			continue
-		}
-		sortActiveThenNewest(list)
-		if len(list) > opts.PerCategory {
-			filtered[string(cat)] += len(list) - opts.PerCategory
-			list = list[:opts.PerCategory]
 		}
 		capped[cat] = list
 		for _, s := range list {
@@ -282,23 +272,7 @@ func Assemble(ctx context.Context, sessions []bridgeclient.Session, peers Peers,
 		}
 	}
 	cardMap, cardsError := fetchCards(ctx, cards, toFetch)
-	briefBySession := map[string]*msg.SessionBriefView{}
-	var briefsError error
-	if briefs != nil && len(capped[CatChat]) > 0 {
-		chatIDs := make([]string, 0, len(capped[CatChat]))
-		for _, s := range capped[CatChat] {
-			chatIDs = append(chatIDs, s.SessionID)
-		}
-		views, err := briefs.SessionBriefs(ctx, chatIDs)
-		if err != nil {
-			briefsError = err
-		}
-		for i := range views {
-			if views[i].Brief != nil {
-				briefBySession[views[i].Brief.SessionID] = &views[i]
-			}
-		}
-	}
+	briefBySession, briefsError := readBriefs(ctx, briefs, capped[CatChat])
 
 	counts := map[string]int{}
 	var groups []Group
@@ -323,33 +297,8 @@ func Assemble(ctx context.Context, sessions []bridgeclient.Session, peers Peers,
 	}
 
 	for _, peer := range peers.Servers {
-		key := string(CatPeer) + ":" + peer.ConnectionID
-		g := Group{Category: CatPeer, PeerConnectionID: peer.ConnectionID, ServerName: peer.ServerName}
-		if peer.Err != nil {
-			g.Error = peer.Err.Error()
-		}
-		var list []bridgeclient.Session
-		for _, s := range peer.Sessions {
-			cat := Categorize(s)
-			if (cat == CatSystem && !opts.IncludeSystem) || !(isActive(s.State) || parseTime(s.UpdatedAt).After(cutoff)) {
-				filtered[key]++
-				continue
-			}
-			list = append(list, s)
-		}
-		sortActiveThenNewest(list)
-		if len(list) > opts.PerCategory {
-			filtered[key] += len(list) - opts.PerCategory
-			list = list[:opts.PerCategory]
-		}
-		for _, s := range list {
-			row := buildRow(s, Categorize(s), nil)
-			row.PeerConnectionID = peer.ConnectionID
-			row.ServerName = peer.ServerName
-			g.Rows = append(g.Rows, row)
-		}
-		counts[key] = len(g.Rows)
-		g.Tokens = estTokens(renderGroup(g))
+		g := opts.peerGroup(peer, cutoff, filtered)
+		counts[string(CatPeer)+":"+peer.ConnectionID] = len(g.Rows)
 		groups = append(groups, g)
 	}
 
@@ -371,6 +320,75 @@ func Assemble(ctx context.Context, sessions []bridgeclient.Session, peers Peers,
 	sum.Rendered = render(sum)
 	sum.TokenEstimate = estTokens(sum.Rendered)
 	return sum
+}
+
+// inWindow says whether a session of category cat belongs in the summary:
+// not a system session unless those are asked for, and running or updated
+// since cutoff.
+func (opts Options) inWindow(s bridgeclient.Session, cat Category, cutoff time.Time) bool {
+	if cat == CatSystem && !opts.IncludeSystem {
+		return false
+	}
+	return isActive(s.State) || parseTime(s.UpdatedAt).After(cutoff)
+}
+
+// capped sorts list active first, then newest, and keeps the first
+// PerCategory, counting the rest under filteredKey.
+func (opts Options) capped(list []bridgeclient.Session, filtered map[string]int, filteredKey string) []bridgeclient.Session {
+	if len(list) == 0 {
+		return nil
+	}
+	sortActiveThenNewest(list)
+	if len(list) > opts.PerCategory {
+		filtered[filteredKey] += len(list) - opts.PerCategory
+		list = list[:opts.PerCategory]
+	}
+	return list
+}
+
+// readBriefs reads the briefs of the chats, by session id. briefs may be nil.
+func readBriefs(ctx context.Context, briefs BriefReader, chats []bridgeclient.Session) (map[string]*msg.SessionBriefView, error) {
+	briefBySession := map[string]*msg.SessionBriefView{}
+	if briefs == nil || len(chats) == 0 {
+		return briefBySession, nil
+	}
+	chatIDs := make([]string, 0, len(chats))
+	for _, s := range chats {
+		chatIDs = append(chatIDs, s.SessionID)
+	}
+	views, err := briefs.SessionBriefs(ctx, chatIDs)
+	for i := range views {
+		if views[i].Brief != nil {
+			briefBySession[views[i].Brief.SessionID] = &views[i]
+		}
+	}
+	return briefBySession, err
+}
+
+// peerGroup is the group of one connected server's sessions, counting those
+// left out under "peer:<connection id>" in filtered.
+func (opts Options) peerGroup(peer PeerServer, cutoff time.Time, filtered map[string]int) Group {
+	key := string(CatPeer) + ":" + peer.ConnectionID
+	g := Group{Category: CatPeer, PeerConnectionID: peer.ConnectionID, ServerName: peer.ServerName}
+	if peer.Err != nil {
+		g.Error = peer.Err.Error()
+	}
+	var list []bridgeclient.Session
+	for _, s := range peer.Sessions {
+		if !opts.inWindow(s, Categorize(s), cutoff) {
+			filtered[key]++
+			continue
+		}
+		list = append(list, s)
+	}
+	for _, s := range opts.capped(list, filtered, key) {
+		row := buildRow(s, Categorize(s), nil)
+		row.PeerConnectionID = peer.ConnectionID
+		row.ServerName = peer.ServerName
+		g.Rows = append(g.Rows, row)
+	}
+	g.Tokens = estTokens(renderGroup(g))
+	return g
 }
 
 // fetchCards fetches cards for the given session IDs concurrently (bounded

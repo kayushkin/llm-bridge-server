@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,14 +27,18 @@ import (
 func writeJSONWithStatus(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("[orchestrator] ERROR write a %d answer: %v", status, err)
+	}
 }
 
 // writeText writes text as a plain answer with status.
 func writeText(w http.ResponseWriter, status int, text string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(text))
+	if _, err := w.Write([]byte(text)); err != nil {
+		log.Printf("[orchestrator] ERROR write a %d answer: %v", status, err)
+	}
 }
 
 func wantsText(r *http.Request) bool { return r.URL.Query().Get("format") == "text" }

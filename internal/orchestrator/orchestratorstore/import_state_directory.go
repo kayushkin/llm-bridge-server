@@ -190,8 +190,26 @@ func importState(ctx context.Context, tx *sql.Tx, state standaloneState, counts 
 		}
 	}
 	counts.SweepSessionsBeforeCode = len(state.Sweeps)
-	lastRemark := state.NextRemarkNumber
-	for _, remark := range state.Remarks {
+	if err := importRemarks(ctx, tx, state.Remarks, state.NextRemarkNumber); err != nil {
+		return err
+	}
+	counts.Remarks = len(state.Remarks)
+	if err := importLeftovers(ctx, tx, state.Leftovers, state.NextLeftoverNumber); err != nil {
+		return err
+	}
+	counts.Leftovers = len(state.Leftovers)
+	if err := importSweepReceipts(ctx, tx, state.SweepReceipts); err != nil {
+		return err
+	}
+	counts.SweepReceipts = len(state.SweepReceipts)
+	return nil
+}
+
+// importRemarks copies the remarks with their ids, and numbers new ones on
+// from the highest of theirs and nextNumber.
+func importRemarks(ctx context.Context, tx *sql.Tx, remarks []Remark, nextNumber int64) error {
+	lastRemark := nextNumber
+	for _, remark := range remarks {
 		sequence, err := postgresstorage.ParseRecordID("remark", remark.ID)
 		if err != nil {
 			return err
@@ -202,12 +220,15 @@ func importState(ctx context.Context, tx *sql.Tx, state standaloneState, counts 
 			return fmt.Errorf("copying %s: %w", remark.ID, err)
 		}
 	}
-	counts.Remarks = len(state.Remarks)
-	if err := postgresstorage.ContinueNumberingAfter(ctx, tx, "remarks", "seq", lastRemark); err != nil {
-		return err
-	}
-	lastLeftover := state.NextLeftoverNumber
-	for _, leftover := range state.Leftovers {
+	return postgresstorage.ContinueNumberingAfter(ctx, tx, "remarks", "seq", lastRemark)
+}
+
+// importLeftovers copies the leftovers with their ids and the sessions that
+// left each, and numbers new ones on from the highest of theirs and
+// nextNumber.
+func importLeftovers(ctx context.Context, tx *sql.Tx, leftovers []Leftover, nextNumber int64) error {
+	lastLeftover := nextNumber
+	for _, leftover := range leftovers {
 		sequence, err := postgresstorage.ParseRecordID("leftover", leftover.ID)
 		if err != nil {
 			return err
@@ -225,11 +246,12 @@ func importState(ctx context.Context, tx *sql.Tx, state standaloneState, counts 
 			}
 		}
 	}
-	counts.Leftovers = len(state.Leftovers)
-	if err := postgresstorage.ContinueNumberingAfter(ctx, tx, "leftovers", "seq", lastLeftover); err != nil {
-		return err
-	}
-	for _, receipt := range state.SweepReceipts {
+	return postgresstorage.ContinueNumberingAfter(ctx, tx, "leftovers", "seq", lastLeftover)
+}
+
+// importSweepReceipts copies the receipts of the sweeps.
+func importSweepReceipts(ctx context.Context, tx *sql.Tx, receipts []SweepReceipt) error {
+	for _, receipt := range receipts {
 		encoded, err := json.Marshal(receipt)
 		if err != nil {
 			return err
@@ -238,7 +260,6 @@ func importState(ctx context.Context, tx *sql.Tx, state standaloneState, counts 
 			return fmt.Errorf("copying the receipt of the sweep at %s: %w", receipt.At, err)
 		}
 	}
-	counts.SweepReceipts = len(state.SweepReceipts)
 	return nil
 }
 

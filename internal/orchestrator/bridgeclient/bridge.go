@@ -96,7 +96,7 @@ type Model struct {
 // error: the home session must never run on a guessed model.
 func (c *Client) ModelOfRole(ctx context.Context, role string) (Model, error) {
 	var out Model
-	if _, err := c.do(ctx, http.MethodGet, "/models/api/roles/"+url.PathEscape(role), nil, &out); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/models/api/roles/"+url.PathEscape(role), nil, &out); err != nil {
 		return Model{}, fmt.Errorf("model-store role %q: %w", role, err)
 	}
 	if out.ID == "" {
@@ -132,7 +132,7 @@ const bridgeSessionNotFoundBody = "session not found"
 // is an error of its own, never read as "gone".
 func (c *Client) Session(ctx context.Context, sessionID string) (Session, error) {
 	var out Session
-	_, err := c.do(ctx, http.MethodGet, "/sessions/"+sessionID, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/sessions/"+sessionID, nil, &out)
 	var statusError *StatusError
 	if errors.As(err, &statusError) && statusError.Status == http.StatusNotFound && statusError.Body == bridgeSessionNotFoundBody {
 		return Session{}, fmt.Errorf("%s: %w", sessionID, ErrSessionNotFound)
@@ -146,7 +146,7 @@ func (c *Client) Session(ctx context.Context, sessionID string) (Session, error)
 // CreateSession creates a session and returns it as the bridge stored it.
 func (c *Client) CreateSession(ctx context.Context, request msg.CreateSessionRequest) (Session, error) {
 	var out Session
-	if _, err := c.do(ctx, http.MethodPost, "/sessions", request, &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/sessions", request, &out); err != nil {
 		return Session{}, err
 	}
 	if out.SessionID == "" {
@@ -162,14 +162,14 @@ func (c *Client) Send(ctx context.Context, sessionID, message string) (string, e
 	var out struct {
 		MessageID string `json:"message_id"`
 	}
-	_, err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/send", msg.SendMessageRequest{Message: message}, &out)
+	err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/send", msg.SendMessageRequest{Message: message}, &out)
 	return out.MessageID, err
 }
 
 // Rename sets a session's display name as chosen by a person, which stops the
 // bridge's renamer from replacing it.
 func (c *Client) Rename(ctx context.Context, sessionID, displayName string) error {
-	_, err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/rename", msg.RenameSessionRequest{DisplayName: displayName}, nil)
+	err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/rename", msg.RenameSessionRequest{DisplayName: displayName}, nil)
 	return err
 }
 
@@ -189,67 +189,67 @@ type (
 
 // SetMaxBudget sets the session's spend ceiling; zero removes it.
 func (c *Client) SetMaxBudget(ctx context.Context, sessionID string, maxBudgetUSD float64) error {
-	_, err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/config", maxBudgetConfig{MaxBudget: maxBudgetUSD}, nil)
+	err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/config", maxBudgetConfig{MaxBudget: maxBudgetUSD}, nil)
 	return err
 }
 
 // SetModel pins the session to a model id.
 func (c *Client) SetModel(ctx context.Context, sessionID, model string) error {
-	_, err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/config", modelConfig{Model: model}, nil)
+	err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/config", modelConfig{Model: model}, nil)
 	return err
 }
 
 // SetEffort pins the session's reasoning effort ("low" … "max"); the bridge
 // applies it to a running process and to every later spawn.
 func (c *Client) SetEffort(ctx context.Context, sessionID, effort string) error {
-	_, err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/config", effortConfig{Effort: effort}, nil)
+	err := c.do(ctx, http.MethodPost, "/sessions/"+sessionID+"/config", effortConfig{Effort: effort}, nil)
 	return err
 }
 
 // do sends one request and decodes a 2xx answer into out (when out is not
-// nil). Any other status is an error carrying the bridge's own words, and the
-// status is returned so a caller can tell a 404 from the rest.
-func (c *Client) do(ctx context.Context, method, path string, body, out any) (int, error) {
+// nil). Any other status is a *StatusError carrying the bridge's own words,
+// so a caller can tell a 404 from the rest.
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return 0, fmt.Errorf("bridge %s %s: encode: %w", method, path, err)
+			return fmt.Errorf("bridge %s %s: encode: %w", method, path, err)
 		}
 		reader = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("bridge %s %s: %w", method, path, err)
+		return fmt.Errorf("bridge %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	answer, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return resp.StatusCode, fmt.Errorf("bridge %s %s: read answer: %w", method, path, err)
+		return fmt.Errorf("bridge %s %s: read answer: %w", method, path, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return resp.StatusCode, &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: strings.TrimSpace(string(answer))}
+		return &StatusError{Method: method, Path: path, Status: resp.StatusCode, Body: strings.TrimSpace(string(answer))}
 	}
 	if out != nil {
 		if err := json.Unmarshal(answer, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("bridge %s %s: decode: %w", method, path, err)
+			return fmt.Errorf("bridge %s %s: decode: %w", method, path, err)
 		}
 	}
-	return resp.StatusCode, nil
+	return nil
 }
 
 // PeerConnections lists this bridge's connections to other llm-bridge-servers,
 // removed ones included, as the bridge answers GET /peer-connections.
 func (c *Client) PeerConnections(ctx context.Context) ([]msg.PeerConnectionView, error) {
 	var out []msg.PeerConnectionView
-	_, err := c.do(ctx, http.MethodGet, "/peer-connections", nil, &out)
+	err := c.do(ctx, http.MethodGet, "/peer-connections", nil, &out)
 	return out, err
 }
 
@@ -258,7 +258,7 @@ func (c *Client) PeerConnections(ctx context.Context) ([]msg.PeerConnectionView,
 // server's, never this one's.
 func (c *Client) PeerSessions(ctx context.Context, connectionID string) ([]Session, error) {
 	var out []Session
-	_, err := c.do(ctx, http.MethodGet, "/peer-connections/"+connectionID+"/proxy/sessions", nil, &out)
+	err := c.do(ctx, http.MethodGet, "/peer-connections/"+connectionID+"/proxy/sessions", nil, &out)
 	return out, err
 }
 
@@ -273,6 +273,6 @@ func (c *Client) SessionBriefs(ctx context.Context, sessionIDs []string) ([]msg.
 		query.Add("session_id", id)
 	}
 	var out []msg.SessionBriefView
-	_, err := c.do(ctx, http.MethodGet, "/session-briefs?"+query.Encode(), nil, &out)
+	err := c.do(ctx, http.MethodGet, "/session-briefs?"+query.Encode(), nil, &out)
 	return out, err
 }

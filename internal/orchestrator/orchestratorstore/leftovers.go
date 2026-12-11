@@ -165,37 +165,26 @@ func (s *Store) ApplyLeftoverFindings(ctx context.Context, findings []LeftoverFi
 		if err != nil {
 			return err
 		}
-		liveByKey := map[string]*Leftover{}
+		liveIndexByKey := map[string]int{}
 		for i := range live {
-			liveByKey[live[i].Key] = &live[i]
+			liveIndexByKey[live[i].Key] = i
 		}
 		found := map[string]bool{}
 		for _, finding := range findings {
 			found[finding.Key] = true
-			leftover, ok := liveByKey[finding.Key]
+			index, ok := liveIndexByKey[finding.Key]
 			if !ok {
 				opened, err := openLeftover(ctx, tx, finding, now)
 				if err != nil {
 					return err
 				}
 				live = append(live, opened)
-				liveByKey[finding.Key] = &live[len(live)-1]
+				liveIndexByKey[finding.Key] = len(live) - 1
 				changes.Opened = append(changes.Opened, opened)
 				continue
 			}
-			sequence, err := postgresstorage.ParseRecordID("leftover", leftover.ID)
-			if err != nil {
+			if err := seeLeftoverAgain(ctx, tx, &live[index], finding, now); err != nil {
 				return err
-			}
-			leftover.Text, leftover.LastSeenAt = finding.Text, now
-			if _, err := tx.ExecContext(ctx, `UPDATE leftovers SET text = $1, last_seen_at = $2 WHERE seq = $3`, finding.Text, now, sequence); err != nil {
-				return fmt.Errorf("orchestrator: updating %s: %w", leftover.ID, err)
-			}
-			if !slices.Contains(leftover.LeftBySessionIDs, finding.SessionID) {
-				if err := addLeftoverSession(ctx, tx, sequence, len(leftover.LeftBySessionIDs), finding.SessionID); err != nil {
-					return err
-				}
-				leftover.LeftBySessionIDs = append(leftover.LeftBySessionIDs, finding.SessionID)
 			}
 		}
 		for i := range live {
@@ -203,14 +192,9 @@ func (s *Store) ApplyLeftoverFindings(ctx context.Context, findings []LeftoverFi
 			if found[leftover.Key] || !slices.ContainsFunc(leftover.LeftBySessionIDs, func(sessionID string) bool { return checkedSessions[sessionID] }) {
 				continue
 			}
-			sequence, err := postgresstorage.ParseRecordID("leftover", leftover.ID)
-			if err != nil {
+			if err := clearLeftover(ctx, tx, leftover, now); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE leftovers SET state = 'cleared', cleared_at = $1 WHERE seq = $2`, now, sequence); err != nil {
-				return fmt.Errorf("orchestrator: clearing %s: %w", leftover.ID, err)
-			}
-			leftover.State, leftover.ClearedAt = LeftoverCleared, now
 			changes.Cleared = append(changes.Cleared, *leftover)
 		}
 		return nil
@@ -219,6 +203,40 @@ func (s *Store) ApplyLeftoverFindings(ctx context.Context, findings []LeftoverFi
 		return LeftoverChanges{}, err
 	}
 	return changes, nil
+}
+
+// seeLeftoverAgain records that a sweep found an open or dismissed leftover
+// again: its newest text, when, and the finding's session if it is new.
+func seeLeftoverAgain(ctx context.Context, tx *sql.Tx, leftover *Leftover, finding LeftoverFinding, now time.Time) error {
+	sequence, err := postgresstorage.ParseRecordID("leftover", leftover.ID)
+	if err != nil {
+		return err
+	}
+	leftover.Text, leftover.LastSeenAt = finding.Text, now
+	if _, err := tx.ExecContext(ctx, `UPDATE leftovers SET text = $1, last_seen_at = $2 WHERE seq = $3`, finding.Text, now, sequence); err != nil {
+		return fmt.Errorf("orchestrator: updating %s: %w", leftover.ID, err)
+	}
+	if slices.Contains(leftover.LeftBySessionIDs, finding.SessionID) {
+		return nil
+	}
+	if err := addLeftoverSession(ctx, tx, sequence, len(leftover.LeftBySessionIDs), finding.SessionID); err != nil {
+		return err
+	}
+	leftover.LeftBySessionIDs = append(leftover.LeftBySessionIDs, finding.SessionID)
+	return nil
+}
+
+// clearLeftover marks a leftover cleared at now.
+func clearLeftover(ctx context.Context, tx *sql.Tx, leftover *Leftover, now time.Time) error {
+	sequence, err := postgresstorage.ParseRecordID("leftover", leftover.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE leftovers SET state = 'cleared', cleared_at = $1 WHERE seq = $2`, now, sequence); err != nil {
+		return fmt.Errorf("orchestrator: clearing %s: %w", leftover.ID, err)
+	}
+	leftover.State, leftover.ClearedAt = LeftoverCleared, now
+	return nil
 }
 
 func openLeftover(ctx context.Context, tx *sql.Tx, finding LeftoverFinding, now time.Time) (Leftover, error) {

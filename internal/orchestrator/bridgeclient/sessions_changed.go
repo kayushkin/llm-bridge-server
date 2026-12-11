@@ -84,7 +84,7 @@ func (c *Client) sessionIDsUpdatedSince(ctx context.Context, since time.Time) ([
 			query.Set("before", before)
 		}
 		var page sessionSummaryPage
-		if _, err := c.do(ctx, "GET", "/sessions/summary?"+query.Encode(), nil, &page); err != nil {
+		if err := c.do(ctx, "GET", "/sessions/summary?"+query.Encode(), nil, &page); err != nil {
 			return nil, err
 		}
 		for _, row := range page.Sessions {
@@ -125,7 +125,7 @@ func (c *Client) unfinishedSessions(ctx context.Context) ([]Session, error) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			_, errs[i] = c.do(ctx, "GET", "/sessions?state="+url.QueryEscape(state), nil, &results[i])
+			errs[i] = c.do(ctx, "GET", "/sessions?state="+url.QueryEscape(state), nil, &results[i])
 		}()
 	}
 	wait.Wait()

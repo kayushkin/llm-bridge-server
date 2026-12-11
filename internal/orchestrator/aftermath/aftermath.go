@@ -182,23 +182,7 @@ func (c *Client) repo(ctx context.Context, repoStoreID int64, path string, branc
 		repo.MainCloneDirtyFiles = countLines(dirty)
 	}
 	if repo.DefaultBranch != "" {
-		if sha, err := c.Git(ctx, path, "rev-parse", "--short=9", "refs/heads/"+repo.DefaultBranch); err != nil {
-			problem("%v", err)
-		} else {
-			repo.DefaultSHA = sha
-		}
-		if sha, err := c.Git(ctx, path, "rev-parse", "--short=9", "refs/remotes/origin/"+repo.DefaultBranch); err != nil {
-			problem("%v", err)
-		} else {
-			repo.OriginSHA = sha
-		}
-		if repo.LiveSHA != "" {
-			if count, err := c.Git(ctx, path, "rev-list", "--count", repo.LiveSHA+"..refs/heads/"+repo.DefaultBranch); err != nil {
-				problem("%v", err)
-			} else if repo.DefaultCommitsNotLive, err = strconv.Atoi(count); err != nil {
-				problem("git rev-list --count answered %q", count)
-			}
-		}
+		c.readDefaultBranch(ctx, path, &repo, problem)
 	}
 
 	worktreeByBranch := map[string]string{}
@@ -214,6 +198,32 @@ func (c *Client) repo(ctx context.Context, repoStoreID int64, path string, branc
 		repo.Branches = append(repo.Branches, c.branch(ctx, path, repo.DefaultBranch, name, worktreeByBranch[name]))
 	}
 	return repo
+}
+
+// readDefaultBranch reads where the repo's default branch stands locally, at
+// origin, and against the live deploy.
+func (c *Client) readDefaultBranch(ctx context.Context, path string, repo *Repo, problem func(format string, args ...any)) {
+	if sha, err := c.Git(ctx, path, "rev-parse", "--short=9", "refs/heads/"+repo.DefaultBranch); err != nil {
+		problem("%v", err)
+	} else {
+		repo.DefaultSHA = sha
+	}
+	if sha, err := c.Git(ctx, path, "rev-parse", "--short=9", "refs/remotes/origin/"+repo.DefaultBranch); err != nil {
+		problem("%v", err)
+	} else {
+		repo.OriginSHA = sha
+	}
+	if repo.LiveSHA == "" {
+		return
+	}
+	count, err := c.Git(ctx, path, "rev-list", "--count", repo.LiveSHA+"..refs/heads/"+repo.DefaultBranch)
+	if err != nil {
+		problem("%v", err)
+		return
+	}
+	if repo.DefaultCommitsNotLive, err = strconv.Atoi(count); err != nil {
+		problem("git rev-list --count answered %q", count)
+	}
 }
 
 func (c *Client) branch(ctx context.Context, path, defaultBranch, name, worktree string) Branch {
@@ -326,9 +336,9 @@ func (s Session) Text() string {
 			b.WriteString("    - never deployed, so its default branch is not known here\n")
 		} else {
 			line := fmt.Sprintf("    - %s %s", repo.DefaultBranch, repo.DefaultSHA)
-			switch {
-			case repo.OriginSHA == "":
-			case repo.OriginSHA == repo.DefaultSHA:
+			switch repo.OriginSHA {
+			case "":
+			case repo.DefaultSHA:
 				line += " = origin"
 			default:
 				line += " origin " + repo.OriginSHA + " (DIFFERS)"
@@ -428,47 +438,58 @@ func (s Session) Findings() (findings []Finding, skippedUnregisteredRepos int) {
 			skippedUnregisteredRepos++
 			continue
 		}
-		name := "repo:" + repoName(repo.Path)
-		add := func(kind, branch, worktree, text string) {
-			key := kind + "|" + repo.Path
-			switch {
-			case worktree != "":
-				key += "|" + worktree
-			case branch != "":
-				key += "|" + branch
-			}
-			findings = append(findings, Finding{Key: key, Kind: kind, RepoPath: repo.Path, RepoStoreID: repo.RepoStoreID, Branch: branch, Worktree: worktree, Text: name + " " + text})
-		}
-		for _, problem := range repo.Problems {
-			add(FindingCouldNotRead, "", "", "could not be read: "+problem)
-		}
-		if repo.MainCloneDirtyFiles > 0 {
-			add(FindingMainCloneDirty, "", "", fmt.Sprintf("main clone %s DIRTY: %d path(s)", repo.Path, repo.MainCloneDirtyFiles))
-		}
-		if repo.DefaultBranch != "" && repo.OriginSHA != "" && repo.DefaultSHA != "" && repo.OriginSHA != repo.DefaultSHA {
-			add(FindingDefaultBranchOffOrigin, repo.DefaultBranch, "", fmt.Sprintf("%s %s differs from origin %s (unpushed, or behind)", repo.DefaultBranch, repo.DefaultSHA, repo.OriginSHA))
-		}
-		if repo.DefaultCommitsNotLive > 0 {
-			add(FindingDefaultBranchNotLive, repo.DefaultBranch, "", fmt.Sprintf("%d commit(s) on %s NOT LIVE (live %s, deployed %s); repo-store id %d", repo.DefaultCommitsNotLive, repo.DefaultBranch, short(repo.LiveSHA), repo.LiveAt.UTC().Format("01-02 15:04Z"), repo.RepoStoreID))
-		}
-		for _, branch := range repo.Branches {
-			if !branch.Exists {
-				continue
-			}
-			if branch.MergedKnown && !branch.Merged {
-				text := "branch " + branch.Name + " NOT MERGED into " + repo.DefaultBranch
-				if branch.Worktree != "" {
-					text += ", in worktree " + branch.Worktree
-				}
-				add(FindingBranchNotMerged, branch.Name, "", text)
-			}
-			if branch.Worktree != "" && branch.Worktree != repo.Path && branch.WorktreeDirtyFiles > 0 {
-				add(FindingWorktreeDirty, branch.Name, branch.Worktree, fmt.Sprintf("worktree %s (branch %s) DIRTY: %d path(s)", branch.Worktree, branch.Name, branch.WorktreeDirtyFiles))
-			}
-			if branch.Problem != "" {
-				add(FindingCouldNotRead, branch.Name, "", "branch "+branch.Name+" could not be read: "+branch.Problem)
-			}
-		}
+		findings = append(findings, repo.findings()...)
 	}
 	return findings, skippedUnregisteredRepos
+}
+
+// findings lists what one repo-store repo was left with.
+func (repo Repo) findings() []Finding {
+	var findings []Finding
+	name := "repo:" + repoName(repo.Path)
+	add := func(kind, branch, worktree, text string) {
+		key := kind + "|" + repo.Path
+		switch {
+		case worktree != "":
+			key += "|" + worktree
+		case branch != "":
+			key += "|" + branch
+		}
+		findings = append(findings, Finding{Key: key, Kind: kind, RepoPath: repo.Path, RepoStoreID: repo.RepoStoreID, Branch: branch, Worktree: worktree, Text: name + " " + text})
+	}
+	for _, problem := range repo.Problems {
+		add(FindingCouldNotRead, "", "", "could not be read: "+problem)
+	}
+	if repo.MainCloneDirtyFiles > 0 {
+		add(FindingMainCloneDirty, "", "", fmt.Sprintf("main clone %s DIRTY: %d path(s)", repo.Path, repo.MainCloneDirtyFiles))
+	}
+	if repo.DefaultBranch != "" && repo.OriginSHA != "" && repo.DefaultSHA != "" && repo.OriginSHA != repo.DefaultSHA {
+		add(FindingDefaultBranchOffOrigin, repo.DefaultBranch, "", fmt.Sprintf("%s %s differs from origin %s (unpushed, or behind)", repo.DefaultBranch, repo.DefaultSHA, repo.OriginSHA))
+	}
+	if repo.DefaultCommitsNotLive > 0 {
+		add(FindingDefaultBranchNotLive, repo.DefaultBranch, "", fmt.Sprintf("%d commit(s) on %s NOT LIVE (live %s, deployed %s); repo-store id %d", repo.DefaultCommitsNotLive, repo.DefaultBranch, short(repo.LiveSHA), repo.LiveAt.UTC().Format("01-02 15:04Z"), repo.RepoStoreID))
+	}
+	for _, branch := range repo.Branches {
+		if branch.Exists {
+			repo.addBranchFindings(branch, add)
+		}
+	}
+	return findings
+}
+
+// addBranchFindings adds what one branch the session moved was left with.
+func (repo Repo) addBranchFindings(branch Branch, add func(kind, branch, worktree, text string)) {
+	if branch.MergedKnown && !branch.Merged {
+		text := "branch " + branch.Name + " NOT MERGED into " + repo.DefaultBranch
+		if branch.Worktree != "" {
+			text += ", in worktree " + branch.Worktree
+		}
+		add(FindingBranchNotMerged, branch.Name, "", text)
+	}
+	if branch.Worktree != "" && branch.Worktree != repo.Path && branch.WorktreeDirtyFiles > 0 {
+		add(FindingWorktreeDirty, branch.Name, branch.Worktree, fmt.Sprintf("worktree %s (branch %s) DIRTY: %d path(s)", branch.Worktree, branch.Name, branch.WorktreeDirtyFiles))
+	}
+	if branch.Problem != "" {
+		add(FindingCouldNotRead, branch.Name, "", "branch "+branch.Name+" could not be read: "+branch.Problem)
+	}
 }
