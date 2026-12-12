@@ -122,7 +122,7 @@ var routeDescriptions = map[string]routeDescription{
 	"POST /sessions/{id}/fork":                                {routeGroupOneSession, "Branch a new session from this one"},
 	"POST /sessions/{id}/rename":                              {routeGroupOneSession, "Set the title"},
 	"POST /sessions/{id}/config":                              {routeGroupOneSession, "Change model, effort, budget or disabled tools"},
-	"POST /sessions/{id}/mark-done":                           {routeGroupOneSession, "Mark done and move to Archive"},
+	"POST /sessions/{id}/mark-done":                           {routeGroupOneSession, "Mark done, archive and dismiss open signals, or reopen"},
 	"PUT /sessions/{id}/folder":                               {routeGroupOneSession, "Move into a folder"},
 	"PUT /sessions/{id}/starter":                              {routeGroupOneSession, "Record which service started a session as another principal, for a session created before starters were recorded; the service must hold `can_start_sessions_as` on that principal"},
 	"PUT /sessions/{id}/permission-mode":                      {routeGroupOneSession, "`ask`, `auto` or `bypass` for this session"},

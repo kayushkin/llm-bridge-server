@@ -205,6 +205,10 @@ func (s *Store) ListSignals(filter SignalFilter) ([]Signal, error) {
 	if err != nil {
 		return nil, err
 	}
+	return collectSignals(rows)
+}
+
+func collectSignals(rows *sql.Rows) ([]Signal, error) {
 	defer rows.Close()
 	var signals []Signal
 	for rows.Next() {
@@ -231,16 +235,7 @@ func (s *Store) ListSignalsByRequestID(sessionID, requestID string) ([]Signal, e
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var signals []Signal
-	for rows.Next() {
-		sig, err := scanSignal(rows)
-		if err != nil {
-			return nil, err
-		}
-		signals = append(signals, *sig)
-	}
-	return signals, rows.Err()
+	return collectSignals(rows)
 }
 
 // ResolveSignal moves a signal out of the open state, stamping the answer

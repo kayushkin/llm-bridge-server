@@ -262,7 +262,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/hooks/{request_id}/resolve` | Allow or deny one | owner |
 | `POST` | `/sessions/{id}/images` | Make images from a prompt and reference images and share them into the session (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/interrupt` | Stop the current turn | owner |
-| `POST` | `/sessions/{id}/mark-done` | Mark done and move to Archive | owner |
+| `POST` | `/sessions/{id}/mark-done` | Mark done, archive and dismiss open signals, or reopen | owner |
 | `GET` | `/sessions/{id}/messages` | History, projected by log-store for reading | owner |
 | `GET` | `/sessions/{id}/messages/raw` | History with nothing left out, about ten times larger | owner |
 | `POST` | `/sessions/{id}/mode` | Switch between events mode and pty mode | owner |

@@ -154,6 +154,11 @@ Resolving flips `state`, writes `answer`/`resolved_at`, and (for questions) clea
 - **notification** → acknowledge/dismiss marks the record `acknowledged`/`dismissed`; an
   optional freeform reply routes to `/send`. No blocking state to clear.
 
+**Archive** and **Mark done** (`POST /sessions/{id}/mark-done` with `done: true`)
+dismiss every open question and notification in that session. A waiting tool
+receives a denial. Reopening leaves those dismissals in place. Automatic
+archiving and ordinary folder moves leave signals alone.
+
 ### Propagate to todos (falls out)
 
 Set `linked_todo_id` when the raising session is linked to a todo (the classifier already

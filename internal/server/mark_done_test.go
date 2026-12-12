@@ -2,7 +2,9 @@ package server
 
 import (
 	"net/http"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions"
 
@@ -97,5 +99,83 @@ func TestMarkSessionDoneReopenIsNotOnlyAFolderMove(t *testing.T) {
 
 	if got := readSession(t, st, id).State; got == string(msg.SessionCompleted) {
 		t.Fatalf("reopened session still reads %q — the folder moved and the state did not", got)
+	}
+}
+
+func TestMarkDoneDismissesOnlyThisSessionsOpenSignals(t *testing.T) {
+	srv, st, instance := markDoneTestServer(t)
+	const id = "br_archive"
+	seedMarkDoneSession(t, st, instance, id)
+	seedMarkDoneSession(t, st, instance, "br_other")
+
+	notification := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindNotification, Source: msg.SignalSourceTool})
+	question := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindQuestion, Source: msg.SignalSourceDerived})
+	parked := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindQuestion, Source: msg.SignalSourceTool, RequestID: "hreq_1"})
+	decision := srv.parkedAsks.Park(id, parked.RequestID)
+	answered := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindQuestion, State: msg.SignalStateAnswered, Answer: &msg.SignalAnswer{Text: "Yes"}})
+	acknowledged := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindNotification, State: msg.SignalStateAcknowledged})
+	other := newSignalRow(t, st, &msg.Signal{SessionID: "br_other", Kind: msg.SignalKindQuestion})
+
+	var changed []string
+	st.SetNotifier(&notifierRecorder{onSignals: func(sessionID string) { changed = append(changed, sessionID) }})
+	postMarkDone(t, srv, id, true)
+	if len(changed) != 1 || changed[0] != id {
+		t.Errorf("signal updates = %v, want only %s", changed, id)
+	}
+	select {
+	case got := <-decision:
+		if got.Behavior != "deny" {
+			t.Errorf("parked question received %q, want deny", got.Behavior)
+		}
+	default:
+		t.Error("archiving left the tool waiting for an answer")
+	}
+
+	checkState := func(signal *msg.Signal, want msg.SignalState) {
+		t.Helper()
+		got, err := st.GetSignal(signal.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != want || !reflect.DeepEqual(got.Answer, signal.Answer) {
+			t.Errorf("signal %s has state %q and answer %v, want %q and %v", signal.ID, got.State, got.Answer, want, signal.Answer)
+		}
+		if want == msg.SignalStateDismissed && got.ResolvedAt == nil {
+			t.Errorf("missing dismissal time for %s", signal.ID)
+		}
+	}
+	for _, signal := range []*msg.Signal{notification, question, parked} {
+		checkState(signal, msg.SignalStateDismissed)
+	}
+	checkState(answered, msg.SignalStateAnswered)
+	checkState(acknowledged, msg.SignalStateAcknowledged)
+	checkState(other, msg.SignalStateOpen)
+
+	later := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindNotification})
+	postMarkDone(t, srv, id, false)
+	checkState(later, msg.SignalStateOpen)
+	checkState(question, msg.SignalStateDismissed)
+}
+
+func TestAutoArchiveLeavesSignalsOpen(t *testing.T) {
+	_, st, instance := markDoneTestServer(t)
+	const id = "br_old"
+	seedMarkDoneSession(t, st, instance, id)
+	question := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindQuestion})
+	notification := newSignalRow(t, st, &msg.Signal{SessionID: id, Kind: msg.SignalKindNotification})
+	if _, err := st.ArchiveOld(time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSession(t, st, id); got.FolderName != store.ArchiveFolder {
+		t.Fatalf("auto-archive left session in %q", got.FolderName)
+	}
+	for _, signal := range []*msg.Signal{question, notification} {
+		got, err := st.GetSignal(signal.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != msg.SignalStateOpen || got.ResolvedAt != nil {
+			t.Errorf("auto-archive changed signal %s to %q at %v", got.ID, got.State, got.ResolvedAt)
+		}
 	}
 }

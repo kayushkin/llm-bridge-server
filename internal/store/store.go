@@ -1112,9 +1112,20 @@ func (s *Store) ArchiveOld(cutoff time.Time) ([]string, error) {
 // SetSessionFolder assigns a session to a folder. Empty folder clears the
 // assignment. Auto-creates the folder in the registry if it doesn't exist.
 func (s *Store) SetSessionFolder(bridgeID, folder string) error {
+	_, err := s.setSessionFolderAndOptionallyDismissSignals(bridgeID, folder, false)
+	return err
+}
+
+// ArchiveSessionAndDismissOpenSignals commits the manual folder move and
+// dismissals together. Only the rows this action closed need follow-up.
+func (s *Store) ArchiveSessionAndDismissOpenSignals(bridgeID string) ([]Signal, error) {
+	return s.setSessionFolderAndOptionallyDismissSignals(bridgeID, ArchiveFolder, true)
+}
+
+func (s *Store) setSessionFolderAndOptionallyDismissSignals(bridgeID, folder string, dismissOpenSignals bool) ([]Signal, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	if folder != "" {
@@ -1122,25 +1133,45 @@ func (s *Store) SetSessionFolder(bridgeID, folder string) error {
 			`INSERT INTO folders (name, position) VALUES ($1, COALESCE((SELECT MAX(position)+1 FROM folders), 0)) ON CONFLICT(name) DO NOTHING`,
 			folder,
 		); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	now := time.Now().UTC()
 	res, err := tx.Exec(
 		`UPDATE sessions SET folder_name=$1, updated_at=$2 WHERE bridge_id=$3`,
-		folder, time.Now().UTC(), bridgeID,
+		folder, now, bridgeID,
 	)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
 	if n == 0 {
-		return sql.ErrNoRows
+		return nil, sql.ErrNoRows
+	}
+	var dismissed []Signal
+	if dismissOpenSignals {
+		rows, err := tx.Query(`UPDATE signals SET state=$1, answer='', resolved_at=$2
+			WHERE session_id=$3 AND state=$4 RETURNING `+signalColumns,
+			msg.SignalStateDismissed, now, bridgeID, msg.SignalStateOpen)
+		if err != nil {
+			return nil, err
+		}
+		dismissed, err = collectSignals(rows)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	s.notifyChanged(bridgeID)
-	return nil
+	if len(dismissed) > 0 {
+		s.notifySignalsChanged(bridgeID)
+	}
+	return dismissed, nil
 }
 
 // EnsureSubagentSession returns the bridge session id for a harness-internal

@@ -268,6 +268,37 @@ func ResolutionUnparksSession(signal *store.Signal, state msg.SignalState) bool 
 		signal.Kind == msg.SignalKindQuestion
 }
 
+type parkedQuestionDismissal struct {
+	Status       msg.SignalState `json:"status"`
+	DeliveredVia string          `json:"delivered_via"`
+}
+
+// A live tool call waits for its decision even when its question disappears
+// from the inbox. Deliver removes the park on the first question in a group.
+func (s *Service) declineParkedQuestion(signal *store.Signal) bool {
+	return signal.Kind == msg.SignalKindQuestion && signal.RequestID != "" &&
+		s.ParkedAsks.Deliver(signal.SessionID, signal.RequestID, parkedasks.Decision{
+			Behavior:   "deny",
+			Message:    "declined by the user",
+			ResolvedBy: "user",
+		})
+}
+
+// ArchiveSessionAndDismissOpenSignals releases waiting tools and cards after
+// the archive commits. The manual completion already set the session state.
+func (s *Service) ArchiveSessionAndDismissOpenSignals(sessionID string) error {
+	dismissed, err := s.Store.ArchiveSessionAndDismissOpenSignals(sessionID)
+	if err != nil {
+		return err
+	}
+	for index := range dismissed {
+		signal := &dismissed[index]
+		s.declineParkedQuestion(signal)
+		s.recordCardWaitingEndedForSignal(signal, "Question dismissed without an answer")
+	}
+	return nil
+}
+
 // HandleResolveSignal serves POST /signals/{id}/resolve — the signal-level
 // close verb, and the one thing that lets a surface offer an acknowledge
 // button. Until it existed the only way out of `open` was the hook-resolve
@@ -324,33 +355,12 @@ func (s *Service) HandleResolveSignal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Dismissing a question whose park is still LIVE has to deny the parked
-	// tool call, not just close the row. The harness is blocked on that hook;
-	// closing the surface alone would hide the ask while the process kept
-	// waiting on it forever.
-	//
-	// This used to refuse with a 409 naming the hook route, which pushed the
-	// choice back to the caller — and the caller cannot make it, because a
-	// request_id says a park EXISTED, not that it is still live. Every surface
-	// then had to render two buttons, Decline and Dismiss, and pick between
-	// them on that same bad evidence. One verb, and the server picks: the deny
-	// closes these rows on its way through ResolveSignalsForRequest.
-	if req.State == msg.SignalStateDismissed && signal.RequestID != "" &&
-		s.ParkedAsks.IsParked(signal.SessionID, signal.RequestID) {
-		decision := parkedasks.Decision{
-			Behavior:   "deny",
-			Message:    "declined by the user",
-			ResolvedBy: "user",
-		}
-		if s.ParkedAsks.Deliver(signal.SessionID, signal.RequestID, decision) {
-			httpjson.WriteJSON(w, map[string]any{
-				"status":        string(msg.SignalStateDismissed),
-				"delivered_via": "parked_hook",
-			})
-			return
-		}
-		// The park drained between the check and the deliver. Fall through and
-		// close the row directly — the ordinary race, not a failure.
+	if req.State == msg.SignalStateDismissed && s.declineParkedQuestion(signal) {
+		httpjson.WriteJSON(w, parkedQuestionDismissal{
+			Status:       msg.SignalStateDismissed,
+			DeliveredVia: "parked_hook",
+		})
+		return
 	}
 
 	// A second resolve is not an error. The same row renders in the chat, the

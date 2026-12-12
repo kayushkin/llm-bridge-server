@@ -9,7 +9,6 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 
-	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -91,10 +90,8 @@ func (s *Service) HandleSetSessionFolder(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// HandleMarkSessionDone toggles a session between "done" and "active". The
-// done state atomically (a) emits an EventSessionState through the central
-// derivation pipeline so the row + SSE feed agree, and (b) moves the session
-// into the canonical Archive folder. Reversing both undoes a manual mark.
+// HandleMarkSessionDone archives a session and dismisses its open signals.
+// Reopening clears the folder and resets the state. Dismissals stand.
 //
 // New events flowing into the session after a manual mark will overwrite the
 // state through derivation (e.g. a tool_call flips back to tool_running) —
@@ -114,10 +111,8 @@ func (s *Service) HandleMarkSessionDone(w http.ResponseWriter, r *http.Request) 
 	}
 
 	nextState := msg.SessionIdle
-	nextFolder := ""
 	if req.Done {
 		nextState = msg.SessionCompleted
-		nextFolder = store.ArchiveFolder
 	}
 
 	// Emit the state transition through BroadcastEvent so derivation owns
@@ -136,8 +131,12 @@ func (s *Service) HandleMarkSessionDone(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Folder move is the second half of the atomic action.
-	if err := s.Store.SetSessionFolder(id, nextFolder); err != nil {
+	if req.Done {
+		err = s.Signals.ArchiveSessionAndDismissOpenSignals(id)
+	} else {
+		err = s.Store.SetSessionFolder(id, "")
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
