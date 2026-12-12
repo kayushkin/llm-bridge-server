@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { addUsageCost, emptyUsageCost, usageCostNote, usageCostOf, usageCostText } from '../src/usageCost'
+import type { ServiceSettings } from '@kayushkin/llm-bridge-types'
+import { USD_PER_ACU_SETTING, addUsageCost, emptyUsageCost, usageCostNote, usageCostOf, usageCostText, usdPerAcuOf } from '../src/usageCost'
 
 describe('usageCostOf', () => {
   it('converts ACUs to dollars at the price, and marks them converted', () => {
@@ -33,5 +34,19 @@ describe('usageCostText and usageCostNote', () => {
     const cost = usageCostOf(0, 0.037, 0)
     expect(usageCostText(cost)).toBe('0.037 ACU')
     expect(usageCostNote(cost, 0)).toBe('0.037 ACU not in dollars: no price per ACU is set')
+  })
+})
+
+describe('usdPerAcuOf', () => {
+  const described = (value: string): ServiceSettings => ({
+    service: 'llm-bridge-server',
+    kinds: [],
+    settings: [{ key: USD_PER_ACU_SETTING, value, is_set: value !== '', kind: 'behavior', type: 'string', editable: true, required: false, default: '', source: 'stored', description: '' }],
+  })
+
+  it('reads a positive price and treats empty or non-positive values as unset', () => {
+    expect(usdPerAcuOf(described('2.25'))).toBe(2.25)
+    expect(usdPerAcuOf(described(''))).toBe(0)
+    expect(usdPerAcuOf(described('-1'))).toBe(0)
   })
 })

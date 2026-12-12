@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { formatCost } from '../../utils'
 import { autoCompactNotch, contextTokenCount, contextUsageLine, shortMoney } from '../../sessionHeader'
+import { acuText, usageCostNote, usageCostOf, usdText } from '../../usageCost'
 import {
   CeilingEditor,
   CeilingPanelRows,
@@ -34,6 +35,7 @@ export function SessionUsage({
   pct,
   autoCompactThresholdTokens,
   cost,
+  usdPerAcu = 0,
   showCost,
   ceiling,
   ceilingEditor,
@@ -46,6 +48,8 @@ export function SessionUsage({
    *  Absent, no notch is drawn; see `autoCompactNotch`. */
   autoCompactThresholdTokens?: number
   cost: CostAggregate
+  /** Price per ACU from `usage.devin.usd_per_acu`; 0 leaves ACUs unconverted. */
+  usdPerAcu?: number
   /** False until there is spend, a ceiling or a loaded session to show spend for. */
   showCost: boolean
   ceiling?: SpendCeiling
@@ -64,14 +68,23 @@ export function SessionUsage({
   const notch = autoCompactNotch(autoCompactThresholdTokens, limit)
   if (!hasContext && !showCost && !compact) return null
 
+  const reportedAcu = cost.totalAcu ?? 0
+  const resolved = usageCostOf(cost.totalUsd, reportedAcu, usdPerAcu)
+  const showAcuOnly = !ceiling && resolved.usd === 0 && resolved.acu > 0
+  const spendSummary = resolved.usdConverted > 0
+    ? `≈${formatCost(resolved.usd)} (${acuText(resolved.acu)} at ${usdText(usdPerAcu)} per ACU)`
+    : showAcuOnly
+      ? `${acuText(resolved.acu)} (no price per ACU is set)`
+      : formatCost(resolved.usd)
+
   const tone = ceiling ? ceilingTone(ceiling.spendUSD, ceiling.maxBudgetUSD) : ''
   const costClass = ceiling ? ` bc-cost-ceiling${tone ? ` bc-cost-ceiling-${tone}` : ''}` : ''
   const costTitle = ceiling
     ? `${formatCost(ceiling.spendUSD)} spent of this session's ${formatCost(ceiling.maxBudgetUSD)} ceiling — bridge-server stops the session here\nclick for the breakdown`
-    : `${formatCost(cost.totalUsd)} spent\nclick for the breakdown`
+    : `${spendSummary} spent\nclick for the breakdown`
   const costName = ceiling
     ? `Spend ${formatCost(ceiling.spendUSD)} of a ${formatCost(ceiling.maxBudgetUSD)} ceiling`
-    : `Spend ${formatCost(cost.totalUsd)}`
+    : `Spend ${spendSummary}`
   const toggle = () => setOpen((wasOpen) => !wasOpen)
 
   const byModel = mapEntriesSortedDesc(cost.byModel)
@@ -101,11 +114,18 @@ export function SessionUsage({
           aria-label={`${costName}; open context and spend`}
           title={costTitle}
         >
-          <ShortMoneyMark usd={ceiling ? ceiling.spendUSD : cost.totalUsd} />
-          {ceiling && (
+          {ceiling ? (
             <>
+              <ShortMoneyMark usd={ceiling.spendUSD} />
               <span className={styles.shortMoneySlash} aria-hidden>/</span>
               <ShortMoneyMark usd={ceiling.maxBudgetUSD} />
+            </>
+          ) : showAcuOnly ? (
+            acuText(resolved.acu)
+          ) : (
+            <>
+              {resolved.usdConverted > 0 && '≈'}
+              <ShortMoneyMark usd={resolved.usd} />
             </>
           )}
         </button>
@@ -165,8 +185,22 @@ export function SessionUsage({
               {ceilingEditor && <CeilingEditor {...ceilingEditor} />}
               <div className="bc-cost-panel-row bc-cost-panel-total">
                 <span className="bc-cost-panel-label">API spend</span>
-                <span className="bc-cost-panel-value">{formatCost(cost.totalUsd)}</span>
+                <span className="bc-cost-panel-value">
+                  {resolved.usd > 0
+                    ? `${resolved.usdConverted > 0 ? '≈' : ''}${formatCost(resolved.usd)}`
+                    : reportedAcu > 0
+                      ? acuText(reportedAcu)
+                      : formatCost(0)}
+                </span>
               </div>
+              {reportedAcu > 0 && (
+                <div className="bc-cost-panel-row bc-cost-panel-sub">
+                  <span className="bc-cost-panel-label">ACUs</span>
+                  <span className="bc-cost-panel-value" title={usageCostNote(resolved, usdPerAcu) || undefined}>
+                    {usdPerAcu > 0 ? `${acuText(reportedAcu)} · ${usdText(usdPerAcu)}/ACU` : `${acuText(reportedAcu)} · no price set`}
+                  </span>
+                </div>
+              )}
               {byModel.length > 0 && (
                 <div className="bc-cost-panel-group">
                   <div className="bc-cost-panel-group-label">By model</div>

@@ -1,10 +1,21 @@
-// What the Usage page says a piece of work cost, in dollars and in ACUs, from
-// what the harness reported and the operator's price per ACU
+// What the Usage page and chat header say a piece of work cost, in dollars and
+// in ACUs, from what the harness reported and the operator's price per ACU
 // (llm-bridge-server's usage.devin.usd_per_acu). Devin reports ACUs and never
 // dollars; Claude Code and Codex report dollars and never ACUs. Each figure the
 // harness did not report is converted at that price and marked converted, so a
 // reader can tell a measurement from an estimate. Without a price the other unit
 // is left out rather than guessed, and counted as unconverted.
+
+import type { ServiceSettings } from '@kayushkin/llm-bridge-types'
+
+export const USD_PER_ACU_SETTING = 'usage.devin.usd_per_acu'
+
+/** The price per ACU in a settings description: 0 when it is not set. */
+export function usdPerAcuOf(described: ServiceSettings): number {
+  const value = described.settings.find(setting => setting.key === USD_PER_ACU_SETTING)?.value ?? ''
+  const price = parseFloat(value)
+  return Number.isFinite(price) && price > 0 ? price : 0
+}
 
 /** A sum of cost in both units. `usd` and `acu` hold reported and converted
  *  figures together; `usdConverted` and `acuConverted` say how much of each was

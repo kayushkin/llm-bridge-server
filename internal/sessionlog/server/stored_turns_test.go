@@ -274,7 +274,7 @@ func TestTurnMaterializer_BuildsTurnsWhenTheyEnd(t *testing.T) {
 // rebuilt on its next read. Either way, then update both constants below.
 const (
 	fingerprintedMaterializerVersion = 8
-	materializerRulesFingerprint     = "3fae030b44fb05841d1f2bb2d891d14541d12fe31c8dc527ddfd56f125b027d5"
+	materializerRulesFingerprint     = "04f9262448635e6be54d71a85262034b306359786205122cca5f7fc1004b673c"
 )
 
 func TestMaterializerVersionTracksTheRules(t *testing.T) {
@@ -326,6 +326,17 @@ func TestStoredTail_TotalUSDIsTheSessionCostEstimate(t *testing.T) {
 	}
 	if legacy.Aggregates == nil || legacy.Aggregates.TotalUSD != 2.00 {
 		t.Fatalf("legacy aggregates = %+v; want the API spend total 2.00", legacy.Aggregates)
+	}
+
+	ingestJSON(t, s, "acu-billed", "user_message", map[string]any{"turn_id": "t", "result": map[string]any{"text": "go"}})
+	ingestJSON(t, s, "acu-billed", "session_cost", map[string]any{"turn_id": "t", "session_cost": map[string]any{"total_acu": 0.445}})
+	ingestJSON(t, s, "acu-billed", "result", map[string]any{"turn_id": "t", "result": map[string]any{"text": "done"}})
+	acuPage, err := srv.storedTail("acu-billed", 30, 0, payloadPreview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acuPage.Aggregates == nil || acuPage.Aggregates.TotalACU != 0.445 || acuPage.Aggregates.TotalUSD != 0 {
+		t.Fatalf("acu aggregates = %+v; want totalAcu 0.445 and totalUsd 0", acuPage.Aggregates)
 	}
 }
 

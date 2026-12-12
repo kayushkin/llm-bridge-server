@@ -68,7 +68,7 @@ import { BridgeMachines, HistoryCharts, MachineStrip } from '../src/components/m
 import { machineStatsOverviewPoll, peerConnectionsPoll, serverDescriptionPoll } from '../src/useMachineStats.ts'
 import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
 import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
-import { ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
+import { SessionUsage, ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
 import { machineStatsFixtureFetch, machineStatsFixtureHistory, machineStatsFixtureOverview } from '../test/fixtures/machineStatsFixture.ts'
 import { BackgroundWorkTaskCard, HarnessPart } from '../src/components/BridgeBackgroundWork.tsx'
 import {
@@ -2122,6 +2122,25 @@ console.log('\nSession header: the context ring and short spend')
   check('short spend from a thousand up is in k', text(1234) === '$1.2k', text(1234))
   const cents = renderToStaticMarkup(h(ShortMoneyMark, { usd: 0.05 }))
   check('the cent sign is its own element for a skin to draw', /class="bc-short-money-cent[^"]*">¢</.test(cents), cents)
+
+  const acuPriced = renderToStaticMarkup(h(SessionUsage, {
+    tokens: 0, limit: 0, pct: 0,
+    cost: { totalUsd: 0, totalAcu: 0.445 },
+    usdPerAcu: 1,
+    showCost: true,
+  }))
+  const acuPricedText = acuPriced.replace(/<[^>]+>/g, '')
+  check('ACU spend with a price converts to marked dollars in the header chip', acuPricedText === '≈45¢', acuPricedText)
+  check('ACU spend tooltip names the ACU count and rate', acuPriced.includes('0.445 ACU at $1.00 per ACU'), acuPriced)
+
+  const acuUnpriced = renderToStaticMarkup(h(SessionUsage, {
+    tokens: 0, limit: 0, pct: 0,
+    cost: { totalUsd: 0, totalAcu: 0.445 },
+    usdPerAcu: 0,
+    showCost: true,
+  }))
+  const acuUnpricedText = acuUnpriced.replace(/<[^>]+>/g, '')
+  check('ACU spend without a price shows ACUs instead of 0¢', acuUnpricedText === '0.445 ACU', acuUnpricedText)
 }
 
 console.log('BridgePeers — the page before anything loads')

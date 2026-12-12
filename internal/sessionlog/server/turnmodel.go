@@ -209,6 +209,7 @@ type EntryUsage struct {
 // the client falls back to its live-tail values.
 type TurnAggregates struct {
 	TotalUSD      float64            `json:"totalUsd,omitempty"`
+	TotalACU      float64            `json:"totalAcu,omitempty"`
 	ByModel       map[string]float64 `json:"byModel,omitempty"`
 	ByQuerySource map[string]float64 `json:"byQuerySource,omitempty"`
 	ContextTokens int                `json:"contextTokens,omitempty"`
@@ -773,6 +774,7 @@ func buildAggregates(spend *msg.APISpendTotalEvent, cost *msg.SessionCostEvent, 
 	}
 	if cost != nil {
 		agg.TotalUSD = cost.TotalUSD
+		agg.TotalACU = cost.TotalACU
 	}
 	if haveContext {
 		agg.ContextTokens = latestContext.tokens

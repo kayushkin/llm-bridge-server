@@ -293,6 +293,7 @@ export function useSessionInfo(sessionId: string | null): {
 // fell outside the loaded page).
 export function useSessionCost(sessionId: string | null): {
   totalUsd: number;
+  totalAcu: number;
   byModel: Record<string, number>;
   byQuerySource: Record<string, number>;
 };

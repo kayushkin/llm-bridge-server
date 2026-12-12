@@ -20,6 +20,7 @@ import { formatCost } from '../../utils'
 // aggregated cost total per session and never materializes the row stream.
 export interface CostAggregate {
   totalUsd: number
+  totalAcu?: number
   byModel?: Record<string, number>
   bySource?: Record<string, number>
 }

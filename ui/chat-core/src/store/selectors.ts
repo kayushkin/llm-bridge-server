@@ -528,6 +528,7 @@ export function turnsFor(state: ChatState, sessionId: string | null): TurnModel 
 /** A session's rolled-up cost, or all-zeros when no aggregates are loaded. */
 export interface SessionCost {
   totalUsd: number;
+  totalAcu: number;
   byModel: Record<string, number>;
   byQuerySource: Record<string, number>;
 }
@@ -542,7 +543,7 @@ export interface ContextUsage {
   autoCompactThresholdTokens: number;
 }
 
-const EMPTY_COST: SessionCost = { totalUsd: 0, byModel: {}, byQuerySource: {} };
+const EMPTY_COST: SessionCost = { totalUsd: 0, totalAcu: 0, byModel: {}, byQuerySource: {} };
 const EMPTY_CONTEXT: ContextUsage = { tokens: 0, limit: 0, pct: 0, autoCompactThresholdTokens: 0 };
 
 const costByModel = new WeakMap<TurnModel, SessionCost>();
@@ -560,6 +561,7 @@ export function sessionCost(state: ChatState, sessionId: string | null): Session
   const result: SessionCost = agg
     ? {
         totalUsd: agg.totalUsd ?? 0,
+        totalAcu: agg.totalAcu ?? 0,
         byModel: agg.byModel ?? {},
         byQuerySource: agg.byQuerySource ?? {},
       }

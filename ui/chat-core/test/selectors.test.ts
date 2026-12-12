@@ -108,14 +108,16 @@ function seedModel(sessionId: string, aggregates?: TurnAggregates) {
 }
 
 describe('sessionCost — cost roll-up from TurnModel.aggregates', () => {
-  it('reads totalUsd / byModel / byQuerySource from a model with aggregates', () => {
+  it('reads totalUsd / totalAcu / byModel / byQuerySource from a model with aggregates', () => {
     const store = seedModel('a', {
       totalUsd: 1.23,
+      totalAcu: 0.445,
       byModel: { 'claude-opus': 1.0, 'claude-haiku': 0.23 },
       byQuerySource: { harness: 1.23 },
     });
     const cost = sessionCost(store.getState(), 'a');
     expect(cost.totalUsd).toBe(1.23);
+    expect(cost.totalAcu).toBe(0.445);
     expect(cost.byModel).toEqual({ 'claude-opus': 1.0, 'claude-haiku': 0.23 });
     expect(cost.byQuerySource).toEqual({ harness: 1.23 });
   });
@@ -123,19 +125,20 @@ describe('sessionCost — cost roll-up from TurnModel.aggregates', () => {
   it('zeros every field when aggregates are absent (events outside the page)', () => {
     const store = seedModel('a'); // no aggregates
     const cost = sessionCost(store.getState(), 'a');
-    expect(cost).toEqual({ totalUsd: 0, byModel: {}, byQuerySource: {} });
+    expect(cost).toEqual({ totalUsd: 0, totalAcu: 0, byModel: {}, byQuerySource: {} });
   });
 
   it('zeros an omitted member while keeping the present ones', () => {
-    const store = seedModel('a', { totalUsd: 0.5 }); // byModel / byQuerySource omitted
+    const store = seedModel('a', { totalUsd: 0.5 }); // totalAcu / byModel / byQuerySource omitted
     const cost = sessionCost(store.getState(), 'a');
-    expect(cost).toEqual({ totalUsd: 0.5, byModel: {}, byQuerySource: {} });
+    expect(cost).toEqual({ totalUsd: 0.5, totalAcu: 0, byModel: {}, byQuerySource: {} });
   });
 
   it('zeros for a cold session with no loaded model', () => {
     const store = createChatStore();
     expect(sessionCost(store.getState(), 'nope')).toEqual({
       totalUsd: 0,
+      totalAcu: 0,
       byModel: {},
       byQuerySource: {},
     });

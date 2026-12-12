@@ -511,6 +511,25 @@ func TestBuildTurnModel_Aggregates_Populated(t *testing.T) {
 	}
 }
 
+func TestBuildTurnModel_Aggregates_TotalACU(t *testing.T) {
+	base := time.Date(2026, 7, 27, 12, 0, 0, 0, time.UTC)
+	rows := []store.EventRow{
+		mkRow(t, 1, msg.Event{Type: msg.EventUserMessage, TurnID: "t", Timestamp: base, Result: &msg.ResultEvent{Text: "q"}}),
+		mkRow(t, 2, msg.Event{Type: msg.EventSessionCost, TurnID: "t", Timestamp: base.Add(time.Second), SessionCost: &msg.SessionCostEvent{TotalACU: 0.445}}),
+	}
+	m := buildTurnModel("s", rows, false)
+	if m.Aggregates == nil || m.Aggregates.TotalACU != 0.445 || m.Aggregates.TotalUSD != 0 {
+		t.Fatalf("aggregates = %+v; want totalAcu 0.445 and totalUsd 0", m.Aggregates)
+	}
+	blob, err := json.Marshal(m.Aggregates)
+	if err != nil {
+		t.Fatalf("marshal aggregates: %v", err)
+	}
+	if !strings.Contains(string(blob), `"totalAcu":0.445`) {
+		t.Errorf("expected camelCase totalAcu in JSON, got %s", blob)
+	}
+}
+
 // Phase 2: totalUsd falls back to the sum of byModel when TotalUSD is zero but a
 // per-model breakdown exists.
 func TestBuildTurnModel_Aggregates_TotalUSDFallsBackToByModel(t *testing.T) {

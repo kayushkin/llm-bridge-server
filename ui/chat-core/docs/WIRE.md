@@ -229,7 +229,8 @@ absent; absence reads as zero, never a fabricated figure.
   read from here and return zeros when it (or a member) is absent.
   ```
   aggregates?: {
-    totalUsd?;                          // APISpendTotalEvent.TotalUSD
+    totalUsd?;                          // SessionCostEvent.TotalUSD (or APISpendTotalEvent.TotalUSD)
+    totalAcu?;                          // SessionCostEvent.TotalACU
     byModel?: Record<string, number>;   // APISpendTotalEvent.ByModel
     byQuerySource?: Record<string, number>; // APISpendTotalEvent.ByQuerySource
     contextTokens?; contextLimit?;      // context-window figures; pct = tokens/limit*100

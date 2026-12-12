@@ -22,27 +22,17 @@ import {
   type UsagePeriod,
 } from '../sessionTokenUsage'
 import {
+  USD_PER_ACU_SETTING,
   addUsageCost,
   emptyUsageCost,
   usageCostIsZero,
   usageCostNote,
   usageCostOf,
   usageCostText,
+  usdPerAcuOf,
   type UsageCost,
 } from '../usageCost'
 import { fetchServiceSettings, putServiceSetting } from '../serviceSettings'
-import type { ServiceSettings } from '@kayushkin/llm-bridge-types'
-
-// The bridge setting holding what one Devin ACU costs; the page converts
-// between ACUs and dollars with it (usageCost.ts).
-const USD_PER_ACU_SETTING = 'usage.devin.usd_per_acu'
-
-/** The price per ACU in a settings description: 0 when it is not set. */
-function usdPerAcuOf(described: ServiceSettings): number {
-  const value = described.settings.find(setting => setting.key === USD_PER_ACU_SETTING)?.value ?? ''
-  const price = parseFloat(value)
-  return Number.isFinite(price) && price > 0 ? price : 0
-}
 
 // One session's row on this page: what it did inside the chosen window, from
 // its row of GET /sessions/aggregates?since= (msg.SessionAggregate). `tokens`

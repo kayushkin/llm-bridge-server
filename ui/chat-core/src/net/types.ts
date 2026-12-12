@@ -466,6 +466,7 @@ export interface Turn {
  *  fabricate a figure. `useSessionCost` / `useContextUsage` read from here. */
 export interface TurnAggregates {
   totalUsd?: number;
+  totalAcu?: number;
   byModel?: Record<string, number>;
   byQuerySource?: Record<string, number>;
   contextTokens?: number;

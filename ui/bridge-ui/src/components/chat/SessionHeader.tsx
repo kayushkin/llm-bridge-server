@@ -1,7 +1,7 @@
 import { useBridgeConfig } from '../../context'
 import { SessionPreviewLinks } from './SessionPreviewLinks'
 import { Link } from 'react-router-dom'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   useActiveSession,
   useSessionList,
@@ -28,6 +28,8 @@ import { useBridgeMachines } from '../../useBridgeMachines'
 import { usePrincipals } from '../../usePrincipals'
 import { useInstanceReachable } from '../../useInstanceReachable'
 import { formatCost } from '../../utils'
+import { fetchServiceSettings } from '../../serviceSettings'
+import { usageCostOf, usageCostText, usdPerAcuOf } from '../../usageCost'
 import { EditableName } from './EditableName'
 import { StatusDot } from './StatusDot'
 import { statusActivityWord } from './sessionStatusWords'
@@ -149,12 +151,32 @@ export default function SessionHeader({
   const { instanceMap } = useBridgeInstances()
   const { machineMap } = useBridgeMachines()
   const { harnessMap, basePath } = useBridgeHarnesses()
+  const { fetch: apiFetch } = useBridgeConfig()
 
   // Cost + context are PURE selectors (no network); info is lazily fetched once per
   // session and cached by the store.
-  const { totalUsd, byModel, byQuerySource } = useSessionCost(id)
+  const { totalUsd, totalAcu, byModel, byQuerySource } = useSessionCost(id)
   const { tokens, limit, pct, autoCompactThresholdTokens } = useContextUsage(id)
   const { info, loading: infoLoading } = useSessionInfo(id)
+
+  // Read usage.devin.usd_per_acu only when a session reports ACUs, once per server basePath.
+  const needsAcuPrice = totalAcu > 0
+  const [usdPerAcu, setUsdPerAcu] = useState(0)
+  const loadedAcuPriceBasePathRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (loadedAcuPriceBasePathRef.current !== null && loadedAcuPriceBasePathRef.current !== basePath) {
+      loadedAcuPriceBasePathRef.current = null
+      setUsdPerAcu(0)
+    }
+    if (!needsAcuPrice || loadedAcuPriceBasePathRef.current === basePath) return
+    let cancelled = false
+    void fetchServiceSettings(apiFetch, basePath).then((answer) => {
+      if (cancelled) return
+      loadedAcuPriceBasePathRef.current = basePath
+      if (answer.phase === 'described') setUsdPerAcu(usdPerAcuOf(answer.described))
+    })
+    return () => { cancelled = true }
+  }, [apiFetch, basePath, needsAcuPrice])
   // `setPermissionState` is optimistic and reverts on failure; harnessConfig carries all
   // three axes the controls read and write — the mode, the sandbox `disableNetwork` gate,
   // and the Custom mode's raw `permissionModeCustom` knobs.
@@ -399,8 +421,9 @@ export default function SessionHeader({
           limit={limit}
           pct={pct}
           autoCompactThresholdTokens={autoCompactThresholdTokens}
-          cost={{ totalUsd, byModel, bySource: byQuerySource }}
-          showCost={totalUsd > 0 || spendCeiling !== undefined || managed !== null}
+          cost={{ totalUsd, totalAcu, byModel, bySource: byQuerySource }}
+          usdPerAcu={usdPerAcu}
+          showCost={totalUsd > 0 || totalAcu > 0 || spendCeiling !== undefined || managed !== null}
           ceiling={spendCeiling}
           ceilingEditor={managed ? {
             spendUSD: managed.spendUsd ?? 0,
@@ -530,7 +553,7 @@ export default function SessionHeader({
 
                 {markdown && <VibeLegendSection />}
 
-                <SessionDetailsPanel summary={summary} detail={managed} />
+                <SessionDetailsPanel summary={summary} detail={managed} totalAcu={totalAcu} usdPerAcu={usdPerAcu} />
               </div>
             )}
           </div>
@@ -743,9 +766,13 @@ function machineTitle(machine: Machine, reachable: boolean | null): string {
 function SessionDetailsPanel({
   summary,
   detail,
+  totalAcu,
+  usdPerAcu,
 }: {
   summary: SessionSummary
   detail: ManagedSessionDetail | null
+  totalAcu: number
+  usdPerAcu: number
 }) {
   const text = (v: string | undefined) => (v && v.length ? v : '—')
   // A field the detail read has not returned yet is unknown, not empty.
@@ -780,7 +807,16 @@ function SessionDetailsPanel({
     // Both money rows read "—" when the field is absent, never "$0.00". A server that
     // predates the spend gate reports no spend at all, and a ceiling of ZERO MEANS NO
     // CEILING — printing a dollar figure for either would invent a measurement.
-    ['spend', detail ? (detail.spendUsd === undefined ? '—' : formatCost(detail.spendUsd)) : '…'],
+    [
+      'spend',
+      detail
+        ? detail.spendUsd !== undefined
+          ? formatCost(detail.spendUsd)
+          : totalAcu > 0
+            ? usageCostText(usageCostOf(0, totalAcu, usdPerAcu), true)
+            : '—'
+        : '…',
+    ],
     [
       'ceiling',
       detail ? ((detail.maxBudgetUsd ?? 0) > 0 ? formatCost(detail.maxBudgetUsd!) : '—') : '…',
