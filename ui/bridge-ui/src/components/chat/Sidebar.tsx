@@ -24,6 +24,7 @@ import { OrchestratorRow } from './OrchestratorRow'
 import { AwaitingReplySidebarSection } from './AwaitingReplySidebarSection'
 import { useHomeSession } from './useHomeSession'
 import { StatusDot } from './StatusDot'
+import { countRunningSessions, runningSubagentsText, statusDotStateWithSubagents } from './statusWithSubagents'
 import { isArchivedFolder } from './bridgeAdapters'
 import {
   loadCollapsedFolders,
@@ -726,6 +727,7 @@ export default function Sidebar({
     // `keyPrefix` scopes the keys: grouped by project, one session can sit under two
     // projects, and every row goes into ONE flat array of siblings.
     const pushSessionRows = (s: SessionSummary, keyPrefix: string): void => {
+      const subagents = subagentsOf(s.sessionId)
       out.push(
         <SessionRow
           key={`${keyPrefix}${s.sessionId}`}
@@ -736,7 +738,8 @@ export default function Sidebar({
           displayState={s.state}
           hasOpenOperatorQuestion={sessionsWithOpenOperatorQuestion.has(s.sessionId)}
           active={!workGraphOpen && !projectsOpen && !openConnectedServerSession && s.sessionId === activeId}
-          subagentCount={subagentsOf(s.sessionId).length}
+          subagentCount={subagents.length}
+          runningSubagentCount={countRunningSessions(subagents)}
           subagentsExpanded={expandedSubagentParents.has(s.sessionId)}
           onToggleSubagents={toggleSubagents}
           // Only the row whose panel is open, and the one that just closed, see this
@@ -775,7 +778,7 @@ export default function Sidebar({
       // that histogram ever grows a third bucket this is the place that needs to
       // learn recursion.
       if (expandedSubagentParents.has(s.sessionId)) {
-        for (const child of subagentsOf(s.sessionId)) {
+        for (const child of subagents) {
           out.push(
             <SessionRow
               // Prefixed with the parent, because the same session can be BOTH a row
@@ -802,6 +805,7 @@ export default function Sidebar({
               active={!workGraphOpen && !projectsOpen && !openConnectedServerSession && child.sessionId === activeId}
               // A child's own children are not drawn — see the note above on depth.
               subagentCount={0}
+              runningSubagentCount={0}
               subagentsExpanded={false}
               onToggleSubagents={toggleSubagents}
               nested
@@ -1632,6 +1636,10 @@ interface SessionRowProps {
   /** How many sessions this one spawned. Zero draws no disclosure control at all —
    *  most sessions spawn nothing, and a caret on every row would be noise. */
   subagentCount: number
+  /** How many of those subagent sessions are mid-turn. A parent whose own turn ended
+   *  while some still work draws as `background_tasks_running` rather than `idle`
+   *  (`statusWithSubagents.ts`). */
+  runningSubagentCount: number
   /** Whether this row's subagents are showing. */
   subagentsExpanded: boolean
   onToggleSubagents: (sessionId: string) => void
@@ -1660,6 +1668,7 @@ const SessionRow = memo(function SessionRow({
   onToggleQuestion,
   onDismissQuestion,
   subagentCount,
+  runningSubagentCount,
   subagentsExpanded,
   onToggleSubagents,
   nested = false,
@@ -1696,6 +1705,18 @@ const SessionRow = memo(function SessionRow({
   // terminal state instead: subagent sessions settle to `idle`, not `completed`, so
   // "finished" and "never started" are the same value.
   const running = nested && isRunningState(displayState)
+
+  // The dot, once the subagent sessions are counted: an `idle` parent whose delegates
+  // still work draws as the server draws a turn that ended over in-process subagents.
+  // The label keeps the parent's own state first, so hovering never hides what the
+  // session row says.
+  const dotState = statusDotStateWithSubagents(displayState, runningSubagentCount)
+  const subagentsWorking = dotState === displayState ? '' : runningSubagentsText(runningSubagentCount)
+  const dotTitle = backgroundWaiting
+    ? `${displayState} (background session — not counted as needing you)`
+    : subagentsWorking
+      ? `${displayState} · ${subagentsWorking}`
+      : displayState
 
   return (
     <div
@@ -1739,8 +1760,8 @@ const SessionRow = memo(function SessionRow({
               theirs, and this one is not. Its signals are in the inbox's Background
               agents group. */}
           <StatusDot
-            state={displayState}
-            {...tooltip(backgroundWaiting ? `${displayState} (background session — not counted as needing you)` : displayState)}
+            state={dotState}
+            {...tooltip(dotTitle)}
             className={backgroundWaiting ? 'bc-status-dot-background-waiting' : undefined}
           />
         </span>

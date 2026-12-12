@@ -14,6 +14,7 @@ import {
   usePendingSession,
   useSessionStatus,
   useHarnessCapabilities,
+  useSubagentSessions,
   type useSessionControls,
 } from '@kayushkin/chat-core'
 import type {
@@ -28,6 +29,7 @@ import { useBridgeMachines } from '../../useBridgeMachines'
 import { usePrincipals } from '../../usePrincipals'
 import { useInstanceReachable } from '../../useInstanceReachable'
 import { formatCost } from '../../utils'
+import { countRunningSessions, runningSubagentsText, statusDotStateWithSubagents } from './statusWithSubagents'
 import { fetchServiceSettings } from '../../serviceSettings'
 import { usageCostOf, usageCostText, usdPerAcuOf } from '../../usageCost'
 import { EditableName } from './EditableName'
@@ -210,6 +212,12 @@ export default function SessionHeader({
   // open chats it continues — read before the pending-pane return for the same reason.
   const placementLookup = useSessionPlacement(summary?.sessionId ?? null, summary?.instanceId ?? null, summary?.state ?? null)
   const placement = placementLookup.state === 'found' ? placementLookup.placement : null
+  // The sessions this one spawned, for the dot: a session whose own turn ended while its
+  // delegates still work is not idle (`statusWithSubagents.ts`). Read here, before the
+  // pending-pane return, for the same reason as the two reads above. The sidebar asks
+  // about the same parents, and the hook's cache is shared, so this rarely costs a read.
+  const subagentParentIds = useMemo(() => (summary ? [summary.sessionId] : []), [summary?.sessionId])
+  const subagentsOf = useSubagentSessions(subagentParentIds)
 
   const [toolsOpen, setToolsOpen] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
@@ -368,12 +376,20 @@ export default function SessionHeader({
 
   const instance = summary.instanceId ? instanceMap.get(summary.instanceId) : undefined
   const machine = instance?.machine ?? (instance ? machineMap.get(instance.machine_id) : undefined)
-  const state = summary.state
+  const runningSubagentCount = countRunningSessions(subagentsOf(summary.sessionId))
+  const state = statusDotStateWithSubagents(summary.state, runningSubagentCount)
   // The status dot is the only thing on this header that says what the session is doing,
   // and on its own it cannot tell a turn that has been on one tool for four minutes from
   // one that has just started. What it is doing rides in the dot's own label.
   const activityLabel = statusActivityWord(status)
-  const stateTitle = activityLabel && activityLabel !== state ? `${state} · ${activityLabel}` : state
+  // When the dot is drawn from the subagents, the label names the session's own state
+  // first and then them, as the sidebar's does.
+  const stateTitle =
+    state !== summary.state
+      ? `${summary.state} · ${runningSubagentsText(runningSubagentCount)}`
+      : activityLabel && activityLabel !== state
+        ? `${state} · ${activityLabel}`
+        : state
   const isArchived = isArchivedFolder(summary.folderName)
 
   // Server-registered harness metadata drives the header's logo image and its warm
