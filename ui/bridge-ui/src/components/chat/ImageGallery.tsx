@@ -3,6 +3,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  memo,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,6 +12,11 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { tooltip } from '../../tooltip'
+import {
+  FITTED, MIN_SCALE, clamp, geometryOf, fitWidthView, maxScaleOf, zoomAbout, constrainView,
+  type Size, type View, type PaneGeometry,
+} from '../../galleryGeometry'
 import { formatBytes } from '../../toolPayloadPreview'
 
 /**
@@ -19,8 +26,8 @@ import { formatBytes } from '../../toolPayloadPreview'
  * session and images a tool result carried — in transcript order, and provides them
  * through {@link SessionImagesContext}. A thumbnail, a grid tile or an image chip in
  * prose opens the viewer at its own image, and the viewer then moves through the rest:
- * arrow keys, the wheel, the side buttons, a swipe or the strip of thumbnails along the
- * bottom. It zooms (ctrl+wheel or a pinch at the pointer, double-click, `+` `-`, `0` to
+ * arrow keys, the side buttons, a swipe or the strip of thumbnails along the
+ * bottom. It zooms (wheel or pinch at the pointer, click or double-tap, `+` `-`, `0` to
  * fit, `W` to fit the width — which a very tall image opens with), pans by dragging or
  * the wheel once zoomed, and splits into two panes to compare images side by side,
  * with zoom and pan shared between them so the same spot shows in both.
@@ -99,85 +106,30 @@ export function useOpenImage(image: GalleryImage): { open: () => void; viewer: R
   return { open, viewer }
 }
 
-const MIN_SCALE = 1
-/** The most zoom over the fitted size; a tall image may go further — see `maxScaleOf`. */
-const MAX_SCALE = 16
-/** How far past its own pixels an image may be zoomed. */
-const MAX_PIXEL_ZOOM = 4
 const ZOOM_STEP = 1.25
-/** The least time between two wheel turns of the page, so one flick of a trackpad,
- *  which sends dozens of wheel events, moves one image rather than ten. */
-const WHEEL_STEP_MS = 280
-/** How far a finger must travel sideways, unzoomed, to count as a swipe. */
 const SWIPE_PX = 50
-/** Space kept around an image fitted to its pane, in px. */
-const PANE_MARGIN = 12
-/** An image this many times taller than wide — a full-page phone screenshot — opens
- *  fitted to the pane's width at its top, since fitted whole it is a sliver. */
 const TALL_RATIO = 2.5
-
-interface View {
-  scale: number
-  /** Pan in screen pixels, from the center of the pane. */
-  x: number
-  y: number
-}
-
-const FITTED: View = { scale: 1, x: 0, y: 0 }
-
-function clamp(value: number, low: number, high: number): number {
-  return Math.min(high, Math.max(low, value))
-}
-
-interface Size {
-  width: number
-  height: number
-}
-
-/** Where an image sits in its pane: its own size, the pane's, and the size it is drawn
- *  at fitted whole (never larger than its own pixels). Zoom multiplies the fitted size,
- *  so the browser redraws the picture at each zoom rather than stretching a small copy. */
-interface PaneGeometry {
-  natural: Size
-  pane: Size
-  fitted: Size
-}
-
-function geometryOf(natural: Size, pane: Size): PaneGeometry {
-  const fit = Math.min(
-    1,
-    (pane.width - 2 * PANE_MARGIN) / natural.width,
-    (pane.height - 2 * PANE_MARGIN) / natural.height,
-  )
-  return { natural, pane, fitted: { width: natural.width * fit, height: natural.height * fit } }
-}
-
-/** The most an image may be zoomed: 16 times its fitted size, or enough to show its
- *  own pixels four times over, whichever is more — a 20,000-pixel page fitted whole
- *  needs far more than 16 to read. */
-function maxScaleOf(geometry: PaneGeometry | undefined): number {
-  if (!geometry || geometry.fitted.width === 0) return MAX_SCALE
-  return Math.max(MAX_SCALE, (MAX_PIXEL_ZOOM * geometry.natural.width) / geometry.fitted.width)
-}
-
-/** The view after zooming to `scale` about a point given relative to the pane's
- *  center, so the spot under the pointer stays under it. */
-function zoomAbout(view: View, scale: number, pointX: number, pointY: number, maxScale: number): View {
-  const next = clamp(scale, MIN_SCALE, maxScale)
-  if (next === MIN_SCALE) return FITTED
-  const ratio = next / view.scale
-  return { scale: next, x: pointX - (pointX - view.x) * ratio, y: pointY - (pointY - view.y) * ratio }
-}
-
 type Pane = 'left' | 'right'
 
-/** The view that fills the pane's width with the image and shows its top. */
-function fitWidthView(geometry: PaneGeometry): View {
-  const { fitted, pane } = geometry
-  if (fitted.width === 0) return FITTED
-  const scale = clamp((pane.width - 2 * PANE_MARGIN) / fitted.width, MIN_SCALE, maxScaleOf(geometry))
-  if (scale === MIN_SCALE) return FITTED
-  return { scale, x: 0, y: PANE_MARGIN - pane.height / 2 + (fitted.height * scale) / 2 }
+const iconPaths = {
+  previous: 'M15 5l-7 7 7 7',
+  next: 'M9 5l7 7-7 7',
+  close: 'M5 5l14 14M19 5L5 19',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  original: 'M14 4h6v6M20 4L10 14M10 5H4v15h15v-6',
+  compare: 'M3 4h18v16H3zM12 4v16',
+  thumbnails: 'M2 6h5v12H2zM10 6h4v12h-4zM17 6h5v12h-5z',
+  plus: 'M5 12h14M12 5v14',
+  minus: 'M5 12h14',
+}
+
+function GalleryIcon({ name }: { name: keyof typeof iconPaths }) {
+  return (
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d={iconPaths[name]} />
+    </svg>
+  )
 }
 
 export function ImageGalleryViewer({
@@ -195,27 +147,39 @@ export function ImageGalleryViewer({
   const [compareIndex, setCompareIndex] = useState<number | null>(null)
   const [focusedPane, setFocusedPane] = useState<Pane>('left')
   const [view, setView] = useState<View>(FITTED)
-  const lastWheelStep = useRef(0)
-  const paneGeometries = useRef(new Map<Pane, PaneGeometry>())
+  const [stripVisible, setStripVisible] = useState(true)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [geometries, setGeometries] = useState<Partial<Record<Pane, PaneGeometry>>>({})
 
   const comparing = compareIndex !== null
   const focusedIndex = comparing && focusedPane === 'right' ? compareIndex : index
   const current = images[clamp(focusedIndex, 0, count - 1)]!
 
+  const otherIndex = focusedPane === 'left' ? compareIndex : index
   const show = useCallback(
     (target: number) => {
       const wrapped = ((target % count) + count) % count
+      if (wrapped === focusedIndex) return
+      if (comparing && wrapped === otherIndex) {
+        setFocusedPane(focusedPane === 'left' ? 'right' : 'left')
+        return
+      }
+      setGeometries((previous) => ({ ...previous, [focusedPane]: undefined }))
       if (comparing && focusedPane === 'right') setCompareIndex(wrapped)
       else setIndex(wrapped)
       // Comparing keeps the zoom, so stepping the other pane through a series shows
       // the same spot in each; a single image starts fitted.
       if (!comparing) setView(FITTED)
     },
-    [count, comparing, focusedPane],
+    [count, comparing, focusedPane, focusedIndex, otherIndex],
   )
-  const step = useCallback((delta: number) => show(focusedIndex + delta), [show, focusedIndex])
+  const step = (delta: number) => {
+    const next = (focusedIndex + delta + count) % count
+    show(comparing && count > 2 && next === otherIndex ? next + delta : next)
+  }
 
-  const toggleCompare = useCallback(() => {
+  const toggleCompare = () => {
+    setGeometries({ left: geometries[focusedPane] })
     if (comparing) {
       setIndex(focusedIndex)
       setCompareIndex(null)
@@ -225,32 +189,53 @@ export function ImageGalleryViewer({
       setFocusedPane('right')
     }
     setView(FITTED)
-  }, [comparing, count, focusedIndex, index])
+  }
 
-  const maxScale = () => maxScaleOf(paneGeometries.current.get(comparing ? focusedPane : 'left'))
+  const focusedGeometry = geometries[focusedPane]
+  const maxScale = () => maxScaleOf(focusedGeometry)
+  const updateView = (change: React.SetStateAction<View>) => {
+    setView(previous => {
+      const next = typeof change === 'function' ? change(previous) : change
+      return focusedGeometry ? constrainView(next, focusedGeometry) : next
+    })
+  }
   const zoomBy = (factor: number) => {
     const limit = maxScale()
-    setView((v) => zoomAbout(v, v.scale * factor, 0, 0, limit))
+    updateView((v) => zoomAbout(v, v.scale * factor, 0, 0, limit))
   }
   const fitWidth = () => {
-    const geometry = paneGeometries.current.get(comparing ? focusedPane : 'left')
-    if (geometry) setView(fitWidthView(geometry))
+    if (focusedGeometry) setView(fitWidthView(focusedGeometry))
   }
   // A single tall image opens fitted to the width, so a long page reads from its top.
   const onImageLoaded = (pane: Pane, geometry: PaneGeometry) => {
-    paneGeometries.current.set(pane, geometry)
+    onPaneResized(pane, geometry)
     if (!comparing && geometry.natural.height > geometry.natural.width * TALL_RATIO) setView(fitWidthView(geometry))
   }
-  const onPaneResized = (pane: Pane, geometry: PaneGeometry) => paneGeometries.current.set(pane, geometry)
+  const onPaneResized = (pane: Pane, geometry: PaneGeometry) => {
+    setGeometries(previous => ({ ...previous, [pane]: geometry }))
+    if (pane === focusedPane) setView(previous => constrainView(previous, geometry))
+  }
+  const actualSize = () => {
+    if (focusedGeometry?.fitted.width) {
+      updateView({ scale: focusedGeometry.natural.width / focusedGeometry.fitted.width, x: 0, y: 0 })
+    }
+  }
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.shiftKey && view.scale > 1 && event.key.startsWith('Arrow')) {
+        const dx = event.key === 'ArrowLeft' ? 80 : event.key === 'ArrowRight' ? -80 : 0
+        const dy = event.key === 'ArrowUp' ? 80 : event.key === 'ArrowDown' ? -80 : 0
+        updateView(previous => ({ ...previous, x: previous.x + dx, y: previous.y + dy }))
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       let handled = true
       switch (event.key) {
         case 'Escape':
-          if (view.scale > 1) setView(FITTED)
-          else onClose()
+          onClose()
           break
         case 'ArrowLeft':
         case 'ArrowUp':
@@ -260,7 +245,6 @@ export function ImageGalleryViewer({
         case 'ArrowRight':
         case 'ArrowDown':
         case 'PageDown':
-        case ' ':
           step(1)
           break
         case 'Home':
@@ -287,9 +271,8 @@ export function ImageGalleryViewer({
         case 'C':
           toggleCompare()
           break
-        case 'Tab':
-          if (comparing) setFocusedPane((pane) => (pane === 'left' ? 'right' : 'left'))
-          else handled = false
+        case '1':
+          actualSize()
           break
         default:
           handled = false
@@ -305,48 +288,36 @@ export function ImageGalleryViewer({
   })
 
   // The page under the viewer must not scroll while it is open.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    element.querySelector<HTMLButtonElement>('.bc-gallery-close')!.focus()
     const previous = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
+      element.close()
       document.body.style.overflow = previous
     }
   }, [])
 
-  const onStageWheel = useCallback(
-    (event: WheelEvent, paneRect: DOMRect) => {
-      event.preventDefault()
-      const pointX = event.clientX - (paneRect.left + paneRect.width / 2)
-      const pointY = event.clientY - (paneRect.top + paneRect.height / 2)
-      // A trackpad pinch arrives as a wheel event with ctrlKey set.
-      if (event.ctrlKey || event.metaKey) {
-        // A mouse notch sends ~100 and a pinch a few per event; clamping keeps a notch
-        // to one step of about 1.3x while a pinch stays smooth.
-        const factor = Math.exp(-clamp(event.deltaY, -25, 25) * 0.01)
-        const limit = maxScale()
-        setView((v) => zoomAbout(v, v.scale * factor, pointX, pointY, limit))
-        return
-      }
-      if (view.scale > 1) {
-        setView((v) => ({ ...v, x: v.x - event.deltaX, y: v.y - event.deltaY }))
-        return
-      }
-      const now = Date.now()
-      if (now - lastWheelStep.current < WHEEL_STEP_MS) return
-      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-      if (Math.abs(delta) < 4) return
-      lastWheelStep.current = now
-      step(delta > 0 ? 1 : -1)
-    },
-    // maxScale reads the geometry ref of the focused pane, which these name.
-    [step, view.scale, comparing, focusedPane],
-  )
+  const onStageWheel = (event: WheelEvent, paneRect: DOMRect) => {
+    event.preventDefault()
+    // Long screenshots open at reading width. Keep ordinary scrolling for them.
+    if (focusedGeometry && !event.ctrlKey && !event.metaKey &&
+      focusedGeometry.natural.height > TALL_RATIO * focusedGeometry.natural.width && view.scale > 1) {
+      updateView(previous => ({ ...previous, y: previous.y - event.deltaY, x: previous.x - event.deltaX }))
+      return
+    }
+    const x = event.clientX - paneRect.left - paneRect.width / 2
+    const y = event.clientY - paneRect.top - paneRect.height / 2
+    const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY
+    const factor = Math.exp(-clamp(delta, -25, 25) * 0.01)
+    updateView(previous => zoomAbout(previous, previous.scale * factor, x, y, maxScale()))
+  }
 
-  // Zoom as a share of the image's own pixels, so 100% is its actual size.
-  const focusedGeometry = paneGeometries.current.get(comparing ? focusedPane : 'left')
   const zoomPercent = focusedGeometry
     ? Math.round((100 * focusedGeometry.fitted.width * view.scale) / focusedGeometry.natural.width)
-    : Math.round(view.scale * 100)
+    : null
   const openable = !current.src.startsWith('data:')
   const panes: { pane: Pane; image: GalleryImage }[] = comparing
     ? [
@@ -356,63 +327,47 @@ export function ImageGalleryViewer({
     : [{ pane: 'left', image: images[index]! }]
 
   return createPortal(
-    <div className="bc-gallery" role="dialog" aria-modal="true" aria-label={`Image viewer: ${current.name}`}>
-      <div className="bc-gallery-bar">
-        <span className="bc-gallery-count">
-          {focusedIndex + 1} / {count}
-        </span>
-        <span className="bc-gallery-name" title={current.name}>
-          {current.name}
-        </span>
-        {current.sizeBytes !== undefined && <span className="bc-gallery-size">{formatBytes(current.sizeBytes)}</span>}
-        <span className="bc-gallery-spacer" />
-        <div className="bc-gallery-group" role="group" aria-label="Zoom">
-          <button type="button" className="bc-gallery-btn" onClick={() => zoomBy(1 / ZOOM_STEP)} title="Zoom out (-)" disabled={view.scale <= MIN_SCALE}>
-            −
-          </button>
-          <button type="button" className="bc-gallery-btn bc-gallery-zoom" onClick={() => setView(FITTED)} title="Zoom against the image's own pixels; click to fit the window (0)">
-            {view.scale === MIN_SCALE ? 'Fit' : `${zoomPercent}%`}
-          </button>
-          <button type="button" className="bc-gallery-btn" onClick={() => zoomBy(ZOOM_STEP)} title="Zoom in (+)">
-            +
-          </button>
-          <button type="button" className="bc-gallery-btn" onClick={fitWidth} title="Fit to width, from the top (W)">
-            ↔
-          </button>
+    <dialog className="bc-gallery bc-image-viewer" ref={dialog} aria-label="Image viewer"
+      onCancel={event => { event.preventDefault(); onClose() }}>
+      <header className="bc-gallery-bar">
+        <div className="bc-gallery-info" aria-live="polite" aria-atomic="true">
+          <span className="bc-gallery-name" {...tooltip(current.name)}>{current.name}</span>
+          <span className="bc-gallery-meta">
+            {focusedIndex + 1} of {count}
+            {focusedGeometry && <span>{focusedGeometry.natural.width} × {focusedGeometry.natural.height}</span>}
+            {current.sizeBytes !== undefined && <span>{formatBytes(current.sizeBytes)}</span>}
+          </span>
         </div>
         {count > 1 && (
-          <button
-            type="button"
-            className={`bc-gallery-btn${comparing ? ' bc-gallery-btn-on' : ''}`}
-            onClick={toggleCompare}
-            aria-pressed={comparing}
-            title="Compare two images side by side (C)"
-          >
-            ◫ Compare
+          <button type="button" className="bc-gallery-btn" onClick={toggleCompare}
+            aria-pressed={comparing} aria-label="Compare images" {...tooltip('Compare images (C)')}>
+            <GalleryIcon name="compare" /><span>{comparing ? 'Done' : 'Compare'}</span>
           </button>
         )}
         {openable && (
-          <a className="bc-gallery-btn" href={current.src} target="_blank" rel="noreferrer" title="Open the original in a new tab">
-            ↗
+          <a className="bc-gallery-btn" href={current.src} target="_blank" rel="noreferrer"
+            aria-label="Open original in new tab" {...tooltip('Open original in new tab')}>
+            <GalleryIcon name="original" />
           </a>
         )}
         {current.downloadHref && (
-          <a className="bc-gallery-btn" href={current.downloadHref} download={current.name} title="Download">
-            ⤓
+          <a className="bc-gallery-btn" href={current.downloadHref} download={current.name}
+            aria-label="Download" {...tooltip('Download')}>
+            <GalleryIcon name="download" />
           </a>
         )}
-        <button type="button" className="bc-gallery-btn" onClick={onClose} aria-label="Close" title="Close (Esc)">
-          ✕
+        <button type="button" className="bc-gallery-btn bc-gallery-close" onClick={onClose} aria-label="Close" {...tooltip('Close (Esc)')}>
+          <GalleryIcon name="close" />
         </button>
-      </div>
+      </header>
 
       <div className={`bc-gallery-stage${comparing ? ' bc-gallery-stage-split' : ''}`}>
         {panes.map(({ pane, image }) => (
           <GalleryPane
-            key={pane}
+            key={pane + image.key}
             image={image}
             view={view}
-            setView={setView}
+            setView={updateView}
             focused={comparing && focusedPane === pane}
             onFocus={() => setFocusedPane(pane)}
             onWheel={onStageWheel}
@@ -422,19 +377,48 @@ export function ImageGalleryViewer({
             onResized={(geometry) => onPaneResized(pane, geometry)}
           />
         ))}
+      </div>
+
+      <div className="bc-gallery-controls">
         {count > 1 && (
           <>
-            <button type="button" className="bc-gallery-nav bc-gallery-nav-prev" onClick={() => step(-1)} aria-label="Previous image" title="Previous (←)">
-              ‹
+            <button type="button" className="bc-gallery-nav bc-gallery-nav-prev" onClick={() => step(-1)}
+              aria-label="Previous image" {...tooltip('Previous image (←)')}>
+              <GalleryIcon name="previous" />
             </button>
-            <button type="button" className="bc-gallery-nav bc-gallery-nav-next" onClick={() => step(1)} aria-label="Next image" title="Next (→)">
-              ›
+            <button type="button" className="bc-gallery-nav bc-gallery-nav-next" onClick={() => step(1)}
+              aria-label="Next image" {...tooltip('Next image (→)')}>
+              <GalleryIcon name="next" />
             </button>
           </>
         )}
+        <div className="bc-gallery-group" role="group" aria-label="Zoom">
+          <button type="button" className="bc-gallery-btn" onClick={() => zoomBy(1 / ZOOM_STEP)}
+            aria-label="Zoom out" {...tooltip('Zoom out (−)')} disabled={view.scale <= MIN_SCALE}>
+            <GalleryIcon name="minus" />
+          </button>
+          <button type="button" className="bc-gallery-btn bc-gallery-zoom" onClick={actualSize}
+            aria-label="Actual size" {...tooltip('Actual size · 100% (1)')}>
+            {zoomPercent === null ? '—' : `${zoomPercent}%`}
+          </button>
+          <button type="button" className="bc-gallery-btn" onClick={() => zoomBy(ZOOM_STEP)}
+            aria-label="Zoom in" {...tooltip('Zoom in (+)')} disabled={view.scale >= maxScale()}>
+            <GalleryIcon name="plus" />
+          </button>
+          <button type="button" className="bc-gallery-btn" onClick={() => setView(FITTED)}
+            aria-pressed={view.scale === MIN_SCALE} {...tooltip('Fit whole image (0)')}>Fit</button>
+          <button type="button" className="bc-gallery-btn" onClick={fitWidth} {...tooltip('Fit to width (W)')}>Width</button>
+          {count > 1 && (
+            <button type="button" className="bc-gallery-btn" aria-pressed={stripVisible}
+              onClick={() => setStripVisible(visible => !visible)} aria-label="Thumbnails"
+              {...tooltip(stripVisible ? 'Hide thumbnails' : 'Show thumbnails')}>
+              <GalleryIcon name="thumbnails" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {count > 1 && (
+      {count > 1 && stripVisible && (
         <GalleryStrip
           images={images}
           index={index}
@@ -443,7 +427,7 @@ export function ImageGalleryViewer({
           onPick={show}
         />
       )}
-    </div>,
+    </dialog>,
     document.body,
   )
 }
@@ -475,10 +459,6 @@ function GalleryPane({
   const [failed, setFailed] = useState(false)
   const [natural, setNatural] = useState<Size | null>(null)
   const [paneSize, setPaneSize] = useState<Size | null>(null)
-  useEffect(() => {
-    setFailed(false)
-    setNatural(null)
-  }, [image.src])
   useEffect(() => {
     const element = paneRef.current
     if (!element) return
@@ -519,8 +499,14 @@ function GalleryPane({
     return { cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 }
   }
 
+  const pressedImage = useRef(false)
+  const selectingPane = useRef(false)
+  const lastTap = useRef<{ time: number; x: number; y: number } | null>(null)
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || failed) return
+    // Pointer capture sends the release to the pane even when the press hit the image.
+    pressedImage.current = event.target instanceof HTMLImageElement
+    selectingPane.current = !onBackdropClick && !focused
     onFocus()
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -550,7 +536,7 @@ function GalleryPane({
     if (Math.hypot(event.clientX - gesture.current.startX, event.clientY - gesture.current.startY) > 4) {
       gesture.current.moved = true
     }
-    if (view.scale > 1) {
+    if (view.scale > 1 && gesture.current.moved) {
       const dx = event.clientX - previous.x
       const dy = event.clientY - previous.y
       setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }))
@@ -567,16 +553,31 @@ function GalleryPane({
       onSwipe(dx < 0 ? 1 : -1)
       return
     }
-    // A plain click on the dark space around the image closes a single-image view.
-    if (!gesture.current.moved && onBackdropClick && event.target === event.currentTarget) onBackdropClick()
-  }
-
-  const onDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (gesture.current.moved) {
+      lastTap.current = null
+      return
+    }
+    if (!pressedImage.current) {
+      onBackdropClick?.()
+      return
+    }
+    const previous = lastTap.current
+    lastTap.current = { time: event.timeStamp, x: event.clientX, y: event.clientY }
+    if (event.pointerType === 'touch') {
+      if (!previous || event.timeStamp - previous.time > 350 ||
+        Math.hypot(event.clientX - previous.x, event.clientY - previous.y) > 30) return
+      lastTap.current = null
+    } else {
+      // A double-click should have the same result as its first click.
+      if (selectingPane.current || (previous && event.timeStamp - previous.time < 300 &&
+        Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 5)) return
+    }
     const { cx, cy } = centerOf()
     const limit = maxScaleOf(geometry ?? undefined)
-    setView((v) => (v.scale > 1 ? FITTED : zoomAbout(v, 2.5, event.clientX - cx, event.clientY - cy, limit)))
+    setView(v => v.scale > 1 ? FITTED : zoomAbout(v, 2.5, event.clientX - cx, event.clientY - cy, limit))
   }
 
+  const displayed = geometry ? constrainView(view, geometry) : view
   return (
     <div
       ref={paneRef}
@@ -584,8 +585,10 @@ function GalleryPane({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onDoubleClick={onDoubleClick}
+      onPointerCancel={() => {
+        pointers.current.clear()
+        lastTap.current = null
+      }}
     >
       {failed ? (
         <div className="bc-gallery-failed">
@@ -612,21 +615,27 @@ function GalleryPane({
           style={
             geometry
               ? {
-                  width: geometry.fitted.width * view.scale,
-                  height: geometry.fitted.height * view.scale,
-                  transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px)`,
+                  width: geometry.fitted.width * displayed.scale,
+                  height: geometry.fitted.height * displayed.scale,
+                  transform: `translate(-50%, -50%) translate(${displayed.x}px, ${displayed.y}px)`,
                 }
               : undefined
           }
         />
       )}
-      <span className="bc-gallery-pane-label">{image.name}</span>
+      {!failed && !geometry && <span className="bc-gallery-loading bc-delayed-loading-message" role="status">Loading image…</span>}
+      {!onBackdropClick && (
+        <button type="button" className="bc-gallery-pane-label" aria-pressed={focused} onClick={onFocus}
+          onPointerDown={event => event.stopPropagation()} {...tooltip('Choose this pane to browse images')}>
+          {focused ? 'Selected · ' : ''}{image.name}
+        </button>
+      )}
     </div>
   )
 }
 
 /** The thumbnails along the bottom. The one showing scrolls into view as it changes. */
-function GalleryStrip({
+const GalleryStrip = memo(function GalleryStrip({
   images,
   index,
   compareIndex,
@@ -642,7 +651,9 @@ function GalleryStrip({
   const stripRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const tile = stripRef.current?.querySelector<HTMLElement>(`[data-gallery-index="${focusedIndex}"]`)
-    tile?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+    if (stripRef.current?.contains(document.activeElement)) tile?.focus({ preventScroll: true })
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    tile?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: reducedMotion ? 'instant' : 'smooth' })
   }, [focusedIndex])
   return (
     <div className="bc-gallery-strip" ref={stripRef}>
@@ -661,8 +672,9 @@ function GalleryStrip({
             className={`bc-gallery-tile ${marks}`}
             data-gallery-index={position}
             onClick={() => onPick(position)}
-            title={image.name}
+            {...tooltip(image.name)}
             aria-label={`Show ${image.name}`}
+            tabIndex={position === focusedIndex ? 0 : -1}
             aria-current={position === focusedIndex}
           >
             <img src={image.src} alt="" loading="lazy" draggable={false} />
@@ -671,4 +683,4 @@ function GalleryStrip({
       })}
     </div>
   )
-}
+})

@@ -146,6 +146,7 @@ export function TooltipLayer(): JSX.Element | null {
     <div ref={labelRef} id={TOOLTIP_ELEMENT_ID} role="tooltip" className="bc-tooltip" data-instant={shown.instant ? '' : undefined}>
       {text}
     </div>,
-    document.body,
+    // A modal dialog sits above the body, including any tooltip drawn there.
+    shown.target.closest('dialog[open]') ?? document.body,
   )
 }
