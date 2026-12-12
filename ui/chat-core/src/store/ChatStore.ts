@@ -18,7 +18,7 @@ import { sessionInfoFromWire } from '../net/sessionInfo.js';
 import {
   annotateTail,
   carryForwardAggregates,
-  foldEventWithoutAnnotating,
+  applyTailBatch,
   initTailState,
   mergeMaterializedPage,
   normalizeText,
@@ -1042,34 +1042,14 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         // it, and so the only case that has to re-run the budget.
         const wasCold = !state.turnsBySession.has(sessionId);
         const before = getOrInitTail(state, sessionId);
-        let next = before;
-        // Folded WITHOUT annotating, once per frame, then annotated once below.
-        // `annotateOTelDuplicates` rebuilds every entry in the model, so doing it per
-        // frame is O(frames x entries) — and a session open replays hundreds of frames
-        // onto a model holding a thousand entries.
-        for (const event of events) {
-          let tail = next;
-          // Strip a matching optimistic user row when the real user_message lands,
-          // so the two don't double-show (both are harness-sourced, so the OTel
-          // annotator won't collapse them). Correlation prefers the client request id,
-          // then falls back to a normalized-text match (bug-1 hardening) so a server
-          // prompt that came back trimmed/normalized still reconciles.
-          if (event.type === 'user_message') {
-            tail = stripOptimisticUser(tail, event);
-          }
-          const folded = foldEventWithoutAnnotating(tail, event);
-          // ⚠️ Compare against the tail BEFORE the strip, not after. When this event's
-          // id is already in seenEventIds (a repair page landed first — the normal case
-          // now that the merge accumulates seen ids), applyEvent no-ops and returns the
-          // stripped tail unchanged. Comparing against the stripped one then silently
-          // DISCARDED the strip, leaving the optimistic row alive as a duplicate "You"
-          // row (observed live 2026-08-24).
-          if (folded !== next) next = folded;
-        }
-        if (next === before) return; // every frame was an idempotent no-op
-        next = annotateTail(next);
+        const next = applyTailBatch(before, events, stripOptimisticUser);
+        if (next === before) return;
         const tails = new Map(state.tails);
         tails.set(sessionId, next);
+        if (next.model === before.model && !wasCold) {
+          set({ tails });
+          return;
+        }
         const turnsBySession = new Map(state.turnsBySession);
         turnsBySession.set(sessionId, next.model);
         // A live frame is the hot path — one per streamed token — so it does NOT

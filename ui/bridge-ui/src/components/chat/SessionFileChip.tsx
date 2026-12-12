@@ -178,7 +178,7 @@ export function SessionFileChip({
         {...tooltip(interactive ? `Open ${file.filename} in the viewer` : `${file.filename} (${file.file_id}) — click for where it came from`)}
       >
         {kind === 'image' && showThumbnail ? (
-          <img className="ref-chip-image-thumb" src={inlineSrc} alt="" loading="lazy" />
+          <img className="ref-chip-image-thumb" src={inlineSrc} alt="" loading="lazy" decoding="async" />
         ) : (
           <span className="ref-chip-glyph" aria-hidden>{interactive ? '▶' : sessionFileGlyph(kind)}</span>
         )}

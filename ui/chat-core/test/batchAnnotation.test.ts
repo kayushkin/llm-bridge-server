@@ -110,6 +110,25 @@ describe('folding a batch annotates once', () => {
     expect(entries.filter((e) => e.groupId).length).toBeGreaterThan(0);
   });
 
+  it('keeps the previous snapshot intact and bounds scans of its entries', () => {
+    const first = applyEvent(initTailState('sess'), block(1, 'first'));
+    const snapshot = structuredClone(first);
+    let scans = 0;
+    first.model.entries = new Proxy(first.model.entries, {
+      ownKeys(target) {
+        scans++;
+        return Reflect.ownKeys(target);
+      },
+    });
+    const events = [block(2, 'first'), ...dualEmittedTurn(20).slice(2)];
+    const next = applyEvents(first, events);
+    // One copy on write and one index for the replay candidates.
+    expect(scans).toBeLessThanOrEqual(2);
+    expect(first).toEqual(snapshot);
+    expect(next.seenEventIds.size).toBe(40);
+    expect(next.entryEventIds.get('msg_harness_first_text')).toEqual(new Set([1, 2]));
+  });
+
   it('leaves the tail untouched when every frame is a no-op', () => {
     // A replay re-delivering frames already folded must not allocate a fresh model —
     // `applyEvents` returns the SAME object, so subscribers see no change at all.

@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useChatContext, type ApiClient, type SessionFile, type ToolResultImage } from '@kayushkin/chat-core'
@@ -54,7 +54,7 @@ function ImageThumbnail({
   return (
     <>
       <button type="button" className={className} onClick={open} title={`View ${image.name}`}>
-        <img src={image.src} alt={image.name} loading="lazy" onError={onUndrawable} />
+        <img src={image.src} alt={image.name} loading="lazy" decoding="async" onError={onUndrawable} />
         {children}
       </button>
       {viewer}
@@ -142,6 +142,27 @@ function TextFilePreview({ file, kind }: { file: SessionFile; kind: TextPreviewK
   )
 }
 
+// A single reply can hold many players inside one virtual list row.
+// Fetch metadata once the player approaches the viewport. Leave the source
+// attached so native playback, seeking and picture-in-picture keep working.
+function SharedVideo({ src, name, onError }: { src: string; name: string; onError: () => void }) {
+  const player = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const video = player.current
+    if (!video || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return
+      observer.disconnect()
+      video.preload = 'metadata'
+    }, { rootMargin: '300px 0px' })
+    observer.observe(video)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <video ref={player} className="bc-shared-file-video" src={src} controls preload="none" aria-label={name} onError={onError} />
+  )
+}
+
 /**
  * One file shared into the session: its reference chip, then the picture when it is an
  * image the server serves inline, the player when it is such a video, and a preview to
@@ -153,7 +174,7 @@ function TextFilePreview({ file, kind }: { file: SessionFile; kind: TextPreviewK
  * it is built from inline elements only, since it sits inside a paragraph, and it
  * shows the agent's own words for the picture under it.
  */
-export function SharedFileCard({
+export const SharedFileCard = memo(function SharedFileCard({
   file,
   inProse = false,
   caption,
@@ -194,21 +215,14 @@ export function SharedFileCard({
         <ImageThumbnail image={image} onUndrawable={() => setUndrawable(true)} />
       ) : null}
       {played && !folded ? (
-        <video
-          className="bc-shared-file-video"
-          src={image.src}
-          controls
-          preload="metadata"
-          aria-label={file.filename}
-          onError={() => setUndrawable(true)}
-        />
+        <SharedVideo key={image.src} src={image.src} name={file.filename} onError={() => setUndrawable(true)} />
       ) : null}
       {caption && !folded ? <span className="bc-shared-file-caption">{caption}</span> : null}
       {previewKind && <TextFilePreview file={file} kind={previewKind} />}
       {fileViewer.viewer}
     </Block>
   )
-}
+})
 
 /**
  * Several images shared one after another, as one grid of tiles with each image's
@@ -216,7 +230,7 @@ export function SharedFileCard({
  * the viewer; the chip says where the image came from. Folded, the group is its
  * heading and the row of chips.
  */
-export function SharedImageGrid({ files }: { files: readonly SessionFile[] }) {
+export const SharedImageGrid = memo(function SharedImageGrid({ files }: { files: readonly SessionFile[] }) {
   const { api } = useChatContext()
   const { folded, setFolded } = useFoldedSessionFile(imageGroupFoldKey(files[0]!.file_id))
   const label = imageGroupLabel(files.length)
@@ -246,7 +260,7 @@ export function SharedImageGrid({ files }: { files: readonly SessionFile[] }) {
       )}
     </div>
   )
-}
+}, (previous, next) => previous.files.length === next.files.length && previous.files.every((file, i) => file === next.files[i]))
 
 /** One image's chip in a group: its name alone, since a tile is narrow; the id is on
  *  the chip's title and in its panel. */

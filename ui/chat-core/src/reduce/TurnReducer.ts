@@ -306,6 +306,7 @@ export function mergeMaterializedPage(
 
   // --- Page indexes over the SHARED identifiers. ---
   const pageMessageUnits = new Set<string>(); // `${messageId}|${role}|${kind}`
+  const pageFiles = new Set<string>();
   const pageToolCalls = new Set<string>();
   const pageToolResults = new Set<string>();
   const pageSystemUnits = new Set<string>(); // `${subtype}|${taskId or toolUseId}`
@@ -328,6 +329,7 @@ export function mergeMaterializedPage(
     if (inc.role === 'user' && inc.kind === 'text' && inc.text) {
       pageUserPrompts.add(`${inc.turnId ?? ''}|${normalizeText(inc.text)}`);
     }
+    if (inc.sessionFile?.file_id) pageFiles.add(inc.sessionFile.file_id);
     const incToolId = toolIdOf(inc);
     if (inc.kind === 'tool_call' && incToolId) pageToolCalls.add(incToolId);
     if (inc.kind === 'tool_result' && incToolId) pageToolResults.add(incToolId);
@@ -340,6 +342,7 @@ export function mergeMaterializedPage(
 
   /** Does the page report this live entry's content unit? */
   const pageReports = (held: Entry): boolean => {
+    if (held.sessionFile?.file_id) return pageFiles.has(held.sessionFile.file_id);
     if (held.role === 'user' && held.kind === 'text' && held.text) {
       if (pageUserPrompts.has(`${held.turnId ?? ''}|${normalizeText(held.text)}`)) return true;
     }
@@ -746,12 +749,32 @@ function applyPayload(prev: Entry, ev: WireEvent): Entry {
   return next;
 }
 
-/**
- * Apply one live event to a tail state, returning a NEW state (pure; the input
- * is never mutated). O(1): entry + turn lookups are Map/record indexed, and a
- * repeated `event_id` is a no-op — so replaying from Last-Event-ID converges.
- * Re-runs the OTel annotator so the collapsed/raw views stay correct.
- */
+// Only entries present before the batch can be replay candidates. Look them
+// up by their shared ids, then check the current frame history at lookup time.
+// Most batches contain only deltas and never need this index.
+function indexReplayCandidates(state: TailState) {
+  const tools = new Map<string, string[]>();
+  const messages = new Map<string, string[]>();
+  const files = new Map<string, string[]>();
+  function add(index: Map<string, string[]>, key: string, id: string) {
+    const ids = index.get(key);
+    if (ids) ids.push(id);
+    else index.set(key, [id]);
+  }
+  for (const entry of Object.values(state.model.entries)) {
+    if (state.entryEventIds.get(entry.id)?.size) continue;
+    if (entry.messageId) add(messages, entry.messageId, entry.id);
+    if (entry.sessionFile?.file_id) add(files, entry.sessionFile.file_id, entry.id);
+    if (entry.kind === 'tool_call' || entry.kind === 'tool_result') {
+      const toolId = toolIdOf(entry);
+      if (toolId) add(tools, toolId, entry.id);
+    }
+  }
+  return { tools, messages, files };
+}
+
+type ReplayCandidates = ReturnType<typeof indexReplayCandidates>;
+
 /** True when a stream frame re-delivers content the model already holds as a
  *  entry its own frames did not build — the cross-space replay the numeric seen-set cannot catch
  *  (the frame's id is a bridge row, the page's eventIds are log-store rows).
@@ -770,27 +793,23 @@ function heldCopyExists(
   ev: WireEvent,
   kind: EntryKind,
   role: Role,
+  candidates: () => ReplayCandidates,
 ): boolean {
   const data = ev.data;
-  // ⚠️ The frame-id map on purpose, NOT `Entry.origin`. The question here is whether
-  // THIS tail's frames built the entry. A live row the cache handed back is `origin:
-  // 'live'` and still must count as already held, or the replayed frame appends a
-  // second copy of the answer (hydratedTailReplay.test.ts). The merge asks the other
-  // question — where did the entry come from — and that one the stamp answers.
-  const heldBeforeThisTailsFrames = (e: Entry) => (state.entryEventIds.get(e.id)?.size ?? 0) === 0;
+  // A cached live entry can have no frame ids. Once a new frame extends
+  // it, the entry no longer qualifies, even within the same batch.
+  const stillHeld = (id: string) =>
+    !!state.model.entries[id] && !state.entryEventIds.get(id)?.size;
 
+  if (ev.type === 'session_file') {
+    const fileId = data.session_file?.file_id;
+    return !!fileId && !!candidates().files.get(fileId)?.some(stillHeld);
+  }
   if (ev.type === 'tool_call' || ev.type === 'tool_result') {
     const toolId = data.tool_call?.tool_id || data.tool_result?.tool_id;
-    if (!toolId) return false;
-    const wantKind = ev.type;
-    for (const e of Object.values(state.model.entries)) {
-      if (e.kind !== wantKind || !heldBeforeThisTailsFrames(e)) continue;
-      const raw = e.raw as
-        | { tool_call?: { tool_id?: string }; tool_result?: { tool_id?: string } }
-        | undefined;
-      if ((raw?.tool_call?.tool_id || raw?.tool_result?.tool_id) === toolId) return true;
-    }
-    return false;
+    return !!toolId && !!candidates().tools.get(toolId)?.some(
+      id => stillHeld(id) && state.model.entries[id]?.kind === ev.type,
+    );
   }
 
   const msgId = data.message_id;
@@ -804,9 +823,9 @@ function heldCopyExists(
   } else if (ev.type === 'thinking') text = data.thinking?.text ?? '';
   else return false; // stream deltas and the rest always fold
 
-  for (const e of Object.values(state.model.entries)) {
-    if (e.messageId !== msgId || e.role !== role || e.kind !== kind) continue;
-    if (!heldBeforeThisTailsFrames(e)) continue;
+  for (const id of candidates().messages.get(msgId) ?? []) {
+    const e = state.model.entries[id];
+    if (!e || e.role !== role || e.kind !== kind || !stillHeld(id)) continue;
     if (text === undefined) return true;
     if (ev.type === 'user_message') {
       if (normalizeText(e.text ?? '') === normalizeText(text)) return true;
@@ -818,7 +837,7 @@ function heldCopyExists(
 }
 
 export function applyEvent(state: TailState, ev: WireEvent): TailState {
-  return foldEvent(state, ev, true);
+  return applyEvents(state, [ev]);
 }
 
 /**
@@ -877,21 +896,14 @@ function annotatedRecord(entries: Record<string, Entry>): Record<string, Entry> 
   return out;
 }
 
-/**
- * Fold one event onto a tail WITHOUT re-annotating OTel duplicates.
- *
- * For a caller folding a batch: annotate once at the end with `annotateTail` instead of
- * once per frame. The returned state carries stale `duplicate`/`primary`/`groupId`
- * until that happens, which is safe only because the fold never reads them — see
- * `annotateTail`. A caller that renders from the result before annotating gets the
- * PREVIOUS pass's grouping, so this is not the function to reach for by default;
- * `applyEvent` is.
- */
-export function foldEventWithoutAnnotating(state: TailState, ev: WireEvent): TailState {
-  return foldEvent(state, ev, false);
-}
-
-function foldEvent(state: TailState, ev: WireEvent, annotate: boolean): TailState {
+// The batch owns every collection it has copied. No intermediate state
+// escapes the fold, so later frames can write to those copies directly.
+function foldEvent(
+  state: TailState,
+  ev: WireEvent,
+  original: TailState,
+  candidates: () => ReplayCandidates,
+): TailState {
   const evId = eventIdOf(ev);
   if (evId && state.seenEventIds.has(evId)) {
     return state; // idempotent — already folded in.
@@ -902,13 +914,7 @@ function foldEvent(state: TailState, ev: WireEvent, annotate: boolean): TailStat
   const entryId = groupKeyFor(ev, kind);
   const ts = ev.data.timestamp || new Date().toISOString();
 
-  const entries: Record<string, Entry> = { ...state.model.entries };
-  const turnIndex = new Map(state.turnIndex);
-  const entryEventIds = new Map(state.entryEventIds);
-  const seenEventIds = new Set(state.seenEventIds);
-  let turns = state.model.turns;
-
-  const existing = entries[entryId];
+  const existing = state.model.entries[entryId];
   // A same-key entry that was NOT built by this tail's own frames (no folded stream
   // ids) is one the cache handed back: a live entry that survived a page merge and
   // was written to IndexedDB. A frame re-delivered onto it is a replay, not new
@@ -925,11 +931,11 @@ function foldEvent(state: TailState, ev: WireEvent, annotate: boolean): TailStat
   // frame no newer than what the handed-back entry holds is a replay.
   const replayOntoHydratedLiveEntry =
     existingIsHydrated && existing.origin === 'live' && evId > 0 && evId <= existing.eventId;
-  if (replayOntoHydratedLiveEntry || ((!existing || existingIsHydrated) && heldCopyExists(state, ev, kind, role))) {
+  if (replayOntoHydratedLiveEntry || ((!existing || existingIsHydrated) && heldCopyExists(state, ev, kind, role, candidates))) {
     // A cross-space replay: fold nothing, but record the frame id so the check
     // is O(1) next time and a later literal replay short-circuits at the top.
     if (!evId) return state;
-    const seenOnly = new Set(state.seenEventIds);
+    const seenOnly = state.seenEventIds === original.seenEventIds ? new Set(state.seenEventIds) : state.seenEventIds;
     seenOnly.add(evId);
     return { ...state, seenEventIds: seenOnly };
   }
@@ -957,10 +963,18 @@ function foldEvent(state: TailState, ev: WireEvent, annotate: boolean): TailStat
     };
     entry = applyPayload(fresh, ev);
   }
+  const entries = state.model.entries === original.model.entries ? { ...state.model.entries } : state.model.entries;
+  const turnIndex = state.turnIndex === original.turnIndex ? new Map(state.turnIndex) : state.turnIndex;
+  const entryEventIds = state.entryEventIds === original.entryEventIds ? new Map(state.entryEventIds) : state.entryEventIds;
+  const seenEventIds = state.seenEventIds === original.seenEventIds ? new Set(state.seenEventIds) : state.seenEventIds;
+  let turns = state.model.turns;
   entries[entryId] = entry;
 
   // Track contributing event ids for this entry + globally, for dedup.
-  const ids = new Set(entryEventIds.get(entryId) ?? []);
+  const previousIds = entryEventIds.get(entryId);
+  const ids = !previousIds || previousIds === original.entryEventIds.get(entryId)
+    ? new Set(previousIds)
+    : previousIds;
   if (evId) ids.add(evId);
   entryEventIds.set(entryId, ids);
   if (evId) seenEventIds.add(evId);
@@ -988,16 +1002,6 @@ function foldEvent(state: TailState, ev: WireEvent, annotate: boolean): TailStat
     }
   }
 
-  // Re-annotate OTel duplicates so the collapsed and raw views stay correct as a late
-  // OTel copy arrives. Non-destructive: it only tags duplicate/primary/groupId.
-  //
-  // ⚠️ NOT "across the small live tail", which is what this said for as long as the tail
-  // was live-only. Once `mergeMaterializedPage` folds a fetched page in, `entries` is
-  // the whole model — a thousand of them on a real session — and this rebuilds every one.
-  // Skipped for a batched fold, which annotates once at the end instead; see
-  // `annotateTail`.
-  const annotatedEntries = annotate ? annotatedRecord(entries) : entries;
-
   const maxEventId = Math.max(state.model.validator.maxEventId, evId);
   // Spread the prior model rather than re-listing its fields. This used to be an
   // explicit five-field literal, and the sixth field TurnModel grew — `aggregates`, the
@@ -1021,7 +1025,7 @@ function foldEvent(state: TailState, ev: WireEvent, annotate: boolean): TailStat
     ...state.model,
     sessionId: state.model.sessionId || state.sessionId,
     turns,
-    entries: annotatedEntries,
+    entries,
     validator: {
       maxEventId,
       eventCount: seenEventIds.size,
@@ -1041,7 +1045,30 @@ function foldEvent(state: TailState, ev: WireEvent, annotate: boolean): TailStat
  * anyway. Every frame is still folded individually, in order, through the same reducer.
  */
 export function applyEvents(state: TailState, events: WireEvent[]): TailState {
-  let s = state;
-  for (const ev of events) s = foldEvent(s, ev, false);
-  return s === state ? state : annotateTail(s);
+  return applyTailBatch(state, events);
+}
+
+// Internal to the store. The reconciler must never retain the batch's working state.
+export function applyTailBatch(
+  state: TailState,
+  events: WireEvent[],
+  reconcileUser?: (tail: TailState, event: WireEvent) => TailState,
+): TailState {
+  let next = state;
+  let index: ReplayCandidates | undefined;
+  const candidates = () => index ??= indexReplayCandidates(next);
+  for (const event of events) {
+    // A repair can mark the frame seen before the optimistic row goes away.
+    // Keep the reconciliation even when the frame itself does nothing.
+    if (event.type === 'user_message' && reconcileUser) {
+      const reconciled = reconcileUser(next, event);
+      if (reconciled !== next) index = undefined;
+      next = reconciled;
+    }
+    next = foldEvent(next, event, state, candidates);
+    // An id-less frame can create a new entry with no folded ids.
+    if (!eventIdOf(event)) index = undefined;
+  }
+  // Recording replay ids alone leaves the transcript and its subscribers alone.
+  return next.model === state.model ? next : annotateTail(next);
 }
