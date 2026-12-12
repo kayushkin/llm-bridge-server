@@ -4,6 +4,7 @@ import {
   sessionBriefChanges,
   subscribeToSessionBriefChanges,
   type LooseEnd,
+  type SessionBriefRevision,
   type SignalRequest,
 } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
@@ -100,7 +101,6 @@ export function useOrchestratorRemarks({
 
 export const ChatBriefCardView = memo(function ChatBriefCardView({
   card,
-  sessionName,
   onSelectSession,
   renderRequest,
   answerLooseEnd,
@@ -108,7 +108,6 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
   closeRemark,
 }: {
   card: ChatBriefCard
-  sessionName: string
   onSelectSession: (sessionId: string) => void
   renderRequest: (request: SignalRequest) => ReactNode
   answerLooseEnd: (looseEnd: LooseEnd, text: string) => Promise<void>
@@ -128,12 +127,11 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
   const closer = useCloseInOrder('on the signals page')
 
   return (
-    <article className={styles.chatBriefCard} aria-label={`Brief of ${sessionName}`}>
+    <div className={styles.chatBriefCard}>
       <div className={styles.signalsPageMeta}>
-        <button type="button" className={styles.inboxSessionButton} title="Open this chat" onClick={openSession}>
-          {sessionName}
+        <button type="button" className={styles.inboxSessionButton} onClick={openSession}>
+          Open chat ↗
         </button>
-        <span title={brief.updatedAt}>updated {timeAgo(brief.updatedAt)}</span>
         <span>{brief.revisionCount} {brief.revisionCount === 1 ? 'turn' : 'turns'}</span>
         {noticeCount > 0 && (
           <span>
@@ -168,6 +166,18 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
         )}
       </dl>
 
+      {changes.length > 0 && (
+        <div className={styles.chatBriefHistory}>
+          {changes.slice(0, 3).map(change => <BriefChange key={change.id} change={change} />)}
+          {changes.length > 3 && (
+            <details>
+              <summary>{changes.length - 3} earlier changes</summary>
+              {changes.slice(3).map(change => <BriefChange key={change.id} change={change} />)}
+            </details>
+          )}
+        </div>
+      )}
+
       {card.remarks.map(remark => (
         <RemarkRow key={remark.id} remark={remark} closeRemark={closeRemark} />
       ))}
@@ -177,26 +187,28 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
       ))}
 
       {card.questionRequests.length > 0 && (
-        <div className={styles.chatBriefRequests}>{card.questionRequests.map(renderRequest)}</div>
+        <div className={styles.chatBriefRequests}>{card.questionRequests.map(request => renderRequest(request))}</div>
       )}
-
-      {changes.length > 0 && (
-        <details className={styles.chatBriefHistory}>
-          <summary>What it changed · {changes.length}</summary>
-          <ol>
-            {changes.map(change => (
-              <li key={change.id}>
-                <span className={styles.chatBriefHistoryTime} title={change.createdAt}>{timeAgo(change.createdAt)}</span>{' '}
-                {change.goalChanged && <strong>Goal changed to: {change.overallGoal}. </strong>}
-                {change.turnChange}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-    </article>
+    </div>
   )
 })
+
+function BriefChange({ change }: { change: SessionBriefRevision }) {
+  return (
+    <details className={styles.briefChange} data-brief-change="">
+      <summary>
+        <span>{change.goalChanged ? 'Goal changed' : change.turnChange}</span>
+        <time dateTime={change.createdAt}>{timeAgo(change.createdAt)}</time>
+      </summary>
+      <div>
+        {change.goalChanged && <p><b>Goal</b> {change.overallGoal}</p>}
+        {change.turnChange && <p>{change.turnChange}</p>}
+        {change.currentStep && <p><b>At this turn</b> {change.currentStep}</p>}
+        <time>{new Date(change.createdAt).toLocaleString()}</time>
+      </div>
+    </details>
+  )
+}
 
 /** One loose end with an answer box, Answer and Dismiss. The signals page's cards
  *  and the chat's answer tray both draw loose ends with it. */

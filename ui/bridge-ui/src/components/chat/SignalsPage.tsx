@@ -1,6 +1,7 @@
-import { memo, useCallback, useMemo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { openLooseEnds, useOpenSignalsByAttention, useSessionBriefs, useSessionNames, type Signal, type SignalRequest } from '@kayushkin/chat-core'
-import { chatBriefSections } from '../../chatBriefSections'
+import { SignalStack, type SignalEntry } from './SignalStack'
+import { chatBriefSections, type ChatBriefCard } from '../../chatBriefSections'
 import {
   closeAllOffered,
   closeProgressWords,
@@ -26,25 +27,11 @@ import { ConnectedServersPeerMessages, useConnectedServerWaitingCounts } from '.
  *  second. */
 const CARDS_DRAWN_AT_A_TIME = 50
 
-/**
- * Every open signal on a page of its own — the sidebar's "Needs you", opened out
- * so several can be read and answered in one sitting.
- *
- * The sidebar panel is capped at a third of the sidebar's height and draws compact
- * cards, which drop each signal's body and each option's description. That is right
- * for a glance and wrong for answering: the body is usually the part that says what
- * the question is about. Here every card is full size, and each carries what the
- * sidebar has no room for — when it was raised, by what, who it is for, the todo it
- * belongs to, and a reply triage drafted for the customer.
- *
- * Same read and same split as the sidebar (`useOpenSignalsByAttention()`), so the two
- * share one cache entry and a card answered here leaves the sidebar count too. "Needs
- * you" is the operator's (interactive and herald sessions): a card per chat holding
- * what asks for an answer, the questions of chats with no brief, and every
- * notification under To acknowledge, newest first, with Acknowledge all. Background
- * agents' signals follow in a collapsed section of their own, with their own count
- * and Acknowledge all, whose cards are drawn only once it is opened.
- */
+const groups = ['Needs you', 'To acknowledge', 'Background'] as const
+type SignalGroup = typeof groups[number]
+
+/** Keep each group mounted across switches. SignalStack defers rendering
+ * markdown and reply forms until a card is first opened. */
 export default function SignalsPage({
   onSelectSession,
   onSelectConnectedServerSession,
@@ -98,20 +85,32 @@ export default function SignalsPage({
   )
   const sessionName = useSessionNames(sessionIds)
 
-  // A shut <details> still mounts its children, so the background cards are drawn
-  // only once the section is opened, and then a page at a time.
-  const [backgroundOpen, setBackgroundOpen] = useState(false)
+  const [group, setGroup] = useState<SignalGroup>('Needs you')
+  const [confirmation, setConfirmation] = useState<{ text: string } | null>(null)
+  useEffect(() => {
+    if (!confirmation) return
+    const timer = setTimeout(() => setConfirmation(null), 4500)
+    return () => clearTimeout(timer)
+  }, [confirmation])
+  const resolved = useCallback((name: string) => {
+    setConfirmation({ text: `Updated signals for ${name}` })
+    reload()
+  }, [reload])
   const [backgroundShown, setBackgroundShown] = useState(CARDS_DRAWN_AT_A_TIME)
 
-  const renderRequest = (request: SignalRequest) => (
+  const requestKey = (request: SignalRequest) =>
+    JSON.stringify([request.sessionId, request.requestId, request.requestId ? null : request.signals[0].id])
+
+  const renderRequest = (request: SignalRequest, inBrief = true) => (
     <SignalsPageRequest
+      inBrief={inBrief}
       // A derived group has no request id, so it is keyed by its one signal's id.
-      key={request.requestId || request.signals[0]?.id}
+      key={requestKey(request)}
       request={request}
       sessionName={sessionName(request.sessionId)}
       sessionType={sessionTypeOfRequest(request, sessionTypeOf)}
       onSelectSession={onSelectSession}
-      onResolved={reload}
+      onResolved={resolved}
     />
   )
 
@@ -122,38 +121,79 @@ export default function SignalsPage({
   )
   const backgroundHidden = backgroundSection.requests.length - backgroundShown
 
-  return (
-    <div className={styles.signalsPage} role="region" aria-label="Signals needing you">
-      <div className={styles.signalsPageHeader}>
-        <h2 className={styles.signalsPageTitle}>Needs you</h2>
-        <span className={styles.inboxCount}>
-          {chatsWaitingCount + questionsOutsideCardsCount + toAcknowledgeSteps.length + peerMessages.waiting.length + connectedServerWaitingCount}
-        </span>
-        <span className={styles.signalsPageSpacer} />
-        <button
-          type="button"
-          className="bc-ctrl-btn"
-          onClick={() => {
-            reload()
-            sessionBriefs.reload()
-            orchestratorRemarks.reload()
+  const requestEntry = (request: SignalRequest): SignalEntry => {
+    const first = request.signals[0]
+    return {
+      id: requestKey(request),
+      title: sessionName(request.sessionId),
+      preview: first.title,
+      count: request.signals.length,
+      updatedAt: first.createdAt,
+      content: renderRequest(request, false),
+    }
+  }
+
+  const chatEntry = (card: ChatBriefCard): SignalEntry => {
+    const { brief } = card
+    const name = sessionName(brief.sessionId)
+    return {
+      id: brief.sessionId,
+      title: name,
+      preview: card.questionRequests[0]?.signals[0]?.title ?? openLooseEnds(brief)[0]?.text ??
+        card.remarks[0]?.text ?? brief.overallGoal,
+      updatedAt: brief.updatedAt,
+      count: card.waitingCount,
+      content: (
+        <ChatBriefCardView
+          card={card}
+          onSelectSession={onSelectSession}
+          renderRequest={renderRequest}
+          answerLooseEnd={async (end, text) => {
+            await sessionBriefs.answerLooseEnd(end, text)
+            setConfirmation({ text: `Reply sent to ${name}` })
           }}
-          disabled={loading}
-        >
+          dismissLooseEnd={sessionBriefs.dismissLooseEnd}
+          closeRemark={orchestratorRemarks.close}
+        />
+      ),
+    }
+  }
+
+  const counts = {
+    'Needs you': chatsWaitingCount + questionsOutsideCardsCount + peerMessages.waiting.length + connectedServerWaitingCount,
+    'To acknowledge': toAcknowledgeSteps.length,
+    Background: backgroundSection.signalCount,
+  }
+
+  return (
+    <div className={styles.signalsPage} role="region" aria-label="Signals" data-signals-page="">
+      <div className={styles.signalsPageHeader}>
+        <span className={styles.signalCourier} data-signal-courier="" aria-hidden><span /></span>
+        <h2 className={styles.signalsPageTitle}>Signals</h2>
+        <span className={styles.signalsPageSpacer} />
+        <button type="button" className="bc-ctrl-btn" disabled={loading} onClick={() => {
+          reload()
+          sessionBriefs.reload()
+          orchestratorRemarks.reload()
+        }}>
           {loading ? 'Loading…' : 'Refresh'}
         </button>
         {backControl}
       </div>
-
-      <div className={styles.signalsPageBody}>
-        {error !== null && <p className={styles.inboxError}>Couldn’t load: {error}</p>}
-        {!available && (
-          <p className={styles.signalsPageEmpty}>This bridge server has no signals route.</p>
-        )}
-        {available && error === null && !loading && chats.waiting.length === 0 && questionsOutsideCards.length === 0 && toAcknowledge.length === 0 && peerMessages.waiting.length === 0 && connectedServerWaitingCount === 0 && (
+      <div className={styles.signalGroups} data-signal-groups="" role="group" aria-label="Signal groups">
+        {groups.map(label => (
+          <button type="button" key={label} aria-pressed={label === group} onClick={() => setGroup(label)}>
+            {label} <span>{counts[label]}</span>
+          </button>
+        ))}
+      </div>
+      {confirmation && <div className={styles.signalConfirmation} role="status">{confirmation.text}</div>}
+      {error !== null && <p className={styles.inboxError}>{error}</p>}
+      {!available && <p className={styles.signalsPageEmpty}>This bridge server has no signals route.</p>}
+      <div className={styles.signalsPageBody} hidden={group !== 'Needs you'}>
+        {available && !error && !loading && !sessionBriefs.loading && counts['Needs you'] === 0 && (
           <p className={styles.signalsPageEmpty}>Nothing is waiting on you.</p>
         )}
-
         {(peerMessages.waiting.length > 0 || peerMessages.error !== null) && (
           <section className={styles.signalsPageSection}>
             <h3 className={styles.signalsPageSectionTitle}>From connected servers · {peerMessages.waiting.length}</h3>
@@ -178,154 +218,52 @@ export default function SignalsPage({
           <p className={styles.inboxError}>Couldn’t load the orchestrator’s remarks: {orchestratorRemarks.error}</p>
         )}
         {chats.waiting.length > 0 && (
-          <section className={styles.signalsPageSection}>
-            <h3 className={styles.signalsPageSectionTitle}>
-              Chats · {chats.waiting.length}
-              <span className={styles.signalsPageBackgroundNote}>
-                {' '}— {chats.waiting.reduce((sum, card) => sum + openLooseEnds(card.brief).length, 0)} loose ends
-              </span>
-            </h3>
-            {chats.waiting.map(card => (
-              <ChatBriefCardView
-                key={card.brief.sessionId}
-                card={card}
-                sessionName={sessionName(card.brief.sessionId)}
-                onSelectSession={onSelectSession}
-                renderRequest={renderRequest}
-                answerLooseEnd={sessionBriefs.answerLooseEnd}
-                dismissLooseEnd={sessionBriefs.dismissLooseEnd}
-                closeRemark={orchestratorRemarks.close}
-              />
-            ))}
-          </section>
+          <SignalStack label="Chats" initialOpen entries={chats.waiting.map(chatEntry)} />
         )}
-
         {questionsOutsideCards.length > 0 && (
-          <section className={styles.signalsPageSection}>
-            <h3 className={styles.signalsPageSectionTitle}>Questions · {questionsOutsideCards.length}</h3>
-            {questionsOutsideCards.map(renderRequest)}
-          </section>
+          <SignalStack label="Questions" initialOpen={!chats.waiting.length} entries={questionsOutsideCards.map(requestEntry)} />
         )}
-
-        {/* Every notification of the operator's chats, newest first: taken off the
-            chat cards and out of Questions, so those hold only what asks for an
-            answer. A card counts its own and its Close all acknowledges them. */}
-        {toAcknowledge.length > 0 && (
-          <section className={styles.signalsPageSection} aria-label="To acknowledge">
-            <div className={styles.signalsPageSectionHead}>
-              <h3 className={styles.signalsPageSectionTitle}>
-                To acknowledge · {toAcknowledgeSteps.length}
-                <span className={styles.signalsPageBackgroundNote}> — notices from your chats, newest first</span>
-              </h3>
-              {closeAllOffered(toAcknowledgeSteps) && (
-                <AcknowledgeAllButton steps={toAcknowledgeSteps} closer={acknowledgeAll} />
-              )}
-            </div>
-            {acknowledgeAll.report !== null && (
-              <p className={styles.bulkCloseReport} role="alert">
-                {acknowledgeAll.report}
-              </p>
-            )}
-            {toAcknowledge.slice(0, toAcknowledgeShown).map(renderRequest)}
-            {toAcknowledge.length > toAcknowledgeShown && (
-              <button
-                type="button"
-                className="bc-ctrl-btn"
-                onClick={() => setToAcknowledgeShown(shown => shown + CARDS_DRAWN_AT_A_TIME)}
-              >
-                Show {Math.min(CARDS_DRAWN_AT_A_TIME, toAcknowledge.length - toAcknowledgeShown)} more of{' '}
-                {toAcknowledge.length - toAcknowledgeShown}
-              </button>
-            )}
-          </section>
-        )}
-
         {chats.quiet.length > 0 && (
-          <details
-            className={styles.signalsPageBackground}
-            open={quietChatsOpen}
-            onToggle={event => setQuietChatsOpen(event.currentTarget.open)}
-          >
-            <summary className={styles.signalsPageBackgroundSummary}>
-              Other chats · {chats.quiet.length}
-              <span className={styles.signalsPageBackgroundNote}> — nothing to answer; their goals and what they changed</span>
-            </summary>
-            {quietChatsOpen && (
-              <section className={styles.signalsPageSection}>
-                {chats.quiet.map(card => (
-                  <ChatBriefCardView
-                    key={card.brief.sessionId}
-                    card={card}
-                    sessionName={sessionName(card.brief.sessionId)}
-                    onSelectSession={onSelectSession}
-                    renderRequest={renderRequest}
-                    answerLooseEnd={sessionBriefs.answerLooseEnd}
-                    dismissLooseEnd={sessionBriefs.dismissLooseEnd}
-                    closeRemark={orchestratorRemarks.close}
-                  />
-                ))}
-              </section>
-            )}
+          <details className={styles.signalsPageBackground} open={quietChatsOpen}
+            onToggle={event => setQuietChatsOpen(event.currentTarget.open)}>
+            <summary className={styles.signalsPageBackgroundSummary}>Quiet chats · {chats.quiet.length}</summary>
+            {quietChatsOpen && <SignalStack label="Quiet chats" entries={chats.quiet.map(chatEntry)} />}
           </details>
         )}
-
-        {/* Background agents' signals: listed, never counted as needing you. A
-            <details> that starts shut, so the page opens on the operator's own and the
-            background pile is one line with its count until asked for. */}
-        {backgroundSection.requests.length > 0 && (
-          <details
-            className={styles.signalsPageBackground}
-            open={backgroundOpen}
-            onToggle={event => setBackgroundOpen(event.currentTarget.open)}
-          >
-            <summary className={styles.signalsPageBackgroundSummary}>
-              Background agents · {backgroundSection.signalCount}
-              <span className={styles.signalsPageBackgroundNote}>
-                {' '}— autoworkers, delegates, scheduled tasks and other background sessions; not counted as
-                needing you
-              </span>
-            </summary>
-            {backgroundOpen && closeAllOffered(backgroundAcknowledgeSteps) && (
-              <section className={styles.signalsPageSection} aria-label="Background notices">
-                <div className={styles.signalsPageSectionHead}>
-                  <span className={styles.signalsPageBackgroundNote}>
-                    {backgroundAcknowledgeSteps.length} notices from background agents
-                  </span>
-                  <AcknowledgeAllButton steps={backgroundAcknowledgeSteps} closer={acknowledgeAllBackground} />
-                </div>
-                {acknowledgeAllBackground.report !== null && (
-                  <p className={styles.bulkCloseReport} role="alert">
-                    {acknowledgeAllBackground.report}
-                  </p>
-                )}
-              </section>
-            )}
-            {backgroundOpen && backgroundQuestions.length > 0 && (
-              <section className={styles.signalsPageSection}>
-                <h3 className={styles.signalsPageSectionTitle}>
-                  Questions · {backgroundSection.questionRequests.length}
-                </h3>
-                {backgroundQuestions.map(renderRequest)}
-              </section>
-            )}
-            {backgroundOpen && backgroundNotifications.length > 0 && (
-              <section className={styles.signalsPageSection}>
-                <h3 className={styles.signalsPageSectionTitle}>
-                  Notifications · {backgroundSection.notificationRequests.length}
-                </h3>
-                {backgroundNotifications.map(renderRequest)}
-              </section>
-            )}
-            {backgroundOpen && backgroundHidden > 0 && (
-              <button
-                type="button"
-                className="bc-ctrl-btn"
-                onClick={() => setBackgroundShown(shown => shown + CARDS_DRAWN_AT_A_TIME)}
-              >
-                Show {Math.min(CARDS_DRAWN_AT_A_TIME, backgroundHidden)} more of {backgroundHidden}
-              </button>
-            )}
-          </details>
+      </div>
+      <div className={styles.signalsPageBody} hidden={group !== 'To acknowledge'}>
+        {acknowledgeAll.report && <p className={styles.bulkCloseReport} role="alert">{acknowledgeAll.report}</p>}
+        {toAcknowledge.length > 0 ? (
+          <SignalStack label="Notifications" entries={toAcknowledge.slice(0, toAcknowledgeShown).map(requestEntry)}
+            controls={closeAllOffered(toAcknowledgeSteps) && (
+              <AcknowledgeAllButton steps={toAcknowledgeSteps} closer={acknowledgeAll} />
+            )} />
+        ) : available && !error && !loading && <p className={styles.signalsPageEmpty}>No notices to acknowledge.</p>}
+        {toAcknowledge.length > toAcknowledgeShown && (
+          <button type="button" className="bc-ctrl-btn" onClick={() => setToAcknowledgeShown(shown => shown + CARDS_DRAWN_AT_A_TIME)}>
+            Show {Math.min(CARDS_DRAWN_AT_A_TIME, toAcknowledge.length - toAcknowledgeShown)} more of {toAcknowledge.length - toAcknowledgeShown}
+          </button>
+        )}
+      </div>
+      <div className={styles.signalsPageBody} hidden={group !== 'Background'}>
+        {acknowledgeAllBackground.report && <p className={styles.bulkCloseReport} role="alert">{acknowledgeAllBackground.report}</p>}
+        {available && !error && !loading && !counts.Background && <p className={styles.signalsPageEmpty}>No background signals.</p>}
+        {closeAllOffered(backgroundAcknowledgeSteps) && (
+          <div className={styles.signalsPageSectionHead}>
+            <span>{backgroundAcknowledgeSteps.length} background notices</span>
+            <AcknowledgeAllButton steps={backgroundAcknowledgeSteps} closer={acknowledgeAllBackground} />
+          </div>
+        )}
+        {backgroundQuestions.length > 0 && (
+          <SignalStack label="Questions" entries={backgroundQuestions.map(requestEntry)} />
+        )}
+        {backgroundNotifications.length > 0 && (
+          <SignalStack label="Notifications" entries={backgroundNotifications.map(requestEntry)} />
+        )}
+        {backgroundHidden > 0 && (
+          <button type="button" className="bc-ctrl-btn" onClick={() => setBackgroundShown(shown => shown + CARDS_DRAWN_AT_A_TIME)}>
+            Show {Math.min(CARDS_DRAWN_AT_A_TIME, backgroundHidden)} more of {backgroundHidden}
+          </button>
         )}
       </div>
     </div>
@@ -355,23 +293,25 @@ function AcknowledgeAllButton({ steps, closer }: { steps: readonly CloseStep[]; 
  * each time is what made the page lag.
  */
 const SignalsPageRequest = memo(function SignalsPageRequest({
-  request,
   sessionName,
+  request,
+  inBrief,
   sessionType,
   onSelectSession,
   onResolved,
 }: {
   request: SignalRequest
-  sessionName: string
+  inBrief: boolean
   sessionType: string
   onSelectSession: (sessionId: string) => void
-  onResolved: () => void
+  sessionName: string
+  onResolved: (name: string) => void
 }) {
   const openSession = useCallback(() => onSelectSession(request.sessionId), [onSelectSession, request.sessionId])
   return (
     <SignalRequestCard
       request={request}
-      onResolved={onResolved}
+      onResolved={() => onResolved(sessionName)}
       // As in the sidebar inbox: the session that asked has usually stopped, and
       // without this the only way to clear the row is to answer a question that no
       // longer matters.
@@ -379,7 +319,7 @@ const SignalsPageRequest = memo(function SignalsPageRequest({
       header={
         <SignalRequestDetails
           request={request}
-          sessionName={sessionName}
+          inBrief={inBrief}
           sessionType={sessionType}
           onOpenSession={openSession}
         />
@@ -397,12 +337,12 @@ const SignalsPageRequest = memo(function SignalsPageRequest({
  */
 function SignalRequestDetails({
   request,
-  sessionName,
+  inBrief,
   sessionType,
   onOpenSession,
 }: {
   request: SignalRequest
-  sessionName: string
+  inBrief: boolean
   /** The raising session's type as chat-core's split saw it, or '' when unknown. */
   sessionType: string
   onOpenSession: () => void
@@ -414,14 +354,9 @@ function SignalRequestDetails({
   return (
     <div className={styles.signalsPageDetails}>
       <div className={styles.signalsPageMeta}>
-        <button
-          type="button"
-          className={styles.inboxSessionButton}
-          title="Open this session"
-          onClick={onOpenSession}
-        >
-          {sessionName}
-        </button>
+        {!inBrief && <button type="button" className={styles.inboxSessionButton} onClick={onOpenSession}>
+          Open chat ↗
+        </button>}
         <span title={first.createdAt}>{timeAgo(first.createdAt)}</span>
         {first.source !== '' && <span>from {first.source}</span>}
         {/* Always said, and an unknown type is said to be unknown: on this page the

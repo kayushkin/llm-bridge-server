@@ -1922,66 +1922,182 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  min-width: 0;
   min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
+  position: relative;
+  color: var(--text);
+}
+.signalsPageHeader,
+.signalGroups,
+.signalsPageBody {
+  box-sizing: border-box;
+  width: min(100%, 900px);
+  margin-inline: auto;
+  padding-inline: 18px;
 }
 .signalsPageHeader {
   display: flex;
-  flex: 0 0 auto;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
+  padding-block: 12px;
 }
-.signalsPageTitle {
-  margin: 0;
-  color: var(--text);
-  font-size: 1rem;
-  font-weight: 600;
+.signalsPageHeader a {
+  min-width: 0;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.signalsPageSpacer {
-  flex: 1;
-}
-.signalsPageBody {
+.signalCourier { display: none; }
+.signalsPageTitle { margin: 0; font-size: 1.6rem; }
+.signalsPageSpacer { flex: 1; }
+.signalGroups {
   display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 18px;
+  gap: 4px;
+  border-bottom: 2px solid var(--border);
+}
+.signalGroups button,
+.signalHeading {
+  border: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.signalGroups button {
+  padding: 9px 14px;
+  font-size: .94rem;
+  font-weight: 700;
+  border-radius: 6px 6px 0 0;
+}
+.signalGroups button span {
+  background: var(--bg-surface);
+  color: var(--text);
+  font: 700 .8em var(--mono);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 16px;
+}
+.signalGroups button[aria-pressed=true] { background: var(--text); color: var(--bg); }
+.signalGroups button[aria-pressed=true] span { background: var(--accent-soft); }
+.signalGroups button:hover, .signalHeading:hover, .briefChange summary:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.signalGroups button[aria-pressed=true]:hover { background: var(--text); }
+.signalsPageBody[hidden], .signalContent[hidden] { display: none; }
+.signalsPageBody {
+  flex: 1;
   min-height: 0;
-  padding: 14px 16px 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-block: 12px 24px;
+  scrollbar-gutter: stable;
 }
+.signalsPageBody > * + * { margin-top: 18px; }
 .signalsPageSection {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  width: 100%;
-  max-width: 860px;
+  gap: 14px;
 }
 
-/* One frame per request: the session line, the question and its Answer and
-   Dismiss buttons together. Framing only the question left the buttons loose
-   directly above the next request's session line, where they read as the next
-   question's. The question's own frame is dropped inside, so it is one box,
-   not a box in a box. */
-.signalsPageSection > :global(.signal-request) {
-  /* A card off screen is neither laid out nor painted. The page can hold
-     hundreds, and laying them all out is what made scrolling stall. The
-     intrinsic size is a typical card's, so the scrollbar stays about right. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 160px;
-  padding: 12px 14px;
+.signalEntry {
+  background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-radius: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.signalsPageSection > :global(.signal-request) :global(.signal-card) {
-  padding: 0;
+.signalHeading {
+  width: 100%;
+  text-align: left;
+  padding: 14px 18px;
+  border-radius: 7px;
+}
+.signalSymbol {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.signalText { flex: 1; min-width: 0; }
+.signalText strong { font-size: 1.07rem; }
+.signalPreview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: .93rem;
+}
+.signalHeading time, .briefChange time {
+  font: .75rem var(--mono);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.signalHeading[aria-expanded=true] > svg { transform: rotate(180deg); }
+.signalContent { padding: 0 18px 16px; }
+.signalContent :global(.signal-request) {
+  background: var(--accent-soft);
+  padding: 12px;
+  border-radius: 6px;
+}
+.signalContent :global(.signal-request) :global(.signal-card) {
   border: none;
-  background: none;
+  box-shadow: none;
+  padding: 0;
+  background: transparent;
+}
+.signalContent :global(.signal-option), .signalContent :global(.signal-freeform) {
+  background: var(--bg-surface);
+}
+.signalContent :global(.signal-option-selected) {
+  outline: 2px solid var(--accent);
+}
+.signalContent :global(.signal-actions) button,
+.signalContent :global(.signal-ack) { padding: 6px 12px; }
+.signalConfirmation {
+  position: absolute;
+  z-index: 1;
+  inset: auto 10% 12px;
+  margin: auto;
+  width: fit-content;
+  max-width: 80%;
+  color: var(--bg);
+  background: var(--text);
+  padding: 9px 14px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+@container (max-width: 620px) {
+  .signalsPageBody, .signalsPageHeader { padding-inline: 11px; }
+  .signalsPageHeader { gap: 5px; }
+  .signalsPageHeader :global(.bc-ctrl-btn) { padding-inline: 7px; font-size: .76rem; }
+  .signalsPageHeader a { max-width: 29%; }
+  .signalsPageBody { scrollbar-gutter: auto; }
+  .signalGroups { gap: 1px; padding-inline: 4px; }
+  .signalGroups button { flex: auto; justify-content: center; gap: 3px; font-size: .76rem; padding: 9px 3px; }
+  .signalGroups button span { padding-inline: 4px; }
+  .signalHeading { padding: 10px; gap: 7px; }
+  .signalHeading time { display: none; }
+  .signalText strong { font-size: .98rem; }
+  .signalSymbol { width: 28px; height: 28px; }
+  .signalContent { padding: 0 10px 12px; }
+  .signalContent :global(.signal-request) { padding: 8px; }
+  .signalContent .chatBriefLooseEndActions { flex-wrap: wrap; }
+  .signalContent .chatBriefLooseEndInput { flex-basis: 100%; }
 }
 .signalsPageSectionTitle {
+  flex: 1;
   margin: 0;
   color: var(--text-dim);
   font-size: 0.72rem;
@@ -2094,12 +2210,7 @@
 .chatBriefCard {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 200px;
+  gap: 12px;
 }
 .chatBriefFields {
   display: grid;
@@ -2206,14 +2317,38 @@
 .chatBriefHistory summary {
   cursor: pointer;
 }
-.chatBriefHistory ol {
-  margin: 4px 0 0;
-  padding-left: 18px;
+.briefChange {
+  border-top: 1px dashed var(--border-subtle);
+  color: var(--text);
+  font-size: .92rem;
 }
-.chatBriefHistoryTime {
-  color: var(--text-dim);
+.briefChange summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 5px;
+  font-weight: 700;
+  list-style: none;
 }
-
+.briefChange summary::-webkit-details-marker { display: none; }
+.briefChange summary span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.briefChange summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.briefChange[open] summary::after { transform: rotate(225deg); }
+.briefChange > div { padding: 0 12px 12px; }
+.briefChange p { white-space: pre-wrap; margin: 0 0 6px; }
 .signalsPageBackground {
   width: 100%;
   max-width: 860px;
@@ -2228,10 +2363,6 @@
   font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
-}
-.signalsPageBackgroundNote {
-  color: var(--text-muted);
-  font-weight: 400;
 }
 
 /* ---- Group by project ---- */
