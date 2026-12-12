@@ -2502,8 +2502,16 @@ console.log('Every file shared into a chat carries its reference chip')
   const picture = fileOf(1, 'hood.png', 'image/png')
   const video = fileOf(2, 'turntable.mp4', 'video/mp4')
   const archive = fileOf(3, 'models.zip', 'application/zip')
-  const inSession = new Map([picture, video, archive].map(file => [file.file_id, { file, personName: null }]))
+  const page = fileOf(4, 'study.html', 'text/html')
+  const viewer = fileOf(5, 'study-viewer.zip', 'application/zip')
+  const inSession = new Map([picture, video, archive, page, viewer].map(file => [file.file_id, { file, personName: null }]))
   const inChat = element => renderToStaticMarkup(h(ChatContext.Provider, { value: chat }, h(SessionFilesContext.Provider, { value: inSession }, element)))
+
+  for (const file of [page, viewer]) {
+    const chip = inChat(h(RefChip, { kind: 'registered', refId: file.file_id }))
+    check('a viewer reference opens a dialog and keeps file details separate',
+      chip.includes('aria-haspopup="dialog"') && chip.includes('File details for ' + file.filename) && !chip.includes('<iframe'), chip)
+  }
 
   const pictureCard = inChat(h(SharedFileCard, { file: picture }))
   check('a shared picture is drawn under a chip that names it and shows its id',

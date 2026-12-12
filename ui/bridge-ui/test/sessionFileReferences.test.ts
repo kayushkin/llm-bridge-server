@@ -208,14 +208,21 @@ describe('sessionFileAtLocalPath', () => {
 
 describe('sessionFileViewKind', () => {
   it('opens a web page in the sandboxed frame and a PDF in the reader', () => {
-    expect(sessionFileViewKind('text/html')).toBe('page')
-    expect(sessionFileViewKind('text/html; charset=utf-8')).toBe('page')
-    expect(sessionFileViewKind('application/pdf')).toBe('pdf')
+    expect(sessionFileViewKind('text/html', 'sample')).toBe('page')
+    expect(sessionFileViewKind('text/html; charset=utf-8', 'sample')).toBe('page')
+    expect(sessionFileViewKind('application/pdf', 'sample')).toBe('pdf')
+  })
+
+  it('opens only ZIP files named as viewers', () => {
+    expect(sessionFileViewKind('application/zip', 'Viewer.zip')).toBe('archive')
+    expect(sessionFileViewKind('application/zip', 'study-viewer.zip')).toBe('archive')
+    expect(sessionFileViewKind('application/zip', 'reviewer.zip')).toBeNull()
+    expect(sessionFileViewKind('application/zip', 'models.zip')).toBeNull()
   })
 
   it('offers only the download for anything else', () => {
-    expect(sessionFileViewKind('application/zip')).toBeNull()
-    expect(sessionFileViewKind('image/svg+xml')).toBeNull()
-    expect(sessionFileViewKind('image/png')).toBeNull()
+    expect(sessionFileViewKind('application/zip', 'sample')).toBeNull()
+    expect(sessionFileViewKind('image/svg+xml', 'sample')).toBeNull()
+    expect(sessionFileViewKind('image/png', 'sample')).toBeNull()
   })
 })

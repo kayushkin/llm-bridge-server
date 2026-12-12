@@ -13,8 +13,8 @@ import { sessionFileViewKind, type SessionFileViewKind } from '../../sessionFile
  * reader's sign-in. So the viewer fetches the bytes itself and hands them to a frame
  * as `srcdoc` with `sandbox="allow-scripts"` and nothing else: the page's scripts run,
  * which is what makes an agent's interactive comparison work, but in an origin of
- * their own. They cannot read this site's cookies, storage or pages, cannot send a
- * signed-in request to it, and cannot open a window, submit a form or move the tab.
+ * their own. They cannot read this site’s cookies or storage, open a window, submit a form
+ * or move the tab. The sandbox does not block all network requests.
  * `srcdoc` rather than an address, so the page has no address to open outside the
  * frame. A page built from several files shows without the ones beside it; the
  * download has them all only when the agent shared an archive.
@@ -38,7 +38,7 @@ export function useOpenSessionFile(file: SessionFile): {
   viewer: ReactNode
 } {
   const [shown, setShown] = useState(false)
-  const viewKind = sessionFileViewKind(file.media_type)
+  const viewKind = sessionFileViewKind(file.media_type, file.filename)
   return {
     viewKind,
     open: () => {
@@ -62,18 +62,21 @@ function SessionFileViewer({
   const downloadHref = api.sessionFileContentUrl(file.session_id, file.file_id)
 
   useEffect(() => {
+    const controller = new AbortController()
     let current = true
     let address: string | null = null
     const load = async (): Promise<void> => {
       try {
-        const response = await api.fetchFor()(downloadHref)
+        const response = await api.fetchFor()(downloadHref, { signal: controller.signal })
         if (!response.ok) {
           const detail = await response.text()
           if (current) setLoaded({ status: 'failed', message: `${response.status} ${response.statusText} ${detail}`.trim() })
           return
         }
-        if (viewKind === 'page') {
-          const markup = await response.text()
+        if (viewKind !== 'pdf') {
+          const markup = viewKind === 'page'
+            ? await response.text()
+            : await (await import('../../viewerArchive')).readViewerArchive(await response.blob(), controller.signal)
           if (current) setLoaded({ status: 'page', markup })
           return
         }
@@ -88,6 +91,7 @@ function SessionFileViewer({
     void load()
     return () => {
       current = false
+      controller.abort()
       if (address) URL.revokeObjectURL(address)
     }
   }, [api, downloadHref, viewKind])
@@ -120,8 +124,8 @@ function SessionFileViewer({
       <div className="bc-gallery-bar">
         <span className="bc-gallery-name" title={file.filename}>{file.filename}</span>
         <span className="bc-gallery-size">{formatBytes(file.size_bytes)}</span>
-        {viewKind === 'page' && (
-          <span className="bc-file-viewer-note" title="The page's scripts run in a frame of their own: they cannot read this site, sign in as you, or open a window.">
+        {viewKind !== 'pdf' && (
+          <span className="bc-file-viewer-note" title="The page runs in an isolated frame.">
             sandboxed
           </span>
         )}

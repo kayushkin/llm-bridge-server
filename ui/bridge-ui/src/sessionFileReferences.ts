@@ -95,11 +95,13 @@ export function sessionFileKind(mediaType: string): SessionFileKind {
 /** How the chat can open a shared file that is neither drawn nor played, or null when
  *  it can only be downloaded: a web page runs in a sandboxed frame, and a PDF opens in
  *  the browser's own reader. The viewer is components/chat/SessionFileViewer.tsx. */
-export type SessionFileViewKind = 'page' | 'pdf'
+export type SessionFileViewKind = 'page' | 'archive' | 'pdf'
 
-export function sessionFileViewKind(mediaType: string): SessionFileViewKind | null {
+export function sessionFileViewKind(mediaType: string, filename: string): SessionFileViewKind | null {
   const bare = mediaType.split(';')[0]!.trim().toLowerCase()
   if (bare === 'text/html') return 'page'
+  // A deliberate naming convention keeps ordinary ZIP downloads unchanged.
+  if (bare === 'application/zip' && /(?:^|[ ._-])viewer\.zip$/i.test(filename)) return 'archive'
   if (bare === 'application/pdf') return 'pdf'
   return null
 }
