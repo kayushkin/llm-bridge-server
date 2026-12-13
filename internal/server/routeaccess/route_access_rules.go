@@ -88,6 +88,9 @@ const (
 	// operator's token. A connected server's user is refused it, since the
 	// grant is this server's and the route answers as the operator.
 	RouteAdministratorOrGrantHolder
+	// RouteLocalSessionHostOnly is served only on the private Unix socket.
+	// The handler checks the connecting process with sessionhost.CheckPeer.
+	RouteLocalSessionHostOnly
 )
 
 // sessionAgentDelegateAccess says whether, and how, a session's own agent may
@@ -348,6 +351,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"POST /permission/devin-prehook/{bridge_id}": harnessCallbackRoute("devin PreToolUse hook, a curl from the harness child, and llm-bridge-devin itself for session/request_permission"),
 	"POST /sidecar/event/{bridge_id}":            harnessCallbackRoute("OTel sidecar of a pty session posts translated events"),
 	"POST /hooks/exec/{id}":                      harnessCallbackRoute("registered hook fired by the harness child via curl"),
+	"GET /runner":                                {Class: RouteLocalSessionHostOnly, Reason: "only llm-bridge-session-host.service may connect over the private Unix socket"},
 	"GET /api/runner/ws":                         runnerRoute("runner WebSocket; the handler authenticates the runner's bearer token"),
 	"POST /api/runner/enroll":                    runnerRoute("runner enrollment; the handler checks the single-use passphrase"),
 	"GET /api/runner/install.sh":                 runnerRoute("bootstrap script fetched by a machine before it has a runner token"),

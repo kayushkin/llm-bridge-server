@@ -855,9 +855,6 @@ func TestEveryRegisteredRouteIsClassified(t *testing.T) {
 			if _, known := registeredRoutesLeftUnclassified[pattern]; known {
 				continue
 			}
-			if _, private := routesOnPrivateMuxes[filepath.Base(sourceFile)+" "+pattern]; private {
-				continue
-			}
 			if _, classified := routeaccess.RouteAccessRules[pattern]; !classified {
 				t.Errorf("%s registers %q, which has no entry in routeAccessRules", sourceFile, pattern)
 			}
@@ -919,8 +916,16 @@ func TestEveryPatternTheMuxRecordedIsClassified(t *testing.T) {
 		if _, known := registeredRoutesLeftUnclassified[pattern]; known {
 			continue
 		}
-		if _, classified := routeaccess.RouteAccessRules[pattern]; !classified {
+		if rule, classified := routeaccess.RouteAccessRules[pattern]; !classified {
 			t.Errorf("%q is registered on the mux and has no entry in routeAccessRules", pattern)
+		} else if rule.Class == routeaccess.RouteLocalSessionHostOnly {
+			t.Errorf("private session host route %q is registered on the gateway", pattern)
+		}
+	}
+	localMux := server.localSessionHostMux(&msg.Machine{Transport: msg.TransportLocal})
+	for _, pattern := range localMux.Patterns() {
+		if routeaccess.RouteAccessRules[pattern].Class != routeaccess.RouteLocalSessionHostOnly {
+			t.Errorf("private session host route %q needs a local-only access rule", pattern)
 		}
 	}
 	for pattern := range registeredRoutesLeftUnclassified {
@@ -937,21 +942,18 @@ func TestEveryPatternTheMuxRecordedIsClassified(t *testing.T) {
 // here, in the change that decides who may call it.
 var registeredRoutesLeftUnclassified = map[string]string{}
 
-// routesOnPrivateMuxes are patterns registered on a mux of their own, not on
-// this server's, keyed by file name and pattern, so the source scan above
-// does not take them for a route someone forgot to classify. Each says what
-// guards it instead of an access rule.
-var routesOnPrivateMuxes = map[string]string{
-	"local_session_host.go GET /runner": "the local session host's own mux on a Unix socket; sessionhost.CheckPeer admits only llm-bridge-session-host.service",
-}
-
 // TestEveryAccessRuleNamesARegisteredRoute fails for a rule whose pattern the
 // mux does not have, so a typo in the table cannot leave the real route
 // unclassified while the table looks complete.
 func TestEveryAccessRuleNamesARegisteredRoute(t *testing.T) {
 	server := newServerWithAllStoresConfigured(t, nil)
 	wildcard := regexp.MustCompile(`\{[^}]+\}`)
-	for pattern := range routeaccess.RouteAccessRules {
+	localMux := server.localSessionHostMux(&msg.Machine{Transport: msg.TransportLocal})
+	for pattern, rule := range routeaccess.RouteAccessRules {
+		mux := server.mux
+		if rule.Class == routeaccess.RouteLocalSessionHostOnly {
+			mux = localMux
+		}
 		method, path, hasMethod := strings.Cut(pattern, " ")
 		if !hasMethod {
 			method, path = "GET", pattern
@@ -963,7 +965,7 @@ func TestEveryAccessRuleNamesARegisteredRoute(t *testing.T) {
 		if strings.HasSuffix(concretePath, "/") && !matchesThisPathOnly {
 			concretePath += "x"
 		}
-		_, matched := server.mux.Handler(httptest.NewRequest(method, concretePath, nil))
+		_, matched := mux.Handler(httptest.NewRequest(method, concretePath, nil))
 		if matched != pattern {
 			t.Errorf("access rule %q: %s %s matches registered pattern %q", pattern, method, concretePath, matched)
 		}

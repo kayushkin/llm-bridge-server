@@ -126,7 +126,7 @@ Each SSE `data:` line is one `msg.Event` (`github.com/kayushkin/llm-bridge/msg`;
 
 ## Who may call what
 
-Every request is checked before a handler sees it (`internal/server/request_authorization.go`). The last column of the route table below names the rule for each route.
+Bridge checks gateway requests before dispatch (`internal/server/request_authorization.go`). The separate session host listener checks the Unix socket peer. The last column of the route table below names the rule for each route.
 
 ### Callers
 
@@ -146,6 +146,7 @@ Every principal is looked up in principal-store: unknown is 400 `unknown_princip
 |---|---|
 | anyone | No credential needed |
 | harness callback | Called by a process the server started, or by a runner; carries no login. The handler makes whatever check it makes. ⚠️ The prehooks, sidecar, hook exec and harness proxy check nothing, so do not publish them beyond this host. |
+| local session host only | Available only on the private Unix socket. Bridge verifies the peer’s user ID and membership in the server cgroup of `llm-bridge-session-host.service`. |
 | operator | Service token or administrator; a principal gets 403 `operator_route` |
 | connected server | A connection call from a server connected to this one: the handler checks the connection's credential in `X-LLM-Bridge-Peer-Connection`, or the socket the call arrived over. Never a peer token |
 | principal | Any principal. `GET /instances` lists only the instances its `can_dispatch_on` grants allow |
@@ -518,6 +519,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/permission/cc-prehook/{bridge_id}` | Claude Code's permission check before each tool call | harness callback |
 | `POST` | `/permission/codex-prehook/{bridge_id}` | The same for codex | harness callback |
 | `POST` | `/permission/devin-prehook/{bridge_id}` | The same for devin | harness callback |
+| `GET` | `/runner` | Connect the local session host over its private Unix socket to start and reattach chat processes | local session host only |
 | `POST` | `/sidecar/event/{bridge_id}` | Events from a pty-mode session's sidecar | harness callback |
 
 ### agent-store, mounted in this process

@@ -318,6 +318,7 @@ var routeDescriptions = map[string]routeDescription{
 	MailstackIngressReconciliationPattern:                         {routeGroupLogin, "Which of the messages a mail source names mailstack holds, by provider message id and source revision, with an ingress credential and no login"},
 
 	// Runners and harness callbacks.
+	"GET /runner":                                {routeGroupRunners, "Connect the local session host over its private Unix socket to start and reattach chat processes"},
 	"GET /api/runner/ws":                         {routeGroupRunners, "A runner's WebSocket"},
 	"POST /api/runner/enroll":                    {routeGroupRunners, "Trade a passphrase for a runner token"},
 	"GET /api/runner/install.sh":                 {routeGroupRunners, "Runner install script"},

@@ -23,6 +23,7 @@ const (
 // access class. "Who may call what" in the README says what each one means.
 var whoMayCallRoute = map[RouteAccessClass]string{
 	RouteOpenToEveryone:                               "anyone",
+	RouteLocalSessionHostOnly:                         "local session host only",
 	RouteHarnessCallback:                              "harness callback",
 	RouteOperatorOnly:                                 "operator",
 	RoutePeerConnectionCall:                           "connected server",

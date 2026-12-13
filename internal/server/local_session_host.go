@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/kayushkin/llm-bridge-server/internal/httproutes"
 	"github.com/kayushkin/llm-bridge-server/internal/sessionhost"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -41,8 +42,20 @@ func (s *Server) StartLocalSessionHostListener(socket string) error {
 		return fmt.Errorf("listen for local session host: %w", err)
 	}
 	s.harness.Runners().SetLocalMachine(local.ID)
+	server := http.Server{Handler: s.localSessionHostMux(local), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("[session-host] listener failed: %v", err)
+		}
+	}()
+	return nil
+}
+
+// The session host has its own listener. Its route never registers on the
+// gateway, even when the caller holds an administrator or service token.
+func (s *Server) localSessionHostMux(local *msg.Machine) *httproutes.RecordingMux {
 	upgrader := websocket.Upgrader{}
-	mux := http.NewServeMux()
+	mux := httproutes.NewRecordingMux()
 	mux.HandleFunc("GET /runner", func(w http.ResponseWriter, r *http.Request) {
 		connection, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -58,11 +71,5 @@ func (s *Server) StartLocalSessionHostListener(socket string) error {
 			log.Printf("[session-host] connection closed: %v", err)
 		}
 	})
-	server := http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("[session-host] listener failed: %v", err)
-		}
-	}()
-	return nil
+	return mux
 }
