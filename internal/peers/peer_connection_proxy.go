@@ -17,17 +17,15 @@ package peers
 // and never from a header the client sent; the other server acts for it as
 // the principal its administrator mapped it to, allowed only what both that
 // principal and this server's peer principal may do there, and refuses it
-// when no one has mapped it. The service token alone sends no user and acts as
-// this whole server's peer principal. So does an administrator here, through a
-// connection whose access on the other server is administrator: an
-// administrator already holds everything this server holds, and naming them
-// would only narrow what the link was granted to do. An administrator is named
-// when starting a session (proxiedRequestStartsASession), so the session runs
-// on the other server as the principal they are mapped to and its agent gets
-// that principal's token, and on every call through a connection that holds
-// less than administrator there, so the calls after the start reach that
-// session (proxyNamesCaller). A connected server may not go on through the
-// proxy to a third one.
+// when no one has mapped it. An administrator here — or the service token
+// alone — sends no user and acts as this whole server's peer principal:
+// an administrator already holds everything this server holds, and naming
+// them would only narrow what the link was granted to do. The one exception
+// is starting a session (proxiedRequestStartsASession): an administrator is
+// named there too, so the session runs on the other server as the principal
+// they are mapped to and its agent gets that principal's token; unnamed, it
+// ran with no principal and its agent could reach nothing there. A connected
+// server may not go on through the proxy to a third one.
 //
 // Only the headers in requestHeadersForwardedToPeers cross. Everything else a
 // browser or dash sent — the login cookie, its CSRF token, the service token,
@@ -35,7 +33,6 @@ package peers
 // must never reach another one.
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -49,8 +46,6 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
-	"github.com/kayushkin/llm-bridge-server/internal/store"
-	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // requestHeadersForwardedToPeers is every header a proxied request carries to
@@ -99,29 +94,6 @@ func proxiedRequestStartsASession(method, path string) bool {
 	return method == http.MethodPost && path == "/sessions"
 }
 
-// proxyNamesCaller reports whether a proxied call names its caller to the
-// other server in PeerUserHeader. A person who is not an administrator here is
-// always named. An administrator is named when the call starts a session, and
-// on every call through a connection whose access on the other server is less
-// than administrator: there the link holds only what its level gives, the
-// sessions it starts run as the principal each caller is mapped to, and an
-// administrator left unnamed acted as the link alone, which reaches none of
-// those sessions. Measured 2026-12-12: a send to the session an administrator
-// had just started through a run_sessions link was 404.
-func (s *Service) proxyNamesCaller(connectionID string, caller requestcaller.Caller, startsASession bool) (bool, error) {
-	if !caller.IsAdministrator || startsASession {
-		return true, nil
-	}
-	access, err := s.Store.LivePeerAccessOfConnection(connectionID)
-	if errors.Is(err, store.ErrPeerAccessNotFound) {
-		return false, fmt.Errorf("%w on %s", errPeerAccessNotHeld, connectionID)
-	}
-	if err != nil {
-		return false, err
-	}
-	return access.Level != msg.PeerAccessLevelAdministrator, nil
-}
-
 // HandlePeerConnectionProxy: /peer-connections/{id}/proxy/{rest...}, any
 // method.
 func (s *Service) HandlePeerConnectionProxy(w http.ResponseWriter, r *http.Request) {
@@ -149,19 +121,8 @@ func (s *Service) HandlePeerConnectionProxy(w http.ResponseWriter, r *http.Reque
 			httpjson.WriteJSONError(w, http.StatusForbidden, "route_not_for_peers", "a connected server may not go on through this server to another")
 			return
 		}
-		if caller.PrincipalID != "" {
-			names, err := s.proxyNamesCaller(connection.ID, caller, startsASession)
-			if errors.Is(err, errPeerAccessNotHeld) {
-				writePeerCallError(w, err)
-				return
-			}
-			if err != nil {
-				httpjson.WriteJSONError(w, http.StatusInternalServerError, "store_failed", err.Error())
-				return
-			}
-			if names {
-				header.Set(requestcaller.PeerUserHeader, caller.PrincipalID)
-			}
+		if caller.PrincipalID != "" && (!caller.IsAdministrator || startsASession) {
+			header.Set(requestcaller.PeerUserHeader, caller.PrincipalID)
 		}
 	}
 	// A principal restricted to its grants, such as a service, calls through

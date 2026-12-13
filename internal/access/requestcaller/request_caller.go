@@ -77,8 +77,11 @@ type Caller struct {
 // ownership (peer_users.go).
 func SessionScopeOfCaller(caller Caller) SessionScope {
 	scope := SessionScope{PrincipalID: caller.PrincipalID}
-	if caller.Peer.ActsForRemoteUser() {
+	switch {
+	case caller.Peer.ActsForRemoteUser():
 		scope.ThroughPeerPrincipalID = caller.Peer.PeerPrincipalID
+	case caller.Peer != nil:
+		scope.AlsoStartedThroughPeerPrincipalID = caller.Peer.PeerPrincipalID
 	}
 	return scope
 }
@@ -127,10 +130,18 @@ func WithCaller(r *http.Request, caller Caller) *http.Request {
 
 // SessionScope is which sessions a restricted caller reaches: those started
 // as principalID, and, for a connected server's user, only those started
-// through that server's peer principal.
+// through that server's peer principal. A connected server acting for none of
+// its users — an administrator there, or its service — also reaches, one
+// session at a time, every session any of its users started here through it
+// (AlsoStartedThroughPeerPrincipalID): those run as the principal each user is
+// mapped to, never as the peer principal, so without it the server that
+// started a session could not send to it or read it. Measured 2026-12-12: a
+// send to a session an administrator had just started through a run_sessions
+// link answered 404. Session lists do not widen with it.
 type SessionScope struct {
-	PrincipalID            string
-	ThroughPeerPrincipalID string
+	PrincipalID                       string
+	ThroughPeerPrincipalID            string
+	AlsoStartedThroughPeerPrincipalID string
 }
 
 // SessionScopeRestrictingRequest is PrincipalRestrictingRequest for the
@@ -142,11 +153,7 @@ func SessionScopeRestrictingRequest(r *http.Request) (SessionScope, bool) {
 	if !ok || !caller.NarrowsToOnePrincipal() || caller.ObservesEverySession {
 		return SessionScope{}, false
 	}
-	scope := SessionScope{PrincipalID: caller.PrincipalID}
-	if caller.Peer.ActsForRemoteUser() {
-		scope.ThroughPeerPrincipalID = caller.Peer.PeerPrincipalID
-	}
-	return scope, true
+	return SessionScopeOfCaller(caller), true
 }
 
 // SessionScopeFilterOfRequest is the two store filter fields a restricted

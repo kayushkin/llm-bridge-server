@@ -12,7 +12,9 @@ import (
 // connection that holds only the run_sessions level there, then sending it a
 // message and reading it, all through the connection proxy. The start names
 // the administrator to the other server and runs as the principal they are
-// mapped to there; every later call on that session must reach it too.
+// mapped to there. The later calls name no user, so they act as the link
+// alone, which reaches the sessions any of its users started through it; until
+// 2026-12-12 the send answered 404.
 func TestAnAdministratorDrivesTheirSessionThroughAPeerThatIsNoAdministrator(t *testing.T) {
 	buildMockHarnessOnPath(t)
 	accepting, initiating, acceptingID, initiatingID := connectedPairByDialingOut(t)
