@@ -349,17 +349,22 @@ func (s *Service) autoResume(sess store.Session) {
 		return
 	}
 	credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
-	if _, err := s.StartOnInstance(context.Background(), &sess, inst, credID); err != nil {
-		log.Printf("[auto-resume] %s: start failed: %v", sess.SessionID, err)
-		return
-	}
-	log.Printf("[auto-resume] %s: resumed", sess.SessionID)
-
+	// Read before starting. A concurrent send may open a different turn
+	// as soon as the process is registered.
 	turn, err := s.Harness.InterruptedTurn(sess.SessionID)
 	if err != nil {
 		log.Printf("[auto-resume] %s: interrupted-turn check failed: %v", sess.SessionID, err)
 		return
 	}
+	process, started, err := s.startOrReuseProcess(context.Background(), &sess, inst, credID)
+	if err != nil {
+		log.Printf("[auto-resume] %s: start failed: %v", sess.SessionID, err)
+		return
+	}
+	if !started {
+		return
+	}
+	log.Printf("[auto-resume] %s: resumed", sess.SessionID)
 	if turn == nil {
 		s.tellResumedSessionItsBackgroundTasksDied(sess)
 		return
@@ -368,8 +373,17 @@ func (s *Service) autoResume(sess store.Session) {
 	// it will accept a message on stdin. 2s is enough for Claude Code's
 	// resume-load; shorter risks writing before the pipe is being drained.
 	time.Sleep(2 * time.Second)
+	stillInterrupted, err := s.Harness.StillInterrupted(sess.SessionID, *turn)
+	if err != nil {
+		log.Printf("[auto-resume] %s: checking the turn before replay failed: %v", sess.SessionID, err)
+		return
+	}
+	if !stillInterrupted {
+		log.Printf("[auto-resume] %s: the turn finished or another message arrived during startup", sess.SessionID)
+		return
+	}
 	text, replayed := ResumeMessage(*turn)
-	if err := s.Harness.Send(sess.SessionID, text, nil); err != nil {
+	if err := process.Send(text, nil); err != nil {
 		log.Printf("[auto-resume] %s: resume send failed: %v", sess.SessionID, err)
 		return
 	}

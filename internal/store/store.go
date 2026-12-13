@@ -642,6 +642,9 @@ func (s *Store) UpdateSessionHarnessConfig(bridgeID string, cfg json.RawMessage)
 // the count of work already done is part of the answer rather than something
 // the caller has to go and derive.
 type InterruptedTurn struct {
+	// UserMessageEventID identifies the turn even if a later message repeats its text.
+	UserMessageEventID int64
+
 	// UserMessageText is the instruction the turn was given.
 	UserMessageText string
 

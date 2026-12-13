@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -59,5 +60,27 @@ func TestReconcileStaleSessionsStoresTheStatusWithItsRow(t *testing.T) {
 	}
 	if len(idleRows) != 0 {
 		t.Fatalf("the session log holds %d events for a session that was already idle; want 0", len(idleRows))
+	}
+}
+
+func TestLaterMessageSupersedesInterruptedTurnEvenWithIdenticalText(t *testing.T) {
+	manager, sessions, _ := newSingleCopyTestManager(t)
+	const sessionID = "br_later_message"
+	if err := sessions.CreateSession(&store.Session{SessionID: sessionID, Harness: msg.HarnessMock, State: string(msg.SessionRunning)}); err != nil {
+		t.Fatal(err)
+	}
+	send := func() {
+		if _, err := manager.BroadcastEvent(&msg.Event{Type: msg.EventUserMessage, BridgeSessionID: sessionID, Timestamp: time.Now(), Result: &msg.ResultEvent{Text: "continue"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send()
+	turn, err := manager.InterruptedTurn(sessionID)
+	if err != nil || turn == nil {
+		t.Fatalf("interrupted turn %v, %v", turn, err)
+	}
+	send()
+	if replay, err := manager.StillInterrupted(sessionID, *turn); err != nil || replay {
+		t.Fatalf("old turn still needs replay = %t, %v", replay, err)
 	}
 }

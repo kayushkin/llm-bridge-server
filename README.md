@@ -90,6 +90,8 @@ The unit delegates its cgroup (`Delegate=memory pids`, `DelegateSubgroup=server`
 
 Run it from the main clone on `main`. It passes `~/bin/deploy-gate`, builds, installs `/usr/local/bin/llm-bridge` and restarts the unit, from a separate systemd unit so the restart does not stop it. It logs to `~/.cache/llm-bridge-deploy.log`. ⚠️ **A deploy ends every live bridge session**, including the one that ran it.
 
+After a restart, Bridge waits up to two minutes from startup for each remote runner to reconnect. A session can then reuse a process the runner kept alive or start a new one. Messages held during the deploy stay in the queue until their runner returns or the wait expires. Bridge delivers them in order within each session. Other machines can receive messages in the meantime. If the runner stays offline, the send reports the failure.
+
 ### Add a remote machine
 
 ```bash

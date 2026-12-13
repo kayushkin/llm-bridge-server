@@ -1714,9 +1714,20 @@ func (m *Manager) InterruptedTurn(bridgeID string) (*store.InterruptedTurn, erro
 		return nil, fmt.Errorf("tool_call events: %w", err)
 	}
 	return &store.InterruptedTurn{
+		UserMessageEventID:  ts.LastUserMessageEventID,
 		UserMessageText:     ev.Result.Text,
 		ToolCallsAlreadyRun: len(toolCalls),
 	}, nil
+}
+
+// StillInterrupted checks whether the original turn still needs a replay
+// after the runner and harness have come back.
+func (m *Manager) StillInterrupted(sessionID string, turn store.InterruptedTurn) (bool, error) {
+	state, err := m.sessionEventLog().GetTurnState(sessionID)
+	if err != nil {
+		return false, err
+	}
+	return state.InFlight && state.LastUserMessageEventID == turn.UserMessageEventID, nil
 }
 
 // RecentTurnTexts pairs user_message events with following result events to

@@ -39,13 +39,48 @@ import (
 // spawn holds a lock per session, and a caller that finds a process already
 // running is handed that process instead of a second one.
 func (s *Service) StartOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance, credID string) (harness.HarnessProcess, error) {
+	process, _, err := s.startOrReuseProcess(ctx, sess, inst, credID)
+	return process, err
+}
+
+// The second result says this call started a process. Only that caller
+// may replay an interrupted turn. A runner may have kept the original
+// process alive, or another send may have started a new turn.
+func (s *Service) startOrReuseProcess(ctx context.Context, sess *store.Session, inst *msg.Instance, credID string) (harness.HarnessProcess, bool, error) {
 	harnessStartLock, _ := s.HarnessStartLockBySessionID.LoadOrStore(sess.SessionID, &sync.Mutex{})
 	harnessStartLock.(*sync.Mutex).Lock()
 	defer harnessStartLock.(*sync.Mutex).Unlock()
+	if inst.Machine == nil {
+		if inst.MachineID == "" {
+			return nil, false, fmt.Errorf("instance %s has no machine_id", inst.ID)
+		}
+		m, err := s.HarnessStore().GetMachine(inst.MachineID)
+		if err != nil {
+			return nil, false, fmt.Errorf("load machine %s for instance %s: %w", inst.MachineID, inst.ID, err)
+		}
+		inst.Machine = m
+	}
+	if inst.Machine.Transport == msg.TransportRunner {
+		if wait := s.Harness.Runners().StartupRunnerWait(inst.Machine.ID); wait != nil {
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if running := s.Harness.Get(sess.SessionID); running != nil {
 		log.Printf("[spawn] %s: a harness process is already running; using it instead of starting a second", sess.SessionID)
-		return running, nil
+		return running, false, nil
 	}
+	process, err := s.spawnOnInstance(ctx, sess, inst, credID)
+	return process, err == nil, err
+}
+
+func (s *Service) spawnOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance, credID string) (harness.HarnessProcess, error) {
 	// A session that has spent its ceiling does not get a process, whichever
 	// path asked for one. The individual handlers check this too, because
 	// only they can return a decent HTTP status for it — but the check
@@ -56,16 +91,6 @@ func (s *Service) StartOnInstance(ctx context.Context, sess *store.Session, inst
 	// would undo itself a minute later.
 	if over, spendUSD, maxBudgetUSD := s.Harness.SessionOverBudget(sess.SessionID); over {
 		return nil, fmt.Errorf("session %s has spent $%.2f of its $%.2f ceiling; raise max_budget to continue", sess.SessionID, spendUSD, maxBudgetUSD)
-	}
-	if inst.Machine == nil {
-		if inst.MachineID == "" {
-			return nil, fmt.Errorf("instance %s has no machine_id", inst.ID)
-		}
-		m, err := s.HarnessStore().GetMachine(inst.MachineID)
-		if err != nil {
-			return nil, fmt.Errorf("load machine %s for instance %s: %w", inst.MachineID, inst.ID, err)
-		}
-		inst.Machine = m
 	}
 	subject, err := s.grantSubjectOfSession(sess)
 	if err != nil {

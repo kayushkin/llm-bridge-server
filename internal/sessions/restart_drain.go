@@ -185,9 +185,9 @@ func (s *Service) DeliverMessagesHeldBeforeRestart() {
 	go s.deliverHeldMessages()
 }
 
-// deliverHeldMessages sends every held message nobody has claimed, oldest
-// first, through POST /sessions/{id}/send, as if it had just arrived. It stops
-// when a new drain begins; that drain's end sends the rest.
+// Keep each session's messages in order. Leave them unclaimed while its
+// runner reconnects so another restart cannot lose them. A slow runner
+// must not delay messages for machines that are already available.
 func (s *Service) deliverHeldMessages() {
 	s.RestartDrain.delivering.Lock()
 	defer s.RestartDrain.delivering.Unlock()
@@ -196,6 +196,51 @@ func (s *Service) deliverHeldMessages() {
 		log.Printf("[restart-drain] ERROR: reading held messages: %v", err)
 		return
 	}
+	waitBySession := make(map[string]<-chan struct{})
+	batches := make(map[<-chan struct{}][]store.HeldMessage)
+	for _, message := range held {
+		wait, checked := waitBySession[message.SessionID]
+		if !checked {
+			wait = s.heldMessageRunnerWait(message.SessionID)
+			waitBySession[message.SessionID] = wait
+		}
+		batches[wait] = append(batches[wait], message)
+	}
+	var deliveries sync.WaitGroup
+	for wait, messages := range batches {
+		deliveries.Go(func() {
+			if wait != nil {
+				<-wait
+			}
+			s.claimAndSendHeldMessages(messages)
+		})
+	}
+	deliveries.Wait()
+}
+
+// Lookup errors go through the regular send so the conversation records
+// why delivery failed.
+func (s *Service) heldMessageRunnerWait(sessionID string) <-chan struct{} {
+	session, err := s.Store.GetSession(sessionID)
+	if err != nil {
+		log.Printf("[restart-drain] looking up session %s before delivery: %v", sessionID, err)
+		return nil
+	}
+	if session.InstanceID == "" || s.HarnessStore() == nil {
+		return nil
+	}
+	instance, err := s.HarnessStore().GetInstanceWithMachine(session.InstanceID)
+	if err != nil {
+		log.Printf("[restart-drain] looking up instance %s before delivery: %v", session.InstanceID, err)
+		return nil
+	}
+	if instance.Machine.Transport != msg.TransportRunner {
+		return nil
+	}
+	return s.Harness.Runners().StartupRunnerWait(instance.MachineID)
+}
+
+func (s *Service) claimAndSendHeldMessages(held []store.HeldMessage) {
 	for _, message := range held {
 		if s.RestartDrainView().Draining {
 			log.Printf("[restart-drain] a new drain began; %s and later held messages wait for it to end", message.HeldMessageID)

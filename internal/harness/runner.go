@@ -56,8 +56,9 @@ type RunnerRegistry struct {
 
 	// startedAt and absentSince say since when a machine has had no runner
 	// connected: since it was last seen to go, or since this server started.
-	startedAt   time.Time
-	absentSince map[string]time.Time // machineID → when its connection closed
+	startedAt         time.Time
+	absentSince       map[string]time.Time     // machineID → when its connection closed
+	firstRegistration map[string]chan struct{} // machine ID → callers waiting at startup
 
 	// diskUsageDeletionReceiver records a deletion a runner reports
 	// finished; disconnectReceiver is told when a runner connection closes.
@@ -96,15 +97,22 @@ func (r *RunnerRegistry) HoldPolicy() (hold bool, holdFor time.Duration) {
 func (r *RunnerRegistry) MachineHasNoRunnerSince(machineID string) (time.Time, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	for _, connection := range r.conns {
-		if connection.MachineID == machineID {
-			return time.Time{}, false
-		}
+	if r.machineConnectedLocked(machineID) {
+		return time.Time{}, false
 	}
 	if since, seen := r.absentSince[machineID]; seen {
 		return since, true
 	}
 	return r.startedAt, true
+}
+
+func (r *RunnerRegistry) machineConnectedLocked(machineID string) bool {
+	for _, connection := range r.conns {
+		if connection.MachineID == machineID {
+			return true
+		}
+	}
+	return false
 }
 
 // SetMachineStatsReceiver sets what receives runners' machine stats.
@@ -116,7 +124,50 @@ func (r *RunnerRegistry) SetMachineStatsReceiver(receiver func(machineID string,
 
 // NewRunnerRegistry constructs an empty registry.
 func NewRunnerRegistry() *RunnerRegistry {
-	return &RunnerRegistry{conns: make(map[string]*RunnerConnection), startedAt: time.Now(), absentSince: make(map[string]time.Time)}
+	return &RunnerRegistry{
+		conns:             make(map[string]*RunnerConnection),
+		startedAt:         time.Now(),
+		absentSince:       make(map[string]time.Time),
+		firstRegistration: make(map[string]chan struct{}),
+	}
+}
+
+// StartupRunnerWait returns nil when there is no reason to wait. Otherwise
+// the channel closes after the runner hands back any live sessions, or when
+// the server's reconnect window ends. The normal spawn path then reports
+// any missing runner. Retries cannot extend the deadline.
+func (r *RunnerRegistry) StartupRunnerWait(machineID string) <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	remaining := time.Until(r.startedAt.Add(runnerReturnMargin))
+	if _, disconnected := r.absentSince[machineID]; disconnected || remaining <= 0 {
+		return nil
+	}
+	if r.machineConnectedLocked(machineID) {
+		return nil
+	}
+	if ready := r.firstRegistration[machineID]; ready != nil {
+		return ready
+	}
+	ready := make(chan struct{})
+	r.firstRegistration[machineID] = ready
+	log.Printf("[runner-server] waiting for machine %s to reconnect after restart", machineID)
+	time.AfterFunc(remaining, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.firstRegistration[machineID] != nil {
+			log.Printf("[runner-server] machine %s did not reconnect within %s of startup", machineID, runnerReturnMargin)
+			r.endStartupWaitLocked(machineID)
+		}
+	})
+	return ready
+}
+
+func (r *RunnerRegistry) endStartupWaitLocked(machineID string) {
+	if ready := r.firstRegistration[machineID]; ready != nil {
+		close(ready)
+		delete(r.firstRegistration, machineID)
+	}
 }
 
 // Get returns the active connection for a machine name, or nil if no
@@ -147,6 +198,7 @@ func (r *RunnerRegistry) register(c *RunnerConnection) *RunnerConnection {
 	defer r.mu.Unlock()
 	prev := r.conns[c.MachineName]
 	r.conns[c.MachineName] = c
+	r.endStartupWaitLocked(c.MachineID)
 	return prev
 }
 
@@ -325,7 +377,6 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 	if heldSessions != nil && runnerVersion >= runnerprotocol.ProtocolVersionSequencedOutput {
 		adopt = heldSessions(rc, hello.Hello.HeldSessions)
 	}
-	r.register(rc)
 
 	hold, holdFor := r.HoldPolicy()
 	welcome := &runnerprotocol.RunnerMessage{
@@ -347,6 +398,8 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 		return fmt.Errorf("send welcome: %w", err)
 	}
 
+	// Wake pending starts only after adoption and the welcome both succeeded.
+	r.register(rc)
 	deadline := time.Duration(RunnerPingIntervalSecs*3) * time.Second
 	conn.SetReadDeadline(time.Now().Add(deadline))
 	// Runner sends WS pings every PingIntervalSecs; server (this side)
