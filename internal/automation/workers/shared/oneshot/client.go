@@ -9,10 +9,12 @@
 // and which role a command asks for is changed on the scheduler's settings
 // page; neither needs a rebuild. No credential passes through here.
 //
-// The truncation guard survives in two layers: the harness rejects a reply
-// that is not one valid JSON object (a reply cut off at the output-token cap
-// fails that check loudly), and stop_reason is passed through and checked here
-// so "max_tokens" is reported as truncation rather than as a decode error.
+// A reply cut off at the output-token cap comes back as ErrTruncated. The
+// harness answers such a reply with stop_reason "max_tokens" and nothing
+// parsed; the server's router tries the role's other models first and
+// answers 200 with the cut-off reply only when none finished; Call reads that
+// stop reason here. So a caller can tell "too long for the cap", which a
+// retry will not change, from a failed call, which it may.
 package oneshot
 
 import (

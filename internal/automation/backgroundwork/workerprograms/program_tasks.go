@@ -210,7 +210,7 @@ var programTasksInPageOrder = []programTask{
 	},
 	{
 		taskKey: "email_classifier", title: "Email classifier", group: backgroundwork.GroupProjectsAndWork,
-		description: "Files new mail onto cards of its board: each message joins the card it belongs to or starts one. Off, mail arrives with no card. Mail answers only a person, so it needs a principal mail accepts.",
+		description: "Files new mail onto cards of its board: each message joins the card it belongs to or starts one. Off, mail arrives with no card. It reads mail as its own service principal, which reaches only the mail accounts it holds can_read_mail on.",
 		schedule:    "*/15 * * * *", timeout: 15 * time.Minute,
 		steps: []programStep{{fileName: "email-classifier", arguments: []stepArgument{
 			settingFlag{flag: "-board-id", settingKey: config.SettingBackgroundWorkEmailClassifierBoardID, required: true},

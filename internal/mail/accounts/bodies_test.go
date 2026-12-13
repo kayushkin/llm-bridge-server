@@ -89,7 +89,7 @@ func TestSearchRequiresEveryTermWhereSimilarRequiresAny(t *testing.T) {
 	}
 
 	// OR: the same terms match both.
-	hits, err = s.SimilarMessages("invoice blanket", "", "", 10)
+	hits, err = s.SimilarMessages("invoice blanket", "", "", 10, nil)
 	if err != nil {
 		t.Fatalf("similar: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestSimilarRanksTheNearMatchFirstAndExcludesTheMessageItself(t *testing.T) 
 	})
 
 	// A new Uber receipt: similar should surface the stored one first.
-	hits, err := s.SimilarMessages("Your Tuesday evening trip receipt. Thanks for riding. Trip fare 8.10.", "", "", 10)
+	hits, err := s.SimilarMessages("Your Tuesday evening trip receipt. Thanks for riding. Trip fare 8.10.", "", "", 10, nil)
 	if err != nil {
 		t.Fatalf("similar: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestSimilarRanksTheNearMatchFirstAndExcludesTheMessageItself(t *testing.T) 
 	}
 
 	// Asking about a stored message must not return that message.
-	hits, err = s.SimilarMessages("Trip fare 11.94 from Market Street", "a", "uber1", 10)
+	hits, err = s.SimilarMessages("Trip fare 11.94 from Market Street", "a", "uber1", 10, nil)
 	if err != nil {
 		t.Fatalf("similar with exclusion: %v", err)
 	}
@@ -129,6 +129,30 @@ func TestSimilarRanksTheNearMatchFirstAndExcludesTheMessageItself(t *testing.T) 
 		if h.AccountID == "a" && h.ProviderID == "uber1" {
 			t.Errorf("excluded message came back in its own results")
 		}
+	}
+}
+
+func TestSimilarKeepsToTheAccountsItIsGiven(t *testing.T) {
+	s := openTestStore(t)
+	for _, account := range []string{"granted", "other"} {
+		mustUpsertBody(t, s, MessageBody{
+			AccountID: account, ProviderID: account + "-receipt", FromEmail: "noreply@uber.com",
+			Subject: "Your Friday morning trip receipt", BodyText: "Thanks for riding. Trip fare 11.94.",
+		})
+	}
+	hits, err := s.SimilarMessages("trip receipt fare", "", "", 10, []string{"granted"})
+	if err != nil {
+		t.Fatalf("similar in one account: %v", err)
+	}
+	if len(hits) != 1 || hits[0].AccountID != "granted" {
+		t.Fatalf("want only the granted account's message, got %+v", hits)
+	}
+	hits, err = s.SimilarMessages("trip receipt fare", "", "", 10, nil)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("nil searches every account: %d hits, %v", len(hits), err)
+	}
+	if _, err := s.SimilarMessages("trip receipt fare", "", "", 10, []string{}); err == nil {
+		t.Fatal("an empty account list searched something; it must be refused, never read as every account")
 	}
 }
 

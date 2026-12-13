@@ -138,7 +138,7 @@ func (s *Store) SearchMessages(query, accountID string, limit int) ([]SearchHit,
 	if len(terms) == 0 {
 		return nil, fmt.Errorf("query %q contains no searchable terms", query)
 	}
-	return s.runRankedSearch(terms, true, accountID, "", "", limit)
+	return s.runRankedSearch(terms, true, accountID, nil, "", "", limit)
 }
 
 // SimilarMessages finds recorded messages that read like the given text — a
@@ -147,8 +147,13 @@ func (s *Store) SearchMessages(query, accountID string, limit int) ([]SearchHit,
 // discrimination: terms common across the corpus contribute almost nothing,
 // distinctive shared terms dominate. The message identified by
 // excludeAccountID/excludeProviderID is left out of the results, so a stored
-// message can be asked about without matching itself.
-func (s *Store) SimilarMessages(text string, excludeAccountID, excludeProviderID string, limit int) ([]SearchHit, error) {
+// message can be asked about without matching itself. A non-nil
+// onlyAccountIDs keeps the search to those accounts; nil searches every
+// account, and an empty list is refused rather than read as "every account".
+func (s *Store) SimilarMessages(text string, excludeAccountID, excludeProviderID string, limit int, onlyAccountIDs []string) ([]SearchHit, error) {
+	if onlyAccountIDs != nil && len(onlyAccountIDs) == 0 {
+		return nil, fmt.Errorf("an empty account list would search no account; pass nil to search every account")
+	}
 	terms := tokenizeForSearch(text)
 	if len(terms) > maxSimilarityTerms {
 		terms = terms[:maxSimilarityTerms]
@@ -156,14 +161,14 @@ func (s *Store) SimilarMessages(text string, excludeAccountID, excludeProviderID
 	if len(terms) == 0 {
 		return nil, fmt.Errorf("text contains no searchable terms")
 	}
-	return s.runRankedSearch(terms, false, "", excludeAccountID, excludeProviderID, limit)
+	return s.runRankedSearch(terms, false, "", onlyAccountIDs, excludeAccountID, excludeProviderID, limit)
 }
 
 // runRankedSearch finds the rows holding every term (everyTerm) or any of
 // them, ranks them by BM25 and answers the best limit of them. Every term is
 // a run of letters and digits (tokenizeForSearch), so the joined text the
 // snippet is drawn with is a valid tsquery with no operator the caller wrote.
-func (s *Store) runRankedSearch(terms []string, everyTerm bool, accountID, excludeAccountID, excludeProviderID string, limit int) ([]SearchHit, error) {
+func (s *Store) runRankedSearch(terms []string, everyTerm bool, accountID string, onlyAccountIDs []string, excludeAccountID, excludeProviderID string, limit int) ([]SearchHit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -182,6 +187,10 @@ func (s *Store) runRankedSearch(terms []string, everyTerm bool, accountID, exclu
 	if accountID != "" {
 		filters += " AND b.account_id = ?"
 		args = append(args, accountID)
+	}
+	if onlyAccountIDs != nil {
+		filters += " AND b.account_id = ANY(?::text[])"
+		args = append(args, onlyAccountIDs)
 	}
 	if excludeAccountID != "" || excludeProviderID != "" {
 		filters += " AND NOT (b.account_id = ? AND b.provider_id = ?)"

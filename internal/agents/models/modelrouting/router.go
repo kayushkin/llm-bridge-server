@@ -12,6 +12,13 @@
 // otherwise calls it. A failure is recorded and the next model is tried; the
 // first answer wins. When every model fails, the error names every attempt.
 //
+// A reply cut off at the output-token cap (stop_reason "max_tokens" with
+// nothing in it) is not an answer: the next model is tried, since it may
+// have no cap or a terser style. But when no model answers in full, the
+// cut-off reply is what comes back, not a failure, so the caller can tell
+// "too long for the cap", which retrying will not change, from "the model
+// calls broke", which it may.
+//
 // Nothing here guesses. A provider with no instance is an attempt that failed
 // ("no instance configured for provider X"), not a hunt for some instance
 // that might do. A usage-store that cannot be read is logged and the model is
@@ -189,6 +196,8 @@ func (router *Router) RunRole(ctx context.Context, request msg.OneShotRequest) (
 // a harness is told a model, never a role.
 func (router *Router) Run(ctx context.Context, caller string, route Route, request msg.OneShotRequest, admit func(Candidate) string) (msg.OneShotResponse, error) {
 	var attempts []msg.OneShotAttempt
+	var cutOff *msg.OneShotResponse
+	cutOffAttempt := -1
 	for index, candidate := range route.Candidates {
 		if ctx.Err() != nil {
 			attempts = append(attempts, msg.OneShotAttempt{Model: candidate.ModelID, Error: ctx.Err().Error()})
@@ -200,13 +209,34 @@ func (router *Router) Run(ctx context.Context, caller string, route Route, reque
 			if response.Model == "" {
 				response.Model = candidate.ModelID
 			}
-			response.Attempts = attempts
-			return response, nil
+			if !replyCutOffAtOutputCap(response) {
+				response.Attempts = attempts
+				return response, nil
+			}
+			attempt.Error = fmt.Sprintf("reply cut off at the output cap (stop_reason %s, max_tokens=%d, output_tokens=%d)",
+				stopReasonMaxTokens, request.MaxTokens, response.Usage.OutputTokens)
+			cutOff, cutOffAttempt = &response, len(attempts)
 		}
 		attempts = append(attempts, attempt)
 		router.logFallback(caller, route, attempt, route.Candidates, index)
 	}
+	if cutOff != nil {
+		// The latest cut-off reply answers; the attempts are every other one.
+		cutOff.Attempts = append(append([]msg.OneShotAttempt{}, attempts[:cutOffAttempt]...), attempts[cutOffAttempt+1:]...)
+		return *cutOff, nil
+	}
 	return msg.OneShotResponse{}, &AllModelsFailedError{Caller: caller, Route: route, Attempts: attempts}
+}
+
+// stopReasonMaxTokens is the stop reason of a reply that ran into the
+// output-token cap.
+const stopReasonMaxTokens = "max_tokens"
+
+// replyCutOffAtOutputCap is a reply that stopped at the output-token cap with
+// nothing usable in it: no parsed JSON and no text. A capped text reply that
+// carries its text is an answer, as it always was.
+func replyCutOffAtOutputCap(response msg.OneShotResponse) bool {
+	return response.StopReason == stopReasonMaxTokens && len(response.Parsed) == 0 && response.Text == ""
 }
 
 // try makes one attempt: admit, instance, limits, call.

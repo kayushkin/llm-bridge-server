@@ -131,7 +131,7 @@ func NewServer(parts ServerParts) *Server {
 		s.outboundAttemptLease = outboundAttemptLeaseDefault
 	}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
-	s.mux.Handle("GET /api/accounts", s.routeFor(ruleHandlerFilters, 0, s.handleListAccounts))
+	s.mux.Handle("GET /api/accounts", s.routeFor(ruleReadFiltered, 0, s.handleListAccounts))
 	s.mux.Handle("POST /api/accounts", s.routeFor(ruleServicesOnly, 0, s.handleCreateAccount))
 	s.mux.Handle("GET /api/accounts/{id}", s.routeFor(ruleReadAccount, accountInPath, s.handleGetAccount))
 	s.mux.Handle("PATCH /api/accounts/{id}", s.routeFor(ruleServicesOnly, 0, s.handlePatchAccount))
@@ -163,7 +163,7 @@ func NewServer(parts ServerParts) *Server {
 	// message never fetched through GET /api/messages/{id} is invisible to it.
 	// /api/index/stats reports the coverage gap as messages − bodies_stored.
 	s.mux.Handle("GET /api/search", s.routeFor(ruleServicesOnly, 0, s.handleSearchMessages))
-	s.mux.Handle("POST /api/search/similar", s.routeFor(ruleServicesOnly, 0, s.handleSimilarMessages))
+	s.mux.Handle("POST /api/search/similar", s.routeFor(ruleReadFiltered, 0, s.handleSimilarMessages))
 	s.mux.Handle("GET /api/messages/{id}/thread", s.routeFor(ruleReadAccount, accountInQuery, s.handleMessageThread))
 	s.mux.Handle("GET /api/index/stats", s.routeFor(ruleServicesOnly, 0, s.handleIndexStats))
 	s.mux.Handle("GET /api/messages/{id}", s.routeFor(ruleReadMessage, accountInQuery, s.handleGetMessage))
@@ -175,7 +175,7 @@ func NewServer(parts ServerParts) *Server {
 	s.mux.Handle("GET /api/messages/{id}/revisions/{revision}", s.routeFor(ruleReadMessage, accountInQuery, s.handleGetRevisionMetadata))
 	s.mux.Handle("GET /api/messages/{id}/revisions/{revision}/body", s.routeFor(ruleReadMessage, accountInQuery, s.handleGetRevisionBody))
 	s.mux.Handle("GET /api/messages/{id}/revisions/{revision}/attachments/{attachment_id}", s.routeFor(ruleReadMessage, accountInQuery, s.handleGetRevisionAttachment))
-	s.mux.Handle("POST /api/messages/resolve", s.routeFor(ruleHandlerFilters, 0, s.handleResolveMessages))
+	s.mux.Handle("POST /api/messages/resolve", s.routeFor(ruleReadFiltered, 0, s.handleResolveMessages))
 	s.mux.Handle("GET /api/messages/{id}/attachments/{attachment_id}", s.routeFor(ruleReadMessage, accountInQuery, s.handleGetAttachment))
 	s.mux.Handle("POST /api/messages/{id}/read", s.routeFor(ruleImportAccount, accountInQuery, s.handleMarkRead))
 	s.mux.Handle("POST /api/messages/{id}/flag", s.routeFor(ruleImportAccount, accountInQuery, s.handleFlag))
@@ -1231,7 +1231,9 @@ func (s *Server) handleSearchMessages(w http.ResponseWriter, r *http.Request) {
 // handleSimilarMessages finds recorded messages that read like the posted
 // text. POST because the text is a whole message body, not a query string.
 // exclude names a message to leave out of the results — normally the message
-// the text came from, so it does not match itself.
+// the text came from, so it does not match itself. A caller who is not the
+// internal service or an administrator is answered from the accounts they
+// hold a mail grant on only; a ticket opens one message, not a search.
 func (s *Server) handleSimilarMessages(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text    string `json:"text"`
@@ -1249,7 +1251,7 @@ func (s *Server) handleSimilarMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("text is required"))
 		return
 	}
-	hits, err := s.accounts.SimilarMessages(req.Text, req.Exclude.AccountID, req.Exclude.ProviderID, req.Limit)
+	hits, err := s.similarMessagesTheCallerMayRead(r, req.Text, req.Exclude.AccountID, req.Exclude.ProviderID, req.Limit)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -1258,6 +1260,21 @@ func (s *Server) handleSimilarMessages(w http.ResponseWriter, r *http.Request) {
 		hits = []accounts.SearchHit{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hits": hits})
+}
+
+// similarMessagesTheCallerMayRead is the similar search over every account
+// for the internal service and an administrator, and over the accounts a
+// grant opens for anyone else: none when they hold no grant.
+func (s *Server) similarMessagesTheCallerMayRead(r *http.Request, text, excludeAccountID, excludeProviderID string, limit int) ([]accounts.SearchHit, error) {
+	access := principalAccessOfRequest(r)
+	if access == nil || access.administrator {
+		return s.accounts.SimilarMessages(text, excludeAccountID, excludeProviderID, limit, nil)
+	}
+	readable := access.readableAccountIDs()
+	if len(readable) == 0 {
+		return []accounts.SearchHit{}, nil
+	}
+	return s.accounts.SimilarMessages(text, excludeAccountID, excludeProviderID, limit, readable)
 }
 
 func (s *Server) handleIndexStats(w http.ResponseWriter, r *http.Request) {

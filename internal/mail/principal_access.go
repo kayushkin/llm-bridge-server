@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 )
 
 // ─── Per-person access ──────────────────────────────────────────────────
@@ -20,8 +21,9 @@ import (
 //     service's bearer token was.
 //   - A principal, checked on every call, live, against the stores that own
 //     the answer, so a revoked grant stops the next read:
-//   - principal-store says whether the principal is an active human, and
-//     whether it is an administrator, which passes every check;
+//   - principal-store says whether the principal is an active human or an
+//     active service, and whether a human is an administrator, which passes
+//     every check;
 //   - grant-store holds can_read_mail, can_import_mail and can_send_mail on
 //     mail_account resources, the account ids here; can_import_mail includes
 //     can_read_mail, and can_send_mail includes neither: it lets a person
@@ -31,6 +33,16 @@ import (
 //     is the message's locator, "<account_id>:<id>".
 //
 // A request with neither is 401.
+//
+// A service principal — a worker program with its own token, such as the
+// email classifier — reaches mail only through the grants it holds:
+// can_read_mail opens an account's reads, can_import_mail its imports and
+// mailbox changes as well. Its administrator flag counts for nothing here, a
+// ticket shows it nothing, and every route that decides or answers for a
+// person (ticket intake, reply drafts, outbound mail) or that is for the
+// internal service refuses it. Nineteen of this host's service principals are
+// administrators; none of them reaches mail without a grant naming the
+// account.
 //
 // A person may read a message with can_read_mail on its account or through a
 // ticket. Everything wider than one message — a folder, a thread, a search —
@@ -129,6 +141,12 @@ const (
 
 var principalIDPattern = regexp.MustCompile(`^principal_[0-9]{6,}$`)
 
+// The principal kinds mail admits, as principal-store names them.
+const (
+	principalKindHuman   = "human"
+	principalKindService = "service"
+)
+
 // accessRule says what a person needs to use a route. Every route declares
 // one; routeFor refuses to register a route without it.
 type accessRule int
@@ -145,8 +163,15 @@ const (
 	// "<account>:{id}".
 	ruleReadMessage
 	// ruleHandlerFilters: the handler applies the person's access itself,
-	// because the answer is a list filtered to what they may see.
+	// because the answer is a list filtered to what they may see, or a
+	// decision only a person or the internal service may take. A service
+	// principal is refused.
 	ruleHandlerFilters
+	// ruleReadFiltered: a read whose handler narrows its answer to the
+	// accounts the caller may read (and, for a person, the messages their
+	// tickets show). The one handler-filtered rule a service principal
+	// passes.
+	ruleReadFiltered
 )
 
 // accountOfRoute says where a route names its account.
@@ -159,7 +184,10 @@ const (
 
 // principalAccess is what one person may do, read for one request.
 type principalAccess struct {
-	principalID   string
+	principalID string
+	// service is a service principal: grants only, no tickets, no
+	// decisions, and never an administrator here.
+	service       bool
 	administrator bool
 	readAccounts  map[string]bool
 	importAccount map[string]bool
@@ -172,6 +200,24 @@ func (a *principalAccess) maySendFromAccount(accountID string) bool {
 
 func (a *principalAccess) mayReadAccount(accountID string) bool {
 	return a.administrator || a.readAccounts[accountID] || a.importAccount[accountID]
+}
+
+// readableAccountIDs is every account whose mailbox the principal may read
+// through a grant, sorted. Meaningless for an administrator, who reads all.
+func (a *principalAccess) readableAccountIDs() []string {
+	readable := map[string]bool{}
+	for accountID := range a.readAccounts {
+		readable[accountID] = true
+	}
+	for accountID := range a.importAccount {
+		readable[accountID] = true
+	}
+	ids := make([]string, 0, len(readable))
+	for accountID := range readable {
+		ids = append(ids, accountID)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func (a *principalAccess) mayImportAccount(accountID string) bool {
@@ -216,12 +262,13 @@ func (s *Server) accessOfPrincipal(ctx context.Context, principalID string) (*pr
 		return nil, refusal(http.StatusForbidden, errorCodePrincipalRefused, "principal-store has no principal %s", principalID)
 	case err != nil:
 		return nil, refusal(http.StatusBadGateway, errorCodePrincipalAccessDown, "principal-store: %v", err)
-	case principal.Kind != "human":
-		return nil, refusal(http.StatusForbidden, errorCodePrincipalRefused, "principal %s is a %s, and only a person reads mail", principalID, principal.Kind)
+	case principal.Kind != principalKindHuman && principal.Kind != principalKindService:
+		return nil, refusal(http.StatusForbidden, errorCodePrincipalRefused, "principal %s is a %s, and only a person, or a service through its mail grants, reads mail", principalID, principal.Kind)
 	case principal.Disabled:
 		return nil, refusal(http.StatusForbidden, errorCodePrincipalRefused, "principal %s is disabled", principalID)
 	}
-	access := &principalAccess{principalID: principalID, administrator: principal.IsAdministrator,
+	service := principal.Kind == principalKindService
+	access := &principalAccess{principalID: principalID, service: service, administrator: principal.IsAdministrator && !service,
 		readAccounts: map[string]bool{}, importAccount: map[string]bool{}, sendAccount: map[string]bool{}}
 	if access.administrator {
 		return access, nil
@@ -251,7 +298,9 @@ func (s *Server) accessOfPrincipal(ctx context.Context, principalID string) (*pr
 // through a card they may view, in one call.
 func (s *Server) visibleThroughTickets(ctx context.Context, access *principalAccess, locators []string) (map[string]bool, *accessRefusal) {
 	visible := map[string]bool{}
-	if len(locators) == 0 {
+	// A ticket is how a person is shown a message; a service reads only
+	// through its grants.
+	if len(locators) == 0 || access.service {
 		return visible, nil
 	}
 	answers, err := s.people.MessagesVisibleThroughTickets(ctx, access.principalID, locators)
@@ -277,7 +326,10 @@ func (s *Server) admitPrincipal(ctx context.Context, principalID string, rule ac
 	if refused != nil {
 		return nil, refused
 	}
-	if access.administrator || rule == ruleHandlerFilters {
+	if access.service {
+		return admitServicePrincipal(access, rule, accountID, route)
+	}
+	if access.administrator || rule == ruleHandlerFilters || rule == ruleReadFiltered {
 		return access, nil
 	}
 	switch rule {
@@ -308,6 +360,31 @@ func (s *Server) admitPrincipal(ctx context.Context, principalID string, rule ac
 		panic(fmt.Sprintf("mailstack: unknown access rule %d", rule))
 	}
 	return access, nil
+}
+
+// admitServicePrincipal is admitPrincipal for a service principal: a read of
+// an account it holds a grant on, an import or mailbox change on an account
+// it holds can_import_mail on, or a read whose handler narrows the answer to
+// such accounts. Nothing else, administrator or not.
+func admitServicePrincipal(access *principalAccess, rule accessRule, accountID, route string) (*principalAccess, *accessRefusal) {
+	switch rule {
+	case ruleReadFiltered:
+		return access, nil
+	case ruleReadAccount, ruleReadMessage:
+		if !access.mayReadAccount(accountID) {
+			return nil, refusal(http.StatusForbidden, errorCodeMailAccountNotGranted, "service %s holds no %s on mail account %q", access.principalID, relationCanReadMail, accountID)
+		}
+		return access, nil
+	case ruleImportAccount:
+		if !access.mayImportAccount(accountID) {
+			return nil, refusal(http.StatusForbidden, errorCodeMailAccountNotGranted, "service %s holds no %s on mail account %q", access.principalID, relationCanImportMail, accountID)
+		}
+		return access, nil
+	case ruleServicesOnly, ruleHandlerFilters:
+		return nil, refusal(http.StatusForbidden, errorCodeRouteNotOpenToPrincipal, "%s is not open to a service principal (%s): a service reaches mail through its grants, and no grant opens this route", route, access.principalID)
+	default:
+		panic(fmt.Sprintf("mailstack: unknown access rule %d", rule))
+	}
 }
 
 func (s *Server) routeFor(rule accessRule, account accountOfRoute, next http.HandlerFunc) http.Handler {

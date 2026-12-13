@@ -66,10 +66,16 @@ func completeReply(trackable bool, newTasks ...NewRec) string {
 	return string(raw)
 }
 
-// truncatedReply stopped at the output cap part-way through a new task.
+// truncatedReply is POST /oneshot's answer when no model in the role could
+// finish inside the output cap: 200, stop_reason "max_tokens", nothing
+// parsed, and the attempts before it. The Claude Code harness answers a reply
+// past CLAUDE_CODE_MAX_OUTPUT_TOKENS this way, and the server's router tries
+// the role's other models first and answers with the cut-off reply only when
+// none of them finished (modelrouting.Router.Run).
 func truncatedReply() string {
-	return `{"stop_reason":"max_tokens","usage":{"output_tokens":8192},"parsed":{"trackable":true,` +
-		`"new_tasks":[{"title":"Half a thought","state":"in_progress","summary":"s"}]}}`
+	return `{"stop_reason":"max_tokens","model":"claude-haiku-4-5-20251001","instance_id":"inst-cc-local",` +
+		`"usage":{"output_tokens":8192},"attempts":[{"model":"gpt-5.6-luna","instance_id":"inst-codex-local",` +
+		`"error":"instance inst-codex-local answered 500: reply is not the requested JSON"}]}`
 }
 
 // The response id and event count the stub page carries by default. The

@@ -128,6 +128,65 @@ func TestAFailedModelFallsBackToTheNextAndIsLogged(t *testing.T) {
 	}
 }
 
+func cutOffReply(request msg.OneShotRequest) msg.OneShotResponse {
+	return msg.OneShotResponse{StopReason: "max_tokens", Usage: msg.TokenUsage{OutputTokens: request.MaxTokens}}
+}
+
+func TestACutOffReplyFallsBackToTheNextModel(t *testing.T) {
+	router, logged := balancedRouter(t, func(instance *msg.Instance, request msg.OneShotRequest) (msg.OneShotResponse, error) {
+		if instance.ID == "inst-codex-local" {
+			return cutOffReply(request), nil
+		}
+		return answerText(instance, request)
+	})
+	request := balancedRequest()
+	request.MaxTokens = 300
+	response, err := router.RunRole(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Model != "claude-haiku-4-5-20251001" || response.Text != "from claude-haiku-4-5-20251001" {
+		t.Fatalf("a cut-off reply answered instead of the model after it: %+v", response)
+	}
+	if len(response.Attempts) != 1 || !strings.Contains(response.Attempts[0].Error, "cut off at the output cap") || !strings.Contains(response.Attempts[0].Error, "max_tokens=300") {
+		t.Errorf("attempts = %+v", response.Attempts)
+	}
+	if len(*logged) != 1 || !strings.Contains((*logged)[0], "cut off") {
+		t.Errorf("logged %q", *logged)
+	}
+}
+
+func TestWhenNoModelAnswersInFullTheCutOffReplyAnswers(t *testing.T) {
+	router, _ := balancedRouter(t, func(instance *msg.Instance, request msg.OneShotRequest) (msg.OneShotResponse, error) {
+		if instance.ID == "inst-codex-local" {
+			return msg.OneShotResponse{}, errors.New("exec codex -oneshot: exit status 1")
+		}
+		return cutOffReply(request), nil
+	})
+	request := balancedRequest()
+	request.MaxTokens = 8192
+	response, err := router.RunRole(context.Background(), request)
+	if err != nil {
+		t.Fatalf("a cut-off reply became a failure, so the caller cannot tell it from a broken call and retries forever: %v", err)
+	}
+	if response.StopReason != "max_tokens" || response.Model != "claude-haiku-4-5-20251001" || response.InstanceID != "inst-cc-local" {
+		t.Fatalf("response = %+v", response)
+	}
+	if len(response.Attempts) != 1 || response.Attempts[0].Model != "gpt-5.6-terra" || !strings.Contains(response.Attempts[0].Error, "exit status 1") {
+		t.Errorf("attempts = %+v, want only the codex failure", response.Attempts)
+	}
+}
+
+func TestACappedTextReplyWithTextIsStillAnAnswer(t *testing.T) {
+	router, _ := balancedRouter(t, func(instance *msg.Instance, request msg.OneShotRequest) (msg.OneShotResponse, error) {
+		return msg.OneShotResponse{StopReason: "max_tokens", Text: "partial words"}, nil
+	})
+	response, err := router.RunRole(context.Background(), balancedRequest())
+	if err != nil || response.Text != "partial words" || response.Model != "gpt-5.6-terra" {
+		t.Fatalf("response = %+v, %v", response, err)
+	}
+}
+
 func TestAModelWhoseSubscriptionIsFullIsSkipped(t *testing.T) {
 	var called []string
 	router, _ := balancedRouter(t, func(instance *msg.Instance, request msg.OneShotRequest) (msg.OneShotResponse, error) {

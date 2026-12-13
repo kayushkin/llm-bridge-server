@@ -33,6 +33,10 @@ func newFakePeopleDirectory() *fakePeopleDirectory {
 			"principal_000004": {Kind: "human", Disabled: true},
 			"principal_000005": {Kind: "contact"},
 			"principal_000006": {Kind: "human"},
+			"principal_000007": {Kind: "service", IsAdministrator: true},
+			"principal_000008": {Kind: "service", IsAdministrator: true},
+			"principal_000009": {Kind: "group"},
+			"principal_000010": {Kind: "service"},
 		},
 		grants:        map[string][][3]string{},
 		ticketVisible: map[string]map[string]bool{},
@@ -143,6 +147,116 @@ func TestAMailGrantOpensItsAccountAndNothingElse(t *testing.T) {
 	}
 }
 
+// A service principal is a worker program's own login. Mail lets it reach
+// the accounts it holds a grant on, as far as the grant goes, and nothing
+// else: its administrator flag opens nothing, a ticket shows it nothing, and
+// no grant lets it decide for a person.
+func TestAServicePrincipalReachesMailOnlyThroughItsGrants(t *testing.T) {
+	s, fake, ids := accessTestServer(t, true)
+	fake.set(func() {
+		fake.grants["principal_000008"] = [][3]string{
+			{"can_read_mail", "mail_account", "desk-a"},
+			{"can_import_mail", "mail_account", "desk-b"},
+		}
+		// A ticket that would show desk-b's first message to a person.
+		fake.ticketVisible["principal_000008"] = map[string]bool{"desk-b:" + ids["desk-b/0"]: true}
+		fake.ticketVisible["principal_000007"] = map[string]bool{"desk-b:" + ids["desk-b/0"]: true}
+		fake.ticketVisible["principal_000010"] = map[string]bool{"desk-b:" + ids["desk-b/0"]: true}
+	})
+	granted := as("principal_000008")
+	for path, want := range map[string]int{
+		"/api/messages/" + ids["desk-a/0"] + "/metadata?account=desk-a":         200,
+		"/api/messages/" + ids["desk-a/0"] + "/body?account=desk-a&format=text": 200,
+		"/api/messages?account=desk-a":                                          200,
+		"/api/folders?account=desk-a":                                           200,
+		"/api/accounts/desk-a":                                                  200,
+		"/api/accounts/desk-a/import-sources":                                   403,
+		"/api/accounts/desk-b/import-sources":                                   200,
+		"/api/search?q=pr%C3%BCfen":                                             403,
+		"/api/index/stats":                                                      403,
+		"/api/ticket-intake/messages?account=desk-a":                            403,
+		"/api/reply-drafts?card_id=c1":                                          403,
+		"/api/outbound":                                                         403,
+	} {
+		if w := serve(t, s, http.MethodGet, path, "", granted); w.Code != want {
+			t.Errorf("granted service GET %s: %d, want %d: %s", path, w.Code, want, w.Body)
+		}
+	}
+	if w := serve(t, s, http.MethodPost, "/api/accounts/desk-a/messages/import", twoExportedMessages, granted); w.Code != http.StatusForbidden {
+		t.Errorf("a service imported with only can_read_mail: %d, want 403", w.Code)
+	}
+	if w := serve(t, s, http.MethodPost, "/api/accounts/desk-b/messages/import", twoExportedMessages, granted); w.Code != http.StatusOK {
+		t.Errorf("a service with can_import_mail could not import: %d %s", w.Code, w.Body)
+	}
+	if w := serve(t, s, http.MethodGet, "/api/messages?account=desk-b", "", granted); w.Code != http.StatusOK {
+		t.Errorf("can_import_mail did not include reading for a service: %d", w.Code)
+	}
+	if w := serve(t, s, http.MethodPost, "/api/messages/"+ids["desk-b/0"]+"/perm-delete?account=desk-b", "", granted); w.Code != http.StatusForbidden {
+		t.Errorf("a service purged a message, a route for the internal service: %d, want 403", w.Code)
+	}
+	w := serve(t, s, http.MethodGet, "/api/accounts", "", granted)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"desk-a"`) || !strings.Contains(w.Body.String(), `"desk-b"`) {
+		t.Errorf("account list for a desk-a reader and desk-b importer: %d %s", w.Code, w.Body)
+	}
+	// Both accounts hold a body that reads the same, so the internal
+	// service's answer names both, and the filter is what keeps desk-b out.
+	for _, account := range []string{"desk-a", "desk-b"} {
+		if err := s.accounts.UpsertMessageBody(accounts.MessageBody{AccountID: account, ProviderID: account + "-invoice",
+			Subject: "Invoice overdue", BodyText: "Your invoice is overdue."}); err != nil {
+			t.Fatalf("index a body in %s: %v", account, err)
+		}
+	}
+	similar := `{"text":"invoice overdue"}`
+	if w := serve(t, s, http.MethodPost, "/api/search/similar", similar, nil); !strings.Contains(w.Body.String(), `"desk-a"`) || !strings.Contains(w.Body.String(), `"desk-b"`) {
+		t.Fatalf("the internal service's similar search should find both accounts, or this test proves nothing: %d %s", w.Code, w.Body)
+	}
+	fake.set(func() { fake.grants["principal_000010"] = [][3]string{{"can_read_mail", "mail_account", "desk-a"}} })
+	reader := as("principal_000010")
+	w = serve(t, s, http.MethodPost, "/api/search/similar", similar, reader)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"desk-a"`) || strings.Contains(w.Body.String(), `"desk-b"`) {
+		t.Errorf("similar search for a desk-a service: %d %s", w.Code, w.Body)
+	}
+	for path, want := range map[string]int{
+		"/api/messages/" + ids["desk-b/0"] + "/metadata?account=desk-b": 403,
+		"/api/messages?account=desk-b":                                  403,
+	} {
+		if w := serve(t, s, http.MethodGet, path, "", reader); w.Code != want {
+			t.Errorf("desk-a reader service GET %s: %d, want %d — a ticket must not open desk-b to it", path, w.Code, want)
+		}
+	}
+	before := fake.kanbanCalls
+	body := fmt.Sprintf(`{"refs":[{"locator":"desk-a:%s"},{"locator":"desk-b:%s"}]}`, ids["desk-a/0"], ids["desk-b/0"])
+	w = serve(t, s, http.MethodPost, "/api/messages/resolve", body, reader)
+	if !strings.Contains(w.Body.String(), `"found"`) || strings.Count(w.Body.String(), `"not_found"`) != 1 {
+		t.Errorf("resolve for a desk-a service: want desk-a found and desk-b not_found despite its ticket: %s", w.Body)
+	}
+	if fake.kanbanCalls != before {
+		t.Errorf("a service's read asked kanban-store about tickets %d times; a ticket shows a service nothing", fake.kanbanCalls-before)
+	}
+
+	// An administrator service with no grant reaches nothing at all.
+	bare := as("principal_000007")
+	for path, want := range map[string]int{
+		"/api/messages/" + ids["desk-a/0"] + "/metadata?account=desk-a": 403,
+		"/api/messages/" + ids["desk-b/0"] + "/metadata?account=desk-b": 403,
+		"/api/messages?account=desk-a":                                  403,
+		"/api/index/stats":                                              403,
+	} {
+		if w := serve(t, s, http.MethodGet, path, "", bare); w.Code != want {
+			t.Errorf("ungranted administrator service GET %s: %d, want %d: %s", path, w.Code, want, w.Body)
+		}
+	}
+	if w := serve(t, s, http.MethodPost, "/api/accounts/desk-a/messages/import", twoExportedMessages, bare); w.Code != http.StatusForbidden {
+		t.Errorf("an ungranted administrator service imported: %d, want 403", w.Code)
+	}
+	if w := serve(t, s, http.MethodGet, "/api/accounts", "", bare); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"desk-`) {
+		t.Errorf("account list for an ungranted service: %d %s", w.Code, w.Body)
+	}
+	if w := serve(t, s, http.MethodPost, "/api/search/similar", similar, bare); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"desk-`) {
+		t.Errorf("similar search for an ungranted service: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestImportIncludesRead(t *testing.T) {
 	s, fake, ids := accessTestServer(t, true)
 	fake.set(func() { fake.grants["principal_000001"] = [][3]string{{"can_import_mail", "mail_account", "desk-a"}} })
@@ -226,6 +340,7 @@ func TestRefusedPeopleAndUnreachableStores(t *testing.T) {
 		"principal_000003": 200, // administrator
 		"principal_000004": 403, // disabled
 		"principal_000005": 403, // a contact, not a person
+		"principal_000009": 403, // a group, not a person
 		"principal_999999": 403, // unknown
 		"not-a-principal":  403,
 	} {
