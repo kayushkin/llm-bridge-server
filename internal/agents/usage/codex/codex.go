@@ -7,7 +7,10 @@
 //
 // The answer covers every Codex client on the account — other machines, the IDE
 // extension, cloud tasks — which the local session logs this package used to
-// read could not see.
+// read could not see. It also carries the account's rate-limit reset credits:
+// resets of the limits OpenAI grants, which a person may use before the windows
+// reset by themselves. UseResetCredit uses one, through
+// `account/rateLimitResetCredit/consume`.
 package codex
 
 import (
@@ -19,6 +22,7 @@ import (
 	"fmt"
 	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -59,20 +63,54 @@ type rateLimitSnapshot struct {
 }
 
 type rateLimitsReadResult struct {
-	RateLimits *rateLimitSnapshot `json:"rateLimits"`
+	RateLimits            *rateLimitSnapshot   `json:"rateLimits"`
+	RateLimitResetCredits *resetCreditsSummary `json:"rateLimitResetCredits"`
 }
 
-// Reader asks a Codex CLI for the account's current limits.
-type Reader struct {
+// resetCreditsSummary is rateLimitResetCredits as `account/rateLimits/read`
+// returns it. Credits null means Codex sent only the count; an empty list means
+// it looked and found none available. The list may be shorter than the count.
+type resetCreditsSummary struct {
+	AvailableCount *int64        `json:"availableCount"`
+	Credits        []resetCredit `json:"credits"`
+}
+
+// resetCredit is one reset credit as Codex describes it. title, description
+// and expiresAt may be null.
+type resetCredit struct {
+	ID          string  `json:"id"`
+	ResetType   string  `json:"resetType"`
+	Status      string  `json:"status"`
+	GrantedAt   *int64  `json:"grantedAt"`
+	ExpiresAt   *int64  `json:"expiresAt"`
+	Title       *string `json:"title"`
+	Description *string `json:"description"`
+}
+
+// useResetCreditParams are the params of `account/rateLimitResetCredit/consume`.
+// The idempotency key names one attempt: sent again, Codex answers
+// alreadyRedeemed rather than use a second credit.
+type useResetCreditParams struct {
+	CreditID       string `json:"creditId"`
+	IdempotencyKey string `json:"idempotencyKey"`
+}
+
+type useResetCreditResult struct {
+	Outcome string `json:"outcome"`
+}
+
+// Client talks to a Codex CLI's app-server about the account: it reads the
+// limits and their reset credits, and uses a reset credit.
+type Client struct {
 	// Command is the resolved path of the codex executable.
 	Command string
 	// Timeout bounds one whole exchange, from starting the process to its exit.
 	Timeout time.Duration
 }
 
-// New resolves command (a path, or a name looked up on PATH) and returns a Reader
+// New resolves command (a path, or a name looked up on PATH) and returns a Client
 // for it. It fails when the executable cannot be found.
-func New(command string, timeout time.Duration) (*Reader, error) {
+func New(command string, timeout time.Duration) (*Client, error) {
 	if command == "" {
 		return nil, errors.New("codex command is empty")
 	}
@@ -80,17 +118,70 @@ func New(command string, timeout time.Duration) (*Reader, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve codex command %q: %w", command, err)
 	}
-	return &Reader{Command: resolved, Timeout: timeout}, nil
+	return &Client{Command: resolved, Timeout: timeout}, nil
 }
 
 // Read starts `codex app-server`, asks it for the account's rate limits and
 // returns them with the raw JSON-RPC result.
-func (r *Reader) Read(ctx context.Context) (*usage.ProviderLimits, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+func (c *Client) Read(ctx context.Context) (*usage.ProviderLimits, []byte, error) {
+	raw, err := c.call(ctx, methodReadRateLimits, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var result rateLimitsReadResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, nil, fmt.Errorf("decode %s result: %w", methodReadRateLimits, err)
+	}
+	if result.RateLimits == nil {
+		return nil, nil, fmt.Errorf("%s returned no rateLimits: %s", methodReadRateLimits, raw)
+	}
+	out, err := normalize(result.RateLimits, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	// A read with no summary carries no reset credits: Codex sent none.
+	if result.RateLimitResetCredits != nil {
+		if out.ResetCredits, err = normalizeResetCredits(*result.RateLimitResetCredits); err != nil {
+			return nil, nil, err
+		}
+	}
+	return out, raw, nil
+}
+
+// UseResetCredit asks Codex to use the reset credit creditID now, and returns
+// Codex's outcome word as it sent it: reset, nothingToReset, noCredit or
+// alreadyRedeemed. Send the same idempotencyKey to retry an attempt whose
+// answer never arrived, so that Codex cannot use a second credit for it.
+func (c *Client) UseResetCredit(ctx context.Context, creditID, idempotencyKey string) (string, error) {
+	if creditID == "" || idempotencyKey == "" {
+		return "", fmt.Errorf("a reset credit id and an idempotency key are both required (got %q and %q)", creditID, idempotencyKey)
+	}
+	params, err := json.Marshal(useResetCreditParams{CreditID: creditID, IdempotencyKey: idempotencyKey})
+	if err != nil {
+		return "", err
+	}
+	raw, err := c.call(ctx, methodUseResetCredit, params)
+	if err != nil {
+		return "", err
+	}
+	var result useResetCreditResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", fmt.Errorf("decode %s result: %w", methodUseResetCredit, err)
+	}
+	if result.Outcome == "" {
+		return "", fmt.Errorf("%s answered no outcome: %s", methodUseResetCredit, raw)
+	}
+	return result.Outcome, nil
+}
+
+// call starts `codex app-server`, sends it one request after the handshake and
+// returns the raw result.
+func (c *Client) call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 
 	// read-only sandbox and no approvals: this process only answers questions.
-	cmd := exec.CommandContext(ctx, r.Command, "-s", "read-only", "-a", "never", "app-server")
+	cmd := exec.CommandContext(ctx, c.Command, "-s", "read-only", "-a", "never", "app-server")
 	// The server's own secrets never reach a process it starts.
 	cmd.Env = childprocessenv.EnvironmentWithoutServerSecrets()
 	// The npm `codex` is a node wrapper around the native binary. Give the pair its
@@ -103,43 +194,34 @@ func (r *Reader) Read(ctx context.Context) (*usage.ProviderLimits, []byte, error
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, nil, fmt.Errorf("codex app-server stdin: %w", err)
+		return nil, fmt.Errorf("codex app-server stdin: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, fmt.Errorf("codex app-server stdout: %w", err)
+		return nil, fmt.Errorf("codex app-server stdout: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, nil, fmt.Errorf("start codex app-server: %w", err)
+		return nil, fmt.Errorf("start codex app-server: %w", err)
 	}
 
-	raw, exchangeErr := exchange(stdin, stdout)
+	raw, exchangeErr := exchange(stdin, stdout, method, params)
 	// Closing stdin is how a client says it is done; the server exits on EOF.
-	stdin.Close()
+	closeErr := stdin.Close()
 	waitErr := cmd.Wait()
 
 	if exchangeErr != nil {
 		if ctx.Err() != nil {
-			exchangeErr = fmt.Errorf("%w (timed out after %s)", exchangeErr, r.Timeout)
+			exchangeErr = fmt.Errorf("%w (timed out after %s)", exchangeErr, c.Timeout)
 		}
-		return nil, nil, fmt.Errorf("codex app-server: %w%s", exchangeErr, stderrSuffix(&stderr))
+		return nil, fmt.Errorf("codex app-server: %w%s", exchangeErr, stderrSuffix(&stderr))
 	}
 	if waitErr != nil {
-		return nil, nil, fmt.Errorf("codex app-server exited badly after answering: %w%s", waitErr, stderrSuffix(&stderr))
+		return nil, fmt.Errorf("codex app-server exited badly after answering %s: %w%s", method, waitErr, stderrSuffix(&stderr))
 	}
-
-	var result rateLimitsReadResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, nil, fmt.Errorf("decode account/rateLimits/read result: %w", err)
+	if closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+		return nil, fmt.Errorf("codex app-server: close stdin after answering %s: %w", method, closeErr)
 	}
-	if result.RateLimits == nil {
-		return nil, nil, fmt.Errorf("account/rateLimits/read returned no rateLimits: %s", raw)
-	}
-	out, err := normalize(result.RateLimits, time.Now())
-	if err != nil {
-		return nil, nil, err
-	}
-	return out, raw, nil
+	return raw, nil
 }
 
 // rpcMessage covers the three shapes the server writes: a response (id with
@@ -156,17 +238,38 @@ type rpcMessage struct {
 
 const (
 	initializeRequestID = 1
-	rateLimitsRequestID = 2
+	requestID           = 2
+
+	methodReadRateLimits = "account/rateLimits/read"
+	methodUseResetCredit = "account/rateLimitResetCredit/consume"
 )
 
-// exchange runs the handshake and the one request over newline-delimited
-// JSON-RPC, and returns the raw result of account/rateLimits/read.
-func exchange(stdin io.Writer, stdout io.Reader) (json.RawMessage, error) {
+// rpcRequest is one message this client writes: a request when ID is set, a
+// notification when it is not.
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      *int64          `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type initializeParams struct {
+	ClientInfo clientInfo `json:"clientInfo"`
+}
+
+type clientInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// exchange runs the handshake and one request over newline-delimited
+// JSON-RPC, and returns that request's raw result.
+func exchange(stdin io.Writer, stdout io.Reader, method string, params json.RawMessage) (json.RawMessage, error) {
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
-	send := func(message map[string]any) error {
-		message["jsonrpc"] = "2.0"
+	send := func(message rpcRequest) error {
+		message.JSONRPC = "2.0"
 		encoded, err := json.Marshal(message)
 		if err != nil {
 			return err
@@ -175,23 +278,25 @@ func exchange(stdin io.Writer, stdout io.Reader) (json.RawMessage, error) {
 		return err
 	}
 
-	if err := send(map[string]any{
-		"id":     initializeRequestID,
-		"method": "initialize",
-		"params": map[string]any{"clientInfo": map[string]any{"name": "usage-store", "version": "1"}},
-	}); err != nil {
+	initialize, err := json.Marshal(initializeParams{ClientInfo: clientInfo{Name: "usage-store", Version: "1"}})
+	if err != nil {
+		return nil, err
+	}
+	initializeID := int64(initializeRequestID)
+	if err := send(rpcRequest{ID: &initializeID, Method: "initialize", Params: initialize}); err != nil {
 		return nil, fmt.Errorf("send initialize: %w", err)
 	}
 	if _, err := awaitResponse(lines, initializeRequestID, "initialize"); err != nil {
 		return nil, err
 	}
-	if err := send(map[string]any{"method": "initialized"}); err != nil {
+	if err := send(rpcRequest{Method: "initialized"}); err != nil {
 		return nil, fmt.Errorf("send initialized: %w", err)
 	}
-	if err := send(map[string]any{"id": rateLimitsRequestID, "method": "account/rateLimits/read"}); err != nil {
-		return nil, fmt.Errorf("send account/rateLimits/read: %w", err)
+	id := int64(requestID)
+	if err := send(rpcRequest{ID: &id, Method: method, Params: params}); err != nil {
+		return nil, fmt.Errorf("send %s: %w", method, err)
 	}
-	return awaitResponse(lines, rateLimitsRequestID, "account/rateLimits/read")
+	return awaitResponse(lines, requestID, method)
 }
 
 // awaitResponse reads until the response to id arrives, skipping notifications.
@@ -281,4 +386,47 @@ func keyForWindow(minutes *int64, position string) string {
 	default:
 		return fmt.Sprintf("%dm", *minutes)
 	}
+}
+
+// normalizeResetCredits reads Codex's reset credits. A summary in a shape this
+// cannot read is an error naming the field, never a credit with a part left
+// out.
+func normalizeResetCredits(summary resetCreditsSummary) (*usage.ResetCredits, error) {
+	if summary.AvailableCount == nil {
+		return nil, errors.New("rateLimitResetCredits has no availableCount")
+	}
+	out := &usage.ResetCredits{AvailableCount: *summary.AvailableCount}
+	if summary.Credits == nil {
+		return out, nil
+	}
+	out.Credits = make([]usage.ResetCredit, 0, len(summary.Credits))
+	for index, credit := range summary.Credits {
+		switch {
+		case credit.ID == "":
+			return nil, fmt.Errorf("rateLimitResetCredits.credits[%d] has no id", index)
+		case credit.ResetType == "":
+			return nil, fmt.Errorf("rateLimitResetCredits.credits[%d] (%s) has no resetType", index, credit.ID)
+		case credit.Status == "":
+			return nil, fmt.Errorf("rateLimitResetCredits.credits[%d] (%s) has no status", index, credit.ID)
+		case credit.GrantedAt == nil:
+			return nil, fmt.Errorf("rateLimitResetCredits.credits[%d] (%s) has no grantedAt", index, credit.ID)
+		}
+		out.Credits = append(out.Credits, usage.ResetCredit{
+			ID:          credit.ID,
+			ResetType:   credit.ResetType,
+			Status:      credit.Status,
+			GrantedAt:   *credit.GrantedAt,
+			ExpiresAt:   credit.ExpiresAt,
+			Title:       stringOrEmpty(credit.Title),
+			Description: stringOrEmpty(credit.Description),
+		})
+	}
+	return out, nil
+}
+
+func stringOrEmpty(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
 }

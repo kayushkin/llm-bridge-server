@@ -167,6 +167,9 @@ func (s *Server) registerUsageAndEvalStoreRoutes() {
 	s.mux.HandleFunc("GET /usage/api/usage/spend/topups", s.usageStoreRoute())
 	s.mux.HandleFunc("POST /usage/api/usage/spend/topups", s.usageStoreRoute())
 	s.mux.HandleFunc("DELETE /usage/api/usage/spend/topups/{id}", s.usageStoreRoute())
+	s.mux.HandleFunc("GET /usage/api/usage/reset-credit-uses", s.usageStoreRoute())
+	s.mux.HandleFunc("POST /usage/api/usage/reset-credit-uses", s.usageStoreRoute())
+	s.mux.HandleFunc("POST /usage/api/usage/reset-credit-uses/{id}/retry", s.usageStoreRoute())
 	s.mux.HandleFunc("GET /usage/health", s.usageStoreRoute())
 
 	s.mux.HandleFunc("GET /evaluations/health", s.evalStoreRoute())

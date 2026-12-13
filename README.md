@@ -1636,6 +1636,9 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/usage/api/usage/limits/watch` | The usage page is open: read limits on the watched interval for a while. 204 | operator |
 | `GET` | `/usage/api/usage/limits/{provider}` | One provider's latest limits snapshot; 404 when it has none | operator |
 | `GET` | `/usage/api/usage/limits/{provider}/history` | One provider's snapshot rows, oldest first: `window`, `since`, `until`, `limit` | operator |
+| `GET` | `/usage/api/usage/reset-credit-uses` | A provider's tries to use a reset credit, newest first: who asked, the key sent and the provider's outcome (`?provider=codex&limit=`, 20 by default, at most 200) | operator |
+| `POST` | `/usage/api/usage/reset-credit-uses` | A person uses one of Codex's reset credits now, for good: `{"provider":"codex","credit_id"}`; answers the try with Codex's own outcome and its limits read again. 403 `person_required` for an agent or the internal service, 409 `reset_credit_not_available` for a credit the latest reading does not offer, 502 `reset_credit_use_unanswered` with the try when Codex did not answer | operator |
+| `POST` | `/usage/api/usage/reset-credit-uses/{id}/retry` | A person asks Codex again about a try that got no answer, with that try's idempotency key, so no second credit is used. 409 `reset_credit_use_not_retryable` for an answered try or one already retried | operator |
 | `GET` | `/usage/api/usage/spend/keys` | Each account's API keys with their 24h, 7d and 30d spend, top-ups and remaining credit | operator |
 | `GET` | `/usage/api/usage/spend/keys/{provider}/{api_key_id}/raw` | The provider's last answer about one key, as it came | operator |
 | `POST` | `/usage/api/usage/spend/refresh` | Read `?provider=anthropic` per-key spend now | operator |

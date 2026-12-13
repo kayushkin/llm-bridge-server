@@ -2323,6 +2323,35 @@
 .bu-limit-track { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .bu-limit-fill { height: 100%; border-radius: 3px; transition: width 0.3s, background 0.3s; }
 .bu-limit-reset { display: block; font-size: 1em; color: var(--text-muted); margin-top: 6px; }
+/* Reset credits in a provider's limits card (components/ResetCredits.tsx). */
+.bu-reset-credits { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.bu-reset-credits-header { font-size: 0.9em; font-weight: 600; }
+.bu-reset-credit { display: flex; flex-direction: column; gap: 2px; }
+.bu-reset-credit-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.bu-reset-credit-name { font-size: 0.9em; font-weight: 600; }
+.bu-reset-credit-expiry { font-size: 0.9em; color: var(--text-muted); }
+.bu-reset-credit-status { font-size: 0.85em; color: var(--text-dim); }
+.bu-reset-credit-detail { font-size: 0.8em; color: var(--text-dim); }
+.bu-reset-credits button {
+  font: inherit; font-size: 0.85em; padding: 3px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-surface); color: inherit;
+}
+.bu-reset-credits button:disabled { opacity: 0.5; cursor: default; }
+.bu-reset-credit-confirm {
+  margin-top: 4px; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid #ef5350; font-size: 0.9em;
+}
+.bu-reset-credit-confirm p { margin: 0 0 8px; }
+.bu-reset-credit-actions { display: flex; gap: 8px; }
+.bu-reset-credits .bu-reset-credit-danger { border-color: #ef5350; color: #ef5350; font-weight: 600; }
+.bu-reset-credit-result { font-size: 0.9em; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.bu-reset-credit-result-failed { color: #ef4444; }
+.bu-reset-credit-outcome { font-size: 0.95em; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); }
+.bu-reset-credit-unanswered { font-size: 0.9em; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.bu-reset-credit-uses { font-size: 0.85em; }
+.bu-reset-credit-uses summary { cursor: pointer; color: var(--text-muted); }
+.bu-reset-credit-uses ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.bu-reset-credit-uses li { display: flex; flex-direction: column; }
 
 /* ===== BridgeSettings ===== */
 .bset-container { max-width: 800px; }

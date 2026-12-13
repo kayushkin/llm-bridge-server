@@ -38,6 +38,29 @@ export interface ProviderLimits {
   snapshot_at: number
   source: string
   stale_after?: number
+  /** What the reading said about resets of the limits a person may use
+   *  early (Codex's reset credits); absent when it said nothing. */
+  reset_credits?: ResetCredits
+}
+
+/** A reading's reset credits. `credits` is null when the provider sent only
+ *  the count, and may hold fewer than `available_count`. */
+export interface ResetCredits {
+  available_count: number
+  credits: ResetCredit[] | null
+}
+
+/** One reset credit as the provider describes it. `id` is the provider's own
+ *  id, the one a use names; `title` and `description` are display text. Times
+ *  are unix seconds; no `expires_at` means it does not expire. */
+export interface ResetCredit {
+  id: string
+  reset_type: string
+  status: string
+  granted_at: number
+  expires_at?: number
+  title?: string
+  description?: string
 }
 
 /** usage-store's answer, by provider. A provider it has never read is null. */
@@ -81,13 +104,14 @@ export function formatSpan(diffMs: number): string {
   return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`
 }
 
-/** A reset time as its weekday, date and clock time in the reader's own time
- *  zone, `Mon Dec 14, 12:00 PM`. `timeZone` is for tests; the page leaves it
- *  to the browser. */
-export function formatResetTime(resetsAtSeconds: number, timeZone?: string): string {
+/** A time as its weekday, date and clock time in the reader's own time zone,
+ *  `Mon Dec 14, 12:00 PM`: when a window resets, or when a reset credit was
+ *  granted or expires. `timeZone` is for tests; the page leaves it to the
+ *  browser. */
+export function formatLocalDateTime(unixSeconds: number, timeZone?: string): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone,
-  }).formatToParts(new Date(resetsAtSeconds * 1000))
+  }).formatToParts(new Date(unixSeconds * 1000))
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === type)?.value ?? ''
   return `${part('weekday')} ${part('month')} ${part('day')}, ${part('hour')}:${part('minute')} ${part('dayPeriod')}`
 }
@@ -106,7 +130,7 @@ export function limitResetText(
     const percent = Math.min(window.used_percent, 100).toFixed(0)
     return `reset ${formatSpan(-untilResetMs)} ago (was ${percent}%); no snapshot since`
   }
-  return `resets ${formatResetTime(window.resets_at, timeZone)} · in ${formatSpan(untilResetMs)}`
+  return `resets ${formatLocalDateTime(window.resets_at, timeZone)} · in ${formatSpan(untilResetMs)}`
 }
 
 /** Whether the snapshot is too old to say anything about now. */

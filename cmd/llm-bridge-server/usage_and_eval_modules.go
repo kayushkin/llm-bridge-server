@@ -86,6 +86,16 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 	}
 
 	usageStore := usage.New(usageDB)
+	// Only this process asks a provider to use a reset credit, so a try still
+	// running now was cut off by the restart; it is marked so a person can
+	// retry it with the same key.
+	interruptedResetCreditUses, err := usageStore.InterruptRunningResetCreditUses()
+	if err != nil {
+		return fail(fmt.Errorf("usage-store: mark the reset credit uses a restart cut off: %w", err))
+	}
+	if interruptedResetCreditUses > 0 {
+		log.Printf("usage-store: ERROR: %d tries to use a reset credit were running when the server stopped; each is marked interrupted, and the Usage page offers its retry", interruptedResetCreditUses)
+	}
 	idleInterval := settings.Duration(config.SettingUsageLimitsRefreshIdleInterval)
 	watchedInterval := settings.Duration(config.SettingUsageLimitsRefreshWatchedInterval)
 	watcherExpiry := settings.Duration(config.SettingUsageLimitsRefreshWatcherExpiry)
@@ -97,12 +107,12 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 	}
 
 	anthropicLimits := anthropic.New()
-	var codexLimits *codex.Reader
+	var codexClient *codex.Client
 	if command := settings.String(config.SettingUsageCodexCommand); command == "" {
 		log.Printf("usage-store: codex limits are off: %s is not set", config.SettingUsageCodexCommand)
-	} else if codexLimits, err = codex.New(command, settings.Duration(config.SettingUsageCodexTimeout)); err != nil {
+	} else if codexClient, err = codex.New(command, settings.Duration(config.SettingUsageCodexTimeout)); err != nil {
 		log.Printf("usage-store: ERROR: codex limits are off: %v", err)
-		codexLimits = nil
+		codexClient = nil
 	}
 	var devinLimits *devin.Reader
 	if directory := settings.String(config.SettingUsageDevinStatusDirectory); directory == "" {
@@ -114,8 +124,8 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 		Name:  "anthropic",
 		Fetch: func(context.Context) (*usage.ProviderLimits, []byte, error) { return anthropicLimits.Fetch() },
 	}}
-	if codexLimits != nil {
-		providers = append(providers, limitsrefresh.Provider{Name: "codex", Fetch: codexLimits.Read})
+	if codexClient != nil {
+		providers = append(providers, limitsrefresh.Provider{Name: "codex", Fetch: codexClient.Read})
 	}
 	if devinLimits != nil {
 		providers = append(providers, limitsrefresh.Provider{Name: "devin",
@@ -150,12 +160,12 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 		}
 	}
 
-	usageHandlers := usagestorehttpapi.New(usageStore, modelStoreTokenUsage{models: models}, anthropicLimits, codexLimits, devinLimits, limitsRefresher,
+	usageHandlers := usagestorehttpapi.New(usageStore, modelStoreTokenUsage{models: models}, anthropicLimits, codexClient, devinLimits, limitsRefresher,
 		time.Duration(limitsStaleAfterIdleIntervals)*idleInterval, collectors)
 	srv.EnableUsage(usageHandlers)
 	go limitsRefresher.Run(loops, limitsRefreshCheckEvery, func() bool { return settings.Boolean(config.SettingUsageLimitsRefreshEnabled) })
 	log.Printf("usage-store: reading limits every %s, every %s while the usage page is open, while %s is on (now %t; codex: %t, devin: %t)",
-		idleInterval, watchedInterval, config.SettingUsageLimitsRefreshEnabled, settings.Boolean(config.SettingUsageLimitsRefreshEnabled), codexLimits != nil, devinLimits != nil)
+		idleInterval, watchedInterval, config.SettingUsageLimitsRefreshEnabled, settings.Boolean(config.SettingUsageLimitsRefreshEnabled), codexClient != nil, devinLimits != nil)
 	if collectors.Anthropic != nil {
 		go spendrefresh.Run(loops, usageStore, usageHandlers, collectors.Anthropic, spendInterval,
 			func() bool { return settings.Boolean(config.SettingUsageSpendRefreshEnabled) })

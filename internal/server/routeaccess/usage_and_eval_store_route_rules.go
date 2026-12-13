@@ -25,6 +25,9 @@ var UsageAndEvalStoreRouteAccessRules = map[string]RouteAccessRule{
 	"GET /usage/api/usage/spend/topups":                           usageStoreRouteRule,
 	"POST /usage/api/usage/spend/topups":                          usageStoreRouteRule,
 	"DELETE /usage/api/usage/spend/topups/{id}":                   usageStoreRouteRule,
+	"GET /usage/api/usage/reset-credit-uses":                      usageStoreRouteRule,
+	"POST /usage/api/usage/reset-credit-uses":                     usageStoreRouteRule,
+	"POST /usage/api/usage/reset-credit-uses/{id}/retry":          usageStoreRouteRule,
 	"GET /usage/health":                                           usageStoreRouteRule,
 
 	"GET /evaluations/health":                               evalStoreRouteRule,
@@ -73,6 +76,9 @@ var usageAndEvalStoreRouteDescriptions = map[string]routeDescription{
 	"GET /usage/api/usage/spend/topups":                           {routeGroupUsageStore, "A provider's top-ups, earliest first: `?provider=`"},
 	"POST /usage/api/usage/spend/topups":                          {routeGroupUsageStore, "Record credit bought: `{\"provider\",\"amount_usd\",\"occurred_at\"|\"occurred_at_str\",\"note\"}`"},
 	"DELETE /usage/api/usage/spend/topups/{id}":                   {routeGroupUsageStore, "Delete one top-up. 204"},
+	"GET /usage/api/usage/reset-credit-uses":                      {routeGroupUsageStore, "A provider's tries to use a reset credit, newest first: who asked, the key sent and the provider's outcome (`?provider=codex&limit=`, 20 by default, at most 200)"},
+	"POST /usage/api/usage/reset-credit-uses":                     {routeGroupUsageStore, "A person uses one of Codex's reset credits now, for good: `{\"provider\":\"codex\",\"credit_id\"}`; answers the try with Codex's own outcome and its limits read again. 403 `person_required` for an agent or the internal service, 409 `reset_credit_not_available` for a credit the latest reading does not offer, 502 `reset_credit_use_unanswered` with the try when Codex did not answer"},
+	"POST /usage/api/usage/reset-credit-uses/{id}/retry":          {routeGroupUsageStore, "A person asks Codex again about a try that got no answer, with that try's idempotency key, so no second credit is used. 409 `reset_credit_use_not_retryable` for an answered try or one already retried"},
 	"GET /usage/health":                                           {routeGroupUsageStore, "`{\"status\":\"ok\"}`"},
 
 	"GET /evaluations/health":                               {routeGroupEvalStore, "Counts of each record"},

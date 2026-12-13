@@ -34,6 +34,7 @@ import {
   type UsageCost,
 } from '../usageCost'
 import { fetchServiceSettings, putServiceSetting } from '../serviceSettings'
+import { ResetCreditsPanel } from './ResetCredits'
 
 // One session's row on this page: what it did inside the chosen window, from
 // its row of GET /sessions/aggregates?since= (msg.SessionAggregate). `tokens`
@@ -783,7 +784,7 @@ export function BridgeUsage() {
             if (!p) return null
             const stale = limitsAreStale(p, Date.now() / 1000)
             const windowEntries = Object.entries(p.windows).filter(([, w]) => w.used_percent > 0 || w.resets_at != null || w.limit != null)
-            if (windowEntries.length === 0) return null
+            if (windowEntries.length === 0 && !p.reset_credits) return null
             return (
               <div key={provider} className="bu-limits-provider">
                 <div className="bu-limits-header">
@@ -796,6 +797,14 @@ export function BridgeUsage() {
                     <LimitBar key={key} label={limitWindowLabel(key, win)} win={win} />
                   ))}
                 </div>
+                {p.reset_credits && (
+                  <ResetCreditsPanel
+                    provider={provider}
+                    providerLabel={PROVIDER_LABELS[provider] ?? provider}
+                    credits={p.reset_credits}
+                    onLimitsRead={readLimits => setLimits(current => ({ ...current, [provider]: readLimits }))}
+                  />
+                )}
               </div>
             )
           })}

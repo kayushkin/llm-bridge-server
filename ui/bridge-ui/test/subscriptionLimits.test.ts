@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { HarnessInfo, Instance, MachineHarnesses } from '@kayushkin/llm-bridge-types'
 import { newSessionHarnessRows } from '../src/newSessionMenu'
 import {
-  formatResetTime,
+  formatLocalDateTime,
   harnessSubscriptionUse,
   limitResetText,
   subscriptionUseDescription,
@@ -154,8 +154,8 @@ describe("the Usage page's reset line", () => {
   const pacific = 'America/Los_Angeles'
 
   it('names the weekday, date and clock time in the given time zone', () => {
-    expect(formatResetTime(resetsAt, pacific)).toBe('Mon Dec 14, 12:00 PM')
-    expect(formatResetTime(resetsAt, 'UTC')).toBe('Mon Dec 14, 8:00 PM')
+    expect(formatLocalDateTime(resetsAt, pacific)).toBe('Mon Dec 14, 12:00 PM')
+    expect(formatLocalDateTime(resetsAt, 'UTC')).toBe('Mon Dec 14, 8:00 PM')
   })
 
   it('says when the window resets and how long until then', () => {

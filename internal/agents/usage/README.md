@@ -26,8 +26,11 @@ standalone usage-store's SQLite file into the module, keeping every id.
   leave it out of their gate. An entry of a shape it does not know (a surface
   scope, no percent, an unreadable reset time) fails the read and names it.
 - `codex`: starts `codex app-server` (the Codex CLI's JSON-RPC interface) for
-  each read and asks it `account/rateLimits/read`. The CLI holds and refreshes
-  its own login, so usage-store holds no OpenAI token.
+  each call: `account/rateLimits/read` for the limits and the account's reset
+  credits, and `account/rateLimitResetCredit/consume` to use one. The CLI holds
+  and refreshes its own login, so usage-store holds no OpenAI token.
+  `codextest` stands in for the app-server in tests, so no test asks a real
+  account anything.
 - `devin`: reads the billing cycle's ACUs used and the ACU limit from the
   account status the Devin CLI caches each time it starts a session
   (`user_status.*.bin` in `usage.devin_status_directory`). Devin answers the
@@ -58,7 +61,45 @@ standalone usage-store's SQLite file into the module, keeping every id.
 | POST | `/api/usage/spend/refresh?provider=anthropic` | Read per-key spend now |
 | GET · POST | `/api/usage/spend/topups` | List (`?provider=`) or record credit bought |
 | DELETE | `/api/usage/spend/topups/{id}` | Delete one top-up |
+| GET | `/api/usage/reset-credit-uses?provider=codex&limit=` | Tries to use a reset credit, newest first (20 by default, at most 200) |
+| POST | `/api/usage/reset-credit-uses` | A person uses one of Codex's reset credits: `{"provider":"codex","credit_id"}` |
+| POST | `/api/usage/reset-credit-uses/{id}/retry` | Ask Codex again about a try that got no answer, with its key |
 | GET | `/health` | Liveness |
+
+## Reset credits
+
+Codex grants resets of its limits, which a person may use before the windows
+reset by themselves. Each read of Codex's limits keeps what Codex said about
+them beside the windows, sharing the reading's `snapshot_at`
+(`reset_credit_snapshots`, `reset_credit_snapshot_credits`), and the limits
+answer carries it as `reset_credits`: `available_count`, and `credits`, each
+with Codex's own `id`, `reset_type`, `status`, `granted_at`, `expires_at`,
+`title` and `description`. `credits` is null when Codex sent only the count,
+and may hold fewer than the count. A reading that said nothing about them has
+no `reset_credits`. Anthropic's usage answer has no such field (checked
+2026-12-13).
+
+Using one is for good, so:
+
+- **Only a person under their own sign-in may**: the internal service acting
+  as nobody, a session's agent (session agent token or posting token) and a
+  connected server are 403 `person_required`.
+- **Only a credit the latest reading lists as `available`**: anything else is
+  409 `reset_credit_not_available`, saying what that reading says.
+- **Every try is recorded before Codex is asked** (`reset_credit_uses`): who
+  asked, when, the credit, and a new idempotency key, then Codex's own outcome
+  word (`reset`, `nothingToReset`, `noCredit`, `alreadyRedeemed`), or why no
+  answer came. One try runs at a time for a provider (409
+  `reset_credit_use_running`). Codex is asked even when the page that asked
+  closes.
+- **A try with no answer may have used the credit**, so it is never started
+  afresh: the retry route sends the same key, and Codex answers
+  `alreadyRedeemed` if the first try went through. A try is retried once; its
+  retry can be retried in turn. A try still running when the server starts was
+  cut off by the restart and is marked `interrupted`, with the same retry.
+- After an answer, Codex's limits are read again and kept, and the answer
+  carries them; a failed read is `limits_read_error`, and the try's record
+  stands.
 
 ## Settings and background reads
 

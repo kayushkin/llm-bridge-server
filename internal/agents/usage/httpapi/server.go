@@ -25,7 +25,7 @@ type Server struct {
 	store          *usage.Store
 	tokenUsage     TokenUsageReader
 	anthropic      *anthropic.Collector
-	codex          *codex.Reader
+	codex          *codex.Client
 	devin          *devin.Reader
 	limitsWatch    LimitsWatch
 	limitsStaleAge time.Duration
@@ -71,7 +71,7 @@ type SpendCollectors struct {
 // New builds the server. limitsStaleAge is how old a limits snapshot may be
 // before responses mark it stale. cx is nil when codex limits are off, and
 // devinReader when Devin's are.
-func New(s *usage.Store, tokenUsage TokenUsageReader, ant *anthropic.Collector, cx *codex.Reader, devinReader *devin.Reader, limitsWatch LimitsWatch, limitsStaleAge time.Duration, sc SpendCollectors) *Server {
+func New(s *usage.Store, tokenUsage TokenUsageReader, ant *anthropic.Collector, cx *codex.Client, devinReader *devin.Reader, limitsWatch LimitsWatch, limitsStaleAge time.Duration, sc SpendCollectors) *Server {
 	srv := &Server{
 		store:          s,
 		tokenUsage:     tokenUsage,
@@ -117,6 +117,9 @@ var RoutePatterns = []string{
 	"GET /api/usage/spend/topups",
 	"POST /api/usage/spend/topups",
 	"DELETE /api/usage/spend/topups/{id}",
+	"GET /api/usage/reset-credit-uses",
+	"POST /api/usage/reset-credit-uses",
+	"POST /api/usage/reset-credit-uses/{id}/retry",
 	"GET /health",
 }
 
@@ -133,6 +136,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/usage/spend/topups", s.handleListTopups)
 	s.mux.HandleFunc("POST /api/usage/spend/topups", s.handleAddTopup)
 	s.mux.HandleFunc("DELETE /api/usage/spend/topups/{id}", s.handleDeleteTopup)
+	s.mux.HandleFunc("GET /api/usage/reset-credit-uses", s.handleListResetCreditUses)
+	s.mux.HandleFunc("POST /api/usage/reset-credit-uses", s.handleUseResetCredit)
+	s.mux.HandleFunc("POST /api/usage/reset-credit-uses/{id}/retry", s.handleRetryResetCreditUse)
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 }
 

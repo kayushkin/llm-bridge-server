@@ -19,7 +19,7 @@ const recordedServerOutput = `{"id":1,"result":{"userAgent":"usage-store/0.147.0
 
 func TestExchangeSkipsNotificationsAndReturnsTheRateLimitsResult(t *testing.T) {
 	var sent bytes.Buffer
-	raw, err := exchange(&sent, strings.NewReader(recordedServerOutput))
+	raw, err := exchange(&sent, strings.NewReader(recordedServerOutput), methodReadRateLimits, nil)
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}
@@ -37,14 +37,14 @@ func TestExchangeSurfacesARPCError(t *testing.T) {
 	output := `{"id":1,"result":{}}
 {"id":2,"error":{"code":-32600,"message":"not logged in"}}
 `
-	_, err := exchange(io.Discard, strings.NewReader(output))
+	_, err := exchange(io.Discard, strings.NewReader(output), methodReadRateLimits, nil)
 	if err == nil || !strings.Contains(err.Error(), "not logged in") {
 		t.Fatalf("err = %v, want the server's error message", err)
 	}
 }
 
 func TestExchangeFailsWhenOutputEndsEarly(t *testing.T) {
-	_, err := exchange(io.Discard, strings.NewReader(`{"id":1,"result":{}}`+"\n"))
+	_, err := exchange(io.Discard, strings.NewReader(`{"id":1,"result":{}}`+"\n"), methodReadRateLimits, nil)
 	if err == nil || !strings.Contains(err.Error(), "ended before") {
 		t.Fatalf("err = %v, want an early-end error", err)
 	}

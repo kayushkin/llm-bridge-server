@@ -48,6 +48,7 @@ import { initialSessionDeeplinkState, readSessionDeeplink, writeSessionParam } f
 import { readAgentPrompt, stripAgentPrompt, writeAgentPrompt, suggestAgentPrompt } from '../src/agentPrompt.ts'
 import { dispatchAgentOnCard } from '../src/agentDispatch.ts'
 import { BridgeContext, DEFAULT_BRIDGE_ROUTES } from '../src/context.ts'
+import { ResetCreditsPanel } from '../src/components/ResetCredits.tsx'
 import { PeerMessageCard, approvalWayPoll } from '../src/components/PeerMessageCards.tsx'
 import { BridgeConformance } from '../src/components/BridgeConformance.tsx'
 import { applySessionAggregates, sessionTokenTotalsAreMissing } from '../src/components/BridgeSessions.tsx'
@@ -2664,6 +2665,28 @@ function backgroundWorkChecks() {
   const noModels = row(TIDY_SESSIONS, { modelsBasePath: '' })
   check('a host without model-store gets no link to a Models page it cannot show', !noModels.includes('href="/models"'), noModels)
 }
+
+// The reset credits panel in a provider's Usage card: the count, each
+// credit's name and expiry, and a Use button that opens a confirmation (the
+// confirmation itself is state, which a static render does not reach).
+function resetCreditsChecks() {
+  console.log('\nreset credits panel')
+  const expiresAt = Math.floor(Date.now() / 1000) + 12 * 86400
+  const panel = credits => renderToStaticMarkup(
+    h(BridgeContext.Provider, { value: { fetch: async () => ({ ok: true, status: 200, text: async () => '[]' }), basePath: '/api/bridge', usageBasePath: '/api/bridge/usage/api/usage', routes: DEFAULT_BRIDGE_ROUTES } },
+      h(ResetCreditsPanel, { provider: 'codex', providerLabel: 'Codex', credits, onLimitsRead: () => {} })))
+  const one = panel({ available_count: 1, credits: [{ id: 'credit_made_up_1', reset_type: 'codexRateLimits', status: 'available', granted_at: expiresAt - 30 * 86400, expires_at: expiresAt, title: 'Full reset', description: 'Resets your usage limits.' }] })
+  check('an available credit shows the count, its title, its description, its expiry and a Use button, with no confirmation open',
+    one.includes('>1 reset available<') && one.includes('>Full reset<') && one.includes('Resets your usage limits.') &&
+      /expires [^<]* · in 1[12]d/.test(one) && one.includes('>Use…</button>') && !one.includes('bu-reset-credit-confirm') && !one.includes('Use it now'), one)
+  const redeemed = panel({ available_count: 0, credits: [{ id: 'r', reset_type: 'codexRateLimits', status: 'redeemed', granted_at: expiresAt - 86400 }] })
+  check('a credit that is not available shows its status and no Use button',
+    redeemed.includes('>No resets available<') && redeemed.includes('>redeemed<') && !redeemed.includes('Use…') && redeemed.includes('>Reset (codexRateLimits)<'), redeemed)
+  const countOnly = panel({ available_count: 2, credits: null })
+  check('a count with no list says so and offers nothing to press',
+    countOnly.includes('2 resets available; Codex did not say which') && !countOnly.includes('<button'), countOnly)
+}
+resetCreditsChecks()
 
 agentDispatchChecks().then(sharedPollChecks).then(bridgePrefsChecks).then(peerMessageCardChecks).then(machinesChecks).then(backgroundWorkChecks).then(
   () => {

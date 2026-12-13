@@ -2,6 +2,7 @@ package usage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -53,6 +54,50 @@ type ProviderLimits struct {
 	SnapshotAt int64                   `json:"snapshot_at"`           // unix seconds
 	Source     string                  `json:"source"`                // "api", "app-server"
 	StaleAfter *int64                  `json:"stale_after,omitempty"` // unix seconds when the snapshot becomes stale; set by the server, not stored
+	// ResetCredits is what the reading said about resets of the limits a
+	// person may use early; nil when the provider said nothing about them.
+	ResetCredits *ResetCredits `json:"reset_credits,omitempty"`
+}
+
+// ResetCredits is what one reading said about the resets of a subscription's
+// limits the provider granted (Codex's rate-limit reset credits).
+// AvailableCount is the provider's count. Credits is the available credits it
+// described, nil when it sent only the count; the provider may cap the list,
+// so it can hold fewer than AvailableCount.
+type ResetCredits struct {
+	AvailableCount int64         `json:"available_count"`
+	Credits        []ResetCredit `json:"credits"`
+}
+
+// ResetCredit is one reset credit as the provider describes it. ID is the
+// provider's own id, the one a use names. Title and Description are its
+// display text, empty when it sent none; ExpiresAt is nil for a credit that
+// does not expire. Times are unix seconds.
+type ResetCredit struct {
+	ID          string `json:"id"`
+	ResetType   string `json:"reset_type"`
+	Status      string `json:"status"`
+	GrantedAt   int64  `json:"granted_at"`
+	ExpiresAt   *int64 `json:"expires_at,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// ResetCreditStatusAvailable is the status of a credit that may be used.
+const ResetCreditStatusAvailable = "available"
+
+// AvailableResetCredit returns the credit with the provider's id creditID
+// when the snapshot lists it as available.
+func (p *ProviderLimits) AvailableResetCredit(creditID string) (ResetCredit, bool) {
+	if p == nil || p.ResetCredits == nil {
+		return ResetCredit{}, false
+	}
+	for _, credit := range p.ResetCredits.Credits {
+		if credit.ID == creditID && credit.Status == ResetCreditStatusAvailable {
+			return credit, true
+		}
+	}
+	return ResetCredit{}, false
 }
 
 // IsStale returns true if StaleAfter is set and in the past.
@@ -112,7 +157,84 @@ func (s *Store) SaveLimits(p ProviderLimits, rawJSON []byte) error {
 			return err
 		}
 	}
+	if p.ResetCredits != nil {
+		if err := saveResetCredits(tx, p.Provider, p.SnapshotAt, *p.ResetCredits); err != nil {
+			return fmt.Errorf("save the reset credits of %s at %d: %w", p.Provider, p.SnapshotAt, err)
+		}
+	}
 	return tx.Commit()
+}
+
+// saveResetCredits keeps one reading's reset credits. A second reading saved
+// in the same second replaces the first's, as its windows join the first's
+// rows.
+func saveResetCredits(tx *sql.Tx, provider string, snapshotAt int64, credits ResetCredits) error {
+	if _, err := tx.Exec(`DELETE FROM reset_credit_snapshots WHERE provider = $1 AND snapshot_at = $2`, provider, snapshotAt); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO reset_credit_snapshots (provider, snapshot_at, available_count, credits_listed)
+		VALUES ($1, $2, $3, $4)
+	`, provider, snapshotAt, credits.AvailableCount, credits.Credits != nil); err != nil {
+		return err
+	}
+	for position, credit := range credits.Credits {
+		if _, err := tx.Exec(`
+			INSERT INTO reset_credit_snapshot_credits
+				(provider, snapshot_at, position, credit_id, reset_type, status, granted_at, expires_at, title, description)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		`, provider, snapshotAt, position, credit.ID, credit.ResetType, credit.Status, credit.GrantedAt, credit.ExpiresAt,
+			credit.Title, credit.Description); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resetCreditsAt reads the reset credits a provider's reading at snapshotAt
+// kept, and false when that reading said nothing about them.
+func (s *Store) resetCreditsAt(provider string, snapshotAt int64) (*ResetCredits, bool, error) {
+	var (
+		availableCount int64
+		creditsListed  bool
+	)
+	err := s.db.QueryRow(`
+		SELECT available_count, credits_listed FROM reset_credit_snapshots WHERE provider = $1 AND snapshot_at = $2
+	`, provider, snapshotAt).Scan(&availableCount, &creditsListed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	out := &ResetCredits{AvailableCount: availableCount}
+	if !creditsListed {
+		return out, true, nil
+	}
+	rows, err := s.db.Query(`
+		SELECT credit_id, reset_type, status, granted_at, expires_at, title, description
+		FROM reset_credit_snapshot_credits WHERE provider = $1 AND snapshot_at = $2 ORDER BY position
+	`, provider, snapshotAt)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out.Credits = []ResetCredit{}
+	for rows.Next() {
+		var (
+			credit    ResetCredit
+			expiresAt sql.NullInt64
+		)
+		if err := rows.Scan(&credit.ID, &credit.ResetType, &credit.Status, &credit.GrantedAt, &expiresAt,
+			&credit.Title, &credit.Description); err != nil {
+			return nil, false, err
+		}
+		if expiresAt.Valid {
+			credit.ExpiresAt = &expiresAt.Int64
+		}
+		out.Credits = append(out.Credits, credit)
+	}
+	return out, true, rows.Err()
 }
 
 // LatestLimits returns the most recent snapshot for a provider, reconstructed across all windows.
@@ -183,7 +305,17 @@ func (s *Store) LatestLimits(provider string) (*ProviderLimits, error) {
 		}
 		out.Source = source
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	credits, found, err := s.resetCreditsAt(provider, snapAt)
+	if err != nil {
+		return nil, fmt.Errorf("reset credits of %s at %d: %w", provider, snapAt, err)
+	}
+	if found {
+		out.ResetCredits = credits
+	}
+	return out, nil
 }
 
 // LimitHistoryFilter scopes a history query.
