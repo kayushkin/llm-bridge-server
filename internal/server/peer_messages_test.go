@@ -113,6 +113,9 @@ func TestARequestWaitsForApprovalStartsAFramedSessionAndReportsBack(t *testing.T
 	if err != nil || session.Origin != peers.PeerMessageOrigin {
 		t.Fatalf("session %s = %+v, %v, want one started with origin %s", approved.SessionID, session, err, peers.PeerMessageOrigin)
 	}
+	if session.PrincipalID != administratorTestPrincipalID {
+		t.Fatalf("the approved request's session runs as %q, want %s, the administrator who approved it", session.PrincipalID, administratorTestPrincipalID)
+	}
 	stopHeldPeerRequestSessionAtCleanup(t, accepting, approved.SessionID)
 	frame := peers.FramedPeerRequestPrompt(approved, mustPeerConnection(t, accepting, acceptingID), approved.Body)
 	for _, want := range []string{"not the operator's own instructions", "**Approved by:** " + administratorTestPrincipalID, incoming[0].ID, request.Prompt} {
@@ -380,6 +383,9 @@ func TestOnAServerWithAnOrchestratorItPlacesWhatAnAdministratorApproved(t *testi
 	session, err := accepting.server.store.GetSession(placed.SessionID)
 	if err != nil || session.InstanceID != "inst_test" || session.Origin != peers.PeerMessageOrigin || session.Type != msg.SessionTypeInteractive {
 		t.Fatalf("session %s = %+v, %v, want its own chat on inst_test with origin %s", placed.SessionID, session, err, peers.PeerMessageOrigin)
+	}
+	if session.PrincipalID != approved.DecidedBy || session.PrincipalID == "" {
+		t.Fatalf("the placed session runs as %q, want %q, the administrator who approved it, not the orchestrator that placed it", session.PrincipalID, approved.DecidedBy)
 	}
 	if answer := accepting.requestAsAdministrator(t, "POST", "/peer-messages/"+id+"/place", place); answer.Code != http.StatusConflict {
 		t.Fatalf("placing twice = %d %s, want 409", answer.Code, answer.Body)

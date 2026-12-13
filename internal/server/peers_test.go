@@ -1094,6 +1094,14 @@ func TestAnAdministratorsSessionOnAConnectedServerRunsAsTheirMappedPrincipal(t *
 	if stored.PrincipalID != localOperator {
 		t.Fatalf("the session runs as %q, want %s, the principal the administrator is mapped to", stored.PrincipalID, localOperator)
 	}
+	origin, found, err := accepting.server.store.SessionPeerOriginOfLineage(created.SessionID)
+	if err != nil || !found || origin.PeerPrincipalID != grant.PeerPrincipalID || origin.RemotePrincipalID != administratorTestPrincipalID {
+		t.Fatalf("the session's peer origin = %+v found=%v err=%v, want the peer %s and the remote administrator %s",
+			origin, found, err, grant.PeerPrincipalID, administratorTestPrincipalID)
+	}
+	if read := initiating.requestAsAdministrator(t, "GET", proxy+"/sessions/"+created.SessionID, nil); read.Code != http.StatusOK {
+		t.Fatalf("an administrator reading the session through an administrator-level link, unnamed = %d %s, want 200", read.Code, read.Body)
+	}
 
 	if answer := initiating.requestAsAdministrator(t, "POST", proxy+"/sessions", map[string]any{
 		"type": "interactive", "purpose": "chat", "origin": "test", "harness": instances[0].HarnessType, "instance_id": instances[0].ID,
