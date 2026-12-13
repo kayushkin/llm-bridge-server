@@ -205,11 +205,15 @@ func parseResponse(body []byte, creds *Credentials, now time.Time) (*usage.Provi
 		if w == nil {
 			return nil
 		}
-		resetsAt, err := parseISO(w.ResetsAt)
+		resetsAt, given, err := resetTime(w.ResetsAt)
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
-		out.Windows[key] = &usage.LimitWindow{UsedPercent: w.Utilization, ResetsAt: resetsAt}
+		window := &usage.LimitWindow{UsedPercent: w.Utilization}
+		if given {
+			window.ResetsAt = &resetsAt
+		}
+		out.Windows[key] = window
 		return nil
 	}
 	for _, window := range []struct {
@@ -262,11 +266,14 @@ func limitWindow(limit rawLimit) (string, *usage.LimitWindow, error) {
 	if usedPercent == nil {
 		return "", nil, fmt.Errorf("%s has neither percent nor percent_precise", limit.Kind)
 	}
-	resetsAt, err := parseISO(limit.ResetsAt)
+	resetsAt, given, err := resetTime(limit.ResetsAt)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", limit.Kind, err)
 	}
-	window := &usage.LimitWindow{UsedPercent: *usedPercent, ResetsAt: resetsAt}
+	window := &usage.LimitWindow{UsedPercent: *usedPercent}
+	if given {
+		window.ResetsAt = &resetsAt
+	}
 	if limit.Scope == nil {
 		if key, repeated := limitKindWindow[limit.Kind]; repeated {
 			return key, window, nil
@@ -317,16 +324,15 @@ func windowNamePart(name string) string {
 	return strings.TrimSuffix(part.String(), "_")
 }
 
-// parseISO reads a reset time: nil when the answer gives none, an error
-// naming the text when it cannot be read.
-func parseISO(s *string) (*int64, error) {
-	if s == nil || *s == "" {
-		return nil, nil
+// resetTime reads a reset time. given is false when the answer leaves it
+// out; a time it cannot read is an error naming the text.
+func resetTime(text *string) (resetsAt int64, given bool, err error) {
+	if text == nil || *text == "" {
+		return 0, false, nil
 	}
-	t, err := time.Parse(time.RFC3339, *s)
+	parsed, err := time.Parse(time.RFC3339, *text)
 	if err != nil {
-		return nil, fmt.Errorf("resets_at %q is not an RFC 3339 time: %w", *s, err)
+		return 0, false, fmt.Errorf("resets_at %q is not an RFC 3339 time: %w", *text, err)
 	}
-	v := t.Unix()
-	return &v, nil
+	return parsed.Unix(), true, nil
 }
