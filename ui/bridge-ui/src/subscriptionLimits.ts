@@ -17,6 +17,17 @@ export interface LimitWindow {
   used?: number
   limit?: number
   unit?: string
+  // A window that limits only part of the subscription (Anthropic's weekly
+  // limit on one model). It full does not use the subscription up.
+  scope?: LimitScope
+}
+
+/** The part of a subscription one window limits, as the provider names it.
+ *  `model_label` is for display only. */
+export interface LimitScope {
+  kind: string
+  model_id?: string
+  model_label?: string
 }
 
 export interface ProviderLimits {
@@ -40,12 +51,22 @@ export const WINDOW_LABELS: Readonly<Record<string, string>> = {
   seven_day_sonnet: '7-Day Sonnet',
   seven_day_cowork: '7-Day Cowork',
   weekly: 'Weekly',
+  weekly_scoped: '7-Day',
   extra_usage: 'Extra Usage',
   cycle: 'Billing cycle',
 }
 
 export function windowLabel(windowName: string): string {
   return WINDOW_LABELS[windowName] ?? windowName
+}
+
+/** A window's label: a scoped one is its kind's label and what it covers,
+ *  `7-Day · Fable`. */
+export function limitWindowLabel(windowName: string, window: Pick<LimitWindow, 'scope'>): string {
+  const scope = window.scope
+  if (!scope) return windowLabel(windowName)
+  const covers = scope.model_label || scope.model_id
+  return covers ? `${windowLabel(scope.kind)} · ${covers}` : windowLabel(scope.kind)
 }
 
 /** A span of time in the largest two units: `45m`, `3h 20m`, `2d 4h`. */
@@ -71,19 +92,24 @@ export function windowHasEnded(window: Pick<LimitWindow, 'resets_at'>, nowSecond
   return window.resets_at != null && window.resets_at <= nowSeconds
 }
 
-/** One window of a harness's subscription, as the menu tells it. */
+/** One window of a harness's subscription, as the menu tells it. `scoped` is
+ *  a window that limits only part of the subscription. */
 export interface HarnessLimitWindow {
   name: string
+  label: string
   usedPercent: number
   resetsAt: number | null
+  scoped: boolean
 }
 
 /** How much of a harness's subscription is used.
  *
  *  `fullest` is the window with the highest use among those that have not
- *  reset since the snapshot: the one that runs out first. `usedUp` is that
- *  window when it is at 100% or more and the snapshot is fresh, the rule the
- *  one-shot router skips a subscription by. A stale snapshot never dims a
+ *  reset since the snapshot and cover the whole subscription: the one that
+ *  runs out first. `usedUp` is that window when it is at 100% or more and the
+ *  snapshot is fresh, the rule the one-shot router skips a subscription by. A
+ *  scoped window (one model's weekly limit) is listed in `windows` but never
+ *  `fullest`, as the router never skips for one. A stale snapshot never dims a
  *  harness, since it no longer says what is left. */
 export interface HarnessSubscriptionUse {
   provider: string
@@ -107,9 +133,15 @@ export function harnessSubscriptionUse(
   if (!snapshot) return null
   const windows: HarnessLimitWindow[] = Object.entries(snapshot.windows)
     .filter(([, window]) => !windowHasEnded(window, nowSeconds))
-    .map(([name, window]) => ({ name, usedPercent: window.used_percent, resetsAt: window.resets_at ?? null }))
+    .map(([name, window]) => ({
+      name,
+      label: limitWindowLabel(name, window),
+      usedPercent: window.used_percent,
+      resetsAt: window.resets_at ?? null,
+      scoped: window.scope != null,
+    }))
     .sort((a, b) => b.usedPercent - a.usedPercent || a.name.localeCompare(b.name))
-  const fullest = windows[0] ?? null
+  const fullest = windows.find(window => !window.scoped) ?? null
   const stale = limitsAreStale(snapshot, nowSeconds)
   const usedUp = !stale && fullest !== null && fullest.usedPercent >= 100 ? fullest : null
   return { provider, fullest, windows, stale, snapshotAt: snapshot.snapshot_at, usedUp }
@@ -126,7 +158,7 @@ export function subscriptionUseDescription(use: HarnessSubscriptionUse, nowSecon
   if (use.windows.length === 0) return `No ${use.provider} limit window is open now`
   const parts = use.windows.map(window => {
     const reset = window.resetsAt === null ? '' : `, resets in ${formatSpan((window.resetsAt - nowSeconds) * 1000)}`
-    return `${windowLabel(window.name)} ${Math.round(window.usedPercent)}% used${reset}`
+    return `${window.label} ${Math.round(window.usedPercent)}% used${reset}`
   })
   const age = use.stale ? ` (stale: read ${formatSpan((nowSeconds - use.snapshotAt) * 1000)} ago)` : ''
   return `${use.provider}: ${parts.join('; ')}${age}`
@@ -137,7 +169,7 @@ export function whySubscriptionIsUsedUp(label: string, use: HarnessSubscriptionU
   if (!use?.usedUp) return null
   const window = use.usedUp
   const reset = window.resetsAt === null ? '' : `; resets in ${formatSpan((window.resetsAt - nowSeconds) * 1000)}`
-  return `${label}'s ${windowLabel(window.name)} limit is used up (${Math.round(window.usedPercent)}%)${reset}`
+  return `${label}'s ${window.label} limit is used up (${Math.round(window.usedPercent)}%)${reset}`
 }
 
 /** How full the fullest window is, for the row's color: `used-up` at 100% in

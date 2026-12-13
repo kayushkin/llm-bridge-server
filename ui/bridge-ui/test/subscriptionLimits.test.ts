@@ -43,10 +43,27 @@ const limits = (overrides: Partial<LimitsResponse> = {}): LimitsResponse => ({
 })
 
 describe("a harness's subscription use", () => {
+  it("never takes a scoped window as the fullest, so one model's limit does not dim the harness", () => {
+    const scoped = limits({
+      anthropic: {
+        ...limits().anthropic!,
+        windows: {
+          seven_day: { used_percent: 62, resets_at: NOW + 38 * HOUR },
+          weekly_scoped_fable: { used_percent: 100, resets_at: NOW + 38 * HOUR, scope: { kind: 'weekly_scoped', model_label: 'Fable' } },
+        },
+      },
+    })
+    const use = harnessSubscriptionUse(claudeCode, scoped, NOW)
+    expect(use?.fullest?.name).toBe('seven_day')
+    expect(use?.usedUp).toBeNull()
+    expect(use?.windows.map(window => window.label)).toEqual(['7-Day · Fable', '7-Day'])
+    expect(subscriptionUseDescription(use!, NOW)).toContain('7-Day · Fable 100% used')
+  })
+
   it('is the fullest window of the subscription the server says the harness bills', () => {
     const use = harnessSubscriptionUse(claudeCode, limits(), NOW)
     expect(use?.provider).toBe('anthropic')
-    expect(use?.fullest).toEqual({ name: 'seven_day', usedPercent: 60, resetsAt: NOW + 38 * HOUR })
+    expect(use?.fullest).toEqual({ name: 'seven_day', label: '7-Day', usedPercent: 60, resetsAt: NOW + 38 * HOUR, scoped: false })
     expect(use?.usedUp).toBeNull()
     expect(subscriptionUseShortText(use!)).toBe('60%')
   })

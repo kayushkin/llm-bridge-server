@@ -4,7 +4,7 @@ import { useBridgeInstances } from '../useBridgeInstances'
 import type { SessionAggregate } from '@kayushkin/llm-bridge-types'
 import { formatTokens, formatDuration } from '../utils'
 import { listSessionSummariesUpdatedSince, type SessionSummaryRow } from '../sessionSummaryPages'
-import { formatSpan, limitsAreStale, windowLabel, type LimitWindow, type LimitsResponse } from '../subscriptionLimits'
+import { formatSpan, limitWindowLabel, limitsAreStale, type LimitWindow, type LimitsResponse } from '../subscriptionLimits'
 import {
   addTokenUsage,
   allTokens,
@@ -227,6 +227,22 @@ const SPEND_PROVIDER_LABELS: Record<keyof SpendKeysResponse, string> = {
   openai: 'OpenAI / Codex API',
 }
 
+/** What went wrong with a request the page made, for its alert: the server's
+ *  own `error` when it sent one, else its status and text. */
+async function failedAnswerText(what: string, res: Response): Promise<string> {
+  const text = (await res.text().catch(() => '')).trim()
+  let message = text
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown }
+    if (typeof parsed.error === 'string') message = parsed.error
+  } catch { /* not JSON: show the text as it came */ }
+  return `${what} failed: the server answered ${res.status}${message ? `: ${message}` : '.'}`
+}
+
+function thrownText(what: string, err: unknown): string {
+  return `${what} failed: ${err instanceof Error ? err.message : String(err)}`
+}
+
 function LimitBar({ label, win }: { label: string; win: LimitWindow }) {
   const pct = Math.min(win.used_percent, 100)
   const untilResetMs = win.resets_at != null ? win.resets_at * 1000 - Date.now() : null
@@ -276,6 +292,10 @@ export function BridgeUsage() {
   const [usdPerAcu, setUsdPerAcu] = useState(0)
   const [priceDraft, setPriceDraft] = useState<string | null>(null)
   const [priceError, setPriceError] = useState<string | null>(null)
+  const [sessionsError, setSessionsError] = useState<string | null>(null)
+  const [limitsError, setLimitsError] = useState<string | null>(null)
+  const [spendError, setSpendError] = useState<string | null>(null)
+  const [topupError, setTopupError] = useState<string | null>(null)
   const inst = useBridgeInstances()
 
   // The session list says which harness, instance and source each session is.
@@ -287,8 +307,10 @@ export function BridgeUsage() {
     try {
       const since = usagePeriodStart('month', new Date())
       setSessions(await listSessionSummariesUpdatedSince(apiFetch, basePath, since))
+      setSessionsError(null)
     } catch (err) {
-      console.error('usage: loading sessions failed', err)
+      // Without the list every session's usage lands under "not in the list".
+      setSessionsError(thrownText('Reading the session list', err))
     }
     finally { setLoading(false) }
   }, [apiFetch, basePath])
@@ -332,24 +354,40 @@ export function BridgeUsage() {
     if (!usageBasePath) return
     try {
       const res = await apiFetch(`${usageBasePath}/limits`)
-      if (res.ok) setLimits(await res.json())
-    } catch { /* ignore */ }
+      if (!res.ok) { setLimitsError(await failedAnswerText('Reading subscription limits', res)); return }
+      setLimits(await res.json())
+      setLimitsError(null)
+    } catch (err) {
+      setLimitsError(thrownText('Reading subscription limits', err))
+    }
   }, [apiFetch, usageBasePath])
 
   // Per-API-key spend (computed from usage_report token counts × per-model
   // pricing). Refreshed hourly on the server; the UI just reads the latest.
+  //
+  // A failed read clears the figures: the server answers an error rather than
+  // numbers it could not read, and the page must not keep showing older ones
+  // as if they were now.
   const fetchSpend = useCallback(async () => {
     if (!usageBasePath) return
     try {
       const res = await apiFetch(`${usageBasePath}/spend/keys`)
-      if (res.ok) setSpend(await res.json())
-    } catch { /* ignore */ }
+      if (!res.ok) { setSpend(null); setSpendError(await failedAnswerText('Reading API spend', res)); return }
+      setSpend(await res.json())
+      setSpendError(null)
+    } catch (err) {
+      setSpend(null)
+      setSpendError(thrownText('Reading API spend', err))
+    }
   }, [apiFetch, usageBasePath])
 
   const submitTopup = useCallback(async (provider: string) => {
     if (!usageBasePath) return
     const amount = parseFloat(addCreditDraft.amount)
-    if (!isFinite(amount) || amount <= 0) return
+    if (!isFinite(amount) || amount <= 0) {
+      setTopupError(`The amount must be a number above zero, not "${addCreditDraft.amount}".`)
+      return
+    }
     const body: Record<string, unknown> = { provider, amount_usd: amount, note: addCreditDraft.note }
     if (addCreditDraft.date) body.occurred_at_str = addCreditDraft.date
     try {
@@ -358,12 +396,14 @@ export function BridgeUsage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
-      if (res.ok) {
-        setAddCreditOpen(null)
-        setAddCreditDraft({ amount: '', date: '', note: '' })
-        fetchSpend()
-      }
-    } catch { /* ignore */ }
+      if (!res.ok) { setTopupError(await failedAnswerText('Adding the credit', res)); return }
+      setTopupError(null)
+      setAddCreditOpen(null)
+      setAddCreditDraft({ amount: '', date: '', note: '' })
+      fetchSpend()
+    } catch (err) {
+      setTopupError(thrownText('Adding the credit', err))
+    }
   }, [apiFetch, addCreditDraft, fetchSpend, usageBasePath])
 
   const deleteTopup = useCallback(async (id: number) => {
@@ -371,8 +411,12 @@ export function BridgeUsage() {
     if (!confirm('Delete this top-up?')) return
     try {
       const res = await apiFetch(`${usageBasePath}/spend/topups/${id}`, { method: 'DELETE' })
-      if (res.ok) fetchSpend()
-    } catch { /* ignore */ }
+      if (!res.ok) { setTopupError(await failedAnswerText('Deleting the top-up', res)); return }
+      setTopupError(null)
+      fetchSpend()
+    } catch (err) {
+      setTopupError(thrownText('Deleting the top-up', err))
+    }
   }, [apiFetch, fetchSpend, usageBasePath])
 
   const toggleRaw = useCallback(async (provider: string, apiKeyID: string) => {
@@ -584,6 +628,8 @@ export function BridgeUsage() {
         {priceError && <span className="bu-usage-error" role="alert">{priceError}</span>}
       </div>
 
+      {spendError && <div className="bu-usage-error" role="alert">{spendError}</div>}
+      {topupError && <div className="bu-usage-error" role="alert">{topupError}</div>}
       {spend && (
         <div className="bu-spend-section">
           {(['anthropic', 'openai'] as Array<keyof SpendKeysResponse>).map(provider => {
@@ -735,6 +781,7 @@ export function BridgeUsage() {
         </div>
       )}
 
+      {limitsError && <div className="bu-usage-error" role="alert">{limitsError}</div>}
       {limits && (
         <div className="bu-limits-section">
           {Object.entries(limits).map(([provider, p]) => {
@@ -751,7 +798,7 @@ export function BridgeUsage() {
                 </div>
                 <div className="bu-limits-grid">
                   {windowEntries.map(([key, win]) => (
-                    <LimitBar key={key} label={windowLabel(key)} win={win} />
+                    <LimitBar key={key} label={limitWindowLabel(key, win)} win={win} />
                   ))}
                 </div>
               </div>
@@ -791,6 +838,7 @@ export function BridgeUsage() {
             </div>
           )}
 
+          {sessionsError && <div className="bu-usage-error" role="alert">{sessionsError}</div>}
           {loadingUsage && <div className="bu-loading-small bc-delayed-loading-message">Loading session details...</div>}
           {usageError && <div className="bu-usage-error" role="alert">{usageError}</div>}
 

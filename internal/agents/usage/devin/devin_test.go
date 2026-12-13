@@ -89,6 +89,19 @@ func TestReadFailsLoudlyOnAPayloadWithoutTheFields(t *testing.T) {
 	}
 }
 
+// A plan with no ACU cycle (Devin's Free plan) carries neither ACU field; the
+// error names the plan instead of a lost field.
+func TestAPlanWithNoACUCycleIsNamed(t *testing.T) {
+	directory := t.TempDir()
+	info := protoBytes(fieldPlanName, []byte("Free"))
+	status := append(protoBytes(fieldPlanInfo, info), protoVarint(8, 2500)...)
+	writeStatus(t, directory, "dddd", 100, protoBytes(fieldPlanStatus, status), time.Now())
+	_, _, err := (Reader{Directory: directory}).Read()
+	if err == nil || !strings.Contains(err.Error(), `the "Free" plan reports no ACU cycle`) {
+		t.Fatalf("err = %v; want the plan with no ACU cycle named", err)
+	}
+}
+
 // A corrupt cache file is an error, never a panic: the limits refresher reads
 // it in the server's own process.
 func TestReadRefusesALengthThatRunsPastThePayload(t *testing.T) {

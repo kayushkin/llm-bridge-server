@@ -145,28 +145,52 @@ func newestStatusFile(directory string) (string, error) {
 }
 
 // readPlanStatus reads the plan's name and the cycle's ACUs from the payload.
+//
+// A plan with no ACU cycle carries neither ACU field. Measured on devin
+// 2026.12 with a Free account: all four cached files of 2026-11-10 to
+// 2026-12-11 named the plan "Free" and had no field 13.19 or 13.20. That is
+// its own error, naming the plan, so the log says the account has no ACU
+// limit rather than that the cache lost a field.
 func readPlanStatus(payload []byte) (readingRecord, error) {
 	status, err := lengthDelimitedField(payload, fieldPlanStatus)
 	if err != nil {
 		return readingRecord{}, fmt.Errorf("plan status (field %d): %w", fieldPlanStatus, err)
 	}
 	var record readingRecord
-	if record.CycleACUsUsed, err = doubleField(status, fieldCycleACUsUsed); err != nil {
-		return readingRecord{}, fmt.Errorf("cycle ACUs used (field %d.%d): %w", fieldPlanStatus, fieldCycleACUsUsed, err)
+	used, usedErr := doubleField(status, fieldCycleACUsUsed)
+	limit, limitErr := doubleField(status, fieldCycleACULimit)
+	if errors.Is(usedErr, errFieldMissing) && errors.Is(limitErr, errFieldMissing) {
+		name, err := planName(status)
+		if err != nil {
+			return readingRecord{}, err
+		}
+		return readingRecord{}, fmt.Errorf("the %q plan reports no ACU cycle: fields %d.%d and %d.%d are both absent, so there is no ACU limit to read",
+			name, fieldPlanStatus, fieldCycleACUsUsed, fieldPlanStatus, fieldCycleACULimit)
 	}
-	if record.CycleACULimit, err = doubleField(status, fieldCycleACULimit); err != nil {
-		return readingRecord{}, fmt.Errorf("cycle ACU limit (field %d.%d): %w", fieldPlanStatus, fieldCycleACULimit, err)
+	if usedErr != nil {
+		return readingRecord{}, fmt.Errorf("cycle ACUs used (field %d.%d): %w", fieldPlanStatus, fieldCycleACUsUsed, usedErr)
 	}
+	if limitErr != nil {
+		return readingRecord{}, fmt.Errorf("cycle ACU limit (field %d.%d): %w", fieldPlanStatus, fieldCycleACULimit, limitErr)
+	}
+	record.CycleACUsUsed, record.CycleACULimit = used, limit
+	if record.PlanName, err = planName(status); err != nil {
+		return readingRecord{}, err
+	}
+	return record, nil
+}
+
+// planName is the plan's name from the plan status message.
+func planName(status []byte) (string, error) {
 	info, err := lengthDelimitedField(status, fieldPlanInfo)
 	if err != nil {
-		return readingRecord{}, fmt.Errorf("plan info (field %d.%d): %w", fieldPlanStatus, fieldPlanInfo, err)
+		return "", fmt.Errorf("plan info (field %d.%d): %w", fieldPlanStatus, fieldPlanInfo, err)
 	}
 	name, err := lengthDelimitedField(info, fieldPlanName)
 	if err != nil {
-		return readingRecord{}, fmt.Errorf("plan name (field %d.%d.%d): %w", fieldPlanStatus, fieldPlanInfo, fieldPlanName, err)
+		return "", fmt.Errorf("plan name (field %d.%d.%d): %w", fieldPlanStatus, fieldPlanInfo, fieldPlanName, err)
 	}
-	record.PlanName = string(name)
-	return record, nil
+	return string(name), nil
 }
 
 var errFieldMissing = errors.New("missing")

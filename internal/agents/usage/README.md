@@ -18,7 +18,13 @@ standalone usage-store's SQLite file into the module, keeping every id.
 - `usage`: the store.
 - `anthropic`: reads Claude's OAuth subscription usage from
   `https://api.anthropic.com/api/oauth/usage` with the token in
-  `~/.claude/.credentials.json`.
+  `~/.claude/.credentials.json`: its window fields, and its `limits` list,
+  which also names limits on one model (`weekly_scoped`, such as Fable's share
+  of the week). Such a window carries a `scope` (`kind`, the provider's
+  `model_id` when it sends one, and `model_label` for display); it full does
+  not use the subscription up, so the one-shot router and the New session menu
+  leave it out of their gate. An entry of a shape it does not know (a surface
+  scope, no percent, an unreadable reset time) fails the read and names it.
 - `codex`: starts `codex app-server` (the Codex CLI's JSON-RPC interface) for
   each read and asks it `account/rateLimits/read`. The CLI holds and refreshes
   its own login, so usage-store holds no OpenAI token.
@@ -29,7 +35,9 @@ standalone usage-store's SQLite file into the module, keeping every id.
   undocumented protocol buffer whose fields were matched against Devin's own
   `/usage` panel, and the reader names any field it cannot find. The snapshot
   time is when the CLI fetched it, so it goes stale when no Devin session has
-  started for a while. The cycle's reset time is not in it.
+  started for a while. The cycle's reset time is not in it. A plan with no ACU
+  cycle (Devin's Free plan) carries neither ACU field, and the read fails
+  naming the plan.
 - `limitsrefresh`: decides when each provider is read.
 - `spend`: reads per-key spend from Anthropic's admin API; `spendrefresh` finds
   the admin key in auth-store and reads spend on an interval.
@@ -42,10 +50,10 @@ standalone usage-store's SQLite file into the module, keeping every id.
 | GET | `/api/usage` | Token totals (`day` / `week` / `month`) from model-store's old daily usage rows, which nothing writes now |
 | GET | `/api/usage/limits` | Latest snapshot for every provider |
 | GET | `/api/usage/limits/{provider}` | Latest snapshot for one provider |
-| GET | `/api/usage/limits/{provider}/history?window=&since=&until=&limit=` | Snapshot history (for graphing) |
+| GET | `/api/usage/limits/{provider}/history?window=&since=&until=&limit=` | Snapshot history (for graphing), with each window's `used`, `limit`, `unit` and `scope`. A bound that is not a whole number, or is negative, is 400 |
 | POST | `/api/usage/limits/refresh?provider=anthropic\|codex\|devin` | Read one provider now and keep the snapshot |
 | POST | `/api/usage/limits/watch` | The usage page is open: read limits on the watched interval for a while. 204. |
-| GET | `/api/usage/spend/keys` | Per-account, per-key spend with top-ups and remaining credit |
+| GET | `/api/usage/spend/keys` | Per-account, per-key spend with top-ups and remaining credit. A store read that fails answers 500 naming the provider and the read, never figures it could not read |
 | GET | `/api/usage/spend/keys/{provider}/{api_key_id}/raw` | The provider's last answer about one key |
 | POST | `/api/usage/spend/refresh?provider=anthropic` | Read per-key spend now |
 | GET · POST | `/api/usage/spend/topups` | List (`?provider=`) or record credit bought |
@@ -57,8 +65,8 @@ standalone usage-store's SQLite file into the module, keeping every id.
 The settings are llm-bridge-server's, `usage.*` in
 `internal/config/usage_and_eval_settings.go`, read at start.
 
-- **Limits** are read in the background only when
-  `usage.limits_refresh.enabled` is on (off by default). Each provider is
+- **Limits** are read in the background while
+  `usage.limits_refresh.enabled` is on (on by default). Each provider is
   read every `usage.limits_refresh.idle_interval` (15m), and every
   `watched_interval` (2m) while the usage page has called `/limits/watch` within
   `watcher_expiry` (3m). A failed read waits one watched interval, doubling up to
@@ -71,7 +79,7 @@ The settings are llm-bridge-server's, `usage.*` in
   by the usage page, to turn ACUs into dollars and back.
 - A snapshot is stale three idle intervals after it was taken; the routes set
   `stale_after` when they answer.
-- **Spend** is read only when `usage.spend_refresh.enabled` is on: at
+- **Spend** is read while `usage.spend_refresh.enabled` is on (on by default): at
   start the server lists auth-store's Anthropic credentials (`auth_store.url`,
   `auth_store.token`), resolves each `api_key` one and takes the first whose key
   starts `sk-ant-admin`; every resolve shows in auth-store's audit trail. It
