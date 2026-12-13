@@ -1,18 +1,26 @@
 // Package anthropic fetches Claude OAuth subscription usage from Anthropic.
 //
 // Mirrors what the Claude Code dashboard scrapes: the /api/oauth/usage endpoint
-// returns rolling utilisation for the 5-hour and 7-day windows (plus per-model
-// 7-day buckets for Opus/Sonnet, OAuth apps, cowork). Auth is the Claude OAuth
-// access token from ~/.claude/.credentials.json (written by the Claude Code CLI).
+// returns rolling utilization for the 5-hour and 7-day windows (plus per-model
+// 7-day buckets for Opus/Sonnet, OAuth apps, cowork), and since late 2026 a
+// `limits` list that also names limits on one model, such as Fable's share of
+// the week. Auth is the Claude OAuth access token from
+// ~/.claude/.credentials.json (written by the Claude Code CLI).
+//
+// On 2026-12-12 the endpoint answered five_hour as null for a Max 20x account
+// and carried the week twice: as seven_day and as the `limits` entry
+// weekly_all. The Fable limit came only in `limits`, as weekly_scoped.
 package anthropic
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage"
@@ -55,6 +63,38 @@ type rawResponse struct {
 	SevenDaySonnet *rawWindow `json:"seven_day_sonnet"`
 	SevenDayCowork *rawWindow `json:"seven_day_cowork"`
 	ExtraUsage     *rawExtra  `json:"extra_usage"`
+	Limits         []rawLimit `json:"limits"`
+}
+
+// rawLimit is one entry of the answer's `limits` list.
+type rawLimit struct {
+	Kind           string         `json:"kind"`
+	Group          string         `json:"group"`
+	Percent        *float64       `json:"percent"`
+	PercentPrecise *float64       `json:"percent_precise"`
+	ResetsAt       *string        `json:"resets_at"`
+	Scope          *rawLimitScope `json:"scope"`
+}
+
+// rawLimitScope says what part of the subscription a `limits` entry covers.
+// Only a model scope has been seen; a surface scope's shape is unknown, so a
+// non-null one is refused rather than read as covering the whole subscription.
+type rawLimitScope struct {
+	Model   *rawLimitScopeModel `json:"model"`
+	Surface json.RawMessage     `json:"surface"`
+}
+
+type rawLimitScopeModel struct {
+	ID          *string `json:"id"`
+	DisplayName string  `json:"display_name"`
+}
+
+// limitKindWindow is the window an unscoped `limits` entry repeats: the same
+// limit the answer's own field already carries. An unscoped kind not named
+// here is kept under its own name, so a new account-wide limit is read and
+// gates calls from its first answer.
+var limitKindWindow = map[string]string{
+	"weekly_all": WindowSevenDay,
 }
 
 // Credentials holds the relevant subset of ~/.claude/.credentials.json.
@@ -137,50 +177,156 @@ func (c *Collector) Fetch() (*usage.ProviderLimits, []byte, error) {
 		return nil, body, fmt.Errorf("anthropic API returned %d: %s", resp.StatusCode, string(body))
 	}
 
+	out, err := parseResponse(body, creds, time.Now())
+	if err != nil {
+		return nil, body, err
+	}
+	return out, body, nil
+}
+
+// parseResponse turns one answer of the usage endpoint into a snapshot. A
+// window or `limits` entry it cannot read is an error that names it, so a
+// changed answer fails loudly instead of reporting a wrong number.
+func parseResponse(body []byte, creds *Credentials, now time.Time) (*usage.ProviderLimits, error) {
 	var raw rawResponse
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, body, fmt.Errorf("parse response: %w", err)
+		return nil, fmt.Errorf("parse response: %w", err)
 	}
 
 	out := &usage.ProviderLimits{
 		Provider:   "anthropic",
 		PlanType:   creds.SubscriptionType,
 		Tier:       creds.RateLimitTier,
-		SnapshotAt: time.Now().Unix(),
+		SnapshotAt: now.Unix(),
 		Source:     "api",
 		Windows:    map[string]*usage.LimitWindow{},
 	}
-	addWindow := func(key string, w *rawWindow) {
+	addWindow := func(key string, w *rawWindow) error {
 		if w == nil {
-			return
+			return nil
 		}
-		out.Windows[key] = &usage.LimitWindow{
-			UsedPercent: w.Utilization,
-			ResetsAt:    parseISO(w.ResetsAt),
+		resetsAt, err := parseISO(w.ResetsAt)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		out.Windows[key] = &usage.LimitWindow{UsedPercent: w.Utilization, ResetsAt: resetsAt}
+		return nil
+	}
+	for _, window := range []struct {
+		key string
+		raw *rawWindow
+	}{
+		{WindowFiveHour, raw.FiveHour},
+		{WindowSevenDay, raw.SevenDay},
+		{WindowSevenDayOAuth, raw.SevenDayOAuth},
+		{WindowSevenDayOpus, raw.SevenDayOpus},
+		{WindowSevenDaySonnet, raw.SevenDaySonnet},
+		{WindowSevenDayCowork, raw.SevenDayCowork},
+	} {
+		if err := addWindow(window.key, window.raw); err != nil {
+			return nil, err
 		}
 	}
-	addWindow(WindowFiveHour, raw.FiveHour)
-	addWindow(WindowSevenDay, raw.SevenDay)
-	addWindow(WindowSevenDayOAuth, raw.SevenDayOAuth)
-	addWindow(WindowSevenDayOpus, raw.SevenDayOpus)
-	addWindow(WindowSevenDaySonnet, raw.SevenDaySonnet)
-	addWindow(WindowSevenDayCowork, raw.SevenDayCowork)
 
 	if raw.ExtraUsage != nil && raw.ExtraUsage.IsEnabled && raw.ExtraUsage.Utilization != nil {
 		out.Windows[WindowExtraUsage] = &usage.LimitWindow{UsedPercent: *raw.ExtraUsage.Utilization}
 	}
 
-	return out, body, nil
+	for index, limit := range raw.Limits {
+		key, window, err := limitWindow(limit)
+		if err != nil {
+			return nil, fmt.Errorf("limits[%d]: %w", index, err)
+		}
+		if _, carried := out.Windows[key]; carried && window.Scope == nil {
+			// The answer's own field already carries this limit.
+			continue
+		}
+		if _, taken := out.Windows[key]; taken {
+			return nil, fmt.Errorf("limits[%d]: two limits read as window %s", index, key)
+		}
+		out.Windows[key] = window
+	}
+
+	return out, nil
 }
 
-func parseISO(s *string) *int64 {
+// limitWindow reads one `limits` entry as the window it is stored under.
+func limitWindow(limit rawLimit) (string, *usage.LimitWindow, error) {
+	if limit.Kind == "" {
+		return "", nil, fmt.Errorf("an entry with no kind")
+	}
+	usedPercent := limit.PercentPrecise
+	if usedPercent == nil {
+		usedPercent = limit.Percent
+	}
+	if usedPercent == nil {
+		return "", nil, fmt.Errorf("%s has neither percent nor percent_precise", limit.Kind)
+	}
+	resetsAt, err := parseISO(limit.ResetsAt)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", limit.Kind, err)
+	}
+	window := &usage.LimitWindow{UsedPercent: *usedPercent, ResetsAt: resetsAt}
+	if limit.Scope == nil {
+		if key, repeated := limitKindWindow[limit.Kind]; repeated {
+			return key, window, nil
+		}
+		return limit.Kind, window, nil
+	}
+	if surface := bytes.TrimSpace(limit.Scope.Surface); len(surface) > 0 && !bytes.Equal(surface, []byte("null")) {
+		return "", nil, fmt.Errorf("%s is scoped to a surface, which this reader does not know how to read: %s", limit.Kind, surface)
+	}
+	model := limit.Scope.Model
+	if model == nil {
+		return "", nil, fmt.Errorf("%s has a scope naming neither a model nor a surface", limit.Kind)
+	}
+	scope := &usage.LimitScope{Kind: limit.Kind, ModelLabel: model.DisplayName}
+	if model.ID != nil {
+		scope.ModelID = *model.ID
+	}
+	// The window's name only tells one scoped window from another in the
+	// snapshot and its history. The provider's model id names it when the
+	// provider sends one; until then the shown name is all there is.
+	scopeName := scope.ModelID
+	if scopeName == "" {
+		scopeName = scope.ModelLabel
+	}
+	if scopeName == "" {
+		return "", nil, fmt.Errorf("%s is scoped to a model with neither an id nor a name", limit.Kind)
+	}
+	window.Scope = scope
+	return limit.Kind + "_" + windowNamePart(scopeName), window, nil
+}
+
+// windowNamePart is name in lower case, with every run of characters other
+// than letters and digits made one underscore.
+func windowNamePart(name string) string {
+	var part strings.Builder
+	underscore := false
+	for _, character := range strings.ToLower(name) {
+		if (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') {
+			part.WriteRune(character)
+			underscore = false
+			continue
+		}
+		if !underscore && part.Len() > 0 {
+			part.WriteByte('_')
+			underscore = true
+		}
+	}
+	return strings.TrimSuffix(part.String(), "_")
+}
+
+// parseISO reads a reset time: nil when the answer gives none, an error
+// naming the text when it cannot be read.
+func parseISO(s *string) (*int64, error) {
 	if s == nil || *s == "" {
-		return nil
+		return nil, nil
 	}
 	t, err := time.Parse(time.RFC3339, *s)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("resets_at %q is not an RFC 3339 time: %w", *s, err)
 	}
 	v := t.Unix()
-	return &v
+	return &v, nil
 }

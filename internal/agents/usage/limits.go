@@ -2,7 +2,6 @@ package usage
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -18,13 +17,31 @@ import (
 // Used, Limit and Unit are set for a window the provider counts in units
 // (Devin: ACUs used of the billing cycle's limit); UsedPercent is then
 // Used / Limit. A window reported as a percent alone leaves them unset.
+//
+// Scope is set for a window that limits only part of the subscription
+// (Anthropic's weekly limit on one model). Such a window full does not mean the
+// subscription is used up, so nothing that decides whether to use a
+// subscription may read it as if it did.
 type LimitWindow struct {
-	UsedPercent   float64  `json:"used_percent"`
-	WindowMinutes *int64   `json:"window_minutes,omitempty"`
-	ResetsAt      *int64   `json:"resets_at,omitempty"` // unix seconds
-	Used          *float64 `json:"used,omitempty"`
-	Limit         *float64 `json:"limit,omitempty"`
-	Unit          string   `json:"unit,omitempty"`
+	UsedPercent   float64     `json:"used_percent"`
+	WindowMinutes *int64      `json:"window_minutes,omitempty"`
+	ResetsAt      *int64      `json:"resets_at,omitempty"` // unix seconds
+	Used          *float64    `json:"used,omitempty"`
+	Limit         *float64    `json:"limit,omitempty"`
+	Unit          string      `json:"unit,omitempty"`
+	Scope         *LimitScope `json:"scope,omitempty"`
+}
+
+// LimitScope is the part of a subscription one window limits, as the provider
+// names it. Kind is the provider's name for the kind of limit
+// ("weekly_scoped"). ModelID is the provider's id for the model it covers,
+// empty when the provider sends none (Anthropic sends none today). ModelLabel
+// is the model's name as the provider shows it ("Fable"), for display only:
+// never match a model on it.
+type LimitScope struct {
+	Kind       string `json:"kind"`
+	ModelID    string `json:"model_id,omitempty"`
+	ModelLabel string `json:"model_label,omitempty"`
 }
 
 // ProviderLimits is the latest snapshot for one provider.
@@ -65,8 +82,8 @@ func (s *Store) SaveLimits(p ProviderLimits, rawJSON []byte) error {
 	stmt, err := tx.Prepare(`
 		INSERT INTO limit_snapshots
 			(snapshot_at, provider, window_key, used_percent, window_minutes, resets_at, plan_type, tier, source, raw_json,
-			 used_amount, limit_amount, unit)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''))
+			 used_amount, limit_amount, unit, scope_kind, scope_model_id, scope_model_label)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), $14, $15, $16)
 	`)
 	if err != nil {
 		return err
@@ -78,10 +95,19 @@ func (s *Store) SaveLimits(p ProviderLimits, rawJSON []byte) error {
 		if win == nil {
 			continue
 		}
+		var scopeKind, scopeModelID, scopeModelLabel sql.NullString
+		if win.Scope != nil {
+			if win.Scope.Kind == "" {
+				return fmt.Errorf("window %s of %s has a scope with no kind", key, p.Provider)
+			}
+			scopeKind = sql.NullString{String: win.Scope.Kind, Valid: true}
+			scopeModelID = sql.NullString{String: win.Scope.ModelID, Valid: true}
+			scopeModelLabel = sql.NullString{String: win.Scope.ModelLabel, Valid: true}
+		}
 		if _, err := stmt.Exec(
 			p.SnapshotAt, p.Provider, key, win.UsedPercent,
 			win.WindowMinutes, win.ResetsAt, p.PlanType, p.Tier, p.Source, rawStr,
-			win.Used, win.Limit, win.Unit,
+			win.Used, win.Limit, win.Unit, scopeKind, scopeModelID, scopeModelLabel,
 		); err != nil {
 			return err
 		}
@@ -107,7 +133,7 @@ func (s *Store) LatestLimits(provider string) (*ProviderLimits, error) {
 
 	rows, err := s.db.Query(`
 		SELECT window_key, used_percent, window_minutes, resets_at, plan_type, tier, source,
-		       used_amount, limit_amount, COALESCE(unit, '')
+		       used_amount, limit_amount, COALESCE(unit, ''), scope_kind, scope_model_id, scope_model_label
 		FROM limit_snapshots WHERE provider = $1 AND snapshot_at = $2
 		ORDER BY window_key
 	`, provider, snapAt)
@@ -127,11 +153,13 @@ func (s *Store) LatestLimits(provider string) (*ProviderLimits, error) {
 			source     string
 			used, lim  sql.NullFloat64
 			unit       string
+			scope      scopeColumns
 		)
-		if err := rows.Scan(&key, &usedPct, &winMin, &resets, &plan, &tier, &source, &used, &lim, &unit); err != nil {
+		if err := rows.Scan(&key, &usedPct, &winMin, &resets, &plan, &tier, &source, &used, &lim, &unit,
+			&scope.kind, &scope.modelID, &scope.modelLabel); err != nil {
 			return nil, err
 		}
-		w := &LimitWindow{UsedPercent: usedPct, Unit: unit}
+		w := &LimitWindow{UsedPercent: usedPct, Unit: unit, Scope: scope.limitScope()}
 		if used.Valid {
 			w.Used = &used.Float64
 		}
@@ -155,7 +183,7 @@ func (s *Store) LatestLimits(provider string) (*ProviderLimits, error) {
 		}
 		out.Source = source
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // LimitHistoryFilter scopes a history query.
@@ -167,15 +195,20 @@ type LimitHistoryFilter struct {
 	Limit    int    // 0 = no limit
 }
 
-// LimitHistoryRow is one snapshot row returned by HistoryLimits.
+// LimitHistoryRow is one snapshot row returned by HistoryLimits. Used, Limit,
+// Unit and Scope are the window's, as LimitWindow carries them.
 type LimitHistoryRow struct {
-	SnapshotAt    int64   `json:"snapshot_at"`
-	WindowKey     string  `json:"window_key"`
-	UsedPercent   float64 `json:"used_percent"`
-	WindowMinutes *int64  `json:"window_minutes,omitempty"`
-	ResetsAt      *int64  `json:"resets_at,omitempty"`
-	PlanType      string  `json:"plan_type,omitempty"`
-	Source        string  `json:"source"`
+	SnapshotAt    int64       `json:"snapshot_at"`
+	WindowKey     string      `json:"window_key"`
+	UsedPercent   float64     `json:"used_percent"`
+	WindowMinutes *int64      `json:"window_minutes,omitempty"`
+	ResetsAt      *int64      `json:"resets_at,omitempty"`
+	Used          *float64    `json:"used,omitempty"`
+	Limit         *float64    `json:"limit,omitempty"`
+	Unit          string      `json:"unit,omitempty"`
+	Scope         *LimitScope `json:"scope,omitempty"`
+	PlanType      string      `json:"plan_type,omitempty"`
+	Source        string      `json:"source"`
 }
 
 // HistoryLimits returns snapshot rows ordered by snapshot_at ascending.
@@ -183,7 +216,11 @@ func (s *Store) HistoryLimits(f LimitHistoryFilter) ([]LimitHistoryRow, error) {
 	if f.Provider == "" {
 		return nil, fmt.Errorf("provider is required")
 	}
-	q := `SELECT snapshot_at, window_key, used_percent, window_minutes, resets_at, plan_type, source
+	if f.Since < 0 || f.Until < 0 || f.Limit < 0 {
+		return nil, fmt.Errorf("since, until and limit may not be negative (since %d, until %d, limit %d)", f.Since, f.Until, f.Limit)
+	}
+	q := `SELECT snapshot_at, window_key, used_percent, window_minutes, resets_at, plan_type, source,
+	             used_amount, limit_amount, COALESCE(unit, ''), scope_kind, scope_model_id, scope_model_label
 	      FROM limit_snapshots WHERE provider = $1`
 	args := []interface{}{f.Provider}
 	if f.Window != "" {
@@ -216,9 +253,19 @@ func (s *Store) HistoryLimits(f LimitHistoryFilter) ([]LimitHistoryRow, error) {
 		var r LimitHistoryRow
 		var winMin, resets sql.NullInt64
 		var plan sql.NullString
-		if err := rows.Scan(&r.SnapshotAt, &r.WindowKey, &r.UsedPercent, &winMin, &resets, &plan, &r.Source); err != nil {
+		var used, lim sql.NullFloat64
+		var scope scopeColumns
+		if err := rows.Scan(&r.SnapshotAt, &r.WindowKey, &r.UsedPercent, &winMin, &resets, &plan, &r.Source,
+			&used, &lim, &r.Unit, &scope.kind, &scope.modelID, &scope.modelLabel); err != nil {
 			return nil, err
 		}
+		if used.Valid {
+			r.Used = &used.Float64
+		}
+		if lim.Valid {
+			r.Limit = &lim.Float64
+		}
+		r.Scope = scope.limitScope()
 		if winMin.Valid {
 			v := winMin.Int64
 			r.WindowMinutes = &v
@@ -232,11 +279,18 @@ func (s *Store) HistoryLimits(f LimitHistoryFilter) ([]LimitHistoryRow, error) {
 		}
 		out = append(out, r)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
-// MarshalProviderJSON is a small helper for collectors to round-trip raw payloads.
-func MarshalProviderJSON(v interface{}) []byte {
-	b, _ := json.Marshal(v)
-	return b
+// scopeColumns are a row's three scope columns, all NULL for a window that
+// covers the whole subscription.
+type scopeColumns struct {
+	kind, modelID, modelLabel sql.NullString
+}
+
+func (c scopeColumns) limitScope() *LimitScope {
+	if !c.kind.Valid {
+		return nil
+	}
+	return &LimitScope{Kind: c.kind.String, ModelID: c.modelID.String, ModelLabel: c.modelLabel.String}
 }
