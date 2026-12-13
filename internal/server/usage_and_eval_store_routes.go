@@ -80,7 +80,13 @@ func (s *Server) ReadUsageStoreLimits(context.Context) (map[string]modelrouting.
 			limits.StaleAfter = *snapshot.StaleAfter
 		}
 		for name, window := range snapshot.Windows {
-			if window != nil {
+			// A scoped window limits only part of the subscription (Anthropic's
+			// weekly limit on one model, such as Fable), so it full does not
+			// mean the subscription is used up, and it stays out of the gate.
+			// Gating only the model it covers would need the provider's model
+			// id matched to a model-store id; Anthropic sends no id today, and
+			// its shown name must never stand in for one.
+			if window != nil && window.Scope == nil {
 				limits.UsedPercentByWindow[name] = window.UsedPercent
 			}
 		}

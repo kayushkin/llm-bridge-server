@@ -109,3 +109,70 @@ func TestLatestLimitsKeepsAWindowCountedInUnits(t *testing.T) {
 		t.Fatalf("a percent-only window came back with amounts: %+v, %v", percentOnly, err)
 	}
 }
+
+// The history carries what the latest snapshot does: Devin's ACUs and a scoped
+// window's scope, not only the percent.
+func TestHistoryLimitsKeepsUnitsAndScope(t *testing.T) {
+	s := newTestStore(t)
+	used, limit := 34.5, 1200.0
+	if err := s.SaveLimits(ProviderLimits{Provider: "devin", SnapshotAt: 100, Source: "devin-cli-cache",
+		Windows: map[string]*LimitWindow{"cycle": {UsedPercent: 2.875, Used: &used, Limit: &limit, Unit: "ACU"}}}, nil); err != nil {
+		t.Fatalf("SaveLimits devin: %v", err)
+	}
+	if err := s.SaveLimits(ProviderLimits{Provider: "anthropic", SnapshotAt: 100, Source: "api",
+		Windows: map[string]*LimitWindow{
+			"seven_day":           {UsedPercent: 62},
+			"weekly_scoped_fable": {UsedPercent: 44.3, Scope: &LimitScope{Kind: "weekly_scoped", ModelLabel: "Fable"}},
+		}}, nil); err != nil {
+		t.Fatalf("SaveLimits anthropic: %v", err)
+	}
+
+	devinRows, err := s.HistoryLimits(LimitHistoryFilter{Provider: "devin"})
+	if err != nil || len(devinRows) != 1 {
+		t.Fatalf("devin history = %+v, %v", devinRows, err)
+	}
+	if row := devinRows[0]; row.Used == nil || *row.Used != 34.5 || row.Limit == nil || *row.Limit != 1200 || row.Unit != "ACU" {
+		t.Fatalf("devin history row = %+v; want 34.5 of 1200 ACU", row)
+	}
+
+	anthropicRows, err := s.HistoryLimits(LimitHistoryFilter{Provider: "anthropic"})
+	if err != nil || len(anthropicRows) != 2 {
+		t.Fatalf("anthropic history = %+v, %v", anthropicRows, err)
+	}
+	if anthropicRows[0].WindowKey != "seven_day" || anthropicRows[0].Scope != nil {
+		t.Fatalf("seven_day row = %+v; want no scope", anthropicRows[0])
+	}
+	if scope := anthropicRows[1].Scope; scope == nil || scope.Kind != "weekly_scoped" || scope.ModelLabel != "Fable" || scope.ModelID != "" {
+		t.Fatalf("Fable row scope = %+v", scope)
+	}
+
+	latest, err := s.LatestLimits("anthropic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.Windows["seven_day"].Scope != nil || latest.Windows["weekly_scoped_fable"].Scope == nil || latest.Windows["weekly_scoped_fable"].Scope.ModelLabel != "Fable" {
+		t.Fatalf("latest windows = %+v / %+v", latest.Windows["seven_day"], latest.Windows["weekly_scoped_fable"].Scope)
+	}
+}
+
+func TestHistoryLimitsRefusesNegativeBounds(t *testing.T) {
+	s := newTestStore(t)
+	for _, filter := range []LimitHistoryFilter{
+		{Provider: "anthropic", Since: -1},
+		{Provider: "anthropic", Until: -1},
+		{Provider: "anthropic", Limit: -1},
+	} {
+		if _, err := s.HistoryLimits(filter); err == nil {
+			t.Errorf("HistoryLimits(%+v) accepted a negative bound", filter)
+		}
+	}
+}
+
+func TestAScopeWithNoKindIsRefused(t *testing.T) {
+	s := newTestStore(t)
+	err := s.SaveLimits(ProviderLimits{Provider: "anthropic", SnapshotAt: 100, Source: "api",
+		Windows: map[string]*LimitWindow{"weekly_scoped_fable": {UsedPercent: 1, Scope: &LimitScope{ModelLabel: "Fable"}}}}, nil)
+	if err == nil {
+		t.Fatal("a scope with no kind was saved")
+	}
+}

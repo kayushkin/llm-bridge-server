@@ -136,6 +136,24 @@ func TestTheOneShotRouterReadsUsageStoreLimitsInProcess(t *testing.T) {
 	}
 }
 
+// A window that limits one model (Anthropic's weekly limit on Fable) full does
+// not stop every call billed to the subscription.
+func TestAFullScopedWindowDoesNotExhaustTheSubscription(t *testing.T) {
+	gated := newGatedTestServer(t, nil)
+	store := enableUsageStoreOnTestDatabase(t, gated.server)
+	if err := store.SaveLimits(usage.ProviderLimits{Provider: "anthropic", SnapshotAt: time.Now().Unix(), Source: "api",
+		Windows: map[string]*usage.LimitWindow{
+			"seven_day":           {UsedPercent: 62},
+			"weekly_scoped_fable": {UsedPercent: 100, Scope: &usage.LimitScope{Kind: "weekly_scoped", ModelLabel: "Fable"}},
+		}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	exhausted, err := gated.server.oneShotRouter.Limits.ExhaustedWindow(context.Background(), "anthropic")
+	if err != nil || exhausted != "" {
+		t.Fatalf("ExhaustedWindow = %q, %v, want nothing exhausted", exhausted, err)
+	}
+}
+
 // answerEveryCallWith answers every one-shot call with the same parsed JSON.
 type answerEveryCallWith struct{ parsed json.RawMessage }
 

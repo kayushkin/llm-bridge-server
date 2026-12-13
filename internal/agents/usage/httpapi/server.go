@@ -7,7 +7,6 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 	"sync"
@@ -227,20 +226,28 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		Provider: r.PathValue("provider"),
 		Window:   r.URL.Query().Get("window"),
 	}
-	if v := r.URL.Query().Get("since"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.Since = n
-		}
-	}
-	if v := r.URL.Query().Get("until"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.Until = n
+	// A bound that does not read is refused: ignored, it would run the history
+	// with no bound at all.
+	for _, bound := range []struct {
+		name string
+		into *int64
+	}{{"since", &f.Since}, {"until", &f.Until}} {
+		if v := r.URL.Query().Get(bound.name); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, fmt.Errorf("%s must be unix seconds: %w", bound.name, boundedtext.Error(err)))
+				return
+			}
+			*bound.into = n
 		}
 	}
 	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			f.Limit = n
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("limit must be a whole number: %w", boundedtext.Error(err)))
+			return
 		}
+		f.Limit = n
 	}
 	rows, err := s.store.HistoryLimits(f)
 	if err != nil {
@@ -339,35 +346,27 @@ type KeyRow struct {
 }
 
 func (s *Server) handleSpendKeys(w http.ResponseWriter, r *http.Request) {
-	resp := SpendKeysResponse{
-		Anthropic: s.assembleProvider("anthropic", s.spendAnthropic != nil),
-		OpenAI:    s.assembleProvider("openai", false),
-	}
-	writeJSON(w, resp)
-}
-
-// perKeyTotalsLoggingReadFailure reads one spend window and reports a failed
-// read to the log, naming the provider and the window, before answering with
-// whatever the store returned. The three windows used to discard their errors
-// into `_`, so an unreadable spend_daily table rendered every figure as $0.00
-// and printed nothing at all — a plausible answer for an account that has spent
-// nothing, and the direction that costs the user money.
-//
-// It logs rather than propagates because assembleProvider has no error channel
-// and handleSpendKeys always writes 200. Giving the endpoint one is a wire
-// contract change and is the open half of card 0e5d003c; this is the half that
-// was never in question.
-func (s *Server) perKeyTotalsLoggingReadFailure(provider, window string, sinceUnix int64) map[string]float64 {
-	totals, err := s.store.PerKeyTotals(provider, sinceUnix)
+	anthropicAccount, err := s.assembleProvider("anthropic", s.spendAnthropic != nil)
 	if err != nil {
-		log.Printf("[spend] per-key totals %s %s: %v", provider, window, err)
+		writeErr(w, http.StatusInternalServerError, err)
+		return
 	}
-	return totals
+	openAIAccount, err := s.assembleProvider("openai", false)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, SpendKeysResponse{Anthropic: anthropicAccount, OpenAI: openAIAccount})
 }
 
 // assembleProvider builds one ProviderAccount: pulls KeyMeta + per-window
 // spend totals + top-ups and combines them.
-func (s *Server) assembleProvider(provider string, configured bool) ProviderAccount {
+//
+// A read that fails fails the answer, with an error naming the provider and
+// the read. Until 2026-12-12 each failure was logged and the answer went out
+// 200 anyway, so an unreadable spend_daily table showed $0 spent and the
+// whole credit still left — the direction that costs money (card 0e5d003c).
+func (s *Server) assembleProvider(provider string, configured bool) (ProviderAccount, error) {
 	out := ProviderAccount{
 		Configured:   configured,
 		AdminKeyHint: s.adminHint(provider),
@@ -378,17 +377,25 @@ func (s *Server) assembleProvider(provider string, configured bool) ProviderAcco
 	// Per-window totals: 24h / 7d / 30d. Cutoffs are UTC-day aligned to match
 	// how spend_daily is keyed; "24h" is effectively today + yesterday.
 	now := time.Now().UTC()
-	day1 := now.AddDate(0, 0, -1).Truncate(24 * time.Hour).Unix()
-	day7 := now.AddDate(0, 0, -7).Truncate(24 * time.Hour).Unix()
-	day30 := now.AddDate(0, 0, -30).Truncate(24 * time.Hour).Unix()
-
-	per24 := s.perKeyTotalsLoggingReadFailure(provider, "24h", day1)
-	per7 := s.perKeyTotalsLoggingReadFailure(provider, "7d", day7)
-	per30 := s.perKeyTotalsLoggingReadFailure(provider, "30d", day30)
+	perWindow := map[string]map[string]float64{}
+	for _, window := range []struct {
+		name  string
+		since int64
+	}{
+		{"24h", now.AddDate(0, 0, -1).Truncate(24 * time.Hour).Unix()},
+		{"7d", now.AddDate(0, 0, -7).Truncate(24 * time.Hour).Unix()},
+		{"30d", now.AddDate(0, 0, -30).Truncate(24 * time.Hour).Unix()},
+	} {
+		totals, err := s.store.PerKeyTotals(provider, window.since)
+		if err != nil {
+			return ProviderAccount{}, fmt.Errorf("read %s per-key spend over %s: %w", provider, window.name, err)
+		}
+		perWindow[window.name] = totals
+	}
 
 	metas, err := s.store.ListKeyMeta(provider)
 	if err != nil {
-		log.Printf("[spend] list meta %s: %v", provider, err)
+		return ProviderAccount{}, fmt.Errorf("read %s API keys: %w", provider, err)
 	}
 	for _, m := range metas {
 		row := KeyRow{
@@ -396,9 +403,9 @@ func (s *Server) assembleProvider(provider string, configured bool) ProviderAcco
 			APIKeyName:   m.APIKeyName,
 			APIKeyHint:   m.APIKeyHint,
 			APIKeyStatus: m.APIKeyStatus,
-			Total24h:     per24[m.APIKeyID],
-			Total7d:      per7[m.APIKeyID],
-			Total30d:     per30[m.APIKeyID],
+			Total24h:     perWindow["24h"][m.APIKeyID],
+			Total7d:      perWindow["7d"][m.APIKeyID],
+			Total30d:     perWindow["30d"][m.APIKeyID],
 			FetchedAt:    m.FetchedAt,
 		}
 		out.Keys = append(out.Keys, row)
@@ -412,7 +419,7 @@ func (s *Server) assembleProvider(provider string, configured bool) ProviderAcco
 	// UI knows to show the "Add credit" empty state instead of $0.
 	topups, err := s.store.ListTopups(provider)
 	if err != nil {
-		log.Printf("[spend] list topups %s: %v", provider, err)
+		return ProviderAccount{}, fmt.Errorf("read %s top-ups: %w", provider, err)
 	}
 	if topups != nil {
 		out.Topups = topups
@@ -425,7 +432,7 @@ func (s *Server) assembleProvider(provider string, configured bool) ProviderAcco
 		baseline := out.Topups[0].OccurredAt
 		spend, err := s.store.SumSpendSince(provider, "", baseline)
 		if err != nil {
-			log.Printf("[spend] sum since baseline %s: %v", provider, err)
+			return ProviderAccount{}, fmt.Errorf("read %s spend since the first top-up: %w", provider, err)
 		}
 		remaining := topupsTotal - spend
 		out.TopupsTotalUSD = topupsTotal
@@ -434,7 +441,7 @@ func (s *Server) assembleProvider(provider string, configured bool) ProviderAcco
 		out.BalanceSince = &baseline
 	}
 
-	return out
+	return out, nil
 }
 
 func (s *Server) handleSpendKeyRaw(w http.ResponseWriter, r *http.Request) {
