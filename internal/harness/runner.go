@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/kayushkin/llm-bridge-server/internal/authstoreclient"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 
@@ -771,11 +772,19 @@ func (m *Manager) startRunner(ctx context.Context, sess *store.Session, inst *ms
 		publicURL = "http://localhost:8160"
 	}
 	reason := "session:" + sess.SessionID
+	var credential *authstoreclient.Resolved
+	if credentialID != "" {
+		resolved, err := resolveAuthCredential(m.authClient, credentialID, reason)
+		if err != nil {
+			return nil, err
+		}
+		credential = resolved
+	}
 	mctx := ManifestContext{
 		ServerURL:  publicURL,
 		OS:         conn.Hello.OS,
 		Arch:       conn.Hello.Arch,
-		Credential: resolveAuthCredential(m.authClient, credentialID, reason),
+		Credential: credential,
 		AuthClient: m.authClient,
 		Reason:     reason,
 	}

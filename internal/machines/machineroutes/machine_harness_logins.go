@@ -13,11 +13,12 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
-// Harness logins on a runner machine: whether each harness CLI there is
-// signed in, as its runner last reported, and a Claude Code login walked
-// from here when it is not. The runner runs `claude auth login --claudeai`
-// and hands back the address to open; the person signs in there and sends
-// back the one-time code the page shows. All routes are operator routes.
+// Harness logins: whether each harness CLI on a machine is signed in, as its
+// runner last reported or as this server last found on its own machine, and
+// a Claude Code login walked from here on a runner machine when it is not.
+// The runner runs `claude auth login --claudeai` and hands back the address
+// to open; the person signs in there and sends back the one-time code the
+// page shows. All routes are operator routes.
 
 // claudeLoginStepTimeout bounds a wait for the runner's next step: the login
 // command prints its address in a second or two, and a code is redeemed in a
@@ -27,9 +28,11 @@ const claudeLoginStepTimeout = 60 * time.Second
 // MachineHarnessLoginsView answers GET /machines/{id}/harness-logins.
 type MachineHarnessLoginsView struct {
 	MachineID string `json:"machine_id"`
-	Connected bool   `json:"connected"`
-	// Reported is false when the runner has sent no report: it is not
-	// connected, it is older than the report, or its first check is not done.
+	// Connected is always true for this server's own machine, and for a
+	// runner machine says whether its runner is connected.
+	Connected bool `json:"connected"`
+	// Reported is false when no report has arrived: the runner is not
+	// connected or is older than the report, or the first check is not done.
 	Reported bool                          `json:"reported"`
 	Logins   []runnerprotocol.HarnessLogin `json:"logins"`
 }
@@ -74,16 +77,20 @@ func (s *Service) runnerMachine(w http.ResponseWriter, r *http.Request) (*msg.Ma
 
 // HandleMachineHarnessLogins serves GET /machines/{id}/harness-logins.
 func (s *Service) HandleMachineHarnessLogins(w http.ResponseWriter, r *http.Request) {
-	machine, connection, ok := s.runnerMachine(w, r)
-	if !ok {
+	machine, err := s.HarnessStore().GetMachine(r.PathValue("id"))
+	if err != nil || machine == nil {
+		httpjson.WriteJSONError(w, http.StatusNotFound, "machine_not_found", "no machine "+r.PathValue("id"))
 		return
 	}
-	view := MachineHarnessLoginsView{MachineID: machine.ID, Logins: []runnerprotocol.HarnessLogin{}}
-	if connection != nil {
-		view.Connected = true
-		if logins := connection.HarnessLogins(); logins != nil {
-			view.Reported, view.Logins = true, logins
-		}
+	if machine.Transport != msg.TransportRunner && machine.Transport != msg.TransportLocal {
+		httpjson.WriteJSONError(w, http.StatusConflict, "logins_not_reported", fmt.Sprintf(
+			"%s is reached by %s; only this server's machine and runner machines report their harness logins", machine.Name, machine.Transport))
+		return
+	}
+	logins, connected := s.Harness.MachineHarnessLogins(machine)
+	view := MachineHarnessLoginsView{MachineID: machine.ID, Connected: connected, Logins: []runnerprotocol.HarnessLogin{}}
+	if logins != nil {
+		view.Reported, view.Logins = true, logins
 	}
 	httpjson.WriteJSON(w, view)
 }

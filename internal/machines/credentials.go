@@ -2,6 +2,7 @@ package machines
 
 import (
 	"database/sql"
+	"fmt"
 
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -134,16 +135,18 @@ func (s *Store) CountCredentialBindings(instanceID string) (int, error) {
 }
 
 // FirstEnabledCredentialID is the highest-priority enabled credential bound
-// to an instance, or empty when none is.
-func (s *Store) FirstEnabledCredentialID(instanceID string) string {
+// to an instance, or empty when none is. A failed read is an error, never
+// "none": a session told it has no credential runs on the machine's own login,
+// which may be another subscription.
+func (s *Store) FirstEnabledCredentialID(instanceID string) (string, error) {
 	bindings, err := s.ListInstanceCredentials(instanceID)
-	if err != nil || len(bindings) == 0 {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("read the credentials bound to instance %s: %w", instanceID, err)
 	}
 	for _, b := range bindings {
 		if b.Enabled {
-			return b.CredentialID
+			return b.CredentialID, nil
 		}
 	}
-	return ""
+	return "", nil
 }

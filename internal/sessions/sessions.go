@@ -743,8 +743,7 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 	}
 
 	if req.AutoStart {
-		credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
-		if _, startErr := s.StartOnInstance(ctx, sess, inst, credID); startErr != nil {
+		if _, startErr := s.StartOnInstance(ctx, sess, inst); startErr != nil {
 			// The cause goes on the session's status and in the log. Until
 			// 2026-10-19 it went nowhere: br_1791866142589272438 errored in
 			// its creation second, the create answered 201, and only a retry
@@ -942,8 +941,7 @@ func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req
 		if err != nil {
 			return sessionanswer.PlainText(http.StatusInternalServerError, fmt.Sprintf("instance not found: %v", err))
 		}
-		credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
-		if _, startErr := s.StartOnInstance(ctx, sess, inst, credID); startErr != nil {
+		if _, startErr := s.StartOnInstance(ctx, sess, inst); startErr != nil {
 			return sessionanswer.PlainText(http.StatusInternalServerError, fmt.Sprintf("failed to start harness: %v", startErr))
 		}
 	}
@@ -1276,8 +1274,7 @@ func (s *Service) HandleResumeSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("instance not found: %v", err), http.StatusInternalServerError)
 		return
 	}
-	credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
-	if _, err := s.StartOnInstance(r.Context(), sess, inst, credID); err != nil {
+	if _, err := s.StartOnInstance(r.Context(), sess, inst); err != nil {
 		http.Error(w, fmt.Sprintf("failed to resume: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -1407,8 +1404,7 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
-	if _, err := s.StartOnInstance(context.Background(), forked, inst, credID); err != nil {
+	if _, err := s.StartOnInstance(context.Background(), forked, inst); err != nil {
 		s.recordSpawnFailure(forked, err)
 	} else {
 		forked.State = string(msg.SessionStarting)

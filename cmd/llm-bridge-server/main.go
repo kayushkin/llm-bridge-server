@@ -411,6 +411,7 @@ func main() {
 	srv.Peers().StartPeerDialers()                                       // Reopen the socket of every dial-out connection this server initiated
 	srv.Machines().StartMachineDiskUsage()                               // Record runners' finished deletions on the Machines page
 	srv.Machines().StartMachineStatsSampler(context.Background())        // Read this machine every minute, keep runners' readings, delete old ones
+	srv.Machines().StartLocalHarnessLoginChecks(context.Background())    // Ask this machine's harness CLIs every 5 minutes whether they are signed in
 	go srv.ChatLinks().Run(context.Background())                         // Deliver what people send linked conversations, and send the replies
 	go srv.SessionSubscriptions().Run(context.Background())              // Send each session the messages it subscribed to, and end what is over
 	go func() {                                                          // Keep what people send linked conversations, read from the incoming_messages module

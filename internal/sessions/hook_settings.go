@@ -38,15 +38,18 @@ import (
 // started it sends exactly such a message, seconds after the restart. So the
 // spawn holds a lock per session, and a caller that finds a process already
 // running is handed that process instead of a second one.
-func (s *Service) StartOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance, credID string) (harness.HarnessProcess, error) {
-	process, _, err := s.startOrReuseProcess(ctx, sess, inst, credID)
+//
+// The credential bound to the instance is read here, at each spawn, and a
+// failed read stops the spawn.
+func (s *Service) StartOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance) (harness.HarnessProcess, error) {
+	process, _, err := s.startOrReuseProcess(ctx, sess, inst)
 	return process, err
 }
 
 // The second result says this call started a process. Only that caller
 // may replay an interrupted turn. A runner may have kept the original
 // process alive, or another send may have started a new turn.
-func (s *Service) startOrReuseProcess(ctx context.Context, sess *store.Session, inst *msg.Instance, credID string) (harness.HarnessProcess, bool, error) {
+func (s *Service) startOrReuseProcess(ctx context.Context, sess *store.Session, inst *msg.Instance) (harness.HarnessProcess, bool, error) {
 	harnessStartLock, _ := s.HarnessStartLockBySessionID.LoadOrStore(sess.SessionID, &sync.Mutex{})
 	harnessStartLock.(*sync.Mutex).Lock()
 	defer harnessStartLock.(*sync.Mutex).Unlock()
@@ -76,11 +79,11 @@ func (s *Service) startOrReuseProcess(ctx context.Context, sess *store.Session, 
 		log.Printf("[spawn] %s: a harness process is already running; using it instead of starting a second", sess.SessionID)
 		return running, false, nil
 	}
-	process, err := s.spawnOnInstance(ctx, sess, inst, credID)
+	process, err := s.spawnOnInstance(ctx, sess, inst)
 	return process, err == nil, err
 }
 
-func (s *Service) spawnOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance, credID string) (harness.HarnessProcess, error) {
+func (s *Service) spawnOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance) (harness.HarnessProcess, error) {
 	// A session that has spent its ceiling does not get a process, whichever
 	// path asked for one. The individual handlers check this too, because
 	// only they can return a decent HTTP status for it — but the check
@@ -128,7 +131,11 @@ func (s *Service) spawnOnInstance(ctx context.Context, sess *store.Session, inst
 	if err := s.waitForMemoryToStartHere(ctx, sess, inst); err != nil {
 		return nil, err
 	}
-	return s.Harness.StartOnInstance(ctx, sess, inst, credID, sessionEnvironment)
+	credentialID, err := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.Harness.StartOnInstance(ctx, sess, inst, credentialID, sessionEnvironment)
 }
 
 func (s *Service) InjectHookSettings(sess *store.Session) error {

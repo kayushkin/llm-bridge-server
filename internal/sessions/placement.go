@@ -55,9 +55,12 @@ type placementOption struct {
 	// SSH machine), or is empty.
 	cannotPlace string
 	connected   bool
-	// harnessLogin is what the runner last reported about the harness's
-	// login, or nil when it reported nothing. This server's own machine is
-	// never checked: a wrong answer there would refuse every session.
+	// harnessLogin is what the machine's runner, or for this server's own
+	// machine this server, last found about the harness's login, or nil when
+	// nothing has been found yet. This server's machine has been checked
+	// since 2026-12-12: its harness CLI is the same authority a runner asks,
+	// and a session started there while it is signed out fails at its first
+	// turn anyway, with less said about why.
 	harnessLogin *runnerprotocol.HarnessLogin
 	// toolchains is nil when the machine did not report them.
 	toolchains []runnerprotocol.Toolchain
@@ -373,6 +376,11 @@ func (s *Service) placementOptionFor(ctx context.Context, inst msg.Instance, rea
 		option.reading = &reading
 		option.availableMemoryBytes = readingAvailableMemoryBytes(reading)
 	}
+	if logins, _ := s.Harness.MachineHarnessLogins(machine); logins != nil {
+		if login, reported := harnesslogins.Of(logins, inst.HarnessType); reported {
+			option.harnessLogin = &login
+		}
+	}
 	switch machine.Transport {
 	case msg.TransportLocal:
 		option.local, option.connected = true, true
@@ -395,9 +403,6 @@ func (s *Service) placementOptionFor(ctx context.Context, inst msg.Instance, rea
 			option.sessions = connection.SessionCount()
 			if connection.Hello != nil {
 				option.toolchains = connection.Hello.Toolchains
-			}
-			if login, reported := harnesslogins.Of(connection.HarnessLogins(), inst.HarnessType); reported {
-				option.harnessLogin = &login
 			}
 		}
 	case msg.TransportSSH:

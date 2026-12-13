@@ -30,7 +30,7 @@ type Dependencies struct {
 // session's harness, as answering a signal does.
 type Host interface {
 	HoldMessageIfRestartDraining(sessionID string, request msg.SendMessageRequest, senderPrincipalID string, source string) (heldMessageID string, held bool, err error)
-	StartOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance, credID string) (harness.HarnessProcess, error)
+	StartOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance) (harness.HarnessProcess, error)
 }
 
 // Service raises, lists, answers and resolves a session's signals: its

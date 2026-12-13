@@ -463,8 +463,7 @@ func (s *Service) restartForAnswer(r *http.Request, sess *store.Session) error {
 	if err != nil {
 		return fmt.Errorf("instance not found: %w", err)
 	}
-	credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
-	if _, err := s.Sessions.StartOnInstance(r.Context(), sess, inst, credID); err != nil {
+	if _, err := s.Sessions.StartOnInstance(r.Context(), sess, inst); err != nil {
 		return fmt.Errorf("failed to start harness: %w", err)
 	}
 	return nil

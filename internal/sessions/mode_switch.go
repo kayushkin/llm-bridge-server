@@ -124,8 +124,7 @@ func (s *Service) HandleSwitchMode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("instance not found: %v", err), http.StatusInternalServerError)
 		return
 	}
-	credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
-	if _, startErr := s.StartOnInstance(r.Context(), sess, inst, credID); startErr != nil {
+	if _, startErr := s.StartOnInstance(r.Context(), sess, inst); startErr != nil {
 		s.recordSpawnFailure(sess, startErr)
 		http.Error(w, fmt.Sprintf("spawn in %s mode: %v", req.Mode, startErr), http.StatusInternalServerError)
 		return

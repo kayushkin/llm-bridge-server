@@ -67,6 +67,7 @@ type StoredEvent struct {
 type Manager struct {
 	codexHistorySyncs   sync.Map // bridge session ID -> serialized history sync state
 	sshProbes           sshReachabilityProbes
+	localHarnessLogins  localHarnessLoginReport
 	mu                  sync.RWMutex
 	processes           map[string]HarnessProcess     // sessionID → process
 	processStartedAt    map[string]time.Time          // sessionID → when its current process was registered (see ProcessStartedAt)

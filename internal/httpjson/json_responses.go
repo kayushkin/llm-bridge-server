@@ -13,6 +13,14 @@ func WriteJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// WriteJSONWithStatus writes v as the JSON body of an answer with status, for
+// a route whose body is the same shape whether it reports health or trouble.
+func WriteJSONWithStatus(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
 // WriteJSONError writes the {"error":{"code":…,"message":…}} envelope the
 // pty_unsupported and invalid_max_budget rejections already use, so a client
 // can branch on a stable code instead of matching prose. The message is for

@@ -79,7 +79,10 @@ func (s *Service) runOneShot(ctx context.Context, inst *msg.Instance, req msg.On
 	// need it call auth-store themselves; harnesses that don't (e.g. inber,
 	// which inherits its credential from the running inber-server's env)
 	// just ignore it.
-	credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
+	credID, err := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
 
 	callCtx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()

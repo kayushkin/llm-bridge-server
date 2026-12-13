@@ -47,6 +47,7 @@ func (s *Service) mountInstancesAndMachines(mux httproutes.Mux) {
 	mux.HandleFunc("POST /machines/{id}/disk-usage/wsl-compaction/set-up", s.HandleSetUpMachineWSLCompaction)
 	mux.HandleFunc("POST /machines/{id}/disk-usage/wsl-compaction/runs", s.HandleStartMachineWSLCompaction)
 	mux.HandleFunc("GET /machines/{id}/harness-logins", s.HandleMachineHarnessLogins)
+	mux.HandleFunc("GET /machines/harness-login-problems", s.HandleHarnessLoginProblems)
 	mux.HandleFunc("POST /machines/{id}/claude-login", s.HandleStartClaudeLogin)
 	mux.HandleFunc("POST /machines/{id}/claude-login/{recovery_id}/code", s.HandleSendClaudeLoginCode)
 }

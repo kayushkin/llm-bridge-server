@@ -39,9 +39,34 @@ type statusCommandOutput struct {
 	exitStatus int
 }
 
+// checks is every harness this package asks, and how.
+var checks = []struct {
+	harness msg.Harness
+	check   func(context.Context) runnerprotocol.HarnessLogin
+}{
+	{msg.HarnessClaudeCode, checkClaudeCode},
+	{msg.HarnessCodex, checkCodex},
+	{msg.HarnessDevin, checkDevin},
+}
+
 // Check asks every harness this package knows, one after another.
 func Check(ctx context.Context) []runnerprotocol.HarnessLogin {
-	return []runnerprotocol.HarnessLogin{checkClaudeCode(ctx), checkCodex(ctx), checkDevin(ctx)}
+	logins := make([]runnerprotocol.HarnessLogin, 0, len(checks))
+	for _, harnessCheck := range checks {
+		logins = append(logins, harnessCheck.check(ctx))
+	}
+	return logins
+}
+
+// Checked says whether Check asks about harness. A harness it does not ask
+// about has no login a machine could report.
+func Checked(harness msg.Harness) bool {
+	for _, harnessCheck := range checks {
+		if harnessCheck.harness == harness {
+			return true
+		}
+	}
+	return false
 }
 
 func checkClaudeCode(ctx context.Context) runnerprotocol.HarnessLogin {

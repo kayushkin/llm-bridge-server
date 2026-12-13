@@ -348,7 +348,6 @@ func (s *Service) autoResume(sess store.Session) {
 		log.Printf("[auto-resume] %s: instance %s not found: %v", sess.SessionID, sess.InstanceID, err)
 		return
 	}
-	credID := s.HarnessStore().FirstEnabledCredentialID(inst.ID)
 	// Read before starting. A concurrent send may open a different turn
 	// as soon as the process is registered.
 	turn, err := s.Harness.InterruptedTurn(sess.SessionID)
@@ -356,7 +355,7 @@ func (s *Service) autoResume(sess store.Session) {
 		log.Printf("[auto-resume] %s: interrupted-turn check failed: %v", sess.SessionID, err)
 		return
 	}
-	process, started, err := s.startOrReuseProcess(context.Background(), &sess, inst, credID)
+	process, started, err := s.startOrReuseProcess(context.Background(), &sess, inst)
 	if err != nil {
 		log.Printf("[auto-resume] %s: start failed: %v", sess.SessionID, err)
 		return
