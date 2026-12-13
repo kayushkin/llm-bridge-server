@@ -4,6 +4,7 @@ package httpjson
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 )
 
@@ -15,10 +16,13 @@ func WriteJSON(w http.ResponseWriter, v any) {
 
 // WriteJSONWithStatus writes v as the JSON body of an answer with status, for
 // a route whose body is the same shape whether it reports health or trouble.
+// The status is already sent when encoding fails, so the failure is logged.
 func WriteJSONWithStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("[httpjson] ERROR write a %d answer: %v", status, err)
+	}
 }
 
 // WriteJSONError writes the {"error":{"code":…,"message":…}} envelope the

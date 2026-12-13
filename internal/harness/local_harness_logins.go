@@ -61,6 +61,8 @@ func (m *Manager) MachineHarnessLogins(machine *msg.Machine) (logins []runnerpro
 			return nil, false
 		}
 		return connection.HarnessLogins(), true
+	case msg.TransportSSH:
+		return nil, false
 	default:
 		return nil, false
 	}
