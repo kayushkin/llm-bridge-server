@@ -855,6 +855,9 @@ func TestEveryRegisteredRouteIsClassified(t *testing.T) {
 			if _, known := registeredRoutesLeftUnclassified[pattern]; known {
 				continue
 			}
+			if _, private := routesOnPrivateMuxes[filepath.Base(sourceFile)+" "+pattern]; private {
+				continue
+			}
 			if _, classified := routeaccess.RouteAccessRules[pattern]; !classified {
 				t.Errorf("%s registers %q, which has no entry in routeAccessRules", sourceFile, pattern)
 			}
@@ -933,6 +936,14 @@ func TestEveryPatternTheMuxRecordedIsClassified(t *testing.T) {
 // tell them from a route someone forgot; give one a rule, and take it out of
 // here, in the change that decides who may call it.
 var registeredRoutesLeftUnclassified = map[string]string{}
+
+// routesOnPrivateMuxes are patterns registered on a mux of their own, not on
+// this server's, keyed by file name and pattern, so the source scan above
+// does not take them for a route someone forgot to classify. Each says what
+// guards it instead of an access rule.
+var routesOnPrivateMuxes = map[string]string{
+	"local_session_host.go GET /runner": "the local session host's own mux on a Unix socket; sessionhost.CheckPeer admits only llm-bridge-session-host.service",
+}
 
 // TestEveryAccessRuleNamesARegisteredRoute fails for a rule whose pattern the
 // mux does not have, so a typo in the table cannot leave the real route
