@@ -12,15 +12,11 @@ import (
 // The runner tells the bridge whether each harness CLI here is signed in, so
 // placement does not start a session on a machine whose login has gone.
 
-// harnessLoginsInterval is how often it asks again. A login rarely changes,
-// and asking Claude Code starts node.
-const harnessLoginsInterval = 5 * time.Minute
-
 // sendHarnessLoginsWhileConnected sends the logins at once, then every
-// harnessLoginsInterval and whenever a login recovery ends, until ctx ends
-// with the connection.
+// harnesslogins.CheckInterval and whenever a login recovery ends, until ctx
+// ends with the connection.
 func (c *Client) sendHarnessLoginsWhileConnected(ctx context.Context) {
-	ticker := time.NewTicker(harnessLoginsInterval)
+	ticker := time.NewTicker(harnesslogins.CheckInterval)
 	defer ticker.Stop()
 	for {
 		c.sendHarnessLogins(ctx)

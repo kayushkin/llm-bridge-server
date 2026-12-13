@@ -8,7 +8,7 @@ import (
 
 // RunnerMsgHarnessLogins says whether each harness CLI on the runner's
 // machine is signed in to its provider. Runner → server, at connect, every
-// five minutes, and after a login recovery ends.
+// harnesslogins.CheckInterval, and after a login recovery ends.
 const RunnerMsgHarnessLogins RunnerMessageType = "harness_logins"
 
 // HarnessLoginState is what a harness's own status command said.
@@ -30,8 +30,13 @@ type HarnessLogin struct {
 	Harness msg.Harness       `json:"harness"`
 	State   HarnessLoginState `json:"state"`
 	// Detail is one plain sentence: how it is signed in, or why not.
-	Detail    string    `json:"detail"`
-	CheckedAt time.Time `json:"checked_at"`
+	Detail string `json:"detail"`
+	// ExpiresAt is when the login itself ends, or nil when the CLI does not
+	// say. For Claude Code it is the refresh token's expiry: refreshing the
+	// access token does not move it, so the harness stops working then unless
+	// someone signs in again.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	CheckedAt time.Time  `json:"checked_at"`
 }
 
 // RunnerHarnessLogins is the payload of a RunnerMsgHarnessLogins frame.

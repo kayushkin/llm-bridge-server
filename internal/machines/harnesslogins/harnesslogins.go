@@ -1,7 +1,8 @@
 // Package harnesslogins asks each harness CLI on this machine whether it is
-// signed in to its provider. A runner reports the answers, so placement skips
-// a machine whose Claude Code login has expired instead of starting a session
-// there that fails at its first turn, as one on sscitadel did on 2026-12-07.
+// signed in to its provider. A runner reports the answers, and the server asks
+// for its own machine, so placement skips a machine whose Claude Code login has
+// expired instead of starting a session there that fails at its first turn, as
+// one on sscitadel did on 2026-12-07.
 //
 // It runs each status command in `bash -l`, the shell an agent's commands run
 // in, for the same reason package toolchains does.
@@ -25,6 +26,10 @@ import (
 // checkTimeout bounds one status command, which starts node for Claude Code.
 const checkTimeout = 30 * time.Second
 
+// CheckInterval is how often a machine asks again. A login rarely changes,
+// and asking Claude Code starts node.
+const CheckInterval = 5 * time.Minute
+
 // commandNotFound is the exit status bash gives a command it cannot find.
 const commandNotFound = 127
 
@@ -36,7 +41,7 @@ type statusCommandOutput struct {
 
 // Check asks every harness this package knows, one after another.
 func Check(ctx context.Context) []runnerprotocol.HarnessLogin {
-	return []runnerprotocol.HarnessLogin{checkClaudeCode(ctx), checkCodex(ctx)}
+	return []runnerprotocol.HarnessLogin{checkClaudeCode(ctx), checkCodex(ctx), checkDevin(ctx)}
 }
 
 func checkClaudeCode(ctx context.Context) runnerprotocol.HarnessLogin {
@@ -53,6 +58,16 @@ func checkCodex(ctx context.Context) runnerprotocol.HarnessLogin {
 		return unknown(msg.HarnessCodex, err)
 	}
 	return codexLogin(ran, time.Now())
+}
+
+// checkDevin runs the status in-process, so asking does not leave a Devin
+// daemon running on a machine that had none.
+func checkDevin(ctx context.Context) runnerprotocol.HarnessLogin {
+	ran, err := runStatusCommand(ctx, "devin auth status --process-model in-process")
+	if err != nil {
+		return unknown(msg.HarnessDevin, err)
+	}
+	return devinLogin(ran, time.Now())
 }
 
 // runStatusCommand runs the command in a login shell. A non-zero exit is an
@@ -109,9 +124,13 @@ func claudeCodeLogin(ran statusCommandOutput, now time.Time) runnerprotocol.Harn
 		return unknown(msg.HarnessClaudeCode, fmt.Errorf("read loginExpiresAt %q: %w", status.LoginExpiresAt, err))
 	}
 	if !expiresAt.After(now) {
-		return loggedOut(msg.HarnessClaudeCode, fmt.Sprintf("its %s login expired at %s", status.AuthMethod, status.LoginExpiresAt), now)
+		login := loggedOut(msg.HarnessClaudeCode, fmt.Sprintf("its %s login expired at %s", status.AuthMethod, status.LoginExpiresAt), now)
+		login.ExpiresAt = &expiresAt
+		return login
 	}
-	return loggedIn(msg.HarnessClaudeCode, fmt.Sprintf("signed in with %s until %s", status.AuthMethod, status.LoginExpiresAt), now)
+	login := loggedIn(msg.HarnessClaudeCode, fmt.Sprintf("signed in with %s until %s", status.AuthMethod, status.LoginExpiresAt), now)
+	login.ExpiresAt = &expiresAt
+	return login
 }
 
 func codexLogin(ran statusCommandOutput, now time.Time) runnerprotocol.HarnessLogin {
@@ -122,6 +141,26 @@ func codexLogin(ran statusCommandOutput, now time.Time) runnerprotocol.HarnessLo
 		return loggedOut(msg.HarnessCodex, "a login shell finds no codex command", now)
 	default:
 		return loggedOut(msg.HarnessCodex, fmt.Sprintf("codex login status exited %d: %s", ran.exitStatus, firstLine(ran.output)), now)
+	}
+}
+
+// devinLogin reads the first line of `devin auth status`, which exits 0
+// whether or not it is signed in (measured on devin 3000.17.16): "Logged in
+// (via Devin)." or "Not logged in."
+func devinLogin(ran statusCommandOutput, now time.Time) runnerprotocol.HarnessLogin {
+	if ran.exitStatus == commandNotFound {
+		return loggedOut(msg.HarnessDevin, "a login shell finds no devin command", now)
+	}
+	line := firstLine(ran.output)
+	switch {
+	case ran.exitStatus != 0:
+		return unknown(msg.HarnessDevin, fmt.Errorf("devin auth status exited %d: %s", ran.exitStatus, line))
+	case strings.HasPrefix(line, "Logged in"):
+		return loggedIn(msg.HarnessDevin, line, now)
+	case strings.HasPrefix(line, "Not logged in"):
+		return loggedOut(msg.HarnessDevin, line, now)
+	default:
+		return unknown(msg.HarnessDevin, fmt.Errorf("devin auth status said neither logged in nor not: %s", line))
 	}
 }
 
