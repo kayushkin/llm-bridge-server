@@ -1,9 +1,13 @@
 [Unit]
 Description=LLM Bridge — multi-harness session server
-After=network.target
+After=network.target llm-bridge-session-host.service
+Wants=llm-bridge-session-host.service
 
 [Service]
 Type=simple
+RuntimeDirectory=llm-bridge
+RuntimeDirectoryMode=0700
+Environment=LLMBRIDGE_LOCAL_SESSION_SOCKET=/run/llm-bridge/host.sock
 User=__USER__
 ExecStart=/usr/local/bin/llm-bridge
 # Loopback only: remote runners come in through their SSH tunnels, and a

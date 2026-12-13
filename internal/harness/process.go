@@ -212,6 +212,15 @@ type Process struct {
 // lacking it.
 const BridgeSessionIDEnvironmentVariable = "LLM_BRIDGE_SESSION_ID"
 
+func localSessionEnvironment(environment []string, sessionID, credentialID string, sessionEnvironment []string) []string {
+	environment = append(environment, BridgeSessionIDEnvironmentVariable+"="+sessionID)
+	if credentialID != "" {
+		environment = append(environment, "LLMBRIDGE_CREDENTIAL_ID="+credentialID)
+	}
+	environment = append(environment, sessionEnvironment...)
+	return environment
+}
+
 // StartProcess spawns a harness bridge subprocess.
 // If credentialID is non-empty, it's passed to the subprocess via LLMBRIDGE_CREDENTIAL_ID env var.
 //
@@ -231,11 +240,7 @@ const BridgeSessionIDEnvironmentVariable = "LLM_BRIDGE_SESSION_ID"
 func StartProcess(ctx context.Context, binPath string, sess *store.Session, credentialID string, sessionEnvironment []string, workingDir string, cgroup *sessioncgroups.SessionCgroup) (*Process, error) {
 	cmd := exec.Command(binPath)
 	cmd.Dir = workingDir
-	cmd.Env = append(childprocessenv.EnvironmentWithoutServerSecrets(), BridgeSessionIDEnvironmentVariable+"="+sess.SessionID)
-	if credentialID != "" {
-		cmd.Env = append(cmd.Env, "LLMBRIDGE_CREDENTIAL_ID="+credentialID)
-	}
-	cmd.Env = append(cmd.Env, sessionEnvironment...)
+	cmd.Env = localSessionEnvironment(childprocessenv.EnvironmentWithoutServerSecrets(), sess.SessionID, credentialID, sessionEnvironment)
 	cmd.Stderr = os.Stderr // Surface harness subprocess errors
 	// Put the wrapper in its own process group so Kill can reap the whole
 	// tree. The wrapper (e.g. llm-bridge-claudecode) forks the real agent

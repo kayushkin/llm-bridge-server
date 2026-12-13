@@ -28,8 +28,9 @@ type SessionARestartWouldCutOff struct {
 // RestartReadiness answers whether this server can restart without cutting
 // off work, and if not, which sessions it would cut off.
 type RestartReadiness struct {
-	Ready        bool                         `json:"ready"`
-	BusySessions []SessionARestartWouldCutOff `json:"busy_sessions"`
+	LocalHostConnected bool                         `json:"local_host_connected"`
+	Ready              bool                         `json:"ready"`
+	BusySessions       []SessionARestartWouldCutOff `json:"busy_sessions"`
 	// Drain says whether new turns are being held (restart_drain.go), and
 	// HeldMessages how many messages wait to be sent.
 	Drain        restartDrainView `json:"drain"`
@@ -44,7 +45,7 @@ type RestartReadiness struct {
 // until deploy.sh's time limit. A harness subagent has no process of its own,
 // so it never counts; its parent does, as background_tasks_running.
 func (s *Service) HandleRestartReadiness(w http.ResponseWriter, r *http.Request) {
-	busy, err := s.SessionsARestartWouldCutOff(s.Harness.HasProcess)
+	busy, err := s.SessionsARestartWouldCutOff(s.Harness.RestartWouldStopProcess)
 	if err != nil {
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "session_store_unreadable", err.Error())
 		return
@@ -54,12 +55,12 @@ func (s *Service) HandleRestartReadiness(w http.ResponseWriter, r *http.Request)
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "session_store_unreadable", err.Error())
 		return
 	}
-	httpjson.WriteJSON(w, RestartReadiness{Ready: len(busy) == 0, BusySessions: busy, Drain: s.RestartDrainView(), HeldMessages: len(held)})
+	httpjson.WriteJSON(w, RestartReadiness{LocalHostConnected: s.Harness.Runners().LocalHostConnected(), Ready: len(busy) == 0, BusySessions: busy, Drain: s.RestartDrainView(), HeldMessages: len(held)})
 }
 
 // SessionsARestartWouldCutOff lists the sessions in a busy state whose harness
-// process is running, by processRunning.
-func (s *Service) SessionsARestartWouldCutOff(processRunning func(sessionID string) bool) ([]SessionARestartWouldCutOff, error) {
+// process is running, by restartWouldStopProcess.
+func (s *Service) SessionsARestartWouldCutOff(restartWouldStopProcess func(sessionID string) bool) ([]SessionARestartWouldCutOff, error) {
 	busy := []SessionARestartWouldCutOff{}
 	for _, state := range sessionStatesARestartCutsOff() {
 		sessions, err := s.Store.ListSessionsByState(string(state))
@@ -67,7 +68,7 @@ func (s *Service) SessionsARestartWouldCutOff(processRunning func(sessionID stri
 			return nil, err
 		}
 		for _, session := range sessions {
-			if !processRunning(session.SessionID) {
+			if !restartWouldStopProcess(session.SessionID) {
 				continue
 			}
 			entry := SessionARestartWouldCutOff{SessionID: session.SessionID, DisplayName: session.DisplayName, State: session.State}

@@ -244,6 +244,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The principal that owns the sessions discovery finds on this machine's disk: Claude Code, Codex and Devin sessions run outside the bridge. It must be an active human. Empty leaves them unowned, so only an administrator sees them. A session that already has an owner keeps it."},
 
 		// Wiring.
+		{Key: "session_host.local_socket", EnvironmentVariable: "LLMBRIDGE_LOCAL_SESSION_SOCKET", Kind: wiring, ValueType: text,
+			Description: "Private Unix socket for the local session host. Empty runs local harnesses directly in this server."},
 		{Key: "listen_address", EnvironmentVariable: "LLMBRIDGE_LISTEN_ADDR", Kind: wiring, ValueType: text, Default: productiondefaults.ListenAddr,
 			Description: "The address this server listens on."},
 		{Key: "public_url", EnvironmentVariable: "LLMBRIDGE_PUBLIC_URL", Kind: wiring, ValueType: text,

@@ -15,6 +15,7 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 
 	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
+	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
 
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
 )
@@ -23,6 +24,7 @@ import (
 // runner owns one Subprocess per active session_id; multiple Subprocesses
 // share the same upstream WebSocket via the outgoing channel.
 type Subprocess struct {
+	cgroup    *sessioncgroups.SessionCgroup
 	sessionID string
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
@@ -59,6 +61,9 @@ func (s *Subprocess) Signal(sig runnerprotocol.RunnerSignalType) error {
 	case runnerprotocol.RunnerSignalInterrupt:
 		return s.cmd.Process.Signal(syscall.SIGINT)
 	case runnerprotocol.RunnerSignalKill:
+		if s.cmd.SysProcAttr != nil && s.cmd.SysProcAttr.Setpgid {
+			return syscall.Kill(-s.Pid(), syscall.SIGKILL)
+		}
 		return s.cmd.Process.Kill()
 	default:
 		return fmt.Errorf("unknown signal: %s", sig)
@@ -68,8 +73,10 @@ func (s *Subprocess) Signal(sig runnerprotocol.RunnerSignalType) error {
 // SubprocessRegistry tracks active subprocesses by session ID. Methods are
 // safe for concurrent use.
 type SubprocessRegistry struct {
-	mu    sync.Mutex
-	procs map[string]*Subprocess
+	local     bool
+	hierarchy *sessioncgroups.Hierarchy
+	mu        sync.Mutex
+	procs     map[string]*Subprocess
 	// startingStdin holds, per session whose Spawn is still running, the
 	// stdin lines that arrived before its process did. The bridge sends a
 	// session's first input right behind its Spawn, and Spawn runs off the
@@ -227,80 +234,10 @@ func (r *SubprocessRegistry) Spawn(sessionID string, spawn *runnerprotocol.Runne
 		}
 	}
 
-	// Every session gets the session commands as they are on the bridge now.
-	if _, err := installCurrentSessionTools(r.serverURL); err != nil {
-		log.Printf("[runner] WARNING: could not update the session commands for session %s; it gets the copies on disk, if any: %v", sessionID, err)
-	}
-
-	// A session given computer use gets the tool as it is on the bridge now.
-	if spawn.ComputerUse {
-		if _, err := installCurrentComputerUseTool(r.serverURL); err != nil {
-			log.Printf("[runner] WARNING: could not update the computer-use tool for session %s; it runs the copy on disk: %v", sessionID, err)
-		}
-	}
-
-	binPath := spawn.BinaryPath
-	if binPath == "" {
-		bin := msg.HarnessBinaryName(spawn.Harness)
-		if bin == "" {
-			return fmt.Errorf("unknown harness type: %s", spawn.Harness)
-		}
-		resolved, lookErr := exec.LookPath(bin)
-		managed, managedErr := harnessBinaryPath(spawn.Harness)
-		runnerInstalled := lookErr == nil && managedErr == nil && resolved == managed
-		if lookErr != nil || runnerInstalled {
-			if r.installCurrentBin == nil {
-				if lookErr != nil {
-					return fmt.Errorf("binary not found on PATH: %s (no fetch hook configured)", bin)
-				}
-			} else {
-				installed, err := r.installCurrentBin(spawn.Harness)
-				switch {
-				case err == nil:
-					resolved = installed
-				case lookErr != nil:
-					return fmt.Errorf("binary not found on PATH: %s; auto-fetch failed: %w", bin, err)
-				default:
-					// The copy on disk still runs; say loudly that it may be stale.
-					log.Printf("[runner] WARNING: could not check %s against the bridge, running the copy on disk, which may be out of date: %v", resolved, err)
-				}
-			}
-		}
-		binPath = resolved
-	}
-
-	cmd := exec.Command(binPath)
-	if spawn.WorkingDir != "" {
-		cmd.Dir = spawn.WorkingDir
-	}
-	// The child gets this runner's environment, less the server's own secrets.
-	// A runner on another machine holds none of them; one started beside the
-	// server on the same machine must not pass them to an agent either way.
-	//
-	// Always propagate LLMBRIDGE_SERVER so wrappers can fall back to the
-	// bridge's harness-proxy for service-style harnesses (inber, hermes).
-	// Spawn-supplied Env wins for everything else.
-	cmd.Env = append(childprocessenv.EnvironmentWithoutServerSecrets(), "LLMBRIDGE_SERVER="+r.serverURL)
-	if spawn.WorkingDir != "" {
-		// exec sets PWD to the working directory by itself only when Env is
-		// left unset, and this code used to rely on that.
-		if workingDirectory, err := filepath.Abs(spawn.WorkingDir); err == nil {
-			cmd.Env = append(cmd.Env, "PWD="+workingDirectory)
-		}
-	}
-	if len(spawn.Env) > 0 {
-		cmd.Env = append(cmd.Env, spawn.Env...)
-	}
-	// The session commands come first on PATH, so the agent runs the copies
-	// that match this bridge.
-	sessionToolsPath, haveSessionTools, err := pathWithSessionTools(cmd.Env)
+	cmd, err := r.command(sessionID, spawn)
 	if err != nil {
-		return fmt.Errorf("find the session commands: %w", err)
+		return err
 	}
-	if haveSessionTools {
-		cmd.Env = append(cmd.Env, sessionToolsPath)
-	}
-
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("stdin pipe: %w", err)
@@ -330,17 +267,19 @@ func (r *SubprocessRegistry) Spawn(sessionID string, spawn *runnerprotocol.Runne
 		}
 	}
 
-	if err := cmd.Start(); err != nil {
+	group, err := r.startProcess(cmd, sessionID, spawn)
+	if err != nil {
 		stdin.Close()
 		stdout.Close()
 		stderr.Close()
 		if sequenced != nil {
 			r.forgetSequenced(sequenced)
 		}
-		return fmt.Errorf("start %s: %w", binPath, err)
+		return fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
 
 	sp := &Subprocess{
+		cgroup:    group,
 		sessionID: sessionID,
 		cmd:       cmd,
 		stdin:     stdin,
@@ -359,6 +298,7 @@ func (r *SubprocessRegistry) Spawn(sessionID string, spawn *runnerprotocol.Runne
 		cmd.Process.Kill()
 		if sequenced != nil {
 			cmd.Process.Wait()
+			sp.releaseCgroup()
 			r.forgetSequenced(sequenced)
 		}
 		return fmt.Errorf("send start: %w", err)
@@ -375,6 +315,7 @@ func (r *SubprocessRegistry) Spawn(sessionID string, spawn *runnerprotocol.Runne
 			cmd.Process.Kill()
 			if sequenced != nil {
 				cmd.Process.Wait()
+				sp.releaseCgroup()
 				r.forgetSequenced(sequenced)
 			}
 			return fmt.Errorf("deliver input that arrived during the spawn: %w", err)
@@ -385,7 +326,7 @@ func (r *SubprocessRegistry) Spawn(sessionID string, spawn *runnerprotocol.Runne
 	connection := r.connection
 	r.mu.Unlock()
 
-	log.Printf("[runner] spawned %s (session=%s pid=%d)", binPath, sessionID, sp.Pid())
+	log.Printf("[runner] spawned %s (session=%s pid=%d)", cmd.Path, sessionID, sp.Pid())
 
 	if sequenced != nil {
 		stdoutDone := make(chan struct{})
@@ -495,4 +436,98 @@ func (r *SubprocessRegistry) KillAll() {
 	for _, session := range sessions {
 		r.discardSequenced(session)
 	}
+}
+
+func (r *SubprocessRegistry) command(sessionID string, spawn *runnerprotocol.RunnerSpawn) (*exec.Cmd, error) {
+	if r.local {
+		if spawn.SpawnID == "" || !filepath.IsAbs(spawn.BinaryPath) {
+			return nil, fmt.Errorf("local session %s requires a spawn id and an absolute executable path", sessionID)
+		}
+		cmd := exec.Command(spawn.BinaryPath)
+		cmd.Dir = spawn.WorkingDir
+		cmd.Env = childprocessenv.RemoveServerSecrets(spawn.Env)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		return cmd, nil
+	}
+
+	// Every session gets the session commands as they are on the bridge now.
+	if _, err := installCurrentSessionTools(r.serverURL); err != nil {
+		log.Printf("[runner] WARNING: could not update the session commands for session %s; it gets the copies on disk, if any: %v", sessionID, err)
+	}
+
+	// A session given computer use gets the tool as it is on the bridge now.
+	if spawn.ComputerUse {
+		if _, err := installCurrentComputerUseTool(r.serverURL); err != nil {
+			log.Printf("[runner] WARNING: could not update the computer-use tool for session %s; it runs the copy on disk: %v", sessionID, err)
+		}
+	}
+
+	binPath, err := r.remoteBinary(spawn)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(binPath)
+	if spawn.WorkingDir != "" {
+		cmd.Dir = spawn.WorkingDir
+	}
+	// The child gets this runner's environment, less the server's own secrets.
+	// A runner on another machine holds none of them; one started beside the
+	// server on the same machine must not pass them to an agent either way.
+	//
+	// Always propagate LLMBRIDGE_SERVER so wrappers can fall back to the
+	// bridge's harness-proxy for service-style harnesses (inber, hermes).
+	// Spawn-supplied Env wins for everything else.
+	cmd.Env = append(childprocessenv.EnvironmentWithoutServerSecrets(), "LLMBRIDGE_SERVER="+r.serverURL)
+	if spawn.WorkingDir != "" {
+		// exec sets PWD to the working directory by itself only when Env is
+		// left unset, and this code used to rely on that.
+		if workingDirectory, err := filepath.Abs(spawn.WorkingDir); err == nil {
+			cmd.Env = append(cmd.Env, "PWD="+workingDirectory)
+		}
+	}
+	if len(spawn.Env) > 0 {
+		cmd.Env = append(cmd.Env, spawn.Env...)
+	}
+	// The session commands come first on PATH, so the agent runs the copies
+	// that match this bridge.
+	sessionToolsPath, haveSessionTools, err := pathWithSessionTools(cmd.Env)
+	if err != nil {
+		return nil, fmt.Errorf("find the session commands: %w", err)
+	}
+	if haveSessionTools {
+		cmd.Env = append(cmd.Env, sessionToolsPath)
+	}
+
+	return cmd, nil
+}
+
+func (r *SubprocessRegistry) remoteBinary(spawn *runnerprotocol.RunnerSpawn) (string, error) {
+	if spawn.BinaryPath != "" {
+		return spawn.BinaryPath, nil
+	}
+	bin := msg.HarnessBinaryName(spawn.Harness)
+	if bin == "" {
+		return "", fmt.Errorf("unknown harness type: %s", spawn.Harness)
+	}
+	resolved, lookErr := exec.LookPath(bin)
+	managed, managedErr := harnessBinaryPath(spawn.Harness)
+	runnerInstalled := managedErr == nil && resolved == managed
+	if lookErr == nil && !runnerInstalled {
+		return resolved, nil
+	}
+	if r.installCurrentBin == nil {
+		if lookErr != nil {
+			return "", fmt.Errorf("binary not found on PATH: %s (no fetch hook configured)", bin)
+		}
+		return resolved, nil
+	}
+	installed, err := r.installCurrentBin(spawn.Harness)
+	if err == nil {
+		return installed, nil
+	}
+	if lookErr != nil {
+		return "", fmt.Errorf("binary not found on PATH: %s; auto-fetch failed: %w", bin, err)
+	}
+	log.Printf("[runner] WARNING: could not check %s against the bridge, running the copy on disk, which may be out of date: %v", resolved, err)
+	return resolved, nil
 }

@@ -196,7 +196,11 @@ func (m *Manager) LocalFreeMemoryForSessions() (int64, error) {
 	if !hierarchy.Available() {
 		return free, nil
 	}
-	current, high, err := hierarchy.ServiceMemory()
+	readMemory := hierarchy.ServiceMemory
+	if m.runners != nil && m.runners.LocalHostConfigured() {
+		readMemory = hierarchy.LocalSessionHostMemory
+	}
+	current, high, err := readMemory()
 	if err != nil {
 		return 0, err
 	}

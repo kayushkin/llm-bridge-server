@@ -88,9 +88,13 @@ The unit delegates its cgroup (`Delegate=memory pids`, `DelegateSubgroup=server`
 ./deploy.sh
 ```
 
-Run it from the main clone on `main`. It passes `~/bin/deploy-gate`, builds, installs `/usr/local/bin/llm-bridge` and restarts the unit, from a separate systemd unit so the restart does not stop it. It logs to `~/.cache/llm-bridge-deploy.log`. ⚠️ **A deploy ends every live bridge session**, including the one that ran it.
+Run it from the main clone on `main`. It passes `~/bin/deploy-gate`, builds, installs `/usr/local/bin/llm-bridge` and restarts the unit, from a separate systemd unit so the restart does not stop it. It logs to `~/.cache/llm-bridge-deploy.log`. The deploy lock serializes installs. A queued deploy skips the build and restart if the preceding run already verified the same server and shared module revisions. A new standalone request still redeploys. New messages flow while the deploy waits for work that would be interrupted. They are held only at the final readiness check and restart.
 
-After a restart, Bridge waits up to two minutes from startup for each remote runner to reconnect. A session can then reuse a process the runner kept alive or start a new one. Messages held during the deploy stay in the queue until their runner returns or the wait expires. Bridge delivers them in order within each session. Other machines can receive messages in the meantime. If the runner stays offline, the send reports the failure.
+Local chat processes run in `llm-bridge-session-host.service`, which connects over a private Unix socket. A server deploy updates the host binary on disk and leaves the running host alone. Restart the host itself only when its sessions can end. Terminal sessions still run inside the server.
+
+With `session_host.hold_sessions_without_server` enabled, local and compatible remote hosts keep their processes, buffer numbered output, and reconnect after a server restart. The setting takes effect on each host’s next connection. The default offline limit is 30 minutes, after which the host interrupts the active turn. Tool calls that need a permission check can fail during the outage. Older runners, direct launches and terminal sessions can still be interrupted once the deploy wait expires.
+
+After a restart, Bridge waits up to two minutes from startup for each session host to reconnect. A session can then reuse a process the runner kept alive or start a new one. Messages held during the deploy stay in the queue until their runner returns or the wait expires. Bridge delivers them in order within each session. Other machines can receive messages in the meantime. If the runner stays offline, the send reports the failure.
 
 ### Add a remote machine
 

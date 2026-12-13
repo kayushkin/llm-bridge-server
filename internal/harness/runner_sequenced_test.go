@@ -386,3 +386,31 @@ func TestTheWelcomeCarriesTheHoldPolicy(t *testing.T) {
 		t.Fatalf("the Welcome says hold=%v for %d seconds, want true for 1800", runner.welcome.HoldSessionsWithoutServer, runner.welcome.HoldWithoutServerSeconds)
 	}
 }
+
+func TestOnlySessionsTheRunnerAgreedToKeepCanSkipTheDeployWait(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		protocol   int
+		hold, wait bool
+	}{
+		{"unsequenced", 1, true, true},
+		{"holding disabled", runnerprotocol.CurrentProtocolVersion, false, true},
+		{"held", runnerprotocol.CurrentProtocolVersion, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := managerOver(t, storeForRunnerTests(t))
+			manager.SetRunnerHoldPolicy(func() (bool, time.Duration) { return tc.hold, 30 * time.Minute })
+			runner := connectStandInRunner(t, manager, tc.protocol)
+			const id = "br_deploy_wait"
+			startSessionOnRunner(t, manager, runner, id)
+			// A settings edit cannot change what an already connected host does.
+			manager.SetRunnerHoldPolicy(func() (bool, time.Duration) { return !tc.hold, 30 * time.Minute })
+			if got := manager.RestartWouldStopProcess(id); got != tc.wait {
+				t.Errorf("restart would stop session = %t, want %t", got, tc.wait)
+			}
+			if manager.RestartWouldStopProcess("absent") {
+				t.Error("waiting on a missing process")
+			}
+		})
+	}
+}

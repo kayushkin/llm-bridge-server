@@ -234,7 +234,7 @@ func (s *Service) heldMessageRunnerWait(sessionID string) <-chan struct{} {
 		log.Printf("[restart-drain] looking up instance %s before delivery: %v", session.InstanceID, err)
 		return nil
 	}
-	if instance.Machine.Transport != msg.TransportRunner {
+	if !s.Harness.Runners().UsesHost(instance.Machine, session.Mode) {
 		return nil
 	}
 	return s.Harness.Runners().StartupRunnerWait(instance.MachineID)

@@ -60,7 +60,7 @@ func (s *Service) startOrReuseProcess(ctx context.Context, sess *store.Session, 
 		}
 		inst.Machine = m
 	}
-	if inst.Machine.Transport == msg.TransportRunner {
+	if s.Harness.Runners().UsesHost(inst.Machine, sess.Mode) {
 		if wait := s.Harness.Runners().StartupRunnerWait(inst.Machine.ID); wait != nil {
 			select {
 			case <-wait:

@@ -233,6 +233,7 @@ func (r *SubprocessRegistry) waitSequencedExit(session *sequencedSession, proces
 		<-stdoutDone
 	}
 	process.stdin.Close()
+	process.releaseCgroup()
 
 	r.mu.Lock()
 	if r.procs[session.sessionID] == process {
@@ -391,7 +392,9 @@ func (r *SubprocessRegistry) discardSequenced(session *sequencedSession) {
 		return
 	}
 	if process.cmd.Process != nil {
-		process.cmd.Process.Kill() // waitSequencedExit deletes the log
+		if err := process.Signal(runnerprotocol.RunnerSignalKill); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			log.Printf("kill session %s: %v", session.sessionID, err)
+		}
 	}
 }
 

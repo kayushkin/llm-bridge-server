@@ -399,6 +399,9 @@ func main() {
 	defer stopOperations()
 	go coordinator.Run(operationsContext)
 	log.Printf("operations: %d workers | lease %s", cfg.OperationsWorkerCount, cfg.OperationsLeaseDuration)
+	if err := srv.StartLocalSessionHostListener(cfg.Settings.String("session_host.local_socket")); err != nil {
+		log.Fatal(err)
+	}
 	srv.Sessions().ReconcileAndResume() // Clean up stale running-state and resume recently-active sessions
 	srv.Sessions().RedeliverWakeupsLostInRestart()
 	srv.Sessions().DeliverMessagesHeldBeforeRestart()                    // Send what the previous process held while it drained for this restart

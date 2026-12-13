@@ -36,8 +36,9 @@ const runnerOutgoingBuffer = 256
 // Spawn requests to the right connection. Methods are safe for
 // concurrent use.
 type RunnerRegistry struct {
-	mu    sync.RWMutex
-	conns map[string]*RunnerConnection // machineName → connection
+	localMachineID string
+	mu             sync.RWMutex
+	conns          map[string]*RunnerConnection // machineName → connection
 
 	// machineStatsReceiver gets each machine_stats frame, filed under the
 	// machine the runner's token belongs to. Nil drops them.
@@ -65,6 +66,43 @@ type RunnerRegistry struct {
 	// Nil drops them (runner_disk_usage.go).
 	diskUsageDeletionReceiver func(machineID string, deletion msg.DiskUsageDeletion)
 	disconnectReceiver        func(machineID string)
+}
+
+// SetLocalMachine enables the local session host on the machine that
+// owns the private socket. Terminal sessions still use a direct PTY.
+func (r *RunnerRegistry) SetLocalMachine(machineID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.localMachineID = machineID
+}
+
+func (r *RunnerRegistry) LocalHostConfigured() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.localMachineID != ""
+}
+
+func (r *RunnerRegistry) LocalHostConnected() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	conn := r.connectionByIDLocked(r.localMachineID)
+	return conn != nil && conn.local && conn.Hello.ProtocolVersion >= runnerprotocol.ProtocolVersionSequencedOutput
+}
+
+func (r *RunnerRegistry) UsesHost(machine *msg.Machine, mode msg.SessionMode) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return machine.Transport == msg.TransportRunner || (mode != msg.SessionModePTY && machine.Transport == msg.TransportLocal && r.localMachineID != "" && r.localMachineID == machine.ID)
+}
+
+// RestartWouldStopProcess uses the policy this connection actually received.
+// A setting change only takes effect on the next welcome.
+func (m *Manager) RestartWouldStopProcess(sessionID string) bool {
+	process := m.Get(sessionID)
+	if hosted, ok := process.(*RunnerProcess); ok && hosted.sequenced() && hosted.conn.keepsSessions {
+		return false
+	}
+	return process != nil
 }
 
 // SetHeldSessionsHandler sets what settles a reconnecting runner's held spawns.
@@ -97,7 +135,7 @@ func (r *RunnerRegistry) HoldPolicy() (hold bool, holdFor time.Duration) {
 func (r *RunnerRegistry) MachineHasNoRunnerSince(machineID string) (time.Time, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.machineConnectedLocked(machineID) {
+	if r.connectionByIDLocked(machineID) != nil {
 		return time.Time{}, false
 	}
 	if since, seen := r.absentSince[machineID]; seen {
@@ -106,13 +144,13 @@ func (r *RunnerRegistry) MachineHasNoRunnerSince(machineID string) (time.Time, b
 	return r.startedAt, true
 }
 
-func (r *RunnerRegistry) machineConnectedLocked(machineID string) bool {
+func (r *RunnerRegistry) connectionByIDLocked(machineID string) *RunnerConnection {
 	for _, connection := range r.conns {
 		if connection.MachineID == machineID {
-			return true
+			return connection
 		}
 	}
-	return false
+	return nil
 }
 
 // SetMachineStatsReceiver sets what receives runners' machine stats.
@@ -143,7 +181,7 @@ func (r *RunnerRegistry) StartupRunnerWait(machineID string) <-chan struct{} {
 	if _, disconnected := r.absentSince[machineID]; disconnected || remaining <= 0 {
 		return nil
 	}
-	if r.machineConnectedLocked(machineID) {
+	if r.connectionByIDLocked(machineID) != nil {
 		return nil
 	}
 	if ready := r.firstRegistration[machineID]; ready != nil {
@@ -216,10 +254,12 @@ func (r *RunnerRegistry) deregister(c *RunnerConnection) {
 // its WS conn, runs a single writer goroutine, and dispatches incoming
 // per-session messages to RunnerProcess instances.
 type RunnerConnection struct {
-	MachineName string
-	MachineID   string                      // resolved at accept time from the bearer token
-	Hello       *runnerprotocol.RunnerHello // received at handshake
-	ConnectedAt time.Time
+	keepsSessions bool
+	local         bool
+	MachineName   string
+	MachineID     string                      // resolved at accept time from the bearer token
+	Hello         *runnerprotocol.RunnerHello // received at handshake
+	ConnectedAt   time.Time
 
 	conn     *websocket.Conn
 	registry *RunnerRegistry
@@ -338,15 +378,18 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 		return fmt.Errorf("expected hello, got %s", hello.Type)
 	}
 
+	hold, holdFor := r.HoldPolicy()
 	rc := &RunnerConnection{
-		MachineName: machine.Name,
-		MachineID:   machine.ID,
-		Hello:       hello.Hello,
-		ConnectedAt: time.Now(),
-		conn:        conn,
-		registry:    r,
-		outgoing:    make(chan *runnerprotocol.RunnerMessage, runnerOutgoingBuffer),
-		sessions:    make(map[string]*RunnerProcess),
+		keepsSessions: hold && hello.Hello.ProtocolVersion >= runnerprotocol.ProtocolVersionSequencedOutput,
+		local:         machine.Transport == msg.TransportLocal,
+		MachineName:   machine.Name,
+		MachineID:     machine.ID,
+		Hello:         hello.Hello,
+		ConnectedAt:   time.Now(),
+		conn:          conn,
+		registry:      r,
+		outgoing:      make(chan *runnerprotocol.RunnerMessage, runnerOutgoingBuffer),
+		sessions:      make(map[string]*RunnerProcess),
 
 		closedSignal: make(chan struct{}),
 	}
@@ -378,7 +421,6 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 		adopt = heldSessions(rc, hello.Hello.HeldSessions)
 	}
 
-	hold, holdFor := r.HoldPolicy()
 	welcome := &runnerprotocol.RunnerMessage{
 		Type: runnerprotocol.RunnerMsgWelcome,
 		Welcome: &runnerprotocol.RunnerWelcome{
@@ -711,7 +753,7 @@ func (m *Manager) startRunner(ctx context.Context, sess *store.Session, inst *ms
 		return nil, fmt.Errorf("instance %s missing Machine for runner spawn", inst.ID)
 	}
 	conn := m.runners.Get(inst.Machine.Name)
-	if conn == nil {
+	if conn == nil || conn.local {
 		return nil, fmt.Errorf("no runner connected for machine %q", inst.Machine.Name)
 	}
 
@@ -746,8 +788,21 @@ func (m *Manager) startRunner(ctx context.Context, sess *store.Session, inst *ms
 		return nil, fmt.Errorf("build provision manifest: %w", err)
 	}
 
+	return m.spawnOnRunner(conn, sess.SessionID, &runnerprotocol.RunnerSpawn{
+		Harness: msg.Harness(sess.Harness), WorkingDir: workDir, StartParams: params, Provision: provision, Env: sessionEnvironment, ComputerUse: sessionHasComputerUse(sess),
+	})
+}
+
+func (r *RunnerRegistry) connectionByID(machineID string) *RunnerConnection {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.connectionByIDLocked(machineID)
+}
+
+func (m *Manager) spawnOnRunner(conn *RunnerConnection, sessionID string, request *runnerprotocol.RunnerSpawn) (HarnessProcess, error) {
+	var err error
 	rp := &RunnerProcess{
-		sessionID: sess.SessionID,
+		sessionID: sessionID,
 		conn:      conn,
 		events:    make(chan msg.Event, 100),
 	}
@@ -760,33 +815,22 @@ func (m *Manager) startRunner(ctx context.Context, sess *store.Session, inst *ms
 		if err != nil {
 			return nil, err
 		}
-		if err := m.store.RecordRunnerSpawn(sess.SessionID, spawnID, conn.MachineID); err != nil {
+		if err := m.store.RecordRunnerSpawn(sessionID, spawnID, conn.MachineID); err != nil {
 			return nil, err
 		}
-		rp = newSequencedRunnerProcess(sess.SessionID, spawnID, conn, m.store, 0)
+		rp = newSequencedRunnerProcess(sessionID, spawnID, conn, m.store, 0)
 	}
 	conn.registerSession(rp)
 
-	spawn := &runnerprotocol.RunnerMessage{
-		Type:      runnerprotocol.RunnerMsgSpawn,
-		SessionID: sess.SessionID,
-		Spawn: &runnerprotocol.RunnerSpawn{
-			Harness:     msg.Harness(sess.Harness),
-			WorkingDir:  workDir,
-			StartParams: params,
-			Provision:   provision,
-			Env:         sessionEnvironment,
-			ComputerUse: sessionHasComputerUse(sess),
-			SpawnID:     spawnID,
-		},
-	}
+	request.SpawnID = spawnID
+	spawn := &runnerprotocol.RunnerMessage{Type: runnerprotocol.RunnerMsgSpawn, SessionID: sessionID, Spawn: request}
 	if err := conn.Send(spawn); err != nil {
 		if spawnID != "" {
-			if endErr := m.store.EndRunnerSpawn(sess.SessionID, spawnID); endErr != nil {
-				log.Printf("[runner-server] %s/%s: %v", conn.MachineName, sess.SessionID, endErr)
+			if endErr := m.store.EndRunnerSpawn(sessionID, spawnID); endErr != nil {
+				log.Printf("[runner-server] %s/%s: %v", conn.MachineName, sessionID, endErr)
 			}
 		}
-		conn.deregisterSession(sess.SessionID)
+		conn.deregisterSession(sessionID)
 		return nil, fmt.Errorf("send spawn: %w", err)
 	}
 

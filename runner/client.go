@@ -270,6 +270,10 @@ func (c *Client) runOnce(ctx context.Context) error {
 			Toolchains:         toolchainsFound,
 		},
 	}
+	return c.serveConnection(ctx, conn, hello)
+}
+
+func (c *Client) serveConnection(ctx context.Context, conn *websocket.Conn, hello *runnerprotocol.RunnerMessage) error {
 	if err := writeJSON(conn, hello); err != nil {
 		return fmt.Errorf("send hello: %w", err)
 	}
@@ -286,6 +290,9 @@ func (c *Client) runOnce(ctx context.Context) error {
 		}
 		log.Printf("[runner] welcomed: machine_id=%s server=%s",
 			welcome.Welcome.MachineID, welcome.Welcome.ServerVersion)
+		if c.registry.local {
+			break
+		}
 		// Sync local saved config if the server's canonical machine name
 		// has drifted from ours (e.g. user renamed the machine in the
 		// bridge UI after enrollment). Best-effort: a write failure
@@ -341,9 +348,11 @@ func (c *Client) runOnce(ctx context.Context) error {
 	// the server reads garbage until its read deadline expires.
 	writeErr := make(chan error, 1)
 	go c.writer(connCtx, conn, pingInterval, writeErr)
-	go c.sendMachineStatsWhileConnected(connCtx)
-	go c.sendHarnessLoginsWhileConnected(connCtx)
-	go c.sendRepositoryCopiesWhileConnected(connCtx)
+	if !c.registry.local {
+		go c.sendMachineStatsWhileConnected(connCtx)
+		go c.sendHarnessLoginsWhileConnected(connCtx)
+		go c.sendRepositoryCopiesWhileConnected(connCtx)
+	}
 
 	readErr := c.reader(conn)
 
@@ -431,7 +440,7 @@ func (c *Client) reader(conn *websocket.Conn) error {
 			// source of truth for what to apply. Ignore but log for debug.
 			log.Printf("[runner] seed_delta received (unused in v1)")
 		case runnerprotocol.RunnerMsgClaudeOAuthRecovery:
-			if m.ClaudeOAuthRecovery == nil {
+			if c.oauthRecovery == nil || m.ClaudeOAuthRecovery == nil {
 				log.Printf("[runner] invalid Claude OAuth recovery message")
 				continue
 			}
@@ -446,7 +455,7 @@ func (c *Client) reader(conn *websocket.Conn) error {
 				log.Printf("[runner] invalid Claude OAuth recovery action: %s", m.ClaudeOAuthRecovery.Action)
 			}
 		case runnerprotocol.RunnerMsgDiskUsage:
-			if m.DiskUsage == nil || m.DiskUsage.Request == nil || m.DiskUsage.RequestID == "" {
+			if c.diskUsage == nil || m.DiskUsage == nil || m.DiskUsage.Request == nil || m.DiskUsage.RequestID == "" {
 				log.Printf("[runner] invalid disk-usage message")
 				continue
 			}

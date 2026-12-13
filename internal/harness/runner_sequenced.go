@@ -316,6 +316,13 @@ func (m *Manager) waitForProcessCleanup(sessionID string, timeout time.Duration)
 	}
 }
 
+// HasRunnerSpawn distinguishes a surviving process with its own wakeup
+// timers from one newly started for the same session.
+func (m *Manager) HasRunnerSpawn(sessionID, spawnID string) bool {
+	process, ok := m.Get(sessionID).(*RunnerProcess)
+	return ok && spawnID != "" && process.spawnID == spawnID
+}
+
 // AwaitingRunner reports whether a session with no process here may still
 // have one on a runner that is away: its spawn is open, runners are asked to
 // hold, the machine's runner is not connected, and it has not been gone

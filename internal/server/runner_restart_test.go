@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
+	"github.com/kayushkin/llm-bridge-server/internal/harness/sessioncgroups"
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -210,5 +214,83 @@ func TestRestartResumesInterruptedTurnOnReturningRunner(t *testing.T) {
 	message := readRunnerFrame(t, connection, runnerprotocol.RunnerMsgStdin)
 	if !strings.Contains(message.Stdin.Data, instruction) {
 		t.Fatalf("wrong replay: %s", message.Stdin.Data)
+	}
+}
+
+func TestLocalSessionHostGetsTheLocalCommandAndSurvivesDeploy(t *testing.T) {
+	srv, st, instanceID := testServerWithInstance(t, msg.HarnessMock)
+	instance, err := srv.harnessStore.GetInstanceWithMachine(instanceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := srv.harness.Runners()
+	registry.SetLocalMachine(instance.Machine.ID)
+	srv.harness.SetRunnerHoldPolicy(func() (bool, time.Duration) { return true, 30 * time.Minute })
+	srv.harness.SetSessionCgroups(nil, func() sessioncgroups.Limits {
+		return sessioncgroups.Limits{MaximumBytes: 1 << 30, SwapMaximumBytes: 100}
+	})
+	if registry.UsesHost(instance.Machine, msg.SessionModePTY) {
+		t.Fatal("PTY should use its terminal")
+	}
+	if registry.LocalHostConnected() {
+		t.Fatal("host reported connected too early")
+	}
+	connection := returnRunner(t, srv, instance.Machine)
+	if !registry.LocalHostConnected() {
+		t.Fatal("host did not register")
+	}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, msg.HarnessBinaryName(msg.HarnessMock))
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("LLMBRIDGE_SERVICE_TOKEN", "not-for-the-agent")
+	const id = "br_hosted"
+	session := &store.Session{SessionID: id, InstanceID: instanceID, Harness: msg.HarnessMock, WorkingDir: dir, State: string(msg.SessionIdle)}
+	if err := st.CreateSession(session); err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.harness.StartOnInstance(t.Context(), session, instance, "credential", []string{"SESSION_ONLY=test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := readRunnerFrame(t, connection, runnerprotocol.RunnerMsgSpawn)
+	spawn := frame.Spawn
+	if spawn.SpawnID == "" || spawn.BinaryPath != binary || spawn.WorkingDir != dir || spawn.MemoryMaximumBytes != 1<<30 || spawn.SwapMaximumBytes != 100 {
+		t.Fatal("wrong local spawn or limits")
+	}
+	for _, entry := range []string{"SESSION_ONLY=test", "LLM_BRIDGE_SESSION_ID=" + id, "LLMBRIDGE_CREDENTIAL_ID=credential"} {
+		if !slices.Contains(spawn.Env, entry) {
+			t.Errorf("missing %s", entry)
+		}
+	}
+	if slices.Contains(spawn.Env, "LLMBRIDGE_SERVICE_TOKEN=not-for-the-agent") {
+		t.Fatal("server secret in spawn")
+	}
+	if srv.harness.LocalProcessCount() != 1 || srv.harness.RestartWouldStopProcess(id) {
+		t.Fatal("hosted local session miscounted")
+	}
+}
+
+func TestRestartDoesNotSendASurvivingClaudeTimerTwice(t *testing.T) {
+	srv, st, machine, id := sessionBeforeRunnerReturns(t)
+	const spawnID = "spawn_wakeup"
+	if err := st.RecordRunnerSpawn(id, spawnID, machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	storeScheduledWakeup(t, st, id, "timer", time.Now().Add(-time.Second))
+	srv.sessions.RedeliverWakeupsLostInRestart()
+	connection := returnRunner(t, srv, machine, runnerprotocol.RunnerHeldSession{SessionID: id, SpawnID: spawnID})
+	if !srv.harness.HasRunnerSpawn(id, spawnID) {
+		t.Fatal("did not take process back")
+	}
+	if err := connection.SetReadDeadline(time.Now().Add(250 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	var frame runnerprotocol.RunnerMessage
+	err := connection.ReadJSON(&frame)
+	if !os.IsTimeout(err) {
+		t.Fatalf("expected no repeated prompt, got frame %s, err %v", frame.Type, err)
 	}
 }

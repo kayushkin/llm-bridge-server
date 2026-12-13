@@ -20,9 +20,8 @@ const claudeCodeLongestWakeupDelay = time.Hour + time.Minute
 // RedeliverWakeupsLostInRestart finds the ScheduleWakeup timers that died when
 // this server last stopped, and fires each one at its due time by sending its
 // prompt to the session, which starts the harness again. Claude Code keeps
-// the timer inside the claude process, and a restart kills every harness
-// process, so without this a session that ended its turn waiting on a wakeup
-// sits idle for good.
+// the timer inside the claude process. A host that kept that process
+// also kept its timer, so only a lost process needs a replacement wakeup.
 //
 // Call it once at startup, after ReconcileAndResume. A wakeup counts as lost
 // when its session had not ended (see sessionEndedBeforeRestart: stopped,
@@ -58,15 +57,27 @@ func (s *Service) RedeliverWakeupsLostInRestart() {
 			log.Printf("[wakeup-redelivery] %s: wakeup %s came due at %s, more than %s ago; leaving it", sessionID, wakeup.ToolID, wakeup.DueAt.Format(time.RFC3339), autoResumeWindow)
 			continue
 		}
+		spawn, err := s.Store.RunnerSpawnOfSession(sessionID)
+		if err != nil {
+			log.Printf("[wakeup-redelivery] ERROR %s: %v", sessionID, err)
+			continue
+		}
 		armed++
-		log.Printf("[wakeup-redelivery] %s: wakeup %s lost in the restart; delivering it at %s", sessionID, wakeup.ToolID, wakeup.DueAt.Format(time.RFC3339))
 		armedWakeup := *wakeup
 		time.AfterFunc(time.Until(wakeup.DueAt), func() {
+			if spawn != nil && !spawn.Ended {
+				if wait := s.Harness.Runners().StartupRunnerWait(spawn.MachineID); wait != nil {
+					<-wait
+				}
+				if s.Harness.HasRunnerSpawn(armedWakeup.SessionID, spawn.SpawnID) || s.Harness.AwaitingRunner(armedWakeup.SessionID) {
+					return
+				}
+			}
 			s.deliverLostWakeup(armedWakeup, oldestCallToRead)
 		})
 	}
 	if armed > 0 {
-		log.Printf("[wakeup-redelivery] armed %d wakeups lost in the restart", armed)
+		log.Printf("[wakeup-redelivery] armed %d pending wakeup checks", armed)
 	}
 }
 

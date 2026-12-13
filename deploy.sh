@@ -6,10 +6,12 @@ set -euo pipefail
 # and left the bridge down for hours. The lock is taken before the gate check, so
 # a run that waited checks the tree as it is when its turn comes. A run that
 # cannot get the lock in two hours gives up before it touches anything.
+WAITED_FOR_DEPLOY=""
 if [ -n "${DEPLOY_DETACHED:-}" ]; then
   mkdir -p "$HOME/.cache"
   exec 9>>"$HOME/.cache/llm-bridge-deploy.lock"
   if ! flock -n 9; then
+    WAITED_FOR_DEPLOY=1
     echo "==> Another llm-bridge deploy is running; waiting for it to finish (at most 2h)..."
     if ! flock -w 7200 9; then
       echo "ERROR: another llm-bridge deploy still holds $HOME/.cache/llm-bridge-deploy.lock after 2h; the service was not touched"
@@ -51,8 +53,9 @@ fi
 # have left idle with nothing else to wake it.
 if [ -z "${DEPLOY_DETACHED:-}" ]; then
   cd "$(dirname "$0")"
+  export LINTED_REVISION="$(git rev-parse HEAD)"
   exec "$HOME/bin/deploy-gate" detach "$HOME/.cache/llm-bridge-deploy.log" \
-    --setenv AUTH_STORE_URL --setenv AUTH_STORE_TOKEN --setenv GOWORK \
+    --setenv AUTH_STORE_URL --setenv AUTH_STORE_TOKEN --setenv GOWORK --setenv LINTED_REVISION \
     --setenv DEPLOY_IDLE_WAIT_SECONDS --setenv DEPLOY_SKIP_IDLE_WAIT \
     -- bash "$(pwd)/$(basename "$0")" "$@"
 fi
@@ -61,6 +64,20 @@ REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN_NAME="llm-bridge"
 SYSTEM_BIN="/usr/local/bin/$BIN_NAME"
 SERVICE="llm-bridge.service"
+HOST_SERVICE="llm-bridge-session-host.service"
+HOST_BIN="/usr/local/bin/llm-bridge-session-host"
+LAST_SUCCESS="$HOME/.cache/llm-bridge-deploy.last-success"
+source "$REPO_DIR/scripts/deploy-readiness.sh"
+SOURCE_REVISIONS="$(bridge_source_revisions)"
+if [ -n "$WAITED_FOR_DEPLOY" ] && bridge_already_installed; then
+  echo "==> The preceding deploy already installed and verified these revisions ($SOURCE_REVISIONS). Skipping the duplicate build and restart."
+  exit 0
+fi
+if [ -n "${LINTED_REVISION:-}" ] && [ "${SOURCE_REVISIONS%% *}" != "$LINTED_REVISION" ]; then
+  echo "==> Checking changes that arrived while this deploy was queued..."
+  "$REPO_DIR/scripts/lint.sh" "$LINTED_REVISION"
+fi
+rm -f "$LAST_SUCCESS"
 DROPIN_DIR="/etc/systemd/system/$SERVICE.d"
 DROPIN="$DROPIN_DIR/local.conf"
 # Backups are timestamped and never overwritten. A fixed-filename backup is
@@ -130,6 +147,9 @@ rollback() {
   fi
   sudo systemctl stop "$SERVICE" 2>/dev/null || true
   sudo cp -p "$BACKUP_BIN" "$SYSTEM_BIN"
+  if [ -f "$BUILD_DIR/$SERVICE.previous" ]; then
+    sudo cp -p "$BUILD_DIR/$SERVICE.previous" "/etc/systemd/system/$SERVICE"
+  fi
   if [ -n "$BACKUP_DROPIN" ] && [ -f "$BACKUP_DROPIN" ]; then
     sudo cp -p "$BACKUP_DROPIN" "$DROPIN"
   fi
@@ -245,6 +265,7 @@ fi
 echo "==> Building the front end..."
 "$REPO_DIR/scripts/build-ui.sh"
 go build -o "$BUILD_DIR/$BIN_NAME" ./cmd/llm-bridge-server
+go build -o "$BUILD_DIR/llm-bridge-session-host" ./runner
 # bridge-mcp: the MCP server tool-store offers sessions, built beside the
 # server so a refused build stops the deploy before anything is touched.
 go build -o "$BUILD_DIR/bridge-mcp" ./cmd/bridge-mcp
@@ -303,10 +324,12 @@ if [ -z "$vcs_revision" ]; then
   exit 1
 fi
 echo "    vcs.revision=$vcs_revision"
-if [ "$vcs_modified" = "true" ]; then
-  echo "    WARNING: built from a DIRTY tree (vcs.modified=true). $vcs_revision names the" >&2
-  echo "    commit this binary was built NEAR, not the source it was built FROM, and that" >&2
-  echo "    source is not recoverable from any commit. Commit first for a reproducible build." >&2
+if [ "$vcs_modified" != "false" ] || [ "$vcs_revision" != "${SOURCE_REVISIONS%% *}" ]; then
+  echo "ERROR: built artifact does not match the clean revision selected for this deploy. The running service was not touched." >&2
+  exit 1
+fi
+if [ -f "/etc/systemd/system/$SERVICE" ]; then
+  sudo cp -p "/etc/systemd/system/$SERVICE" "$BUILD_DIR/$SERVICE.previous"
 fi
 
 echo "==> Backing up the binary and drop-in currently serving..."
@@ -355,73 +378,40 @@ if [ -z "$SERVICE_TOKEN" ]; then
   exit 1
 fi
 
-# Wait for work to finish before the stop kills it. GET /restart-readiness names
-# every session with a turn in progress or background agents running and a live
-# harness process. The session that started this deploy is left out: its turn
-# ends as soon as deploy.sh returns, and deploy-gate's report wakes it after.
-# DEPLOY_IDLE_WAIT_SECONDS (default 1200) caps the wait; past it the deploy goes
-# ahead, and each session it cut off gets the bridge's restart report.
-# DEPLOY_SKIP_IDLE_WAIT="why" skips the wait, for an emergency; the log keeps why.
-IDLE_WAIT_SECONDS="${DEPLOY_IDLE_WAIT_SECONDS:-1200}"
-echo "==> Waiting for sessions to finish their work (at most ${IDLE_WAIT_SECONDS}s)..."
-if [ -n "${DEPLOY_SKIP_IDLE_WAIT:-}" ]; then
-  echo "    skipped: DEPLOY_SKIP_IDLE_WAIT=$DEPLOY_SKIP_IDLE_WAIT"
-else
-  WAIT_STARTED=$(date +%s)
-  LAST_WAITING_ON=""
-  DRAIN_ASKED=""
-  # While it waits, the server holds every new turn instead of starting it, so
-  # the work running can finish (POST /restart-drain). A held message is sent
-  # by the restarted server, or by this one at once if the deploy stops before
-  # the service does: on_exit ends the drain. The drain's own limit
-  # outlasts the wait, so a deploy killed outright still frees what it held.
-  while :; do
-    READINESS_BODY=$(mktemp)
-    READINESS_STATUS=$(curl -sS -o "$READINESS_BODY" -w '%{http_code}' \
-      -H "X-LLM-Bridge-Service-Token: $SERVICE_TOKEN" http://localhost:8160/restart-readiness 2>/dev/null) || READINESS_STATUS="unreachable"
-    if [ "$READINESS_STATUS" = "unreachable" ] || [ "$READINESS_STATUS" = "000" ]; then
-      echo "    $SERVICE is not answering, so no session is running on it; not waiting"
-      rm -f "$READINESS_BODY"; break
-    fi
-    if [ "$READINESS_STATUS" = "404" ]; then
-      echo "    the running server has no /restart-readiness (it predates the idle wait); not waiting"
-      rm -f "$READINESS_BODY"; break
-    fi
-    if [ "$READINESS_STATUS" != "200" ]; then
-      echo "ERROR: /restart-readiness answered $READINESS_STATUS: $(head -c 500 "$READINESS_BODY"); the service was not touched"
-      rm -f "$READINESS_BODY"; exit 1
-    fi
-    if [ -z "$DRAIN_ASKED" ]; then
-      DRAIN_ASKED=1
-      DRAIN_BODY=$(jq -n --argjson seconds "$(( IDLE_WAIT_SECONDS + 600 ))" \
-        --arg reason "deploy of $(git rev-parse --short HEAD) started by ${LLM_BRIDGE_SESSION_ID:-a shell}" \
-        '{maximum_seconds: $seconds, reason: $reason}')
-      DRAIN_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "X-LLM-Bridge-Service-Token: $SERVICE_TOKEN" \
-        -H 'Content-Type: application/json' -d "$DRAIN_BODY" http://localhost:8160/restart-drain)
-      case "$DRAIN_STATUS" in
-        200) DRAIN_STARTED=1; echo "    the server now holds new turns until the restart" ;;
-        404|405) echo "    the running server cannot hold new turns (it predates the drain); new turns may still start" ;;
-        *) echo "ERROR: POST /restart-drain answered $DRAIN_STATUS; the service was not touched"; rm -f "$READINESS_BODY"; exit 1 ;;
-      esac
-    fi
-    WAITING_ON=$(jq -r --arg own "${LLM_BRIDGE_SESSION_ID:-}" '.busy_sessions[] | select(.session_id != $own)
-      | "      \(.session_id) \(.state) \(.display_name)" + ([.background_tasks[]? | "\n        - \(.description) (\(.task_type), task \(.task_id))"] | join(""))' "$READINESS_BODY")
-    rm -f "$READINESS_BODY"
-    if [ -z "$WAITING_ON" ]; then
-      echo "    no session is mid-work after $(( $(date +%s) - WAIT_STARTED ))s"
-      break
-    fi
-    if [ "$WAITING_ON" != "$LAST_WAITING_ON" ]; then
-      echo "    waiting on, after $(( $(date +%s) - WAIT_STARTED ))s:"
-      echo "$WAITING_ON"
-      LAST_WAITING_ON="$WAITING_ON"
-    fi
-    if [ $(( $(date +%s) - WAIT_STARTED )) -ge "$IDLE_WAIT_SECONDS" ]; then
-      echo "    WARNING: still busy after ${IDLE_WAIT_SECONDS}s; restarting anyway, and the sessions above get the restart report"
-      break
-    fi
-    sleep 15
-  done
+DEPLOY_AUTH_STORE_URL="${AUTH_STORE_URL:-http://127.0.0.1:8303}"
+DEPLOY_AUTH_STORE_TOKEN="${AUTH_STORE_TOKEN:-}"
+if [ -z "$DEPLOY_AUTH_STORE_TOKEN" ]; then
+  # Writing an empty token here would silently de-auth the service against
+  # auth-store, and every harness spawn resolves its credential through it.
+  # If the drop-in we are about to replace already carries a token, this
+  # deploy is a downgrade, not a config change — refuse rather than warn.
+  if [ -n "$BACKUP_DROPIN" ] && sudo grep -q '^Environment=AUTH_STORE_TOKEN=.\+$' "$BACKUP_DROPIN"; then
+    echo "ERROR: AUTH_STORE_TOKEN is unset in the deploy environment, but the"
+    echo "       currently-deployed drop-in has one. Writing the drop-in now would"
+    echo "       blank it and leave the gateway unauthed against auth-store."
+    echo "       Re-run with AUTH_STORE_TOKEN exported. The service was not touched."
+    exit 1
+  fi
+  echo "WARNING: AUTH_STORE_TOKEN not set in deploy env; service will be unauthed against auth-store"
+fi
+
+# Update the on-disk host for the next host start. Never restart a running
+# host during a server deploy, since it owns live chat processes.
+sudo install -m 0755 "$BUILD_DIR/llm-bridge-session-host" "$HOST_BIN"
+sed -e "s|__USER__|$USER|g" -e "s|__MEMORY_HIGH__|$(systemctl show -p MemoryHigh --value "$SERVICE")|g" \
+    "$REPO_DIR/$HOST_SERVICE" > "$BUILD_DIR/$HOST_SERVICE"
+sudo install -m 0644 "$BUILD_DIR/$HOST_SERVICE" "/etc/systemd/system/$HOST_SERVICE"
+sudo systemctl daemon-reload
+sudo systemctl start "$HOST_SERVICE"
+
+bridge_wait_for_restart
+if [ "$(bridge_source_revisions)" != "$SOURCE_REVISIONS" ]; then
+  echo "ERROR: source revisions changed during the build or wait. Leaving the server running for the next deploy."
+  exit 1
+fi
+if ! systemctl is-active --quiet "$HOST_SERVICE"; then
+  echo "ERROR: the local session host failed to start. Leaving the server running."
+  exit 1
 fi
 
 echo "==> Stopping $SERVICE..."
@@ -497,24 +487,6 @@ echo "==> Installing host-local drop-in..."
 # harness spawning fails with "executable file not found".
 sudo mkdir -p "$DROPIN_DIR"
 DEPLOY_PATH=$(echo "$PATH" | tr ':' '\n' | awk '!seen[$0]++' | paste -sd:)
-DEPLOY_AUTH_STORE_URL="${AUTH_STORE_URL:-http://127.0.0.1:8303}"
-DEPLOY_AUTH_STORE_TOKEN="${AUTH_STORE_TOKEN:-}"
-if [ -z "$DEPLOY_AUTH_STORE_TOKEN" ]; then
-  # Writing an empty token here would silently de-auth the service against
-  # auth-store, and every harness spawn resolves its credential through it.
-  # If the drop-in we are about to replace already carries a token, this
-  # deploy is a downgrade, not a config change — refuse rather than warn.
-  if [ -n "$BACKUP_DROPIN" ] && sudo grep -q '^Environment=AUTH_STORE_TOKEN=.\+$' "$BACKUP_DROPIN"; then
-    echo "ERROR: AUTH_STORE_TOKEN is unset in the deploy environment, but the"
-    echo "       currently-deployed drop-in has one. Writing the drop-in now would"
-    echo "       blank it and leave the gateway unauthed against auth-store."
-    echo "       Re-run with AUTH_STORE_TOKEN exported. Rolling back to the"
-    echo "       previous binary and drop-in now."
-    rollback
-    exit 1
-  fi
-  echo "WARNING: AUTH_STORE_TOKEN not set in deploy env; service will be unauthed against auth-store"
-fi
 # mailstack runs in this server, so the LLMBRIDGE_MAILSTACK_TOKEN an older
 # binary read is gone from local.conf: this binary refuses to start on a set
 # LLMBRIDGE_ variable it does not declare. A rollback puts the old drop-in
@@ -575,12 +547,16 @@ echo "==> Verifying..."
 # sleep that is either too short or wasted.
 READY=""
 for _ in $(seq 1 30); do
-  if curl -fsS -H "X-LLM-Bridge-Service-Token: $SERVICE_TOKEN" http://localhost:8160/sessions >/dev/null 2>&1; then READY=1; break; fi
+  if curl -fsS -H "X-LLM-Bridge-Service-Token: $SERVICE_TOKEN" http://localhost:8160/sessions >/dev/null 2>&1 &&
+     curl -fsS -H "X-LLM-Bridge-Service-Token: $SERVICE_TOKEN" http://localhost:8160/restart-readiness 2>/dev/null | jq -e '.local_host_connected' >/dev/null; then
+    READY=1
+    break
+  fi
   if ! systemctl is-active --quiet "$SERVICE"; then break; fi
   sleep 1
 done
 if [ -z "$READY" ]; then
-  echo "ERROR: $SERVICE is not answering the service token on :8160/sessions after 30s"
+  echo "ERROR: $SERVICE or its local session host is not ready after 30s"
   journalctl -u "$SERVICE" -n 30 --no-pager 2>&1
   rollback
   exit 1
@@ -656,5 +632,6 @@ for bundle in "$BUILD_DIR"/runner-session-tools/llm-bridge-session-tools-*; do
 done
 echo "==> Done. Rollback point: $BACKUP_BIN"
 
-# Last act: write this deploy to repo-store's ledger, so the next agent sees what is live.
-( cd "$(dirname "$0")" && "$HOME/bin/deploy-gate" record )
+# Write this deploy to repo-store's ledger, so the next agent sees what is live.
+( cd "$(dirname "$0")" && DEPLOY_GATE_BUILT_REVISION="$vcs_revision" "$HOME/bin/deploy-gate" record )
+printf '%s\n' "$SOURCE_REVISIONS" > "$LAST_SUCCESS"

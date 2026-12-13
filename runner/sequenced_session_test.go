@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,7 +33,7 @@ func newStandInServer(t *testing.T) *standInServer {
 	server := &standInServer{connections: make(chan *websocket.Conn, 4)}
 	upgrader := websocket.Upgrader{}
 	server.http = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/runner/ws" {
+		if r.URL.Path != "/api/runner/ws" && r.URL.Path != "/runner" {
 			http.NotFound(w, r) // the runner's checks for newer binaries
 			return
 		}
@@ -171,7 +172,52 @@ func waitUntil(t *testing.T, what string, condition func() bool) {
 
 func TestAHeldSessionKeepsRunningAndItsOutputArrivesInOrderWhenTheServerReturns(t *testing.T) {
 	server := newStandInServer(t)
-	client := startRunnerAgainst(t, server)
+	testSessionSurvivesRestart(t, server, startRunnerAgainst(t, server))
+}
+
+func TestLocalSessionKeepsItsProcessAndReplaysOutputOnce(t *testing.T) {
+	server := newStandInServer(t)
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "host.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() { _ = http.Serve(listener, server.http.Config.Handler) }()
+	client := localClient(t.TempDir(), nil)
+	dialer := websocket.Dialer{NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", listener.Addr().String())
+	}}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for attempt := range 2 {
+			if attempt != 0 {
+				waitForOutput := time.Now().Add(3 * time.Second)
+				for time.Now().Before(waitForOutput) {
+					held := client.registry.HeldSessions()
+					if len(held) == 1 && held[0].LastSequence >= 7 {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			_ = client.connectLocal(t.Context(), &dialer)
+			client.registry.ConnectionLost(client.holdSessionsWithoutServer, client.holdWithoutServer)
+		}
+	}()
+	t.Cleanup(func() {
+		client.registry.KillAll()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			t.Error("local connection did not close")
+		}
+	})
+	testSessionSurvivesRestart(t, server, client)
+}
+
+func testSessionSurvivesRestart(t *testing.T, server *standInServer, client *Client) {
+	t.Helper()
 	const sessionID, spawnID = "br_held", "spawn_1"
 
 	first, hello := server.nextConnection(t)
@@ -236,8 +282,8 @@ func TestAHeldSessionKeepsRunningAndItsOutputArrivesInOrderWhenTheServerReturns(
 	sendFrame(t, second, &runnerprotocol.RunnerMessage{Type: runnerprotocol.RunnerMsgSignal, SessionID: sessionID, Signal: &runnerprotocol.RunnerSignal{Signal: runnerprotocol.RunnerSignalKill}})
 	waitUntil(t, "the killed process is gone", func() bool { return !processIsAlive(pid) })
 	waitUntil(t, "the killed spawn's log is deleted", func() bool {
-		_, err := os.Stat(filepath.Join(sequencedOutputFolder(), sessionID))
-		return os.IsNotExist(err) || isEmptyFolder(filepath.Join(sequencedOutputFolder(), sessionID))
+		_, err := os.Stat(filepath.Join(client.registry.outputFolder, sessionID))
+		return os.IsNotExist(err) || isEmptyFolder(filepath.Join(client.registry.outputFolder, sessionID))
 	})
 	if held := client.registry.HeldSessions(); len(held) != 0 {
 		t.Errorf("after the kill the runner still holds %+v", held)

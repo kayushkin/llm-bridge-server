@@ -242,12 +242,15 @@ type RunnerError struct {
 // This is how "create an instance on a remote machine" actually
 // deploys the harness's full stack to that machine.
 type RunnerSpawn struct {
-	Harness     msg.Harness      `json:"harness"`
-	BinaryPath  string           `json:"binary_path,omitempty"` // optional override; runner falls back to PATH lookup
-	WorkingDir  string           `json:"working_dir,omitempty"` // overrides Hello.WorkingDir for this session
-	StartParams json.RawMessage  `json:"start_params"`          // verbatim JSON-RPC params for "start"
-	Env         []string         `json:"env,omitempty"`         // extra env vars for the wrapper, "KEY=VALUE" form
-	Provision   []HarnessService `json:"provision,omitempty"`   // backend services the runner should ensure are running
+	// Only a local host receives the server's per-session memory limits.
+	MemoryMaximumBytes int64            `json:"memory_maximum_bytes,omitempty"`
+	SwapMaximumBytes   int64            `json:"swap_maximum_bytes,omitempty"`
+	Harness            msg.Harness      `json:"harness"`
+	BinaryPath         string           `json:"binary_path,omitempty"` // optional override; runner falls back to PATH lookup
+	WorkingDir         string           `json:"working_dir,omitempty"` // overrides Hello.WorkingDir for this session
+	StartParams        json.RawMessage  `json:"start_params"`          // verbatim JSON-RPC params for "start"
+	Env                []string         `json:"env,omitempty"`         // extra env vars for the wrapper, "KEY=VALUE" form
+	Provision          []HarnessService `json:"provision,omitempty"`   // backend services the runner should ensure are running
 	// ComputerUse says the session was given the runner's computer-use tool,
 	// so the runner makes the tool current before starting the harness.
 	ComputerUse bool `json:"computer_use,omitempty"`

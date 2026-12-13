@@ -318,6 +318,13 @@ func (h *Hierarchy) RemoveEmptySessionCgroups(keep map[string]bool) (removed int
 	return removed, errors.Join(problems...)
 }
 
+// LocalSessionHostMemory reads the sibling service that owns local chat
+// processes. Its memory.high is the limit used when admitting new chats.
+func (h *Hierarchy) LocalSessionHostMemory() (int64, int64, error) {
+	host := Hierarchy{serviceDirectory: filepath.Join(filepath.Dir(h.serviceDirectory), "llm-bridge-session-host.service")}
+	return host.ServiceMemory()
+}
+
 // ServiceMemory is the memory the whole service holds now and its memory.high
 // (0 when it has none), read from the service's own cgroup.
 func (h *Hierarchy) ServiceMemory() (currentBytes, highBytes int64, err error) {

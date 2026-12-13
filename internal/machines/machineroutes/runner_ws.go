@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 var runnerUpgrader = websocket.Upgrader{
@@ -50,6 +51,11 @@ func (s *Service) HandleRunnerWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("[runner-ws] token lookup error: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	if machine.Transport == msg.TransportLocal {
+		http.Error(w, "local runners require the service socket", http.StatusForbidden)
 		return
 	}
 

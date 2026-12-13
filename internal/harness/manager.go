@@ -22,6 +22,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 	"github.com/kayushkin/llm-bridge-server/internal/ids"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
 	sessionlogclient "github.com/kayushkin/llm-bridge-server/internal/sessionlog/client"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -665,13 +666,13 @@ func (m *Manager) Get(sessionID string) HarnessProcess {
 }
 
 // LocalProcessCount is how many harness processes run on this server's own
-// machine: every process the manager holds that is not a runner's.
+// machine, including those in the local session host.
 func (m *Manager) LocalProcessCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	count := 0
 	for _, process := range m.processes {
-		if _, remote := process.(*RunnerProcess); !remote {
+		if hosted, remote := process.(*RunnerProcess); !remote || hosted.conn.local {
 			count++
 		}
 	}
@@ -1848,6 +1849,36 @@ func (m *Manager) ActiveCount() int {
 	return len(m.processes)
 }
 
+func (m *Manager) startLocalSession(ctx context.Context, sess *store.Session, inst *msg.Instance, binPath, workingDir, credentialID string, sessionEnvironment []string) (HarnessProcess, error) {
+	if m.runners.UsesHost(inst.Machine, sess.Mode) {
+		conn := m.runners.connectionByID(inst.Machine.ID)
+		if conn == nil || !conn.local || conn.Hello.ProtocolVersion < runnerprotocol.ProtocolVersionSequencedOutput {
+			return nil, fmt.Errorf("local session host for machine %s is unavailable", inst.Machine.ID)
+		}
+		m.memory.mu.Lock()
+		readLimits := m.memory.limits
+		m.memory.mu.Unlock()
+		var limits sessioncgroups.Limits
+		if readLimits != nil {
+			limits = readLimits()
+		}
+		return m.spawnOnRunner(conn, sess.SessionID, &runnerprotocol.RunnerSpawn{
+			Harness: msg.Harness(sess.Harness), BinaryPath: binPath, WorkingDir: workingDir, StartParams: buildStartParams(sess, credentialID),
+			Env:                localSessionEnvironment(childprocessenv.EnvironmentWithoutServerSecrets(), sess.SessionID, credentialID, sessionEnvironment),
+			MemoryMaximumBytes: limits.MaximumBytes, SwapMaximumBytes: limits.SwapMaximumBytes,
+		})
+	}
+	cgroup, limited, cgroupErr := m.cgroupForLocalSpawn(sess.SessionID)
+	if cgroupErr != nil {
+		return nil, cgroupErr
+	}
+	proc, err := StartProcess(ctx, binPath, sess, credentialID, sessionEnvironment, workingDir, cgroup)
+	if limited {
+		m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
+	}
+	return proc, err
+}
+
 // StartOnInstance spawns a harness session on a specific instance with credential binding.
 // Dispatches by the bound machine's Transport: TransportLocal forks a
 // subprocess on this host; TransportSSH wraps it in an ssh client;
@@ -1964,14 +1995,7 @@ func (m *Manager) StartOnInstance(ctx context.Context, sess *store.Session, inst
 			if err := verifyLocalWorkingDir(workingDirOwner, workingDir); err != nil {
 				return nil, err
 			}
-			cgroup, limited, cgroupErr := m.cgroupForLocalSpawn(sess.SessionID)
-			if cgroupErr != nil {
-				return nil, cgroupErr
-			}
-			proc, err = StartProcess(ctx, binPath, sess, credentialID, sessionEnvironment, workingDir, cgroup)
-			if limited {
-				m.trackLocalSpawnCgroupAfterStart(sess.SessionID, cgroup, err)
-			}
+			proc, err = m.startLocalSession(ctx, sess, inst, binPath, workingDir, credentialID, sessionEnvironment)
 		}
 	}
 

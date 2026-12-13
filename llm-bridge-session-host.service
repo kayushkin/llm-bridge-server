@@ -1,0 +1,19 @@
+[Unit]
+Description=Local session host for LLM Bridge
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+ExecStart=/usr/local/bin/llm-bridge-session-host local /run/llm-bridge/host.sock
+StateDirectory=llm-bridge-session-host
+StateDirectoryMode=0700
+Delegate=memory pids
+DelegateSubgroup=server
+OOMPolicy=continue
+MemoryHigh=__MEMORY_HIGH__
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
