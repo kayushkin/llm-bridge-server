@@ -369,8 +369,7 @@ function FirstMessagePlacementHarnessRows({ onPick }: { onPick: (pick: NewSessio
             onClick={() => { if (whyNot === null) onPick({ placeByFirstMessage: true, harness }) }}
           >
             <HarnessLogo harness={harness} info={info} basePath={basePath} />
-            <span className="bc-new-session-row-name">{label}</span>
-            <SubscriptionUseTail use={use} />
+            <HarnessRowLabel label={label} use={use} />
             {whyNot === null && <span className="bc-new-session-row-tail bc-new-session-row-tail-start">start</span>}
           </button>
         )
@@ -462,8 +461,7 @@ function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: 
             onClick={() => { void press(row) }}
           >
             <HarnessLogo harness={row.harness} info={info} basePath={basePath} />
-            <span className="bc-new-session-row-name">{label}</span>
-            <SubscriptionUseTail use={row.use} />
+            <HarnessRowLabel label={label} use={row.use} />
             {row.start !== null && <span className="bc-new-session-row-tail bc-new-session-row-tail-start">{getting ? '…' : 'start'}</span>}
           </button>
         )
@@ -584,6 +582,20 @@ function SubscriptionUseTail({ use }: { use: HarnessSubscriptionUse | null }) {
   return (
     <span className="bc-new-session-row-tail bc-new-session-row-usage" data-level={subscriptionUseLevel(use) ?? undefined}>
       {text}
+    </span>
+  )
+}
+
+/** A harness row's name and its subscription share, kept together on the
+ *  row's first line: the row wraps whatever does not fit onto a hidden second
+ *  line, and in a menu as narrow as the sidebar the name alone would fill the
+ *  first. Here the name gives way to the share instead, and "start" is what
+ *  wraps. */
+function HarnessRowLabel({ label, use }: { label: string; use: HarnessSubscriptionUse | null }) {
+  return (
+    <span className="bc-new-session-row-label">
+      <span className="bc-new-session-row-name">{label}</span>
+      <SubscriptionUseTail use={use} />
     </span>
   )
 }
