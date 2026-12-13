@@ -3,16 +3,16 @@ package machineroutes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
-
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
-
+	"github.com/kayushkin/llm-bridge-server/internal/authstoreclient"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
-
+	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -214,10 +214,20 @@ func (s *Service) HandleListInstanceCredentials(w http.ResponseWriter, r *http.R
 	httpjson.WriteJSON(w, creds)
 }
 
+// HandleBindCredential serves POST /instances/{id}/credentials: it binds a
+// credential auth-store has to an instance whose harness reads one, and
+// refuses any other, so a binding always names a credential that reaches the
+// instance's sessions.
 func (s *Service) HandleBindCredential(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.PathValue("id")
-	if _, err := s.HarnessStore().GetInstance(instanceID); err != nil {
+	instance, err := s.HarnessStore().GetInstance(instanceID)
+	if err != nil {
 		http.Error(w, "instance not found", http.StatusNotFound)
+		return
+	}
+	if !machines.HarnessUsesABoundCredential(instance.HarnessType) {
+		httpjson.WriteJSONError(w, http.StatusConflict, "harness_ignores_bound_credentials", fmt.Sprintf(
+			"%s runs on its machine's own %s login and ignores a bound credential; sign that machine's CLI in to the account instead", instanceID, instance.HarnessType))
 		return
 	}
 
@@ -228,6 +238,9 @@ func (s *Service) HandleBindCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.CredentialID == "" {
 		http.Error(w, "credential_id is required", http.StatusBadRequest)
+		return
+	}
+	if !s.credentialExistsInAuthStore(w, r, req.CredentialID) {
 		return
 	}
 
@@ -243,6 +256,27 @@ func (s *Service) HandleBindCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusCreated)
 	httpjson.WriteJSON(w, ic)
+}
+
+// credentialExistsInAuthStore asks auth-store for the credential, and writes
+// the refusal when it has none or cannot answer.
+func (s *Service) credentialExistsInAuthStore(w http.ResponseWriter, r *http.Request, credentialID string) bool {
+	authStore := s.AuthStore()
+	if authStore == nil {
+		httpjson.WriteJSONError(w, http.StatusServiceUnavailable, "auth_store_not_configured", "this server has no auth-store client, so it cannot check the credential")
+		return false
+	}
+	_, err := authStore.Get(r.Context(), credentialID)
+	var statusError *authstoreclient.StatusError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &statusError) && statusError.StatusCode == http.StatusNotFound:
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "unknown_credential", fmt.Sprintf("auth-store has no credential %s", credentialID))
+	default:
+		httpjson.WriteJSONError(w, http.StatusBadGateway, "auth_store_unavailable", err.Error())
+	}
+	return false
 }
 
 func (s *Service) HandleUnbindCredential(w http.ResponseWriter, r *http.Request) {

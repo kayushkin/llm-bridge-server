@@ -204,7 +204,7 @@ var routeDescriptions = map[string]routeDescription{
 	"POST /oneshot":                                        {routeGroupHarnessesModels, "One model call for a model-store role, with no session; the server picks the model, the instance and the fallbacks"},
 	"POST /images":                                         {routeGroupHarnessesModels, "Make images from a prompt and reference images on the instance image_generation.instance_id names, with no session; answers with the saved files"},
 	"GET /instances/{id}/credentials":                      {routeGroupMachines, "Bound credentials (harness-store)"},
-	"POST /instances/{id}/credentials":                     {routeGroupMachines, "Bind a credential (harness-store)"},
+	"POST /instances/{id}/credentials":                     {routeGroupMachines, "Bind a credential auth-store has to an instance whose harness reads one (harness-store)"},
 	"DELETE /instances/{id}/credentials/{cred_id}":         {routeGroupMachines, "Unbind one (harness-store)"},
 	"GET /credentials":                                     {routeGroupMachines, "List auth-store credentials, keys masked"},
 	"POST /credentials":                                    {routeGroupMachines, "Add a credential to auth-store"},

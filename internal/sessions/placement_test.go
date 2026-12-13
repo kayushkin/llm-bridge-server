@@ -162,3 +162,15 @@ func TestPlacementSkipsARunnerWhoseHarnessIsNotSignedIn(t *testing.T) {
 		t.Errorf("a login nobody could check is not a refusal: placed on %s, want the media server", got)
 	}
 }
+
+func TestPlacementSkipsThisServerWhenItsHarnessIsNotSignedIn(t *testing.T) {
+	options := placementOptionsForTest()
+	options[0].harnessLogin = &runnerprotocol.HarnessLogin{Harness: msg.HarnessDevin, State: runnerprotocol.HarnessLoggedOut, Detail: "Not logged in."}
+	decision := decidePlacement(nil, "", options)
+	if decision.chosen >= 0 {
+		t.Errorf("no needs with this server signed out: placed on %s, want no machine", options[decision.chosen].instance.ID)
+	}
+	if !strings.Contains(decision.candidates[0].Reason, "devin is not signed in: Not logged in.") {
+		t.Errorf("this server's candidate should say it is signed out: %+v", decision.candidates[0])
+	}
+}

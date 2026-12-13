@@ -144,9 +144,12 @@ func (c *Client) do(ctx context.Context, method, path, reason string, body any, 
 		return fmt.Errorf("auth-store %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("auth-store %s %s: read the answer: %w", method, path, err)
+	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("auth-store %s %s: %d %s", method, path, resp.StatusCode, respBody)
+		return &StatusError{Method: method, Path: path, StatusCode: resp.StatusCode, Body: string(respBody)}
 	}
 	if out != nil && len(respBody) > 0 {
 		if err := json.Unmarshal(respBody, out); err != nil {
@@ -154,6 +157,20 @@ func (c *Client) do(ctx context.Context, method, path, reason string, body any, 
 		}
 	}
 	return nil
+}
+
+// StatusError is auth-store answering a request with an HTTP error status,
+// so a caller can tell a credential auth-store does not have (404) from
+// auth-store failing.
+type StatusError struct {
+	Method     string
+	Path       string
+	StatusCode int
+	Body       string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("auth-store %s %s: %d %s", e.Method, e.Path, e.StatusCode, e.Body)
 }
 
 // List returns credentials matching the filter. Secrets are masked.

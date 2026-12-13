@@ -187,6 +187,7 @@ func (s *Server) composeServices() {
 	}}
 	s.machineRoutes = &machineroutes.Service{Dependencies: machineroutes.Dependencies{
 		GrantChecker: s.grantChecker,
+		AuthStore:    func() *authstoreclient.Client { return s.authClient },
 		Harness:      s.harness,
 		HarnessStore: func() *machines.Store { return s.harnessStore },
 		Store:        s.store,

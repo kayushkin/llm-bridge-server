@@ -338,13 +338,14 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/instances/{id}` | One instance (harness-store) | operator |
 | `PUT` | `/instances/{id}` | Change an instance (harness-store) | operator |
 | `GET` | `/instances/{id}/credentials` | Bound credentials (harness-store) | operator |
-| `POST` | `/instances/{id}/credentials` | Bind a credential (harness-store) | operator |
+| `POST` | `/instances/{id}/credentials` | Bind a credential auth-store has to an instance whose harness reads one (harness-store) | operator |
 | `DELETE` | `/instances/{id}/credentials/{cred_id}` | Unbind one (harness-store) | operator |
 | `POST` | `/instances/{id}/oneshot` | One model call on the instance, with no session (harness-store) | operator |
 | `GET` | `/instances/{id}/sessions` | Its sessions (harness-store) | operator |
 | `GET` | `/instances/{id}/status` | Live sessions and credential state (harness-store) | operator |
 | `GET` | `/machines` | List machines (harness-store) | operator |
 | `POST` | `/machines` | Add a machine (harness-store) | operator |
+| `GET` | `/machines/harness-login-problems` | 503 naming each harness with an enabled instance whose login is signed out or ends within 3 days; 200 when none is | operator |
 | `GET` | `/machines/harnesses` | For every machine, the harnesses whose wrapper it has, and whether its runner is connected | operator |
 | `GET` | `/machines/repository-copies` | Every machine's git work trees under its repos folder, as it last reported: branch, commits not pushed, uncommitted files, and the repo-store repo each matches | operator |
 | `GET` | `/machines/stats` | Every machine with its newest health reading: CPU, memory, drives, batteries, uptime | operator |
@@ -362,7 +363,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/machines/{id}/disk-usage/scans` | Start a scan of one of a runner machine's drives (`{"drive":"C:"}`) | operator |
 | `POST` | `/machines/{id}/disk-usage/wsl-compaction/runs` | Shut a machine's WSL down and compact its disk files (`{"confirm_shutdown":true}`; 409 while a session there is working) | operator |
 | `POST` | `/machines/{id}/disk-usage/wsl-compaction/set-up` | Show the one UAC prompt at a Windows machine that sets up compacting its WSL disks | operator |
-| `GET` | `/machines/{id}/harness-logins` | Whether each harness CLI on a runner machine is signed in, as its runner last reported | operator |
+| `GET` | `/machines/{id}/harness-logins` | Whether each harness CLI on a machine is signed in and when its login ends, as its runner or this server last found | operator |
 | `POST` | `/machines/{id}/harnesses/{harness}/instance` | The instance to start that harness on that machine, made when the machine has the wrapper and no instance | operator |
 | `GET` | `/machines/{id}/stats/history` | A machine's health readings over a time range, grouped into steps | operator |
 

@@ -7,6 +7,26 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
+// harnessesThatUseABoundCredential are the harnesses whose wrapper reads the
+// credential bound to their instance (LLMBRIDGE_CREDENTIAL_ID or the start's
+// credential_id), and inber, whose runner manifest hands it to the inber
+// server it provisions. Every other harness, Claude Code, Codex and Devin
+// among them, runs on its machine's own CLI login and ignores a binding, so
+// binding one there would claim a credential that nothing uses.
+var harnessesThatUseABoundCredential = map[msg.Harness]bool{
+	msg.HarnessInber:      true,
+	msg.HarnessForgecode:  true,
+	msg.HarnessHermes:     true,
+	msg.HarnessAider:      true,
+	msg.HarnessDatabricks: true,
+}
+
+// HarnessUsesABoundCredential says whether a credential bound to an instance
+// of harness reaches its sessions.
+func HarnessUsesABoundCredential(harness msg.Harness) bool {
+	return harnessesThatUseABoundCredential[harness]
+}
+
 // BindCredential associates a credential with an instance.
 // If already bound, it replaces the binding: priority, enabled, and
 // max_concurrent back to its default, as SQLite's INSERT OR REPLACE did.

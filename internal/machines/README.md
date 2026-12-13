@@ -95,6 +95,8 @@ creds, _ := s.ListInstanceCredentials("laptop-cc")
 | `UpdateCredentialPriority(instanceID, credentialID, priority)` | Update priority |
 | `ClearInstanceCredentials(instanceID)` | Remove all bindings for an instance |
 | `CountCredentialBindings(instanceID)` | Count bindings |
+| `FirstEnabledCredentialID(instanceID)` | The highest-priority enabled binding's credential, empty when none; a failed read is an error, and the session core reads it at every spawn |
+| `HarnessUsesABoundCredential(harness)` | Whether a binding reaches that harness's sessions. Only inber, forgecode, hermes, aider and databricks read one; Claude Code, Codex and Devin run on their machine's own CLI login, so `POST /instances/{id}/credentials` refuses them (409 `harness_ignores_bound_credentials`), and a credential auth-store does not have (400 `unknown_credential`) |
 
 ### Machine operations
 
