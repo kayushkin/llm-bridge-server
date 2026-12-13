@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { HarnessInfo, Instance, MachineHarnesses } from '@kayushkin/llm-bridge-types'
 import { newSessionHarnessRows } from '../src/newSessionMenu'
 import {
+  formatResetTime,
   harnessSubscriptionUse,
+  limitResetText,
   subscriptionUseDescription,
   subscriptionUseLevel,
   subscriptionUseShortText,
@@ -143,5 +145,32 @@ describe('the New session menu and subscription limits', () => {
   it('says the machine is off before it says the subscription is used up', () => {
     const off = [{ ...has[0], runner_connected: false }] as unknown as MachineHarnesses[]
     expect(rows(limits(), off)[1].whyNot).toBe('server is not connected')
+  })
+})
+
+describe("the Usage page's reset line", () => {
+  // 2026-12-14T20:00:00Z, a Monday noon in Pacific time.
+  const resetsAt = 1_797_278_400
+  const pacific = 'America/Los_Angeles'
+
+  it('names the weekday, date and clock time in the given time zone', () => {
+    expect(formatResetTime(resetsAt, pacific)).toBe('Mon Dec 14, 12:00 PM')
+    expect(formatResetTime(resetsAt, 'UTC')).toBe('Mon Dec 14, 8:00 PM')
+  })
+
+  it('says when the window resets and how long until then', () => {
+    const nowMs = (resetsAt - (35 * HOUR + 20 * 60)) * 1000
+    expect(limitResetText({ resets_at: resetsAt, used_percent: 71 }, nowMs, pacific))
+      .toBe('resets Mon Dec 14, 12:00 PM · in 1d 11h')
+  })
+
+  it('keeps saying a window that already reset belongs to an old snapshot', () => {
+    const nowMs = (resetsAt + 2 * HOUR) * 1000
+    expect(limitResetText({ resets_at: resetsAt, used_percent: 120 }, nowMs, pacific))
+      .toBe('reset 2h ago (was 100%); no snapshot since')
+  })
+
+  it('says nothing for a window with no reset time', () => {
+    expect(limitResetText({ used_percent: 40 }, Date.now(), pacific)).toBeNull()
   })
 })

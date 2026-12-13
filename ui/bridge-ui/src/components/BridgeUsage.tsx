@@ -4,7 +4,7 @@ import { useBridgeInstances } from '../useBridgeInstances'
 import type { SessionAggregate } from '@kayushkin/llm-bridge-types'
 import { formatTokens, formatDuration } from '../utils'
 import { listSessionSummariesUpdatedSince, type SessionSummaryRow } from '../sessionSummaryPages'
-import { formatSpan, limitWindowLabel, limitsAreStale, type LimitWindow, type LimitsResponse } from '../subscriptionLimits'
+import { limitResetText, limitWindowLabel, limitsAreStale, windowHasEnded, type LimitWindow, type LimitsResponse } from '../subscriptionLimits'
 import {
   addTokenUsage,
   allTokens,
@@ -245,10 +245,11 @@ function thrownText(what: string, err: unknown): string {
 
 function LimitBar({ label, win }: { label: string; win: LimitWindow }) {
   const pct = Math.min(win.used_percent, 100)
-  const untilResetMs = win.resets_at != null ? win.resets_at * 1000 - Date.now() : null
+  const nowMs = Date.now()
   // The snapshot predates the window's reset, so its percentage describes a window
   // that is over. Nothing tells us the usage of the current one; say so.
-  const windowEnded = untilResetMs != null && untilResetMs <= 0
+  const windowEnded = windowHasEnded(win, nowMs / 1000)
+  const resetText = limitResetText(win, nowMs)
   const color = windowEnded ? '#9e9e9e' : pct >= 80 ? '#ef5350' : pct >= 50 ? '#ffa726' : '#66bb6a'
   return (
     <div className="bu-limit-item">
@@ -264,13 +265,7 @@ function LimitBar({ label, win }: { label: string; win: LimitWindow }) {
           {win.used.toFixed(2)} of {win.limit.toFixed(2)} {win.unit ?? ''} used{win.resets_at == null && ' · reset time not reported'}
         </span>
       )}
-      {untilResetMs != null && (
-        <span className="bu-limit-reset">
-          {windowEnded
-            ? `reset ${formatSpan(-untilResetMs)} ago (was ${pct.toFixed(0)}%); no snapshot since`
-            : `resets in ${formatSpan(untilResetMs)}`}
-        </span>
-      )}
+      {resetText && <span className="bu-limit-reset">{resetText}</span>}
     </div>
   )
 }

@@ -81,6 +81,34 @@ export function formatSpan(diffMs: number): string {
   return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`
 }
 
+/** A reset time as its weekday, date and clock time in the reader's own time
+ *  zone, `Mon Dec 14, 12:00 PM`. `timeZone` is for tests; the page leaves it
+ *  to the browser. */
+export function formatResetTime(resetsAtSeconds: number, timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone,
+  }).formatToParts(new Date(resetsAtSeconds * 1000))
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === type)?.value ?? ''
+  return `${part('weekday')} ${part('month')} ${part('day')}, ${part('hour')}:${part('minute')} ${part('dayPeriod')}`
+}
+
+/** What the Usage page says under a window's bar about its reset: when it
+ *  resets and how long until then, or, when the snapshot predates the reset,
+ *  that its percentage belongs to a window that is over. */
+export function limitResetText(
+  window: Pick<LimitWindow, 'resets_at' | 'used_percent'>,
+  nowMs: number,
+  timeZone?: string,
+): string | null {
+  if (window.resets_at == null) return null
+  const untilResetMs = window.resets_at * 1000 - nowMs
+  if (untilResetMs <= 0) {
+    const percent = Math.min(window.used_percent, 100).toFixed(0)
+    return `reset ${formatSpan(-untilResetMs)} ago (was ${percent}%); no snapshot since`
+  }
+  return `resets ${formatResetTime(window.resets_at, timeZone)} · in ${formatSpan(untilResetMs)}`
+}
+
 /** Whether the snapshot is too old to say anything about now. */
 export function limitsAreStale(limits: Pick<ProviderLimits, 'stale_after'>, nowSeconds: number): boolean {
   return limits.stale_after != null && nowSeconds > limits.stale_after

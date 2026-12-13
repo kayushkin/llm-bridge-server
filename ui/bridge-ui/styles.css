@@ -2322,7 +2322,7 @@
 .bu-limit-pct { font-size: 0.85em; font-weight: 600; }
 .bu-limit-track { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .bu-limit-fill { height: 100%; border-radius: 3px; transition: width 0.3s, background 0.3s; }
-.bu-limit-reset { display: block; font-size: 0.65em; color: var(--text-dim); margin-top: 3px; }
+.bu-limit-reset { display: block; font-size: 1em; color: var(--text-muted); margin-top: 6px; }
 
 /* ===== BridgeSettings ===== */
 .bset-container { max-width: 800px; }
