@@ -186,6 +186,7 @@ func harnessKeyedTables() []harnessKeyedTable {
 	return []harnessKeyedTable{
 		harnessTableKeys("HarnessMetadata", harnesscatalog.HarnessMetadata),
 		harnessTableKeys("HarnessSupportedProviders", harnesscatalog.HarnessSupportedProviders),
+		harnessTableKeys("HarnessUsageProvider", harnesscatalog.HarnessUsageProvider),
 		harnessTableKeys("HarnessHookEvents", hookvocabulary.HarnessHookEvents),
 		harnessTableKeys("HarnessSupportsPTY", harnesscatalog.HarnessSupportsPTY),
 		harnessTableKeys("HarnessSupportsDisableNetwork", harnesscatalog.HarnessSupportsDisableNetwork),
@@ -302,5 +303,21 @@ func TestAllHarnessesExcludesDisabled(t *testing.T) {
 	}
 	if !harnesscatalog.IsValidHarness(msg.HarnessClaudeCode) {
 		t.Error("isValidHarness rejects claude_code; the derivation dropped an enabled harness")
+	}
+}
+
+// TestHarnessUsageProviderNamesEnabledHarnesses keeps the usage-provider table
+// to harnesses that run: an entry for a disabled harness would dim nothing in
+// the New session menu and skip nothing in the one-shot router, while reading
+// as a decision. TestHarnessKeyedTablesNameOnlyCanonicalHarnesses covers an
+// entry for a harness that does not exist.
+func TestHarnessUsageProviderNamesEnabledHarnesses(t *testing.T) {
+	for h, provider := range harnesscatalog.HarnessUsageProvider {
+		if _, disabled := harnesscatalog.DisabledHarnesses[h]; disabled {
+			t.Errorf("HarnessUsageProvider lists %q, which is disabled", h)
+		}
+		if provider == "" {
+			t.Errorf("HarnessUsageProvider gives %q an empty provider; leave it out instead", h)
+		}
 	}
 }

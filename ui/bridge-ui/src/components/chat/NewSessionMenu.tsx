@@ -9,6 +9,15 @@ import { useBridgeMachines } from '../../useBridgeMachines'
 import { useBridgePrefs } from '../../useBridgePrefs'
 import { useMachineHarnesses } from '../../useMachineHarnesses'
 import { useMachineStatsOverview } from '../../useMachineStats'
+import { useMarkSubscriptionLimitsWatched, useSubscriptionLimits } from '../../useSubscriptionLimits'
+import {
+  harnessSubscriptionUse,
+  subscriptionUseDescription,
+  subscriptionUseLevel,
+  subscriptionUseShortText,
+  whySubscriptionIsUsedUp,
+  type HarnessSubscriptionUse,
+} from '../../subscriptionLimits'
 import { tooltip } from '../../tooltip'
 import {
   NEW_SESSION_MENU_TOGGLE_ATTRIBUTE,
@@ -94,6 +103,9 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
   const [selection, setSelection] = useState<MachineSelection | null>(null)
   // Read under this server's own config: the menu is mounted there.
   const thisServerTarget = useNewSessionTarget()
+  // The harness rows show how much of each subscription is used; ask
+  // usage-store for a fresh reading while the menu is open.
+  useMarkSubscriptionLimitsWatched()
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -332,7 +344,9 @@ function FirstMessagePlacementRow({ checked, onSelect }: { checked: boolean; onS
  *  enabled instance, since the server picks the machine. */
 function FirstMessagePlacementHarnessRows({ onPick }: { onPick: (pick: NewSessionPick) => void }) {
   const { instances, instancesLoading, instancesError, harnesses, harnessMap, basePath } = useNewSessionServerChoices()
+  const { limits } = useSubscriptionLimits()
   const names = useMemo(() => harnessesInUse(instances, harnesses), [instances, harnesses])
+  const nowSeconds = Date.now() / 1000
   if (names.length === 0) {
     if (instancesError) return <div className="bc-new-session-note">Could not read its instances: {instancesError}</div>
     return <div className="bc-new-session-note">{instancesLoading ? 'Reading…' : 'No harness is set up on this server.'}</div>
@@ -342,18 +356,22 @@ function FirstMessagePlacementHarnessRows({ onPick }: { onPick: (pick: NewSessio
       {names.map(harness => {
         const info = harnessMap.get(harness)
         const label = info?.label || harness
+        const use = harnessSubscriptionUse(info, limits, nowSeconds)
+        const whyNot = whySubscriptionIsUsedUp(label, use, nowSeconds)
         return (
           <button
             key={harness}
             type="button"
             role="menuitem"
             className="bc-new-session-row bc-new-session-harness"
-            {...tooltip(`Start ${label} on the machine its first message needs`)}
-            onClick={() => onPick({ placeByFirstMessage: true, harness })}
+            {...dimmed(whyNot !== null)}
+            {...tooltip(withSubscriptionUse(whyNot ?? `Start ${label} on the machine its first message needs`, use, nowSeconds))}
+            onClick={() => { if (whyNot === null) onPick({ placeByFirstMessage: true, harness }) }}
           >
             <HarnessLogo harness={harness} info={info} basePath={basePath} />
             <span className="bc-new-session-row-name">{label}</span>
-            <span className="bc-new-session-row-tail bc-new-session-row-tail-start">start</span>
+            <SubscriptionUseTail use={use} />
+            {whyNot === null && <span className="bc-new-session-row-tail bc-new-session-row-tail-start">start</span>}
           </button>
         )
       })}
@@ -386,6 +404,7 @@ function ConnectedServerHarnessRows({ machineId, onStarted }: { machineId: strin
 function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: (pick: InstancePick) => void }) {
   const choices = useNewSessionServerChoices()
   const { machines, instances, harnesses, harnessMap, basePath, machineHarnesses, findOrCreateInstance } = choices
+  const { limits, error: limitsError } = useSubscriptionLimits()
   const machine = machines.find(candidate => candidate.id === (machineId ?? choices.defaultMachineId))
   const [gettingInstanceFor, setGettingInstanceFor] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -394,8 +413,8 @@ function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: 
   useEffect(() => { setProblem(null) }, [machine?.id])
 
   const rows = useMemo(
-    () => (machine ? newSessionHarnessRows({ machine, instances, harnesses, machineHarnesses }) : []),
-    [machine, instances, harnesses, machineHarnesses],
+    () => (machine ? newSessionHarnessRows({ machine, instances, harnesses, machineHarnesses, limits, nowSeconds: Date.now() / 1000 }) : []),
+    [machine, instances, harnesses, machineHarnesses, limits],
   )
 
   if (!machine) {
@@ -439,16 +458,18 @@ function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: 
             disabled={gettingInstanceFor !== null}
             {...dimmed(row.start === null)}
             data-getting-instance={getting ? '' : undefined}
-            {...tooltip(row.whyNot ?? `Start ${label} on ${machine.name}`)}
+            {...tooltip(withSubscriptionUse(row.whyNot ?? `Start ${label} on ${machine.name}`, row.use, Date.now() / 1000))}
             onClick={() => { void press(row) }}
           >
             <HarnessLogo harness={row.harness} info={info} basePath={basePath} />
             <span className="bc-new-session-row-name">{label}</span>
+            <SubscriptionUseTail use={row.use} />
             {row.start !== null && <span className="bc-new-session-row-tail bc-new-session-row-tail-start">{getting ? '…' : 'start'}</span>}
           </button>
         )
       })}
       {problem && <div className="bc-new-session-problem" role="alert">{problem}</div>}
+      {limitsError && <div className="bc-new-session-note">Could not read subscription limits: {limitsError}</div>}
     </>
   )
 }
@@ -460,6 +481,7 @@ function RecentTargets({ onPick }: { onPick: (pick: InstancePick) => void }) {
   const { fetch: bridgeFetch, basePath: prefsBasePath } = useBridgeConfig()
   const { prefs } = useBridgePrefs({ fetch: bridgeFetch, endpoint: `${prefsBasePath}/bridge-prefs` })
   const { instanceMap, machines, harnessMap, basePath, machineHarnesses, kindOfMachine, target } = useNewSessionServerChoices()
+  const { limits } = useSubscriptionLimits()
   const recent = useMemo(
     () => recentNewSessionInstances(prefs.recent_instance_ids, target.opts?.instanceId, instanceMap),
     [prefs.recent_instance_ids, target.opts?.instanceId, instanceMap],
@@ -472,7 +494,10 @@ function RecentTargets({ onPick }: { onPick: (pick: InstancePick) => void }) {
         const info = harnessMap.get(instance.harness_type)
         const label = info?.label || instance.harness_type
         const machine = instance.machine ?? machines.find(candidate => candidate.id === instance.machine_id)
-        const whyNot = machine ? whyInstanceCannotStart(instance, machine.name, machineHarnesses) : null
+        const nowSeconds = Date.now() / 1000
+        const use = harnessSubscriptionUse(info, limits, nowSeconds)
+        const whyNot = (machine ? whyInstanceCannotStart(instance, machine.name, machineHarnesses) : null)
+          ?? whySubscriptionIsUsedUp(label, use, nowSeconds)
         return (
           <button
             key={instance.id}
@@ -480,7 +505,7 @@ function RecentTargets({ onPick }: { onPick: (pick: InstancePick) => void }) {
             role="menuitem"
             className="bc-new-session-row bc-new-session-recent-target"
             {...dimmed(whyNot !== null)}
-            {...tooltip(whyNot ?? `New chat in ${instance.name}`)}
+            {...tooltip(withSubscriptionUse(whyNot ?? `New chat in ${instance.name}`, use, nowSeconds))}
             onClick={() => { if (whyNot === null) onPick({ instanceId: instance.id, harness: instance.harness_type }) }}
           >
             <HarnessLogo harness={instance.harness_type} info={info} basePath={basePath} />
@@ -492,6 +517,7 @@ function RecentTargets({ onPick }: { onPick: (pick: InstancePick) => void }) {
                 <span className="bc-new-session-row-machine">{machine.name}</span>
               </>
             )}
+            <SubscriptionUseTail use={use} />
           </button>
         )
       })}
@@ -546,6 +572,25 @@ function HarnessLogo({ harness, info, basePath }: { harness: string; info: Harne
       {label.slice(0, 1).toUpperCase()}
     </span>
   )
+}
+
+/** The share of the harness's subscription used, in its fullest window, at
+ *  the row's end: `60%`, colored by how full it is (`data-level`), and `60%?`
+ *  when the snapshot is stale. Nothing for a harness that bills none. */
+function SubscriptionUseTail({ use }: { use: HarnessSubscriptionUse | null }) {
+  if (!use) return null
+  const text = subscriptionUseShortText(use)
+  if (text === null) return null
+  return (
+    <span className="bc-new-session-row-tail bc-new-session-row-usage" data-level={subscriptionUseLevel(use) ?? undefined}>
+      {text}
+    </span>
+  )
+}
+
+/** A row's hover label, with every window of its subscription after it. */
+function withSubscriptionUse(label: string, use: HarnessSubscriptionUse | null, nowSeconds: number): string {
+  return use ? `${label}. ${subscriptionUseDescription(use, nowSeconds)}` : label
 }
 
 /** A machine's picture. The zine skin paints its kind (`data-picture`, as on

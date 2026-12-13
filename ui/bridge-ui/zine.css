@@ -920,6 +920,11 @@
 [data-theme="zine"] .bc-new-session-pane[data-pane="machines"] { border-right: 2px dashed color-mix(in srgb, var(--zine-ink) 20%, var(--zine-cream)); }
 [data-theme="zine"] .bc-new-session-row { height: 25px; line-height: 25px; color: var(--zine-ink-dark); font-size: 13px; font-weight: 700; }
 [data-theme="zine"] .bc-new-session-row[data-dimmed] { font-weight: 400; }
+[data-theme="zine"] .bc-new-session-row-usage { font-family: var(--mono); }
+[data-theme="zine"] .bc-new-session-harness:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-usage,
+[data-theme="zine"] .bc-new-session-harness:focus-visible:not([data-dimmed]) .bc-new-session-row-usage,
+[data-theme="zine"] .bc-new-session-recent-target:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-usage,
+[data-theme="zine"] .bc-new-session-recent-target:focus-visible:not([data-dimmed]) .bc-new-session-row-usage { color: inherit; }
 [data-theme="zine"] .bc-new-session-row:hover:not(:disabled):not([data-dimmed]),
 [data-theme="zine"] .bc-new-session-row:focus-visible:not([data-dimmed]) { background: color-mix(in srgb, var(--zine-pink) 26%, var(--zine-cream)); }
 [data-theme="zine"] .bc-new-session-machine[aria-checked="true"],

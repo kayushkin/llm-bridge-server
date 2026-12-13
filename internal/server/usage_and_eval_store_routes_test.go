@@ -17,6 +17,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations/executors"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations/operationstore/operationstoretest"
+	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -119,7 +120,7 @@ func TestUsageStoreRoutesAnswerUnderThePrefixToTheOperatorOnly(t *testing.T) {
 // open is an error the router logs and calls through, never a skip.
 func TestTheOneShotRouterReadsUsageStoreLimitsInProcess(t *testing.T) {
 	gated := newGatedTestServer(t, nil)
-	if _, err := gated.server.oneShotRouter.Limits.ExhaustedWindow(context.Background(), modelrouting.UsageProviderByHarness[msg.HarnessClaudeCode]); err == nil {
+	if _, err := gated.server.oneShotRouter.Limits.ExhaustedWindow(context.Background(), harnesscatalog.HarnessUsageProvider[msg.HarnessClaudeCode]); err == nil {
 		t.Fatal("a usage-store that is not open read as no limit instead of an error")
 	}
 	store := enableUsageStoreOnTestDatabase(t, gated.server)

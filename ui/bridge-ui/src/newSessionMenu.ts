@@ -13,6 +13,7 @@
 import type { HarnessInfo, Instance, Machine, MachineHarnesses } from '@kayushkin/llm-bridge-types'
 import type { MachineKind } from './machineStats'
 import { thisServerLabel, type ConnectedServerListing } from './serverListings'
+import { harnessSubscriptionUse, whySubscriptionIsUsedUp, type HarnessSubscriptionUse, type LimitsResponse } from './subscriptionLimits'
 
 /** Which servers the menu shows: every one (the New button's caret), or one
  *  (the + on that server's folder in the sidebar). */
@@ -121,6 +122,9 @@ export interface NewSessionHarnessRow {
   harness: string
   start: NewSessionHarnessStart | null
   whyNot: string | null
+  /** How much of the subscription the harness bills is used, or null when it
+   *  bills none or usage-store has not said. */
+  use: HarnessSubscriptionUse | null
 }
 
 /** The harness rows for one machine of a server.
@@ -136,31 +140,41 @@ export interface NewSessionHarnessRow {
  *  enabled instance of that harness (the first by name). With no enabled
  *  instance: dimmed when the only ones are switched off, since that switch is
  *  the operator's; else the server is asked for the instance, when it said
- *  what machines have (`machineHarnesses` not null) and so has the route. */
+ *  what machines have (`machineHarnesses` not null) and so has the route.
+ *
+ *  A harness whose subscription usage-store reports used up is dimmed on
+ *  every machine that could otherwise start it, saying when it resets
+ *  (`harnessSubscriptionUse`). */
 export function newSessionHarnessRows(args: {
   machine: Pick<Machine, 'id' | 'name'>
   instances: readonly Instance[]
   harnesses: readonly HarnessInfo[]
   machineHarnesses: readonly MachineHarnesses[] | null
+  limits: LimitsResponse | null
+  nowSeconds: number
 }): NewSessionHarnessRow[] {
-  const { machine, instances, harnesses, machineHarnesses } = args
+  const { machine, instances, harnesses, machineHarnesses, limits, nowSeconds } = args
   const state = machineHarnesses?.find(entry => entry.machine_id === machine.id)
-  const labelOf = (name: string) => harnesses.find(info => info.name === name)?.label || name
+  const infoOf = (name: string) => harnesses.find(info => info.name === name)
+  const labelOf = (name: string) => infoOf(name)?.label || name
 
   return harnessesInUse(instances, harnesses).map((harness): NewSessionHarnessRow => {
-    const dim = (whyNot: string): NewSessionHarnessRow => ({ harness, start: null, whyNot })
+    const use = harnessSubscriptionUse(infoOf(harness), limits, nowSeconds)
+    const dim = (whyNot: string): NewSessionHarnessRow => ({ harness, start: null, whyNot, use })
     if (state?.runner_connected === false) return dim(`${machine.name} is not connected`)
     if (state?.harnesses_known && !(state.harnesses as readonly string[]).includes(harness)) {
       return dim(`${machine.name} does not have ${labelOf(harness)}`)
     }
+    const usedUp = whySubscriptionIsUsedUp(labelOf(harness), use, nowSeconds)
+    if (usedUp) return dim(usedUp)
     const here = instances
       .filter(instance => instance.machine_id === machine.id && instance.harness_type === harness)
       .sort((a, b) => a.name.localeCompare(b.name))
     const enabled = here.find(instance => instance.enabled)
-    if (enabled) return { harness, start: { kind: 'instance', instanceId: enabled.id }, whyNot: null }
+    if (enabled) return { harness, start: { kind: 'instance', instanceId: enabled.id }, whyNot: null, use }
     if (here.length > 0) return dim(`${here[0].name} is switched off`)
     if (machineHarnesses === null) return dim(`${machine.name} has no ${labelOf(harness)} instance`)
-    return { harness, start: { kind: 'find-or-create-instance' }, whyNot: null }
+    return { harness, start: { kind: 'find-or-create-instance' }, whyNot: null, use }
   })
 }
 

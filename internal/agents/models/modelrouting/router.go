@@ -26,16 +26,9 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
+	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge/msg"
 )
-
-// UsageProviderByHarness names the usage-store provider whose subscription a
-// harness's calls are billed to. It is the whole list: a harness not in it is
-// never skipped for limits, because nothing says which limits apply to it.
-var UsageProviderByHarness = map[msg.Harness]string{
-	msg.HarnessClaudeCode: "anthropic",
-	msg.HarnessCodex:      "codex",
-}
 
 // Candidate is one model a route may call, with the provider that decides
 // which instance calls it.
@@ -265,7 +258,7 @@ func (router *Router) exhaustedLimit(ctx context.Context, instance *msg.Instance
 	if router.Limits == nil {
 		return ""
 	}
-	usageProvider, billed := UsageProviderByHarness[instance.HarnessType]
+	usageProvider, billed := harnesscatalog.HarnessUsageProvider[instance.HarnessType]
 	if !billed {
 		return ""
 	}

@@ -128,7 +128,7 @@ describe('the harnesses offered on one machine', () => {
     machineHas('m_remote', [], { harnesses_known: false }),
   ]
   const rowsOn = (id: string, name: string, machineHarnesses: MachineHarnesses[] | null = has) =>
-    newSessionHarnessRows({ machine: { id, name }, instances, harnesses: registry, machineHarnesses })
+    newSessionHarnessRows({ machine: { id, name }, instances, harnesses: registry, machineHarnesses, limits: null, nowSeconds: 0 })
 
   it('lists every harness with an enabled instance on the server, in the registry order, one the registry lacks last', () => {
     // goose is in the registry and on the server machine, but nothing uses it.
@@ -149,13 +149,13 @@ describe('the harnesses offered on one machine', () => {
 
   it('asks the server for the instance when the machine has the harness and no instance', () => {
     const claudeCode = rowsOn('m_laptop', 'laptop')[0]
-    expect(claudeCode).toEqual({ harness: 'claude_code', start: { kind: 'find-or-create-instance' }, whyNot: null })
+    expect(claudeCode).toEqual({ harness: 'claude_code', start: { kind: 'find-or-create-instance' }, whyNot: null, use: null })
   })
 
   it('dims a harness the machine does not have, and one whose only instance is switched off', () => {
     const rows = rowsOn('m_laptop', 'laptop')
-    expect(rows.find(row => row.harness === 'codex')).toEqual({ harness: 'codex', start: null, whyNot: 'laptop does not have codex' })
-    expect(rows.find(row => row.harness === 'inber')).toEqual({ harness: 'inber', start: null, whyNot: 'laptop/inber is switched off' })
+    expect(rows.find(row => row.harness === 'codex')).toEqual({ harness: 'codex', start: null, whyNot: 'laptop does not have codex', use: null })
+    expect(rows.find(row => row.harness === 'inber')).toEqual({ harness: 'inber', start: null, whyNot: 'laptop/inber is switched off', use: null })
     expect(rowsOn('m_server', 'server').find(row => row.harness === 'zz_unlisted')?.whyNot).toBe('server does not have zz_unlisted')
   })
 
@@ -171,7 +171,7 @@ describe('the harnesses offered on one machine', () => {
     // A server built before GET /machines/harnesses has no route to make an instance either.
     const rows = rowsOn('m_laptop', 'laptop', null)
     expect(rows.find(row => row.harness === 'zz_unlisted')?.start).toEqual({ kind: 'instance', instanceId: 'laptop-unlisted' })
-    expect(rows.find(row => row.harness === 'claude_code')).toEqual({ harness: 'claude_code', start: null, whyNot: 'laptop has no claude_code instance' })
+    expect(rows.find(row => row.harness === 'claude_code')).toEqual({ harness: 'claude_code', start: null, whyNot: 'laptop has no claude_code instance', use: null })
   })
 })
 

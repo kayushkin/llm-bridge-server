@@ -4,6 +4,7 @@ import { useBridgeInstances } from '../useBridgeInstances'
 import type { SessionAggregate } from '@kayushkin/llm-bridge-types'
 import { formatTokens, formatDuration } from '../utils'
 import { listSessionSummariesUpdatedSince, type SessionSummaryRow } from '../sessionSummaryPages'
+import { formatSpan, limitsAreStale, windowLabel, type LimitWindow, type LimitsResponse } from '../subscriptionLimits'
 import {
   addTokenUsage,
   allTokens,
@@ -88,28 +89,6 @@ function TokenKindBar({ counts }: { counts: TokenCounts }) {
     </div>
   )
 }
-
-interface LimitWindow {
-  used_percent: number
-  window_minutes?: number
-  resets_at?: number // unix seconds
-  // A window counted in units (Devin's ACUs per billing cycle).
-  used?: number
-  limit?: number
-  unit?: string
-}
-
-interface ProviderLimits {
-  provider: string
-  plan_type?: string
-  tier?: string
-  windows: Record<string, LimitWindow>
-  snapshot_at: number
-  source: string
-  stale_after?: number
-}
-
-type LimitsResponse = Record<string, ProviderLimits | null>
 
 interface KeyRow {
   api_key_id: string
@@ -237,18 +216,6 @@ function PieChart({ title, slices, valueFmt }: { title: string; slices: PieSlice
   )
 }
 
-const WINDOW_LABELS: Record<string, string> = {
-  five_hour: '5-Hour',
-  seven_day: '7-Day',
-  seven_day_oauth_apps: '7-Day OAuth Apps',
-  seven_day_opus: '7-Day Opus',
-  seven_day_sonnet: '7-Day Sonnet',
-  seven_day_cowork: '7-Day Cowork',
-  weekly: 'Weekly',
-  extra_usage: 'Extra Usage',
-  cycle: 'Billing cycle',
-}
-
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Claude',
   codex: 'Codex',
@@ -258,17 +225,6 @@ const PROVIDER_LABELS: Record<string, string> = {
 const SPEND_PROVIDER_LABELS: Record<keyof SpendKeysResponse, string> = {
   anthropic: 'Anthropic API',
   openai: 'OpenAI / Codex API',
-}
-
-function formatSpan(diffMs: number): string {
-  const mins = Math.floor(diffMs / 60000)
-  if (mins < 60) return `${mins}m`
-  const hrs = Math.floor(mins / 60)
-  const remMins = mins % 60
-  if (hrs < 24) return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`
-  const days = Math.floor(hrs / 24)
-  const remHrs = hrs % 24
-  return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`
 }
 
 function LimitBar({ label, win }: { label: string; win: LimitWindow }) {
@@ -783,7 +739,7 @@ export function BridgeUsage() {
         <div className="bu-limits-section">
           {Object.entries(limits).map(([provider, p]) => {
             if (!p) return null
-            const stale = p.stale_after != null && Date.now() / 1000 > p.stale_after
+            const stale = limitsAreStale(p, Date.now() / 1000)
             const windowEntries = Object.entries(p.windows).filter(([, w]) => w.used_percent > 0 || w.resets_at != null || w.limit != null)
             if (windowEntries.length === 0) return null
             return (
@@ -795,7 +751,7 @@ export function BridgeUsage() {
                 </div>
                 <div className="bu-limits-grid">
                   {windowEntries.map(([key, win]) => (
-                    <LimitBar key={key} label={WINDOW_LABELS[key] ?? key} win={win} />
+                    <LimitBar key={key} label={windowLabel(key)} win={win} />
                   ))}
                 </div>
               </div>

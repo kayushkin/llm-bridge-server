@@ -2851,6 +2851,18 @@
 .bc-new-session-harness:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-tail-start,
 .bc-new-session-harness:focus-visible:not([data-dimmed]) .bc-new-session-row-tail-start,
 .bc-new-session-harness[data-getting-instance] .bc-new-session-row-tail-start { visibility: visible; }
+/* How much of the harness's subscription is used, in its fullest window. It
+   takes the row's free space, so the "start" after it sits right beside it. */
+.bc-new-session-row-usage { font-variant-numeric: tabular-nums; }
+.bc-new-session-row-usage + .bc-new-session-row-tail { margin-left: 0; }
+.bc-new-session-row-usage[data-level="low"] { color: var(--success); }
+.bc-new-session-row-usage[data-level="medium"] { color: var(--warning); }
+.bc-new-session-row-usage[data-level="high"],
+.bc-new-session-row-usage[data-level="used-up"] { color: var(--error); font-weight: 700; }
+.bc-new-session-row-usage[data-level="stale"] { color: var(--text-dim); }
+/* A used-up harness is dimmed like any row that cannot start; its share stays
+   readable, since it is the reason. */
+.bc-new-session-row[data-dimmed] .bc-new-session-row-usage[data-level="used-up"] { text-decoration: line-through; }
 .bc-new-session-logo { width: 18px; height: 18px; flex: none; border-radius: 3px; object-fit: contain; }
 .bc-new-session-logo-initial {
   display: inline-flex;

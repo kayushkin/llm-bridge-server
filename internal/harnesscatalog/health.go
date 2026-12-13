@@ -72,6 +72,17 @@ var HarnessSupportedProviders = map[msg.Harness][]string{
 	msg.HarnessDatabricks: {"databricks"},
 }
 
+// HarnessUsageProvider names the usage-store provider whose subscription a
+// harness's calls are billed to: the key of its limits in usage-store's
+// GET /api/usage/limits. It is the whole list: a harness not in it bills no
+// subscription with limits, so the one-shot router never skips it for limits
+// and a UI shows no limits beside it.
+var HarnessUsageProvider = map[msg.Harness]string{
+	msg.HarnessClaudeCode: "anthropic",
+	msg.HarnessCodex:      "codex",
+	msg.HarnessDevin:      "devin",
+}
+
 // OneShotOnlyHarnesses names harnesses whose wrapper makes single calls and
 // cannot hold a session. The value is why, and it is what a caller asking for
 // a session on one is told.
@@ -518,6 +529,7 @@ func (s *Service) DiscoverHarnesses() []HarnessStatus {
 			Capabilities:             caps,
 			HookEvents:               hookvocabulary.HarnessHookEvents[h],
 			SupportedProviders:       HarnessSupportedProviders[h],
+			UsageProvider:            HarnessUsageProvider[h],
 			SupportedPermissionModes: SupportedPermissionModesFor(h),
 			PTY:                      HarnessSupportsPTY[h],
 			SupportsDisableNetwork:   HarnessSupportsDisableNetwork[h],
