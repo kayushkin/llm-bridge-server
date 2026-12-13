@@ -88,7 +88,7 @@ The unit delegates its cgroup (`Delegate=memory pids`, `DelegateSubgroup=server`
 ./deploy.sh
 ```
 
-Run it from the main clone on `main`. It passes `~/bin/deploy-gate`, builds, installs `/usr/local/bin/llm-bridge` and restarts the unit, from a separate systemd unit so the restart does not stop it. It logs to `~/.cache/llm-bridge-deploy.log`. The deploy lock serializes installs. A queued deploy skips the build and restart if the preceding run already verified the same server and shared module revisions. A new standalone request still redeploys. New messages flow while the deploy waits for work that would be interrupted. They are held only at the final readiness check and restart.
+Run it from the main clone on `main`. It passes `~/bin/deploy-gate`, builds, installs `/usr/local/bin/llm-bridge` and restarts the unit, from a separate systemd unit so the restart does not stop it. It logs to `~/.cache/llm-bridge-deploy.log`. The deploy lock serializes installs. Each build checks the server and shared module revisions after staging the binaries, commands and service files. Once that check passes, newer commits can queue without invalidating the finished build. A queued deploy skips the build and restart if the preceding run already verified the same server and shared module revisions. A new standalone request still redeploys. New messages flow while the deploy waits for work that would be interrupted. They are held only at the final readiness check and restart.
 
 Local chat processes run in `llm-bridge-session-host.service`, which connects over a private Unix socket. A server deploy updates the host binary on disk and leaves the running host alone. Restart the host itself only when its sessions can end. Terminal sessions still run inside the server.
 

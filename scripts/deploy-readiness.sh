@@ -8,6 +8,28 @@ bridge_source_revisions() {
   printf '%s %s\n' "$server" "$shared"
 }
 
+# The wait can be much longer than the build. Take every remaining file
+# from the selected revision before waiting, alongside the built programs.
+# A newer push during the wait belongs to the next deploy.
+bridge_stage_install_files() {
+  local command memory_high
+  memory_high=$(systemctl show -p MemoryHigh --value "$SERVICE")
+  mkdir -p "$BUILD_DIR/commands"
+  for command in bridge-share-file bridge-button bridge-subscribe bridge-image; do
+    cp "$REPO_DIR/scripts/$command" "$BUILD_DIR/commands/$command"
+    bash -n "$BUILD_DIR/commands/$command"
+  done
+  sed -e "s|__USER__|$USER|g" -e "s|__HOME__|$HOME|g" \
+    "$REPO_DIR/$SERVICE" > "$BUILD_DIR/$SERVICE"
+  sed -e "s|__USER__|$USER|g" -e "s|__MEMORY_HIGH__|$memory_high|g" \
+    "$REPO_DIR/$HOST_SERVICE" > "$BUILD_DIR/$HOST_SERVICE"
+
+  if [ "$(bridge_source_revisions)" != "$SOURCE_REVISIONS" ]; then
+    echo "ERROR: source revisions changed during the build. The running service was not touched." >&2
+    return 1
+  fi
+}
+
 bridge_already_installed() {
   local revision
   [ -f "$LAST_SUCCESS" ] && [ "$(cat "$LAST_SUCCESS")" = "$SOURCE_REVISIONS" ] || return 1
@@ -51,7 +73,7 @@ bridge_wait_for_restart() {
       if [ -z "$DRAIN_ASKED" ] && { [ -z "$WAITING_ON" ] || [ "$elapsed" -ge "$IDLE_WAIT_SECONDS" ]; }; then
         DRAIN_ASKED=1
         DRAIN_BODY=$(jq -n --argjson seconds 600 \
-          --arg reason "deploy of $(git rev-parse --short HEAD) started by ${LLM_BRIDGE_SESSION_ID:-a shell}" \
+          --arg reason "deploy of ${vcs_revision:0:9} started by ${LLM_BRIDGE_SESSION_ID:-a shell}" \
           '{maximum_seconds: $seconds, reason: $reason}')
         DRAIN_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "X-LLM-Bridge-Service-Token: $SERVICE_TOKEN" \
           -H 'Content-Type: application/json' -d "$DRAIN_BODY" http://localhost:8160/restart-drain)

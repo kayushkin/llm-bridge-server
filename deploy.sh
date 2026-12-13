@@ -328,6 +328,7 @@ if [ "$vcs_modified" != "false" ] || [ "$vcs_revision" != "${SOURCE_REVISIONS%% 
   echo "ERROR: built artifact does not match the clean revision selected for this deploy. The running service was not touched." >&2
   exit 1
 fi
+bridge_stage_install_files
 if [ -f "/etc/systemd/system/$SERVICE" ]; then
   sudo cp -p "/etc/systemd/system/$SERVICE" "$BUILD_DIR/$SERVICE.previous"
 fi
@@ -395,20 +396,16 @@ if [ -z "$DEPLOY_AUTH_STORE_TOKEN" ]; then
   echo "WARNING: AUTH_STORE_TOKEN not set in deploy env; service will be unauthed against auth-store"
 fi
 
+# Once the build is complete, the queue can advance the checkout without
+# changing any of the files this run will install.
+bridge_wait_for_restart
+
 # Update the on-disk host for the next host start. Never restart a running
 # host during a server deploy, since it owns live chat processes.
 sudo install -m 0755 "$BUILD_DIR/llm-bridge-session-host" "$HOST_BIN"
-sed -e "s|__USER__|$USER|g" -e "s|__MEMORY_HIGH__|$(systemctl show -p MemoryHigh --value "$SERVICE")|g" \
-    "$REPO_DIR/$HOST_SERVICE" > "$BUILD_DIR/$HOST_SERVICE"
 sudo install -m 0644 "$BUILD_DIR/$HOST_SERVICE" "/etc/systemd/system/$HOST_SERVICE"
 sudo systemctl daemon-reload
 sudo systemctl start "$HOST_SERVICE"
-
-bridge_wait_for_restart
-if [ "$(bridge_source_revisions)" != "$SOURCE_REVISIONS" ]; then
-  echo "ERROR: source revisions changed during the build or wait. Leaving the server running for the next deploy."
-  exit 1
-fi
 if ! systemctl is-active --quiet "$HOST_SERVICE"; then
   echo "ERROR: the local session host failed to start. Leaving the server running."
   exit 1
@@ -422,24 +419,10 @@ sleep 1
 echo "==> Installing binary to $SYSTEM_BIN..."
 sudo cp "$BUILD_DIR/$BIN_NAME" "$SYSTEM_BIN"
 
-echo "==> Installing bridge-share-file..."
-# How an agent shows the user a file: it uploads into the agent's own session
-# with the token every harness child is given. On PATH for every child because
-# the unit's PATH is the deploying user's, which holds ~/bin.
-install -m 755 "$REPO_DIR/scripts/bridge-share-file" "$HOME/bin/bridge-share-file"
-
-echo "==> Installing bridge-button..."
-# How an agent puts a button in the chat, with the same token.
-install -m 755 "$REPO_DIR/scripts/bridge-button" "$HOME/bin/bridge-button"
-
-echo "==> Installing bridge-subscribe..."
-# How an agent waits for a message on the incoming messages feed, with the
-# same token.
-install -m 755 "$REPO_DIR/scripts/bridge-subscribe" "$HOME/bin/bridge-subscribe"
-
-echo "==> Installing bridge-image..."
-# How an agent makes images from a shell and shows them in the chat.
-install -m 755 "$REPO_DIR/scripts/bridge-image" "$HOME/bin/bridge-image"
+echo "==> Installing the session commands..."
+for command in "$BUILD_DIR"/commands/*; do
+  install -m 755 "$command" "$HOME/bin/$(basename "$command")"
+done
 
 echo "==> Installing bridge-mcp..."
 # The same routes as MCP tools (generate_image, share_file, offer_button), for a
@@ -471,13 +454,7 @@ done < <(job_programs; job_scripts)
 echo "    $(job_programs | wc -l) programs and $(job_scripts | wc -l) scripts installed; the ones replaced are in $PROGRAMS_BACKUP_DIR"
 
 echo "==> Installing service file..."
-# The committed unit file uses __USER__ / __HOME__ placeholders so the repo
-# stays portable. Expand them for the local machine before installing.
-TMP_SVC=$(mktemp)
-sed -e "s|__USER__|$USER|g" -e "s|__HOME__|$HOME|g" \
-    "$REPO_DIR/llm-bridge.service" > "$TMP_SVC"
-sudo cp "$TMP_SVC" /etc/systemd/system/"$SERVICE"
-rm -f "$TMP_SVC"
+sudo install -m 0644 "$BUILD_DIR/$SERVICE" "/etc/systemd/system/$SERVICE"
 
 echo "==> Installing host-local drop-in..."
 # The committed unit intentionally has no Environment=PATH/HOME so it stays
@@ -633,5 +610,5 @@ done
 echo "==> Done. Rollback point: $BACKUP_BIN"
 
 # Write this deploy to repo-store's ledger, so the next agent sees what is live.
-( cd "$(dirname "$0")" && DEPLOY_GATE_BUILT_REVISION="$vcs_revision" "$HOME/bin/deploy-gate" record )
+DEPLOY_GATE_BUILT_REVISION="$vcs_revision" "$HOME/bin/deploy-gate" record
 printf '%s\n' "$SOURCE_REVISIONS" > "$LAST_SUCCESS"
