@@ -1163,7 +1163,18 @@ func FramedPeerRequestPrompt(message store.PeerMessage, connection store.PeerCon
 // startPeerMessageSessionOnInstance starts an approved request's or patch's
 // session on an instance, as its own chat, and returns its id, or an HTTP
 // status, code and detail saying why it could not.
+//
+// The session runs as the administrator who approved the message: the person
+// here who said yes to the work. Until 2026-12-12 it ran as no principal, so
+// its agent held no principal token and could reach none of this server's
+// stores, and nothing it spent belonged to anyone. Placement by the
+// orchestrator does not change who it runs as: the orchestrator only chooses
+// the instance.
 func (s *Service) startPeerMessageSessionOnInstance(message store.PeerMessage, connection store.PeerConnection, instanceID string) (string, int, string, string) {
+	if message.DecidedBy == "" {
+		return "", http.StatusInternalServerError, "peer_message_approver_unknown", fmt.Sprintf(
+			"%s records no administrator who approved it, so its session would run as nobody", message.ID)
+	}
 	prompt, title, err := s.framedPeerMessagePrompt(message, connection)
 	if err != nil {
 		return "", http.StatusInternalServerError, "patch_unreadable", err.Error()
@@ -1179,6 +1190,7 @@ func (s *Service) startPeerMessageSessionOnInstance(message store.PeerMessage, c
 		Type:        msg.SessionTypeInteractive,
 		Purpose:     msg.PurposeChat,
 		Origin:      PeerMessageOrigin,
+		PrincipalID: message.DecidedBy,
 	}
 	status, body := s.SessionActions.ServeInternally(http.MethodPost, "/sessions", create)
 	if status != http.StatusCreated && status != http.StatusOK {
