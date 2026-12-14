@@ -102,7 +102,6 @@ export function useSubagentSessions(
     });
     if (missing.length === 0) return;
 
-    let live = true;
     for (const id of missing) inFlight.add(id);
     void api
       .getSummary({ managerSessionIds: missing, limit: 500 })
@@ -122,7 +121,13 @@ export function useSubagentSessions(
         for (const id of missing) {
           childrenCache.set(id, { at: Date.now(), childIds: byParent.get(id) ?? [] });
         }
-        if (live) setFetchedAt(Date.now());
+        // Told to the component whichever run of this effect asked. A later run
+        // finds these parents in flight and asks for nothing, so if only the run
+        // that asked could report, an answer landing after the wanted set changed
+        // (or after StrictMode's second mount) filled the cache and redrew
+        // nothing: a parent's caret stayed missing until the store next changed.
+        // The setter does nothing once the component is gone.
+        setFetchedAt(Date.now());
       })
       .catch((err: unknown) => {
         // Does not throw: the sidebar's job is to list sessions, and it can do
@@ -134,9 +139,6 @@ export function useSubagentSessions(
       .finally(() => {
         for (const id of missing) inFlight.delete(id);
       });
-    return () => {
-      live = false;
-    };
   }, [api, wantedKey]);
 
   return useMemo(() => {
@@ -182,10 +184,11 @@ export function useSubagentSessions(
  * 106 children has two you can still act on, and burying them under 104 finished
  * ones by recency would hide the answer inside the data.
  *
- * ⚠️ Terminal state is NOT a usable secondary sort here. Subagent sessions settle
- * to `idle`, not `completed` — measured on this host: 1,303 idle, 21 error, 1
- * completed out of 1,325 — so "finished" and "never started" are the same value
- * and sorting on it would order by nothing.
+ * ⚠️ Terminal state is NOT a usable secondary sort here. A delegate's turn ends in
+ * `idle`, not `completed`, so "finished" and "never started" can be the same
+ * value. (A harness subagent does end `completed`, `error` or `aborted`, and the
+ * server files it in the Archive folder then, which is what the sidebar reads to
+ * put it away.)
  */
 export function compareSubagents(a: SessionSummary, b: SessionSummary): number {
   const aRunning = isRunningState(a.state);
