@@ -1557,6 +1557,33 @@ func (m *Manager) reconcileSettledSessionState(bridgeID string, d *derivationSta
 // harness stdout). Used by the /send handler to publish user_message events
 // so other SSE subscribers see them without an extra round-trip.
 func (m *Manager) BroadcastEvent(ev *msg.Event) (int64, error) {
+	rowID, err := m.storeEventAndFanOut(ev)
+	if err != nil {
+		return 0, err
+	}
+
+	// Drive convenience-event derivation off bridge-originated events too.
+	// /send's user_message is the canonical case: without this, the
+	// state machine never sees turn_started, so the closing →idle
+	// transition on EventResult is suppressed (prev==next==idle) and
+	// agent_state events disappear for the whole turn.
+	m.deriveAndBroadcast(ev.BridgeSessionID, ev)
+
+	return rowID, nil
+}
+
+// StoreEventWithoutMovingState persists ev and fans it out like
+// BroadcastEvent, and leaves the session's state, status and turn ends as
+// they are. It is for an event that is a record of work and not news of it:
+// a line of a subagent's transcript read off disk while the subagent's
+// parent, whose process is running, is the one reporting what state it is in.
+func (m *Manager) StoreEventWithoutMovingState(ev *msg.Event) (int64, error) {
+	return m.storeEventAndFanOut(ev)
+}
+
+// storeEventAndFanOut is the part of BroadcastEvent every caller shares:
+// stamp, persist, and send to the session's subscribers.
+func (m *Manager) storeEventAndFanOut(ev *msg.Event) (int64, error) {
 	bridgeID := ev.BridgeSessionID
 	if bridgeID == "" {
 		return 0, fmt.Errorf("BroadcastEvent: bridge_session_id is required")
@@ -1606,13 +1633,6 @@ func (m *Manager) BroadcastEvent(ev *msg.Event) (int64, error) {
 			// Drop on a full subscriber channel — replay path covers reconnect.
 		}
 	}
-
-	// Drive convenience-event derivation off bridge-originated events too.
-	// /send's user_message is the canonical case: without this, the
-	// state machine never sees turn_started, so the closing →idle
-	// transition on EventResult is suppressed (prev==next==idle) and
-	// agent_state events disappear for the whole turn.
-	m.deriveAndBroadcast(bridgeID, ev)
 
 	return rowID, nil
 }

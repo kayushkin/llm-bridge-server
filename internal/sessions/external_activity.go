@@ -152,19 +152,27 @@ func (s *Service) importExternalActivity(ctx context.Context, h msg.Harness, sin
 			continue
 		}
 		s.FillOrRepairDiscoveredSessionMetadata("[external-activity]", row.SessionID, ds)
-		// A harness subagent runs inside its parent's process, which reports
-		// it; only a subagent of a conversation run outside the bridge is
-		// this watcher's to import.
-		if row.ControlledBy == msg.ControlledByHarness && row.ParentID != "" && s.Harness.HasProcessOrCleanup(row.ParentID) {
-			continue
-		}
+		// A harness subagent runs inside its parent's process, and while that
+		// process runs its state is the parent's to report: running from the
+		// task's start, and ended by the task's status. Its transcript is
+		// still read, because the harness's own stream leaves much of a
+		// background subagent's work out, but as a record that moves no
+		// state. Read as news, each assistant message in it ended a turn: one
+		// subagent's row changed state 2,875 times while it worked, and read
+		// idle between any two of them.
+		//
+		// Until 2026-12-14 this was meant to skip such a subagent, and asked
+		// about row.ParentID, the fork parent's harness id, which a subagent
+		// does not have. So it never skipped one.
+		parentProcessReportsItsState := row.ControlledBy == msg.ControlledByHarness &&
+			row.ManagerSessionID != "" && s.Harness.HasProcessOrCleanup(row.ManagerSessionID)
 		if h == msg.HarnessCodex && row.Origin == msg.OriginDiscovery {
 			if _, err := s.Harness.SyncCodexHistory(ctx, row.SessionID); err != nil {
 				log.Printf("[external-activity] ERROR Codex history %s: %v", row.SessionID, err)
 			}
 			continue
 		}
-		if err := s.importExternalTurns(ctx, h, row.SessionID, ds.HarnessSessionID, watcherStarted); err != nil {
+		if err := s.importExternalTurns(ctx, h, row.SessionID, ds.HarnessSessionID, watcherStarted, parentProcessReportsItsState); err != nil {
 			log.Printf("[external-activity] ERROR session %s (%s %s): %v", row.SessionID, h, ds.HarnessSessionID, err)
 		}
 	}
@@ -208,9 +216,9 @@ func (s *Service) RecordExternalSession(ctx context.Context, ds msg.StoredSessio
 	log.Printf("[external-activity] recorded %s session %s started outside the bridge as %s (%d events)", ds.Harness, ds.HarnessSessionID, bridgeID, n)
 }
 
-// importExternalTurns broadcasts the events of a known session written after
-// its mark.
-func (s *Service) importExternalTurns(ctx context.Context, h msg.Harness, bridgeID, harnessSessionID string, watcherStarted time.Time) error {
+// importExternalTurns stores the events of a known session written after its
+// mark, read from its transcript on disk.
+func (s *Service) importExternalTurns(ctx context.Context, h msg.Harness, bridgeID, harnessSessionID string, watcherStarted time.Time, parentProcessReportsItsState bool) error {
 	mark, err := s.ExternalActivityStartingMark(bridgeID, watcherStarted)
 	if err != nil {
 		return err
@@ -219,6 +227,28 @@ func (s *Service) importExternalTurns(ctx context.Context, h msg.Harness, bridge
 	if err != nil {
 		return err
 	}
+	imported, err := s.StoreTranscriptEventsAfterMark(bridgeID, events, mark, parentProcessReportsItsState)
+	if err != nil {
+		return err
+	}
+	switch {
+	case imported == 0:
+	case parentProcessReportsItsState:
+		log.Printf("[external-activity] session %s: %d events from the transcript of a %s subagent whose parent's process is running", bridgeID, imported, h)
+	default:
+		log.Printf("[external-activity] session %s: %d events from a %s run outside the bridge", bridgeID, imported, h)
+	}
+	return nil
+}
+
+// StoreTranscriptEventsAfterMark stores the events of a transcript that are
+// newer than mark, moves the session's mark to the newest of them, and
+// answers how many it stored.
+//
+// Each event moves the session's state as a live one would, since for a run
+// outside the bridge the transcript is the only news of it. With
+// parentProcessReportsItsState the events are stored and move nothing.
+func (s *Service) StoreTranscriptEventsAfterMark(bridgeID string, events []msg.Event, mark time.Time, parentProcessReportsItsState bool) (int, error) {
 	newest := mark
 	imported := 0
 	for i := range events {
@@ -227,8 +257,14 @@ func (s *Service) importExternalTurns(ctx context.Context, h msg.Harness, bridge
 			continue
 		}
 		ev.BridgeSessionID = bridgeID
-		if _, err := s.Harness.BroadcastEvent(&ev); err != nil {
-			return err
+		var err error
+		if parentProcessReportsItsState {
+			_, err = s.Harness.StoreEventWithoutMovingState(&ev)
+		} else {
+			_, err = s.Harness.BroadcastEvent(&ev)
+		}
+		if err != nil {
+			return imported, err
 		}
 		imported++
 		if ev.Timestamp.After(newest) {
@@ -236,13 +272,12 @@ func (s *Service) importExternalTurns(ctx context.Context, h msg.Harness, bridge
 		}
 	}
 	if imported == 0 {
-		return nil
+		return 0, nil
 	}
 	if err := s.Store.AdvanceExternalActivityMark(bridgeID, newest); err != nil {
-		return err
+		return imported, err
 	}
-	log.Printf("[external-activity] session %s: %d events from a %s run outside the bridge", bridgeID, imported, h)
-	return nil
+	return imported, nil
 }
 
 // ExternalActivityStartingMark is the session's mark, or for a session with
