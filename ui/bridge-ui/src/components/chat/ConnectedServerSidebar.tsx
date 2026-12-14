@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { useConnState, useFilters, useSessionList, type FilterState, type SessionSummary } from '@kayushkin/chat-core'
+import { HERALD_MARK, HERALD_MARK_LABEL, isHeraldSession } from '../../heraldSessions'
 import { connectedServerSessionKey, type ConnectedServerListing, type ConnectedServerSessionRef } from '../../serverListings'
 import { mirroredFilterPatch } from '../../sidebarServerTabs'
 import { OnConnectedServer, useConnectedServers } from './ConnectedServers'
@@ -95,6 +96,9 @@ export function ConnectedServerSessionRow({ connectionId, serverName, session, a
         onClick={() => onOpen({ connectionId, sessionId: session.sessionId })}
         title={`${session.displayName || session.sessionId} — ${session.harness}, on ${serverName}`}
       >
+        {isHeraldSession(session) && (
+          <span className="bc-session-herald" role="img" aria-label={HERALD_MARK_LABEL}>{HERALD_MARK}</span>
+        )}
         <span className="bc-session-label">{session.displayName || session.sessionId}</span>
       </button>
       {serverLabel && <span className="bc-session-server-tag" title={`On ${serverLabel}`}>{serverLabel}</span>}

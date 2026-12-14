@@ -3012,6 +3012,15 @@
 .bc-session-harness img { width: 16px; height: 16px; border-radius: 3px; display: block; object-fit: contain; }
 .bc-session-harness-emoji { font-size: 1em; line-height: 1; }
 
+/* A herald's mark, before its name in the sidebar row and in the session header: an
+   agent or a scheduled job sent this session, the reader did not start it. The row
+   also carries `data-session-kind="herald"`, for a theme that wants to do more. */
+.bc-session-herald {
+  flex: none;
+  font-size: 0.95em;
+  line-height: 1;
+}
+
 /* Per-row starter: who the session was started as, as initials after the name. */
 .bc-session-starter {
   flex-shrink: 0;

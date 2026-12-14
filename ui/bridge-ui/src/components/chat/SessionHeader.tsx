@@ -56,6 +56,7 @@ import { SessionProjectControl } from './SessionProjectControl'
 import { PANE_KEYS, type PaneDrawable, type PaneKey, type PanesHidden } from './panePersistence'
 import type { CSSProperties } from 'react'
 import { tooltip } from '../../tooltip'
+import { HERALD_MARK, HERALD_MARK_LABEL, isHeraldSession } from '../../heraldSessions'
 import type { SessionPlacement } from '@kayushkin/llm-bridge-types'
 import { placementHomeAway, placementTooltipLines, useSessionPlacement, type SessionPlacementLookup } from '../../sessionPlacement'
 import { RefChip } from './RefChip'
@@ -412,6 +413,13 @@ export default function SessionHeader({
         />
 
         <SessionProjectControl sessionId={summary.sessionId} placement="row" />
+
+        {/* The sidebar row's mark, so the open session says what it is too. */}
+        {isHeraldSession(summary) && (
+          <span className="bc-session-herald" role="img" aria-label={HERALD_MARK_LABEL} {...tooltip(HERALD_MARK_LABEL)}>
+            {HERALD_MARK}
+          </span>
+        )}
 
         <EditableName
           value={summary.displayName || summary.sessionId}

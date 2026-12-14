@@ -42,6 +42,7 @@ import { ReferenceChip, type ReferenceChipOpenTarget } from './ReferenceChip';
 import { ReferenceChipIcon } from './ReferenceChipIcons';
 import { referencePeekExcerpt, referenceTypeName, shownReferenceId } from '../../referenceChips';
 import { commitChipState, sessionChipState } from '../../referenceChipStates';
+import { HERALD_MARK, isHeraldSession } from '../../heraldSessions';
 import {
   commitLiveBadge,
   commitLiveText,
@@ -241,7 +242,7 @@ export function formatUsd(usd: number): string {
  * as a human chat.
  */
 function sessionEmoji(type: string, purpose: string, sessionId: string): string {
-  if (type === 'herald' || purpose === 'herald' || sessionId.startsWith('herald-')) return '📣';
+  if (isHeraldSession({ sessionId, type, purpose })) return HERALD_MARK;
   if (purpose === 'autoworker' || sessionId.startsWith('autoworker-')) return '🤖';
   if (type === 'interactive') return '💬';
   if (type === 'system') return '⚙️';

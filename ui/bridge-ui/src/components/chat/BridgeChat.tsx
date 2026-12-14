@@ -28,6 +28,7 @@ import { ProjectsView } from './ProjectsView'
 import { ConnectedServersProvider } from './ConnectedServers'
 import { ConnectedServerPane } from './ConnectedServerPane'
 import { OpenConnectedServerSessionContext } from './refChipServer'
+import { sessionNameWithHeraldMark } from '../../heraldSessions'
 import {
   readConnectedServerSessionRef,
   sameConnectedServerSessionRef,
@@ -426,7 +427,7 @@ function BridgeChatPage() {
               : workspaceView === 'projects' ? 'Projects'
                 : workspaceView === 'conversation' ? 'Conversation'
                 : workspaceView === 'connected-server' ? 'Connected server'
-                : activeSummary?.displayName || activeSummary?.sessionId || ''
+                : activeSummary ? sessionNameWithHeraldMark(activeSummary) : ''
           }
         />
       )}

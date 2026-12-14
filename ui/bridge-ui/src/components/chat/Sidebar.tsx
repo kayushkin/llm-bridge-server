@@ -15,6 +15,7 @@ import {
 } from '@kayushkin/chat-core'
 import type { SessionSummary } from '@kayushkin/chat-core'
 import { sessionStarterOf, starterChipLabel, type SessionStarter } from '../../sessionStarters'
+import { HERALD_MARK, HERALD_MARK_LABEL, isHeraldSession } from '../../heraldSessions'
 import { useBridgeConfig } from '../../context'
 import { useBridgeHarnesses } from '../../useBridgeHarnesses'
 import { useBridgeInstances } from '../../useBridgeInstances'
@@ -1676,6 +1677,7 @@ const SessionRow = memo(function SessionRow({
   const isArchived = isArchivedFolder(session.folderName)
   const name = session.displayName || session.sessionId
   const harnessTitle = harnessInfo?.label || session.harness
+  const herald = isHeraldSession(session)
   // Two deliberate exclusions, both of them product decisions rather than oversights:
   //
   //  - ARCHIVED sessions never surface a `?`. Archiving a session is the user saying they
@@ -1729,6 +1731,7 @@ const SessionRow = memo(function SessionRow({
       ]
         .filter(Boolean)
         .join(' ')}
+      data-session-kind={herald ? 'herald' : undefined}
       onMouseEnter={() => onPrefetch(session.sessionId)}
       onContextMenu={(e) => onContextMenu(e, session.sessionId)}
     >
@@ -1777,6 +1780,13 @@ const SessionRow = memo(function SessionRow({
             <span className="bc-session-harness-emoji">{harnessInfo?.emoji || '·'}</span>
           )}
         </span>
+        {/* A herald is a session an agent or a job sent, not one the reader started, and
+            the mark before its name says so. The session chip draws the same mark. */}
+        {herald && (
+          <span className="bc-session-herald" role="img" aria-label={HERALD_MARK_LABEL} {...tooltip(HERALD_MARK_LABEL)}>
+            {HERALD_MARK}
+          </span>
+        )}
         <EditableName
           value={name}
           onSave={(next) => onRename(session.sessionId, next)}
