@@ -8,10 +8,14 @@ import (
 )
 
 const AccountChatPurpose = "account-chat"
+const AccountAgentPurpose = "account-chat-reply"
 
 // AccountChatProfile applies to all chats of one principal. Only an
 // administrator can write it. No permission comes from the prompt text.
 type AccountChatProfile struct {
+	// An administrator can delegate their own tools to one verified DM.
+	// An absent delegation keeps the chat text-only.
+	Tools              *AccountChatTools  `json:"tools,omitempty"`
 	Instructions       string             `json:"instructions"`
 	Role               string             `json:"role"`
 	Effort             string             `json:"effort"`
@@ -20,6 +24,12 @@ type AccountChatProfile struct {
 	WeeklyPercent      float64            `json:"weekly_percent"`
 	ReplyPercent       float64            `json:"reply_percent"`
 	WeeklyListPriceUSD map[string]float64 `json:"weekly_list_price_usd"`
+}
+
+type AccountChatTools struct {
+	PrincipalID string `json:"principal_id"`
+	SessionID   string `json:"session_id"`
+	LinkID      string `json:"link_id"`
 }
 
 func (s *Store) SetAccountChatProfile(id string, profile AccountChatProfile) error {
@@ -63,30 +73,45 @@ func (s *Store) ReserveAccountChat(id, delivery, model string, percent float64) 
 	if percent <= 0 {
 		return 0, fmt.Errorf("invalid reservation %g", percent)
 	}
+	key, _, err := s.reserveChatUsage(id, delivery, model, percent)
+	return key, err
+}
+
+// ReserveAgentReply holds the remaining allowance across concurrent chats
+// until the agent finishes or the harness interrupts it.
+func (s *Store) ReserveAgentReply(id, delivery, model string) (int64, float64, error) {
+	return s.reserveChatUsage(id, delivery, model, 0)
+}
+
+func (s *Store) reserveChatUsage(id, delivery, model string, percent float64) (int64, float64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer tx.Rollback()
 	var weekly, reply, used, turn float64
 	err = tx.QueryRow(`SELECT (profile->>'weekly_percent')::float8,(profile->>'reply_percent')::float8 FROM account_chat_profiles WHERE principal_id=$1 FOR UPDATE`, id).Scan(&weekly, &reply)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err = tx.QueryRow(accountChatWeek, id).Scan(&used); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err = tx.QueryRow(accountChatWeek+" AND delivery_id=$2", id, delivery).Scan(&turn); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	if used+percent > weekly || turn+percent > reply {
-		return 0, ErrChatLimit
+	remaining := min(weekly-used, reply-turn)
+	if percent == 0 {
+		percent = remaining
+	}
+	if percent <= 0 || percent > remaining {
+		return 0, 0, ErrChatLimit
 	}
 	var key int64
 	if err = tx.QueryRow("INSERT INTO account_chat_usage(principal_id,delivery_id,model_id,percent) VALUES ($1,$2,$3,$4) RETURNING id", id, delivery, model, percent).Scan(&key); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return key, tx.Commit()
+	return key, percent, tx.Commit()
 }
 func (s *Store) SettleAccountChat(key int64, percent float64) error {
 	if percent <= 0 {
@@ -106,4 +131,11 @@ func (s *Store) LatestChatSenderID(linkID string) (string, error) {
 	var sender string
 	err := s.db.QueryRow("SELECT sender_platform_user_id FROM chat_link_messages WHERE link_id=$1 AND direction='inbound' ORDER BY id DESC LIMIT 1", row).Scan(&sender)
 	return sender, err
+}
+
+// ReleaseUnspentChatAttempt releases a reservation only when a provider
+// refused the call before it used any tokens or ran any tools.
+func (s *Store) ReleaseUnspentChatAttempt(key int64) error {
+	var released int64
+	return s.db.QueryRow("UPDATE account_chat_usage SET percent=0, settled=true WHERE id=$1 AND NOT settled RETURNING id", key).Scan(&released)
 }

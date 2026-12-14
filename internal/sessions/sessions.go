@@ -879,6 +879,15 @@ func (s *Service) HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 	s.sendMessageToSession(r.Context(), r.PathValue("id"), req, messagesender.SenderPrincipalIDOfRequest(r)).Write(w)
 }
 
+// Only the caller monitoring this specific reply can send or start it.
+// A restart, a fork or an ordinary /send cannot replay its actions.
+type accountAgentContextKey struct{}
+
+func (s *Service) SendAccountAgentMessage(ctx context.Context, id string, req msg.SendMessageRequest, sender string) sessionanswer.Answer {
+	ctx = context.WithValue(ctx, accountAgentContextKey{}, id)
+	return s.SendMessageFromThisServer(ctx, id, req, sender)
+}
+
 // sendMessageToSession sends a message into a session as senderPrincipalID
 // (empty for none): every check and step of POST /sessions/{id}/send, which
 // calls it, and the answer that route writes. A sender inside this server
@@ -900,6 +909,10 @@ func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req
 	// in HandleResumeSession. The parent is the addressable session.
 	if sess.ControlledBy == msg.ControlledByHarness {
 		return sessionanswer.NotBridgeControlled()
+	}
+
+	if sess.Purpose == store.AccountAgentPurpose && ctx.Value(accountAgentContextKey{}) != bridgeID {
+		return sessionanswer.PlainText(http.StatusForbidden, "only the active account reply can send here")
 	}
 
 	// Message and Blocks are mutually exclusive — fail fast at the boundary

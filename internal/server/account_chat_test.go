@@ -1,15 +1,22 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelrouting"
+	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -55,7 +62,7 @@ func TestAccountChatDelivery(t *testing.T) {
 	if _, err := c.srv.sessions.StartOnInstance(ctx, session, &msg.Instance{}); err == nil || !strings.Contains(err.Error(), "account chats") {
 		t.Fatalf("spawn: %v", err)
 	}
-	link, err := c.st.CreateChatLink(store.ChatLink{SessionID: session.SessionID, Platform: "discord", AccountID: operator.AccountID, ConversationID: "dm-2", CreatedAt: c.clock})
+	link, err := c.st.CreateChatLink(store.ChatLink{SessionID: session.SessionID, Platform: "discord", AccountID: operator.AccountID, ConversationID: "dm-2", CreatedByPrincipalID: testOperatorPrincipalID, CreatedAt: c.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,21 +114,25 @@ func TestAccountChatDelivery(t *testing.T) {
 	}
 	receive(testUnknownDiscordUserID, "spoof")
 	receive(testCarolDiscordUserID, "hello")
-	sweep := func() {
+	sweep := func(want int) {
 		t.Helper()
 		select {
 		case <-service.ChatLinks.Kick:
 		default:
 		}
 		service.Sweep(ctx)
-		select {
-		case <-service.ChatLinks.Kick:
-		case <-time.After(3 * time.Second):
-			t.Fatal("no reply")
+		// The harness can wake the sweep before the account reply is queued.
+		deadline := time.After(5 * time.Second)
+		for len(c.multichat.sends) < want {
+			select {
+			case <-service.ChatLinks.Kick:
+				service.Sweep(ctx)
+			case <-deadline:
+				t.Fatal("no reply")
+			}
 		}
-		service.Sweep(ctx)
 	}
-	sweep()
+	sweep(1)
 	for _, model := range []string{"a", "b"} {
 		select {
 		case r := <-calls:
@@ -143,7 +154,7 @@ func TestAccountChatDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	receive(testCarolDiscordUserID, "more")
-	sweep()
+	sweep(3)
 	if len(calls) != 0 || len(c.multichat.sends) != 3 {
 		t.Fatal("cap or notifications", c.multichat.sends)
 	}
@@ -152,6 +163,83 @@ func TestAccountChatDelivery(t *testing.T) {
 			t.Fatal("disclosed message")
 		}
 	}
+	// Lending tools requires the administrator who created this specific link.
+	profile.Tools = &store.AccountChatTools{PrincipalID: testOperatorPrincipalID, SessionID: session.SessionID, LinkID: link.ID}
+	profile.ReplyPercent = 5
+	mux := http.NewServeMux()
+	service.Mount(mux)
+	put := func(caller string, want int) {
+		t.Helper()
+		body, err := json.Marshal(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("PUT", "/account-chats/"+id, bytes.NewReader(body))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, requestcaller.WithCaller(r, requestcaller.Caller{PrincipalID: caller, IsAdministrator: true}))
+		if w.Code != want {
+			t.Fatalf("delegate as %s got %d %s", caller, w.Code, w.Body)
+		}
+	}
+	put("another-admin", 403)
+	profile.Tools.SessionID = operator.SessionID
+	put(testOperatorPrincipalID, 400)
+	profile.Tools.SessionID = session.SessionID
+	put(testOperatorPrincipalID, 200)
+
+	agent := &testChatAgent{SessionMessenger: service.Sessions, service: service}
+	service.Sessions = agent
+	receive(testUnknownDiscordUserID, "spoof-again")
+	receive(testCarolDiscordUserID, "use a tool")
+	sweep(4)
+	if len(agent.created) != 2 || agent.created[0].Harness != msg.HarnessClaudeCode || agent.created[1].Harness != msg.HarnessCodex {
+		t.Fatalf("fallback: %+v", agent.created)
+	}
+	for _, worker := range agent.created {
+		if worker.PrincipalID != testOperatorPrincipalID || worker.ManagerSessionID != session.SessionID || worker.MaxBudget == nil || *worker.MaxBudget != 5 || !strings.Contains(string(worker.HarnessConfig), profile.Instructions) {
+			t.Fatalf("worker %+v", worker)
+		}
+	}
+	if agent.sender != id || strings.Contains(agent.text, "spoof") || !strings.Contains(agent.text, "use a tool") || strings.Contains(agent.text, profile.Instructions) {
+		t.Fatalf("message from %s: %s", agent.sender, agent.text)
+	}
+	if len(c.multichat.sends) != 4 || c.multichat.sends[3]["body"] != "Done" {
+		t.Fatal(c.multichat.sends)
+	}
+	if answer := agent.SessionMessenger.SendMessageFromThisServer(ctx, "br_worker_2", msg.SendMessageRequest{Message: "repeat"}, id); answer.Status != 403 {
+		t.Fatal("direct send to worker", answer.Status)
+	}
+}
+
+type testChatAgent struct {
+	chatlinks.SessionMessenger
+	service      *chatlinks.Service
+	created      []msg.CreateSessionRequest
+	sender, text string
+}
+
+func (a *testChatAgent) CreateSessionFromThisServer(_ context.Context, r msg.CreateSessionRequest) (*store.Session, sessionanswer.Answer) {
+	a.created = append(a.created, r)
+	child := &store.Session{SessionID: fmt.Sprintf("br_worker_%d", len(a.created)), PrincipalID: r.PrincipalID, Harness: r.Harness, Purpose: r.Purpose, Type: r.Type, State: "idle"}
+	if err := a.service.Store.CreateSession(child); err != nil {
+		return nil, sessionanswer.PlainText(500, err.Error())
+	}
+	return child, sessionanswer.Answer{}
+}
+
+func (a *testChatAgent) SendAccountAgentMessage(_ context.Context, id string, r msg.SendMessageRequest, sender string) sessionanswer.Answer {
+	a.sender, a.text = sender, r.Message
+	e := msg.Event{BridgeSessionID: id, Timestamp: time.Now(), Type: msg.EventSystem, System: &msg.SystemEvent{RateLimitStatus: msg.RateLimitRejected}}
+	if len(a.created) == 2 {
+		e.System = nil
+		e.Type = msg.EventResult
+		e.Result = &msg.ResultEvent{Text: "Done", Usage: msg.TokenUsage{OutputTokens: 23}}
+	}
+	if _, err := a.service.BroadcastEvent(&e); err != nil {
+		return sessionanswer.PlainText(500, err.Error())
+	}
+	return sessionanswer.Answer{Status: 200}
+
 }
 
 func TestAccountChatProfileIsOperatorOnly(t *testing.T) {

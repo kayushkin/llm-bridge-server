@@ -79,6 +79,11 @@ func (s *Service) ReconcileAndResume() {
 	var resumed int
 	for i := range sessions {
 		sess := sessions[i]
+		// A reply with tools belongs to a live budget monitor. Never replay
+		// it after a restart, as it may already have changed external state.
+		if sess.Purpose == store.AccountAgentPurpose {
+			continue
+		}
 		lastAt, err := s.Harness.SessionEvents().LastActivityAt(sess.SessionID)
 		if err != nil {
 			log.Printf("[reconcile] %s: last-activity lookup failed: %v", sess.SessionID, err)
@@ -311,6 +316,9 @@ func ReapDecision(now time.Time, mode msg.SessionMode, state msg.SessionState, l
 // text is re-sent once the harness is ready so the turn actually completes
 // instead of sitting idle waiting for new input.
 func (s *Service) autoResume(sess store.Session) {
+	if sess.Purpose == store.AccountAgentPurpose {
+		return
+	}
 	// A session the bridge does not control must never be started by the
 	// bridge. A harness subagent has no process of its own to reconcile — it
 	// lives inside its parent's — so "running but no process" is its NORMAL

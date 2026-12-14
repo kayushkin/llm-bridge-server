@@ -50,6 +50,9 @@ func (s *Service) StartOnInstance(ctx context.Context, sess *store.Session, inst
 // may replay an interrupted turn. A runner may have kept the original
 // process alive, or another send may have started a new turn.
 func (s *Service) startOrReuseProcess(ctx context.Context, sess *store.Session, inst *msg.Instance) (harness.HarnessProcess, bool, error) {
+	if sess.Purpose == store.AccountAgentPurpose && ctx.Value(accountAgentContextKey{}) != sess.SessionID {
+		return nil, false, fmt.Errorf("account reply has no budget monitor")
+	}
 	if sess.Purpose == store.AccountChatPurpose {
 		return nil, false, fmt.Errorf("account chats cannot start an agent process")
 	}
@@ -116,6 +119,9 @@ func (s *Service) spawnOnInstance(ctx context.Context, sess *store.Session, inst
 		return nil, fmt.Errorf("inject hook settings: %w", err)
 	}
 	s.InjectPromptContext(ctx, sess, inst)
+	if err := appendAccountInstructions(sess); err != nil {
+		return nil, err
+	}
 	s.PermissionGate.InjectPermissionModeFlag(sess)
 	if err := s.injectModelSelection(ctx, sess); err != nil {
 		return nil, fmt.Errorf("inject model selection: %w", err)

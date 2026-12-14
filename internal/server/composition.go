@@ -211,6 +211,7 @@ func (s *Server) composeServices() {
 		ProjectGoals:  s.projectGoalStore,
 	}}
 	s.chatLinkService = &chatlinks.Service{Dependencies: chatlinks.Dependencies{
+		Harness:        s.harness,
 		OneShotRouter:  func() *modelrouting.Router { return s.oneShotRouter },
 		BroadcastEvent: s.harness.BroadcastEvent,
 		ChatPrincipal: func(ctx context.Context, id string, admin bool) (string, error) {

@@ -51,3 +51,32 @@ func TestAccountChatReservations(t *testing.T) {
 		t.Fatalf("after expiry %g %v", used, err)
 	}
 }
+
+func TestAccountAgentReservesOnlyRemainingAllowance(t *testing.T) {
+	s := newTestStore(t)
+	const id = "principal_000002"
+	if err := s.SetAccountChatProfile(id, AccountChatProfile{WeeklyPercent: 8, ReplyPercent: 5}); err != nil {
+		t.Fatal(err)
+	}
+	key, amount, err := s.ReserveAgentReply(id, "first", "model")
+	if err != nil || amount != 5 {
+		t.Fatal(amount, err)
+	}
+	if err = s.SettleAccountChat(key, 4); err != nil {
+		t.Fatal(err)
+	}
+	key, amount, err = s.ReserveAgentReply(id, "first", "fallback")
+	if err != nil || amount != 1 {
+		t.Fatal(amount, err)
+	}
+	if err = s.ReleaseUnspentChatAttempt(key); err != nil {
+		t.Fatal(err)
+	}
+	_, amount, err = s.ReserveAgentReply(id, "next", "model")
+	if err != nil || amount != 4 {
+		t.Fatal(amount, err)
+	}
+	if _, _, err := s.ReserveAgentReply(id, "third", "model"); !errors.Is(err, ErrChatLimit) {
+		t.Fatalf("weekly limit: %v", err)
+	}
+}

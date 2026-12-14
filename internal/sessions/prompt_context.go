@@ -190,3 +190,43 @@ func describeMatchedContextSections(res *agents.ResolvedContext) string {
 	}
 	return strings.Join(matched, ", ")
 }
+
+// Include the verified speaker's instructions after the host's own prompt
+// on both harnesses. Refuse the spawn if the account guidance is missing.
+func appendAccountInstructions(session *store.Session) error {
+	if session.Purpose != store.AccountAgentPurpose {
+		return nil
+	}
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(session.HarnessConfig, &config); err != nil {
+		return err
+	}
+	var instructions, base string
+	if err := json.Unmarshal(config["account_instructions"], &instructions); err != nil {
+		return err
+	}
+	if instructions == "" {
+		return fmt.Errorf("empty account instructions")
+	}
+	key := "system_prompt"
+	if session.Harness == msg.HarnessClaudeCode {
+		key = "append_system_prompt"
+	}
+	if raw, ok := config[key]; ok {
+		if err := json.Unmarshal(raw, &base); err != nil {
+			return err
+		}
+	}
+	encoded, err := json.Marshal(base + "\n\n" + instructions)
+	if err != nil {
+		return err
+	}
+	delete(config, "account_instructions")
+	config[key] = encoded
+	merged, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	session.HarnessConfig = merged
+	return nil
+}
