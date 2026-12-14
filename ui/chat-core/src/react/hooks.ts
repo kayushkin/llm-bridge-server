@@ -39,6 +39,8 @@ import { inProgressTodoFromModel, type InProgressTodo } from '../store/inProgres
 import {
   activeSummary,
   selectSessionStatus,
+  sessionSummaryFor,
+  isSubagentSession,
   contextUsage,
   harnessCapabilities,
   modelsForHarness,
@@ -1377,6 +1379,22 @@ export function useSpendCeiling(sessionId: string | null): {
 export function useSessionStatus(sessionId: string | null): SessionStatus | null {
   const { store } = useChatContext();
   return useStore(store, (s) => selectSessionStatus(s, sessionId));
+}
+
+/**
+ * Whether the session is a harness subagent (`isSubagentSession`), read from its
+ * summary. False while the store holds no summary for it.
+ *
+ * The Timeline pane passes this to `selectTimeline`, which reads a subagent's own
+ * frames differently from a parent's.
+ */
+export function useIsSubagentSession(sessionId: string | null): boolean {
+  const { store } = useChatContext();
+  return useStore(store, (s) => {
+    if (!sessionId) return false;
+    const summary = sessionSummaryFor(s, sessionId);
+    return summary ? isSubagentSession(summary) : false;
+  });
 }
 
 /**

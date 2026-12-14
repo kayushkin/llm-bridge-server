@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VList } from 'virtua'
-import { useTurns, selectTimeline, useSessionStatus } from '@kayushkin/chat-core'
+import { useTurns, selectTimeline, useSessionStatus, useIsSubagentSession } from '@kayushkin/chat-core'
 import { RefChip } from './RefChip'
 import type { TurnModel, TimelineItem } from '@kayushkin/chat-core'
 import { formatHMS } from './bridgeAdapters'
@@ -77,7 +77,11 @@ export default function Timeline({ sessionId, style }: TimelineProps) {
     }
   }, [sessionId, turns, entries, more])
 
-  const timeline = selectTimeline(model)
+  // A subagent's own frames carry the id of the call that spawned it, which in any
+  // other session marks a frame as somebody else's. The model does not say which
+  // kind of session it is, so the pane does.
+  const sessionIsSubagent = useIsSubagentSession(sessionId)
+  const timeline = selectTimeline(model, { sessionIsSubagent })
 
   // One list child per ROW, not per turn.
   //

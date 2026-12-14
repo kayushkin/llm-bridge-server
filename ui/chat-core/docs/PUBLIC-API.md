@@ -512,7 +512,17 @@ export function sessionOrderStamp(s: SessionSummary, stamps: ReadonlyMap<string,
 // Mirrors the grouping semantics of bridge-ui Timeline.tsx (group by turn, sub-group
 // tool/thinking/result/error, respect task_* scoping); being the raw audit surface it
 // represents every entry, ordered by eventId.
-export function selectTimeline(model: TurnModel | undefined): TimelineView;
+export function selectTimeline(model: TurnModel | undefined, options?: TimelineOptions): TimelineView;
+
+// The model does not say whose session it is, so the pane does. In a harness
+// subagent's own session every live frame carries `harnessParentId`, naming the call
+// in the parent that spawned it, and the timeline keeps those frames. In any other
+// session a frame that carries it is a subagent's and is left out.
+export interface TimelineOptions {
+  sessionIsSubagent?: boolean;     // from useIsSubagentSession(sessionId)
+}
+export function isSubagentSession(s: SessionSummary): boolean;   // purpose === 'subagent'
+export function useIsSubagentSession(sessionId: string | null): boolean;
 
 export interface TimelineView {
   items: TimelineItem[];          // flat, ordered — every event

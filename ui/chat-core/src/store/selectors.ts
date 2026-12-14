@@ -38,6 +38,15 @@ export function isSpawnedSession(s: SessionSummary): boolean {
   return (s.managerSessionId ?? '') !== '';
 }
 
+/** True iff the session is a harness subagent: one that runs inside its parent's
+ *  harness process, whose frames the bridge server routes into a session of its own.
+ *
+ *  Not `isSpawnedSession`: a delegate another session started through the bridge
+ *  names a manager too, and runs a process of its own. */
+export function isSubagentSession(s: SessionSummary): boolean {
+  return s.purpose === 'subagent';
+}
+
 /** True iff a session passes the current filter.
  *
  *  Each faceted axis (`harness`, `status`, `type`, `purpose`, `mode`, `machine`) is a
@@ -1013,7 +1022,7 @@ const TASK_FINISH_BY_STATUS: Record<string, { icon: string; label: string; tone:
  *  finish. Everything in between is the subagent's, and belongs on the other end
  *  of that link.
  */
-function toTimelineItems(model: TurnModel): TimelineItem[] {
+function toTimelineItems(model: TurnModel, sessionIsSubagent: boolean): TimelineItem[] {
   // Model order (turns, then each turn's own entry order), NOT an eventId sort:
   // after a merge the model mixes log-store page ids with stream frame ids, and
   // sorting across the two spaces is meaningless. Entries outside any turn
@@ -1051,12 +1060,34 @@ function toTimelineItems(model: TurnModel): TimelineItem[] {
   const spawnedTasks = new Set<string>();
   const finishIdxByTask = new Map<string, number>();
 
+  // The calls this session made and the tasks it started. A frame whose
+  // `harnessParentId` names one of them is the work of a subagent this session
+  // spawned. Only a subagent's own session needs the set.
+  const spawnedHere = new Set<string>();
+  if (sessionIsSubagent) {
+    for (const e of entries) {
+      const toolId = toolIdOf(e);
+      if (toolId) spawnedHere.add(toolId);
+      if (e.kind === 'system' && e.toolUseId) spawnedHere.add(e.toolUseId);
+    }
+  }
+
   for (const e of entries) {
     // Somebody else's work. The bridge server routes a subagent's frames into
     // the subagent's own session; one that lands here anyway was kept on the
     // parent by the fail-safe for a frame whose task_started was missed, and
     // showing it would put another session's rows in this session's timeline.
-    if (e.harnessParentId) continue;
+    //
+    // In a subagent's own session the field means something else: every live
+    // frame carries it, naming the call in the parent that spawned this
+    // session. Dropping on the field alone dropped all of them, and a
+    // subagent's timeline read "No events yet" over a transcript of any
+    // length. There, only a frame that names a call or a task this session
+    // itself holds is somebody else's: a subagent of this subagent.
+    if (e.harnessParentId) {
+      if (!sessionIsSubagent) continue;
+      if (spawnedHere.has(e.harnessParentId)) continue;
+    }
 
     // User prompt → the turn header row.
     if (e.role === 'user') {
@@ -1257,24 +1288,38 @@ function groupTurns(items: TimelineItem[]): TimelineTurnGroup[] {
 // two different models — a live session and a preview, say — thrashing each other out of
 // the cache on every render and re-deriving the WHOLE transcript each time, which here
 // costs a full sort-and-group over every entry rather than a five-field object.
+//
+// Two maps, because the answer also depends on whether the session is a subagent,
+// and a session's summary can arrive after its model.
 const timelineByModel = new WeakMap<TurnModel, TimelineView>();
+const subagentTimelineByModel = new WeakMap<TurnModel, TimelineView>();
 
 /** The answer for "no model at all". Shared so the empty case is referentially stable
  *  too — `undefined` cannot key a WeakMap, and a fresh empty object every call would
  *  re-render the pane forever on a session that has nothing to show. */
 const EMPTY_TIMELINE: TimelineView = { items: [], turns: [], count: 0 };
 
+/** What the timeline must be told about the session, since the model does not say. */
+export interface TimelineOptions {
+  /** The session is a harness subagent (`isSubagentSession`). Its own frames carry
+   *  `harnessParentId`, so the timeline keeps them; in any other session a frame
+   *  that carries it is a subagent's, and is left out. */
+  sessionIsSubagent?: boolean;
+}
+
 /**
  * Build the event-granular, turn→task-grouped timeline for a materialized model.
  * Pure + memoized on the model's identity so the Timeline pane never re-derives.
  */
-export function selectTimeline(model: TurnModel | undefined): TimelineView {
+export function selectTimeline(model: TurnModel | undefined, options?: TimelineOptions): TimelineView {
   if (!model) return EMPTY_TIMELINE;
-  const cached = timelineByModel.get(model);
+  const sessionIsSubagent = options?.sessionIsSubagent === true;
+  const memo = sessionIsSubagent ? subagentTimelineByModel : timelineByModel;
+  const cached = memo.get(model);
   if (cached) return cached;
-  const items = toTimelineItems(model);
+  const items = toTimelineItems(model, sessionIsSubagent);
   const result: TimelineView = { items, turns: groupTurns(items), count: items.length };
-  timelineByModel.set(model, result);
+  memo.set(model, result);
   return result;
 }
 

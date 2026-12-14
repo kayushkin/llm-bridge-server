@@ -27,6 +27,7 @@ export {
   useBudgetHalt,
   useSpendCeiling,
   useSessionStatus,
+  useIsSubagentSession,
   useInProgressTodo,
   usePrefetch,
 } from './react/hooks.js';
@@ -310,6 +311,7 @@ export {
   matchesFilter,
   DEFAULT_HIDDEN_SESSION_TYPES,
   isSpawnedSession,
+  isSubagentSession,
   selectFacets,
   selectContentSearchReach,
   sessionCost,
@@ -318,6 +320,7 @@ export {
   harnessCapabilities,
   modelsForHarness,
   selectTimeline,
+  type TimelineOptions,
   type SessionCost,
   type ContextUsage,
   type Facets,

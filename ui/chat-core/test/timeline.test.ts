@@ -220,6 +220,72 @@ describe('what belongs to somebody else', () => {
     expect(labels(m)).toEqual(['Task started', 'Bash']);
   });
 
+  // What a subagent's own session holds. Each live frame carries the id of the
+  // call, in the parent, that spawned this session. None of it is another
+  // session's work.
+  const subagentsOwnSession = () =>
+    model([
+      entry({
+        id: 'u1',
+        turnId: 't1',
+        role: 'user',
+        kind: 'text',
+        eventId: 1,
+        text: 'count the files',
+        harnessParentId: 'toolu_call_in_the_parent',
+      }),
+      entry({
+        id: 'c1',
+        turnId: 't1',
+        role: 'tool',
+        kind: 'tool_call',
+        eventId: 2,
+        toolName: 'Bash',
+        toolId: 'toolu_own_1',
+        harnessParentId: 'toolu_call_in_the_parent',
+      }),
+      entry({
+        id: 'c2',
+        turnId: 't1',
+        role: 'tool',
+        kind: 'tool_call',
+        eventId: 3,
+        toolName: 'Agent',
+        toolId: 'toolu_own_spawn',
+        harnessParentId: 'toolu_call_in_the_parent',
+      }),
+      // A subagent of this subagent, kept here by the same fail-safe.
+      entry({
+        id: 'x1',
+        turnId: 't1',
+        role: 'tool',
+        kind: 'tool_call',
+        eventId: 4,
+        toolName: 'ReadInsideNestedSubagent',
+        toolId: 'toolu_nested',
+        harnessParentId: 'toolu_own_spawn',
+      }),
+    ]);
+
+  it("draws a subagent's own session, whose every frame names a call in its parent", () => {
+    const tl = selectTimeline(subagentsOwnSession(), { sessionIsSubagent: true });
+    expect(tl.turns[0]!.children.map((c) => c.label)).toEqual(['Bash', 'Agent']);
+  });
+
+  it('reads the same frames as somebody else’s when the session is not a subagent', () => {
+    const tl = selectTimeline(subagentsOwnSession());
+    expect(tl.count).toBe(0);
+  });
+
+  it('keeps one answer per model for each kind of session', () => {
+    const m = subagentsOwnSession();
+    const asSubagent = selectTimeline(m, { sessionIsSubagent: true });
+    const asParent = selectTimeline(m);
+    expect(asSubagent).not.toBe(asParent);
+    expect(selectTimeline(m, { sessionIsSubagent: true })).toBe(asSubagent);
+    expect(selectTimeline(m)).toBe(asParent);
+  });
+
   it('drops task_progress — the subagent narrating its own tool calls', () => {
     const m = model([
       entry({ id: 'u1', turnId: 't1', role: 'user', kind: 'text', eventId: 1, text: 'go' }),
