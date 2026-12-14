@@ -1889,7 +1889,13 @@
    relationship the moment the list scrolls the parent off the top. It is one
    fixed step, the same for every child, and the row keeps the parent's column
    grid inside it, so children line up with each other. */
-.subagentRow {
+/* ⚠️ COMPOUNDED WITH `:global(.bc-session-item)` ON PURPOSE. `styles.css` gives
+   every session row `width: 100%`, and a host loads that sheet after this one,
+   so a bare `.subagentRow { width: auto }` lost to it: the indented row kept the
+   list's full width, ran past the sidebar's edge by the indent, and took its
+   archive button out of view with it. The compound outranks the bare class
+   whatever order the sheets load in. */
+:global(.bc-session-item).subagentRow {
   width: auto;
   margin-left: 14px;
   padding-left: 2px;
@@ -1897,11 +1903,55 @@
 }
 
 /* Still working. ⚠️ This exists because the status dot cannot answer it on its
-   own here: subagent sessions settle to `idle` rather than `completed`, so a
-   finished child and one that never started carry the same state, and the one
-   question this list is opened to answer is which are still going. */
+   own here: a delegate's turn ends in `idle` rather than `completed`, so a
+   finished child and one that never started can carry the same state, and the
+   one question this list is opened to answer is which are still going. */
 .subagentRowRunning {
   border-left-color: var(--accent);
+}
+
+/* A sub-agent that was put away: archived, and not working. It is drawn only
+   when its parent's archived ones are opened, and faded so the ones still of
+   use stand out above it. The row stays a full row, hover and buttons included. */
+.subagentRowArchived {
+  opacity: 0.6;
+}
+.subagentRowArchived:hover,
+.subagentRowArchived:focus-within {
+  opacity: 1;
+}
+
+/* A caret whose every row is an archived sub-agent. */
+.subagentToggleOnlyArchived {
+  opacity: 0.55;
+}
+
+/* The line under a parent's sub-agents saying how many more are archived. It
+   sits at the children's indent and opens them in place. A line of text, not a
+   row: it is a count, and a second row-shaped thing would read as a session. */
+.subagentArchivedLine {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  margin-left: 14px;
+  padding: 3px 8px 4px 30px;
+  border: none;
+  border-left: 2px solid var(--border);
+  background: none;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.subagentArchivedLine:hover {
+  color: var(--text);
+}
+.subagentArchivedLine:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 3px;
 }
 
 /* A surfaced harness task-notification (TurnList NotificationChip): the seam a

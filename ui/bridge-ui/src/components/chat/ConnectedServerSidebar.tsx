@@ -5,6 +5,7 @@ import { connectedServerSessionKey, type ConnectedServerListing, type ConnectedS
 import { mirroredFilterPatch } from '../../sidebarServerTabs'
 import { OnConnectedServer, useConnectedServers } from './ConnectedServers'
 import { isArchivedFolder } from './bridgeAdapters'
+import { withoutSpawnedSessions } from './sidebarSubagents'
 import { StatusDot } from './StatusDot'
 import styles from './Chat.module.css'
 
@@ -108,12 +109,14 @@ export function ConnectedServerSessionRow({ connectionId, serverName, session, a
 
 /** A connected server's tab: its sessions under its own folders, live from its
  *  own store; or, when it cannot be read, why. */
-export function ConnectedServerTabBody({ server, open, onOpen, hideArchived }: {
+export function ConnectedServerTabBody({ server, open, onOpen, hideArchived, hideSubagents }: {
   server: ConnectedServerListing
   /** The remote session on screen, so its row reads as selected. */
   open: ConnectedServerSessionRef | null
   onOpen: (ref: ConnectedServerSessionRef) => void
   hideArchived: boolean
+  /** Leave out the sessions other sessions started, as this server's list does. */
+  hideSubagents: boolean
 }) {
   const { storeOf } = useConnectedServers()
   if (server.blockedReason !== null) {
@@ -124,25 +127,26 @@ export function ConnectedServerTabBody({ server, open, onOpen, hideArchived }: {
   }
   return (
     <OnConnectedServer connectionId={server.connectionId}>
-      <ReadableServerTabBody server={server} open={open} onOpen={onOpen} hideArchived={hideArchived} />
+      <ReadableServerTabBody server={server} open={open} onOpen={onOpen} hideArchived={hideArchived} hideSubagents={hideSubagents} />
     </OnConnectedServer>
   )
 }
 
 /** Runs against the connected server's own store (mounted by `OnConnectedServer`). */
-function ReadableServerTabBody({ server, open, onOpen, hideArchived }: {
+function ReadableServerTabBody({ server, open, onOpen, hideArchived, hideSubagents }: {
   server: ConnectedServerListing
   open: ConnectedServerSessionRef | null
   onOpen: (ref: ConnectedServerSessionRef) => void
   hideArchived: boolean
+  hideSubagents: boolean
 }) {
   const { groups: allGroups, loading, moreSessions, loadingOlderSessions, loadOlderSessions } = useSessionList()
   const { filter } = useFilters()
   const connState = useConnState()
-  const groups = useMemo(
-    () => (hideArchived ? allGroups.filter(g => !isArchivedFolder(g.folder)) : allGroups),
-    [hideArchived, allGroups],
-  )
+  const groups = useMemo(() => {
+    const shown = hideArchived ? allGroups.filter(g => !isArchivedFolder(g.folder)) : allGroups
+    return hideSubagents ? withoutSpawnedSessions(shown) : shown
+  }, [hideArchived, hideSubagents, allGroups])
   const count = useMemo(() => groups.reduce((n, g) => n + g.sessions.length, 0), [groups])
   const filtered = filter.search.trim() !== '' || filter.harness.length + filter.status.length + filter.type.length + filter.purpose.length + filter.mode.length > 0
   return (

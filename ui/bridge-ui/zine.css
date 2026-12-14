@@ -704,6 +704,14 @@
   box-sizing: border-box;
 }
 [data-theme="zine"] .bc-session-row-grid[class*="subagentRowRunning"]::before { background: var(--zine-orange); }
+/* the line that says how many more are archived: on the same trace, with no node */
+[data-theme="zine"] [class*="subagentArchivedLine"] {
+  margin-left: 16px;
+  border-left: 2px dotted var(--zine-ink);
+  font-family: 'Space Mono', monospace;
+  color: color-mix(in srgb, var(--zine-ink) 70%, transparent);
+}
+[data-theme="zine"] [class*="subagentArchivedLine"]:hover { color: var(--zine-ink-dark); }
 
 /* the filter chips: small ink-edged labels, the chosen ones filled pink */
 [data-theme="zine"] .bc-inst-filter-chips button {

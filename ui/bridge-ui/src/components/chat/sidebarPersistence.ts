@@ -30,6 +30,8 @@ const BACKGROUND_INBOX_OPEN_KEY = chatKey('background-inbox-open')
 const GROUP_BY_PROJECT_KEY = chatKey('group-by-project')
 const PROJECT_GROUP_COLLAPSED_KEY = chatKey('project-group-collapsed')
 const HIDE_ARCHIVED_KEY = chatKey('hide-archived')
+// New with the "hide sub-agents" chip, so nothing old to migrate.
+const HIDE_SUBAGENTS_KEY = chatKey('hide-subagents')
 // The sidebar's server tabs: whether the list is split into a tab per server,
 // and which tab is open, as `THIS_SERVER_TAB_KEY` or a connection id. New with
 // the tabs, so nothing old to migrate.
@@ -233,6 +235,29 @@ export function saveHideArchived(on: boolean): void {
   if (!store) return
   try {
     store.setItem(HIDE_ARCHIVED_KEY, String(on))
+  } catch {
+    // As above — losing the preference is not worth losing the interaction.
+  }
+}
+
+/** Whether the sidebar leaves out the sessions other sessions started: no caret on
+ *  their parent, no rows under it, and none in the list. Defaults to OFF, so nothing
+ *  the user had on screen disappears until they ask. */
+export function loadHideSubagents(): boolean {
+  const store = storage()
+  if (!store) return false
+  try {
+    return store.getItem(HIDE_SUBAGENTS_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function saveHideSubagents(on: boolean): void {
+  const store = storage()
+  if (!store) return
+  try {
+    store.setItem(HIDE_SUBAGENTS_KEY, String(on))
   } catch {
     // As above — losing the preference is not worth losing the interaction.
   }
