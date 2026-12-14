@@ -181,6 +181,10 @@ func (s *Service) UpdateSessionBriefAtTurnEnd(bridgeID string, state msg.Session
 		return
 	}
 	if len(assistantTexts) == 0 {
+		// Logged, because this return was silent while every Codex turn took
+		// it: its text was streamed and read as none, so no Codex chat had a
+		// brief until 2026-12-14.
+		log.Printf("[session-brief] %s: no revision: the turn holds no assistant text", bridgeID)
 		return
 	}
 	previous, err := s.Store.GetSessionBriefView(bridgeID)

@@ -280,6 +280,63 @@ func TestSingleCopyReadersAnswerWhatTheConversationHolds(t *testing.T) {
 	}
 }
 
+// A harness that sends no text block streams each message as text deltas
+// (Codex). The current turn's text is then each message's deltas joined in
+// order, one text a message, placed where the message began; a message that
+// was also sent as a block is read from the block alone; and a delta with no
+// message id is left out, since it cannot be told from its neighbors. Until
+// 2026-12-14 only blocks were read, so such a turn had no assistant text and
+// its chat never got a brief.
+func TestCurrentTurnTextJoinsAMessageThatWasOnlyStreamed(t *testing.T) {
+	const sessionID = "br_streamed_turn"
+	bridge, single, _ := newStores(t)
+	createSession(t, bridge, sessionID)
+	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	event := func(ev msg.Event) parityStep {
+		ev.Harness = msg.HarnessCodex
+		ev.Timestamp = at
+		return parityStep{event: &ev}
+	}
+	textDelta := func(messageID, text string) parityStep {
+		return event(msg.Event{Type: msg.EventStream, TurnID: "turn-2", MessageID: messageID,
+			Stream: &msg.HarnessStream{MessageID: messageID, Delta: &msg.BlockDelta{Type: msg.DeltaText, Text: text}}})
+	}
+	textBlock := func(messageID, text string) parityStep {
+		return event(msg.Event{Type: msg.EventBlock, TurnID: "turn-2", MessageID: messageID,
+			Block: &msg.BlockEvent{Block: &msg.ContentBlock{Type: msg.BlockText, Text: &msg.TextBlock{Text: text}}}})
+	}
+	writeConversation(t, single, sessionID, []parityStep{
+		event(msg.Event{Type: msg.EventUserMessage, TurnID: "turn-1", Result: &msg.ResultEvent{Text: "an earlier request"}}),
+		{event: &msg.Event{Type: msg.EventStream, Harness: msg.HarnessCodex, Timestamp: at, TurnID: "turn-1", MessageID: "message-earlier",
+			Stream: &msg.HarnessStream{MessageID: "message-earlier", Delta: &msg.BlockDelta{Type: msg.DeltaText, Text: "an earlier answer"}}}},
+		event(msg.Event{Type: msg.EventUserMessage, TurnID: "turn-2", Result: &msg.ResultEvent{Text: "the request"}}),
+		textDelta("message-1", "Looking at "),
+		event(msg.Event{Type: msg.EventStream, TurnID: "turn-2", MessageID: "message-1",
+			Stream: &msg.HarnessStream{MessageID: "message-1", Delta: &msg.BlockDelta{Type: msg.DeltaThinking, Thinking: "a thought, not prose"}}}),
+		textDelta("message-1", "the file."),
+		event(msg.Event{Type: msg.EventToolCall, TurnID: "turn-2", MessageID: "message-tool",
+			ToolCall: &msg.ToolCallEvent{ToolID: "tool-1", Name: "shell", Input: json.RawMessage(`{"command":"true"}`)}}),
+		textDelta("message-2", "The answer "),
+		textDelta("message-sent-both-ways", "streamed copy"),
+		textDelta("message-2", "is 4."),
+		textDelta("", "a delta of no message"),
+		textBlock("message-sent-both-ways", "block copy"),
+		textDelta("message-blank", "  \n"),
+		textDelta("message-with-a-blank-block", "streamed beside a blank block"),
+		textBlock("message-with-a-blank-block", "   "),
+		event(msg.Event{Type: msg.EventResult, TurnID: "turn-2", MessageID: "message-2", Result: &msg.ResultEvent{Text: "The answer is 4."}}),
+	})
+
+	userMessage, texts, err := single.CurrentTurnText(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTexts := []string{"Looking at the file.", "The answer is 4.", "block copy", "streamed beside a blank block"}
+	if userMessage != "the request" || !reflect.DeepEqual(texts, wantTexts) {
+		t.Errorf("current turn text %q, %q; want %q, %q", userMessage, texts, "the request", wantTexts)
+	}
+}
+
 func TestSingleCopyNumbersAboveTheArchivedEvents(t *testing.T) {
 	database := storetest.NewDatabase(t)
 	database.RecordArchivedEventNumbering(5_000_001)

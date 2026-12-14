@@ -367,8 +367,18 @@ func (s *Store) CountDistinctUserTurnIDs(sessionID string) (int, error) {
 	return n, err
 }
 
-// CurrentTurnText is the text of the session's last user_message and every
-// non-blank text block after it, oldest first.
+// CurrentTurnText is the text of the session's last user_message and of every
+// assistant message after it, oldest first.
+//
+// A harness records a message's text in one of two ways. Claude Code sends
+// text blocks, and each block that is not blank is one text here. Codex sends
+// no block: it streams a message as text deltas, so the deltas of one message
+// are joined in order into one text. A message that has a text block is read
+// that is not blank is read from its blocks alone, as the turn model reads it
+// (surfaceStreamedMessages in internal/sessionlog/server), so text sent both
+// ways is read once. A delta with no message id cannot be told from its
+// neighbors and is left out, as there. Until 2026-12-14 only blocks were read, so a Codex turn had no
+// text here, and no Codex chat ever got a brief.
 func (s *Store) CurrentTurnText(sessionID string) (string, []string, error) {
 	var lastUserMessageID int64
 	var lastUserMessage sql.NullString
@@ -379,25 +389,70 @@ func (s *Store) CurrentTurnText(sessionID string) (string, []string, error) {
 		return "", nil, err
 	}
 	rows, err := s.reader.Query(`
-		SELECT data->'block'->'block'->'text_block'->>'text' FROM events
-		WHERE session_id = $1 AND id > $2 AND type = 'block' AND data->'block'->'block'->>'type' = 'text'
+		SELECT type, message_id,
+		       CASE WHEN type = 'block' THEN data->'block'->'block'->'text_block'->>'text'
+		            ELSE data->'stream'->'delta'->>'text' END
+		FROM events
+		WHERE session_id = $1 AND id > $2
+		  AND ((type = 'block' AND data->'block'->'block'->>'type' = 'text')
+		    OR (type = 'stream' AND data->'stream'->'delta'->>'type' = 'text_delta'))
 		ORDER BY id`, sessionID, lastUserMessageID)
 	if err != nil {
 		return "", nil, err
 	}
 	defer rows.Close()
-	var texts []string
+	// One piece per text block, and one per streamed message, placed where
+	// its first delta arrived.
+	type turnTextPiece struct {
+		streamedMessageID string
+		text              strings.Builder
+	}
+	var pieces []*turnTextPiece
+	streamedMessages := map[string]*turnTextPiece{}
+	messagesWithATextBlock := map[string]bool{}
 	for rows.Next() {
+		var eventType, messageID string
 		var text sql.NullString
-		if err := rows.Scan(&text); err != nil {
+		if err := rows.Scan(&eventType, &messageID, &text); err != nil {
 			return "", nil, err
 		}
-		if strings.TrimSpace(text.String) == "" {
+		if eventType == "block" {
+			if strings.TrimSpace(text.String) == "" {
+				continue
+			}
+			if messageID != "" {
+				messagesWithATextBlock[messageID] = true
+			}
+			piece := &turnTextPiece{}
+			piece.text.WriteString(text.String)
+			pieces = append(pieces, piece)
 			continue
 		}
-		texts = append(texts, text.String)
+		if messageID == "" {
+			continue
+		}
+		piece := streamedMessages[messageID]
+		if piece == nil {
+			piece = &turnTextPiece{streamedMessageID: messageID}
+			streamedMessages[messageID] = piece
+			pieces = append(pieces, piece)
+		}
+		piece.text.WriteString(text.String)
 	}
-	return lastUserMessage.String, texts, rows.Err()
+	if err := rows.Err(); err != nil {
+		return "", nil, err
+	}
+	var texts []string
+	for _, piece := range pieces {
+		if piece.streamedMessageID != "" && messagesWithATextBlock[piece.streamedMessageID] {
+			continue
+		}
+		if strings.TrimSpace(piece.text.String()) == "" {
+			continue
+		}
+		texts = append(texts, piece.text.String())
+	}
+	return lastUserMessage.String, texts, nil
 }
 
 // FirstUserMessageText is the text of the session's first user_message, or
