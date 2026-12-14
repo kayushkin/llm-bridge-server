@@ -139,6 +139,9 @@ func (s *Service) chatLinkReplyForRecipient(ctx context.Context, link store.Chat
 		log.Printf("[chat-links] ERROR: %s: read session %s to draw references: %v", link.ID, link.SessionID, err)
 		return body, nil
 	}
+	if session.Purpose == store.AccountChatPurpose {
+		return body, nil
+	}
 	recipient, err := s.Store.ChatLinkRecipientPrincipalID(link.ID, session.PrincipalID)
 	if err != nil {
 		log.Printf("[chat-links] ERROR: %s: who the reply goes to: %v", link.ID, err)

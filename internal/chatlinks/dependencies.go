@@ -2,6 +2,8 @@ package chatlinks
 
 import (
 	"context"
+	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelrouting"
+	"sync"
 
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
@@ -12,6 +14,9 @@ import (
 
 // Dependencies is what this package's code reads from the server that composes it.
 type Dependencies struct {
+	OneShotRouter     func() *modelrouting.Router
+	ChatPrincipal     func(context.Context, string, bool) (string, error)
+	BroadcastEvent    func(*msg.Event) (int64, error)
 	ChatLinks         *ChatLinks
 	ReferenceResolver func() *references.Resolver
 	Settings          *servicesettings.Registry
@@ -26,5 +31,6 @@ type SessionMessenger interface {
 
 // Service is the package's state and what it was built with.
 type Service struct {
+	running sync.Map
 	Dependencies
 }

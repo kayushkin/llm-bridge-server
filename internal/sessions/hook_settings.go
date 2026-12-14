@@ -50,6 +50,16 @@ func (s *Service) StartOnInstance(ctx context.Context, sess *store.Session, inst
 // may replay an interrupted turn. A runner may have kept the original
 // process alive, or another send may have started a new turn.
 func (s *Service) startOrReuseProcess(ctx context.Context, sess *store.Session, inst *msg.Instance) (harness.HarnessProcess, bool, error) {
+	if sess.Purpose == store.AccountChatPurpose {
+		return nil, false, fmt.Errorf("account chats cannot start an agent process")
+	}
+	if sess.PrincipalID != "" {
+		if _, restricted, err := s.Store.AccountChatProfile(sess.PrincipalID); err != nil {
+			return nil, false, err
+		} else if restricted {
+			return nil, false, fmt.Errorf("this account permits chat only")
+		}
+	}
 	harnessStartLock, _ := s.HarnessStartLockBySessionID.LoadOrStore(sess.SessionID, &sync.Mutex{})
 	harnessStartLock.(*sync.Mutex).Lock()
 	defer harnessStartLock.(*sync.Mutex).Unlock()

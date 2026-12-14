@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"time"
@@ -209,6 +211,21 @@ func (s *Server) composeServices() {
 		ProjectGoals:  s.projectGoalStore,
 	}}
 	s.chatLinkService = &chatlinks.Service{Dependencies: chatlinks.Dependencies{
+		OneShotRouter:  func() *modelrouting.Router { return s.oneShotRouter },
+		BroadcastEvent: s.harness.BroadcastEvent,
+		ChatPrincipal: func(ctx context.Context, id string, admin bool) (string, error) {
+			if s.principalStore == nil {
+				return "", fmt.Errorf("principal store is unavailable")
+			}
+			p, err := s.principalStore.Get(ctx, id, false)
+			if err != nil {
+				return "", err
+			}
+			if p.DisabledAt != 0 || p.Kind != "human" || p.IsAdministrator != admin {
+				return "", fmt.Errorf("account chat principal %s is disabled or has the wrong role", id)
+			}
+			return p.DisplayName, nil
+		},
 		Store:             s.store,
 		Settings:          s.settings,
 		ReferenceResolver: s.referenceResolver.Load,

@@ -238,6 +238,9 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
+| `GET` | `/account-chats/{principal}` | Read the account chat profile and estimated use in the last seven days | operator |
+| `PUT` | `/account-chats/{principal}` | Set an account’s chat instructions, model role, operator notification link and limits | operator |
+| `POST` | `/account-chats/{principal}/preview` | Test the stored chat prompt without sending to Discord | operator |
 | `GET` | `/sessions/{id}` | The session record | owner |
 | `GET` | `/sessions/{id}/actions` | Actions offered in the session, and who ran each and how it ended | owner |
 | `POST` | `/sessions/{id}/actions` | Offer an action the person can confirm from the chat (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |

@@ -55,10 +55,11 @@ import (
 // a role outside this set is rejected at write time so a typo cannot create a
 // silent fourth role that nothing resolves.
 const (
-	RoleBest      = "best"
-	RoleDefault   = "default"
-	RoleBalanced  = "balanced"
-	RoleEfficient = "efficient"
+	RoleBest            = "best"
+	RoleAccountChatBest = "account-chat-best"
+	RoleDefault         = "default"
+	RoleBalanced        = "balanced"
+	RoleEfficient       = "efficient"
 
 	RoleTurnEndSignal = "turn-end-signal"
 
@@ -71,7 +72,7 @@ const (
 // CanonicalRoles is the single definition of the valid role set. Iterate this
 // rather than hardcoding the names anywhere else. The tiers come first, from
 // most to least capable, then the roles that name one job.
-var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RoleTimeEntryReviewer}
+var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RoleTimeEntryReviewer, RoleAccountChatBest}
 
 // ErrUnknownRole is returned when a role name is not in CanonicalRoles.
 var ErrUnknownRole = errors.New("unknown role")

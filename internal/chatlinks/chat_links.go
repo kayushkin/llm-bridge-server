@@ -302,6 +302,10 @@ func (s *Service) HandleCreateChatLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller, _ := requestcaller.FromRequest(r)
+	if session.Purpose == store.AccountChatPurpose && !caller.IsAdministrator {
+		http.Error(w, "only an administrator can link an account chat", http.StatusForbidden)
+		return
+	}
 	link := store.ChatLink{
 		SessionID: session.SessionID, AccountID: create.AccountID, Platform: create.Platform,
 		ConversationID: create.ConversationID, PersonDisplayName: create.PersonDisplayName,
@@ -471,6 +475,12 @@ func (s *Service) deliverChatLinkInbound(ctx context.Context, link store.ChatLin
 	if !chatLinkSessionIsFree(msg.SessionState(session.State)) {
 		return
 	}
+	if session.Purpose == store.AccountChatPurpose {
+		if err := s.beginAccountTurn(ctx, link, session.PrincipalID, pending); err != nil {
+			log.Printf("[account-chat] ERROR: %s: %v", link.ID, err)
+		}
+		return
+	}
 	pending, err = s.resolveChatLinkSenders(ctx, link, session.PrincipalID, pending)
 	if err != nil {
 		return
@@ -517,6 +527,9 @@ func (s *Service) deliverChatLinkInbound(ctx context.Context, link store.ChatLin
 func (s *Service) settleChatLinkTurnWithoutEnd(link store.ChatLink) {
 	inSession, err := s.Store.ChatLinkMessagesInState(link.ID, msg.ChatLinkInbound, msg.ChatLinkMessageInSession)
 	if err != nil || len(inSession) == 0 {
+		return
+	}
+	if _, running := s.running.Load(inSession[0].DeliveryID); running {
 		return
 	}
 	if s.ChatLinks.Now().Sub(inSession[0].UpdatedAt) < TurnWithoutEndAfter {
