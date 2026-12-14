@@ -65,7 +65,8 @@ type derivationState struct {
 	// (the rest of a dying process's output, or a runner's late frames) is
 	// not new activity and must not move the state; only a new turn
 	// (user_message) or a lifecycle state the server sends does, and either
-	// clears this.
+	// clears this. A subagent's end holds against a new turn as well: see
+	// endedByParentTask.
 	endedByServer bool
 
 	// activeTools tracks tool_use_id → tool name for in-flight tool
@@ -339,6 +340,31 @@ func (d *derivationState) forceState(next msg.SessionState, reason msg.SessionSt
 	d.endedByServer = isSessionEndState(next)
 	d.clearTurnInFlight()
 	return prev, true
+}
+
+// endedByParentTask reports whether the session is a subagent sitting at the
+// end its parent reported for its task. Only the server moves it from there:
+// the router, when the parent announces the task again.
+//
+// A user_message does not, though it reopens every other forced end. In a
+// subagent's stream that event is not a person starting a turn. It is the
+// prompt, the "[Request interrupted by user]" line the harness writes after a
+// cancel, or a copy of either read back from the transcript on disk. On
+// 2026-11-03 the interrupt line arrived 9 ms after the parent reported a task
+// canceled; the subagent read model_generating for 77 minutes, with nothing
+// left to close that turn, and was then recorded as error.
+//
+// It reads the reason, not endedByServer, so it holds for a derivation seeded
+// from the row after the process that ran the subagent has gone.
+//
+// Call with d.mu held.
+func (d *derivationState) endedByParentTask() bool {
+	if !isSessionEndState(d.sessionState) {
+		return false
+	}
+	return d.stateReason == msg.ReasonTaskCompleted ||
+		d.stateReason == msg.ReasonTaskFailed ||
+		d.stateReason == msg.ReasonTaskCancelled
 }
 
 // isSessionEndState reports whether s is one of the ends a forced state can
@@ -660,9 +686,15 @@ func (d *derivationState) derive(ev *msg.Event) []msg.Event {
 
 	// A state the server forced to an end holds against everything but a new
 	// turn or a lifecycle state the server itself sent. See endedByServer.
-	opensNewActivity := ev.Type == msg.EventUserMessage ||
-		(ev.Type == msg.EventSessionState && ev.State != nil)
-	if d.endedByServer && next != prev && !opensNewActivity {
+	//
+	// A subagent's end, as its parent reported it, holds against a new turn
+	// too. See endedByParentTask.
+	serverSentState := ev.Type == msg.EventSessionState && ev.State != nil
+	switch {
+	case next == prev || serverSentState:
+	case d.endedByParentTask():
+		next = prev
+	case d.endedByServer && ev.Type != msg.EventUserMessage:
 		next = prev
 	}
 

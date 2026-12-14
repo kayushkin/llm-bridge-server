@@ -22,7 +22,15 @@ type subagentTask struct {
 	// the harness gives it one (msg.SystemEvent.SubagentHarnessSessionID).
 	harnessSessionID string
 	bridgeID         string // the subagent's own session, once minted
-	settled          bool   // a terminal task_updated/task_notification has landed
+	// settled is true from a terminal task_updated/task_notification until the
+	// parent starts the task again. A subagent can run more than once: the
+	// parent sends a finished one a message, the harness announces the same
+	// task again, and a second end follows.
+	settled bool
+	// sessionExistedBeforeThisProcess is true when this router found the
+	// subagent's row already there: an earlier process of the same parent ran
+	// it, or discovery read its transcript first.
+	sessionExistedBeforeThisProcess bool
 }
 
 // unpromotedTask is a task the router deliberately gave no session — a
@@ -135,7 +143,27 @@ func (r *subagentRouter) observe(ev *msg.Event) {
 			// Claude Code repeats task_started for a task it has already
 			// announced. The second one must carry the same session id as the
 			// first, not an empty field.
+			//
+			// It also sends the same frame, with the same ids, when the parent
+			// sends a finished subagent a message and it runs again. Measured
+			// on one parent: started, completed, then started and completed
+			// three more times over half an hour. Read as a plain repeat, each
+			// later end was thrown away as already settled, and the row was
+			// left wherever the subagent's own frames had put it.
+			r.startAgainIfEnded(existing)
 			ev.System.SubagentSessionID = existing.bridgeID
+			return
+		}
+		if existing, ok := r.byTaskID[ev.System.TaskID]; ok {
+			// The same task under a new call id. Codex announces a subagent
+			// thread once when it starts and again each time the parent sends
+			// it input, every time with that call's own id, and ends it by
+			// task id alone. One task per call left every call but the last
+			// open, so a thread Codex had reported completed was written off
+			// as error when the parent's process exited.
+			r.byToolUse[ev.System.ToolUseID] = existing
+			r.startAgainIfEnded(existing)
+			ev.System.SubagentSessionID = r.ensureSession(ev.System.ToolUseID, existing)
 			return
 		}
 		task := &subagentTask{
@@ -157,6 +185,13 @@ func (r *subagentRouter) observe(ev *msg.Event) {
 		// went nowhere and it later reappeared through discovery as an unlinked
 		// orphan.
 		ev.System.SubagentSessionID = r.ensureSession(ev.System.ToolUseID, task)
+		// A row that was already there may hold the end of an earlier run, in
+		// a process of this parent that has since exited. This announcement
+		// says the subagent is running again.
+		if task.bridgeID != "" && task.sessionExistedBeforeThisProcess &&
+			isSessionEndState(r.manager.persistedSessionState(task.bridgeID)) {
+			r.recordStartedAgain(task)
+		}
 
 	case "task_updated", "task_notification":
 		// The closing frames name their task too, so they can carry the link as
@@ -184,6 +219,33 @@ func (r *subagentRouter) forgetClosedUnpromoted(ev *msg.Event) {
 		return
 	}
 	delete(r.unpromoted, ev.System.TaskID)
+}
+
+// startAgainIfEnded reopens a task the parent had reported ended and now
+// announces again, so that its next end is recorded like its first.
+func (r *subagentRouter) startAgainIfEnded(task *subagentTask) {
+	if !task.settled {
+		return
+	}
+	task.settled = false
+	if task.bridgeID == "" {
+		return
+	}
+	r.recordStartedAgain(task)
+}
+
+// recordStartedAgain moves a subagent's session out of the end its last run
+// left it in. The server has to say so itself: the end a parent reported holds
+// against the subagent's own frames (derivationState.endedByParentTask), and a
+// harness that sends none of them, as Codex does, would otherwise read
+// completed for the whole of its second run.
+//
+// The state and reason are the ones a message opening a turn derives, which is
+// what this is: the parent sent the subagent input.
+func (r *subagentRouter) recordStartedAgain(task *subagentTask) {
+	if _, err := r.manager.ForceSessionState(task.bridgeID, msg.SessionModelGenerating, msg.ReasonTurnStarted); err != nil {
+		log.Printf("[subagent] %s: recording that %s started again failed: %v", r.parentID, task.bridgeID, err)
+	}
 }
 
 // warnOnce logs one line per distinct subagent. A failure that recurs on every
@@ -235,6 +297,7 @@ func (r *subagentRouter) ensureSession(toolUseID string, task *subagentTask) str
 		return ""
 	}
 	task.bridgeID = bridgeID
+	task.sessionExistedBeforeThisProcess = !created
 	if created {
 		log.Printf("[subagent] %s spawned %s (task=%s, %q)", r.parentID, bridgeID, task.taskID, displayName)
 	}
@@ -331,8 +394,10 @@ func (r *subagentRouter) route(ev *msg.Event) string {
 // sessionIDs returns every subagent session this process promoted, so the
 // caller can tear down their per-session state alongside the parent's.
 func (r *subagentRouter) sessionIDs() []string {
-	out := make([]string, 0, len(r.byToolUse))
-	for _, task := range r.byToolUse {
+	// By task id, which holds each task once; byToolUse holds a task once for
+	// every call id it was announced under.
+	out := make([]string, 0, len(r.byTaskID))
+	for _, task := range r.byTaskID {
 		if task.bridgeID != "" {
 			out = append(out, task.bridgeID)
 		}
@@ -364,6 +429,8 @@ func (r *subagentRouter) sessionIDs() []string {
 // flight. This is the common case, not the rare one.
 func (r *subagentRouter) settleUnfinished() {
 	for toolUseID, task := range r.byToolUse {
+		// One close per task. A task announced under several call ids sits in
+		// this map once for each, and the first one met settles it.
 		if task.settled {
 			continue
 		}
