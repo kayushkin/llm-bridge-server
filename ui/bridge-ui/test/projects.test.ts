@@ -121,7 +121,10 @@ describe('groupSessionsByProject — the sidebar', () => {
     link('project_000002', 'repo', '15'), // not a session
   ]
 
-  it('groups in tree order, keeps list order inside a group, and puts Not filed last', () => {
+  /** The stamp the sidebar orders a row by, as chat-core hands it over. */
+  const stampFrom = (stamps: Record<string, string>) => (s: SessionSummary) => stamps[s.sessionId] ?? s.updatedAt
+
+  it('puts the project worked in most recently first, keeps list order inside a group, and puts Not filed last', () => {
     const sessions = [
       session('br_4'),
       session('br_3'),
@@ -129,17 +132,51 @@ describe('groupSessionsByProject — the sidebar', () => {
       session('br_2'),
       session('br_5'),
     ]
-    const groups = groupSessionsByProject(sessions, links, ALL)
+    const groups = groupSessionsByProject(sessions, links, ALL, stampFrom({
+      br_1: '2026-09-28T12:00:00Z', // Access and gating: the newest
+      br_2: '2026-09-28T11:00:00Z', // Discord signups
+      br_3: '2026-09-28T09:00:00Z', // LLM bridge platform, and Discord signups
+      br_4: '2026-09-28T13:00:00Z', // not filed, and newer than every project
+      br_5: '2026-09-28T08:00:00Z',
+    }))
     expect(groups.map((g) => [g.key, g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['project_000004', 'LLM bridge platform › Access and gating', ['br_1']],
       ['project_000002', 'Discord signups', ['br_3', 'br_2']],
       ['project_000003', 'LLM bridge platform', ['br_3']],
-      ['project_000004', 'LLM bridge platform › Access and gating', ['br_1']],
       ['', NOT_FILED_LABEL, ['br_4', 'br_5']],
     ])
   })
 
+  it('ranks a project by its newest session wherever that session sits in the group', () => {
+    // The list comes folder by folder, so a project's newest session can be its last row.
+    const sessions = [session('br_2'), session('br_1'), session('br_3')]
+    const groups = groupSessionsByProject(sessions, links, ALL, stampFrom({
+      br_1: '2026-09-28T10:00:00Z', // Access and gating
+      br_2: '2026-09-28T09:00:00Z', // Discord signups
+      br_3: '2026-09-28T11:00:00Z', // Discord signups and LLM bridge platform
+    }))
+    expect(groups.map((g) => g.key)).toEqual(['project_000002', 'project_000003', 'project_000004'])
+    expect(groups[0].sessions.map((s) => s.sessionId)).toEqual(['br_2', 'br_3'])
+  })
+
+  it('orders by the stamp it is handed and not by updatedAt, so a running session does not move its project', () => {
+    // br_1 runs a long turn: the server moves its updatedAt on every event, and its stamp stays.
+    const sessions = [session('br_2'), session('br_1', { updatedAt: '2026-09-28T15:00:00Z' })]
+    const groups = groupSessionsByProject(sessions, links, ALL, stampFrom({
+      br_1: '2026-09-28T10:00:00Z',
+      br_2: '2026-09-28T11:00:00Z',
+    }))
+    expect(groups.map((g) => g.key)).toEqual(['project_000002', 'project_000004'])
+  })
+
+  it('keeps the project tree order between projects whose newest stamps are equal', () => {
+    const sessions = [session('br_1'), session('br_2'), session('br_3')]
+    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt)
+    expect(groups.map((g) => g.key)).toEqual(['project_000002', 'project_000003', 'project_000004'])
+  })
+
   it('draws no group for a project with no session on screen, and no Not filed when all are filed', () => {
-    const groups = groupSessionsByProject([session('br_1')], links, ALL)
+    const groups = groupSessionsByProject([session('br_1')], links, ALL, (s) => s.updatedAt)
     expect(groups.map((g) => g.key)).toEqual(['project_000004'])
   })
 

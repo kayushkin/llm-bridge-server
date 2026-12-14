@@ -45,6 +45,7 @@ import {
   selectContentSearchReach,
   selectFacets,
   sessionCost,
+  sessionOrderStamp,
   sourcesForEntry,
   turnsFor,
   visibleCount,
@@ -117,9 +118,18 @@ export function useSessionList(): {
   moreSessions: boolean;
   loadingOlderSessions: boolean;
   loadOlderSessions: () => void;
+  orderStampOf: (session: SessionSummary) => string;
 } {
   const { store, prefetcher } = useChatContext();
   const groups = useStore(store, visibleSessions);
+  // The stamp each row is ordered by (see `ChatState.listOrderStampBySession`). The
+  // Map is replaced whenever a stamp moves, so this callback's identity changes
+  // exactly when an order built from it would.
+  const orderStamps = useStore(store, (s) => s.listOrderStampBySession);
+  const orderStampOf = useCallback(
+    (session: SessionSummary) => sessionOrderStamp(session, orderStamps),
+    [orderStamps],
+  );
   const total = useStore(store, visibleCount);
   const loading = useStore(store, (s) => s.listLoading);
   const moreSessions = useStore(store, (s) => s.olderSessionsCursor !== null);
@@ -139,6 +149,7 @@ export function useSessionList(): {
     moreSessions,
     loadingOlderSessions,
     loadOlderSessions,
+    orderStampOf,
   };
 }
 

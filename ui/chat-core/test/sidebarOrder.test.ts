@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createChatStore, type ChatStoreApi } from '../src/store/ChatStore.js';
-import { visibleSessions } from '../src/store/selectors.js';
+import { sessionOrderStamp, visibleSessions } from '../src/store/selectors.js';
 import type { SessionSummary } from '../src/net/types.js';
 import type { WireEvent } from '../src/net/wireEvents.js';
 
@@ -215,6 +215,22 @@ describe('the stamp survives the list actions', () => {
     store.getState().actions.removeSession('b');
     expect(store.getState().listOrderStampBySession.has('b')).toBe(false);
     expect(orderOf(store)).toEqual(['a', 'c']);
+  });
+
+  it('hands a regrouping caller the stamp the rows are ordered by, not updatedAt', () => {
+    // bridge-ui orders its project groups by this. A working session's `updatedAt`
+    // moves on every event; reading that instead would move its whole project.
+    const store = seedThree(['tool_running', 'idle', 'idle']);
+    store.getState().actions.upsertSession(
+      summary({ sessionId: 'a', state: 'tool_running', updatedAt: '2026-08-30T13:00:00+00:00' }),
+    );
+    const state = store.getState();
+    const a = state.sessions.get('a')!;
+    expect(a.updatedAt).toBe('2026-08-30T13:00:00+00:00');
+    expect(sessionOrderStamp(a, state.listOrderStampBySession)).toBe('2026-08-30T12:00:00+00:00');
+    // A row no store action has seeded reads its own `updatedAt`.
+    const unseeded = summary({ sessionId: 'z', updatedAt: '2026-08-30T08:00:00+00:00' });
+    expect(sessionOrderStamp(unseeded, state.listOrderStampBySession)).toBe('2026-08-30T08:00:00+00:00');
   });
 
   it('an upsert that moves nothing keeps the stamp map reference', () => {

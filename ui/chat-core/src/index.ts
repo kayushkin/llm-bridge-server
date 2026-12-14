@@ -313,6 +313,7 @@ export {
   selectFacets,
   selectContentSearchReach,
   sessionCost,
+  sessionOrderStamp,
   contextUsage,
   harnessCapabilities,
   modelsForHarness,

@@ -193,6 +193,7 @@ export default function Sidebar({
     moreSessions,
     loadingOlderSessions,
     loadOlderSessions,
+    orderStampOf,
   } = useSessionList()
   // The durable half of "this session is waiting on you". Session state is the transient
   // half and cannot answer for a session that has since finished — see the hook.
@@ -392,8 +393,9 @@ export default function Sidebar({
       groups.flatMap((g) => g.sessions),
       projectStore.sessionLinks,
       projectStore.projects,
+      orderStampOf,
     )
-  }, [groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups])
+  }, [groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf])
 
   // Write on change rather than from inside the toggles. The collapse toggle is a
   // functional `setState` updater, and React may call one of those twice — a save in

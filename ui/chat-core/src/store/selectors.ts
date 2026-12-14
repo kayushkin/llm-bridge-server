@@ -160,8 +160,13 @@ function byUpdatedDesc(a: SessionSummary, b: SessionSummary): number {
  *  `updatedAt` only for a row no store action has seeded yet (every entry path
  *  seeds, so the fallback exists for safety, not as a second ordering). See
  *  `ChatState.listOrderStampBySession` for what moves the stamp and what
- *  deliberately does not. */
-function orderStampOf(s: SessionSummary, stamps: ReadonlyMap<string, string>): string {
+ *  deliberately does not.
+ *
+ *  Exported so a caller that regroups the list — bridge-ui's project groups —
+ *  orders its groups by the same stamp the rows are ordered by, and not by
+ *  `updatedAt`, which would make a group holding a running session leapfrog
+ *  its neighbors on every event. */
+export function sessionOrderStamp(s: SessionSummary, stamps: ReadonlyMap<string, string>): string {
   return stamps.get(s.sessionId) ?? s.updatedAt;
 }
 
@@ -171,8 +176,8 @@ function byOrderStampDesc(
   stamps: ReadonlyMap<string, string>,
 ): (a: SessionSummary, b: SessionSummary) => number {
   return (a, b) => {
-    const as = orderStampOf(a, stamps);
-    const bs = orderStampOf(b, stamps);
+    const as = sessionOrderStamp(a, stamps);
+    const bs = sessionOrderStamp(b, stamps);
     if (as < bs) return 1;
     if (as > bs) return -1;
     const byUpdated = byUpdatedDesc(a, b);
@@ -290,7 +295,7 @@ export function visibleSessions(state: ChatState): FolderGroup[] {
   const newestIn = (g: FolderGroup): string => {
     let newest = '';
     for (const s of g.sessions) {
-      const stamp = orderStampOf(s, stamps);
+      const stamp = sessionOrderStamp(s, stamps);
       if (stamp > newest) newest = stamp;
     }
     return newest;

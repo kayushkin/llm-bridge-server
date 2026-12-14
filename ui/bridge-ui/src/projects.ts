@@ -319,15 +319,25 @@ export const NOT_FILED_LABEL = 'Not filed'
  * Regroup the sidebar's sessions under the projects they are filed under.
  *
  * `sessions` is the list as the sidebar shows it (filtered, in its own order),
- * and each group keeps that order. Groups follow the project tree; a project
- * with no session on screen gets no group. A session filed under two projects
- * appears in both. Sessions filed nowhere — or only under a project the list
- * of projects does not hold, such as an archived one — go to "Not filed", last.
+ * and each group keeps that order. A project with no session on screen gets no
+ * group. A session filed under two projects appears in both. Sessions filed
+ * nowhere — or only under a project the list of projects does not hold, such
+ * as an archived one — go to "Not filed", last.
+ *
+ * The project that was worked in most recently comes first: groups are ordered
+ * by the newest `orderStampOf` among their sessions on screen, so the order
+ * follows what the list shows and a filter that hides a project's newest chat
+ * moves the project down with it. `orderStampOf` is the stamp the rows
+ * themselves are ordered by (chat-core's `useSessionList().orderStampOf`: a
+ * session's last turn start or turn end), so a project does not jump about
+ * while one of its sessions is mid-turn. Two projects with the same newest
+ * stamp keep the project tree's order, which is by name.
  */
 export function groupSessionsByProject(
   sessions: readonly SessionSummary[],
   links: readonly Link[],
   projects: readonly Project[],
+  orderStampOf: (session: SessionSummary) => string,
 ): SessionProjectGroup[] {
   const projectsById = new Map(projects.map((p) => [p.id, p]))
   const filings = sessionFilings(links)
@@ -350,16 +360,26 @@ export function groupSessionsByProject(
       byProject.set(id, list)
     }
   }
-  const groups: SessionProjectGroup[] = []
+  const groups: Array<SessionProjectGroup & { newestOrderStamp: string }> = []
   for (const { project } of projectTree(projects)) {
     const list = byProject.get(project.id)
     if (!list) continue
-    groups.push({ key: project.id, project, label: projectPathName(project, projectsById), sessions: list })
+    // Computed over the whole group, not read off its first row: the list is
+    // folder by folder, and while a search is on it is ranked by the search.
+    let newestOrderStamp = ''
+    for (const session of list) {
+      const stamp = orderStampOf(session)
+      if (stamp > newestOrderStamp) newestOrderStamp = stamp
+    }
+    groups.push({ key: project.id, project, label: projectPathName(project, projectsById), sessions: list, newestOrderStamp })
   }
+  // `sort` is stable, so equal stamps stay in tree order.
+  groups.sort((a, b) => (a.newestOrderStamp < b.newestOrderStamp ? 1 : a.newestOrderStamp > b.newestOrderStamp ? -1 : 0))
+  const ordered: SessionProjectGroup[] = groups.map(({ key, project, label, sessions: list }) => ({ key, project, label, sessions: list }))
   if (notFiled.length > 0) {
-    groups.push({ key: '', project: null, label: NOT_FILED_LABEL, sessions: notFiled })
+    ordered.push({ key: '', project: null, label: NOT_FILED_LABEL, sessions: notFiled })
   }
-  return groups
+  return ordered
 }
 
 // ---------------------------------------------------------------------------

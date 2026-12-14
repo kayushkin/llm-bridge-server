@@ -73,6 +73,12 @@ export function useSessionList(): {
   moreSessions: boolean;
   loadingOlderSessions: boolean;
   loadOlderSessions: () => void;
+  // The stamp the list orders a session by: the time of its last turn start or turn
+  // end, not `updatedAt`, which the server moves on every event. A caller that
+  // regroups the list (bridge-ui's project groups) orders its groups by this, so a
+  // group holding a running session keeps its place. Its identity changes when a
+  // stamp moves.
+  orderStampOf: (session: SessionSummary) => string;
 };
 
 // Active session id + setter. select() is synchronous: it swaps the active id and renders
@@ -493,6 +499,11 @@ export interface Facets {
   machine: Record<string, number>;
 }
 export function selectFacets(state: ChatState): Facets;
+
+// The stamp the list orders a session by, read from `ChatState.listOrderStampBySession`
+// (a row no store action has seeded yet reads its `updatedAt`). `useSessionList().orderStampOf`
+// is this with the store's stamps already bound.
+export function sessionOrderStamp(s: SessionSummary, stamps: ReadonlyMap<string, string>): string;
 
 // ---- Timeline pane selector (Path A) ----
 // A pure, memoized transform of a materialized model into the event-granular,
