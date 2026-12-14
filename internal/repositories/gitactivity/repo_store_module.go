@@ -8,11 +8,26 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 )
 
-// RepoStoreModule is RepoDirectory over the repo-store module in this
-// process. It answers what repo-store's routes answered over HTTP: the same
-// repos, with github_url derived from the remote as repo-store derives it.
+// RepoStoreModule is RepoDirectory and DeployLedger over the repo-store
+// module in this process. It answers what repo-store's routes answered over
+// HTTP: the same repos, with github_url derived from the remote as repo-store
+// derives it, and the same deploys.
 type RepoStoreModule struct {
 	Store *repos.Store
+}
+
+// NewestDeployOfRepo is the deploy GET /deployments/latest names for the
+// repo: its ledger row with the highest id.
+func (module RepoStoreModule) NewestDeployOfRepo(_ context.Context, repoID int64) (LedgerDeploy, bool, error) {
+	deployments, err := module.Store.ListDeployments(repoID, 1)
+	if err != nil {
+		return LedgerDeploy{}, false, fmt.Errorf("repo-store: reading repo %d's newest deploy: %w", repoID, err)
+	}
+	if len(deployments) == 0 {
+		return LedgerDeploy{}, false, nil
+	}
+	newest := deployments[0]
+	return LedgerDeploy{ID: newest.ID, CommitSHA: newest.CommitSHA, CreatedAt: newest.CreatedAt}, true, nil
 }
 
 func repoOf(repo repos.Repo) Repo {

@@ -517,7 +517,8 @@ func (s *Server) readCommitForReference(ctx context.Context, mention string, _ r
 	if err != nil {
 		return nil, err
 	}
-	answer, err := gitactivity.ResolveCommitMention(ctx, workGraph, gitactivity.RepoStoreModule{Store: repos}, mention)
+	repoStore := gitactivity.RepoStoreModule{Store: repos}
+	answer, err := gitactivity.ResolveCommitMention(ctx, workGraph, repoStore, repoStore, mention)
 	return referenceAnswer(answer, err, gitactivity.ErrNotFound)
 }
 

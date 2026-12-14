@@ -105,7 +105,7 @@ func (s *Server) EnableRepositories(repoStore *repos.Store, syncer *repos.PullRe
 	}
 	workGraphStoreMux := http.NewServeMux()
 	workGraphRepos := gitactivity.RepoStoreModule{Store: repoStore}
-	gitactivity.RegisterHandlers(workGraphStoreMux, &gitactivity.Handlers{Store: workGraph, RepoStore: workGraphRepos,
+	gitactivity.RegisterHandlers(workGraphStoreMux, &gitactivity.Handlers{Store: workGraph, RepoStore: workGraphRepos, DeployLedger: workGraphRepos,
 		BranchOverlapsMaximumBranches: maximumBranches, BranchOverlapsMaximumFilesListed: maximumFilesListed})
 	s.repoRegistryForDeploys = repoStore
 	s.repositories.Store(&repositoryStores{repoStore: repoStoreMux, workGraphStore: workGraphStoreMux, repos: repoStore, workGraph: workGraph, workGraphRepos: workGraphRepos})

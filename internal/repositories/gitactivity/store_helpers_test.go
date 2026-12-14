@@ -43,3 +43,12 @@ func (directory fakeRepoDirectory) RepoByName(_ context.Context, name string) (R
 	}
 	return Repo{}, fmt.Errorf("no repo %q: %w", name, ErrNotFound)
 }
+
+// fakeDeployLedger is repo-store's deploy ledger holding at most one deploy
+// per repo.
+type fakeDeployLedger struct{ newest map[int64]LedgerDeploy }
+
+func (ledger fakeDeployLedger) NewestDeployOfRepo(_ context.Context, repoID int64) (LedgerDeploy, bool, error) {
+	deploy, found := ledger.newest[repoID]
+	return deploy, found, nil
+}

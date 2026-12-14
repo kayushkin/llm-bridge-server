@@ -17,6 +17,9 @@ import (
 type Handlers struct {
 	Store     *Store
 	RepoStore RepoDirectory
+	// DeployLedger is repo-store's deploy ledger, which GET /commits/{mention}
+	// compares the commit with.
+	DeployLedger DeployLedger
 	// BranchOverlapsMaximumBranches is the most unmerged branches one
 	// branch-overlaps answer measures, the newest first.
 	BranchOverlapsMaximumBranches int
@@ -136,7 +139,7 @@ func (handlers *Handlers) repoGraph(writer http.ResponseWriter, request *http.Re
 }
 
 func (handlers *Handlers) commitByMention(writer http.ResponseWriter, request *http.Request) {
-	answer, err := ResolveCommitMention(request.Context(), handlers.Store, handlers.RepoStore, request.PathValue("mention"))
+	answer, err := ResolveCommitMention(request.Context(), handlers.Store, handlers.RepoStore, handlers.DeployLedger, request.PathValue("mention"))
 	if err != nil {
 		writeError(writer, statusOf(err), err)
 		return
