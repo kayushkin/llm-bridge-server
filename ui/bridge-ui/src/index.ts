@@ -297,12 +297,11 @@ export {
   sessionChipState,
   noteOrTodoChipState,
   commitChipState,
-  commitDeployText,
   recordIsDeleted,
   referenceChipState,
   NOT_LIVE_AFTER_SECONDS,
 } from './referenceChipStates'
-export type { ReferenceChipStateWord, ReferenceChipTone } from './referenceChipStates'
+export type { CommitForState, ReferenceChipStateWord, ReferenceChipTone } from './referenceChipStates'
 // A comma-separated run of ids of one type folded into its first chip and
 // "+N more", and a list of todos drawn as rows, for a host that draws
 // chat-core's chips with a markdown renderer of its own: spread

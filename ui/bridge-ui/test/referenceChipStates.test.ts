@@ -3,7 +3,6 @@ import type { ResolvedRefMatch } from '@kayushkin/chat-core'
 import {
   NOT_LIVE_AFTER_SECONDS,
   commitChipState,
-  commitDeployText,
   noteOrTodoChipState,
   recordIsDeleted,
   referenceChipState,
@@ -59,42 +58,39 @@ describe('a note or todo chip', () => {
 })
 
 describe('a commit chip', () => {
-  const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
-  const olderDeploy = { commit_sha: 'ffff000011112222333344445555666677778888', created_at: 1_000 }
-  const committedAfterDeploy = { sha, committed_at: 2_000, on_origin_branch: true }
+  const committedAt = 2_000
+  const notInTheDeploy = { contains_commit: false }
+  const onMain = {
+    commit: { committed_at: committedAt, on_origin_branch: true },
+    on_origin_default_branch: true,
+    live_deploy: notInTheDeploy,
+  }
 
   it('says unpushed when no branch on origin has it, whatever the deploy', () => {
-    const unpushed = { ...committedAfterDeploy, on_origin_branch: false }
-    expect(commitChipState(unpushed, olderDeploy, 9_999_999)).toEqual({ word: 'unpushed', tone: 'warning' })
-    expect(commitChipState(unpushed, undefined, 9_999_999)).toEqual({ word: 'unpushed', tone: 'warning' })
+    const unpushed = { ...onMain, commit: { ...onMain.commit, on_origin_branch: false }, on_origin_default_branch: false }
+    expect(commitChipState(unpushed, 9_999_999)).toEqual({ word: 'unpushed', tone: 'warning' })
+    expect(commitChipState({ commit: unpushed.commit }, 9_999_999)).toEqual({ word: 'unpushed', tone: 'warning' })
   })
 
-  it('says not live once an hour has passed since a commit the newest deploy does not hold', () => {
-    const justUnderAnHour = committedAfterDeploy.committed_at + NOT_LIVE_AFTER_SECONDS - 1
-    expect(commitChipState(committedAfterDeploy, olderDeploy, justUnderAnHour)).toBeNull()
-    expect(commitChipState(committedAfterDeploy, olderDeploy, justUnderAnHour + 1)).toEqual({ word: 'not live', tone: 'warning' })
+  it('says not live once an hour has passed since a commit on the default branch the newest deploy does not hold', () => {
+    const justUnderAnHour = committedAt + NOT_LIVE_AFTER_SECONDS - 1
+    expect(commitChipState(onMain, justUnderAnHour)).toBeNull()
+    expect(commitChipState(onMain, justUnderAnHour + 1)).toEqual({ word: 'not live', tone: 'warning' })
   })
 
-  it('says nothing for the deployed commit, by whole sha or by the ledger’s short one', () => {
-    expect(commitChipState(committedAfterDeploy, { commit_sha: sha, created_at: 1_000 }, 9_999_999)).toBeNull()
-    expect(commitChipState(committedAfterDeploy, { commit_sha: sha.slice(0, 7), created_at: 1_000 }, 9_999_999)).toBeNull()
+  it('says nothing for a commit the newest deploy holds, however long ago it was committed', () => {
+    expect(commitChipState({ ...onMain, live_deploy: { contains_commit: true } }, 9_999_999)).toBeNull()
   })
 
-  it('says nothing for a commit made before the newest deploy', () => {
-    expect(commitChipState({ sha, committed_at: 500, on_origin_branch: true }, olderDeploy, 9_999_999)).toBeNull()
+  it('says nothing for a commit pushed only to another branch, which is not meant to be live yet', () => {
+    expect(commitChipState({ ...onMain, on_origin_default_branch: false }, 9_999_999)).toBeNull()
   })
 
-  it('says nothing for a repo that was never deployed, or while the ledger is unread', () => {
-    expect(commitChipState(committedAfterDeploy, null, 9_999_999)).toBeNull()
-    expect(commitChipState(committedAfterDeploy, undefined, 9_999_999)).toBeNull()
-  })
-
-  it('words the panel’s deploy row, and leaves it out while the ledger is unread', () => {
-    expect(commitDeployText(committedAfterDeploy, undefined)).toBeNull()
-    expect(commitDeployText(committedAfterDeploy, null)).toBe('this repo has no deploy on record')
-    expect(commitDeployText(committedAfterDeploy, { commit_sha: sha, created_at: 3_000 })).toBe('this commit is what is deployed')
-    expect(commitDeployText({ sha, committed_at: 500 }, olderDeploy)).toBe('committed before the newest deploy (ffff000)')
-    expect(commitDeployText(committedAfterDeploy, olderDeploy)).toBe('not in the newest deploy (ffff000)')
+  it('says nothing for a repo never deployed, a comparison git could not make, or a server that sends none', () => {
+    expect(commitChipState({ ...onMain, live_deploy: null }, 9_999_999)).toBeNull()
+    expect(commitChipState({ ...onMain, live_deploy: { contains_commit: null } }, 9_999_999)).toBeNull()
+    expect(commitChipState({ ...onMain, live_deploy: {} }, 9_999_999)).toBeNull()
+    expect(commitChipState({ commit: onMain.commit }, 9_999_999)).toBeNull()
   })
 })
 

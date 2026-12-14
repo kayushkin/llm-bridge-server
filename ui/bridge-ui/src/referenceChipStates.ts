@@ -54,52 +54,32 @@ export function noteOrTodoChipState(item: NoteOrTodoForState, nowMilliseconds: n
  *  commit about to be deployed stays quiet. */
 export const NOT_LIVE_AFTER_SECONDS = 3600
 
-/** The newest deploy of a commit's repo, as repo-store's ledger records it. */
-export interface DeployForState {
-  commit_sha: string
-  created_at: number
+/** What a commit chip's state reads from git activity's commit answer. A
+ *  server too old to send `on_origin_default_branch` and `live_deploy` leaves
+ *  them absent; `live_deploy` is null for a repo with no deploy on record. */
+export interface CommitForState {
+  commit: { committed_at: number; on_origin_branch: boolean }
+  on_origin_default_branch?: boolean
+  live_deploy?: { contains_commit?: boolean | null } | null
 }
 
 /**
- * A commit: unpushed when no branch on origin has it; not live when it was
- * committed after the repo's newest deploy and an hour has passed.
+ * A commit: unpushed when no branch on origin has it; not live when origin's
+ * default branch has it, the repo's newest deploy does not hold it in its
+ * history, and an hour has passed since it was committed.
  *
- * `latestDeploy` is null for a repo that was never deployed, where "not live"
- * means nothing (a library goes live inside its host), and undefined while the
- * ledger has not been read: both say nothing. A commit made before the newest
- * deploy is taken as live. That can be wrong for one merged after the deploy,
- * and it errs to silence, never to a false alarm.
+ * Only a commit on the default branch is expected to go live, so one pushed
+ * to another branch says nothing. A repo with no deploy on record says
+ * nothing (a library goes live inside its host), and so does an answer that
+ * could not compare the commit with the deploy, or a server that does not
+ * send the comparison.
  */
-export function commitChipState(
-  commit: { sha: string; committed_at: number; on_origin_branch: boolean },
-  latestDeploy: DeployForState | null | undefined,
-  nowSeconds: number,
-): ReferenceChipStateWord | null {
-  if (!commit.on_origin_branch) return { word: 'unpushed', tone: 'warning' }
-  if (!latestDeploy) return null
-  if (commit.sha === latestDeploy.commit_sha || commit.sha.startsWith(latestDeploy.commit_sha)) return null
-  if (commit.committed_at <= latestDeploy.created_at) return null
-  if (nowSeconds - commit.committed_at < NOT_LIVE_AFTER_SECONDS) return null
+export function commitChipState(answer: CommitForState, nowSeconds: number): ReferenceChipStateWord | null {
+  if (!answer.commit.on_origin_branch) return { word: 'unpushed', tone: 'warning' }
+  if (answer.on_origin_default_branch !== true) return null
+  if (answer.live_deploy?.contains_commit !== false) return null
+  if (nowSeconds - answer.commit.committed_at < NOT_LIVE_AFTER_SECONDS) return null
   return { word: 'not live', tone: 'warning' }
-}
-
-/**
- * The commit panel's Deploy row, in words: how the commit stands against its
- * repo's newest deploy. Null when the ledger is unread or this host has none,
- * so the row is left out instead of guessing.
- */
-export function commitDeployText(
-  commit: { sha: string; committed_at: number },
-  latestDeploy: DeployForState | null | undefined,
-): string | null {
-  if (latestDeploy === undefined) return null
-  if (latestDeploy === null) return 'this repo has no deploy on record'
-  if (commit.sha === latestDeploy.commit_sha || commit.sha.startsWith(latestDeploy.commit_sha)) {
-    return 'this commit is what is deployed'
-  }
-  const deployedSha = latestDeploy.commit_sha.slice(0, 7)
-  if (commit.committed_at <= latestDeploy.created_at) return `committed before the newest deploy (${deployedSha})`
-  return `not in the newest deploy (${deployedSha})`
 }
 
 function numberAt(data: unknown, field: string): number | null {

@@ -10,7 +10,7 @@ import { GenericReferenceChip, RefusedReferenceChip } from './GenericReferenceCh
 import { PredictionReferenceChip } from './PredictionReferenceChip';
 import { PrincipalReferenceChip } from './PrincipalReferenceChip';
 import { SchedulerJobReferenceChip } from './SchedulerJobReferenceChip';
-import { NoteOrTodoRefChip } from './NoteOrTodoReferenceChip';
+import { NoteOrTodoRefChip, StateBadge } from './NoteOrTodoReferenceChip';
 import { ProjectRefChip } from './ProjectReferenceChip';
 import { RepoReferenceChip } from './RepoReferenceChip';
 import { BridgeContext, useBridgeConfig } from '../../context';
@@ -41,8 +41,15 @@ import { connectionOfServerId } from '../../serverListings';
 import { ReferenceChip, type ReferenceChipOpenTarget } from './ReferenceChip';
 import { ReferenceChipIcon } from './ReferenceChipIcons';
 import { referencePeekExcerpt, referenceTypeName, shownReferenceId } from '../../referenceChips';
-import { commitChipState, commitDeployText, sessionChipState } from '../../referenceChipStates';
-import { useLatestDeployOfRepo } from '../../useLatestDeployments';
+import { commitChipState, sessionChipState } from '../../referenceChipStates';
+import {
+  commitLiveBadge,
+  commitLiveText,
+  commitPushBadge,
+  commitSizeText,
+  liveDeployOf,
+  touchedFolders,
+} from '../../commitSticker';
 
 // The panel a chip opens lives in anchoredPanel.tsx; these names are kept here
 // because hosts and this library's other chips import them from this file.
@@ -1011,12 +1018,14 @@ function MessageRefChip({
   );
 }
 
-/** A `<repo>@<sha>` mention, resolved by work-graph-store: `repo@sha` on the
- *  chip, with "unpushed" or "not live" when that is so (`commitChipState`, the
- *  second read from repo-store's deploy ledger). The panel has the commit's
- *  subject, author, deploy state and maker, and a link to the commit on GitHub
- *  only when origin has it, since GitHub would 404 otherwise. Open goes to the
- *  commit in the chat's work graph. */
+/** A `<repo>@<sha>` mention, resolved by git activity through reference-store:
+ *  `repo@sha` on the chip, with "unpushed" or "not live" when that is so
+ *  (`commitChipState`). The panel is sheet 4's commit sticker: the subject,
+ *  where origin has the commit and how it stands against the live deploy,
+ *  its size, the session that made it and the folders it touches, all from
+ *  the one answer, which the server that owns the repo gave (`commitSticker.ts`).
+ *  A link to the commit on GitHub shows only when origin has it, since GitHub
+ *  would 404 otherwise. Open goes to the commit in the chat's work graph. */
 function CommitRefChip({
   refId,
   answer,
@@ -1030,12 +1039,16 @@ function CommitRefChip({
 }): JSX.Element {
   const { routes } = useBridgeConfig();
   const { repo, commit } = answer;
-  const latestDeploy = useLatestDeployOfRepo(repo.id);
   const githubHref = githubCommitUrl(repo, commit);
   const workGraphHref = routes.chat ? workGraphChatHref(routes.chat, repo.id, commit.sha) : '';
   const madeBy = commit.made_by;
   const committed = timeAgo(new Date(commit.committed_at * 1000).toISOString());
-  const deployText = commitDeployText(commit, latestDeploy.deploy);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const live = liveDeployOf(answer);
+  const liveBadge = commitLiveBadge(live);
+  const liveText = commitLiveText(commit.sha, live, nowSeconds);
+  const size = commitSizeText(answer.change);
+  const touched = touchedFolders(answer.change);
   return (
     <ReferenceChip
       refId={refId}
@@ -1043,21 +1056,43 @@ function CommitRefChip({
       typeName="Commit"
       glyph={<ReferenceChipIcon name="commit" />}
       label={`${repo.name}@${shortSha(commit.sha)}`}
-      state={commitChipState(commit, latestDeploy.deploy, Math.floor(Date.now() / 1000))}
+      state={commitChipState(answer, nowSeconds)}
       open={workGraphHref ? { href: workGraphHref, label: 'Work graph' } : null}
       className={className}
       peek={{ title: commit.subject, status: `${commit.author_name} · ${committed}` }}
     >
-      <div className="ref-chip-panel-title">{commit.subject}</div>
-      <RefRow label="Repo" value={repo.name} />
-      <RefRow label="Sha" value={commit.sha} badge={commit.on_origin_branch ? undefined : 'unpushed'} />
-      <RefRow label="Author" value={commit.author_name} />
-      <RefRow label="Committed" value={committed} />
-      {deployText && <RefRow label="Deploy" value={deployText} />}
-      {latestDeploy.error && (
-        <div className="ref-chip-panel-error">Couldn’t read the deploy ledger: {latestDeploy.error}</div>
-      )}
-      {madeBy && <RefRow label="Made by" value={`${madeBy.session_id} (git ${madeBy.git_subcommand})`} />}
+      <div className="ref-chip-sticker ref-chip-sticker-commit">
+        <div className="ref-chip-sticker-name">{commit.subject}</div>
+        <div className="ref-chip-sticker-facts">
+          <StateBadge state={commitPushBadge(answer)} />
+          {liveBadge && <StateBadge state={liveBadge} />}
+          {liveText && <span>{liveText}</span>}
+        </div>
+        {live?.error && <div className="ref-chip-panel-error">Couldn’t compare it with the live deploy: {live.error}</div>}
+        <RefRow label="Author" value={`${commit.author_name} · ${committed}`} />
+        {size && <RefRow label="Size" value={size} />}
+        {madeBy && (
+          <div className="ref-chip-panel-row">
+            <span className="ref-chip-panel-label">Made by</span>
+            <span className="ref-chip-panel-value ref-chip-sticker-chips">
+              <RefChip kind="session" refId={madeBy.session_id} />
+              <span>git {madeBy.git_subcommand}</span>
+              <span>{timeAgo(new Date(madeBy.recorded_at_unix_nano / 1_000_000).toISOString())}</span>
+            </span>
+          </div>
+        )}
+        {touched && (
+          <div className="ref-chip-panel-row">
+            <span className="ref-chip-panel-label">Touches</span>
+            <span className="ref-chip-panel-value">
+              {touched.commonFolder && <span className="ref-chip-sticker-code">{touched.commonFolder}</span>}{' '}
+              {touched.entries.join(', ')}
+              {touched.moreEntries > 0 && `, +${touched.moreEntries} more`}
+              {touched.listedOf && ` (from the first ${touched.listedOf.listed} of ${touched.listedOf.changed} files)`}
+            </span>
+          </div>
+        )}
+      </div>
       {(githubHref || (madeBy && onActivate)) && (
         <div className="ref-chip-panel-actions">
           {githubHref && (
