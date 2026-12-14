@@ -606,6 +606,8 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"PUT /prompt-drifts/{id}/annotation":           operatorRoute("agent-store write"),
 	"POST /prompt-drifts/{id}/apply":               operatorRoute("agent-store write: changes the prompt"),
 	"POST /prompt-drifts/{id}/dismiss":             operatorRoute("agent-store write"),
+	"GET /prompt-drifts/{id}/comparison":           operatorRoute("agent-store prompt source"),
+	"POST /prompt-drifts/{id}/adopt":               operatorRoute("agent-store write: may change the prompt"),
 	"GET /prompt-harness-deliveries":               operatorRoute("agent-store prompt source"),
 	"PUT /prompt-harness-deliveries/{harness}":     operatorRoute("agent-store write: decides whether a harness gets the prompt"),
 	"GET /prompt-delivery-options":                 operatorRoute("agent-store prompt source"),

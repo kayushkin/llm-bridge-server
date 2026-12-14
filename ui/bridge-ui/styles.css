@@ -7426,6 +7426,7 @@
 .bprompt-drift-inbox { border-color: var(--warning, #d29922); }
 .bprompt-drift-card { margin-top: 10px; }
 .bprompt-drift-operation { flex-wrap: wrap; align-items: center; gap: 8px; }
+.bprompt-drift-comparison { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border, #30363d); }
 .bprompt-operation-body { flex-basis: 100%; margin-top: 6px; }
 .bprompt-operation-insert { color: var(--success, #3fb950); }
 .bprompt-operation-delete { color: var(--danger, #f85149); }

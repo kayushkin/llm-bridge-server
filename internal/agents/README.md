@@ -149,6 +149,28 @@ file by the splitter — no model writes them. A tagging agent may only annotate
 (`PUT /prompt-drifts/{id}/annotation`): tags for added sections, and a note. Applying checks, inside the transaction, that every section of the
 edited file is then present in the collection in the file's order.
 
+A drift whose difference cannot be mapped — the content last accounted for is
+not in the file's history, or a section the edit touches has changed in the
+sections too — is held with **no operations**, and approving it does nothing.
+`GET /prompt-drifts/{id}/comparison` sets the file beside the collection's
+enabled sections as they are now, piece by piece (`update`, `insert`,
+`delete`: what adopting the file would do to the sections), and says for each
+which side changed last (`changed_last`: `file`, `sections` or `unknown`). It
+finds when the section took its present text from its revisions (for a piece
+only the file has, when a section under that heading was last removed), reads
+the newest version of the file the scans recorded at or before then, and asks
+whether that version already held the file's text. The scans record a version
+up to 15 minutes after an edit, so an edit within that window of a section
+change can be judged the other way. `POST /prompt-drifts/{id}/adopt` stores the
+mapping onto the sections as they are now and settles it by the drift rules
+above, with one more: text the file changed last applies at once, added
+sections wait for their tags, and a removal, a rename, or text that may be
+newer in the sections waits for a person's `…/apply`. It takes a drift held
+with no operations, or one an earlier adoption left waiting for a person, whose
+mapping it works out again; any other is 409. The Files page shows the
+comparison under each waiting drift, offers **Adopt the file** where there are
+no operations, and names the file text the sections lack before a dismissal.
+
 **Moving a root** (`PUT /prompt-collections/{id}/root`, body
 `{"root_path": "/abs/new/root", "slug": "optional-new-slug"}`) is for a repo
 whose directory was renamed. In one transaction it sets the collection's

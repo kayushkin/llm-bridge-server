@@ -576,8 +576,10 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/prompt-drifts` | Edits found in rendered files | operator |
 | `POST` | `/prompt-drifts/reconcile` | Compare rendered files with the sections now | operator |
 | `GET` | `/prompt-drifts/{id}` | One drift | operator |
+| `POST` | `/prompt-drifts/{id}/adopt` | Map the file onto the sections as they are now | operator |
 | `PUT` | `/prompt-drifts/{id}/annotation` | Note on a drift | operator |
 | `POST` | `/prompt-drifts/{id}/apply` | Take the file's edit into the sections | operator |
+| `GET` | `/prompt-drifts/{id}/comparison` | The file beside the sections now, and which side changed last | operator |
 | `GET` | `/prompt-drifts/{id}/disk-content` | The file as it is on disk | operator |
 | `POST` | `/prompt-drifts/{id}/dismiss` | Drop the edit | operator |
 | `GET` | `/prompt-harness-deliveries` | How each harness gets the prompt | operator |

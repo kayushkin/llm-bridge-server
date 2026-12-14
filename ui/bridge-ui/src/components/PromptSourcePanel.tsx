@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import type { FetchFn } from '../types'
 import {
-  PROMPT_OUTPUT_STATE_LABEL, allTags, annotationFromLabelDrafts, collectionNeedsRender, describeDriftOperation, fileEditStateLabel,
+  CHANGED_LAST_LABEL, PROMPT_OUTPUT_STATE_LABEL, allTags, annotationFromLabelDrafts, collectionNeedsRender, describeComparedSection, describeDriftOperation,
+  fileEditStateLabel, fileTextTheSectionsLack, type PromptDriftComparison,
   collectionsForTabs, contextCollectionCreateBody, contextResolveQuery, filterSectionGroups, groupSections, promptOutputState, sectionWriteBody,
   type PromptCollectionView, type PromptDeliveryOptions, type PromptDrift, type PromptHarnessDelivery,
   type PromptRenderResult, type PromptSection, type PromptSectionRevision, type ResolvedContext,
@@ -136,9 +137,10 @@ export function PromptSourcePanel({ apiFetch, basePath, reloadSignal, onViews, o
             <strong>Edits made in the file — waiting for you</strong>
             <span className="bfiles-preview-hint">
               Someone edited a rendered file instead of its sections. Text changes apply by themselves, and so do added sections once
-              each is tagged. What waits here removes a section, renames a heading, or adds sections still without tags. Approve to
-              carry it into the sections (and out to the collection's other files); dismiss to let the next render overwrite the file.
-              Either way the edited text is kept.
+              each is tagged. What waits here removes a section, renames a heading, adds sections still without tags, or could not be
+              matched to the sections at all. Approve to carry it into the sections (and out to the collection's other files); dismiss to
+              let the next render overwrite the file. An edit that could not be matched shows the file beside the sections, with which
+              side changed last; adopt the file to make the sections render it. Either way the edited text is kept.
             </span>
           </div>
           {drifts.map(drift => (
@@ -212,10 +214,40 @@ function DriftCard({ drift, sections, apiFetch, basePath, onSettled }: Api & {
   const [openOperation, setOpenOperation] = useState<number | null>(null)
   const sectionsById = useMemo(() => new Map(sections.map(section => [section.id, section])), [sections])
   const canApply = drift.operations.length > 0 || !drift.held_reason
+  const canAdopt = drift.operations.length === 0
   const editedPaths = [drift.path, ...(drift.twins ?? []).map(twin => twin.path)]
+  const [comparison, setComparison] = useState<PromptDriftComparison | null>(null)
+  const [comparisonError, setComparisonError] = useState<string | null>(null)
+  const [openPiece, setOpenPiece] = useState<number | null>(null)
 
-  const settle = async (action: 'apply' | 'dismiss') => {
-    if (action === 'dismiss' && !confirm(`Dismiss this edit to ${editedPaths.join(' and ')}? The next render will overwrite ${editedPaths.length > 1 ? 'them' : 'the file'}. The edited text stays in this drift and in the file's history.`)) return
+  // The comparison is with the sections as they are now, so it is read again
+  // whenever the drift's state changes.
+  useEffect(() => {
+    let cancelled = false
+    setComparisonError(null)
+    apiFetch(`${basePath}/prompt-drifts/${drift.id}/comparison`)
+      .then(async res => {
+        if (!res.ok) throw new Error(await readError(res))
+        return res.json() as Promise<PromptDriftComparison>
+      })
+      .then(answer => { if (!cancelled) setComparison(answer) })
+      .catch(e => { if (!cancelled) setComparisonError(e instanceof Error ? e.message : 'could not compare the file with the sections') })
+    return () => { cancelled = true }
+  }, [apiFetch, basePath, drift.id, drift.status, drift.held_reason, drift.operations.length])
+
+  const dismissWarning = (): string => {
+    const files = editedPaths.length > 1 ? 'them' : 'the file'
+    const lacking = comparison ? fileTextTheSectionsLack(comparison) : null
+    const loss = lacking === null
+      ? 'Whether the file holds text the sections lack could not be checked.'
+      : lacking.length > 0
+        ? `The file holds text the sections lack, under ${lacking.join(', ')}; the render will remove it from ${files}.`
+        : 'The file holds no text the sections lack.'
+    return `Dismiss this edit to ${editedPaths.join(' and ')}? The next render will overwrite ${files}. ${loss} The edited text stays in this drift and in the file's history.`
+  }
+
+  const settle = async (action: 'apply' | 'dismiss' | 'adopt') => {
+    if (action === 'dismiss' && !confirm(dismissWarning())) return
     setBusy(true)
     setErr(null)
     try {
@@ -282,9 +314,56 @@ function DriftCard({ drift, sections, apiFetch, basePath, onSettled }: Api & {
           )
         })}
       </ul>
+      {comparisonError && <p className="bridge-error">Comparison: {comparisonError}</p>}
+      {comparison && comparison.pieces.length > 0 && (
+        <div className="bprompt-drift-comparison">
+          <div className="bfiles-preview-hint">The file beside the sections as they are now</div>
+          <ul className="bfiles-manifest-list">
+            {comparison.pieces.map((piece, index) => (
+              <li key={index} className="bprompt-drift-operation">
+                <span className={`bfiles-manifest-scope bprompt-operation-${piece.kind}`}>{CHANGED_LAST_LABEL[piece.changed_last]}</span>
+                <button className="bprompt-link" onClick={() => setOpenPiece(openPiece === index ? null : index)}>
+                  {describeComparedSection(piece)}
+                </button>
+                {openPiece === index && (
+                  <div className="bprompt-operation-body">
+                    <p className="bfiles-preview-hint">
+                      {piece.changed_last_reason}
+                      {piece.sections_changed_at ? ` Sections: ${formatTime(piece.sections_changed_at)}.` : ''}
+                      {piece.file_version_at ? ` File version read: ${formatTime(piece.file_version_at)}.` : ''}
+                    </p>
+                    {piece.kind !== 'insert' && (
+                      <>
+                        <div className="bfiles-preview-hint">in the sections now</div>
+                        <pre className="bfiles-preview-content">{piece.section_body ?? ''}</pre>
+                      </>
+                    )}
+                    {piece.kind !== 'delete' && (
+                      <>
+                        <div className="bfiles-preview-hint">in the file</div>
+                        <pre className="bfiles-preview-content">{piece.file_body ?? ''}</pre>
+                      </>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="bfiles-actions">
         <input className="bfiles-search" placeholder="Note for the history (optional)" value={note} onChange={e => setNote(e.target.value)} />
         <button className="bfiles-btn-primary" disabled={busy || !canApply} onClick={() => settle('apply')}>Approve</button>
+        {canAdopt && (
+          <button
+            className="bfiles-btn"
+            disabled={busy}
+            title="Make the sections render this file. Text the file changed last applies at once, new sections wait for their tags, and the rest waits for your approval here."
+            onClick={() => settle('adopt')}
+          >
+            Adopt the file
+          </button>
+        )}
         <button className="bfiles-btn" disabled={busy} onClick={() => settle('dismiss')}>Dismiss</button>
         <a className="bfiles-btn" href={`${basePath}/prompt-drifts/${drift.id}/disk-content`} target="_blank" rel="noreferrer">File as edited</a>
       </div>

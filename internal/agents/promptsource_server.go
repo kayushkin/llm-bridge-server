@@ -37,6 +37,8 @@ func registerPromptSourceHandlers(mux httproutes.Mux, h *handler) {
 	mux.HandleFunc("PUT /prompt-drifts/{id}/annotation", h.setPromptDriftAnnotation)
 	mux.HandleFunc("POST /prompt-drifts/{id}/apply", h.applyPromptDrift)
 	mux.HandleFunc("POST /prompt-drifts/{id}/dismiss", h.dismissPromptDrift)
+	mux.HandleFunc("GET /prompt-drifts/{id}/comparison", h.comparePromptDriftWithSections)
+	mux.HandleFunc("POST /prompt-drifts/{id}/adopt", h.adoptPromptDriftFile)
 
 	mux.HandleFunc("GET /prompt-harness-deliveries", h.listPromptHarnessDeliveries)
 	mux.HandleFunc("PUT /prompt-harness-deliveries/{harness}", h.setPromptHarnessDelivery)
@@ -509,6 +511,49 @@ func (h *handler) dismissPromptDrift(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, drift)
+}
+
+func (h *handler) comparePromptDriftWithSections(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	comparison, err := h.s.ComparePromptDriftWithSections(id)
+	if err != nil {
+		writeStoreErr(w, err, 409)
+		return
+	}
+	writeJSON(w, 200, comparison)
+}
+
+// adoptPromptDriftFile maps the drifted file onto the sections as they are
+// now. When that applies at once it renders, as approving does; when it adds
+// sections, the tagger is asked for their tags, as for a drift a scan found.
+func (h *handler) adoptPromptDriftFile(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	drift, applied, err := h.s.AdoptPromptDriftFile(id)
+	if err != nil {
+		writeStoreErr(w, err, 409)
+		return
+	}
+	answer := map[string]any{"drift": drift}
+	if applied {
+		result, err := h.s.RenderPromptCollection(drift.CollectionID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		h.broadcastRenderedFiles(result)
+		answer["render"] = result
+	} else if h.onPromptDriftsDetected != nil && drift.NeedsAnnotation() {
+		h.onPromptDriftsDetected([]PromptDrift{*drift})
+	}
+	writeJSON(w, 200, answer)
 }
 
 // --- harness deliveries

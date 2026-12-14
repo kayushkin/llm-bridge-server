@@ -388,6 +388,8 @@ var routeDescriptions = map[string]routeDescription{
 	"PUT /prompt-drifts/{id}/annotation":        {routeGroupAgentStorePrompt, "Note on a drift"},
 	"POST /prompt-drifts/{id}/apply":            {routeGroupAgentStorePrompt, "Take the file's edit into the sections"},
 	"POST /prompt-drifts/{id}/dismiss":          {routeGroupAgentStorePrompt, "Drop the edit"},
+	"GET /prompt-drifts/{id}/comparison":        {routeGroupAgentStorePrompt, "The file beside the sections now, and which side changed last"},
+	"POST /prompt-drifts/{id}/adopt":            {routeGroupAgentStorePrompt, "Map the file onto the sections as they are now"},
 	"GET /prompt-harness-deliveries":            {routeGroupAgentStorePrompt, "How each harness gets the prompt"},
 	"PUT /prompt-harness-deliveries/{harness}":  {routeGroupAgentStorePrompt, "Set it for one harness"},
 	"GET /prompt-delivery-options":              {routeGroupAgentStorePrompt, "The ways a harness can get it"},

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  annotationFromLabelDrafts, collectionNeedsRender, collectionsForTabs, contextCollectionCreateBody, contextResolveQuery, parseCardTagInput, renderedOutputsByPath, describeDriftOperation, fileEditStateLabel, filterSectionGroups, groupSections, parseTagInput,
+  annotationFromLabelDrafts, collectionNeedsRender, collectionsForTabs, contextCollectionCreateBody, contextResolveQuery, parseCardTagInput, renderedOutputsByPath, describeDriftOperation, describeComparedSection, fileEditStateLabel, fileTextTheSectionsLack, filterSectionGroups, groupSections, parseTagInput,
   promptOutputState, sectionMatchesFilter,
   type PromptCollectionOutput, type PromptDrift, type PromptSection,
 } from '../src/promptSource'
@@ -150,5 +150,25 @@ describe('edits made in a rendered file', () => {
   it('calls a held edit waiting and leaves the other states as the store names them', () => {
     expect(fileEditStateLabel('held')).toBe('waiting')
     expect(fileEditStateLabel('open')).toBe('open')
+  })
+  it('says what each difference between the file and the sections is', () => {
+    const base = { changed_last: 'file' as const, changed_last_reason: '' }
+    expect(describeComparedSection({ ...base, kind: 'update', section_id: 1, heading: '## Services' })).toBe('## Services reads differently in the file')
+    expect(describeComparedSection({ ...base, kind: 'update', section_id: 1, heading: '## Cron', previous_heading: '## Scheduler' }))
+      .toBe('## Scheduler is ## Cron in the file, with other text')
+    expect(describeComparedSection({ ...base, kind: 'insert', heading: '## Reminders' })).toBe('## Reminders is only in the file')
+    expect(describeComparedSection({ ...base, kind: 'delete', section_id: 2, heading: '## Later' })).toBe('## Later is only in the sections')
+    expect(describeComparedSection({ ...base, kind: 'insert', heading: '' })).toBe('the preamble is only in the file')
+  })
+  it('names the file text a dismissal would leave out of the sections', () => {
+    const base = { changed_last: 'file' as const, changed_last_reason: '' }
+    expect(fileTextTheSectionsLack({
+      drift_id: 1, collection_id: 2, path: '/r/AGENTS.md',
+      pieces: [
+        { ...base, kind: 'update', section_id: 1, heading: '## Services' },
+        { ...base, kind: 'delete', section_id: 2, heading: '## Later' },
+        { ...base, kind: 'insert', heading: '## Reminders' },
+      ],
+    })).toEqual(['## Services', '## Reminders'])
   })
 })

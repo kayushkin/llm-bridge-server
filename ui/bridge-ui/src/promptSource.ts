@@ -115,6 +115,34 @@ export interface PromptDrift {
   twins?: PromptDriftTwin[]
 }
 
+/** Which side of a difference changed last, as agent-store judged it from
+ *  the section's revisions and the file's recorded versions. */
+export type PromptDriftChangedLast = 'file' | 'sections' | 'unknown'
+
+/** One difference between a drifted file and its collection's sections as
+ *  they are now. `kind` is what adopting the file would do to the sections. */
+export interface PromptDriftComparedSection {
+  kind: 'update' | 'insert' | 'delete'
+  section_id?: number
+  heading: string
+  previous_heading?: string
+  file_body?: string
+  section_body?: string
+  sections_changed_at?: number
+  file_version_id?: number
+  file_version_at?: number
+  changed_last: PromptDriftChangedLast
+  changed_last_reason: string
+}
+
+/** GET /prompt-drifts/{id}/comparison */
+export interface PromptDriftComparison {
+  drift_id: number
+  collection_id: number
+  path: string
+  pieces: PromptDriftComparedSection[]
+}
+
 export interface PromptDriftTwin {
   id: number
   output_id: number
@@ -272,6 +300,33 @@ export function describeDriftOperation(operation: PromptDriftOperation, sections
     case 'delete':
       return `removes ${known?.heading ?? operation.heading ?? `section ${operation.section_id}`}`
   }
+}
+
+/** One line per difference, for the comparison under a drift. */
+export function describeComparedSection(piece: PromptDriftComparedSection): string {
+  const heading = piece.heading || 'the preamble'
+  switch (piece.kind) {
+    case 'update':
+      return piece.previous_heading ? `${piece.previous_heading} is ${heading} in the file, with other text` : `${heading} reads differently in the file`
+    case 'insert':
+      return `${heading} is only in the file`
+    case 'delete':
+      return `${heading} is only in the sections`
+  }
+}
+
+export const CHANGED_LAST_LABEL: Record<PromptDriftChangedLast, string> = {
+  file: 'file changed last',
+  sections: 'sections changed last',
+  unknown: 'cannot tell which changed last',
+}
+
+/** The headings of the file's text that no section holds: what dismissing
+ *  the drift would lose from the sections' point of view. */
+export function fileTextTheSectionsLack(comparison: PromptDriftComparison): string[] {
+  return comparison.pieces
+    .filter(piece => piece.kind === 'update' || piece.kind === 'insert')
+    .map(piece => piece.heading || 'the preamble')
 }
 
 /**
