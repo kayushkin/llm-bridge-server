@@ -44,7 +44,14 @@ import {
 } from './sidebarPersistence'
 import { useProjectStore } from '../../useProjectStore'
 import { groupSessionsByProject } from '../../projects'
-import { FolderQuestionRollupMarker, SessionQuestionMarker } from './QuestionMarkers'
+import { SessionQuestionMarker } from './QuestionMarkers'
+import { SidebarGroupHeader } from './SidebarGroupHeader'
+import {
+  GROUP_HEADER_OWN_CONTROL_ATTRIBUTE,
+  groupViewAfterQuestionMarkerClick,
+  groupsStillShowingOnlyWaiting,
+  hiddenSessionsNote,
+} from '../../sidebarGroupHeaders'
 import { isAwaitingHumanState, isOperatorSessionType, isSessionAwaitingOperator } from '@kayushkin/chat-core'
 import { useSessionsWithOpenOperatorQuestion } from './sessionsWithOpenQuestion'
 import NewSessionMenu from './NewSessionMenu'
@@ -414,16 +421,36 @@ export default function Sidebar({
       return next
     })
   }, [])
-  // Expand only — what the folder header's question rollup does. It is NOT the toggle
-  // above: the rollup exists because collapsing hid the rows that carry the answerable
-  // markers, so a rollup that could also collapse would hide the very thing it is
-  // pointing at. Returning `prev` unchanged when the folder is already open keeps the
-  // state identity stable, so nothing re-renders on a no-op.
+  // Expand only — what a header's `?` does to a closed group. It is NOT the toggle
+  // above: the `?` points at the rows that carry the answerable markers, so it must
+  // never close the group that holds them. Returning `prev` unchanged when the group
+  // is already open keeps the state identity stable, so nothing re-renders on a no-op.
   const expandFolder = useCallback((folder: string) => {
     setCollapsedFolders((prev) => {
       if (!prev.has(folder)) return prev
       const next = new Set(prev)
       next.delete(folder)
+      return next
+    })
+  }, [])
+  const expandProjectGroup = useCallback((key: string) => {
+    setCollapsedProjectGroups((prev) => {
+      if (!prev.has(key)) return prev
+      const next = new Set(prev)
+      next.delete(key)
+      return next
+    })
+  }, [])
+  // The groups whose `?` is pressed: each shows only its sessions waiting on the
+  // operator. Keyed `p:<project group key>` or `f:<folder>`. Kept in memory only, so
+  // a reload never opens on a list with rows left out.
+  const [groupsShowingOnlyWaiting, setGroupsShowingOnlyWaiting] = useState<ReadonlySet<string>>(() => new Set())
+  const setGroupShowsOnlyWaiting = useCallback((groupKey: string, onlyWaiting: boolean) => {
+    setGroupsShowingOnlyWaiting((prev) => {
+      if (prev.has(groupKey) === onlyWaiting) return prev
+      const next = new Set(prev)
+      if (onlyWaiting) next.add(groupKey)
+      else next.delete(groupKey)
       return next
     })
   }, [])
@@ -721,11 +748,68 @@ export default function Sidebar({
     })
   }, [])
 
+  // Each group's sessions that wait on the operator, under the key its `?` is kept
+  // by. A header's `?` count, the rows a pressed `?` leaves and the pruning below
+  // all read this one list, so they cannot disagree.
+  //
+  // It holds the sessions the list has loaded and the filters let through, the same
+  // population as the header's own count. A waiting session on an older page is not
+  // here, by choice: the cross-session signals read knows about it, and showing
+  // those is the inbox's job. An archived session never counts, so the Archive
+  // folder's header carries no `?`: archiving a session is how the operator says
+  // they will not go on with it.
+  const waitingSessionsByGroup = useMemo(() => {
+    const byGroup = new Map<string, SessionSummary[]>()
+    if (projectGroups) {
+      for (const pg of projectGroups) {
+        byGroup.set(
+          `p:${pg.key}`,
+          pg.sessions.filter((s) => !isArchivedFolder(s.folderName) && waitingOnOperator(s)),
+        )
+      }
+      return byGroup
+    }
+    for (const g of groups) {
+      byGroup.set(`f:${g.folder}`, isArchivedFolder(g.folder) ? [] : g.sessions.filter(waitingOnOperator))
+    }
+    return byGroup
+  }, [projectGroups, groups, waitingOnOperator])
+  // A group with nothing left waiting loses its filter, rather than keep it and
+  // leave rows out by itself the next time a question arrives there.
+  useEffect(() => {
+    setGroupsShowingOnlyWaiting((filteredGroupKeys) =>
+      groupsStillShowingOnlyWaiting(filteredGroupKeys, (groupKey) => waitingSessionsByGroup.get(groupKey)?.length ?? 0),
+    )
+  }, [waitingSessionsByGroup])
+
   // Rows: folder headers (collapsible) + session rows. All filtering (incl. the
   // machine axis) is chat-core's now — `groups` already reflect it. Flattened into
   // one virtualized list.
   const rows = useMemo(() => {
     const out: React.ReactNode[] = []
+    // What a click on a group header's `?` does: open a closed group, and turn its
+    // filter on or off, as `groupViewAfterQuestionMarkerClick` says.
+    const questionMarkerClickOn =
+      (groupKey: string, collapsed: boolean, onlyWaiting: boolean, expand: () => void) => (): void => {
+        const next = groupViewAfterQuestionMarkerClick({ collapsed, onlyWaiting })
+        if (collapsed && !next.collapsed) expand()
+        setGroupShowsOnlyWaiting(groupKey, next.onlyWaiting)
+      }
+    // The line under a filtered group's rows. It names what the filter left out and
+    // is the way back to every row, so a group never reads as smaller than it is.
+    const pushHiddenSessionsNote = (key: string, groupKey: string, sessionCount: number, waitingCount: number): void => {
+      if (sessionCount === waitingCount) return
+      out.push(
+        <button
+          key={key}
+          type="button"
+          className={styles.groupHiddenSessionsNote}
+          onClick={() => setGroupShowsOnlyWaiting(groupKey, false)}
+        >
+          {hiddenSessionsNote(sessionCount, waitingCount)}
+        </button>,
+      )
+    }
     // A session's row, and under it the sessions it spawned when its caret is open.
     // `keyPrefix` scopes the keys: grouped by project, one session can sit under two
     // projects, and every row goes into ONE flat array of siblings.
@@ -863,53 +947,41 @@ export default function Sidebar({
 
     if (projectGroups) {
       for (const pg of projectGroups) {
+        const groupKey = `p:${pg.key}`
         const collapsed = collapsedProjectGroups.has(pg.key)
-        const waitingCount = pg.sessions.reduce(
-          (n, s) => (!isArchivedFolder(s.folderName) && waitingOnOperator(s) ? n + 1 : n),
-          0,
-        )
+        const waitingSessions = waitingSessionsByGroup.get(groupKey) ?? []
+        const onlyWaiting = waitingSessions.length > 0 && groupsShowingOnlyWaiting.has(groupKey)
         out.push(
-          <div key={`p:${pg.key}`} className="bc-folder-header" data-project-id={pg.project?.id}>
-            <button
-              type="button"
-              className={styles.folderHeaderMain}
-              aria-expanded={!collapsed}
-              onClick={() => toggleProjectGroupCollapsed(pg.key)}
-              {...tooltip(pg.project ? `${pg.label} (${pg.project.id})` : 'Sessions not filed under any project')}
-            >
-              <span className="bc-folder-chevron">{collapsed ? '▸' : '▾'}</span>
-              <span className="bc-folder-icon">{pg.project ? '▦' : '·'}</span>
-              <span className="bc-folder-name">{pg.label}</span>
-              <span className="bc-folder-count">{pg.sessions.length}</span>
-            </button>
+          <SidebarGroupHeader
+            key={groupKey}
+            label={pg.label}
+            icon={pg.project ? '▦' : '·'}
+            hoverLabel={pg.project ? `${pg.label} (${pg.project.id})` : 'Sessions not filed under any project'}
+            projectId={pg.project?.id}
+            collapsed={collapsed}
+            sessionCount={pg.sessions.length}
+            waitingCount={waitingSessions.length}
+            onlyWaiting={onlyWaiting}
+            onToggleCollapsed={() => toggleProjectGroupCollapsed(pg.key)}
+            onQuestionMarkerClick={questionMarkerClickOn(groupKey, collapsed, onlyWaiting, () => expandProjectGroup(pg.key))}
+          >
             {pg.project && (
               <button
                 type="button"
                 className={styles.projectGroupOpen}
                 onClick={() => onOpenProjects(pg.project?.id ?? null)}
                 {...tooltip(`Open ${pg.label}`)}
+                {...{ [GROUP_HEADER_OWN_CONTROL_ATTRIBUTE]: '' }}
                 aria-label={`Open project ${pg.label}`}
               >
                 ↗
               </button>
             )}
-            <FolderQuestionRollupMarker
-              waitingCount={waitingCount}
-              collapsed={collapsed}
-              folderLabel={pg.label}
-              onReveal={() =>
-                setCollapsedProjectGroups((prev) => {
-                  if (!prev.has(pg.key)) return prev
-                  const next = new Set(prev)
-                  next.delete(pg.key)
-                  return next
-                })
-              }
-            />
-          </div>,
+          </SidebarGroupHeader>,
         )
         if (collapsed) continue
-        for (const s of pg.sessions) pushSessionRows(s, `p:${pg.key}:`)
+        for (const s of onlyWaiting ? waitingSessions : pg.sessions) pushSessionRows(s, `p:${pg.key}:`)
+        if (onlyWaiting) pushHiddenSessionsNote(`pn:${pg.key}`, groupKey, pg.sessions.length, waitingSessions.length)
       }
       return out
     }
@@ -930,56 +1002,27 @@ export default function Sidebar({
       // actually named "active" collapse the unfoldered sessions along with it.
       const folder = g.folder
       const label = folder || 'active'
+      const groupKey = `f:${folder}`
       const collapsed = collapsedFolders.has(folder)
-      // The rollup count. Counted over `g.sessions`, which IS the filtered set, so a
-      // session the active chips exclude is not counted — see the exclusions comment on
-      // `SessionRow`. Archived sessions are excluded by folder, so the whole Archive
-      // folder header carries no marker either: the user archived those, which is the act
-      // of saying they were not going to continue them.
-      //
-      // It counts the LOADED window, like every other number on this sidebar — the same
-      // population as the `bc-folder-count` beside it, so the two cannot disagree. A
-      // waiting session on an older page is still not counted, but that is now a CHOICE
-      // rather than a limit: the cross-session signals read knows about it, and the count
-      // deliberately stays consistent with the row count beside it. Surfacing those is the
-      // inbox's job, and there is no inbox here yet.
-      const waitingCount = isArchivedFolder(folder)
-        ? 0
-        : sessions.reduce(
-            (n, s) => (waitingOnOperator(s) ? n + 1 : n),
-            0,
-          )
+      const waitingSessions = waitingSessionsByGroup.get(groupKey) ?? []
+      const onlyWaiting = waitingSessions.length > 0 && groupsShowingOnlyWaiting.has(groupKey)
       out.push(
-        // A DIV, not a button, since the header now holds a second control. The class is
-        // still bridge-ui's `bc-folder-header` — that rule styles a flex row and does not
-        // care about the tag — and the chevron/name/count moved into an inner button so
-        // the two controls are siblings rather than a button nested in a button.
-        <div
+        <SidebarGroupHeader
           key={`h:${folder}`}
-          className="bc-folder-header"
+          label={label}
+          icon="📁"
+          collapsed={collapsed}
+          sessionCount={sessions.length}
+          waitingCount={waitingSessions.length}
+          onlyWaiting={onlyWaiting}
+          onToggleCollapsed={() => toggleFolderCollapsed(folder)}
+          onQuestionMarkerClick={questionMarkerClickOn(groupKey, collapsed, onlyWaiting, () => expandFolder(folder))}
           onContextMenu={(e) => openFolderMenu(e, folder)}
-        >
-          <button
-            type="button"
-            className={styles.folderHeaderMain}
-            aria-expanded={!collapsed}
-            onClick={() => toggleFolderCollapsed(folder)}
-          >
-            <span className="bc-folder-chevron">{collapsed ? '▸' : '▾'}</span>
-            <span className="bc-folder-icon">📁</span>
-            <span className="bc-folder-name">{label}</span>
-            <span className="bc-folder-count">{sessions.length}</span>
-          </button>
-          <FolderQuestionRollupMarker
-            waitingCount={waitingCount}
-            collapsed={collapsed}
-            folderLabel={label}
-            onReveal={() => expandFolder(folder)}
-          />
-        </div>,
+        />,
       )
       if (collapsed) continue
-      for (const s of sessions) pushSessionRows(s, '')
+      for (const s of onlyWaiting ? waitingSessions : sessions) pushSessionRows(s, '')
+      if (onlyWaiting) pushHiddenSessionsNote(`hn:${folder}`, groupKey, sessions.length, waitingSessions.length)
     }
     return out
   }, [
@@ -996,7 +1039,9 @@ export default function Sidebar({
     archive,
     unarchive,
     rename,
-    waitingOnOperator,
+    waitingSessionsByGroup,
+    groupsShowingOnlyWaiting,
+    setGroupShowsOnlyWaiting,
     sessionsWithOpenOperatorQuestion,
     openFolderMenu,
     openSessionMenu,
@@ -1005,6 +1050,7 @@ export default function Sidebar({
     closeQuestionPanel,
     toggleFolderCollapsed,
     expandFolder,
+    expandProjectGroup,
     // ⚠️ All three, or the tree is stale in a way nothing reports. `subagentsOf`'s
     // identity changes when a fetch lands or the store gains a child, and that is the
     // only signal that a caret should now exist; omitting it leaves rows that spawned

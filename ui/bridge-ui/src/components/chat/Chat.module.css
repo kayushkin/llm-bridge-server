@@ -1572,11 +1572,13 @@
   line-height: 1.45;
 }
 
-/* ---- Folder header rollup ---- */
+/* ---- Group headers: a folder's, or a project's ---- */
 
-/* The header is a flex row (bridge-ui's `.bc-folder-header`) and is now a DIV
-   holding two controls, so the chevron/name/count moved into this button. It
-   carries no padding of its own: the header row still supplies it. */
+/* The header row (`.bc-folder-header` in styles.css) is a DIV that takes the click
+   for the whole strip, since it holds more than one control. This button around
+   the chevron, name and count is what the keyboard reaches and what says
+   `aria-expanded`; its click reaches the row like any other. It carries no padding
+   of its own: the row supplies it. */
 .folderHeaderMain {
   display: flex;
   flex: 1;
@@ -1607,11 +1609,10 @@
   outline-offset: 1px;
 }
 
-/* Same pill in both forms — a button while the folder is collapsed (it reveals
-   the rows that carry the answerable markers) and a plain label once it is open,
-   because there is nothing left for it to do. */
-.folderQuestionRollup,
-.folderQuestionRollupStatic {
+/* The header's `?`: a toggle that shows only the group's sessions waiting on the
+   operator. Outlined while off, filled while on, so the on state shows without a
+   hover. */
+.groupWaitingFilterToggle {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -1624,27 +1625,49 @@
   font-size: 0.75em;
   font-weight: 600;
   line-height: 1.6;
-}
-.folderQuestionRollup {
   cursor: pointer;
 }
-.folderQuestionRollup:hover {
+.groupWaitingFilterToggle:hover {
   border-color: var(--warning);
   background: color-mix(in srgb, var(--warning) 26%, transparent);
 }
-.folderQuestionRollup:focus-visible {
+.groupWaitingFilterToggle[aria-pressed='true'] {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: var(--bg);
+}
+.groupWaitingFilterToggle[aria-pressed='true']:hover {
+  background: color-mix(in srgb, var(--warning) 82%, var(--bg));
+}
+.groupWaitingFilterToggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* Unclickable, so it reads as a label rather than offering an act it cannot do. */
-.folderQuestionRollupStatic {
-  cursor: default;
-}
-.folderQuestionGlyph {
+.groupWaitingFilterGlyph {
   font-weight: 700;
 }
-.folderQuestionCount {
+.groupWaitingFilterCount {
   font-variant-numeric: tabular-nums;
+}
+
+/* The line under a filtered group's rows: how many sessions the filter left out,
+   and the way back to all of them. */
+.groupHiddenSessionsNote {
+  display: block;
+  width: 100%;
+  padding: 3px 12px 6px 30px;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8em;
+  text-align: left;
+  cursor: pointer;
+}
+.groupHiddenSessionsNote:hover,
+.groupHiddenSessionsNote:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 /* ===========================================================================

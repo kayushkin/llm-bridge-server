@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { useBridgeConfig } from '../../context'
 import { newestPreviewText, sendersLabel, waitingAgeLabel } from '../../awaitingReply'
 import { useAwaitingReply } from '../../useAwaitingReply'
+import { GROUP_HEADER_OWN_CONTROL_ATTRIBUTE, clickOpensOrClosesGroup } from '../../sidebarGroupHeaders'
+import { tooltip } from '../../tooltip'
 
 const COLLAPSED_KEY = 'chat:awaiting-reply-collapsed'
 
@@ -30,14 +32,29 @@ export function AwaitingReplySidebarSection({ openRoomID, onOpenConversation }: 
 
   return (
     <div className="bc-awaiting-section" data-count={waiting.length}>
-      <div className="bc-folder-header bc-awaiting-header">
-        <button type="button" className="bc-awaiting-header-main" aria-expanded={!collapsed} onClick={toggle}>
+      {/* The whole strip opens and closes the section, as a session group's header
+          does; the button is there for the keyboard and `aria-expanded`. */}
+      <div
+        className="bc-folder-header bc-awaiting-header"
+        onClick={(event) => {
+          if (clickOpensOrClosesGroup(event.target as Element)) toggle()
+        }}
+      >
+        <button type="button" className="bc-awaiting-header-main" aria-expanded={!collapsed}>
           <span className="bc-folder-chevron">{collapsed ? '▸' : '▾'}</span>
           <span className="bc-folder-icon" aria-hidden>💬</span>
           <span className="bc-folder-name">Waiting on you</span>
           {waiting.length > 0 && <span className="bc-awaiting-count">{waiting.length}</span>}
         </button>
-        <Link className="bc-awaiting-settings-link" to={`${routes.messageWaiting}?settings=1`} title="Alert settings">⚙</Link>
+        <Link
+          className="bc-awaiting-settings-link"
+          to={`${routes.messageWaiting}?settings=1`}
+          {...tooltip('Alert settings')}
+          {...{ [GROUP_HEADER_OWN_CONTROL_ATTRIBUTE]: '' }}
+          aria-label="Alert settings"
+        >
+          ⚙
+        </Link>
       </div>
       {error && <div className="bc-awaiting-error" role="status">{error}</div>}
       {dismissError && <div className="bc-awaiting-error" role="status">{dismissError}</div>}

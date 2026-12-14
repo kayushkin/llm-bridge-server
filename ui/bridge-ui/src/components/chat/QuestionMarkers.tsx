@@ -5,6 +5,8 @@ import { SignalRequestList } from './SessionSignals'
 import { useAnchoredDropdown } from './useAnchoredDropdown'
 import { humanAskedFor } from './sessionAwaitingHuman'
 import styles from './Chat.module.css'
+import { tooltip } from '../../tooltip'
+import { GROUP_HEADER_OWN_CONTROL_ATTRIBUTE, questionMarkerHint } from '../../sidebarGroupHeaders'
 
 interface SessionQuestionMarkerProps {
   sessionId: string
@@ -170,60 +172,58 @@ function SessionQuestionPanelBody({ sessionId }: { sessionId: string }) {
   return <SignalRequestList requests={requests} compact onResolved={reload} />
 }
 
-interface FolderQuestionRollupMarkerProps {
-  /** How many sessions in this folder are waiting on a human. Zero renders nothing. */
+interface GroupWaitingFilterToggleProps {
+  /** The group's label, for the hover label and the accessible name. */
+  groupLabel: string
+  /** Every session the group holds, as its header counts them. */
+  sessionCount: number
+  /** How many of them wait on the operator. Zero draws nothing. */
   waitingCount: number
   collapsed: boolean
-  /** The folder's label, for the accessible name only. */
-  folderLabel: string
-  /** Expand the folder. Never collapse it: the marker exists because collapsing hid the
-   *  rows that carry the real, answerable `?`. */
-  onReveal: () => void
+  /** Whether the group shows only its waiting sessions. */
+  onlyWaiting: boolean
+  onClick: () => void
 }
 
 /**
- * The folder header's rollup `?`.
+ * The `?` on a group header: a toggle that shows only the group's sessions waiting
+ * on the operator.
  *
- * A collapsed folder hides its rows, and with them every marker beneath it — so the count
- * is the only thing that says a folder is sitting on questions. It deliberately does NOT
- * open a dropdown: answering here would mean picking one of several sessions on the user's
- * behalf, and the row that owns the question is one click away.
+ * It is a button in every state, pressed while the filter is on. On a closed group
+ * it opens the group on those sessions alone, so the questions a closed group holds
+ * stay one click away. What a click leaves the group showing is
+ * `groupViewAfterQuestionMarkerClick`; the caller applies it.
  *
- * When the folder is already open the rollup is a plain `<span>`, not a button. A control
- * whose only act is "reveal" has nothing to do on a folder that is already revealed, and a
- * button that does nothing is worse than a label.
+ * It opens no dropdown: answering here would mean picking one of several sessions
+ * for the reader, and each row it leaves on screen carries its own answerable `?`.
+ *
+ * Until 2026-12-14 it was a plain label on an open group, which looked like a
+ * control and did nothing.
  */
-export function FolderQuestionRollupMarker({
+export function GroupWaitingFilterToggle({
+  groupLabel,
+  sessionCount,
   waitingCount,
   collapsed,
-  folderLabel,
-  onReveal,
-}: FolderQuestionRollupMarkerProps) {
+  onlyWaiting,
+  onClick,
+}: GroupWaitingFilterToggleProps) {
   if (waitingCount === 0) return null
-  const what = `${waitingCount} session${waitingCount === 1 ? '' : 's'} in ${folderLabel} waiting on you`
-
-  if (!collapsed) {
-    return (
-      <span className={styles.folderQuestionRollupStatic} title={what}>
-        <span className={styles.folderQuestionGlyph} aria-hidden>
-          ?
-        </span>
-        <span className={styles.folderQuestionCount}>{waitingCount}</span>
-      </span>
-    )
-  }
+  const hint = questionMarkerHint({ label: groupLabel, sessionCount, waitingCount, collapsed, onlyWaiting })
   return (
     <button
       type="button"
-      className={styles.folderQuestionRollup}
-      aria-label={`${what} — expand the folder to answer`}
-      title={`${what} — expand to answer`}
-      onClick={onReveal}
+      className={styles.groupWaitingFilterToggle}
+      aria-pressed={onlyWaiting}
+      aria-label={hint}
+      {...tooltip(hint)}
+      {...{ [GROUP_HEADER_OWN_CONTROL_ATTRIBUTE]: '' }}
+      onClick={onClick}
     >
-      <span className={styles.folderQuestionGlyph} aria-hidden>
+      <span className={styles.groupWaitingFilterGlyph} aria-hidden>
         ?
       </span>
-      <span className={styles.folderQuestionCount}>{waitingCount}</span>
+      <span className={styles.groupWaitingFilterCount}>{waitingCount}</span>
     </button>
   )
 }
