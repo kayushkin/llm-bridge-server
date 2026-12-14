@@ -97,6 +97,28 @@ describe('setTurns merges instead of replacing', () => {
     expect(holders.map((e) => e.id)).toEqual(['e_10']); // the page's version, once
   })
 
+  it('shows reasoning once when a page reports the live message as separate fragments', () => {
+    const store = createChatStore();
+    const a = store.getState().actions;
+    const fragments = ['A', ' test', '.'];
+    const entries = fragments.map((text, index) => {
+      a.applyTailEvent(SID, ev(10 + index, 'thinking', { message_id: 'msg_a', thinking: { text } }));
+      return matEntry({
+        id: `e_${10 + index}`, eventId: 10 + index, messageId: 'msg_a', kind: 'thinking', eventType: 'thinking', text,
+      });
+    });
+    a.setTurns(SID, page(entries.slice(0, 2)));
+    const partial = modelOf(store);
+    expect(partial.turns[0]!.entryIds.map(id => partial.entries[id]!)
+      .filter(e => !e.duplicate).map(e => e.text).join('')).toBe('A test.');
+    a.setTurns(SID, page(entries));
+    expect(modelOf(store).turns[0]!.entryIds).toEqual(entries.map(e => e.id));
+    // A new fragment can repeat an earlier one without being a replay.
+    a.applyTailEvent(SID, ev(13, 'thinking', { message_id: 'msg_a', thinking: { text: '.' } }));
+    const continued = modelOf(store);
+    expect(continued.turns[0]!.entryIds.map(id => continued.entries[id]!.text).join('')).toBe('A test..');
+  })
+
   it('keeps live reasoning WITH TEXT even when its event is reported (the carve-out)', () => {
     const store = createChatStore();
     const a = store.getState().actions;

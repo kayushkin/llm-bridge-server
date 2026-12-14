@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { Entry } from '@kayushkin/chat-core'
+import { buildTurnItems } from '../src/components/chat/TurnList'
 import { transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
 
 const user = (key: string): RenderItem => ({
@@ -37,6 +39,23 @@ const conversationRestored = (key: string): RenderItem => ({
 const keysOf = (rows: TranscriptRow[]) => rows.map((row) => row.key)
 const spanItemKeys = (row: TranscriptRow | undefined) =>
   row?.kind === 'span' ? row.segments.map((segment) => segment.items.map((item) => item.key)) : null
+
+describe('buildTurnItems', () => {
+  it('keeps spacing within streamed reasoning and separates different messages', () => {
+    const entries: Record<string, Entry> = {}
+    for (const [eventId, text] of ['Check', ' the', ' out', 'put', '.\nNext line.', 'Done.'].entries()) {
+      const id = `e_${eventId}`
+      entries[id] = {
+        id, eventId, text, messageId: eventId < 5 ? 'msg_a' : 'msg_b', turnId: 'turn_1',
+        ts: '2026-01-01T10:00:05Z', kind: 'thinking', eventType: 'thinking',
+        role: 'assistant', source: 'harness', primary: true, duplicate: false,
+      }
+    }
+    expect(buildTurnItems(entries, Object.keys(entries), true)).toMatchObject([
+      { thinking: 'Check the output.\nNext line.\n\nDone.', prose: '', narration: '' },
+    ])
+  })
+})
 
 describe('transcriptRows', () => {
   it('draws a turn as the person\'s message and one agent row', () => {

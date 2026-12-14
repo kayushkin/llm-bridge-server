@@ -267,10 +267,10 @@ function sameMaterializedEntry(held: Entry, incoming: Entry): boolean {
  * whole model and rebuild the tail from the incoming page alone, which is the
  * "everything resets" bug.
  *
- * ⚠️ THE JOIN IS SHARED IDENTITY, NEVER NUMBERS. The stream and the page number
- * the same events in two different id spaces (SSE `id:` = llm-bridge-server's own
+ * Join by shared identity. Before the single session log, the stream and the page
+ * numbered events in two different id spaces (SSE `id:` = llm-bridge-server's own
  * rows; page eventId = log-store rows), so any numeric comparison across the
- * boundary is meaningless — an event-id join was tried first and kept every live
+ * boundary was meaningless — an event-id join was tried first and kept every live
  * entry beside its page copy, doubling the transcript. What the two paths truly
  * share is the canonical identifiers ON the events: `turnId`, `messageId`,
  * `tool_id`, `taskId`, the timestamp. Those are the join:
@@ -282,8 +282,8 @@ function sameMaterializedEntry(held: Entry, incoming: Entry): boolean {
  *    same subtype+correlator for task system events; same kind+subtype+second
  *    for id-less bookkeeping. Unreported live entries are kept — dropping them
  *    is the "everything resets" bug;
- *  - carve-out: a live `thinking` entry WITH TEXT is kept even when reported —
- *    the materialized copy is structurally unable to carry the text;
+ *  - only visible reasoning with text can replace live reasoning. Claude Code
+ *    can send empty blocks, while Devin stores the fragments themselves;
  *  - an OPTIMISTIC user row is superseded when the page reports the real prompt
  *    (client request id, else normalized text);
  *  - a page entry (`origin: 'page'`) not in this page is
@@ -315,6 +315,7 @@ export function mergeMaterializedPage(
 
   // --- Page indexes over the SHARED identifiers. ---
   const pageMessageUnits = new Set<string>(); // `${messageId}|${role}|${kind}`
+  const reasoningFragments = new Map<string, Entry[]>();
   const pageFiles = new Set<string>();
   const pageToolCalls = new Set<string>();
   const pageToolResults = new Set<string>();
@@ -334,7 +335,14 @@ export function mergeMaterializedPage(
     return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
   };
   for (const inc of Object.values(incoming.entries)) {
-    if (inc.messageId) pageMessageUnits.add(`${inc.messageId}|${inc.role}|${inc.kind}`);
+    if (inc.messageId && (inc.kind !== 'thinking' || (inc.text && !inc.duplicate))) {
+      pageMessageUnits.add(`${inc.messageId}|${inc.role}|${inc.kind}`);
+      if (inc.eventType === 'thinking') {
+        const fragments = reasoningFragments.get(inc.messageId) ?? [];
+        fragments.push(inc);
+        reasoningFragments.set(inc.messageId, fragments);
+      }
+    }
     if (inc.role === 'user' && inc.kind === 'text' && inc.text) {
       pageUserPrompts.add(userPromptKey(inc.turnId ?? '', inc.text));
     }
@@ -382,6 +390,7 @@ export function mergeMaterializedPage(
 
   // --- Partition the held entries. ---
   const keptHeldIds: string[] = [];
+  const coveredFragments = new Set<string>();
   const liveHeldIds = new Set<string>(); // survivors that were live-folded (or optimistic)
   for (const id of Object.keys(prior.model.entries)) {
     const held = prior.model.entries[id];
@@ -412,8 +421,22 @@ export function mergeMaterializedPage(
       keptHeldIds.push(id);
       continue;
     }
-    const reasoningCarveOut = held.kind === 'thinking' && !!held.text;
-    if (reasoningCarveOut || !pageReports(held)) {
+    // The single session log gives each fragment the same id on both paths.
+    // A page can catch only part of the live entry. Keep the whole entry until
+    // the page catches up and hide only the fragments it already contains.
+    if (held.eventType === 'thinking' && held.messageId && held.text) {
+      const fragments = reasoningFragments.get(held.messageId);
+      const folded = prior.entryEventIds.get(id);
+      if (fragments && folded && !fragments.some(e => e.eventId === held.eventId)) {
+        for (const fragment of fragments) {
+          if (folded.has(fragment.eventId)) coveredFragments.add(fragment.id);
+        }
+        keptHeldIds.push(id);
+        liveHeldIds.add(id);
+        continue;
+      }
+    }
+    if (!pageReports(held)) {
       keptHeldIds.push(id);
       liveHeldIds.add(id);
     }
@@ -424,7 +447,9 @@ export function mergeMaterializedPage(
   for (const id of Object.keys(incoming.entries)) {
     const inc = incoming.entries[id]!;
     const held = prior.model.entries[id];
-    entries[id] = held && sameMaterializedEntry(held, inc) ? held : stampedAsPage(inc);
+    entries[id] = coveredFragments.has(id)
+      ? { ...stampedAsPage(inc), duplicate: true, primary: false }
+      : held && sameMaterializedEntry(held, inc) ? held : stampedAsPage(inc);
   }
   for (const id of keptHeldIds) entries[id] = prior.model.entries[id]!;
 
@@ -857,6 +882,11 @@ function heldCopyExists(
     if (text === undefined) return true;
     if (ev.type === 'user_message') {
       if (normalizeText(e.text ?? '') === normalizeText(text)) return true;
+      continue;
+    }
+    // A new fragment can repeat a word or punctuation in the same message.
+    if (ev.type === 'thinking' && e.eventType === 'thinking' && e.origin === 'page') {
+      if (e.eventId === eventIdOf(ev)) return true;
       continue;
     }
     if (text === '' || (e.text ?? '').includes(text)) return true;

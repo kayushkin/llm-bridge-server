@@ -960,7 +960,7 @@ function userActorLabelOfTurn(turnEntries: (Entry | undefined)[]): string {
  *
  * An entry with NO messageId (legacy history, bookkeeping) falls back to its own entry
  * id — one row per entry, nothing invented. */
-function buildTurnItems(
+export function buildTurnItems(
   entries: Record<string, Entry>,
   entryIds: string[],
   /** Presentation hint: this turn is still producing. Decides only how the LAST,
@@ -1097,7 +1097,8 @@ function buildTurnItems(
       // answer block stays superseded and the result's own text is the prose.
       g.item.prose = text || resultText
     }
-    g.item.thinking = g.thinkings.join('\n\n')
+    // Devin stores one fragment per event. Only separate distinct messages below.
+    g.item.thinking = g.thinkings.join('')
   }
 
   // The still-OPEN last message of a streaming turn: text has arrived, but neither
