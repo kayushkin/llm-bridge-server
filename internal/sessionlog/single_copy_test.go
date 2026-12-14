@@ -454,21 +454,31 @@ func TestAStatusWhoseRowWriteFailsStoresNoEvent(t *testing.T) {
 	}
 }
 
-// A harness subagent is filed by the status write itself: into the Archive
-// folder when the state is one a session ends in, back out when it is seen
-// working again. No other session's folder moves with its state.
-func TestAStatusFilesAHarnessSubagentByItsState(t *testing.T) {
+// A harness subagent and a bridge-agent delegate are filed by the status write
+// itself: into the Archive folder when the state is one a session ends in,
+// back out when it is seen working again. No other session's folder moves
+// with its state: not a chat or a herald, whatever started it, not a run with
+// no manager, and not a run another service started under a manager.
+func TestAStatusFilesAHarnessSubagentOrABridgeAgentDelegateByItsState(t *testing.T) {
 	bridge, single, _ := newStores(t)
-	create := func(sessionID, controlledBy, folder string) {
+	create := func(session store.Session) {
 		t.Helper()
-		if err := bridge.CreateSession(&store.Session{SessionID: sessionID, Harness: msg.HarnessClaudeCode,
-			State: string(msg.SessionModelGenerating), ControlledBy: controlledBy, FolderName: folder}); err != nil {
+		session.Harness = msg.HarnessClaudeCode
+		session.State = string(msg.SessionModelGenerating)
+		if err := bridge.CreateSession(&session); err != nil {
 			t.Fatal(err)
 		}
 	}
-	create("br_subagent", msg.ControlledByHarness, "Subagents")
-	create("br_chat", "", "Work")
-	create("br_archived_chat", "", store.ArchiveFolder)
+	const bridgeAgentOrigin = "bridge-agent"
+	create(store.Session{SessionID: "br_subagent", ControlledBy: msg.ControlledByHarness, FolderName: "Subagents"})
+	create(store.Session{SessionID: "br_chat", Type: msg.SessionTypeInteractive, FolderName: "Work"})
+	create(store.Session{SessionID: "br_archived_chat", Type: msg.SessionTypeInteractive, FolderName: store.ArchiveFolder})
+	create(store.Session{SessionID: "br_delegate", ManagerSessionID: "br_chat", Type: msg.SessionTypeAutonomous, Origin: bridgeAgentOrigin, FolderName: "Runs"})
+	create(store.Session{SessionID: "br_run_with_no_manager", Type: msg.SessionTypeAutonomous, Origin: bridgeAgentOrigin, FolderName: "Runs"})
+	create(store.Session{SessionID: "br_worker_of_another_service", ManagerSessionID: "br_chat", Type: msg.SessionTypeAutonomous, Origin: "orchestrator", FolderName: "Runs"})
+	create(store.Session{SessionID: "br_chat_under_a_manager", ManagerSessionID: "br_chat", Type: msg.SessionTypeInteractive, Origin: bridgeAgentOrigin, FolderName: "Runs"})
+	create(store.Session{SessionID: "br_herald_under_a_manager", ManagerSessionID: "br_chat", Type: msg.SessionTypeHerald, Origin: bridgeAgentOrigin, FolderName: "Runs"})
+	create(store.Session{SessionID: "br_archived_worker_of_another_service", ManagerSessionID: "br_chat", Type: msg.SessionTypeAutonomous, Origin: "orchestrator", FolderName: store.ArchiveFolder})
 
 	folderAfter := func(sessionID string, state msg.SessionState) string {
 		t.Helper()
@@ -502,6 +512,18 @@ func TestAStatusFilesAHarnessSubagentByItsState(t *testing.T) {
 		{"br_chat", msg.SessionCompleted, "Work", "a chat's end files nothing"},
 		{"br_chat", msg.SessionAborted, "Work", "a stopped chat keeps its folder"},
 		{"br_archived_chat", msg.SessionModelGenerating, store.ArchiveFolder, "a chat is taken out of the archive by its reply, not by its state"},
+		{"br_delegate", msg.SessionToolRunning, "Runs", "a working delegate keeps its folder"},
+		{"br_delegate", msg.SessionIdle, "Runs", "a delegate whose turn ended may be sent to again"},
+		{"br_delegate", msg.SessionAborted, store.ArchiveFolder, "a delegate that was stopped is archived"},
+		{"br_delegate", msg.SessionModelGenerating, "", "one its manager sends to again leaves the archive"},
+		{"br_delegate", msg.SessionAwaitingUser, "", "waiting on a person moves nothing"},
+		{"br_delegate", msg.SessionCompleted, store.ArchiveFolder, "a delegate that completed is archived"},
+		{"br_delegate", msg.SessionError, store.ArchiveFolder, "one already archived stays"},
+		{"br_run_with_no_manager", msg.SessionCompleted, "Runs", "a run nobody manages is a row of its own"},
+		{"br_worker_of_another_service", msg.SessionCompleted, "Runs", "another service's worker keeps its folder"},
+		{"br_chat_under_a_manager", msg.SessionAborted, "Runs", "a chat keeps its folder, whatever started it"},
+		{"br_herald_under_a_manager", msg.SessionCompleted, "Runs", "a herald keeps its folder, whatever started it"},
+		{"br_archived_worker_of_another_service", msg.SessionModelGenerating, store.ArchiveFolder, "another service's worker is not taken out of the archive by its state"},
 	}
 	for _, step := range steps {
 		if folder := folderAfter(step.sessionID, step.state); folder != step.folder {

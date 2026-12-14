@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge/msg"
@@ -67,15 +68,16 @@ func SessionRowLockForStatus(bridgeID string) SessionLogStatement {
 // read it as the row's last real change. A row holding a status as of a later
 // event keeps it, so an older status never replaces a newer one.
 //
-// The same write files a harness subagent by the state it takes: into the
-// Archive folder when the state is one a session ends in, and out of it,
-// unfiled, when the state is an active one. See harnessSubagentFolderForState.
+// The same write files a harness subagent or a bridge-agent delegate by the
+// state it takes: into the Archive folder when the state is one a session ends
+// in, and out of it, unfiled, when the state is an active one. See
+// folderForStateOfHarnessSubagentOrBridgeAgentDelegate.
 func SessionStatusRowWrite(bridgeID string, status *msg.SessionStatus, touchUpdatedAt bool) (SessionLogStatement, error) {
 	data, err := json.Marshal(status)
 	if err != nil {
 		return SessionLogStatement{}, fmt.Errorf("marshal session status: %w", err)
 	}
-	set := `state = $1, status = $2, folder_name = ` + harnessSubagentFolderForState(status.State)
+	set := `state = $1, status = $2, folder_name = ` + folderForStateOfHarnessSubagentOrBridgeAgentDelegate(status.State)
 	arguments := []any{string(status.State), string(data), bridgeID, status.AsOf}
 	if touchUpdatedAt {
 		set += `, updated_at = $5`
@@ -95,36 +97,82 @@ func SessionStateEndsASession(state msg.SessionState) bool {
 	return state == msg.SessionCompleted || state == msg.SessionError || state == msg.SessionAborted
 }
 
-// harnessSubagentFolderForState is the SQL value a status write gives
-// folder_name. A harness subagent (controlled_by 'harness') runs inside its
-// parent's process and nobody can send to it, so once it ends it is of no more
-// use in a list of sessions: the write that records its end files it in the
-// Archive folder, in the same statement, so no reader sees one without the
-// other. If such a session is later seen working again, the write that says so
-// takes it back out, unfiled, as a reply does to an archived chat; hiding
-// archived sessions must never hide one that is running. Every other session,
-// and every other state, keeps its folder.
+// isHarnessSubagentOrBridgeAgentDelegate is the SQL condition, on a row of
+// sessions, for the two kinds of session a status write files by its state.
 //
-// ArchiveEndedHarnessSubagents files the ones that ended before this rule.
-func harnessSubagentFolderForState(state msg.SessionState) string {
-	harnessSubagent := `COALESCE(controlled_by, '') = '` + msg.ControlledByHarness + `'`
+// A harness subagent (controlled_by 'harness') runs inside its parent's
+// process, and nobody can send to it. A bridge-agent delegate is a run an
+// agent started under its own session with the bridge-agent command: a row
+// with a manager, of type autonomous, whose origin is the one the purpose
+// registry gives the delegate purpose. Either is listed under the session
+// that started it, and once it has ended it is of no more use there.
+//
+// Every other session is left out: a chat or a herald, whatever started it; a
+// run with no manager, which is a row of its own in a list of sessions; and a
+// run another service started under a manager, such as an orchestrator's
+// worker.
+var isHarnessSubagentOrBridgeAgentDelegate = `(` + isHarnessSubagent + ` OR ` + isBridgeAgentDelegate() + `)`
+
+const isHarnessSubagent = `COALESCE(controlled_by, '') = '` + msg.ControlledByHarness + `'`
+
+// isBridgeAgentDelegate builds the delegate half of
+// isHarnessSubagentOrBridgeAgentDelegate. The origin comes from the purpose
+// registry's delegate row, the one place that names what bridge-agent signs
+// its sessions with; a registry without it stops the process at start.
+func isBridgeAgentDelegate() string {
+	delegate, known := msg.LookupPurpose(msg.PurposeDelegate)
+	if !known || len(delegate.Origins) == 0 {
+		panic("store: the purpose registry names no origin for purpose " + msg.PurposeDelegate + ", so a bridge-agent delegate cannot be told from other sessions")
+	}
+	origins := make([]string, len(delegate.Origins))
+	for i, origin := range delegate.Origins {
+		origins[i] = sqlTextLiteral(origin)
+	}
+	return `(COALESCE(manager_session_id, '') <> '' AND COALESCE(type, '') = ` + sqlTextLiteral(string(msg.SessionTypeAutonomous)) +
+		` AND COALESCE(origin, '') IN (` + strings.Join(origins, `, `) + `))`
+}
+
+// sqlTextLiteral writes value, a name this program defines, as a SQL text
+// literal. It refuses one that could end the literal, since nothing here
+// escapes.
+func sqlTextLiteral(value string) string {
+	if value == "" || strings.ContainsAny(value, `'\`) {
+		panic(fmt.Sprintf("store: %q cannot be written into a statement as a text literal", value))
+	}
+	return `'` + value + `'`
+}
+
+// folderForStateOfHarnessSubagentOrBridgeAgentDelegate is the SQL value a
+// status write gives folder_name. The write that records the end of a harness
+// subagent or a bridge-agent delegate (isHarnessSubagentOrBridgeAgentDelegate)
+// files it in the Archive folder, in the same statement, so no reader sees one
+// without the other. If such a session is later seen working again, as a
+// subagent its parent runs again or a delegate its manager sends to again, the
+// write that says so takes it back out, unfiled, as a reply does to an
+// archived chat; hiding archived sessions must never hide one that is running.
+// Every other session, and every other state, keeps its folder.
+//
+// ArchiveEndedHarnessSubagentsAndBridgeAgentDelegates files the ones that
+// ended before this rule.
+func folderForStateOfHarnessSubagentOrBridgeAgentDelegate(state msg.SessionState) string {
 	switch {
 	case SessionStateEndsASession(state):
-		return `CASE WHEN ` + harnessSubagent + ` THEN '` + ArchiveFolder + `' ELSE folder_name END`
+		return `CASE WHEN ` + isHarnessSubagentOrBridgeAgentDelegate + ` THEN '` + ArchiveFolder + `' ELSE folder_name END`
 	case state.IsActive():
-		return `CASE WHEN ` + harnessSubagent + ` AND folder_name = '` + ArchiveFolder + `' THEN '' ELSE folder_name END`
+		return `CASE WHEN ` + isHarnessSubagentOrBridgeAgentDelegate + ` AND folder_name = '` + ArchiveFolder + `' THEN '' ELSE folder_name END`
 	default:
 		return `folder_name`
 	}
 }
 
-// ArchiveEndedHarnessSubagents files every harness subagent that has ended
-// and is not in the Archive folder into it, and answers their ids. A status
-// write does this for each subagent as it ends (SessionStatusRowWrite); this
-// is for the rows that ended before that rule, and it makes sure the Archive
-// folder is in the registry the status write cannot reach. updated_at stays,
-// as in ArchiveOld: filing is housekeeping, not activity.
-func (s *Store) ArchiveEndedHarnessSubagents() ([]string, error) {
+// ArchiveEndedHarnessSubagentsAndBridgeAgentDelegates files every harness
+// subagent and every bridge-agent delegate that has ended and is not in the
+// Archive folder into it, and answers their ids. A status write does this for
+// each one as it ends (SessionStatusRowWrite); this is for the rows that ended
+// before that rule, and it makes sure the Archive folder is in the registry
+// the status write cannot reach. updated_at stays, as in ArchiveOld: filing is
+// housekeeping, not activity.
+func (s *Store) ArchiveEndedHarnessSubagentsAndBridgeAgentDelegates() ([]string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -138,9 +186,9 @@ func (s *Store) ArchiveEndedHarnessSubagents() ([]string, error) {
 	}
 	rows, err := tx.Query(
 		`UPDATE sessions SET folder_name = $1
-		  WHERE COALESCE(controlled_by, '') = $2 AND folder_name != $1 AND state = ANY($3)
+		  WHERE `+isHarnessSubagentOrBridgeAgentDelegate+` AND folder_name != $1 AND state = ANY($2)
 		  RETURNING bridge_id`,
-		ArchiveFolder, msg.ControlledByHarness,
+		ArchiveFolder,
 		[]string{string(msg.SessionCompleted), string(msg.SessionError), string(msg.SessionAborted)},
 	)
 	if err != nil {
@@ -175,15 +223,16 @@ func RunnerSpawnAdvance(sessionID, spawnID string, sequence uint64) SessionLogSt
 }
 
 // GrantSessionLogWrites lets role, the session log's own, run the statements
-// above and nothing more: read a session's id, status, controller and folder
-// and write its state, status, folder and updated_at, and read and advance a
-// runner spawn's number. It runs on this module's writer, whose role owns the
+// above and nothing more: read a session's id and status, and the columns that
+// say whether its folder follows its state (its controller, manager, type and
+// origin, and the folder itself), write its state, status, folder and
+// updated_at, and read and advance a runner spawn's number. It runs on this module's writer, whose role owns the
 // tables. Every grant is idempotent, so every start runs it, after both
 // modules are migrated.
 func (s *Store) GrantSessionLogWrites(ctx context.Context, role string) error {
 	for _, statement := range []string{
 		`GRANT USAGE ON SCHEMA ` + ModuleSchema + ` TO ` + role,
-		`GRANT SELECT (bridge_id, status, controlled_by, folder_name), UPDATE (state, status, folder_name, updated_at) ON ` + ModuleSchema + `.sessions TO ` + role,
+		`GRANT SELECT (bridge_id, status, controlled_by, manager_session_id, type, origin, folder_name), UPDATE (state, status, folder_name, updated_at) ON ` + ModuleSchema + `.sessions TO ` + role,
 		`GRANT SELECT (session_id, spawn_id, last_sequence), UPDATE (last_sequence) ON ` + ModuleSchema + `.runner_spawns TO ` + role,
 	} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {

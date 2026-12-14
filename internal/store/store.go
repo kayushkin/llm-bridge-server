@@ -129,14 +129,15 @@ func New(writer, reader *sql.DB) (*Store, error) {
 		return nil, fmt.Errorf("mark linked subagents controlled_by=harness: %w", err)
 	}
 	// After the marking, which is what says a row is a harness subagent. A
-	// subagent is filed in Archive by the write that records its end; this
-	// files the ones that ended before that rule, and is a no-op after.
-	archived, err := s.ArchiveEndedHarnessSubagents()
+	// subagent or a bridge-agent delegate is filed in Archive by the write
+	// that records its end; this files the ones that ended before that rule,
+	// and is a no-op after.
+	archived, err := s.ArchiveEndedHarnessSubagentsAndBridgeAgentDelegates()
 	if err != nil {
-		return nil, fmt.Errorf("archive ended harness subagents: %w", err)
+		return nil, fmt.Errorf("archive ended harness subagents and bridge-agent delegates: %w", err)
 	}
 	if len(archived) > 0 {
-		log.Printf("[store] filed %d harness subagents that had ended into the %s folder", len(archived), ArchiveFolder)
+		log.Printf("[store] filed %d harness subagents and bridge-agent delegates that had ended into the %s folder", len(archived), ArchiveFolder)
 	}
 	return s, nil
 }

@@ -186,9 +186,10 @@ export function useSubagentSessions(
  *
  * ⚠️ Terminal state is NOT a usable secondary sort here. A delegate's turn ends in
  * `idle`, not `completed`, so "finished" and "never started" can be the same
- * value. (A harness subagent does end `completed`, `error` or `aborted`, and the
- * server files it in the Archive folder then, which is what the sidebar reads to
- * put it away.)
+ * value. (A harness subagent does end `completed`, `error` or `aborted`, and so
+ * does a bridge-agent delegate once the command stops it or the idle reaper ends
+ * it; the server files either in the Archive folder then, which is what the
+ * sidebar reads to put it away.)
  */
 export function compareSubagents(a: SessionSummary, b: SessionSummary): number {
   const aRunning = isRunningState(a.state);

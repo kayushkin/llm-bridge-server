@@ -142,10 +142,12 @@ module's writer connection, so the two commit together or not at all:
 The statements come from the core module (`store.SessionRowLockForStatus`,
 `store.SessionStatusRowWrite`, `store.RunnerSpawnAdvance`), which owns the tables,
 and this module's role may run them and nothing more: at every start the core module
-grants `session_log_module` `USAGE` on its schema, `SELECT (bridge_id, status)` and
-`UPDATE (state, status, updated_at)` on `sessions`, and `SELECT (session_id,
-spawn_id, last_sequence)` and `UPDATE (last_sequence)` on `runner_spawns`
-(`store.GrantSessionLogWrites`). Both modules must be in one Postgres database.
+grants `session_log_module` `USAGE` on its schema, `SELECT (bridge_id, status,
+controlled_by, manager_session_id, type, origin, folder_name)` and `UPDATE (state,
+status, folder_name, updated_at)` on `sessions`, and `SELECT (session_id, spawn_id,
+last_sequence)` and `UPDATE (last_sequence)` on `runner_spawns`
+(`store.GrantSessionLogWrites`). The status write reads the extra columns to file a
+harness subagent or a bridge-agent delegate in the Archive folder at its end. Both modules must be in one Postgres database.
 
 **Retries.** A write is retried with backoff for up to 30 s while Postgres restarts.
 Each status and runner entry still carries an idempotency key (a status's drawn per
