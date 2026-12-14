@@ -712,6 +712,9 @@
   color: color-mix(in srgb, var(--zine-ink) 70%, transparent);
 }
 [data-theme="zine"] [class*="subagentArchivedLine"]:hover { color: var(--zine-ink-dark); }
+/* an archived sub-agent's row is faded whole, so its name is not faded a second time
+   by the finished-session rule above */
+[data-theme="zine"] .bc-session-row-grid[class*="subagentRowArchived"] .bc-session-label { opacity: 1; }
 
 /* the filter chips: small ink-edged labels, the chosen ones filled pink */
 [data-theme="zine"] .bc-inst-filter-chips button {
