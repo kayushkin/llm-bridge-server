@@ -15,7 +15,7 @@ render of them; regenerate it with `internal/mail/generate-ts.sh`.
 | Record | Owner | How ticket mail refers to it |
 |---|---|---|
 | A message, its body, attachments, revisions, purge tombstones | this module (`local_messages` and its tables) | `account_id` and the message id; as a locator, `<account>:<id>` |
-| A card, its content, its links and events | issues | the card's id; a link is issues' `card_links` row of type `email` whose ref is the locator |
+| A ticket, its content, links and events | issues | `card_id` must name a ticket placed on a board. Ordinary cards cannot confer mail access, match threads, receive intake links or carry reply drafts. An `email` link names the message locator. |
 | A person, an administrator | principal-store | `principal_…` id |
 | Who may read, import or send | grant-store | relations on `mail_account` |
 | Who may view or change a card | issues, from its board grants | asked per call, never cached |
@@ -83,10 +83,11 @@ an administrator.
 `can_send_mail` is a grant-store relation on `mail_account`. It takes no `*`,
 holding none allows nothing, and it includes no right to read: a person who
 may send from an account and holds no `can_read_mail` still reads only the
-messages their cards link.
+messages their tickets link.
 
-A card the caller may not view answers 404 `ticket_card_not_found`, as a
-missing card does. A row or draft the caller may not read answers 404. Issues
+Every card in the table above is a ticket placed on a board. A card the caller
+may not view answers 404 `ticket_card_not_found`, as a missing card does, and
+so does an ordinary card, whatever the caller may do with it on its board. A row or draft the caller may not read answers 404. Issues
 not answering is 502 `ticket_owner_unavailable`; a refusal by issues is
 relayed with issues' own status and message as `ticket_owner_refused`.
 

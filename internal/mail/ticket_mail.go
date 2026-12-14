@@ -33,20 +33,20 @@ import (
 // Every method answers an error when issues could not answer; an error is
 // never "no card" or "may not".
 type Tickets interface {
-	// CardAccess says whether the principal may view and may edit the card.
+	// TicketAccess says whether the principal may view and may edit the ticket.
 	// A card that does not exist is neither. ErrPrincipalUnknown for a
 	// principal the owner does not know.
-	CardAccess(ctx context.Context, principalID, cardID string) (TicketCardAccess, error)
-	// CardExists reports whether the id names a card.
-	CardExists(ctx context.Context, cardID string) (bool, error)
-	// CardsLinkingMessage is the id of every card that links the message
+	TicketAccess(ctx context.Context, principalID, cardID string) (TicketCardAccess, error)
+	// TicketExists reports whether the id names a ticket on a board.
+	TicketExists(ctx context.Context, cardID string) (bool, error)
+	// TicketsLinkingMessage is the id of every ticket that links the message
 	// with this locator as an email, oldest link first.
-	CardsLinkingMessage(ctx context.Context, locator string) ([]string, error)
-	// LinkMessageToCard links the message to the card as an email, once: a
+	TicketsLinkingMessage(ctx context.Context, locator string) ([]string, error)
+	// LinkMessageToTicket links the message to the card as an email, once: a
 	// card that already links it answers that link with Created false and
 	// records nothing again. An answer of the owner's that refuses the link
 	// is a *TicketRefusal.
-	LinkMessageToCard(ctx context.Context, link TicketMessageLink) (TicketLinkReceipt, error)
+	LinkMessageToTicket(ctx context.Context, link TicketMessageLink) (TicketLinkReceipt, error)
 }
 
 // TicketCardAccess is what one principal may do with one card.
@@ -304,20 +304,20 @@ func (s *Server) requireTicketMail(w http.ResponseWriter) bool {
 
 // ─── Cards ──────────────────────────────────────────────────────────────
 
-// cardAccessOf asks issues what the caller may do with the card. The
+// ticketAccessOf asks issues what the caller may do with the card. The
 // internal service may do everything with a card that exists.
-func (s *Server) cardAccessOf(ctx context.Context, actor ticketMailActor, cardID string) (TicketCardAccess, *accessRefusal) {
+func (s *Server) ticketAccessOf(ctx context.Context, actor ticketMailActor, cardID string) (TicketCardAccess, *accessRefusal) {
 	if cardID == "" {
 		return TicketCardAccess{}, refusal(http.StatusBadRequest, errorCodeInvalidBody, "card_id is required")
 	}
 	if actor.isService() {
-		exists, err := s.tickets.CardExists(ctx, cardID)
+		exists, err := s.tickets.TicketExists(ctx, cardID)
 		if err != nil {
 			return TicketCardAccess{}, refusal(http.StatusBadGateway, errorCodeTicketOwnerUnavailable, "issues: %v", err)
 		}
 		return TicketCardAccess{MayView: exists, MayEdit: exists}, nil
 	}
-	access, err := s.tickets.CardAccess(ctx, actor.principalID, cardID)
+	access, err := s.tickets.TicketAccess(ctx, actor.principalID, cardID)
 	switch {
 	case errors.Is(err, ErrPrincipalUnknown):
 		return TicketCardAccess{}, refusal(http.StatusForbidden, errorCodePrincipalRefused, "issues does not know principal %s", actor.principalID)
@@ -328,10 +328,10 @@ func (s *Server) cardAccessOf(ctx context.Context, actor ticketMailActor, cardID
 	return access, nil
 }
 
-// requireCardView answers 404 for a card the caller may not view, the same
+// requireTicketView answers 404 for a card the caller may not view, the same
 // as for one that does not exist.
-func (s *Server) requireCardView(w http.ResponseWriter, r *http.Request, actor ticketMailActor, cardID string) bool {
-	access, refused := s.cardAccessOf(r.Context(), actor, cardID)
+func (s *Server) requireTicketView(w http.ResponseWriter, r *http.Request, actor ticketMailActor, cardID string) bool {
+	access, refused := s.ticketAccessOf(r.Context(), actor, cardID)
 	if refused != nil {
 		writeRefusal(w, refused)
 		return false
@@ -343,10 +343,10 @@ func (s *Server) requireCardView(w http.ResponseWriter, r *http.Request, actor t
 	return true
 }
 
-// requireCardEdit is requireCardView, and 403 for a card the caller may view
+// requireTicketEdit is requireTicketView, and 403 for a card the caller may view
 // and not change.
-func (s *Server) requireCardEdit(w http.ResponseWriter, r *http.Request, actor ticketMailActor, cardID string) bool {
-	access, refused := s.cardAccessOf(r.Context(), actor, cardID)
+func (s *Server) requireTicketEdit(w http.ResponseWriter, r *http.Request, actor ticketMailActor, cardID string) bool {
+	access, refused := s.ticketAccessOf(r.Context(), actor, cardID)
 	if refused != nil {
 		writeRefusal(w, refused)
 		return false

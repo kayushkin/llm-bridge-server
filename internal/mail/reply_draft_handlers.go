@@ -68,7 +68,7 @@ func (s *Server) replyDraftOfRequest(w http.ResponseWriter, r *http.Request, act
 		writeDraftError(w, err)
 		return ticketmail.ReplyDraft{}, false
 	}
-	access, refused := s.cardAccessOf(r.Context(), actor, draft.CardID)
+	access, refused := s.ticketAccessOf(r.Context(), actor, draft.CardID)
 	if refused != nil {
 		writeRefusal(w, refused)
 		return ticketmail.ReplyDraft{}, false
@@ -106,7 +106,7 @@ func (s *Server) localAccountOf(w http.ResponseWriter, accountID string) (*accou
 // requireCardLinksMessage refuses unless the card links the message now, as
 // issues says.
 func (s *Server) requireCardLinksMessage(w http.ResponseWriter, r *http.Request, cardID, locator string) bool {
-	cards, err := s.tickets.CardsLinkingMessage(r.Context(), locator)
+	cards, err := s.tickets.TicketsLinkingMessage(r.Context(), locator)
 	if err != nil {
 		writeTicketOwnerError(w, err)
 		return false
@@ -142,7 +142,7 @@ func (s *Server) handleCreateReplyDraft(w http.ResponseWriter, r *http.Request) 
 		writeCodedError(w, http.StatusBadRequest, errorCodeInvalidBody, errors.New("provenance_kind is at most 100 bytes and provenance_ref 200"))
 		return
 	}
-	if !s.requireCardEdit(w, r, actor, request.CardID) {
+	if !s.requireTicketEdit(w, r, actor, request.CardID) {
 		return
 	}
 	if _, ok := s.localAccountOf(w, request.AccountID); !ok {
@@ -181,7 +181,7 @@ func (s *Server) handleListReplyDrafts(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := actorOf(r)
 	cardID := r.URL.Query().Get("card_id")
-	if !s.requireCardView(w, r, actor, cardID) {
+	if !s.requireTicketView(w, r, actor, cardID) {
 		return
 	}
 	drafts, err := s.ticketMail.ReplyDraftsOfCard(r.Context(), cardID)

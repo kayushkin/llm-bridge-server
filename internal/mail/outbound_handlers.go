@@ -111,7 +111,7 @@ func (s *Server) linkSentCopy(ctx context.Context, outbound ticketmail.OutboundM
 	if outbound.SentAt != nil {
 		link.OccurredAt = *outbound.SentAt
 	}
-	receipt, err := s.tickets.LinkMessageToCard(ctx, link)
+	receipt, err := s.tickets.LinkMessageToTicket(ctx, link)
 	if err != nil {
 		return s.ticketMail.RecordCardLink(ctx, outbound.ID, ticketmail.LinkFailed, "", "the reply was sent, and issues did not link its copy to the card: "+err.Error())
 	}
@@ -143,7 +143,7 @@ func (s *Server) outboundOfRequest(w http.ResponseWriter, r *http.Request, actor
 		writeOutboundError(w, err)
 		return ticketmail.OutboundMessage{}, false
 	}
-	access, refused := s.cardAccessOf(r.Context(), actor, outbound.CardID)
+	access, refused := s.ticketAccessOf(r.Context(), actor, outbound.CardID)
 	if refused != nil {
 		writeRefusal(w, refused)
 		return ticketmail.OutboundMessage{}, false
@@ -179,7 +179,7 @@ func (s *Server) handleListOutbound(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	filter := ticketmail.OutboundFilter{State: query.Get("state"), CardID: query.Get("card_id"), AccountID: query.Get("account"), DraftID: query.Get("draft_id")}
 	if !actor.isService() && !actor.access.administrator || filter.CardID != "" {
-		if !s.requireCardView(w, r, actor, filter.CardID) {
+		if !s.requireTicketView(w, r, actor, filter.CardID) {
 			return
 		}
 	}

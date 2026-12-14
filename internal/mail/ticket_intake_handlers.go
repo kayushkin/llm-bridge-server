@@ -54,8 +54,8 @@ const maxThreadMessagesChecked = 200
 // takes it for a link whose request died, and asks issues again.
 const intakeSettleDelayDefault = time.Minute
 
-func (s *Server) cardsLinkingMessage(ctx context.Context, locator string) ([]string, error) {
-	cards, err := s.tickets.CardsLinkingMessage(ctx, locator)
+func (s *Server) ticketsLinkingMessage(ctx context.Context, locator string) ([]string, error) {
+	cards, err := s.tickets.TicketsLinkingMessage(ctx, locator)
 	if err != nil {
 		return nil, &ticketOwnerError{err: err}
 	}
@@ -73,7 +73,7 @@ func (s *Server) candidatesThroughMessages(ctx context.Context, self string, mes
 		if message.Locator == self {
 			continue
 		}
-		cards, err := s.cardsLinkingMessage(ctx, message.Locator)
+		cards, err := s.ticketsLinkingMessage(ctx, message.Locator)
 		if err != nil {
 			return nil, err
 		}
@@ -202,7 +202,7 @@ func (s *Server) finishIntakeLink(ctx context.Context, linking ticketmail.Intake
 	if linking.DecidedByKind == ticketmail.DecidedByPerson {
 		link.ByPrincipalID = linking.DecidedByPrincipalID
 	}
-	receipt, linkErr := s.tickets.LinkMessageToCard(ctx, link)
+	receipt, linkErr := s.tickets.LinkMessageToTicket(ctx, link)
 	if linkErr != nil {
 		abandoned, err := s.ticketMail.AbandonLinking(ctx, linking, ticketmail.PendingOwnerUnavailable, linkErr.Error())
 		if err != nil {
@@ -256,7 +256,7 @@ func (s *Server) decidePendingMessage(ctx context.Context, pending ticketmail.In
 	if err != nil {
 		return ticketmail.IntakeMessage{}, "", err
 	}
-	existing, err := s.cardsLinkingMessage(ctx, pending.Locator)
+	existing, err := s.ticketsLinkingMessage(ctx, pending.Locator)
 	if err != nil {
 		return ownerDown(err)
 	}
@@ -280,7 +280,7 @@ func (s *Server) decidePendingMessage(ctx context.Context, pending ticketmail.In
 				if cardID != ownOutbound.CardID {
 					continue
 				}
-				receipt, err := s.tickets.LinkMessageToCard(ctx, TicketMessageLink{CardID: cardID, Locator: pending.Locator,
+				receipt, err := s.tickets.LinkMessageToTicket(ctx, TicketMessageLink{CardID: cardID, Locator: pending.Locator,
 					Sent: identity.FolderID == sentFolderID, OccurredAt: identity.Date, Actor: "mail-intake"})
 				if err != nil {
 					return ownerDown(&ticketOwnerError{err: err})
@@ -617,7 +617,7 @@ func (s *Server) handleGetTicketIntake(w http.ResponseWriter, r *http.Request) {
 		for _, candidate := range tier {
 			visible, asked := mayView[candidate.CardID]
 			if !asked {
-				access, refused := s.cardAccessOf(r.Context(), actor, candidate.CardID)
+				access, refused := s.ticketAccessOf(r.Context(), actor, candidate.CardID)
 				if refused != nil {
 					writeRefusal(w, refused)
 					return
@@ -662,7 +662,7 @@ func (s *Server) handleLinkTicketIntake(w http.ResponseWriter, r *http.Request) 
 	if !decodeStrictJSON(w, r, &request) {
 		return
 	}
-	if !s.requireCardEdit(w, r, actor, request.CardID) {
+	if !s.requireTicketEdit(w, r, actor, request.CardID) {
 		return
 	}
 	identity, err := s.ticketMail.MessageIdentity(r.Context(), message.AccountID, message.MessageID)
@@ -794,7 +794,7 @@ func (s *Server) handleTicketIntakeDrift(w http.ResponseWriter, r *http.Request)
 	}
 	drift := []ticketmail.IntakeDrift{}
 	for _, row := range linked {
-		cards, err := s.tickets.CardsLinkingMessage(r.Context(), row.Locator)
+		cards, err := s.tickets.TicketsLinkingMessage(r.Context(), row.Locator)
 		if err != nil {
 			writeTicketOwnerError(w, err)
 			return

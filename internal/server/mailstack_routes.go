@@ -190,13 +190,8 @@ func (d mailstackPeopleDirectory) MessagesVisibleThroughTickets(ctx context.Cont
 	if handlers == nil || handlers.api == nil {
 		return nil, fmt.Errorf("%w, so no ticket can show a message", errKanbanStoreOff)
 	}
-	return handlers.api.EntitiesVisibleToPrincipal(principalID, mailstackEmailEntityType, locators)
+	return handlers.api.MessagesVisibleThroughTickets(principalID, locators)
 }
-
-// mailstackEmailEntityType is the kanban entity type a card links a message
-// by, its ref the message's locator "<account_id>:<id>": reference-store's
-// email type.
-const mailstackEmailEntityType = "email"
 
 // MailstackTicketMailSwitches are the three stored settings that turn on
 // mail that belongs to tickets, each read at the time of use.
@@ -221,12 +216,12 @@ func (t mailstackTickets) issues() (*issuesapi.API, error) {
 	return handlers.api, nil
 }
 
-func (t mailstackTickets) CardAccess(ctx context.Context, principalID, cardID string) (mail.TicketCardAccess, error) {
+func (t mailstackTickets) TicketAccess(ctx context.Context, principalID, cardID string) (mail.TicketCardAccess, error) {
 	issues, err := t.issues()
 	if err != nil {
 		return mail.TicketCardAccess{}, err
 	}
-	mayView, mayEdit, err := issues.CardAccessOfPrincipal(principalID, cardID)
+	mayView, mayEdit, err := issues.TicketAccessOfPrincipal(principalID, cardID)
 	if errors.Is(err, issuesapi.ErrPrincipalRefused) {
 		return mail.TicketCardAccess{}, fmt.Errorf("%w: %v", mail.ErrPrincipalUnknown, err)
 	}
@@ -236,23 +231,23 @@ func (t mailstackTickets) CardAccess(ctx context.Context, principalID, cardID st
 	return mail.TicketCardAccess{MayView: mayView, MayEdit: mayEdit}, nil
 }
 
-func (t mailstackTickets) CardExists(ctx context.Context, cardID string) (bool, error) {
+func (t mailstackTickets) TicketExists(ctx context.Context, cardID string) (bool, error) {
 	issues, err := t.issues()
 	if err != nil {
 		return false, err
 	}
-	return issues.CardIsOnABoard(cardID)
+	return issues.TicketIsOnABoard(cardID)
 }
 
-func (t mailstackTickets) CardsLinkingMessage(ctx context.Context, locator string) ([]string, error) {
+func (t mailstackTickets) TicketsLinkingMessage(ctx context.Context, locator string) ([]string, error) {
 	issues, err := t.issues()
 	if err != nil {
 		return nil, err
 	}
-	return issues.CardsLinkingEntity(mailstackEmailEntityType, locator)
+	return issues.TicketsLinkingMessage(locator)
 }
 
-func (t mailstackTickets) LinkMessageToCard(ctx context.Context, link mail.TicketMessageLink) (mail.TicketLinkReceipt, error) {
+func (t mailstackTickets) LinkMessageToTicket(ctx context.Context, link mail.TicketMessageLink) (mail.TicketLinkReceipt, error) {
 	issues, err := t.issues()
 	if err != nil {
 		return mail.TicketLinkReceipt{}, err
@@ -261,7 +256,7 @@ func (t mailstackTickets) LinkMessageToCard(ctx context.Context, link mail.Ticke
 	if link.ByPrincipalID != "" {
 		caller = issuesapi.Caller{PrincipalID: link.ByPrincipalID}
 	}
-	created, wasCreated, err := issues.LinkMailMessageToCard(caller, link.CardID, issuesapi.MailMessageLink{
+	created, wasCreated, err := issues.LinkMailMessageToTicket(caller, link.CardID, issuesapi.MailMessageLink{
 		Locator: link.Locator, Sent: link.Sent, OccurredAt: link.OccurredAt, Actor: link.Actor})
 	var refused *issuesapi.Refusal
 	if errors.As(err, &refused) && refused.Status < http.StatusInternalServerError {

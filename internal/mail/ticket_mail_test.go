@@ -45,7 +45,7 @@ func (f *fakeTickets) set(change func()) {
 	change()
 }
 
-func (f *fakeTickets) CardAccess(ctx context.Context, principalID, cardID string) (TicketCardAccess, error) {
+func (f *fakeTickets) TicketAccess(ctx context.Context, principalID, cardID string) (TicketCardAccess, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down {
@@ -55,7 +55,7 @@ func (f *fakeTickets) CardAccess(ctx context.Context, principalID, cardID string
 	return TicketCardAccess{MayView: level != "", MayEdit: level == "edit"}, nil
 }
 
-func (f *fakeTickets) CardExists(ctx context.Context, cardID string) (bool, error) {
+func (f *fakeTickets) TicketExists(ctx context.Context, cardID string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down {
@@ -65,7 +65,7 @@ func (f *fakeTickets) CardExists(ctx context.Context, cardID string) (bool, erro
 	return exists, nil
 }
 
-func (f *fakeTickets) CardsLinkingMessage(ctx context.Context, locator string) ([]string, error) {
+func (f *fakeTickets) TicketsLinkingMessage(ctx context.Context, locator string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down {
@@ -80,7 +80,7 @@ func (f *fakeTickets) CardsLinkingMessage(ctx context.Context, locator string) (
 	return cards, nil
 }
 
-func (f *fakeTickets) LinkMessageToCard(ctx context.Context, link TicketMessageLink) (TicketLinkReceipt, error) {
+func (f *fakeTickets) LinkMessageToTicket(ctx context.Context, link TicketMessageLink) (TicketLinkReceipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.linkCalls++

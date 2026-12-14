@@ -346,6 +346,20 @@ type MailMessageLink struct {
 // none the principal may view, is neither. A principal principal-store does
 // not know or has disabled wraps ErrPrincipalRefused.
 func (a *API) CardAccessOfPrincipal(principalID, cardID string) (mayView, mayEdit bool, err error) {
+	return a.accessOfPrincipalThroughBoards(principalID, cardID, a.boardIDsOfCard)
+}
+
+// TicketAccessOfPrincipal is CardAccessOfPrincipal for the mail module, which
+// a card opens only while it is a ticket: an ordinary card is neither, whatever
+// its boards allow the principal.
+func (a *API) TicketAccessOfPrincipal(principalID, cardID string) (mayView, mayEdit bool, err error) {
+	return a.accessOfPrincipalThroughBoards(principalID, cardID, a.ticketBoardIDs)
+}
+
+// accessOfPrincipalThroughBoards decides view and edit from the boards
+// boardIDsOf answers for the card. No board is neither, for an administrator
+// too.
+func (a *API) accessOfPrincipalThroughBoards(principalID, cardID string, boardIDsOf func(cardID string) ([]string, error)) (mayView, mayEdit bool, err error) {
 	if a.principalEnforcement == nil {
 		return false, false, errors.New("kanban-store has no grant-store configured, so no principal's access can be read")
 	}
@@ -356,7 +370,7 @@ func (a *API) CardAccessOfPrincipal(principalID, cardID string) (mayView, mayEdi
 		}
 		return false, false, errors.New(refusal.Message)
 	}
-	boardIDs, err := a.boardIDsOfCard(cardID)
+	boardIDs, err := boardIDsOf(cardID)
 	if err != nil {
 		return false, false, fmt.Errorf("kanban-store: the boards of card %s: %w", cardID, err)
 	}
@@ -370,36 +384,41 @@ func (a *API) CardAccessOfPrincipal(principalID, cardID string) (mayView, mayEdi
 	return level >= BoardAccessView, level >= BoardAccessEdit, nil
 }
 
-// CardIsOnABoard reports whether the id names a card: an issue placed on at
-// least one board.
-func (a *API) CardIsOnABoard(cardID string) (bool, error) {
-	boardIDs, err := a.boardIDsOfCard(cardID)
+// ticketBoardIDs lists the boards a ticket is placed on. An ordinary card,
+// and an id that names no card, has none.
+func (a *API) ticketBoardIDs(cardID string) ([]string, error) {
+	_, err := a.store.GetTicket(cardID)
+	if errors.Is(err, db.ErrNotFound) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return a.boardIDsOfCard(cardID)
+}
+
+// TicketIsOnABoard reports whether the id names a ticket placed on at least
+// one board. An ordinary card on a board is not one.
+func (a *API) TicketIsOnABoard(cardID string) (bool, error) {
+	boardIDs, err := a.ticketBoardIDs(cardID)
 	if err != nil {
 		return false, fmt.Errorf("kanban-store: the boards of card %s: %w", cardID, err)
 	}
 	return len(boardIDs) > 0, nil
 }
 
-// CardsLinkingEntity is the id of every card that links the entity, oldest
-// link first, whoever may see them. It is for a module of this server that
-// decides by ids and shows nobody the cards.
-func (a *API) CardsLinkingEntity(entityType, entityRef string) ([]string, error) {
-	linked, err := a.store.ListCardsByEntity(entityType, entityRef)
-	if err != nil {
-		return nil, fmt.Errorf("kanban-store: the cards linking %s %s: %w", entityType, entityRef, err)
-	}
-	ids := make([]string, 0, len(linked))
-	for _, card := range linked {
-		ids = append(ids, card.CardID)
-	}
-	return ids, nil
+// TicketsLinkingMessage is the id of every ticket placed on a board that links
+// the message, oldest link first, whoever may see them. It is for the mail
+// module, which decides by ids and shows nobody the tickets.
+func (a *API) TicketsLinkingMessage(locator string) ([]string, error) {
+	return a.store.TicketsLinkingEntity(mailMessageEntityType, locator)
 }
 
-// LinkMailMessageToCard links a message to a card as an email entity, once:
+// LinkMailMessageToTicket links a message to a ticket as an email entity, once:
 // a card that already links it is answered with that link and created false,
 // and nothing joins the timeline a second time. The caller needs edit on the
 // card, as POST /cards/{id}/links does.
-func (a *API) LinkMailMessageToCard(caller Caller, cardID string, link MailMessageLink) (*model.CardLink, bool, error) {
+func (a *API) LinkMailMessageToTicket(caller Caller, cardID string, link MailMessageLink) (*model.CardLink, bool, error) {
 	access, err := a.authorizeCall(caller, a.calledOnCard(cardID, BoardAccessEdit, "POST /cards/"+cardID+"/links"))
 	if err != nil {
 		return nil, false, err
@@ -407,7 +426,7 @@ func (a *API) LinkMailMessageToCard(caller Caller, cardID string, link MailMessa
 	if link.Locator == "" {
 		return nil, false, &Refusal{Status: http.StatusBadRequest, Message: "a mail link needs the message's locator"}
 	}
-	onBoard, err := a.CardIsOnABoard(cardID)
+	onBoard, err := a.TicketIsOnABoard(cardID)
 	if err != nil {
 		return nil, false, &Refusal{Status: http.StatusInternalServerError, Message: err.Error()}
 	}

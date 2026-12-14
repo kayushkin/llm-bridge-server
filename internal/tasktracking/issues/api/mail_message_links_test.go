@@ -14,9 +14,14 @@ import (
 // The mail module asks these in Go: what a person may do with a card, which
 // cards link a message, and for a message to be linked once.
 
-func TestCardAccessOfPrincipalFollowsTheBoardRules(t *testing.T) {
+func TestTicketAccessOfPrincipalFollowsTheBoardRules(t *testing.T) {
 	issues, grants, _ := setupAPIWithPrincipalEnforcement(t)
-	f := buildTwoBoards(t, callerFromTestHeaders(issues.Handler()), grants)
+	h := callerFromTestHeaders(issues.Handler())
+	f := buildTwoBoards(t, h, grants)
+	for _, id := range []string{f.supportCardID, f.sharedCardID, f.financeCardID} {
+		mustStatus(t, requestAs(t, h, asService, "PUT", "/cards/"+id+"/ticket",
+			model.TicketWriteRequest{RequesterPrincipalID: requesterContact, Channel: "email"}), 200, "make ticket")
+	}
 
 	for name, attempt := range map[string]struct {
 		principalID, cardID string
@@ -30,28 +35,74 @@ func TestCardAccessOfPrincipalFollowsTheBoardRules(t *testing.T) {
 		"a card that does not exist":                      {alice, "00000000-0000-4000-8000-000000000000", false, false},
 		"an administrator, of a card that does not exist": {deploymentAdministrator, "00000000-0000-4000-8000-000000000000", false, false},
 	} {
-		mayView, mayEdit, err := issues.CardAccessOfPrincipal(attempt.principalID, attempt.cardID)
+		mayView, mayEdit, err := issues.TicketAccessOfPrincipal(attempt.principalID, attempt.cardID)
 		if err != nil || mayView != attempt.mayView || mayEdit != attempt.mayEdit {
 			t.Errorf("%s: view %v, edit %v, %v; want view %v, edit %v", name, mayView, mayEdit, err, attempt.mayView, attempt.mayEdit)
 		}
 	}
-	if _, _, err := issues.CardAccessOfPrincipal("principal_999999", f.supportCardID); !errors.Is(err, api.ErrPrincipalRefused) {
+	if _, _, err := issues.TicketAccessOfPrincipal("principal_999999", f.supportCardID); !errors.Is(err, api.ErrPrincipalRefused) {
 		t.Fatalf("a principal principal-store does not know: %v, want ErrPrincipalRefused", err)
 	}
-	if _, _, err := issues.CardAccessOfPrincipal(disabledPrincipal, f.supportCardID); !errors.Is(err, api.ErrPrincipalRefused) {
+	if _, _, err := issues.TicketAccessOfPrincipal(disabledPrincipal, f.supportCardID); !errors.Is(err, api.ErrPrincipalRefused) {
 		t.Fatalf("a disabled principal: %v, want ErrPrincipalRefused", err)
 	}
 	for cardID, want := range map[string]bool{f.supportCardID: true, "00000000-0000-4000-8000-000000000000": false} {
-		if onBoard, err := issues.CardIsOnABoard(cardID); err != nil || onBoard != want {
-			t.Errorf("CardIsOnABoard(%s) = %v, %v; want %v", cardID, onBoard, err, want)
+		if onBoard, err := issues.TicketIsOnABoard(cardID); err != nil || onBoard != want {
+			t.Errorf("TicketIsOnABoard(%s) = %v, %v; want %v", cardID, onBoard, err, want)
 		}
 	}
 }
 
-func TestAMailMessageIsLinkedToACardOnce(t *testing.T) {
+func TestTicketMailIgnoresOrdinaryCardsEvenWithLinks(t *testing.T) {
+	issues, grants, store := setupAPIWithPrincipalEnforcement(t)
+	h := callerFromTestHeaders(issues.Handler())
+	f := buildTwoBoards(t, h, grants)
+	const locator = "desk:message-1"
+	if _, err := store.CreateCardLink(f.supportCardID, &model.CreateCardLinkRequest{EntityType: "email", EntityRef: locator}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{false, true, false} {
+		visible, err := issues.MessagesVisibleThroughTickets(alice, []string{locator})
+		if err != nil || len(visible) != 1 || visible[0] != want {
+			t.Fatalf("visibility %v, %v; want %v", visible, err, want)
+		}
+		linked, err := issues.TicketsLinkingMessage(locator)
+		if err != nil || (len(linked) == 1) != want {
+			t.Fatalf("matching tickets %v, %v; want match %v", linked, err, want)
+		}
+		if linked == nil {
+			t.Fatal("no ticket linking a message is an empty list, which mail writes out as JSON, and it was nil")
+		}
+		if want {
+			if err := store.DeleteTicket(f.supportCardID); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if view, edit, err := issues.TicketAccessOfPrincipal(alice, f.supportCardID); err != nil || view || edit {
+			t.Fatalf("ordinary card allowed access: %v, %v, %v", view, edit, err)
+		}
+		// Only mail needs a ticket. A caller that asks about cards, as work
+		// requests do, still gets the board's answer for an ordinary card.
+		if view, edit, err := issues.CardAccessOfPrincipal(alice, f.supportCardID); err != nil || !view || !edit {
+			t.Fatalf("an editor's access to an ordinary card: view %v, edit %v, %v", view, edit, err)
+		}
+		_, _, err = issues.LinkMailMessageToTicket(api.Caller{InternalService: true}, f.supportCardID, api.MailMessageLink{Locator: locator})
+		var refused *api.Refusal
+		if !errors.As(err, &refused) || refused.Status != http.StatusNotFound {
+			t.Fatalf("ordinary card accepted as a ticket: %v", err)
+		}
+		mustStatus(t, requestAs(t, h, asService, "PUT", "/cards/"+f.supportCardID+"/ticket",
+			model.TicketWriteRequest{RequesterPrincipalID: requesterContact, Channel: "email"}), 200, "make ticket")
+	}
+}
+
+func TestAMailMessageIsLinkedToATicketOnce(t *testing.T) {
 	issues, grants, _ := setupAPIWithPrincipalEnforcement(t)
 	h := callerFromTestHeaders(issues.Handler())
 	f := buildTwoBoards(t, h, grants)
+	mustStatus(t, requestAs(t, h, asService, "PUT", "/cards/"+f.supportCardID+"/ticket",
+		model.TicketWriteRequest{RequesterPrincipalID: requesterContact, Channel: "email"}), 200, "make ticket")
 	received := time.Date(2026, 10, 19, 8, 0, 0, 0, time.UTC)
 	eventsOf := func(cardID string, kind model.EventKind) []model.CardEvent {
 		t.Helper()
@@ -65,7 +116,7 @@ func TestAMailMessageIsLinkedToACardOnce(t *testing.T) {
 		return found
 	}
 
-	link, created, err := issues.LinkMailMessageToCard(api.Caller{PrincipalID: alice}, f.supportCardID,
+	link, created, err := issues.LinkMailMessageToTicket(api.Caller{PrincipalID: alice}, f.supportCardID,
 		api.MailMessageLink{Locator: "desk:message-1", OccurredAt: received, Actor: "ignored for a person"})
 	if err != nil || !created || link.EntityType != "email" || link.EntityRef != "desk:message-1" {
 		t.Fatalf("the first link: %+v, created %v, %v", link, created, err)
@@ -73,7 +124,7 @@ func TestAMailMessageIsLinkedToACardOnce(t *testing.T) {
 	// Asked again, by anyone who may, it answers the same link and the
 	// timeline does not grow.
 	for _, caller := range []api.Caller{{PrincipalID: alice}, {InternalService: true}, {PrincipalID: deploymentAdministrator}} {
-		again, created, err := issues.LinkMailMessageToCard(caller, f.supportCardID, api.MailMessageLink{Locator: "desk:message-1", OccurredAt: received})
+		again, created, err := issues.LinkMailMessageToTicket(caller, f.supportCardID, api.MailMessageLink{Locator: "desk:message-1", OccurredAt: received})
 		if err != nil || created || again.ID != link.ID {
 			t.Fatalf("the link asked again by %+v: %+v, created %v, %v", caller, again, created, err)
 		}
@@ -92,7 +143,7 @@ func TestAMailMessageIsLinkedToACardOnce(t *testing.T) {
 
 	// A reply of ours going out is its own kind of event, which pauses the
 	// clock, and the module that links it names who authorized it.
-	sent, created, err := issues.LinkMailMessageToCard(api.Caller{InternalService: true}, f.supportCardID,
+	sent, created, err := issues.LinkMailMessageToTicket(api.Caller{InternalService: true}, f.supportCardID,
 		api.MailMessageLink{Locator: "desk:message-2", Sent: true, OccurredAt: received.Add(time.Hour), Actor: alice})
 	if err != nil || !created || sent.ID == link.ID {
 		t.Fatalf("the link of a sent message: %+v, created %v, %v", sent, created, err)
@@ -102,11 +153,11 @@ func TestAMailMessageIsLinkedToACardOnce(t *testing.T) {
 		t.Fatalf("the replies on the timeline: %+v", replies)
 	}
 
-	cards, err := issues.CardsLinkingEntity("email", "desk:message-1")
+	cards, err := issues.TicketsLinkingMessage("desk:message-1")
 	if err != nil || len(cards) != 1 || cards[0] != f.supportCardID {
 		t.Fatalf("the cards linking the message: %v, %v", cards, err)
 	}
-	if cards, err := issues.CardsLinkingEntity("email", "desk:nobody-linked-this"); err != nil || len(cards) != 0 {
+	if cards, err := issues.TicketsLinkingMessage("desk:nobody-linked-this"); err != nil || len(cards) != 0 {
 		t.Fatalf("the cards linking an unlinked message: %v, %v", cards, err)
 	}
 
@@ -124,13 +175,13 @@ func TestAMailMessageIsLinkedToACardOnce(t *testing.T) {
 		"a card that does not exist":    {api.Caller{InternalService: true}, "00000000-0000-4000-8000-000000000000", api.MailMessageLink{Locator: "desk:message-3"}, http.StatusNotFound},
 		"a caller that names no caller": {api.Caller{}, f.supportCardID, api.MailMessageLink{Locator: "desk:message-3"}, http.StatusUnauthorized},
 	} {
-		_, created, err := issues.LinkMailMessageToCard(attempt.caller, attempt.cardID, attempt.link)
+		_, created, err := issues.LinkMailMessageToTicket(attempt.caller, attempt.cardID, attempt.link)
 		var refused *api.Refusal
 		if !errors.As(err, &refused) || refused.Status != attempt.status || created {
 			t.Errorf("%s: created %v, %v; want a refusal with status %d", name, created, err, attempt.status)
 		}
 	}
-	if cards, _ := issues.CardsLinkingEntity("email", "desk:message-3"); len(cards) != 0 {
+	if cards, _ := issues.TicketsLinkingMessage("desk:message-3"); len(cards) != 0 {
 		t.Fatalf("a refused link was made: %v", cards)
 	}
 }

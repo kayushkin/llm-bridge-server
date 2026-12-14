@@ -82,6 +82,31 @@ func (s *Store) GetTicket(cardID string) (*model.Ticket, error) {
 	return ticket, nil
 }
 
+// TicketsLinkingEntity is the id of every ticket placed on a board that links
+// the entity, oldest link first. It leaves out ordinary cards and tickets on
+// no board, whose links outlive the ticket. No ticket is an empty list, never
+// nil: the mail module's drift report writes it out as JSON.
+func (s *Store) TicketsLinkingEntity(entityType, ref string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT l.card_id FROM card_links l
+		JOIN tickets t ON t.card_id = l.card_id
+		WHERE l.entity_type = ? AND l.entity_ref = ?
+		AND EXISTS (SELECT 1 FROM placements p WHERE p.card_id = l.card_id)
+		GROUP BY l.card_id ORDER BY MIN(l.created_at), l.card_id`, entityType, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // DeleteTicket makes a card an ordinary card again. Missing is ErrNotFound
 // rather than a silent success: a caller deleting a ticket that is not there
 // has the wrong card id, and should hear so.

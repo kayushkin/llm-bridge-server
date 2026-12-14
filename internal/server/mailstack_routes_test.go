@@ -80,6 +80,11 @@ func newMailstackTestServerSendingThrough(t *testing.T, transport mail.OutboundT
 		t.Fatal(err)
 	}
 	test.linkedMessageID, test.unlinkedMessageID = outcomes[0].ID, outcomes[1].ID
+	for _, id := range []string{test.seenCardID, test.unseenCardID} {
+		if _, err := test.kanban.UpsertTicket(id, "principal_000001", model.TicketChannelEmail, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := test.kanban.CreateCardLink(test.seenCardID, &model.CreateCardLinkRequest{EntityType: "email", EntityRef: "desk:" + test.linkedMessageID}); err != nil {
 		t.Fatalf("link the first message to the member's card: %v", err)
 	}
@@ -177,6 +182,23 @@ func TestMailstackNarrowsAMemberToItsTicketsAndItsGrants(t *testing.T) {
 	// Reading is not importing.
 	if response := test.call(t, callerMemberWithLoginCookie, "GET", "/mail/api/accounts/desk/import-sources", ""); response.Code != http.StatusForbidden {
 		t.Errorf("import sources with can_read_mail only = %d %s, want 403", response.Code, response.Body)
+	}
+}
+
+// A card shows a member a message only while it is a ticket. The same link, on
+// the same board the member may view, shows nothing once the card is an
+// ordinary card again.
+func TestMailstackShowsAMemberNothingThroughAnOrdinaryCard(t *testing.T) {
+	test := newMailstackTestServer(t)
+	path := test.metadataPath(test.linkedMessageID)
+	if response := test.call(t, callerMemberWithLoginCookie, "GET", path, ""); response.Code != http.StatusOK {
+		t.Fatalf("through a ticket: GET %s = %d %s, want 200", path, response.Code, response.Body)
+	}
+	if err := test.kanban.DeleteTicket(test.seenCardID); err != nil {
+		t.Fatal(err)
+	}
+	if response := test.call(t, callerMemberWithLoginCookie, "GET", path, ""); response.Code != http.StatusNotFound {
+		t.Errorf("through an ordinary card that still links it: GET %s = %d %s, want 404", path, response.Code, response.Body)
 	}
 }
 

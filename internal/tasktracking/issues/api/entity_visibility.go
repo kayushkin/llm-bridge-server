@@ -11,16 +11,13 @@ import (
 // not a principal id at all.
 var ErrPrincipalRefused = errors.New("kanban-store: the principal is refused")
 
-// EntitiesVisibleToPrincipal answers, for each ref in order, whether the
-// principal may view at least one card that links an entity of entityType by
-// that ref — the rule every card read here applies. An administrator sees
-// every linked entity. It is for the stores beside this one in the server,
-// such as mailstack, whose messages a person may read through a ticket.
+// MessagesVisibleThroughTickets reports whether each message is linked to
+// at least one ticket the principal can view.
 //
 // A principal principal-store does not know or has disabled wraps
 // ErrPrincipalRefused; a store that could not answer is any other error, so a
 // failure is never read as "sees nothing".
-func (a *API) EntitiesVisibleToPrincipal(principalID, entityType string, refs []string) ([]bool, error) {
+func (a *API) MessagesVisibleThroughTickets(principalID string, refs []string) ([]bool, error) {
 	if a.principalEnforcement == nil {
 		return nil, errors.New("kanban-store has no grant-store configured, so no principal's access can be read")
 	}
@@ -33,18 +30,18 @@ func (a *API) EntitiesVisibleToPrincipal(principalID, entityType string, refs []
 	}
 	visible := make([]bool, len(refs))
 	for index, ref := range refs {
-		linked, err := a.store.ListCardsByEntity(entityType, ref)
+		linked, err := a.TicketsLinkingMessage(ref)
 		if err != nil {
-			return nil, fmt.Errorf("kanban-store: the cards linking %s %s: %w", entityType, ref, err)
+			return nil, fmt.Errorf("tickets linking message %s: %w", ref, err)
 		}
-		for _, card := range linked {
+		for _, cardID := range linked {
 			if administrator {
 				visible[index] = true
 				break
 			}
-			seen, err := a.cardVisibleTo(access, card.CardID)
+			seen, err := a.cardVisibleTo(access, cardID)
 			if err != nil {
-				return nil, fmt.Errorf("kanban-store: whether %s may view card %s: %w", principalID, card.CardID, err)
+				return nil, fmt.Errorf("whether %s may view ticket %s: %w", principalID, cardID, err)
 			}
 			if seen {
 				visible[index] = true

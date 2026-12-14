@@ -29,8 +29,9 @@ import (
 //     can_read_mail, and can_send_mail includes neither: it lets a person
 //     authorize a reply to leave from the account and opens no mailbox;
 //   - kanban-store says which messages the person sees through a ticket: a
-//     card they may view that links the message as an email entity whose ref
-//     is the message's locator, "<account_id>:<id>".
+//     ticket on a board they may view that links the message as an email
+//     entity whose ref is the message's locator, "<account_id>:<id>". An
+//     ordinary card shows nobody a message.
 //
 // A request with neither is 401.
 //
@@ -295,7 +296,7 @@ func (s *Server) accessOfPrincipal(ctx context.Context, principalID string) (*pr
 }
 
 // visibleThroughTickets asks kanban-store which of locators the person sees
-// through a card they may view, in one call.
+// through a ticket they may view, in one call.
 func (s *Server) visibleThroughTickets(ctx context.Context, access *principalAccess, locators []string) (map[string]bool, *accessRefusal) {
 	visible := map[string]bool{}
 	// A ticket is how a person is shown a message; a service reads only

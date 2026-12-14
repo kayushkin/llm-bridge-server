@@ -12,7 +12,7 @@ The server it runs in names the caller in the request context (`ContextWithCalle
 
 - an administrator passes everything;
 - `can_read_mail` on resource type `mail_account` opens an account's folders, threads, lists and messages; `can_import_mail` also opens imports and mailbox changes, and includes `can_read_mail`;
-- with no grant, a person reads only the messages a card they may view links as an `email` entity, `<account>:<id>`;
+- with no grant, a person reads only messages linked as `email` (`<account>:<id>`) to a ticket on a board they may view. An ordinary card does not grant mail access;
 - a **service principal** (a worker program's own login, such as the email classifier's) reaches only the accounts its grants name, as far as each grant goes: `can_read_mail` the account's folders, lists, threads and messages, `can_import_mail` its imports and mailbox changes too, and the three reads whose answer is narrowed to its accounts (`GET /api/accounts`, `POST /api/messages/resolve`, `POST /api/search/similar`). Its administrator flag counts for nothing here, a ticket shows it nothing, and the routes that decide for a person (ticket intake, reply drafts, outbound mail) or are for the internal service refuse it (403 `route_not_open_to_principal`);
 - `POST /api/search/similar` answers a person or a service from the accounts they hold a grant on; the internal service and administrators search every account;
 - everything else is for the internal service and administrators (403 `route_not_open_to_principal`).
