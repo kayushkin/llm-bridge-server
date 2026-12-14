@@ -610,5 +610,5 @@ done
 echo "==> Done. Rollback point: $BACKUP_BIN"
 
 # Write this deploy to repo-store's ledger, so the next agent sees what is live.
-DEPLOY_GATE_BUILT_REVISION="$vcs_revision" "$HOME/bin/deploy-gate" record
+DEPLOY_GATE_BUILT_REVISION="$vcs_revision" DEPLOY_GATE_BUILT_MODIFIED="$vcs_modified" "$HOME/bin/deploy-gate" record
 printf '%s\n' "$SOURCE_REVISIONS" > "$LAST_SUCCESS"
