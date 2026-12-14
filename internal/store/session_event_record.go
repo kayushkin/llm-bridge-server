@@ -66,12 +66,16 @@ func SessionRowLockForStatus(bridgeID string) SessionLogStatement {
 // false: the startup reconcile leaves it, since FileInactive and ArchiveOld
 // read it as the row's last real change. A row holding a status as of a later
 // event keeps it, so an older status never replaces a newer one.
+//
+// The same write files a harness subagent by the state it takes: into the
+// Archive folder when the state is one a session ends in, and out of it,
+// unfiled, when the state is an active one. See harnessSubagentFolderForState.
 func SessionStatusRowWrite(bridgeID string, status *msg.SessionStatus, touchUpdatedAt bool) (SessionLogStatement, error) {
 	data, err := json.Marshal(status)
 	if err != nil {
 		return SessionLogStatement{}, fmt.Errorf("marshal session status: %w", err)
 	}
-	set := `state = $1, status = $2`
+	set := `state = $1, status = $2, folder_name = ` + harnessSubagentFolderForState(status.State)
 	arguments := []any{string(status.State), string(data), bridgeID, status.AsOf}
 	if touchUpdatedAt {
 		set += `, updated_at = $5`
@@ -84,6 +88,83 @@ func SessionStatusRowWrite(bridgeID string, status *msg.SessionStatus, touchUpda
 	}, nil
 }
 
+// SessionStateEndsASession reports whether state is one a session ends in:
+// completed, error or aborted. A session in any other state may still do
+// work, or waits on a person.
+func SessionStateEndsASession(state msg.SessionState) bool {
+	return state == msg.SessionCompleted || state == msg.SessionError || state == msg.SessionAborted
+}
+
+// harnessSubagentFolderForState is the SQL value a status write gives
+// folder_name. A harness subagent (controlled_by 'harness') runs inside its
+// parent's process and nobody can send to it, so once it ends it is of no more
+// use in a list of sessions: the write that records its end files it in the
+// Archive folder, in the same statement, so no reader sees one without the
+// other. If such a session is later seen working again, the write that says so
+// takes it back out, unfiled, as a reply does to an archived chat; hiding
+// archived sessions must never hide one that is running. Every other session,
+// and every other state, keeps its folder.
+//
+// ArchiveEndedHarnessSubagents files the ones that ended before this rule.
+func harnessSubagentFolderForState(state msg.SessionState) string {
+	harnessSubagent := `COALESCE(controlled_by, '') = '` + msg.ControlledByHarness + `'`
+	switch {
+	case SessionStateEndsASession(state):
+		return `CASE WHEN ` + harnessSubagent + ` THEN '` + ArchiveFolder + `' ELSE folder_name END`
+	case state.IsActive():
+		return `CASE WHEN ` + harnessSubagent + ` AND folder_name = '` + ArchiveFolder + `' THEN '' ELSE folder_name END`
+	default:
+		return `folder_name`
+	}
+}
+
+// ArchiveEndedHarnessSubagents files every harness subagent that has ended
+// and is not in the Archive folder into it, and answers their ids. A status
+// write does this for each subagent as it ends (SessionStatusRowWrite); this
+// is for the rows that ended before that rule, and it makes sure the Archive
+// folder is in the registry the status write cannot reach. updated_at stays,
+// as in ArchiveOld: filing is housekeeping, not activity.
+func (s *Store) ArchiveEndedHarnessSubagents() ([]string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(
+		`INSERT INTO folders (name, position) VALUES ($1, COALESCE((SELECT MAX(position)+1 FROM folders), 0)) ON CONFLICT(name) DO NOTHING`,
+		ArchiveFolder,
+	); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(
+		`UPDATE sessions SET folder_name = $1
+		  WHERE COALESCE(controlled_by, '') = $2 AND folder_name != $1 AND state = ANY($3)
+		  RETURNING bridge_id`,
+		ArchiveFolder, msg.ControlledByHarness,
+		[]string{string(msg.SessionCompleted), string(msg.SessionError), string(msg.SessionAborted)},
+	)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // RunnerSpawnAdvance records that the server stored a runner spawn's output
 // through sequence, as AdvanceRunnerSpawn does.
 func RunnerSpawnAdvance(sessionID, spawnID string, sequence uint64) SessionLogStatement {
@@ -94,14 +175,15 @@ func RunnerSpawnAdvance(sessionID, spawnID string, sequence uint64) SessionLogSt
 }
 
 // GrantSessionLogWrites lets role, the session log's own, run the statements
-// above and nothing more: read a session's id and status and write its state,
-// status and updated_at, and read and advance a runner spawn's number. It runs
-// on this module's writer, whose role owns the tables. Every grant is
-// idempotent, so every start runs it, after both modules are migrated.
+// above and nothing more: read a session's id, status, controller and folder
+// and write its state, status, folder and updated_at, and read and advance a
+// runner spawn's number. It runs on this module's writer, whose role owns the
+// tables. Every grant is idempotent, so every start runs it, after both
+// modules are migrated.
 func (s *Store) GrantSessionLogWrites(ctx context.Context, role string) error {
 	for _, statement := range []string{
 		`GRANT USAGE ON SCHEMA ` + ModuleSchema + ` TO ` + role,
-		`GRANT SELECT (bridge_id, status), UPDATE (state, status, updated_at) ON ` + ModuleSchema + `.sessions TO ` + role,
+		`GRANT SELECT (bridge_id, status, controlled_by, folder_name), UPDATE (state, status, folder_name, updated_at) ON ` + ModuleSchema + `.sessions TO ` + role,
 		`GRANT SELECT (session_id, spawn_id, last_sequence), UPDATE (last_sequence) ON ` + ModuleSchema + `.runner_spawns TO ` + role,
 	} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {

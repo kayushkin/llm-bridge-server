@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -109,9 +110,9 @@ func withRuntimeParameter(connectionString, name, value string) (string, error) 
 
 // New builds the store over the module's pools: writer, provisioned and
 // migrated and opened with postgresstorage.ScanTimestampsInUTC, and reader,
-// from OpenReader. It makes this server's id the first time, and marks the
-// linked subagents a previous version left unmarked. The store closes both
-// pools in Close.
+// from OpenReader. It makes this server's id the first time, marks the linked
+// subagents a previous version left unmarked, and files the harness subagents
+// that ended before ending filed them. The store closes both pools in Close.
 func New(writer, reader *sql.DB) (*Store, error) {
 	writer.SetMaxOpenConns(1)
 	reader.SetMaxOpenConns(readerPoolSize)
@@ -126,6 +127,16 @@ func New(writer, reader *sql.DB) (*Store, error) {
 	// those gates reads. Idempotent: it fills only an empty flag.
 	if _, err := s.db.Exec(markLinkedSubagentsHarnessControlled); err != nil {
 		return nil, fmt.Errorf("mark linked subagents controlled_by=harness: %w", err)
+	}
+	// After the marking, which is what says a row is a harness subagent. A
+	// subagent is filed in Archive by the write that records its end; this
+	// files the ones that ended before that rule, and is a no-op after.
+	archived, err := s.ArchiveEndedHarnessSubagents()
+	if err != nil {
+		return nil, fmt.Errorf("archive ended harness subagents: %w", err)
+	}
+	if len(archived) > 0 {
+		log.Printf("[store] filed %d harness subagents that had ended into the %s folder", len(archived), ArchiveFolder)
 	}
 	return s, nil
 }

@@ -453,3 +453,59 @@ func TestAStatusWhoseRowWriteFailsStoresNoEvent(t *testing.T) {
 		t.Errorf("row %q; want it left idle", row.State)
 	}
 }
+
+// A harness subagent is filed by the status write itself: into the Archive
+// folder when the state is one a session ends in, back out when it is seen
+// working again. No other session's folder moves with its state.
+func TestAStatusFilesAHarnessSubagentByItsState(t *testing.T) {
+	bridge, single, _ := newStores(t)
+	create := func(sessionID, controlledBy, folder string) {
+		t.Helper()
+		if err := bridge.CreateSession(&store.Session{SessionID: sessionID, Harness: msg.HarnessClaudeCode,
+			State: string(msg.SessionModelGenerating), ControlledBy: controlledBy, FolderName: folder}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create("br_subagent", msg.ControlledByHarness, "Subagents")
+	create("br_chat", "", "Work")
+	create("br_archived_chat", "", store.ArchiveFolder)
+
+	folderAfter := func(sessionID string, state msg.SessionState) string {
+		t.Helper()
+		if _, err := single.WriteSessionStatus(sessionID, &msg.Event{Type: msg.EventSessionStatus,
+			Status: &msg.SessionStatus{State: state, ChangedAt: time.Now()}}); err != nil {
+			t.Fatalf("%s to %s: %v", sessionID, state, err)
+		}
+		row, err := bridge.GetSession(sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.State != string(state) {
+			t.Fatalf("%s reads %q after a %s status", sessionID, row.State, state)
+		}
+		return row.FolderName
+	}
+
+	steps := []struct {
+		sessionID string
+		state     msg.SessionState
+		folder    string
+		why       string
+	}{
+		{"br_subagent", msg.SessionToolRunning, "Subagents", "a working subagent keeps its folder"},
+		{"br_subagent", msg.SessionIdle, "Subagents", "idle does not end a session"},
+		{"br_subagent", msg.SessionCompleted, store.ArchiveFolder, "a subagent that completed is archived"},
+		{"br_subagent", msg.SessionModelGenerating, "", "one seen working again leaves the archive"},
+		{"br_subagent", msg.SessionIdle, "", "idle moves nothing"},
+		{"br_subagent", msg.SessionError, store.ArchiveFolder, "a subagent that failed is archived"},
+		{"br_subagent", msg.SessionAborted, store.ArchiveFolder, "one already archived stays"},
+		{"br_chat", msg.SessionCompleted, "Work", "a chat's end files nothing"},
+		{"br_chat", msg.SessionAborted, "Work", "a stopped chat keeps its folder"},
+		{"br_archived_chat", msg.SessionModelGenerating, store.ArchiveFolder, "a chat is taken out of the archive by its reply, not by its state"},
+	}
+	for _, step := range steps {
+		if folder := folderAfter(step.sessionID, step.state); folder != step.folder {
+			t.Errorf("%s at %s is in folder %q; want %q: %s", step.sessionID, step.state, folder, step.folder, step.why)
+		}
+	}
+}
