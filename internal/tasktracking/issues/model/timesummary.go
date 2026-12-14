@@ -45,6 +45,7 @@ type CardTimeSummary struct {
 	ClockState   ClockState `json:"clock_state"`
 	FirstEventAt *time.Time `json:"first_event_at,omitempty"`
 	LastEventAt  *time.Time `json:"last_event_at,omitempty"`
+	ResolvedAt   *time.Time `json:"resolved_at,omitempty"`
 	EventCount   int        `json:"event_count"`
 
 	// ElapsedSeconds is wall clock from the first action to now, or to the action

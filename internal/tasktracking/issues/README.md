@@ -730,6 +730,20 @@ It does **not** move the link's own `created_at`. When the link was recorded and
 when the thing happened are two different facts, and events here already keep
 them apart as `recorded_at` and `occurred_at`.
 
+For an imported resolution, post `kind: "resolution_evidence"` to the card's
+events with `board_id`, the closing email's `occurred_at`, and `detail` with
+`source_event_id` (the sent or received email) and `move_event_id` (the move
+to Resolved). Both events must belong to the card. The board reports
+`time.resolved_at` and stops counting at the email, even if the import, move
+and summary came later. SLA uses the same evidence and keeps its reopen rules.
+Without evidence, the move itself dates the resolution. A move back to work
+clears `resolved_at`. The event log keeps the actual move and recording times.
+
+Before linking evidence, an internal service can correct an imported email
+timestamp by posting `kind: "correct_email_time"`, `detail.source_event_id`
+and `occurred_at`. The new email event supersedes the original without
+delivering mail again. Use the new event ID for the evidence.
+
 `clock_state` overrides what the arrival means for the clock. The link type
 already implies one — mail arriving is work landing in front of you, so it runs
 the clock — and that is right for a card someone works and wrong for a bucket.

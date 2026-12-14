@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/timeaccounting"
 )
 
 const (
@@ -231,6 +232,34 @@ func TestATicketWithNoTargetHasNoDeadline(t *testing.T) {
 		if resolution.ReachedAt == nil || resolution.CountedSeconds != 7200 {
 			t.Errorf("%s: the resolution's own facts are missing: %+v", name, resolution)
 		}
+	}
+}
+
+func TestResolutionEvidencePredatesImport(t *testing.T) {
+	k := &ticket{t: t}
+	start := "2026-06-01 10:00"
+	k.mail(start)
+	source := k.add("2026-06-01 11:00", model.CardEvent{Kind: model.EventEmailSent})
+	k.created("2026-06-03 10:00", model.TicketLifecycleNew)
+	move := k.add("2026-06-03 11:00", model.CardEvent{Kind: model.EventCardMoved, BoardID: testBoard, ToColumnID: "done", LifecycleState: model.TicketLifecycleResolved})
+	k.add("2026-06-03 11:01", model.CardEvent{Kind: model.EventNoteAdded})
+	detail := fmt.Sprintf(`{"source_event_id":%q,"move_event_id":%q}`, source, move)
+	k.add("2026-06-01 11:00", model.CardEvent{BoardID: testBoard, Kind: "resolution_evidence", ClockState: model.ClockStopped, Detail: json.RawMessage(detail)})
+	k.events[5].RecordedAt = at(t, testZone, "2026-06-03 11:02")
+	now := "2026-06-04 12:00"
+	result := k.standing(start, now, nil)
+	wantMilestone(t, "import", result.Resolution, model.SLAMilestoneMet, time.Hour, "2026-06-02 10:00")
+	if result.Resolution.ReachedByEventID != source || result.ReopenCount != 0 {
+		t.Errorf("unexpected resolution: %+v", result)
+	}
+	summary, timeline := timeaccounting.Compute(timeaccounting.Input{Now: at(t, testZone, now), Events: k.events})
+	if summary.ClockState != model.ClockStopped || summary.ElapsedSeconds != 3600 || summary.BudgetClockSeconds != 3600 || len(timeline) != len(k.events) {
+		t.Errorf("operational timing: %+v", summary)
+	}
+	k.mail("2026-06-04 11:00")
+	reopened := k.standing(start, now, nil)
+	if reopened.ReopenCount != 1 || reopened.Resolution.ReachedAt != nil {
+		t.Errorf("new mail did not reopen the ticket: %+v", reopened)
 	}
 }
 

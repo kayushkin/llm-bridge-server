@@ -104,19 +104,20 @@ const (
 // the card is already in (its last action, or failing that its column), and a
 // caller posting one by hand has to say which state it means.
 var defaultClockStateByEventKind = map[EventKind]ClockState{
-	EventCardCreated:     ClockRunning,
-	EventCardAttached:    ClockRunning,
-	EventCardDetached:    ClockStopped,
-	EventCardHeld:        ClockPaused,
-	EventCardUnheld:      ClockRunning,
-	EventCardCompleted:   ClockStopped,
-	EventEmailReceived:   ClockRunning,
-	EventEmailSent:       ClockPaused,
-	EventAgentDispatched: ClockRunning,
-	EventAgentFinished:   ClockRunning,
-	EventNoteAdded:       ClockRunning,
-	EventWaitingStarted:  ClockPaused,
-	EventWaitingEnded:    ClockRunning,
+	EventCardCreated:        ClockRunning,
+	EventCardAttached:       ClockRunning,
+	EventCardDetached:       ClockStopped,
+	EventCardHeld:           ClockPaused,
+	EventCardUnheld:         ClockRunning,
+	EventCardCompleted:      ClockStopped,
+	EventResolutionEvidence: ClockStopped,
+	EventEmailReceived:      ClockRunning,
+	EventEmailSent:          ClockPaused,
+	EventAgentDispatched:    ClockRunning,
+	EventAgentFinished:      ClockRunning,
+	EventNoteAdded:          ClockRunning,
+	EventWaitingStarted:     ClockPaused,
+	EventWaitingEnded:       ClockRunning,
 }
 
 // DefaultClockStateForEventKind answers what a kind means for the clock, and
