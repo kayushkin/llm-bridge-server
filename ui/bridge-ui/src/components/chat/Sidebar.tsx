@@ -1122,7 +1122,7 @@ export default function Sidebar({
     toggleFolderCollapsed,
     expandFolder,
     expandProjectGroup,
-    // ⚠️ All three, or the tree is stale in a way nothing reports. `subagentsOf`'s
+    // ⚠️ All of these, or the tree is stale in a way nothing reports. `subagentsOf`'s
     // identity changes when a fetch lands or the store gains a child, and that is the
     // only signal that a caret should now exist; omitting it leaves rows that spawned
     // something looking like rows that did not, forever.
