@@ -1018,9 +1018,10 @@ export function ThreadPane({
       )}
       {/* The answer tray sits on top of the composer and takes it over while a question
           is on screen: the composer is the tray's text box and its one button sends picks
-          and words together. Keyed by session, so answers being composed, a hidden tray
-          and an open edit never follow the reader into another chat; the composer is not
-          keyed, because a send from a new chat moves this pane onto the session it made. */}
+          and words together. Keyed by session, so answers being composed and an open edit
+          never follow the reader into another chat, and so each chat's tray comes up as
+          the reader last left that chat's (hidden, until they press Show); the composer is
+          not keyed, because a send from a new chat moves this pane onto the session it made. */}
       {id && <QuestionTray key={id} sessionId={id} onComposerAnswering={setComposerAnswering} />}
       <Composer
         sessionId={id}

@@ -1458,6 +1458,10 @@
   font-weight: 400; letter-spacing: 0; color: var(--text-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
+/* A failed read, said on the hidden line: the line is how every tray starts, so
+   an error kept for the open tray would not be seen. Two classes, to outrank the
+   muted color a theme gives the line's words. */
+.bc-tray-slim-words.bc-tray-slim-error { color: var(--error, #e57373); }
 .bc-tray-mark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 17px; height: 17px; border-radius: 50%;

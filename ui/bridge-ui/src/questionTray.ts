@@ -475,21 +475,47 @@ export function trayHeadCounts(counts: TrayCounts): string[] {
 
 /** Whether a section that blocks nothing — the notices, the loose ends, the
  *  remarks — is folded to its one line. A person's own click decides once they
- *  have clicked. Until then it starts folded when a question or an approval is
- *  waiting, so that gets the room, and open when nothing blocks the session. */
+ *  have clicked, and is kept for that chat (`questionTrayChoicesBySession.ts`).
+ *  Until then it starts folded when a question or an approval is waiting, so
+ *  that gets the room, and open when nothing blocks the session. */
 export function sectionIsFolded(personFolded: boolean | null, questionOrApprovalWaiting: boolean): boolean {
   return personFolded ?? questionOrApprovalWaiting
 }
 
-/** Whether the tray stays folded to its one line. It was hidden with certain
- *  questions and approvals waiting; it stays hidden only while every one
- *  waiting now was among them, so a new question opens it again. A new notice
- *  does not: it is counted on the hidden line and asks for nothing. */
-export function trayStaysHidden(
-  waitingWhenHidden: ReadonlySet<string> | null,
-  questionAndApprovalKeysNow: readonly string[],
-): boolean {
-  return waitingWhenHidden !== null && questionAndApprovalKeysNow.every((key) => waitingWhenHidden.has(key))
+/** Whether the tray is folded to its one line. It starts that way in every
+ *  chat, so opening a chat shows its transcript and not a box of questions,
+ *  and it stays that way until the person presses Show. After that their own
+ *  last Show or Hide in that chat decides (`questionTrayChoicesBySession.ts`
+ *  keeps it). Nothing that arrives opens it: a new question, notice or
+ *  approval is counted on the hidden line, which is what says something
+ *  waits. */
+export function trayIsHidden(shownByPerson: boolean | null): boolean {
+  return shownByPerson !== true
+}
+
+/** Each kind's count on the hidden line. Unlike the head, the line has no
+ *  "Waiting on you" before it, so a lone question is counted too: the count
+ *  is the only thing there that says what waits. Nothing waiting is no
+ *  counts, never a made-up one. */
+export function trayHiddenLineCounts(counts: TrayCounts): string[] {
+  return countsInWords(counts)
+}
+
+/** The words after the counts on the hidden line: what blocks the session
+ *  first. A parked tool call is named by its tool, then comes the first
+ *  question as asked. With neither, the line carries the words of what blocks
+ *  nothing, in the order the tray lists them. */
+export function trayHiddenLineWords(waiting: {
+  approvalToolNames: readonly string[]
+  questionTitles: readonly string[]
+  noticeTitles: readonly string[]
+  looseEndTexts: readonly string[]
+  remarkTexts: readonly string[]
+}): string {
+  const blocking = [...waiting.approvalToolNames, ...waiting.questionTitles.slice(0, 1)]
+  const shown =
+    blocking.length > 0 ? blocking : [...waiting.noticeTitles, ...waiting.looseEndTexts, ...waiting.remarkTexts]
+  return shown.filter((words) => words !== '').join(' · ')
 }
 
 // ---------------------------------------------------------------- height and what is below

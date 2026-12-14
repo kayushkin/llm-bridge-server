@@ -27,7 +27,9 @@ import {
   trayBodyMaximumHeightPixels,
   trayButtonFor,
   trayHeadCounts,
-  trayStaysHidden,
+  trayHiddenLineCounts,
+  trayHiddenLineWords,
+  trayIsHidden,
   whatIsBelowTheFold,
   wordsAfterComposerRetargets,
   type ComposerTarget,
@@ -494,11 +496,48 @@ describe('the head line, folds and hiding', () => {
     expect(sectionIsFolded(true, false)).toBe(true)
   })
 
-  it('stays hidden until a question or approval arrives that was not there when it was hidden', () => {
-    expect(trayStaysHidden(null, ['q1'])).toBe(false)
-    expect(trayStaysHidden(new Set(['q1', 'approval:h1']), ['q1'])).toBe(true)
-    expect(trayStaysHidden(new Set(['q1']), ['q1', 'q2'])).toBe(false)
-    expect(trayStaysHidden(new Set(['q1']), [])).toBe(true)
+  it('starts hidden in a chat nobody touched, and after that obeys the person’s last Show or Hide', () => {
+    expect(trayIsHidden(null)).toBe(true)
+    expect(trayIsHidden(true)).toBe(false)
+    expect(trayIsHidden(false)).toBe(true)
+  })
+
+  it('counts every kind on the hidden line, a lone question included, and nothing when nothing waits', () => {
+    const none = { questions: 0, notices: 0, approvals: 0, looseEnds: 0, remarks: 0 }
+    // The head leaves a lone question uncounted because "Waiting on you" comes
+    // before it; the hidden line has no such words.
+    expect(trayHeadCounts({ ...none, questions: 1 })).toEqual([])
+    expect(trayHiddenLineCounts({ ...none, questions: 1 })).toEqual(['1 question'])
+    expect(trayHiddenLineCounts({ questions: 2, notices: 1, approvals: 1, looseEnds: 3, remarks: 1 })).toEqual([
+      '1 approval',
+      '2 questions',
+      '1 notice',
+      '3 loose ends',
+      '1 remark',
+    ])
+    // A tray drawn only to report a failed read holds nothing to count.
+    expect(trayHiddenLineCounts(none)).toEqual([])
+  })
+
+  it('says on the hidden line what blocks the session first, and otherwise what blocks nothing', () => {
+    const nothing = { approvalToolNames: [], questionTitles: [], noticeTitles: [], looseEndTexts: [], remarkTexts: [] }
+    expect(
+      trayHiddenLineWords({ ...nothing, questionTitles: ['Ship it?', 'And the docs?'], noticeTitles: ['Deploy finished'] }),
+    ).toBe('Ship it?')
+    expect(trayHiddenLineWords({ ...nothing, approvalToolNames: ['Bash'], questionTitles: ['Ship it?'] })).toBe(
+      'Bash · Ship it?',
+    )
+    expect(
+      trayHiddenLineWords({
+        ...nothing,
+        noticeTitles: ['Deploy finished'],
+        looseEndTexts: ['Offered to add a test'],
+        remarkTexts: ['Two chats touch this file'],
+      }),
+    ).toBe('Deploy finished · Offered to add a test · Two chats touch this file')
+    // A parked call whose tool has no name adds no stray separator.
+    expect(trayHiddenLineWords({ ...nothing, approvalToolNames: [''], questionTitles: ['Ship it?'] })).toBe('Ship it?')
+    expect(trayHiddenLineWords(nothing)).toBe('')
   })
 })
 

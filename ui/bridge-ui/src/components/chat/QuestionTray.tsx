@@ -55,7 +55,9 @@ import {
   trayBodyMaximumHeightPixels,
   trayButtonFor,
   trayHeadCounts,
-  trayStaysHidden,
+  trayHiddenLineCounts,
+  trayHiddenLineWords,
+  trayIsHidden,
   whatIsBelowTheFold,
   wordsAfterComposerRetargets,
   type ComposerTarget,
@@ -64,10 +66,13 @@ import {
   type TraySectionExtent,
   type TrayWords,
 } from '../../questionTray'
+import type { QuestionTrayChoices } from '../../questionTrayChoicesBySession'
 import {
   loadPickFirst,
+  loadQuestionTrayChoicesOfSession,
   loadQuestionTrayView,
   savePickFirst,
+  saveQuestionTrayChoiceOfSession,
   saveQuestionTrayView,
 } from './questionTrayPreferences'
 import { SignalBodyMarkdown, SignalInlineMarkdown } from './signalMarkdown'
@@ -117,6 +122,16 @@ export interface ComposerAnswering {
  *  Close all in the head closes the first four, in the order and with the stop
  *  `closeOpenItems.ts` sets; it leaves the approvals, which only allow or deny
  *  answers.
+ *
+ *  **It starts hidden, folded to one line that counts what waits, in every
+ *  chat**, so opening a chat shows its transcript and not a box of questions.
+ *  Show opens it, and that Show or a later Hide, and each section's fold, are
+ *  remembered for that chat in this browser (`questionTrayPreferences.ts`), so
+ *  moving to another chat and back finds the tray as it was left. Nothing that
+ *  arrives opens a hidden tray; the line counts it. While hidden the composer
+ *  is an ordinary message box: a message sent there answers a question the
+ *  session derived from its last reply, as the server closes such a question
+ *  with any message, and leaves a parked tool call waiting on the line.
  *
  *  A parked request is "covered" when a signal row was minted from it, because
  *  the tray already draws that row as a question. When the signals read FAILS
@@ -176,10 +191,18 @@ export default function QuestionTray({
   const [pickFirst, setPickFirst] = useState<boolean>(loadPickFirst)
   const [chosenQuestionId, setChosenQuestionId] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ questionId: string; choiceValue: string; text: string } | null>(null)
-  const [waitingWhenHidden, setWaitingWhenHidden] = useState<ReadonlySet<string> | null>(null)
-  const [noticesFoldedByPerson, setNoticesFoldedByPerson] = useState<boolean | null>(null)
-  const [looseEndsFoldedByPerson, setLooseEndsFoldedByPerson] = useState<boolean | null>(null)
-  const [remarksFoldedByPerson, setRemarksFoldedByPerson] = useState<boolean | null>(null)
+  // What the person did with this chat's tray: read once when the tray mounts,
+  // which is once per chat, and saved with every click.
+  const [choicesByPerson, setChoicesByPerson] = useState<QuestionTrayChoices>(() =>
+    loadQuestionTrayChoicesOfSession(sessionId),
+  )
+  const chooseForThisChat = useCallback(
+    (change: QuestionTrayChoices): void => {
+      setChoicesByPerson((before) => ({ ...before, ...change }))
+      saveQuestionTrayChoiceOfSession(sessionId, change)
+    },
+    [sessionId],
+  )
   const [sending, setSending] = useState(false)
   // A Close all run holds the tray's buttons as a send does, so an answer cannot
   // go out to a question the run is about to dismiss.
@@ -194,11 +217,7 @@ export default function QuestionTray({
     ? questions.filter((question) => question.id === currentQuestionId)
     : questions
 
-  const questionAndApprovalKeys = useMemo(
-    () => [...approvals.map((hook) => `approval:${hook.requestId}`), ...questions.map((question) => question.id)],
-    [approvals, questions],
-  )
-  const hidden = trayStaysHidden(waitingWhenHidden, questionAndApprovalKeys)
+  const hidden = trayIsHidden(choicesByPerson.trayShown ?? null)
   const nothingWaiting =
     questions.length === 0 &&
     notices.length === 0 &&
@@ -269,8 +288,8 @@ export default function QuestionTray({
 
   const hide = useCallback(() => {
     setEditing(null)
-    setWaitingWhenHidden(new Set(questionAndApprovalKeys))
-  }, [questionAndApprovalKeys])
+    chooseForThisChat({ trayShown: false })
+  }, [chooseForThisChat])
 
   const submitFromComposer = useCallback(
     async (composerText: string): Promise<boolean> => {
@@ -458,30 +477,45 @@ export default function QuestionTray({
 
   if (!drawn) return null
 
-  const headCounts = trayHeadCounts({
+  const counts = {
     questions: questions.length,
     notices: notices.length,
     approvals: approvals.length,
     looseEnds: looseEnds.length,
     remarks: remarks.length,
-  })
+  }
 
   if (hidden) {
-    const first =
-      questions[0]?.title ??
-      [
-        ...notices.map((notice) => notice.title),
-        ...looseEnds.map((looseEnd) => looseEnd.text),
-        ...remarks.map((remark) => remark.text),
-      ].join(' · ')
+    const hiddenLineCounts = trayHiddenLineCounts(counts)
+    const hiddenLineWords = trayHiddenLineWords({
+      approvalToolNames: approvals.map((hook) => hook.toolName || hook.event || 'tool call'),
+      questionTitles: questions.map((question) => question.title),
+      noticeTitles: notices.map((notice) => notice.title),
+      looseEndTexts: looseEnds.map((looseEnd) => looseEnd.text),
+      remarkTexts: remarks.map((remark) => remark.text),
+    })
     return (
       <section ref={trayRef} className="bc-tray bc-tray-hidden" role="region" aria-label="Waiting on you">
         <div className="bc-tray-slim">
           <span className="bc-tray-mark" aria-hidden>?</span>
-          <b>{headCounts.length > 0 ? headCounts.join(' · ') : '1 question'}</b>
-          <span className="bc-tray-slim-words">{first}</span>
+          {hiddenLineCounts.length > 0 && <b>{hiddenLineCounts.join(' · ')}</b>}
+          {/* A failed read is said on the line itself. Hidden is how every tray
+              starts, so an error kept for the open tray would never be seen,
+              and that read failing can hide a question that blocks the session. */}
+          {readError !== null ? (
+            <span className="bc-tray-slim-words bc-tray-slim-error" role="alert">
+              Couldn’t load this session’s questions: {readError}
+            </span>
+          ) : (
+            <span className="bc-tray-slim-words">{hiddenLineWords}</span>
+          )}
           <span className="bc-tray-spacer" />
-          <button type="button" className="bc-tray-button" onClick={() => setWaitingWhenHidden(null)}>
+          <button
+            type="button"
+            className="bc-tray-button"
+            aria-expanded={false}
+            onClick={() => chooseForThisChat({ trayShown: true })}
+          >
             Show
           </button>
         </div>
@@ -489,13 +523,15 @@ export default function QuestionTray({
     )
   }
 
+  const headCounts = trayHeadCounts(counts)
+
   const headSkip = skipFromHead(questions, view, currentQuestionId)
   const ownSkip = sectionsHaveOwnSkip(questions, view)
   const ownBoxIds = questionsWithOwnBox(questions, view)
   const questionOrApprovalWaiting = questions.length > 0 || approvals.length > 0
-  const foldNotices = sectionIsFolded(noticesFoldedByPerson, questionOrApprovalWaiting)
-  const foldLooseEnds = sectionIsFolded(looseEndsFoldedByPerson, questionOrApprovalWaiting)
-  const foldRemarks = sectionIsFolded(remarksFoldedByPerson, questionOrApprovalWaiting)
+  const foldNotices = sectionIsFolded(choicesByPerson.noticesFolded ?? null, questionOrApprovalWaiting)
+  const foldLooseEnds = sectionIsFolded(choicesByPerson.looseEndsFolded ?? null, questionOrApprovalWaiting)
+  const foldRemarks = sectionIsFolded(choicesByPerson.remarksFolded ?? null, questionOrApprovalWaiting)
   const answeredCount = questions.filter((question) => answerTextOf(drafts[question.id]) !== '').length
   const bodyMaximumHeight =
     paneRoom === null
@@ -720,7 +756,7 @@ export default function QuestionTray({
             {closer.progress !== null ? closeProgressWords('Closing', closer.progress) : 'Close all'}
           </button>
         )}
-        <button type="button" className="bc-tray-button" onClick={hide}>
+        <button type="button" className="bc-tray-button" aria-expanded onClick={hide}>
           Hide <kbd className="bc-tray-key">esc</kbd>
         </button>
       </div>
@@ -748,7 +784,7 @@ export default function QuestionTray({
           <TrayFold
             className="bc-tray-notices"
             folded={foldNotices}
-            onToggle={() => setNoticesFoldedByPerson(!foldNotices)}
+            onToggle={() => chooseForThisChat({ noticesFolded: !foldNotices })}
             countWords={notices.length === 1 ? '1 notice' : `${notices.length} notices`}
             foldedWords={notices.map((notice) => notice.title).join(' · ')}
             action={
@@ -793,7 +829,7 @@ export default function QuestionTray({
           <TrayFold
             className="bc-tray-loose-ends"
             folded={foldLooseEnds}
-            onToggle={() => setLooseEndsFoldedByPerson(!foldLooseEnds)}
+            onToggle={() => chooseForThisChat({ looseEndsFolded: !foldLooseEnds })}
             countWords={looseEnds.length === 1 ? '1 loose end' : `${looseEnds.length} loose ends`}
             foldedWords={looseEnds.map((looseEnd) => looseEnd.text).join(' · ')}
           >
@@ -812,7 +848,7 @@ export default function QuestionTray({
           <TrayFold
             className="bc-tray-remarks"
             folded={foldRemarks}
-            onToggle={() => setRemarksFoldedByPerson(!foldRemarks)}
+            onToggle={() => chooseForThisChat({ remarksFolded: !foldRemarks })}
             countWords={remarks.length === 1 ? '1 orchestrator remark' : `${remarks.length} orchestrator remarks`}
             foldedWords={remarks.map((remark) => remark.text).join(' · ')}
           >
