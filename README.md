@@ -1525,7 +1525,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/repos/detect` | Detect the tags of a `path`, storing nothing | operator |
 | `GET` | `/repos/health` | `{"status":"ok"}` | operator |
 | `GET` | `/repos/pull-requests` | Pull requests by `repo_id`, `state` (`open`, `closed`, `merged`, `all`) and `limit` | operator |
-| `GET` | `/repos/repos` | List repos by `tag`, `q`, `provenance` (`ours`, `vendored`, `unstated`) and `limit`, by name | operator |
+| `GET` | `/repos/repos` | List live repos by `tag`, `q`, `provenance` (`ours`, `vendored`, `unstated`) and `limit`, by name; `retired=include` or `only` lists retired ones | operator |
 | `POST` | `/repos/repos` | Make or refresh a repo by name, its tags detected from `path`; 201 when new | operator |
 | `GET` | `/repos/repos/by-mention/{mention}` | One repo by a `repo:<name>` mention | operator |
 | `GET` | `/repos/repos/by-name/{name}` | One repo by name | operator |

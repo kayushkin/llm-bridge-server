@@ -101,7 +101,7 @@ func (s *Service) HandleMachineRepositoryCopies(w http.ResponseWriter, r *http.R
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "repository_copies_unavailable", err.Error())
 		return
 	}
-	repositories, err := s.RepoStoreRepositories()
+	repositories, err := s.RepoStoreRepositoriesIncludingRetired()
 	if err != nil {
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "repository_copies_unavailable", err.Error())
 		return

@@ -19,8 +19,10 @@ func repoOf(repo repos.Repo) Repo {
 	return Repo{ID: repo.ID, Name: repo.Name, Path: repo.Path, GitHubURL: repo.GitHubURL}
 }
 
+// Repos lists retired repos too: a path or GitHub URL a commit names still
+// belongs to the repo it was made in after that repo is retired.
 func (module RepoStoreModule) Repos(context.Context) ([]Repo, error) {
-	repos, err := module.Store.ListRepos(repos.ListFilter{})
+	repos, err := module.Store.ListRepos(repos.ListFilter{Retirement: repos.LiveAndRetiredRepos})
 	if err != nil {
 		return nil, fmt.Errorf("repo-store: listing repos: %w", err)
 	}

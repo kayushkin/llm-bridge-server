@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -66,6 +67,14 @@ func (h *handler) listRepos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.Provenance = &p
+	}
+	if q.Has("retired") {
+		retirement, err := parseRetirementQuery(q.Get("retired"))
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		f.Retirement = retirement
 	}
 	if lim := q.Get("limit"); lim != "" {
 		n, err := strconv.Atoi(lim)
@@ -369,6 +378,22 @@ func (h *handler) retireRepo(w http.ResponseWriter, r *http.Request) {
 // parseProvenanceQuery reads the ?provenance= filter. The unstated class needs
 // a word of its own because an empty parameter cannot be told from an absent
 // one, and absent means the filter is off.
+// parseRetirementQuery reads ?retired=. An empty value is refused rather
+// than read as the default, so a caller that meant to ask for something
+// hears that it did not.
+func parseRetirementQuery(word string) (RetirementFilter, error) {
+	if retirement, known := retirementFilterOfQueryWord[word]; known {
+		return retirement, nil
+	}
+	accepted := make([]string, 0, len(retirementFilterOfQueryWord))
+	for known := range retirementFilterOfQueryWord {
+		accepted = append(accepted, strconv.Quote(known))
+	}
+	sort.Strings(accepted)
+	return 0, errors.New("unknown retired " + strconv.Quote(word) + "; accepted: " + strings.Join(accepted, ", ") +
+		" (no retired parameter lists live repos only)")
+}
+
 func parseProvenanceQuery(v string) (Provenance, error) {
 	if v == ProvenanceUnstatedQueryValue {
 		return ProvenanceUnstated, nil

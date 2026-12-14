@@ -119,7 +119,7 @@ type Repo struct {
 // knows, by id and by name. RepoStoreModule answers it from the repo-store
 // module in this process.
 type RepoDirectory interface {
-	// Repos lists every repo repo-store knows.
+	// Repos lists every repo repo-store knows, retired ones included.
 	Repos(ctx context.Context) ([]Repo, error)
 	// Repo returns one repo by id, or an error wrapping ErrNotFound.
 	Repo(ctx context.Context, id int64) (Repo, error)

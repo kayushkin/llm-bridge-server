@@ -328,3 +328,29 @@ func TestARepositoryHomeIsAMachineSessionsCanStartOn(t *testing.T) {
 		t.Fatalf("clear the home = %d %s", cleared.Code, cleared.Body)
 	}
 }
+
+// Placement offers only repositories someone still works on; matching a
+// machine's copy to its repository still finds a retired one.
+func TestPlacementLeavesRetiredRepositoriesOutAndCopyMatchingKeepsThem(t *testing.T) {
+	gated := newGatedTestServer(t, nil)
+	store := enableRepositoriesAndReferencesOnTestDatabase(t, gated.server)
+	live := &repos.Repo{Name: "webapp", Path: "/x/webapp"}
+	retired := &repos.Repo{Name: "absorbed-store", Path: "/x/absorbed-store"}
+	for _, repo := range []*repos.Repo{live, retired} {
+		if _, err := store.UpsertRepo(repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.RetireRepo(retired.ID, "absorbed into the server"); err != nil {
+		t.Fatal(err)
+	}
+
+	placed, err := gated.server.repositoriesForPlacement()
+	if err != nil || len(placed) != 1 || placed[0].ID != live.ID {
+		t.Fatalf("repositoriesForPlacement = %+v, %v; want only the live repo %d", placed, err, live.ID)
+	}
+	matched, err := gated.server.repoStoreRepositoriesIncludingRetired()
+	if err != nil || len(matched) != 2 {
+		t.Fatalf("repoStoreRepositoriesIncludingRetired = %+v, %v; want both repos", matched, err)
+	}
+}

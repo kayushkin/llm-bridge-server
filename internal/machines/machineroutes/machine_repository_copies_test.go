@@ -51,10 +51,10 @@ func TestRepositoryCopiesRouteAnswersEveryMachineThatReported(t *testing.T) {
 	bridgeStore := storetest.NewDatabase(t).OpenStore()
 	repositories := []repos.Repo{{ID: 7, Name: "project", GitRemote: "https://github.com/example/project.git"}}
 	service := &Service{Dependencies: Dependencies{
-		Harness:               harness.NewManager(nil, "", "", 0, nil),
-		HarnessStore:          func() *machines.Store { return harnessStore },
-		Store:                 bridgeStore,
-		RepoStoreRepositories: func() ([]repos.Repo, error) { return repositories, nil },
+		Harness:                               harness.NewManager(nil, "", "", 0, nil),
+		HarnessStore:                          func() *machines.Store { return harnessStore },
+		Store:                                 bridgeStore,
+		RepoStoreRepositoriesIncludingRetired: func() ([]repos.Repo, error) { return repositories, nil },
 	}}
 	mux := http.NewServeMux()
 	service.Mount(mux)
@@ -81,7 +81,7 @@ func TestRepositoryCopiesRouteAnswersEveryMachineThatReported(t *testing.T) {
 		t.Fatalf("server %+v, want its report with the copy matched to repo 7", server)
 	}
 
-	service.RepoStoreRepositories = func() ([]repos.Repo, error) { return nil, errors.New("repo-store is not open in this server") }
+	service.RepoStoreRepositoriesIncludingRetired = func() ([]repos.Repo, error) { return nil, errors.New("repo-store is not open in this server") }
 	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest("GET", "/machines/repository-copies", nil))
 	var refused struct {

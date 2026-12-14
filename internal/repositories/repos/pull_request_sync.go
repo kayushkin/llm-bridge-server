@@ -250,10 +250,12 @@ func (syncer *PullRequestSyncer) SyncRepo(ctx context.Context, repo *Repo) (int,
 	return len(pullRequests), nil
 }
 
-// SyncEveryRepo syncs every registered repo that has a github_url, one after
-// another. A repo whose sync fails is logged with its id, name and error and
-// does not stop the others; the pass ends with one line saying how it went.
-func (syncer *PullRequestSyncer) SyncEveryRepo(ctx context.Context) {
+// SyncEveryLiveRepo syncs every live (not retired) registered repo that has a
+// github_url, one after another. A retired repo is left out: its pull
+// requests stay as the last sync read them. A repo whose sync fails is logged
+// with its id, name and error and does not stop the others; the pass ends
+// with one line saying how it went.
+func (syncer *PullRequestSyncer) SyncEveryLiveRepo(ctx context.Context) {
 	startedAt := time.Now()
 	repos, err := syncer.store.ListRepos(ListFilter{})
 	if err != nil {
@@ -286,7 +288,7 @@ func (syncer *PullRequestSyncer) SyncEveryRepo(ctx context.Context) {
 // RunEvery syncs every repo now and then once per interval until ctx ends.
 func (syncer *PullRequestSyncer) RunEvery(ctx context.Context, interval time.Duration) {
 	log.Printf("[repo-store] pull-request sync runs every %s", interval)
-	syncer.SyncEveryRepo(ctx)
+	syncer.SyncEveryLiveRepo(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -294,7 +296,7 @@ func (syncer *PullRequestSyncer) RunEvery(ctx context.Context, interval time.Dur
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			syncer.SyncEveryRepo(ctx)
+			syncer.SyncEveryLiveRepo(ctx)
 		}
 	}
 }

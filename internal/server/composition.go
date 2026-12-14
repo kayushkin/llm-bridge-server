@@ -192,7 +192,7 @@ func (s *Server) composeServices() {
 		HarnessStore: func() *machines.Store { return s.harnessStore },
 		Store:        s.store,
 
-		RepoStoreRepositories: s.repoStoreRepositories,
+		RepoStoreRepositoriesIncludingRetired: s.repoStoreRepositoriesIncludingRetired,
 	}}
 	s.briefService = &briefs.Service{Dependencies: briefs.Dependencies{
 		Harness:        s.harness,

@@ -20,9 +20,11 @@ type Dependencies struct {
 	Harness      *harness.Manager
 	HarnessStore func() *machines.Store
 	Store        *store.Store
-	// RepoStoreRepositories lists repo-store's repositories, to match each
-	// repository copy to one; an error when repo-store is not open.
-	RepoStoreRepositories func() ([]repos.Repo, error)
+	// RepoStoreRepositoriesIncludingRetired lists repo-store's repositories,
+	// retired ones too, to match each repository copy to one: a machine may
+	// still hold a copy of a retired repository. An error when repo-store is
+	// not open.
+	RepoStoreRepositoriesIncludingRetired func() ([]repos.Repo, error)
 }
 
 // Service answers the machine, instance and runner routes.

@@ -79,7 +79,7 @@ const (
 
 var repositoriesAndReferencesRouteDescriptions = map[string]routeDescription{
 	"GET /repos/health":                         {routeGroupRepoStore, "`{\"status\":\"ok\"}`"},
-	"GET /repos/repos":                          {routeGroupRepoStore, "List repos by `tag`, `q`, `provenance` (`ours`, `vendored`, `unstated`) and `limit`, by name"},
+	"GET /repos/repos":                          {routeGroupRepoStore, "List live repos by `tag`, `q`, `provenance` (`ours`, `vendored`, `unstated`) and `limit`, by name; `retired=include` or `only` lists retired ones"},
 	"POST /repos/repos":                         {routeGroupRepoStore, "Make or refresh a repo by name, its tags detected from `path`; 201 when new"},
 	"GET /repos/repos/{id}":                     {routeGroupRepoStore, "One repo, with `github_url` and `effective_tags`"},
 	"DELETE /repos/repos/{id}":                  {routeGroupRepoStore, "Delete a repo, its deploys and pull requests; retire it instead to keep them"},

@@ -19,7 +19,8 @@ import (
 // chat goes beside it; only when that machine cannot take the session does
 // placement fall back to the needs, and then the agent is told.
 
-// repositoriesForPlacement reads every repository from repo-store.
+// repositoriesForPlacement reads every live (not retired) repository from
+// repo-store.
 func (s *Service) repositoriesForPlacement() ([]RepositoryForPlacement, error) {
 	if s.Repositories == nil {
 		return nil, errors.New("this server was built without repo-store's list of repositories")

@@ -355,7 +355,7 @@ func TestSyncingEveryRepoCarriesOnPastAFailingOne(t *testing.T) {
 	github.failingRepos["example-owner/aaa-broken"] = errors.New("HTTP 404: Not Found")
 	github.add("example-owner/bbb-working", 1, "open", 10, 0, 0)
 
-	syncer.SyncEveryRepo(context.Background())
+	syncer.SyncEveryLiveRepo(context.Background())
 	stored, _ := store.ListPullRequests(PullRequestListFilter{State: PullRequestStateQueryAll, Limit: 100})
 	if len(stored) != 1 || stored[0].RepoID != working.ID {
 		t.Fatalf("after one pass: %+v, want the working repo's pull request", stored)
@@ -366,6 +366,31 @@ func TestSyncingEveryRepoCarriesOnPastAFailingOne(t *testing.T) {
 	for _, path := range github.pathsRequested() {
 		if strings.Contains(path, "local-only") {
 			t.Errorf("the repo with no github_url was asked for: %s", path)
+		}
+	}
+}
+
+func TestSyncingEveryLiveRepoLeavesARetiredOneAlone(t *testing.T) {
+	store := openTest(t)
+	github := newFakeGitHub()
+	syncer := NewPullRequestSyncer(store, github)
+	live, retired := repoOnGitHub(t, store, "live-repo"), repoOnGitHub(t, store, "retired-repo")
+	if _, err := store.RetireRepo(retired.ID, "archived on GitHub"); err != nil {
+		t.Fatal(err)
+	}
+	github.add("example-owner/live-repo", 1, "open", 10, 0, 0)
+	github.add("example-owner/retired-repo", 2, "open", 10, 0, 0)
+
+	syncer.SyncEveryLiveRepo(context.Background())
+	if _, synced, _ := store.PullRequestSyncCursorOf(live.ID); !synced {
+		t.Error("the live repo was not synced")
+	}
+	if _, synced, _ := store.PullRequestSyncCursorOf(retired.ID); synced {
+		t.Error("the retired repo was synced")
+	}
+	for _, path := range github.pathsRequested() {
+		if strings.Contains(path, "retired-repo") {
+			t.Errorf("GitHub was asked about the retired repo: %s", path)
 		}
 	}
 }

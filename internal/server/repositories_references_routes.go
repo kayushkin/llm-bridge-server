@@ -321,10 +321,11 @@ func (s *Server) checkRepositoryHomeMachine(machineID string) error {
 	return nil
 }
 
-// repositoriesForPlacement is every repository repo-store holds, with its
-// home machine, for the placement that reads a session's first message.
+// repositoriesForPlacement is every live repository repo-store holds, with
+// its home machine, for the placement that reads a session's first message.
+// A retired repository is left out: no new work goes to one.
 func (s *Server) repositoriesForPlacement() ([]sessions.RepositoryForPlacement, error) {
-	held, err := s.repoStoreRepositories()
+	held, err := s.listRepoStoreRepositories(repos.ListFilter{})
 	if err != nil {
 		return nil, err
 	}
@@ -335,13 +336,20 @@ func (s *Server) repositoriesForPlacement() ([]sessions.RepositoryForPlacement, 
 	return repositories, nil
 }
 
-// repoStoreRepositories is every repository repo-store holds.
-func (s *Server) repoStoreRepositories() ([]repos.Repo, error) {
+// repoStoreRepositoriesIncludingRetired is every repository repo-store
+// holds, retired ones too, for matching a machine's copy to the repository
+// it is a copy of: a copy of a retired repository is still that repository's.
+func (s *Server) repoStoreRepositoriesIncludingRetired() ([]repos.Repo, error) {
+	return s.listRepoStoreRepositories(repos.ListFilter{Retirement: repos.LiveAndRetiredRepos})
+}
+
+// listRepoStoreRepositories is repo-store's repositories by filter.
+func (s *Server) listRepoStoreRepositories(filter repos.ListFilter) ([]repos.Repo, error) {
 	stores := s.repositories.Load()
 	if stores == nil {
 		return nil, fmt.Errorf("repo-store is not open in this server")
 	}
-	held, err := stores.repos.ListRepos(repos.ListFilter{})
+	held, err := stores.repos.ListRepos(filter)
 	if err != nil {
 		return nil, fmt.Errorf("list repo-store's repositories: %w", err)
 	}

@@ -57,8 +57,14 @@ deploys and pull requests, and retiring keeps the row, its id and both. The only
 write path is `POST /repos/{id}/retire {"reason"}`; the refresh, the identity
 change and detection leave it alone, and a second retirement is refused so the
 first reason stands. There is no way back through the API. Every read carries
-`retired_at` (`null` while live) and `retirement_reason`. Lists do not yet leave
-retired rows out (todo ea2f9010-296a-4c28-9b9a-ca6af90fcbdc).
+`retired_at` (`null` while live) and `retirement_reason`. **A list leaves
+retired rows out unless it asks**: `GET /repos?retired=include` lists both,
+`?retired=only` the retired ones, and in Go `ListFilter{}` is live repos only
+(`Retirement: LiveAndRetiredRepos` or `RetiredReposOnly` to ask). A lookup by
+id, name, mention or path still finds a retired repo, and so does git
+activity's directory, which maps a commit's path or GitHub URL to its repo, and
+the match of a machine's repository copy by its remote. Placement by first
+message and the pull-request sync see live repos only.
 
 **`github_url`** — `https://github.com/<owner>/<name>` when `git_remote` is on GitHub, else absent. Also computed on read: an SSH host alias (`git@gh-alias:…`) is resolved with `ssh -G`, as git would reach it, so an alias in `~/.ssh/config` counts.
 Detection writes `tags`; humans add `tag_overrides` when detection misses something.
@@ -108,7 +114,7 @@ imported directly (the library) or called over HTTP (`POST /detect`).
 |---|---|---|
 | GET | `/health` | liveness |
 | GET | `/settings` | every environment variable the service reads, as llm-bridge `msg.ServiceSettings`: the value in force, its default and where it came from. Read-only: no setting is editable and `PUT /settings/{key}` is not mounted |
-| GET | `/repos?tag=&q=&limit=&provenance=` | list (tag matches effective tags; `provenance` is `ours`, `vendored` or `unstated`) |
+| GET | `/repos?tag=&q=&limit=&provenance=&retired=` | list of live repos (tag matches effective tags; `provenance` is `ours`, `vendored` or `unstated`; `retired` is `exclude`, the default, `include` or `only`, and any other value, empty included, is a 400) |
 | POST | `/repos` | upsert by name; if `path` exists on disk, (re)detects & stores `tags`, keeps body `tag_overrides` |
 | GET | `/repos/{id}` | fetch by id |
 | GET | `/repos/by-name/{name}` | fetch by name |

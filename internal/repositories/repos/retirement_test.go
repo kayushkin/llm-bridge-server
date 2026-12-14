@@ -130,3 +130,95 @@ func TestTheRetireRouteRefusesBeforeWriting(t *testing.T) {
 		t.Fatalf("reason after a refused second retirement = %q, want the first one kept", stored.RetirementReason)
 	}
 }
+
+func namesOfListedRepos(t *testing.T, body []byte) []string {
+	t.Helper()
+	var listed []Repo
+	if err := json.Unmarshal(body, &listed); err != nil {
+		t.Fatalf("list answered %s: %v", body, err)
+	}
+	names := make([]string, 0, len(listed))
+	for _, repo := range listed {
+		names = append(names, repo.Name)
+	}
+	return names
+}
+
+func TestAListLeavesRetiredReposOutUnlessItAsksForThem(t *testing.T) {
+	srv, s := retirementTestServer(t)
+	for _, name := range []string{"absorbed-store", "dash", "game"} {
+		mustUpsertRepo(t, s, &Repo{Name: name, Path: "/x/" + name})
+	}
+	absorbed, err := s.GetRepoByName("absorbed-store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RetireRepo(absorbed.ID, "absorbed into the server"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, listed := range []struct {
+		query string
+		want  string
+	}{
+		{"", "dash,game"},
+		{"?retired=exclude", "dash,game"},
+		{"?retired=include", "absorbed-store,dash,game"},
+		{"?retired=only", "absorbed-store"},
+		// The filter narrows beside the others, never instead of them.
+		{"?q=store", ""},
+		{"?q=store&retired=include", "absorbed-store"},
+		{"?retired=include&limit=1", "absorbed-store"},
+	} {
+		status, body := do(t, http.MethodGet, srv.URL+"/repos"+listed.query, "")
+		if status != http.StatusOK {
+			t.Fatalf("GET /repos%s: %d %s", listed.query, status, body)
+		}
+		if got := strings.Join(namesOfListedRepos(t, body), ","); got != listed.want {
+			t.Errorf("GET /repos%s listed %q, want %q", listed.query, got, listed.want)
+		}
+	}
+
+	// A retired repo is still found by its identity.
+	for _, lookup := range []string{"/repos/" + strconv.FormatInt(absorbed.ID, 10), "/repos/by-name/absorbed-store", "/by-path?path=/x/absorbed-store"} {
+		if status, body := do(t, http.MethodGet, srv.URL+lookup, ""); status != http.StatusOK {
+			t.Errorf("GET %s: %d %s, want the retired repo", lookup, status, body)
+		}
+	}
+}
+
+func TestAListRefusesARetiredWordItDoesNotKnow(t *testing.T) {
+	srv, s := retirementTestServer(t)
+	mustUpsertRepo(t, s, &Repo{Name: "dash", Path: "/x/dash"})
+	for _, query := range []string{"?retired=", "?retired=true", "?retired=Include"} {
+		status, body := do(t, http.MethodGet, srv.URL+"/repos"+query, "")
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(body, &refusal)
+		if status != http.StatusBadRequest || !strings.Contains(refusal.Error, `"exclude", "include", "only"`) {
+			t.Errorf("GET /repos%s: %d %s, want 400 naming the accepted words", query, status, body)
+		}
+	}
+}
+
+func TestTheStoreListsOnlyLiveReposUnlessAskedAndRefusesAFilterItDoesNotKnow(t *testing.T) {
+	s := openTest(t)
+	mustUpsertRepo(t, s, &Repo{Name: "live", Path: "/x/live"})
+	retired := &Repo{Name: "retired", Path: "/x/retired"}
+	mustUpsertRepo(t, s, retired)
+	if _, err := s.RetireRepo(retired.ID, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := s.ListRepos(ListFilter{})
+	if err != nil || len(listed) != 1 || listed[0].Name != "live" {
+		t.Fatalf("ListRepos(ListFilter{}) = %+v, %v; want the live repo alone", listed, err)
+	}
+	listed, err = s.ListRepos(ListFilter{Retirement: LiveAndRetiredRepos})
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("ListRepos(LiveAndRetiredRepos) = %+v, %v; want both", listed, err)
+	}
+	if _, err := s.ListRepos(ListFilter{Retirement: RetirementFilter(99)}); err == nil {
+		t.Fatal("an unknown retirement filter listed repos")
+	}
+}

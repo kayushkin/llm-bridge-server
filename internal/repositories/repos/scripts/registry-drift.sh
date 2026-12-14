@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Registry drift report for repo-store.
 #
-# Compares the rows repo-store serves against a walk of the repository root and
-# reports both directions:
+# Compares the live rows repo-store serves (a list leaves retired repos out)
+# against a walk of the repository root and reports both directions:
 #
 #   MISSING — a repository on disk that has no row, so it resolves with no tags
 #   STALE   — a row whose stored path is not a repository directory

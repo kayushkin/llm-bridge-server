@@ -268,12 +268,39 @@ func (s *Store) GetRepoByPath(path string) (*Repo, error) {
 	return scanRepo(s.db.QueryRow(`SELECT `+repoCols+` FROM repos WHERE path=$1 ORDER BY id LIMIT 1`, path))
 }
 
+// RetirementFilter says which repositories a list holds by whether they are
+// retired. Its zero value leaves retired ones out, so every list asks for a
+// retired repository on purpose or never sees one.
+type RetirementFilter int
+
+const (
+	// LiveReposOnly leaves retired repositories out: an ordinary list is of
+	// the repositories someone still works on.
+	LiveReposOnly RetirementFilter = iota
+	// LiveAndRetiredRepos holds both, for a lookup by identity (a path, a
+	// remote) that must still find a retired repository, and for history.
+	LiveAndRetiredRepos
+	// RetiredReposOnly holds only the retired ones.
+	RetiredReposOnly
+)
+
+// retirementFilterOfQueryWord is the one list of words GET /repos takes in
+// ?retired=; a list with no ?retired= is LiveReposOnly.
+var retirementFilterOfQueryWord = map[string]RetirementFilter{
+	"exclude": LiveReposOnly,
+	"include": LiveAndRetiredRepos,
+	"only":    RetiredReposOnly,
+}
+
 // ListFilter narrows ListRepos. Tag matches against the effective tag set
 // (detected ∪ overrides), so a manual override surfaces a repo in tag queries.
 type ListFilter struct {
 	Tag   string
 	Query string
 	Limit int
+	// Retirement says whether retired repositories are listed; the zero
+	// value lists only live ones.
+	Retirement RetirementFilter
 	// Provenance narrows to one authorship class. It is a *Provenance rather
 	// than a Provenance because the unstated class is a real answer a caller
 	// asks for, and the zero value already means it — so nil is "do not
@@ -297,6 +324,15 @@ func (s *Store) ListRepos(f ListFilter) ([]Repo, error) {
 	}
 	if f.Provenance != nil {
 		q += ` AND provenance=` + placeholder(string(*f.Provenance))
+	}
+	switch f.Retirement {
+	case LiveReposOnly:
+		q += ` AND retired_at IS NULL`
+	case RetiredReposOnly:
+		q += ` AND retired_at IS NOT NULL`
+	case LiveAndRetiredRepos:
+	default:
+		return nil, fmt.Errorf("repo: unknown retirement filter %d", f.Retirement)
 	}
 	if f.Query != "" {
 		like := placeholder("%" + f.Query + "%")
