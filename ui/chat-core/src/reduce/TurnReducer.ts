@@ -22,17 +22,21 @@ export interface TailState {
   model: TurnModel;
   /** turnId → index into `model.turns`, so turn lookup is O(1). */
   turnIndex: Map<string, number>;
-  /** entry id → the STREAM frame ids folded in (llm-bridge-server's own row ids
-   *  off the SSE `id:` line). ⚠️ This is NOT the id space the materialized page
-   *  uses: /messages carries LOG-STORE row ids, and the two number the same
-   *  events differently (discovered 2026-08-25 — session br_1787615605129568013
-   *  streamed ids ~1.77M while its page carried ~2.09M). Never compare a stream
-   *  id with a page eventId. A non-empty set is also the honest marker that an
-   *  entry was live-folded rather than materialized. */
+  /** entry id → the STREAM frame ids folded in (the SSE `id:` line). Since the
+   *  single session log a frame's id and the page's `eventId` for the same event
+   *  are one number (measured 2026-12-14: the same 7 tool calls carried the same
+   *  7 ids on the stream and on the page), and only the reasoning fragment join
+   *  compares them (`mergeMaterializedPage`, `heldCopyExists`). Until then the two
+   *  paths numbered the same events differently (discovered 2026-08-25 — session
+   *  br_1787615605129568013 streamed ids ~1.77M while its page carried ~2.09M),
+   *  and a server that old still does, so every other join is by shared
+   *  identity. A non-empty set is also the honest marker that an entry was
+   *  live-folded rather than materialized. */
   entryEventIds: Map<string, Set<number>>;
-  /** every STREAM frame id applied, so a replayed frame is a no-op. Same space
-   *  warning as above: page eventIds must never be added here — a live frame
-   *  whose stream id equals a loaded page id would be silently swallowed. */
+  /** every STREAM frame id applied, so a replayed frame is a no-op. Page
+   *  eventIds are never added here: on a server older than the single session
+   *  log, a live frame whose stream id equals a loaded page id would be
+   *  silently swallowed. */
   seenEventIds: Set<number>;
 }
 
@@ -282,8 +286,10 @@ function sameMaterializedEntry(held: Entry, incoming: Entry): boolean {
  *    same subtype+correlator for task system events; same kind+subtype+second
  *    for id-less bookkeeping. Unreported live entries are kept — dropping them
  *    is the "everything resets" bug;
- *  - only visible reasoning with text can replace live reasoning. Claude Code
- *    can send empty blocks, while Devin stores the fragments themselves;
+ *  - only visible reasoning with text can replace live reasoning that has text.
+ *    Claude Code can send empty blocks, while Devin stores the fragments
+ *    themselves. Live reasoning with no text is replaced by any reasoning entry
+ *    the page has for its message;
  *  - an OPTIMISTIC user row is superseded when the page reports the real prompt
  *    (client request id, else normalized text);
  *  - a page entry (`origin: 'page'`) not in this page is
@@ -316,6 +322,8 @@ export function mergeMaterializedPage(
   // --- Page indexes over the SHARED identifiers. ---
   const pageMessageUnits = new Set<string>(); // `${messageId}|${role}|${kind}`
   const reasoningFragments = new Map<string, Entry[]>();
+  // Every reasoning entry of the page, with text or without: `${messageId}|${role}`.
+  const pageReasoningOfAnyText = new Set<string>();
   const pageFiles = new Set<string>();
   const pageToolCalls = new Set<string>();
   const pageToolResults = new Set<string>();
@@ -342,6 +350,9 @@ export function mergeMaterializedPage(
         fragments.push(inc);
         reasoningFragments.set(inc.messageId, fragments);
       }
+    }
+    if (inc.messageId && inc.kind === 'thinking') {
+      pageReasoningOfAnyText.add(`${inc.messageId}|${inc.role}`);
     }
     if (inc.role === 'user' && inc.kind === 'text' && inc.text) {
       pageUserPrompts.add(userPromptKey(inc.turnId ?? '', inc.text));
@@ -373,6 +384,12 @@ export function mergeMaterializedPage(
       // An unpairable tool entry: fall through to messageId, then keep.
     }
     if (held.messageId) {
+      // Live reasoning with no text holds nothing a page could lose, so any
+      // reasoning entry the page has for its message replaces it. Kept, it would
+      // sit beside the page's empty block for good.
+      if (held.kind === 'thinking' && !held.text) {
+        return pageReasoningOfAnyText.has(`${held.messageId}|${held.role}`);
+      }
       return pageMessageUnits.has(`${held.messageId}|${held.role}|${held.kind}`);
     }
     if (held.kind === 'system' && held.subtype && (held.taskId || held.toolUseId)) {

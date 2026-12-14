@@ -141,6 +141,28 @@ describe('setTurns merges instead of replacing', () => {
     expect(visible).toHaveLength(1);
   })
 
+  it('replaces live reasoning with no text by the empty block the page reports', () => {
+    const store = createChatStore();
+    const a = store.getState().actions;
+    // Claude Code sends a reasoning block with a signature and no text.
+    a.applyTailEvent(SID, ev(10, 'block', {
+      message_id: 'msg_a',
+      block: { block: { type: 'thinking', thinking_block: { text: '' } } },
+    }));
+
+    a.setTurns(
+      SID,
+      page([
+        matEntry({ id: 'e_10', kind: 'thinking', eventType: 'block', eventId: 10, messageId: 'msg_a', text: '', duplicate: true, primary: false }),
+      ]),
+    );
+
+    // The page's copy alone. The live one held nothing, and kept it would sit
+    // beside the page's for good.
+    const reasoning = Object.values(modelOf(store).entries).filter((e) => e.kind === 'thinking');
+    expect(reasoning.map((e) => e.id)).toEqual(['e_10']);
+  })
+
   it('reuses the held object for unchanged content, so memos keep hitting', () => {
     const store = createChatStore();
     const a = store.getState().actions;
