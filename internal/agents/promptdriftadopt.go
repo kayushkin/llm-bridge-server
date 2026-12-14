@@ -3,6 +3,7 @@ package agents
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 )
@@ -178,11 +179,11 @@ func (s *Store) judgeUpdateOrDelete(piece *PromptDriftComparedSection, section P
 		return nil
 	}
 	piece.SectionsChangedAt = since
-	version, err := history.atOrBefore(since)
+	version, found, err := history.atOrBefore(since)
 	if err != nil {
 		return err
 	}
-	if version == nil {
+	if !found {
 		piece.ChangedLast = PromptDriftChangedLastUnknown
 		piece.ChangedLastReason = history.whyNoVersion()
 		return nil
@@ -214,7 +215,7 @@ func (s *Store) judgeInsert(piece *PromptDriftComparedSection, collectionID int6
 	var removedAt int64
 	err := s.db.QueryRow(`SELECT created_at FROM prompt_section_revisions WHERE collection_id=$1 AND operation='delete' AND heading=$2 ORDER BY id DESC LIMIT 1`,
 		collectionID, piece.Heading).Scan(&removedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		piece.ChangedLast = PromptDriftChangedLastFile
 		piece.ChangedLastReason = "the sections never had a section under this heading"
 		return nil
@@ -223,11 +224,11 @@ func (s *Store) judgeInsert(piece *PromptDriftComparedSection, collectionID int6
 		return err
 	}
 	piece.SectionsChangedAt = removedAt
-	version, err := history.atOrBefore(removedAt)
+	version, found, err := history.atOrBefore(removedAt)
 	if err != nil {
 		return err
 	}
-	if version == nil {
+	if !found {
 		piece.ChangedLast = PromptDriftChangedLastUnknown
 		piece.ChangedLastReason = "a section under this heading was removed from the sections; " + history.whyNoVersion()
 		return nil
@@ -302,7 +303,7 @@ func (v *promptFileVersionSections) holdsHeading(heading string) bool {
 func (s *Store) newPromptFileHistory(path string) (*promptFileHistory, error) {
 	history := &promptFileHistory{store: s, path: path, split: map[int64]*promptFileVersionSections{}}
 	file, err := s.findTrackedFileByPath(path)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return history, nil
 	}
 	if err != nil {
@@ -319,31 +320,31 @@ func (h *promptFileHistory) whyNoVersion() string {
 	return "the file's recorded history starts after that, so there is no telling"
 }
 
-// atOrBefore returns the newest version recorded at or before the time, or
-// nil when there is none.
-func (h *promptFileHistory) atOrBefore(at int64) (*promptFileVersionSections, error) {
+// atOrBefore returns the newest version recorded at or before the time, and
+// false when there is none.
+func (h *promptFileHistory) atOrBefore(at int64) (*promptFileVersionSections, bool, error) {
 	if h.trackedFileID == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	var id, createdAt int64
 	err := h.store.db.QueryRow(`SELECT id, created_at FROM tracked_file_versions WHERE tracked_file_id=$1 AND created_at<=$2 ORDER BY created_at DESC, id DESC LIMIT 1`,
 		h.trackedFileID, at).Scan(&id, &createdAt)
-	if err == sql.ErrNoRows {
-		return nil, nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if version, ok := h.split[id]; ok {
-		return version, nil
+		return version, true, nil
 	}
 	content, err := h.store.ReadVersionContent(id)
 	if err != nil {
-		return nil, fmt.Errorf("read version %d of %s: %w", id, h.path, err)
+		return nil, false, fmt.Errorf("read version %d of %s: %w", id, h.path, err)
 	}
 	version := &promptFileVersionSections{id: id, createdAt: createdAt, sections: SplitPromptMarkdown(string(content))}
 	h.split[id] = version
-	return version, nil
+	return version, true, nil
 }
 
 // adoptionHoldReason says why an adopted file waits, or "" when it applies at

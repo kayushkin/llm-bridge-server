@@ -527,6 +527,13 @@ func (h *handler) comparePromptDriftWithSections(w http.ResponseWriter, r *http.
 	writeJSON(w, 200, comparison)
 }
 
+// promptDriftAdoption answers POST /prompt-drifts/{id}/adopt. Render is set
+// when the adoption applied at once and the collection was rendered.
+type promptDriftAdoption struct {
+	Drift  *PromptDrift        `json:"drift"`
+	Render *PromptRenderResult `json:"render,omitempty"`
+}
+
 // adoptPromptDriftFile maps the drifted file onto the sections as they are
 // now. When that applies at once it renders, as approving does; when it adds
 // sections, the tagger is asked for their tags, as for a drift a scan found.
@@ -541,7 +548,7 @@ func (h *handler) adoptPromptDriftFile(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err, 409)
 		return
 	}
-	answer := map[string]any{"drift": drift}
+	answer := promptDriftAdoption{Drift: drift}
 	if applied {
 		result, err := h.s.RenderPromptCollection(drift.CollectionID)
 		if err != nil {
@@ -549,7 +556,7 @@ func (h *handler) adoptPromptDriftFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.broadcastRenderedFiles(result)
-		answer["render"] = result
+		answer.Render = result
 	} else if h.onPromptDriftsDetected != nil && drift.NeedsAnnotation() {
 		h.onPromptDriftsDetected([]PromptDrift{*drift})
 	}
