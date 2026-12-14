@@ -95,6 +95,39 @@ describe('replay: the prompt pair split by a page window', () => {
     }
     expect(failures, failures.slice(0, 3).join(' | ')).toEqual([]);
   });
+  // No repair after the stream. The browser does not always fetch the page again
+  // once the replay has landed, and dash's e2e of this session failed 4 runs in 12
+  // (2026-12-14) with the prompt drawn after the answer. The page holds the OTel
+  // echo; the replayed bridge copy carries another message id, so the fold took it
+  // as new and appended it to the end of the turn, where it won the pairing.
+  it('page first, then the whole stream as one batch, with no repair after', () => {
+    const store = createChatStore();
+    const a = store.getState().actions;
+    a.setTurns(SID, page);
+    a.applyTailEvents(SID, events);
+    expect(report(store)).toMatchObject({ users: 1, answers: 1, userAfterAnswer: false });
+  });
+  it('page first, then the stream frame by frame, with no repair after', () => {
+    const store = createChatStore();
+    const a = store.getState().actions;
+    a.setTurns(SID, page);
+    for (const ev of events) a.applyTailEvent(SID, ev);
+    expect(report(store)).toMatchObject({ users: 1, answers: 1, userAfterAnswer: false });
+  });
+  it('no interleaving of one repair into the stream, with none after it, shows the prompt twice or after the answer', () => {
+    const failures: string[] = [];
+    for (let k = 0; k <= events.length; k++) {
+      const store = createChatStore();
+      const a = store.getState().actions;
+      a.applyTailEvents(SID, events.slice(0, k));
+      a.setTurns(SID, page);
+      a.applyTailEvents(SID, events.slice(k));
+      const r = report(store);
+      if (r.users !== 1 || r.answers !== 1 || r.userAfterAnswer) failures.push(`k=${k}: ${JSON.stringify(r)}`);
+    }
+    const distinct = [...new Set(failures.map((f) => f.replace(/^k=\d+: /, '')))];
+    expect(failures.length, `${failures.length}/${events.length + 1} interleavings failed; shapes: ${distinct.slice(0, 4).join(' | ')}`).toBe(0);
+  });
   it('the stream alone (no repair) is clean', () => {
     const store = createChatStore();
     const a = store.getState().actions;

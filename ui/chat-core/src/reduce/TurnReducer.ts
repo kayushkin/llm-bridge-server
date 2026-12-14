@@ -228,6 +228,15 @@ export function normalizeText(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+/** The identity of a user prompt across its copies: its turn and its normalized text.
+ *  A prompt is on the wire twice, the bridge's copy and the harness's OTel echo, under
+ *  two message ids, and a page may hold either one. The merge (`mergeMaterializedPage`)
+ *  and the live fold (`heldCopyExists`) both join on this key, so the two paths agree
+ *  on which copies are the same prompt. */
+function userPromptKey(turnId: string, text: string): string {
+  return `${turnId}|${normalizeText(text)}`;
+}
+
 /** Whether an incoming materialized entry is the SAME content as one already held, so
  *  the held object can be reused and row memos keep hitting. The compared scalars are
  *  sufficient: a materialized entry is a pure function of its stored event rows (same
@@ -327,7 +336,7 @@ export function mergeMaterializedPage(
   for (const inc of Object.values(incoming.entries)) {
     if (inc.messageId) pageMessageUnits.add(`${inc.messageId}|${inc.role}|${inc.kind}`);
     if (inc.role === 'user' && inc.kind === 'text' && inc.text) {
-      pageUserPrompts.add(`${inc.turnId ?? ''}|${normalizeText(inc.text)}`);
+      pageUserPrompts.add(userPromptKey(inc.turnId ?? '', inc.text));
     }
     if (inc.sessionFile?.file_id) pageFiles.add(inc.sessionFile.file_id);
     const incToolId = toolIdOf(inc);
@@ -344,7 +353,7 @@ export function mergeMaterializedPage(
   const pageReports = (held: Entry): boolean => {
     if (held.sessionFile?.file_id) return pageFiles.has(held.sessionFile.file_id);
     if (held.role === 'user' && held.kind === 'text' && held.text) {
-      if (pageUserPrompts.has(`${held.turnId ?? ''}|${normalizeText(held.text)}`)) return true;
+      if (pageUserPrompts.has(userPromptKey(held.turnId ?? '', held.text))) return true;
     }
     if (held.kind === 'tool_call' || held.kind === 'tool_result') {
       const toolId = toolIdOf(held);
@@ -756,6 +765,7 @@ function indexReplayCandidates(state: TailState) {
   const tools = new Map<string, string[]>();
   const messages = new Map<string, string[]>();
   const files = new Map<string, string[]>();
+  const userPromptsByTurnAndText = new Map<string, string[]>();
   function add(index: Map<string, string[]>, key: string, id: string) {
     const ids = index.get(key);
     if (ids) ids.push(id);
@@ -764,13 +774,16 @@ function indexReplayCandidates(state: TailState) {
   for (const entry of Object.values(state.model.entries)) {
     if (state.entryEventIds.get(entry.id)?.size) continue;
     if (entry.messageId) add(messages, entry.messageId, entry.id);
+    if (entry.role === 'user' && entry.kind === 'text' && entry.turnId && entry.text) {
+      add(userPromptsByTurnAndText, userPromptKey(entry.turnId, entry.text), entry.id);
+    }
     if (entry.sessionFile?.file_id) add(files, entry.sessionFile.file_id, entry.id);
     if (entry.kind === 'tool_call' || entry.kind === 'tool_result') {
       const toolId = toolIdOf(entry);
       if (toolId) add(tools, toolId, entry.id);
     }
   }
-  return { tools, messages, files };
+  return { tools, messages, files, userPromptsByTurnAndText };
 }
 
 type ReplayCandidates = ReturnType<typeof indexReplayCandidates>;
@@ -810,6 +823,21 @@ function heldCopyExists(
     return !!toolId && !!candidates().tools.get(toolId)?.some(
       id => stillHeld(id) && state.model.entries[id]?.kind === ev.type,
     );
+  }
+
+  // A prompt is one content unit under two message ids (the bridge's copy and the
+  // OTel echo), and a page can hold either. When the page holds the echo and the
+  // stream replays the bridge's copy, a match on message id finds nothing, the copy
+  // folds as new at the END of its turn, after the answer, and wins the pairing:
+  // the prompt drawn below its own answer (dash e2e chat-prompt-echo-boundary, 4
+  // runs in 12 on 2026-12-14). So a prompt also matches a held prompt of the same
+  // turn and text, the join `mergeMaterializedPage` makes from the other side.
+  if (ev.type === 'user_message' && data.turn_id) {
+    const promptText = data.result?.text ?? '';
+    if (normalizeText(promptText) !== '') {
+      const held = candidates().userPromptsByTurnAndText.get(userPromptKey(data.turn_id, promptText));
+      if (held?.some(stillHeld)) return true;
+    }
   }
 
   const msgId = data.message_id;
