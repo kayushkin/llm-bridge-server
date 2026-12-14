@@ -33,6 +33,14 @@ type Repo struct {
 	// take it. Written only by SetHomeMachine.
 	HomeMachineID string `json:"home_machine_id"`
 
+	// RetiredAt is when the repository was retired, in Unix seconds, or null
+	// while it is live. A retired repository is one nobody works on any more
+	// (archived, absorbed into another, removed from disk); its row, id,
+	// deploys and pull requests stay. Written only by Store.RetireRepo.
+	RetiredAt *int64 `json:"retired_at" tstype:"number | null,required"`
+	// RetirementReason says why it was retired; empty while it is live.
+	RetirementReason string `json:"retirement_reason"`
+
 	Tags         []string `json:"tags"`                    // detected signature
 	TagOverrides []string `json:"tag_overrides,omitempty"` // manual additive tags
 	// EffectiveTags = union(Tags, TagOverrides), sorted+deduped. Derived on

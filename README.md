@@ -1529,7 +1529,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/repos/repos` | Make or refresh a repo by name, its tags detected from `path`; 201 when new | operator |
 | `GET` | `/repos/repos/by-mention/{mention}` | One repo by a `repo:<name>` mention | operator |
 | `GET` | `/repos/repos/by-name/{name}` | One repo by name | operator |
-| `DELETE` | `/repos/repos/{id}` | Delete a repo, its deploys and pull requests | operator |
+| `DELETE` | `/repos/repos/{id}` | Delete a repo, its deploys and pull requests; retire it instead to keep them | operator |
 | `GET` | `/repos/repos/{id}` | One repo, with `github_url` and `effective_tags` | operator |
 | `POST` | `/repos/repos/{id}/deployments` | Append a deploy to the ledger, as deploy-gate does | operator |
 | `POST` | `/repos/repos/{id}/detect` | Detect its tags from its path again | operator |
@@ -1537,6 +1537,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `PUT` | `/repos/repos/{id}/identity` | Rename it and move its path and remote, keeping its id; 409 when another repo holds the name or path | operator |
 | `PUT` | `/repos/repos/{id}/provenance` | Say who authors it: `ours`, `vendored` or `""` | operator |
 | `POST` | `/repos/repos/{id}/pull-requests/sync` | Read the repo's pull requests from GitHub now; 503 when this server cannot run gh | operator |
+| `POST` | `/repos/repos/{id}/retire` | Retire it with a `reason`, keeping its id, deploys and pull requests; 409 when it is retired already | operator |
 
 ### work-graph-store, mounted in this process
 

@@ -26,6 +26,7 @@ func RegisterHandlers(mux *http.ServeMux, s *Store) {
 	mux.HandleFunc("POST /repos/{id}/detect", h.redetectRepo)
 	mux.HandleFunc("PUT /repos/{id}/provenance", h.setProvenance)
 	mux.HandleFunc("PUT /repos/{id}/identity", h.setIdentity) // rename, move path and remote; keeps the id
+	mux.HandleFunc("POST /repos/{id}/retire", h.retireRepo)   // keeps the row, its deploys and pull requests
 
 	mux.HandleFunc("GET /repos/by-name/{name}", h.getRepoByName)
 	mux.HandleFunc("GET /repos/by-mention/{mention}", h.getRepoByMention) // repo:<name>, as a chat message writes it
@@ -322,6 +323,41 @@ func (h *handler) setIdentity(w http.ResponseWriter, r *http.Request) {
 	repo, err := h.s.SetIdentity(id, ident)
 	switch {
 	case errors.Is(err, ErrNameTaken), errors.Is(err, ErrPathTaken):
+		writeErr(w, 409, err.Error())
+	case err != nil:
+		respondLookup(w, err)
+	default:
+		writeJSON(w, 200, repo)
+	}
+}
+
+// retireRepo marks a repository retired with a reason, keeping its row, id,
+// deploys and pull requests: the way to take a repository out of use without
+// DELETE, which cascades to the deploy ledger. The reason is required and
+// checked before anything is written; a second retirement is a 409 that
+// names the first, so the first reason stands.
+func (h *handler) retireRepo(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	var body struct {
+		Reason *string `json:"reason"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeErr(w, 400, "invalid json: "+err.Error())
+		return
+	}
+	if body.Reason == nil || strings.TrimSpace(*body.Reason) == "" {
+		writeErr(w, 400, "reason is required: say why the repo is retired; it is kept on the row")
+		return
+	}
+	repo, err := h.s.RetireRepo(id, *body.Reason)
+	switch {
+	case errors.Is(err, ErrAlreadyRetired):
 		writeErr(w, 409, err.Error())
 	case err != nil:
 		respondLookup(w, err)

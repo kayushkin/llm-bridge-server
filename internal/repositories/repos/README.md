@@ -41,6 +41,8 @@ repos(
   id, name UNIQUE, path, git_remote, description,
   provenance    TEXT,   -- 'ours' | 'vendored' | '' (unstated)
   home_machine_id TEXT, -- harness-store machine its sessions run on; '' = this server's own
+  retired_at    BIGINT, -- Unix time it was retired; NULL while live
+  retirement_reason TEXT, -- why; '' exactly when retired_at is NULL
   tags          JSON,   -- detected signature
   tag_overrides JSON,   -- manual additive tags (curation escape hatch)
   created_at, updated_at
@@ -48,6 +50,15 @@ repos(
 ```
 
 **Effective tags = union(tags, tag_overrides)** — computed on read, never stored.
+
+**Retirement** — a repository nobody works on any more (archived, absorbed into
+another, removed from disk) is retired, not deleted: `DELETE` cascades to its
+deploys and pull requests, and retiring keeps the row, its id and both. The only
+write path is `POST /repos/{id}/retire {"reason"}`; the refresh, the identity
+change and detection leave it alone, and a second retirement is refused so the
+first reason stands. There is no way back through the API. Every read carries
+`retired_at` (`null` while live) and `retirement_reason`. Lists do not yet leave
+retired rows out (todo ea2f9010-296a-4c28-9b9a-ca6af90fcbdc).
 
 **`github_url`** — `https://github.com/<owner>/<name>` when `git_remote` is on GitHub, else absent. Also computed on read: an SSH host alias (`git@gh-alias:…`) is resolved with `ssh -G`, as git would reach it, so an alias in `~/.ssh/config` counts.
 Detection writes `tags`; humans add `tag_overrides` when detection misses something.
@@ -107,7 +118,8 @@ imported directly (the library) or called over HTTP (`POST /detect`).
 | PUT | `/repos/{id}/home-machine` | `{"machine_id":"m_…"}` or `{"machine_id":""}` for this server's own machine — the only write path for the field. The machine must exist in harness-store with transport `local` or `runner` (400 otherwise); placement by first message sends a session working on the repo there while that machine can take it |
 | PUT | `/repos/{id}/provenance` | `{"provenance":"ours"\|"vendored"\|""}` — the only write path for the field |
 | PUT | `/repos/{id}/identity` | `{"name":…,"path":…,"git_remote":…}`, all three required (send the current value to keep one): renames the repo and moves its path and remote **keeping its id**, so deploy-ledger rows stay attached. `POST /repos` cannot do this, because it upserts by name. 409 when another row holds the name or path; 400 for an empty name, a relative path, a missing or unknown field; 404 for an unknown id. Re-detects tags when the new path exists, keeps them when it does not. Touches nothing on disk. Ledger rows keep their `source_path` (history); their `repo_name` is joined on read, so it shows the new name |
-| DELETE | `/repos/{id}` | remove |
+| POST | `/repos/{id}/retire` | `{"reason":"…"}`, required and not blank: sets `retired_at` and `retirement_reason`, keeping the row, id, deploys and pull requests. 400 for a missing or blank reason, an unknown field or a bad id, all before anything is written; 404 for an unknown id; 409 when it is retired already, naming when and why |
+| DELETE | `/repos/{id}` | remove, with its deploys and pull requests (the foreign keys cascade); retire instead to keep them |
 | POST | `/detect` | **stateless**: `{path}` → `{signature, tags}`, no persistence |
 | GET | `/pull-requests?repo_id=&state=&limit=` | `{"pull_requests":[…]}`, most recently updated first. `state` is `open` (default), `closed` (closed without merging), `merged` or `all`; `limit` defaults to 100; no `repo_id` means every repo. An unknown parameter or an empty value is a 400, an unknown `repo_id` a 404 |
 | POST | `/repos/{id}/pull-requests/sync` | read the repo's pull requests from GitHub now, then answer as `GET /pull-requests?repo_id={id}&state=all`. 400 when the repo has no `github_url`, 502 with GitHub's error when GitHub fails |

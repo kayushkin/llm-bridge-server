@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
@@ -49,12 +50,13 @@ func validate(r *Repo) error {
 // UpsertRepo inserts or updates by name. Sets ID on insert. The caller is
 // responsible for populating Tags (e.g. via Detect); this method only persists.
 //
-// It deliberately does NOT write Provenance or HomeMachineID. This is the repository refresh
-// path — re-POSTing a repo to re-detect its tags is routine — and a refresh
-// whose body omitted the provenance would otherwise blank a field nobody meant
-// to touch. Provenance is written only by SetProvenance and HomeMachineID only
-// by SetHomeMachine. On return, r.Provenance and r.HomeMachineID carry
-// whatever is stored, so a caller never reads back the value it sent.
+// It deliberately does NOT write Provenance, HomeMachineID or the retirement.
+// This is the repository refresh path — re-POSTing a repo to re-detect its
+// tags is routine — and a refresh whose body omitted the provenance would
+// otherwise blank a field nobody meant to touch. Provenance is written only by
+// SetProvenance, HomeMachineID only by SetHomeMachine, and RetiredAt and
+// RetirementReason only by RetireRepo. On return, those fields carry whatever
+// is stored, so a caller never reads back the value it sent.
 func (s *Store) UpsertRepo(r *Repo) (bool, error) {
 	if err := validate(r); err != nil {
 		return false, err
@@ -75,8 +77,9 @@ func (s *Store) UpsertRepo(r *Repo) (bool, error) {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (name) DO UPDATE SET path=excluded.path, git_remote=excluded.git_remote, description=excluded.description,
 			tags=excluded.tags, tag_overrides=excluded.tag_overrides, updated_at=excluded.updated_at
-		RETURNING id, provenance, home_machine_id, (xmax = 0)
-	`, r.Name, r.Path, r.GitRemote, r.Description, tags, overrides, r.CreatedAt, r.UpdatedAt).Scan(&r.ID, &r.Provenance, &r.HomeMachineID, &inserted)
+		RETURNING id, provenance, home_machine_id, retired_at, retirement_reason, (xmax = 0)
+	`, r.Name, r.Path, r.GitRemote, r.Description, tags, overrides, r.CreatedAt, r.UpdatedAt).Scan(
+		&r.ID, &r.Provenance, &r.HomeMachineID, &r.RetiredAt, &r.RetirementReason, &inserted)
 	if err != nil {
 		return false, err
 	}
@@ -120,6 +123,35 @@ func (s *Store) SetHomeMachine(id int64, machineID string) (*Repo, error) {
 		return nil, err
 	}
 	return s.GetRepo(id)
+}
+
+// ErrAlreadyRetired refuses a second retirement, so the first one's time and
+// reason stand.
+var ErrAlreadyRetired = errors.New("repo is already retired")
+
+// RetireRepo marks a repository as one nobody works on any more, keeping its
+// row and id so its deploys and pull requests stay; DeleteRepo would cascade
+// to both. The reason is required and kept on the row. It is the only write
+// path for the two columns. A repository already retired is refused with
+// ErrAlreadyRetired, and an id no row has with ErrNotFound.
+func (s *Store) RetireRepo(id int64, reason string) (*Repo, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return nil, errors.New("repo: a retirement needs a reason")
+	}
+	retiredAt := now()
+	repo, err := scanRepo(s.db.QueryRow(`UPDATE repos SET retired_at=$1, retirement_reason=$2, updated_at=$1
+		WHERE id=$3 AND retired_at IS NULL RETURNING `+repoCols, retiredAt, reason, id))
+	if !errors.Is(err, ErrNotFound) {
+		return repo, err
+	}
+	// No row was updated: either no repo has the id, or it is retired already.
+	existing, err := s.GetRepo(id)
+	if err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%w: repo %d (%s) was retired at %s: %s", ErrAlreadyRetired, existing.ID, existing.Name,
+		time.Unix(*existing.RetiredAt, 0).UTC().Format(time.RFC3339), existing.RetirementReason)
 }
 
 // ErrNameTaken and ErrPathTaken refuse an identity change that would leave
@@ -204,12 +236,13 @@ func (s *Store) SetIdentity(id int64, ident RepoIdentity) (*Repo, error) {
 	return repo, nil
 }
 
-const repoCols = `id, name, path, git_remote, description, provenance, home_machine_id, tags, tag_overrides, created_at, updated_at`
+const repoCols = `id, name, path, git_remote, description, provenance, home_machine_id, retired_at, retirement_reason, tags, tag_overrides, created_at, updated_at`
 
 func scanRepo(row interface{ Scan(...any) error }) (*Repo, error) {
 	r := &Repo{}
 	var tags, overrides string
-	err := row.Scan(&r.ID, &r.Name, &r.Path, &r.GitRemote, &r.Description, &r.Provenance, &r.HomeMachineID, &tags, &overrides, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.Name, &r.Path, &r.GitRemote, &r.Description, &r.Provenance, &r.HomeMachineID,
+		&r.RetiredAt, &r.RetirementReason, &tags, &overrides, &r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}
