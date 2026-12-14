@@ -86,5 +86,5 @@ export function questionMarkerHint(group: {
 /** The line under a filtered group's rows, naming what the filter left out. */
 export function hiddenSessionsNote(sessionCount: number, waitingCount: number): string {
   const hidden = sessionCount - waitingCount
-  return `${hidden} other session${hidden === 1 ? '' : 's'} hidden. Show all`
+  return `${hidden} other${hidden === 1 ? '' : 's'} hidden. Show all`
 }

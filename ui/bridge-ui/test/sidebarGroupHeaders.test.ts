@@ -96,7 +96,7 @@ describe('what a header says', () => {
   })
 
   it('names what a filtered group left out', () => {
-    expect(hiddenSessionsNote(35, 2)).toBe('33 other sessions hidden. Show all')
-    expect(hiddenSessionsNote(3, 2)).toBe('1 other session hidden. Show all')
+    expect(hiddenSessionsNote(35, 2)).toBe('33 others hidden. Show all')
+    expect(hiddenSessionsNote(3, 2)).toBe('1 other hidden. Show all')
   })
 })
