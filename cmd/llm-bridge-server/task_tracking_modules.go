@@ -21,6 +21,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/notes"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
 	supportlearningdb "github.com/kayushkin/llm-bridge-server/internal/tasktracking/supportlearning/db"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/workrequests"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -95,7 +97,15 @@ func openProjectStoreModule(ctx context.Context, url string) (*sql.DB, error) {
 	return openPostgresModule(ctx, url, module)
 }
 
-// enableTaskTrackingModules opens notes, issues (boards, cards and the
+func openWorkRequestsModule(ctx context.Context, url string) (*sql.DB, error) {
+	module, err := workrequests.Module()
+	if err != nil {
+		return nil, err
+	}
+	return openPostgresModule(ctx, url, module, postgresstorage.ScanTimestampsInUTC)
+}
+
+// enableTaskTrackingModules opens work requests, notes, issues (boards, cards and the
 // content of each issue), the support learning store and project-store in
 // Postgres, moves the todos an older install kept in noteboard into issues,
 // serves them from srv, and when projects.session_filer.enabled is on starts
@@ -125,8 +135,12 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("project-store: %w", err), supportLearningDB.Close(), issuesDB.Close(), notesDB.Close())
 	}
+	workRequestsDB, err := openWorkRequestsModule(ctx, cfg.PostgresURL)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("work requests: %w", err), projectStoreDB.Close(), supportLearningDB.Close(), issuesDB.Close(), notesDB.Close())
+	}
 	closeModules := func() {
-		if err := errors.Join(projectStoreDB.Close(), supportLearningDB.Close(), issuesDB.Close(), notesDB.Close()); err != nil {
+		if err := errors.Join(workRequestsDB.Close(), projectStoreDB.Close(), supportLearningDB.Close(), issuesDB.Close(), notesDB.Close()); err != nil {
 			log.Printf("postgres: closing the task tracking modules: %v", err)
 		}
 	}
@@ -178,6 +192,8 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 	srv.EnableProjects(&projects.Handlers{Store: projectStore, Owners: owners, SessionFiler: filer,
 		DecisionCapture: &projects.DecisionCapture{Store: projectStore, Owners: owners},
 		Rollups:         &projects.RollupCache{Store: projectStore, Owners: owners}})
+	srv.EnableWorkRequests(workRequestsDB)
+	log.Printf("postgres: work_requests open, served at /work-requests")
 	log.Printf("postgres: notes open, served at /notes/; issues open, served at /issues/, the content of each at /issues/items (%s); the support learning store open, served at /support-learning/; project-store open, served at /projects/", srv.IssuesDescription())
 
 	if interval := settings.Duration(config.SettingProjectsRollupRefreshInterval); interval < 0 {

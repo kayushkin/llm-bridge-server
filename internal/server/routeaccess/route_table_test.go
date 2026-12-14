@@ -39,6 +39,7 @@ var whoMayCallRoute = map[RouteAccessClass]string{
 	RoutePrincipalSeesOwnOperationsOnly:               "principal, own operations only",
 	RouteSessionOwnerOrItsAgentPostsIntoSession:       "owner, or the session's own agent",
 	RoutePrincipalManagesOwnLoginSessions:             "principal, own logins only",
+	RouteWorkRequestParticipant:                       "person, participant or administrator",
 	RoutePrincipalActsThroughPeerConnection:           "principal, named to the connected server",
 	RoutePrincipalSeesPeerConnectionsItMayCallThrough: "principal, connections it may call through only",
 	RouteAdministratorOrGrantHolder:                   "operator, or a holder of the grant the rule names",

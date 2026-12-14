@@ -69,6 +69,9 @@ const (
 	// the handler narrows a principal to its own, and lets an administrator
 	// reach anyone's.
 	RoutePrincipalManagesOwnLoginSessions
+	// RouteWorkRequestParticipant checks the person and their role in the
+	// handler. A peer or agent may not accept work on someone's behalf.
+	RouteWorkRequestParticipant
 	// RoutePrincipalActsThroughPeerConnection is the connection proxy: any
 	// principal of this server may call a connected one through it, named
 	// there as itself (PeerUserHeader) unless it is an administrator, who
@@ -292,11 +295,19 @@ func cannotBeFilteredRoute(reason string) RouteAccessRule {
 	return RouteAccessRule{Class: RoutePrincipalRefusedCannotBeFiltered, Reason: reason}
 }
 
+var workRequestRoute = RouteAccessRule{Class: RouteWorkRequestParticipant, Reason: "a person's requests as requester or current assignee; administrators may review, but only the assignee can accept"}
+
 // RouteAccessRules classifies every route this server registers, by its exact
 // registration pattern. A route missing here is refused to all but the
 // service token; TestEveryRegisteredRouteIsClassified fails when a
 // HandleFunc/Handle in this package has no rule.
 var RouteAccessRules = map[string]RouteAccessRule{
+	"GET /work-requests":              workRequestRoute,
+	"POST /work-requests":             workRequestRoute,
+	"GET /work-requests/{id}":         workRequestRoute,
+	"PATCH /work-requests/{id}":       workRequestRoute,
+	"GET /work-requests/{id}/history": workRequestRoute,
+
 	// Open.
 	"GET /health":                                         OpenRoute("liveness for load balancers and healthcheck"),
 	"GET /ui/":                                            OpenRoute("the front end's own files, the same code as the repo; the app signs in through the login routes after it loads"),

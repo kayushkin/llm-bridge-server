@@ -72,6 +72,7 @@ import (
 	itemsapi "github.com/kayushkin/llm-bridge-server/internal/tasktracking/items/api"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/predictions"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/workrequests"
 	"github.com/kayushkin/llm-bridge-server/ui"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 
@@ -118,6 +119,7 @@ type Server struct {
 	// projectStore answers /projects/ once its Postgres module is open
 	// (project_store_routes.go); nil answers those routes 503.
 	projectStore atomic.Pointer[projects.Handlers]
+	workRequests atomic.Pointer[workrequests.Service]
 	// userInterfaceBuild is the built front end served at /ui/ (user_interface.go).
 	userInterfaceBuild fs.FS
 	harness            *harness.Manager
@@ -444,6 +446,7 @@ func (s *Server) routes() {
 	s.registerBundleStoreRoutes()
 	s.registerNotesRoutes()
 	s.registerIssueItemsRoutes()
+	s.registerWorkRequestRoutes()
 	s.registerProjectStoreRoutes()
 	s.registerAccessRoutes()
 	s.registerRepositoriesAndReferencesRoutes()

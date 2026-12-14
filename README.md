@@ -312,6 +312,16 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/signals/{id}/answer` | Answer a question, whether or not its session still runs | owner |
 | `POST` | `/signals/{id}/resolve` | Acknowledge or dismiss | owner |
 
+### Work requests
+
+| Method | Route | What it does | Who may call |
+|---|---|---|---|
+| `GET` | `/work-requests` | List current requests by `assignee_id`, `status`, `issue_id`, `project_id`, `parent_request_id` or `session_id` | person, participant or administrator |
+| `POST` | `/work-requests` | Ask a person to do work; [fields and workflow](internal/tasktracking/workrequests/README.md) | person, participant or administrator |
+| `GET` | `/work-requests/{id}` | The current revision | person, participant or administrator |
+| `PATCH` | `/work-requests/{id}` | With `expected_revision`, change status, submit a response, reassign, revise instructions, link a session or add a note | person, participant or administrator |
+| `GET` | `/work-requests/{id}/history` | Every revision with its actor and time, oldest first | person, participant or administrator |
+
 ### Operations
 
 | Method | Route | What it does | Who may call |

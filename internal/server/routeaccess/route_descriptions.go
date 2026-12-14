@@ -17,6 +17,7 @@ const (
 	routeGroupSessions         routeGroup = "Sessions"
 	routeGroupOneSession       routeGroup = "One session"
 	routeGroupSignals          routeGroup = "Signals"
+	routeGroupWorkRequests     routeGroup = "Work requests"
 	routeGroupOperations       routeGroup = "Operations"
 	routeGroupMachines         routeGroup = "Machines, instances and credentials"
 	routeGroupHooks            routeGroup = "Hooks"
@@ -46,6 +47,7 @@ var routeGroupsInReadmeOrder = []routeGroup{
 	routeGroupSessions,
 	routeGroupOneSession,
 	routeGroupSignals,
+	routeGroupWorkRequests,
 	routeGroupOperations,
 	routeGroupMachines,
 	routeGroupHooks,
@@ -71,6 +73,12 @@ var routeGroupsInReadmeOrder = []routeGroup{
 }
 
 var routeDescriptions = map[string]routeDescription{
+	"GET /work-requests":              {routeGroupWorkRequests, "List current requests by `assignee_id`, `status`, `issue_id`, `project_id`, `parent_request_id` or `session_id`"},
+	"POST /work-requests":             {routeGroupWorkRequests, "Ask a person to do work; [fields and workflow](internal/tasktracking/workrequests/README.md)"},
+	"GET /work-requests/{id}":         {routeGroupWorkRequests, "The current revision"},
+	"PATCH /work-requests/{id}":       {routeGroupWorkRequests, "With `expected_revision`, change status, submit a response, reassign, revise instructions, link a session or add a note"},
+	"GET /work-requests/{id}/history": {routeGroupWorkRequests, "Every revision with its actor and time, oldest first"},
+
 	// Sessions.
 	"POST /sessions":              {routeGroupSessions, "Create a session; `auto_start` starts it"},
 	"GET /sessions":               {routeGroupSessions, "List sessions"},
