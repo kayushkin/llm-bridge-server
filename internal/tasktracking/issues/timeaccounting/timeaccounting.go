@@ -37,7 +37,14 @@ func Compute(in Input) (*model.CardTimeSummary, []model.TimelineEntry) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	events := append([]model.CardEvent(nil), in.Events...)
+	supersededBy := model.SupersededByEventID(in.Events)
+	events := make([]model.CardEvent, 0, len(in.Events))
+	for _, event := range in.Events {
+		if supersededBy[event.ID] != "" && (event.Kind == model.EventEmailReceived || event.Kind == model.EventEmailSent) {
+			continue
+		}
+		events = append(events, event)
+	}
 	sort.SliceStable(events, func(i, j int) bool {
 		if !events[i].OccurredAt.Equal(events[j].OccurredAt) {
 			return events[i].OccurredAt.Before(events[j].OccurredAt)
@@ -51,7 +58,6 @@ func Compute(in Input) (*model.CardTimeSummary, []model.TimelineEntry) {
 	})
 
 	s := &model.CardTimeSummary{AsOf: now, EventCount: len(events)}
-	supersededBy := model.SupersededByEventID(events)
 	for _, e := range events {
 		if e.Kind != model.EventTimeLogged || supersededBy[e.ID] != "" {
 			continue
@@ -86,16 +92,41 @@ func Compute(in Input) (*model.CardTimeSummary, []model.TimelineEntry) {
 	last := events[len(events)-1].OccurredAt
 	s.FirstEventAt = &first
 	s.LastEventAt = &last
-	s.ClockState = events[len(events)-1].ClockState
+	sources := model.ResolutionSources(events)
+	var resolvedByMail bool
 
 	var businessElapsed, businessBudget float64
 	entries := make([]model.TimelineEntry, 0, len(events))
 	segments := make([]model.TimeSegment, 0, len(events))
 
 	for i, e := range events {
+		state := e.ClockState
+		if _, ok := sources[e.ID]; ok {
+			resolvedByMail = true
+			s.ResolvedAt = &events[i].OccurredAt
+		} else if e.ToColumnID != "" && e.LifecycleState != "" {
+			switch e.LifecycleState {
+			case model.TicketLifecycleResolved, model.TicketLifecycleClosed:
+				if s.ResolvedAt == nil {
+					s.ResolvedAt = &events[i].OccurredAt
+				}
+			case model.TicketLifecycleNew, model.TicketLifecycleOpen, model.TicketLifecycleWaitingOnRequester:
+				if !resolvedByMail || e.Kind == model.EventCardMoved {
+					s.ResolvedAt = nil
+					resolvedByMail = false
+				}
+			}
+		}
+		// Filing, assigning and summarizing old mail are not more time spent on the ticket.
+		if resolvedByMail {
+			state = model.ClockStopped
+		}
+		s.ClockState = state
 		end := now
 		open := true
-		if i+1 < len(events) {
+		if resolvedByMail {
+			end, open = e.OccurredAt, false
+		} else if i+1 < len(events) {
 			end = events[i+1].OccurredAt
 			open = false
 		} else if e.ClockState == model.ClockStopped {
@@ -113,18 +144,20 @@ func Compute(in Input) (*model.CardTimeSummary, []model.TimelineEntry) {
 		seconds := end.Sub(e.OccurredAt).Seconds()
 
 		seg := model.TimeSegment{
-			EventID: e.ID, ClockState: e.ClockState,
+			EventID: e.ID, ClockState: state,
 			From: e.OccurredAt, To: end, Seconds: seconds, Open: open && seconds > 0,
 		}
 		segments = append(segments, seg)
 
 		s.ElapsedSeconds += seconds
-		counts := e.ClockState == model.ClockRunning
-		switch e.ClockState {
+		counts := state == model.ClockRunning
+		switch state {
 		case model.ClockRunning:
 			s.BudgetClockSeconds += seconds
 		case model.ClockPaused:
 			s.WaitingSeconds += seconds
+		case model.ClockStopped:
+			// Neither work nor waiting.
 		}
 		if in.Hours != nil && seconds > 0 {
 			b := BusinessSecondsBetween(e.OccurredAt, end, in.Hours)
@@ -148,7 +181,7 @@ func Compute(in Input) (*model.CardTimeSummary, []model.TimelineEntry) {
 			SegmentSeconds:            seconds,
 			SegmentOpen:               seg.Open,
 			CountsAgainstBudget:       counts,
-			ClockState:                e.ClockState,
+			ClockState:                state,
 		}
 		if e.NoteID != "" && in.Notes != nil {
 			entry.Note = in.Notes[e.NoteID]

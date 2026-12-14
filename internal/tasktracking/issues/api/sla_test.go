@@ -190,6 +190,46 @@ func (h *slaHarness) report(caller map[string]string, boardID, query string) mod
 	return report
 }
 
+func TestImportedResolutionUsesTheCorrectedMailEvent(t *testing.T) {
+	h := newSLAHarness(t)
+	board := h.supportBoard("Inbox")
+	card := h.ticket(board.id, board.incoming, "Request", 1)
+	path := "/cards/" + card + "/events"
+	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
+	wrong, answer := start.Add(-8*time.Hour), start.Add(time.Hour)
+	var mail, corrected, reply model.CardEvent
+	h.must(201, asService, "POST", path, model.CreateCardEventRequest{Kind: model.EventEmailReceived, OccurredAt: &wrong}, "", &mail)
+	correction := model.CreateCardEventRequest{Kind: "correct_email_time", OccurredAt: &start,
+		Detail: json.RawMessage(`{"source_event_id":"` + mail.ID + `"}`)}
+	h.must(403, asPrincipal(ann), "POST", path, correction, "", nil)
+	h.must(201, asService, "POST", path, correction, "", &corrected)
+	h.must(409, asService, "POST", path, correction, "", nil)
+	if corrected.SupersedesEventID != mail.ID || corrected.Kind != mail.Kind {
+		t.Fatalf("correction lost the original email: %+v", corrected)
+	}
+	h.must(201, asService, "POST", path, model.CreateCardEventRequest{Kind: model.EventEmailSent, OccurredAt: &answer}, "", &reply)
+	h.move(card, board.id, board.resolved)
+	var events []model.CardEvent
+	h.must(200, asService, "GET", path, nil, "", &events)
+	detail, err := json.Marshal(model.ResolutionEvidence{MoveEventID: events[len(events)-1].ID, SourceEventID: reply.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := model.CreateCardEventRequest{Kind: model.EventResolutionEvidence, BoardID: board.id, Detail: detail, OccurredAt: &wrong}
+	h.must(400, asService, "POST", path, evidence, "", nil)
+	evidence.OccurredAt = &answer
+	h.must(201, asService, "POST", path, evidence, "", nil)
+	h.must(409, asService, "POST", path, evidence, "", nil)
+	standing := h.standing(card, board.id)
+	if standing.Operational.ClockState != model.ClockStopped || standing.Operational.ElapsedSeconds != 3600 {
+		t.Fatalf("wrong operational time: %+v", standing.Operational)
+	}
+	h.move(card, board.id, board.incoming)
+	if h.standing(card, board.id).Operational.ClockState != model.ClockRunning {
+		t.Fatal("reopening did not restart the clock")
+	}
+}
+
 func TestSLAAnswersNothingWhileTheServerSwitchIsOff(t *testing.T) {
 	h := newSLAHarness(t)
 	board := h.supportBoard("support")

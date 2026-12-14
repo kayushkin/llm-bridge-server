@@ -160,9 +160,50 @@ func (a *API) createCardEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid JSON")
 		return
 	}
+	if req.Kind == "correct_email_time" {
+		a.correctEmailTime(w, r, cardID, req)
+		return
+	}
 	stored, err := a.recordCardEvent(cardID, req, actorFrom(r))
 	if err != nil {
 		writeRefusal(w, err)
+		return
+	}
+	writeJSON(w, 201, stored)
+}
+
+// Keep the original mail and its actor. A correction is not another delivery.
+func (a *API) correctEmailTime(w http.ResponseWriter, r *http.Request, cardID string, req model.CreateCardEventRequest) {
+	if !calledWithServiceToken(r) {
+		writeError(w, 403, "only the internal service can correct an email time")
+		return
+	}
+	var correction struct {
+		SourceEventID string `json:"source_event_id"`
+	}
+	if json.Unmarshal(req.Detail, &correction) != nil || correction.SourceEventID == "" ||
+		req.OccurredAt == nil || req.OccurredAt.IsZero() || req.OccurredAt.After(time.Now()) {
+		writeError(w, 400, "correct_email_time requires source_event_id and a past occurred_at")
+		return
+	}
+	source, err := a.store.GetCardEvent(correction.SourceEventID)
+	if err != nil {
+		mapDBErr(w, err)
+		return
+	}
+	if source.CardID != cardID || (source.Kind != model.EventEmailReceived && source.Kind != model.EventEmailSent) {
+		writeError(w, 400, "source_event_id must identify mail on this card")
+		return
+	}
+	source.SupersedesEventID = source.ID
+	source.OccurredAt = *req.OccurredAt
+	stored, err := a.store.RecordCardEvent(source)
+	if errors.Is(err, db.ErrEventAlreadySuperseded) {
+		writeError(w, 409, "email time already corrected")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 201, stored)
@@ -186,6 +227,24 @@ func (a *API) recordCardEvent(cardID string, req model.CreateCardEventRequest, a
 		return nil, &Refusal{Status: 400, Message: fmt.Sprintf("a %s event is written by routing, with the decision that opened or closed the hold", req.Kind)}
 	}
 	state, _ := req.ResolveClockState()
+	if req.Kind == model.EventResolutionEvidence {
+		if req.OccurredAt == nil || state != model.ClockStopped {
+			return nil, &Refusal{Status: 400, Message: "resolution_evidence requires occurred_at and a stopped clock"}
+		}
+		events, err := a.store.ListCardEvents(cardID, req.BoardID)
+		if err != nil {
+			return nil, &Refusal{Status: 500, Message: err.Error()}
+		}
+		_, move, err := model.ResolutionMove(events, model.CardEvent{BoardID: req.BoardID, Detail: req.Detail, OccurredAt: *req.OccurredAt})
+		if err != nil {
+			return nil, &Refusal{Status: 400, Message: err.Error()}
+		}
+		for _, previous := range model.ResolutionSources(events) {
+			if previous.ID == move.ID {
+				return nil, &Refusal{Status: 409, Message: "this move already has resolution evidence"}
+			}
+		}
+	}
 	if req.Actor != "" {
 		actor = req.Actor
 	}

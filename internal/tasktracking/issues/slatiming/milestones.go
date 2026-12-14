@@ -312,8 +312,23 @@ func Compute(in Input) Result {
 			current.clock.run(at)
 		}
 	}
+	sources := model.ResolutionSources(events)
+	var pendingMove string
 	started := false
 	for _, event := range events {
+		if move, ok := sources[event.ID]; ok && move.BoardID == in.BoardID {
+			pendingMove = move.ID
+			event.BoardID, event.ToColumnID, event.LifecycleState = move.BoardID, move.ToColumnID, move.LifecycleState
+		} else if pendingMove != "" && event.BoardID == in.BoardID {
+			// Importing the card after the answer is not a reopening.
+			if event.ID == pendingMove {
+				pendingMove = ""
+				continue
+			}
+			if event.Kind == model.EventCardCreated || event.Kind == model.EventCardAttached {
+				continue
+			}
+		}
 		if !started && event.OccurredAt.After(in.StartedAt) {
 			// Everything at or before the start only said where the ticket
 			// stood when its wait began.

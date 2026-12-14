@@ -146,9 +146,10 @@ const slaOwnerBatchSize = 1000
 func slaStartOf(ticket db.SLATicketOnBoard, events []model.CardEvent) (startedAt time.Time, evidence model.SLAStartEvidenceKind, eventID string) {
 	if ticket.Ticket.SourceEntityType != "" && ticket.Ticket.SourceEntityRef != "" {
 		var source *model.CardEvent
+		superseded := model.SupersededByEventID(events)
 		for index := range events {
 			event := &events[index]
-			if len(event.Detail) == 0 {
+			if len(event.Detail) == 0 || superseded[event.ID] != "" {
 				continue
 			}
 			var link struct {
