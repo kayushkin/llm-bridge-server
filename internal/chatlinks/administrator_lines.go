@@ -282,7 +282,7 @@ func (s *Service) administratorOfCaller(ctx context.Context, caller requestcalle
 	}
 	name, err := s.ChatPrincipal(ctx, caller.PrincipalID, true)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %v", ErrNotAnAdministratorsLine, err)
+		return "", "", fmt.Errorf("%w: %w", ErrNotAnAdministratorsLine, err)
 	}
 	return caller.PrincipalID, name, nil
 }

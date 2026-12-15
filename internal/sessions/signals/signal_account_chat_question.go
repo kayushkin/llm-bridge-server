@@ -89,7 +89,14 @@ func (s *Service) answerAccountChatQuestion(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	log.Printf("[signals] %s: %s answered the account chat's question %s", signal.SessionID, caller.PrincipalID, signal.ID)
-	httpjson.WriteJSON(w, map[string]any{"status": "answered", "delivered_via": "account_chat_reply"})
+	httpjson.WriteJSON(w, accountChatQuestionAnswered{Status: msg.SignalStateAnswered, DeliveredVia: "account_chat_reply"})
+}
+
+// accountChatQuestionAnswered is what answering such a question answers: the
+// same two fields every other answered question carries.
+type accountChatQuestionAnswered struct {
+	Status       msg.SignalState `json:"status"`
+	DeliveredVia string          `json:"delivered_via"`
 }
 
 // dismissAccountChatQuestion closes a question for the administrator with no
