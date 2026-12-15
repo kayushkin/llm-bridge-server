@@ -241,7 +241,20 @@ func InboundOf(account Account, message *discordgo.Message) (incomingmessages.Ch
 		PlatformMessageID:    message.ID,
 		SenderPlatformUserID: message.Author.ID,
 		Attachments:          attachments,
+
+		RepliesToPlatformMessageID: repliedToMessageID(message),
 	}, true
+}
+
+// repliedToMessageID answers the id of the message a Discord message was sent
+// as a reply to, or nothing. A forward and a pin notice also carry a
+// reference, and neither is a reply.
+func repliedToMessageID(message *discordgo.Message) string {
+	reference := message.MessageReference
+	if message.Type != discordgo.MessageTypeReply || reference == nil || reference.Type != discordgo.MessageReferenceTypeDefault {
+		return ""
+	}
+	return reference.MessageID
 }
 
 func (m *Manager) received(account Account, message *discordgo.Message) {

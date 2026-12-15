@@ -12,8 +12,9 @@ import (
 )
 
 // The commands an agent runs to reach its own session — bridge-button,
-// bridge-subscribe, bridge-share-file, bridge-image, bridge-agent,
-// bridge-sessions, bridge-peer and bridge-mcp — reach a runner machine as one
+// bridge-subscribe, bridge-share-file, bridge-image, bridge-ask-administrator,
+// bridge-agent, bridge-sessions, bridge-peer and bridge-mcp — reach a runner
+// machine as one
 // bundle per system: a gzipped tar the bridge serves as `session-tools`
 // (scripts/build-runner-session-tools.sh makes it, from the list in
 // scripts/runner-session-tools.txt). The runner

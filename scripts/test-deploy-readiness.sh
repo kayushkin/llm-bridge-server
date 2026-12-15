@@ -64,7 +64,7 @@ vcs_revision=123456789abcdef
 SOURCE_REVISIONS="$vcs_revision shared"
 bridge_source_revisions() { echo "$current_revisions"; }
 mkdir -p "$REPO_DIR/scripts"
-for name in bridge-share-file bridge-button bridge-subscribe bridge-image; do
+for name in bridge-share-file bridge-button bridge-subscribe bridge-image bridge-ask-administrator; do
   echo 'echo original' > "$REPO_DIR/scripts/$name"
 done
 echo 'User=__USER__ Home=__HOME__' > "$REPO_DIR/$SERVICE"
@@ -78,7 +78,7 @@ current_revisions='later changed'
 mv "$REPO_DIR" "$scratch/old-source"
 [[ "$(cat "$BUILD_DIR/$SERVICE")" == "User=$USER Home=$HOME" ]]
 [[ "$(cat "$BUILD_DIR/$HOST_SERVICE")" == "MemoryHigh=123456" ]]
-for name in bridge-share-file bridge-button bridge-subscribe bridge-image; do
+for name in bridge-share-file bridge-button bridge-subscribe bridge-image bridge-ask-administrator; do
   [[ "$(cat "$BUILD_DIR/commands/$name")" == 'echo original' ]]
 done
 

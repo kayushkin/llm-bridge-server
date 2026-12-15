@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# bridge-ask-administrator — the reply of an account chat asks the chat's
+# administrator a question, and stops deciding for them.
+#
+#   bridge-ask-administrator "<question>" [--detail "<what they need to decide>"] [--option "<short answer>"]...
+#
+# For example:
+#   bridge-ask-administrator "May Carol add the bot to her own server?" \
+#     --detail "She asked for an invite link. The bot would join a server she runs." \
+#     --option "Yes" --option "No"
+#
+# The question is one line the administrator can answer without reading the
+# chat; --detail is what they need to decide; each --option is a short answer
+# to offer (at most six), and they may always answer in their own words.
+#
+# The server records the question against the account chat this session
+# replies for (it reads which chat from this session, so you name none), and
+# messages the administrator in their own DM. They answer by replying to that
+# message, or on the bridge's pages. The answer comes into the chat as a line
+# from the administrator and starts the next reply; nothing is sent to the
+# person as the administrator wrote it. So after asking: tell the person you
+# have asked, end the reply, and do not act on the request.
+#
+# Asking the same open question again changes nothing and says so. A chat
+# holds at most five open questions.
+#
+# Works only in the reply session of an account chat with delegated tools: it
+# signs in with LLM_BRIDGE_PRINCIPAL_TOKEN, the token of this session, to
+# POST /account-chat-replies/administrator-questions. Any other session is
+# refused.
+set -euo pipefail
+
+usage() {
+  sed -n '5p' "$0" | sed 's/^#   /usage: /' >&2
+  exit 2
+}
+[ $# -ge 1 ] || usage
+case "$1" in -*) usage ;; esac
+: "${LLM_BRIDGE_GATEWAY_URL:?is unset: this process was not started by llm-bridge-server as a principal}"
+: "${LLM_BRIDGE_PRINCIPAL_TOKEN:?is unset: this process was not started by llm-bridge-server as a principal}"
+
+request=$(jq -n --arg question "$1" '{question:$question, detail:"", options:[]}')
+shift
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case "$1" in
+    --detail) request=$(jq --arg detail "$2" '.detail=$detail' <<<"$request") ;;
+    --option) request=$(jq --arg option "$2" '.options += [$option]' <<<"$request") ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+
+if ! answer=$(curl --fail-with-body --silent --show-error -X POST "$LLM_BRIDGE_GATEWAY_URL/account-chat-replies/administrator-questions" \
+  -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN" -H "Content-Type: application/json" --data-binary "$request"); then
+  echo "bridge-ask-administrator: not asked: $answer" >&2
+  exit 1
+fi
+
+jq -r '
+  if .already_asked then
+    "This chat already holds that question, open (\(.signal.id)). Nothing new was sent. Wait for the administrator line that answers it."
+  elif .administrator_message_queued then
+    "Asked (\(.signal.id)), and a message to the administrator is on its way. Tell the person you have asked and end the reply; the administrator line that answers it starts your next reply."
+  else
+    "Asked (\(.signal.id)), but no message could be queued to the administrator: the question shows only on the signals page of the bridge. Tell the person you have asked and that the answer may take a while, and end the reply."
+  end' <<<"$answer"

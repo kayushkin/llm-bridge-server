@@ -65,6 +65,34 @@ func TestInboundOfKeepsOnlyAPersonsDirectMessage(t *testing.T) {
 	}
 }
 
+// Only Discord's reply names the message it answers; a forward and a pin
+// notice carry a reference too, and are not replies.
+func TestInboundOfCarriesTheMessageARepliesTo(t *testing.T) {
+	person := &discordgo.User{ID: "700000000000000007", Username: "carol"}
+	for name, test := range map[string]struct {
+		message *discordgo.Message
+		want    string
+	}{
+		"a reply": {&discordgo.Message{ID: "10", ChannelID: "456", Author: person, Content: "yes", Type: discordgo.MessageTypeReply,
+			MessageReference: &discordgo.MessageReference{MessageID: "55", ChannelID: "456"}}, "55"},
+		"a plain message": {&discordgo.Message{ID: "11", ChannelID: "456", Author: person, Content: "yes"}, ""},
+		"a forward": {&discordgo.Message{ID: "12", ChannelID: "456", Author: person,
+			MessageReference: &discordgo.MessageReference{Type: discordgo.MessageReferenceTypeForward, MessageID: "55", ChannelID: "999"}}, ""},
+		"a pin notice": {&discordgo.Message{ID: "13", ChannelID: "456", Author: person, Type: discordgo.MessageTypeChannelPinnedMessage,
+			MessageReference: &discordgo.MessageReference{MessageID: "55", ChannelID: "456"}}, ""},
+		"a reply whose reference is missing": {&discordgo.Message{ID: "14", ChannelID: "456", Author: person, Content: "yes", Type: discordgo.MessageTypeReply}, ""},
+	} {
+		inbound, ok := InboundOf(testBot, test.message)
+		if !ok {
+			t.Errorf("%s was dropped", name)
+			continue
+		}
+		if inbound.RepliesToPlatformMessageID != test.want {
+			t.Errorf("%s: replies to %q, want %q", name, inbound.RepliesToPlatformMessageID, test.want)
+		}
+	}
+}
+
 type fakeGateway struct {
 	mu        sync.Mutex
 	sent      []string

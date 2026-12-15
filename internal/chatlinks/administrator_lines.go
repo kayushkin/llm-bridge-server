@@ -26,13 +26,21 @@ import (
 //     account_chat on the chat's session, and a message to the administrator's
 //     own DM saying it is waiting.
 //   - The administrator writes a line into the chat: the answer to such a
-//     question, or anything they type into it from the bridge. It is kept as
-//     a chat link message of direction administrator, the sweep starts a reply
-//     with it, and that reply is what the person reads.
+//     question, given on the bridge's pages or by replying to that message in
+//     their own DM (administrator_answers_by_reply.go), or anything they type
+//     into the chat from the bridge. It is kept as a chat link message of
+//     direction administrator, the sweep starts a reply with it, and that
+//     reply is what the person reads.
 //
 // The person who owns the chat can do neither. Nor can the reply that asked:
 // it runs with the administrator's credentials, so only this check stops it
 // from answering its own question.
+
+// AskAdministratorCommand is the command an account chat's reply runs to ask
+// the chat's administrator a question (scripts/bridge-ask-administrator). It
+// calls POST /account-chat-replies/administrator-questions as the reply's own
+// session.
+const AskAdministratorCommand = "bridge-ask-administrator"
 
 // Bounds on a question, held like a notification's: a refusal the model reads
 // and fixes, never a cut text the administrator takes for the whole of it.
@@ -54,7 +62,8 @@ var ErrNotAnAdministratorsLine = errors.New("only a named administrator writes i
 var ErrNoActiveChatLink = errors.New("the account chat has no active chat link, so no reply could reach the person")
 
 // administratorQuestionRequest is the body of
-// POST /account-chats/{principal}/administrator-questions.
+// POST /account-chats/{principal}/administrator-questions and of
+// POST /account-chat-replies/administrator-questions.
 type administratorQuestionRequest struct {
 	Question string   `json:"question"`
 	Detail   string   `json:"detail"`
@@ -74,7 +83,8 @@ type administratorQuestionAnswer struct {
 }
 
 // askAdministrator serves POST /account-chats/{principal}/administrator-questions:
-// the reply of an account chat asks the chat's administrator a question.
+// a question is raised for the administrator of the account chat of the
+// principal the path names.
 func (s *Service) askAdministrator(w http.ResponseWriter, r *http.Request) {
 	principalID := r.PathValue("principal")
 	profile, ok, err := s.Store.AccountChatProfile(principalID)
@@ -101,7 +111,55 @@ func (s *Service) askAdministrator(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("session %s is not the account chat of %s", chat.SessionID, principalID))
 		return
 	}
+	s.raiseAdministratorQuestion(w, r, profile, chat)
+}
 
+// askAdministratorFromReply serves
+// POST /account-chat-replies/administrator-questions, which
+// bridge-ask-administrator calls: the reply of an account chat asks the
+// chat's administrator a question. The chat is the one the calling session
+// replies for, read from the session its agent token names, so the reply
+// names no chat and cannot name the wrong one.
+func (s *Service) askAdministratorFromReply(w http.ResponseWriter, r *http.Request) {
+	caller, _ := requestcaller.FromRequest(r)
+	if caller.SessionAgentTokenOfSessionID == "" {
+		httpjson.WriteJSONError(w, http.StatusForbidden, "account_chat_reply_required",
+			"only the reply of an account chat asks here, with the principal token of its own session; "+
+				"to raise a question on a chat you name, call POST /account-chats/{principal}/administrator-questions")
+		return
+	}
+	reply, err := s.Store.GetSession(caller.SessionAgentTokenOfSessionID)
+	if err != nil {
+		httpjson.WriteSessionReadError(w, caller.SessionAgentTokenOfSessionID, err)
+		return
+	}
+	if reply.Purpose != store.AccountAgentPurpose || reply.ManagerSessionID == "" {
+		httpjson.WriteJSONError(w, http.StatusForbidden, "account_chat_reply_required",
+			fmt.Sprintf("session %s is not the reply of an account chat, so it has no administrator to ask this way", reply.SessionID))
+		return
+	}
+	chat, err := s.Store.GetSession(reply.ManagerSessionID)
+	if err != nil {
+		httpjson.WriteSessionReadError(w, reply.ManagerSessionID, err)
+		return
+	}
+	profile, ok, err := s.Store.AccountChatProfile(chat.PrincipalID)
+	if err != nil {
+		httpjson.WriteJSONError(w, http.StatusInternalServerError, "profile_read_failed", err.Error())
+		return
+	}
+	if !ok || chat.Purpose != store.AccountChatPurpose || profile.Tools == nil || profile.Tools.SessionID != chat.SessionID {
+		httpjson.WriteJSONError(w, http.StatusConflict, "not_an_account_chat_with_tools",
+			fmt.Sprintf("session %s, which this reply answers for, is not an account chat with delegated tools any more", chat.SessionID))
+		return
+	}
+	s.raiseAdministratorQuestion(w, r, profile, chat)
+}
+
+// raiseAdministratorQuestion reads a question from the request, keeps it as
+// a signal on the account chat's session, and queues the message that
+// carries it to the administrator.
+func (s *Service) raiseAdministratorQuestion(w http.ResponseWriter, r *http.Request, profile store.AccountChatProfile, chat *store.Session) {
 	var request administratorQuestionRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -161,11 +219,7 @@ func (s *Service) askAdministrator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	personName := chat.DisplayName
-	if name, err := s.ChatPrincipal(r.Context(), principalID, false); err == nil {
-		personName = name
-	}
-	queued := s.queueAdministratorQuestionMessage(profile, chat, personName, stored)
+	queued := s.queueAdministratorQuestionMessage(profile, chat, s.personNameOfAccountChat(r.Context(), chat), stored)
 	log.Printf("[account-chat] %s: question %s for the administrator (message queued: %t)", chat.SessionID, stored.ID, queued)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -224,13 +278,23 @@ func (s *Service) openAdministratorQuestions(chatSessionID string) ([]store.Sign
 	return questions, nil
 }
 
+// personNameOfAccountChat answers the name of the person an account chat
+// talks with, as principal-store has it, or else the chat's own name.
+func (s *Service) personNameOfAccountChat(ctx context.Context, chat *store.Session) string {
+	if name, err := s.ChatPrincipal(ctx, chat.PrincipalID, false); err == nil {
+		return name
+	}
+	return chat.DisplayName
+}
+
 // queueAdministratorQuestionMessage queues a message to the administrator's
 // own DM, the one that gets the chat's limit notices, saying a question
 // waits. It names the chat by its session id, as a link to the chat's page
 // when chat_links.reference_page_base_url is set: a reply on the
 // administrator's own link has no references drawn for it, so the link is
-// written here. It reports whether the message was queued; a failure is
-// logged and the question stands without it.
+// written here. Its delivery id names the question, which is how a reply to
+// it in that DM is read as the answer. It reports whether the message was
+// queued; a failure is logged and the question stands without it.
 func (s *Service) queueAdministratorQuestionMessage(profile store.AccountChatProfile, chat *store.Session, personName string, question *msg.Signal) bool {
 	if s.ChatLinks == nil || profile.OperatorLinkID == "" {
 		return false
@@ -251,8 +315,8 @@ func (s *Service) queueAdministratorQuestionMessage(profile store.AccountChatPro
 		}
 		fmt.Fprintf(&text, "\n\nOptions: %s, or your own words.", strings.Join(labels, " / "))
 	}
-	fmt.Fprintf(&text, "\n\nAnswer on that chat's page or on the signals page. Your answer starts my reply to %s.", personName)
-	if _, err := s.Store.AddOutboundChatLinkMessage(profile.OperatorLinkID, "administrator-question-"+question.ID, text.String(), msg.ChatLinkMessagePending, "", s.ChatLinks.Now()); err != nil {
+	fmt.Fprintf(&text, "\n\nReply to this message with your answer, or answer on that chat's page or the signals page. Your answer starts my reply to %s.", personName)
+	if _, err := s.Store.AddOutboundChatLinkMessage(profile.OperatorLinkID, administratorQuestionDeliveryID(question.ID), text.String(), msg.ChatLinkMessagePending, "", s.ChatLinks.Now()); err != nil {
 		log.Printf("[account-chat] ERROR: %s: queue the message about question %s: %v", chat.SessionID, question.ID, err)
 		return false
 	}
@@ -281,8 +345,11 @@ func (s *Service) administratorOfCaller(ctx context.Context, caller requestcalle
 		}
 	}
 	name, err := s.ChatPrincipal(ctx, caller.PrincipalID, true)
-	if err != nil {
+	if errors.Is(err, ErrChatPrincipalDoesNotQualify) {
 		return "", "", fmt.Errorf("%w: %w", ErrNotAnAdministratorsLine, err)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("read whether the caller %s is an administrator: %w", caller.PrincipalID, err)
 	}
 	return caller.PrincipalID, name, nil
 }
@@ -345,13 +412,24 @@ func (s *Service) AddAdministratorLine(ctx context.Context, caller requestcaller
 	if s.ChatLinks == nil {
 		return false, ErrOff
 	}
-	text := strings.TrimSpace(line.Text)
-	if text == "" {
-		return false, errors.New("an administrator's line cannot be empty")
-	}
 	administratorID, administratorName, err := s.administratorOfCaller(ctx, caller)
 	if err != nil {
 		return false, err
+	}
+	return s.addLineOfAdministrator(administratorID, administratorName, line)
+}
+
+// addLineOfAdministrator keeps a line in an account chat as written by an
+// administrator the caller has already established: by the request's
+// credential (administratorOfCaller), or by the platform account a reply in
+// the administrator's own DM came from (administratorWhoSent).
+func (s *Service) addLineOfAdministrator(administratorID, administratorName string, line AdministratorLine) (bool, error) {
+	if s.ChatLinks == nil {
+		return false, ErrOff
+	}
+	text := strings.TrimSpace(line.Text)
+	if text == "" {
+		return false, errors.New("an administrator's line cannot be empty")
 	}
 	chat, err := s.Store.GetSession(line.ChatSessionID)
 	if err != nil {
@@ -375,6 +453,46 @@ func (s *Service) AddAdministratorLine(ctx context.Context, caller requestcaller
 		s.ChatLinks.wake()
 	}
 	return added, nil
+}
+
+// ErrAdministratorAnswerNotRecorded says an answer went into the account chat
+// as the administrator's line, and starts the reply to the person, but the
+// question's signal could not be closed with it.
+var ErrAdministratorAnswerNotRecorded = errors.New("the answer went into the chat, but the question was not closed")
+
+// AnswerAdministratorQuestion gives the calling administrator's answer to a
+// question an account chat asked: see answerQuestionAsAdministrator.
+func (s *Service) AnswerAdministratorQuestion(ctx context.Context, caller requestcaller.Caller, question *store.Signal, answer string) error {
+	if s.ChatLinks == nil {
+		return ErrOff
+	}
+	administratorID, administratorName, err := s.administratorOfCaller(ctx, caller)
+	if err != nil {
+		return err
+	}
+	return s.answerQuestionAsAdministrator(administratorID, administratorName, question, answer)
+}
+
+// answerQuestionAsAdministrator gives an established administrator's answer
+// to the account chat that asked, however the answer arrived: it is kept as
+// the administrator's line in the chat, which starts the reply to the person,
+// and the question is closed with it. The line is kept once per question, so
+// a repeated answer changes nothing.
+func (s *Service) answerQuestionAsAdministrator(administratorID, administratorName string, question *store.Signal, answer string) error {
+	_, err := s.addLineOfAdministrator(administratorID, administratorName, AdministratorLine{
+		ChatSessionID: question.SessionID,
+		Text:          fmt.Sprintf("Answer to the question you asked me (%q): %s", question.Title, answer),
+		OnceKey:       "signal-answer:" + question.ID,
+		StartsAReply:  true,
+	})
+	if err != nil {
+		return err
+	}
+	if err := s.Store.ResolveSignal(question.ID, msg.SignalStateAnswered, &msg.SignalAnswer{Text: answer}); err != nil {
+		return fmt.Errorf("%w: signal %s: %w", ErrAdministratorAnswerNotRecorded, question.ID, err)
+	}
+	log.Printf("[account-chat] %s: %s answered question %s", question.SessionID, administratorID, question.ID)
+	return nil
 }
 
 // activeLinkOfAccountChat answers the link an account chat's replies go out

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
@@ -31,9 +30,11 @@ import (
 //     tells the person the outcome.
 
 // AccountChatAdministratorLines writes an administrator's line into an
-// account chat, refusing a caller who is not a named administrator.
+// account chat, and gives an administrator's answer to a question the chat
+// asked, refusing a caller who is not a named administrator.
 type AccountChatAdministratorLines interface {
 	AddAdministratorLine(ctx context.Context, caller requestcaller.Caller, line chatlinks.AdministratorLine) (added bool, err error)
+	AnswerAdministratorQuestion(ctx context.Context, caller requestcaller.Caller, question *store.Signal, answer string) error
 }
 
 // askedOfAnAdministrator reports whether a signal is a question an account
@@ -66,29 +67,22 @@ func withoutSignalsHiddenFromRequest(r *http.Request, signals []store.Signal) []
 	return shown
 }
 
-// answerAccountChatQuestion gives an administrator's answer to the account
-// chat that asked: the answer is kept as the administrator's line in the
-// chat, which starts the reply to the person, and the question is closed with
-// it. The line is kept once per question, so a repeated answer changes
-// nothing.
+// answerAccountChatQuestion gives the calling administrator's answer to the
+// account chat that asked, by the one path every answer takes
+// (chatlinks.AnswerAdministratorQuestion): the answer is kept as the
+// administrator's line in the chat, which starts the reply to the person, and
+// the question is closed with it.
 func (s *Service) answerAccountChatQuestion(w http.ResponseWriter, r *http.Request, signal *store.Signal, answer string) {
 	caller, _ := requestcaller.FromRequest(r)
-	_, err := s.AccountChats().AddAdministratorLine(r.Context(), caller, chatlinks.AdministratorLine{
-		ChatSessionID: signal.SessionID,
-		Text:          fmt.Sprintf("Answer to the question you asked me (%q): %s", signal.Title, answer),
-		OnceKey:       "signal-answer:" + signal.ID,
-		StartsAReply:  true,
-	})
+	err := s.AccountChats().AnswerAdministratorQuestion(r.Context(), caller, signal, answer)
+	if errors.Is(err, chatlinks.ErrAdministratorAnswerNotRecorded) {
+		httpjson.WriteJSONError(w, http.StatusInternalServerError, "answer_not_recorded", err.Error())
+		return
+	}
 	if err != nil {
 		writeAdministratorLineRefusal(w, signal, err)
 		return
 	}
-	if err := s.Store.ResolveSignal(signal.ID, msg.SignalStateAnswered, &msg.SignalAnswer{Text: answer}); err != nil {
-		httpjson.WriteJSONError(w, http.StatusInternalServerError, "answer_not_recorded",
-			fmt.Sprintf("the answer went into the chat, but signal %s was not closed: %v", signal.ID, err))
-		return
-	}
-	log.Printf("[signals] %s: %s answered the account chat's question %s", signal.SessionID, caller.PrincipalID, signal.ID)
 	httpjson.WriteJSON(w, accountChatQuestionAnswered{Status: msg.SignalStateAnswered, DeliveredVia: "account_chat_reply"})
 }
 

@@ -409,7 +409,8 @@ func (s *Service) inboundChatLinkMessageOf(inbound incomingmessages.ChatMessageR
 	return store.InboundChatLinkMessage{
 		LinkID: link.ID, MultichatEventID: inbound.EventID, Body: inbound.Body, Attachments: attachments,
 		PlatformMessageID: inbound.PlatformMessageID, SenderPlatformUserID: inbound.SenderPlatformUserID,
-		SenderPlatformDisplayName: inbound.SenderDisplayName, At: time.Now().UTC()}, true, nil
+		SenderPlatformDisplayName: inbound.SenderDisplayName, RepliesToPlatformMessageID: inbound.RepliesToPlatformMessageID,
+		At: time.Now().UTC()}, true, nil
 }
 
 // --- the sweep ---
@@ -443,6 +444,14 @@ func (s *Service) Sweep(ctx context.Context) {
 	}
 	for _, link := range links {
 		s.settleChatLinkTurnWithoutEnd(link)
+		// A reply an administrator sent to a question's message is that
+		// question's answer, and is taken before anything is delivered. While
+		// one cannot be read, nothing on the link goes into its session: the
+		// answer must not reach the session the DM is linked to instead.
+		if err := s.takeAdministratorAnswersByReply(ctx, link); err != nil {
+			log.Printf("[account-chat] ERROR: %s: %v", link.ID, err)
+			continue
+		}
 		s.deliverChatLinkInbound(ctx, link)
 	}
 	s.sendDueChatLinkReplies(ctx)

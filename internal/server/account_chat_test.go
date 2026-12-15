@@ -76,7 +76,7 @@ func TestAccountChatDelivery(t *testing.T) {
 		if p == testOperatorPrincipalID && admin {
 			return "Dana", nil
 		}
-		return "", errors.New("wrong principal")
+		return "", fmt.Errorf("%w: wrong principal", chatlinks.ErrChatPrincipalDoesNotQualify)
 	}
 	calls := make(chan msg.OneShotRequest, 4)
 	router := &modelrouting.Router{Models: chatModels{

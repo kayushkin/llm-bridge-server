@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
 	"github.com/kayushkin/llm-bridge-server/internal/access/grants"
 	"github.com/kayushkin/llm-bridge-server/internal/access/login"
+	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/agents"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelcredentials"
@@ -220,11 +222,14 @@ func (s *Server) composeServices() {
 				return "", fmt.Errorf("principal store is unavailable")
 			}
 			p, err := s.principalStore.Get(ctx, id, false)
+			if errors.Is(err, principals.ErrNotFound) {
+				return "", fmt.Errorf("%w: principal-store has no %s", chatlinks.ErrChatPrincipalDoesNotQualify, id)
+			}
 			if err != nil {
 				return "", err
 			}
 			if p.DisabledAt != 0 || p.Kind != "human" || p.IsAdministrator != admin {
-				return "", fmt.Errorf("account chat principal %s is disabled or has the wrong role", id)
+				return "", fmt.Errorf("%w: account chat principal %s is disabled or has the wrong role", chatlinks.ErrChatPrincipalDoesNotQualify, id)
 			}
 			return p.DisplayName, nil
 		},

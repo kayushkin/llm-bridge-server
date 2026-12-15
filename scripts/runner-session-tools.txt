@@ -15,3 +15,4 @@ scripts/bridge-share-file
 scripts/bridge-button
 scripts/bridge-subscribe
 scripts/bridge-image
+scripts/bridge-ask-administrator

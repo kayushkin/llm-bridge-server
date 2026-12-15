@@ -15,7 +15,7 @@ bridge_stage_install_files() {
   local command memory_high
   memory_high=$(systemctl show -p MemoryHigh --value "$SERVICE")
   mkdir -p "$BUILD_DIR/commands"
-  for command in bridge-share-file bridge-button bridge-subscribe bridge-image; do
+  for command in bridge-share-file bridge-button bridge-subscribe bridge-image bridge-ask-administrator; do
     cp "$REPO_DIR/scripts/$command" "$BUILD_DIR/commands/$command"
     bash -n "$BUILD_DIR/commands/$command"
   done

@@ -152,7 +152,8 @@ Resolving flips `state`, writes `answer`/`resolved_at`, and (for questions) clea
 - **question, `source:"derived"`** → `POST /sessions/{id}/send`, injecting the option and/or
   freeform text as the next user message.
 - **question, `source:"account_chat"`** → `POST /signals/{id}/answer` from an administrator,
-  which writes the answer into the account chat as the administrator's line (see the last
+  or the administrator's reply, in their own DM, to the message that carried the question;
+  either writes the answer into the account chat as the administrator's line (see the last
   section).
 - **notification** → acknowledge/dismiss marks the record `acknowledged`/`dismissed`; an
   optional freeform reply routes to `/send`. No blocking state to clear.
@@ -987,8 +988,10 @@ An account chat (`internal/chatlinks/README.md`) talks with one person who is no
 administrator. When that person asked for something only the administrator decides, the
 reply had no way to ask: it filed a todo, told the person it had asked, and the
 administrator heard nothing. `source:"account_chat"` is that question as a signal, raised
-by `POST /account-chats/{principal}/administrator-questions` on the chat's own session,
-with a message to the administrator's chat link.
+on the chat's own session by the reply's command, `bridge-ask-administrator`
+(`POST /account-chat-replies/administrator-questions`, which reads the chat from the
+calling session), or by `POST /account-chats/{principal}/administrator-questions` for a
+chat an administrator names, with a message to the administrator's chat link.
 
 It breaks three rules every other question follows, and each exception is in
 `signal_account_chat_question.go`:
@@ -1005,6 +1008,11 @@ It breaks three rules every other question follows, and each exception is in
 - **The answer is not a message to a harness.** An account chat has no process. The answer
   is kept as a chat link message of direction `administrator`, and the reply it starts
   tells the person. Dismissing keeps a line too and starts nothing.
+- **It can be answered outside the bridge's pages.** The administrator's reply, in their
+  own DM, to the message that carried the question is its answer: chatlinks reads it by
+  the id of the message it replies to and the sender's principal, and takes the same path
+  `POST /signals/{id}/answer` does (`chatlinks.AnswerAdministratorQuestion` and
+  `answerQuestionAsAdministrator`), so the signal closes `answered` with the reply's text.
 
 The turn-end classifier no longer runs on account chats (`SkipClassifyReason`): a question
 in a reply is addressed to the person, and as a derived signal it sat in the

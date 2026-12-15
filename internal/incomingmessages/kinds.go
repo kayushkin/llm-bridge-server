@@ -164,6 +164,10 @@ type ChatMessageReceived struct {
 	// SenderPlatformUserID is the sender's id on the platform (a Discord user
 	// id); set for a message to a bot account.
 	SenderPlatformUserID string `json:"sender_platform_user_id,omitempty"`
+	// RepliesToPlatformMessageID is the platform's id of the message this one
+	// was sent as a reply to (Discord's reply, not a forward); set only for a
+	// message to a bot account that is such a reply.
+	RepliesToPlatformMessageID string `json:"replies_to_platform_message_id,omitempty"`
 	// Attachments are the files sent with the message, for a message to a
 	// bot account. A message through Matrix carries its file as MessageType
 	// and Body instead.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,8 +21,9 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
-// fakeMultichat answers GET /accounts with one bot and records sends.
-// sendStatus makes a send fail with that status; sendErrorBody, when set, is
+// fakeMultichat answers GET /accounts with one bot and records sends. Each
+// send that succeeds answers one platform message id of its own, counting up
+// from 900. sendStatus makes a send fail with that status; sendErrorBody, when set, is
 // the body it fails with instead of a plain error, such as multichat's 502
 // for a long reply Discord took only part of.
 type fakeMultichat struct {
@@ -55,7 +57,7 @@ func (f *fakeMultichat) handler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"down"}`, f.sendStatus)
 			return
 		}
-		w.Write([]byte(`{"account_id":"message_account_000002","channel_id":"dm-1","message_ids":["900"]}`))
+		fmt.Fprintf(w, `{"account_id":"message_account_000002","channel_id":"dm-1","message_ids":["%d"]}`, 899+len(f.sends))
 	default:
 		http.NotFound(w, r)
 	}
@@ -188,9 +190,18 @@ func (c *chatLinkTest) receive(t *testing.T, eventID, body string) {
 
 func (c *chatLinkTest) receiveFrom(t *testing.T, eventID, body, senderDiscordUserID string) {
 	t.Helper()
+	c.receiveReplyFrom(t, eventID, body, senderDiscordUserID, "")
+}
+
+// receiveReplyFrom receives a message sent as a reply to the message the
+// platform knows as repliesToPlatformMessageID; empty is a message that
+// replies to nothing.
+func (c *chatLinkTest) receiveReplyFrom(t *testing.T, eventID, body, senderDiscordUserID, repliesToPlatformMessageID string) {
+	t.Helper()
 	if _, err := c.srv.chatLinkService.KeepInbound(incomingmessages.ChatMessageReceived{EventID: eventID, Platform: "discord", Body: body,
 		ReceivingAccountID: "message_account_000002", PlatformChannelID: "dm-1", PlatformMessageID: strings.TrimPrefix(eventID, "discord:"),
-		SenderPlatformUserID: senderDiscordUserID, SenderDisplayName: "shown-name-" + senderDiscordUserID}); err != nil {
+		SenderPlatformUserID: senderDiscordUserID, SenderDisplayName: "shown-name-" + senderDiscordUserID,
+		RepliesToPlatformMessageID: repliesToPlatformMessageID}); err != nil {
 		t.Fatal(err)
 	}
 }

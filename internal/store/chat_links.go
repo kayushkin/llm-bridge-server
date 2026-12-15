@@ -161,20 +161,26 @@ func (s *Store) EndChatLink(sessionID, linkID string, endedAt time.Time) (ChatLi
 	return link, nil
 }
 
-const chatLinkMessageSelect = `SELECT id, link_id, direction, state, body, attachments, platform_message_ids, bus_event_id,
+// chatLinkMessageColumns are the columns scanChatLinkMessage reads, in its order.
+const chatLinkMessageColumns = `id, link_id, direction, state, body, attachments, platform_message_ids, bus_event_id,
 	delivery_id, bridge_message_id, attempts, error, created_at, updated_at, next_attempt_at,
 	sender_platform_user_id, sender_platform_display_name, sender_person_id, sender_principal_id,
-	sender_person_display_name, sender_resolved_at, sent_body FROM chat_link_messages`
+	sender_person_display_name, sender_resolved_at, sent_body`
 
-func scanChatLinkMessage(scanner interface{ Scan(...any) error }) (ChatLinkMessage, error) {
+const chatLinkMessageSelect = `SELECT ` + chatLinkMessageColumns + ` FROM chat_link_messages`
+
+// scanChatLinkMessage reads one row of chatLinkMessageColumns, and after them
+// any further columns the query selected into columnsAfter.
+func scanChatLinkMessage(scanner interface{ Scan(...any) error }, columnsAfter ...any) (ChatLinkMessage, error) {
 	var message ChatLinkMessage
 	var rowID, linkRowID int64
 	var direction, state, attachments, platformMessageIDs string
 	var nextAttemptAt, senderResolvedAt sql.NullTime
-	if err := scanner.Scan(&rowID, &linkRowID, &direction, &state, &message.Body, &attachments, &platformMessageIDs, &message.BusEventID,
+	destinations := append([]any{&rowID, &linkRowID, &direction, &state, &message.Body, &attachments, &platformMessageIDs, &message.BusEventID,
 		&message.DeliveryID, &message.BridgeMessageID, &message.Attempts, &message.Error, &message.CreatedAt, &message.UpdatedAt, &nextAttemptAt,
 		&message.SenderPlatformUserID, &message.SenderPlatformDisplayName, &message.SenderPersonID, &message.SenderPrincipalID,
-		&message.SenderPersonDisplayName, &senderResolvedAt, &message.SentBody); err != nil {
+		&message.SenderPersonDisplayName, &senderResolvedAt, &message.SentBody}, columnsAfter...)
+	if err := scanner.Scan(destinations...); err != nil {
 		return ChatLinkMessage{}, err
 	}
 	if senderResolvedAt.Valid {
@@ -273,7 +279,10 @@ type InboundChatLinkMessage struct {
 	PlatformMessageID         string
 	SenderPlatformUserID      string
 	SenderPlatformDisplayName string
-	At                        time.Time
+	// RepliesToPlatformMessageID is the platform's id of the message this one
+	// was sent as a reply to, empty when it replies to nothing.
+	RepliesToPlatformMessageID string
+	At                         time.Time
 }
 
 // AddInboundChatLinkMessage keeps a message the person sent, pending. A
@@ -306,15 +315,87 @@ func addInboundChatLinkMessage(executor interface {
 		return false, err
 	}
 	result, err := executor.Exec(`INSERT INTO chat_link_messages (link_id, direction, state, body, attachments, platform_message_ids, bus_event_id,
-		sender_platform_user_id, sender_platform_display_name, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT DO NOTHING`,
+		sender_platform_user_id, sender_platform_display_name, replies_to_platform_message_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING`,
 		rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkMessagePending), body, string(encodedAttachments), string(encodedIDs), multichatEventID,
-		inbound.SenderPlatformUserID, inbound.SenderPlatformDisplayName, at.UTC(), at.UTC())
+		inbound.SenderPlatformUserID, inbound.SenderPlatformDisplayName, inbound.RepliesToPlatformMessageID, at.UTC(), at.UTC())
 	if err != nil {
 		return false, err
 	}
 	inserted, err := result.RowsAffected()
 	return inserted == 1, err
+}
+
+// PendingChatLinkReply is a pending message a person sent on a link as a
+// reply to an earlier message there, with the platform's id of that message.
+type PendingChatLinkReply struct {
+	Message                    ChatLinkMessage
+	RepliesToPlatformMessageID string
+}
+
+// PendingChatLinkReplies answers a link's pending inbound messages that were
+// sent as a reply to another message, oldest first.
+func (s *Store) PendingChatLinkReplies(linkID string) ([]PendingChatLinkReply, error) {
+	rowID, ok := rowIDWithPrefix(linkID, chatLinkIDPrefix)
+	if !ok {
+		return nil, ErrChatLinkNotFound
+	}
+	rows, err := s.db.Query(`SELECT `+chatLinkMessageColumns+`, replies_to_platform_message_id FROM chat_link_messages
+		WHERE link_id = $1 AND direction = $2 AND state = $3 AND replies_to_platform_message_id <> '' ORDER BY id`,
+		rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkMessagePending))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var replies []PendingChatLinkReply
+	for rows.Next() {
+		var reply PendingChatLinkReply
+		if reply.Message, err = scanChatLinkMessage(rows, &reply.RepliesToPlatformMessageID); err != nil {
+			return nil, err
+		}
+		replies = append(replies, reply)
+	}
+	return replies, rows.Err()
+}
+
+// OutboundChatLinkMessageSentAs answers the message we sent on a link that
+// the platform knows by platformMessageID: a long message goes out in parts,
+// and any part's id finds it. It answers false when the link sent no such
+// message.
+func (s *Store) OutboundChatLinkMessageSentAs(linkID, platformMessageID string) (ChatLinkMessage, bool, error) {
+	rowID, ok := rowIDWithPrefix(linkID, chatLinkIDPrefix)
+	if !ok {
+		return ChatLinkMessage{}, false, ErrChatLinkNotFound
+	}
+	if platformMessageID == "" {
+		return ChatLinkMessage{}, false, nil
+	}
+	messages, err := s.queryChatLinkMessages(chatLinkMessageSelect+` WHERE link_id = $1 AND direction = $2
+		AND platform_message_ids::jsonb @> jsonb_build_array($3::text) ORDER BY id DESC LIMIT 1`,
+		rowID, string(msg.ChatLinkOutbound), platformMessageID)
+	if err != nil || len(messages) == 0 {
+		return ChatLinkMessage{}, false, err
+	}
+	return messages[0], true, nil
+}
+
+// MarkChatLinkMessageTakenOutsideItsSession settles a pending message a
+// person sent that was acted on without going into the link's session:
+// delivered, with deliveryID naming what took it. It answers false when the
+// message was no longer pending, so two sweeps cannot both take one.
+func (s *Store) MarkChatLinkMessageTakenOutsideItsSession(messageID, deliveryID string, at time.Time) (bool, error) {
+	rowID, ok := rowIDWithPrefix(messageID, chatLinkMessageIDPrefix)
+	if !ok {
+		return false, fmt.Errorf("%q is not a chat link message id", messageID)
+	}
+	result, err := s.db.Exec(`UPDATE chat_link_messages SET state = $1, delivery_id = $2, error = '', updated_at = $3
+		WHERE id = $4 AND direction = $5 AND state = $6`,
+		string(msg.ChatLinkMessageDelivered), deliveryID, at.UTC(), rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkMessagePending))
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
 }
 
 // AdministratorChatLinkMessage is what AddAdministratorChatLinkMessage keeps.
