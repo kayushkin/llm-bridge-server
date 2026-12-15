@@ -293,8 +293,10 @@ func (s *Service) personNameOfAccountChat(ctx context.Context, chat *store.Sessi
 // when chat_links.reference_page_base_url is set: a reply on the
 // administrator's own link has no references drawn for it, so the link is
 // written here. Its delivery id names the question, which is how a reply to
-// it in that DM is read as the answer. It reports whether the message was
-// queued; a failure is logged and the question stands without it.
+// it in that DM, or the next message after it, is read as the answer; it
+// says which of the two would be taken (howToAnswerInTheAdministratorsOwnChat).
+// It reports whether the message was queued; a failure is logged and the
+// question stands without it.
 func (s *Service) queueAdministratorQuestionMessage(profile store.AccountChatProfile, chat *store.Session, personName string, question *msg.Signal) bool {
 	if s.ChatLinks == nil || profile.OperatorLinkID == "" {
 		return false
@@ -315,7 +317,7 @@ func (s *Service) queueAdministratorQuestionMessage(profile store.AccountChatPro
 		}
 		fmt.Fprintf(&text, "\n\nOptions: %s, or your own words.", strings.Join(labels, " / "))
 	}
-	fmt.Fprintf(&text, "\n\nReply to this message with your answer, or answer on that chat's page or the signals page. Your answer starts my reply to %s.", personName)
+	fmt.Fprintf(&text, "\n\n%s Your answer starts my reply to %s.", s.howToAnswerInTheAdministratorsOwnChat(profile), personName)
 	if _, err := s.Store.AddOutboundChatLinkMessage(profile.OperatorLinkID, administratorQuestionDeliveryID(question.ID), text.String(), msg.ChatLinkMessagePending, "", s.ChatLinks.Now()); err != nil {
 		log.Printf("[account-chat] ERROR: %s: queue the message about question %s: %v", chat.SessionID, question.ID, err)
 		return false

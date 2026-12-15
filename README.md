@@ -238,7 +238,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
-| `POST` | `/account-chat-replies/administrator-questions` | An account chat's reply asks the chat's administrator a question (same body; `bridge-ask-administrator`): the chat is the one the calling session replies for, and the administrator answers on the bridge's pages or by replying to the message in their own DM | operator |
+| `POST` | `/account-chat-replies/administrator-questions` | An account chat's reply asks the chat's administrator a question (same body; `bridge-ask-administrator`): the chat is the one the calling session replies for, and the administrator answers on the bridge's pages, or in their own DM by replying to the message or, when it says so, by their next message | operator |
 | `GET` | `/account-chats/{principal}` | Read the account chat profile and estimated use in the last seven days | operator |
 | `PUT` | `/account-chats/{principal}` | Set an account’s chat instructions, model role, operator notification link and limits | operator |
 | `POST` | `/account-chats/{principal}/administrator-questions` | Raise a question for the administrator of the account chat of the principal named (`{"question","detail","options"}`): a signal only an administrator answers, and a message to their own chat link | operator |

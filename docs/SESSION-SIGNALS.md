@@ -152,8 +152,8 @@ Resolving flips `state`, writes `answer`/`resolved_at`, and (for questions) clea
 - **question, `source:"derived"`** → `POST /sessions/{id}/send`, injecting the option and/or
   freeform text as the next user message.
 - **question, `source:"account_chat"`** → `POST /signals/{id}/answer` from an administrator,
-  or the administrator's reply, in their own DM, to the message that carried the question;
-  either writes the answer into the account chat as the administrator's line (see the last
+  or, in the administrator's own DM, their reply to the message that carried the question
+  or their next message right after it; each writes the answer into the account chat as the administrator's line (see the last
   section).
 - **notification** → acknowledge/dismiss marks the record `acknowledged`/`dismissed`; an
   optional freeform reply routes to `/send`. No blocking state to clear.
@@ -1012,7 +1012,10 @@ It breaks three rules every other question follows, and each exception is in
   own DM, to the message that carried the question is its answer: chatlinks reads it by
   the id of the message it replies to and the sender's principal, and takes the same path
   `POST /signals/{id}/answer` does (`chatlinks.AnswerAdministratorQuestion` and
-  `answerQuestionAsAdministrator`), so the signal closes `answered` with the reply's text.
+  `answerQuestionAsAdministrator`), so the signal closes `answered` with the reply's text. A message that replies to nothing
+  is the answer too when it comes right after the only question waiting in that DM, within
+  a day, with no conversation under way there; the question's message says which of the two
+  works (`internal/chatlinks/README.md`, "Answering by the next message in the DM").
 
 The turn-end classifier no longer runs on account chats (`SkipClassifyReason`): a question
 in a reply is addressed to the person, and as a derived signal it sat in the

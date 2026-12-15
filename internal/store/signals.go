@@ -20,6 +20,9 @@ type SignalFilter struct {
 	State     msg.SignalState
 	Surface   msg.SignalSurface
 	Kind      msg.SignalKind
+	// Source narrows to the signals one kind of producer raised. Empty means
+	// "don't narrow".
+	Source msg.SignalSource
 	// LinkedTodoID narrows to the signals propagated to one noteboard todo.
 	// This is the query a todo surface makes to decide whether to show a
 	// badge, so it must never match the unlinked rows: an empty filter means
@@ -177,6 +180,9 @@ func (s *Store) ListSignals(filter SignalFilter) ([]Signal, error) {
 	}
 	if filter.Kind != "" {
 		query += ` AND kind=` + args.add(string(filter.Kind))
+	}
+	if filter.Source != "" {
+		query += ` AND source=` + args.add(string(filter.Source))
 	}
 	if filter.LinkedTodoID != "" {
 		query += ` AND linked_todo_id=` + args.add(filter.LinkedTodoID)

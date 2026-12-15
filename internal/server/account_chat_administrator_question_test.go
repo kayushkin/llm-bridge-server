@@ -103,13 +103,17 @@ func newAccountChatTest(t *testing.T, replies ...string) *accountChatTest {
 		t.Fatal(err)
 	}
 	// A chat's replies run only while the newest message in the operator's
-	// own DM is the operator's. This one has been through their chat already.
-	c.receiveFrom(t, "discord:0", "hello", testOperatorDiscordUserID)
+	// own DM is the operator's. This one went through their chat an hour ago,
+	// so no conversation is under way there.
+	if _, err := c.st.AddInboundChatLinkMessage(store.InboundChatLinkMessage{LinkID: operatorLink.ID, MultichatEventID: "discord:0",
+		SenderPlatformUserID: testOperatorDiscordUserID, Body: "hello", At: c.clock.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
 	earlier, err := c.st.ChatLinkMessages(operatorLink.ID)
 	if err != nil || len(earlier) != 1 {
 		t.Fatalf("the operator's earlier message: %+v %v", earlier, err)
 	}
-	if err := c.st.SetChatLinkMessageState(earlier[0].ID, msg.ChatLinkMessageDelivered, "", nil, c.clock); err != nil {
+	if err := c.st.SetChatLinkMessageState(earlier[0].ID, msg.ChatLinkMessageDelivered, "", nil, c.clock.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	agent := &repliesInOrderChatAgent{SessionMessenger: service.Sessions, service: service, replies: replies}
@@ -311,7 +315,7 @@ func TestAccountChatAsksItsAdministratorAndIsAnswered(t *testing.T) {
 	}
 	sweepUntilSends(2)
 	if notice := lastSend(); notice["channel_id"] != "dm-1" || !strings.Contains(notice["body"], "May Carol add the helper bot to her server?") ||
-		!strings.Contains(notice["body"], chat.SessionID) || !strings.Contains(notice["body"], "Carol") || !strings.Contains(notice["body"], "Reply to this message with your answer") {
+		!strings.Contains(notice["body"], chat.SessionID) || !strings.Contains(notice["body"], "Carol") || !strings.Contains(notice["body"], "To answer here, use Reply on this message: we were just talking here") {
 		t.Fatalf("the administrator's message: %v", notice)
 	}
 	again := call(replyAgent, "POST", "/account-chat-replies/administrator-questions", question)
@@ -487,8 +491,9 @@ func TestAnAdministratorAnswersAnAccountChatsQuestionByReplyingInTheirOwnDM(t *t
 		t.Fatalf("a reply from someone who is not an administrator: question %s, message %+v, %d replies, sends %v",
 			stateOfQuestion().State, waiting, len(a.agent.created), a.sends())
 	}
-	// A message from the administrator that replies to nothing is theirs to
-	// their own chat, whatever it says.
+	// A message from the administrator that replies to nothing, and does not
+	// come right after the question's message, is theirs to their own chat,
+	// whatever it says.
 	a.receiveFrom(t, "discord:12", "Yes", testOperatorDiscordUserID)
 	a.service.Sweep(t.Context())
 	if stateOfQuestion().State != msg.SignalStateOpen || a.messageOfEvent(a.operatorLink.ID, "discord:12").State != msg.ChatLinkMessagePending {

@@ -444,11 +444,12 @@ func (s *Service) Sweep(ctx context.Context) {
 	}
 	for _, link := range links {
 		s.settleChatLinkTurnWithoutEnd(link)
-		// A reply an administrator sent to a question's message is that
-		// question's answer, and is taken before anything is delivered. While
-		// one cannot be read, nothing on the link goes into its session: the
+		// A message an administrator sent in answer to an account chat's
+		// question, as a reply to the question's message or as the next
+		// message after it, is taken before anything is delivered. While one
+		// cannot be judged, nothing on the link goes into its session: the
 		// answer must not reach the session the DM is linked to instead.
-		if err := s.takeAdministratorAnswersByReply(ctx, link); err != nil {
+		if err := s.takeAdministratorAnswers(ctx, link); err != nil {
 			log.Printf("[account-chat] ERROR: %s: %v", link.ID, err)
 			continue
 		}

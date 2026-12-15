@@ -326,36 +326,65 @@ func addInboundChatLinkMessage(executor interface {
 	return inserted == 1, err
 }
 
-// PendingChatLinkReply is a pending message a person sent on a link as a
-// reply to an earlier message there, with the platform's id of that message.
-type PendingChatLinkReply struct {
+// PendingInboundChatLinkMessage is a pending message a person sent on a link,
+// with the platform's id of the message it was sent as a reply to, empty when
+// it replies to nothing.
+type PendingInboundChatLinkMessage struct {
 	Message                    ChatLinkMessage
 	RepliesToPlatformMessageID string
 }
 
-// PendingChatLinkReplies answers a link's pending inbound messages that were
-// sent as a reply to another message, oldest first.
-func (s *Store) PendingChatLinkReplies(linkID string) ([]PendingChatLinkReply, error) {
+// PendingInboundChatLinkMessages answers a link's pending inbound messages,
+// oldest first, each with what it was sent as a reply to.
+func (s *Store) PendingInboundChatLinkMessages(linkID string) ([]PendingInboundChatLinkMessage, error) {
 	rowID, ok := rowIDWithPrefix(linkID, chatLinkIDPrefix)
 	if !ok {
 		return nil, ErrChatLinkNotFound
 	}
 	rows, err := s.db.Query(`SELECT `+chatLinkMessageColumns+`, replies_to_platform_message_id FROM chat_link_messages
-		WHERE link_id = $1 AND direction = $2 AND state = $3 AND replies_to_platform_message_id <> '' ORDER BY id`,
+		WHERE link_id = $1 AND direction = $2 AND state = $3 ORDER BY id`,
 		rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkMessagePending))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var replies []PendingChatLinkReply
+	var pending []PendingInboundChatLinkMessage
 	for rows.Next() {
-		var reply PendingChatLinkReply
-		if reply.Message, err = scanChatLinkMessage(rows, &reply.RepliesToPlatformMessageID); err != nil {
+		var message PendingInboundChatLinkMessage
+		if message.Message, err = scanChatLinkMessage(rows, &message.RepliesToPlatformMessageID); err != nil {
 			return nil, err
 		}
-		replies = append(replies, reply)
+		pending = append(pending, message)
 	}
-	return replies, rows.Err()
+	return pending, rows.Err()
+}
+
+// ChatLinkMessageBefore answers the message a link's log holds just before
+// messageID, whichever way it went, and false when messageID is the first.
+func (s *Store) ChatLinkMessageBefore(linkID, messageID string) (ChatLinkMessage, bool, error) {
+	rowID, ok := rowIDWithPrefix(linkID, chatLinkIDPrefix)
+	if !ok {
+		return ChatLinkMessage{}, false, ErrChatLinkNotFound
+	}
+	messageRowID, ok := ChatLinkMessageRowID(messageID)
+	if !ok {
+		return ChatLinkMessage{}, false, fmt.Errorf("%q is not a chat link message id", messageID)
+	}
+	messages, err := s.queryChatLinkMessages(chatLinkMessageSelect+` WHERE link_id = $1 AND id < $2 ORDER BY id DESC LIMIT 1`, rowID, messageRowID)
+	if err != nil || len(messages) == 0 {
+		return ChatLinkMessage{}, false, err
+	}
+	return messages[0], true, nil
+}
+
+// ChatLinkMessagesCreatedSince answers a link's messages kept at or after
+// since, whichever way they went, oldest first.
+func (s *Store) ChatLinkMessagesCreatedSince(linkID string, since time.Time) ([]ChatLinkMessage, error) {
+	rowID, ok := rowIDWithPrefix(linkID, chatLinkIDPrefix)
+	if !ok {
+		return nil, ErrChatLinkNotFound
+	}
+	return s.queryChatLinkMessages(chatLinkMessageSelect+` WHERE link_id = $1 AND created_at >= $2 ORDER BY id`, rowID, since.UTC())
 }
 
 // OutboundChatLinkMessageSentAs answers the message we sent on a link that

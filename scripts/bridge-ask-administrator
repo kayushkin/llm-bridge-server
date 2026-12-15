@@ -15,8 +15,8 @@
 #
 # The server records the question against the account chat this session
 # replies for (it reads which chat from this session, so you name none), and
-# messages the administrator in their own DM. They answer by replying to that
-# message, or on the bridge's pages. The answer comes into the chat as a line
+# messages the administrator in their own DM. They answer there, by replying
+# to that message or by their next message, or on the bridge's pages. The answer comes into the chat as a line
 # from the administrator and starts the next reply; nothing is sent to the
 # person as the administrator wrote it. So after asking: tell the person you
 # have asked, end the reply, and do not act on the request.
