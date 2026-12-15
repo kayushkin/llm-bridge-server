@@ -2,6 +2,7 @@ import { ApiError, type ApiClient } from '../net/ApiClient.js';
 import {
   groupSignalsByRequest,
   SIGNAL_KIND_NOTIFICATION,
+  SIGNAL_SOURCE_ACCOUNT_CHAT,
   SIGNAL_SOURCE_TOOL,
   SIGNAL_STATE_ACKNOWLEDGED,
   SIGNAL_STATE_DISMISSED,
@@ -168,6 +169,10 @@ export type QuestionAnswerStep =
  *    only the server knows whether the call is still blocked on it, and a
  *    blocked call needs the answer handed to it. Those go first: handing a
  *    blocked call its answer sends no message, so it retires nothing.
+ *  - A question an account chat asked its administrator goes through that
+ *    door by itself too: the server writes each answer into the chat as the
+ *    administrator's line, refuses one named among a session's other
+ *    questions, and no message retires it.
  *  - Every other group goes in ONE reply. Answering them one after another
  *    cannot work: each answer is a message, and a message retires every
  *    question still open on the thread, so the second answer would find its
@@ -190,9 +195,12 @@ export function planQuestionAnswers(
   const groups = groupSignalsByRequest(questions).map((request) => request.signals);
   if (groups.length <= 1) return groups.map(groupStep);
 
-  const askedByAToolCall = groups.filter((group) => (group[0] as Signal).source === SIGNAL_SOURCE_TOOL);
-  const rest = groups.filter((group) => (group[0] as Signal).source !== SIGNAL_SOURCE_TOOL);
-  const steps = askedByAToolCall.map(groupStep);
+  const answeredByItself = (group: readonly Signal[]): boolean => {
+    const source = (group[0] as Signal).source;
+    return source === SIGNAL_SOURCE_TOOL || source === SIGNAL_SOURCE_ACCOUNT_CHAT;
+  };
+  const rest = groups.filter((group) => !answeredByItself(group));
+  const steps = groups.filter(answeredByItself).map(groupStep);
   if (rest.length === 1) steps.push(groupStep(rest[0] as Signal[]));
   if (rest.length > 1) {
     const inOneReply = rest.flat();

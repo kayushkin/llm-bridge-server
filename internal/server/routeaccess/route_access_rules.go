@@ -399,6 +399,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /sessions/{id}/files-named-by-tools/image":           sessionOwnedRoute("id"),
 	"GET /account-chats/{principal}":                          operatorRoute("reads a private account prompt and usage"),
 	"POST /account-chats/{principal}/preview":                 operatorRoute("runs a private prompt test on a chat account"),
+	"POST /account-chats/{principal}/administrator-questions": operatorRoute("raises a question to the administrator and messages them; an account chat's reply calls it with the administrator's own token"),
 	"PUT /account-chats/{principal}":                          operatorRoute("limits an account to tool-free chat and sets its prompt, model role and usage"),
 	"POST /sessions/{id}/chat-links":                          sessionAgentPostingRoute("id", "links one session to an outside conversation, as its owner or as its own agent"),
 	"GET /sessions/{id}/chat-links":                           sessionAgentPostingRoute("id", "reads one session's chat links, as its owner or as its own agent"),

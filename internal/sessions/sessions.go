@@ -36,6 +36,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/conformance"
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/bundles"
+	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -876,7 +877,53 @@ func (s *Service) HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	if sess.Purpose == store.AccountChatPurpose {
+		s.writeAdministratorLineIntoAccountChat(r, sess, req).Write(w)
+		return
+	}
 	s.sendMessageToSession(r.Context(), r.PathValue("id"), req, messagesender.SenderPrincipalIDOfRequest(r)).Write(w)
+}
+
+// writeAdministratorLineIntoAccountChat is what POST /sessions/{id}/send does
+// for an account chat, which has no harness to send to: the message is kept
+// as a line from the administrator in the chat, and the chat's next reply
+// answers it to the person, who never sees the line itself. Only a named
+// administrator may write one; the person the chat belongs to talks to it
+// over the chat link, and the chat's own reply cannot speak for the
+// administrator whose credentials it runs with. The answer says sent with no
+// message id: the line's user_message is recorded when its reply starts.
+func (s *Service) writeAdministratorLineIntoAccountChat(r *http.Request, chat *store.Session, req SendMessageRequest) sessionanswer.Answer {
+	if len(req.Blocks) > 0 {
+		return sessionanswer.JSONError(http.StatusBadRequest, "account_chat_takes_text", "an account chat takes a text message, not blocks")
+	}
+	if strings.TrimSpace(req.Message) == "" {
+		return sessionanswer.PlainText(http.StatusBadRequest, "message or blocks must be set")
+	}
+	caller, _ := requestcaller.FromRequest(r)
+	onceKey := ""
+	if req.ClientRequestID != "" {
+		onceKey = "send:" + req.ClientRequestID
+	}
+	_, err := s.ChatLinkService.AddAdministratorLine(r.Context(), caller, chatlinks.AdministratorLine{
+		ChatSessionID: chat.SessionID, Text: req.Message, OnceKey: onceKey, StartsAReply: true,
+	})
+	switch {
+	case errors.Is(err, chatlinks.ErrNotAnAdministratorsLine):
+		return sessionanswer.JSONError(http.StatusForbidden, "administrator_required",
+			fmt.Sprintf("%s is an account chat: its person writes to it over the chat link, and only a named administrator writes into it here (%v)", chat.SessionID, err))
+	case errors.Is(err, chatlinks.ErrNoActiveChatLink):
+		return sessionanswer.JSONError(http.StatusConflict, "account_chat_has_no_active_link", err.Error())
+	case errors.Is(err, chatlinks.ErrOff):
+		return sessionanswer.JSONError(http.StatusServiceUnavailable, "chat_links_off", err.Error())
+	case err != nil:
+		return sessionanswer.JSONError(http.StatusInternalServerError, "administrator_line_not_kept", err.Error())
+	}
+	if chat.FolderName == store.ArchiveFolder {
+		if err := s.Store.SetSessionFolder(chat.SessionID, ""); err != nil {
+			log.Printf("[session] failed to reopen archived account chat %s on an administrator's line: %v", chat.SessionID, err)
+		}
+	}
+	return sessionanswer.JSON(http.StatusOK, msg.SendMessageResponse{Status: msg.SendStatusSent})
 }
 
 // Only the caller monitoring this specific reply can send or start it.
@@ -913,6 +960,14 @@ func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req
 
 	if sess.Purpose == store.AccountAgentPurpose && ctx.Value(accountAgentContextKey{}) != bridgeID {
 		return sessionanswer.PlainText(http.StatusForbidden, "only the active account reply can send here")
+	}
+	// An account chat has no harness to send to. Its person writes to it
+	// over the chat link and an administrator through POST
+	// /sessions/{id}/send, which is handled before this; anything else that
+	// sends here (a button, a report, a held message) is refused.
+	if sess.Purpose == store.AccountChatPurpose {
+		return sessionanswer.JSONError(http.StatusForbidden, "account_chat_takes_no_message_here",
+			fmt.Sprintf("%s is an account chat: only its person, over the chat link, and a named administrator, through POST /sessions/%s/send, write into it", bridgeID, bridgeID))
 	}
 
 	// Message and Blocks are mutually exclusive — fail fast at the boundary

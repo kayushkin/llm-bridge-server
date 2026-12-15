@@ -172,6 +172,11 @@ export const SIGNAL_SOURCE_TOOL = 'tool';
 /** A classifier pass over a turn-end minted this signal from free text. These
  *  carry no `requestId`, because no hook was ever parked for them. */
 export const SIGNAL_SOURCE_DERIVED = 'derived';
+/** An account chat's reply asked the chat's administrator. Only an
+ *  administrator answers it, by itself; the server writes the answer into that
+ *  chat, where it starts the reply to the chat's person. It is not part of the
+ *  thread, so a message closes none, and it carries no `requestId`. */
+export const SIGNAL_SOURCE_ACCOUNT_CHAT = 'account_chat';
 
 /** Routes to the "Needs you" inbox, the raising session's own chat, and
  *  reference chips — the attended surfaces, which is what chat-core renders. */

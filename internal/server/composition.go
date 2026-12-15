@@ -133,6 +133,7 @@ func (s *Server) composeServices() {
 		PostingEnvironments:    s.login,
 	}}
 	s.signals = &signals.Service{Dependencies: signals.Dependencies{
+		AccountChats:     func() signals.AccountChatAdministratorLines { return s.chatLinkService },
 		Harness:          s.harness,
 		HarnessStore:     func() *machines.Store { return s.harnessStore },
 		IssueReads:       func() *issuereads.Reader { return s.issueReads },

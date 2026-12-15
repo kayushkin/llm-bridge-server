@@ -442,6 +442,13 @@ func SkipClassifyReason(sess *store.Session, text string, state msg.SessionState
 	if sess != nil && sess.Type != "" && sess.Type != msg.SessionTypeInteractive && !SessionSurfacesQuestions(sess) {
 		return "not an interactive session: " + string(sess.Type)
 	}
+	if sess != nil && sess.Purpose == store.AccountChatPurpose {
+		// An account chat's reply goes to its person over the chat link, and
+		// a question in it is theirs to answer there. Whoever reads the
+		// chat's page here is the administrator, who was not asked: what the
+		// chat asks of them arrives as an account_chat signal instead.
+		return "account chat: its reply is addressed to the person on the chat link"
+	}
 	if sess != nil && sess.Purpose == store.RenamerSessionPurpose {
 		// The renamer is our own helper. Classifying its turns spends money
 		// on a session no human reads, and its sign-off looks enough like a
@@ -538,6 +545,12 @@ func (s *Service) SupersedeStaleQuestions(bridgeID string) {
 		return
 	}
 	for _, sig := range open {
+		// A question for the administrator of an account chat is not on
+		// the thread: the administrator answers it whenever they do, and
+		// the chat's turns with its person go on meanwhile.
+		if askedOfAnAdministrator(&sig) {
+			continue
+		}
 		stale := sig.Kind == msg.SignalKindQuestion && !s.answerableInPlace(sig)
 		if sig.Kind != msg.SignalKindQuestion {
 			stale = sig.Source == msg.SignalSourceDerived
@@ -588,7 +601,7 @@ func (s *Service) CloseQuestionsAnsweredByMessage(bridgeID, text string) {
 		return
 	}
 	for _, sig := range open {
-		if sig.Kind != msg.SignalKindQuestion || s.answerableInPlace(sig) {
+		if sig.Kind != msg.SignalKindQuestion || s.answerableInPlace(sig) || askedOfAnAdministrator(&sig) {
 			continue
 		}
 		if err := s.Store.ResolveSignal(sig.ID, msg.SignalStateAnswered, &msg.SignalAnswer{Text: text}); err != nil {

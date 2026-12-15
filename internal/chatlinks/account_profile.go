@@ -149,7 +149,7 @@ func (s *Service) previewAccountChat(w http.ResponseWriter, r *http.Request) {
 	}
 	reply, err := s.accountAnswer(r.Context(), accountTurn{
 		principal: id, name: name, profile: profile, delivery: "preview-" + rand.Text(),
-		text: question,
+		lines: []accountTurnLine{{role: chatLineRoleUser, text: question, senderPrincipalID: id, senderDisplayName: name}},
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)

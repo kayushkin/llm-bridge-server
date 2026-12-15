@@ -216,7 +216,7 @@ func (s *Service) HandleListSessionSignals(w http.ResponseWriter, r *http.Reques
 	}
 	filter.SessionID = bridgeID
 	signals, err := s.Store.ListSignals(filter)
-	writeSignals(w, signals, err)
+	writeSignals(w, withoutSignalsHiddenFromRequest(r, signals), err)
 }
 
 // HandleListSignals serves GET /signals — the cross-session inbox query.
@@ -233,7 +233,7 @@ func (s *Service) HandleListSignals(w http.ResponseWriter, r *http.Request) {
 	filter.SessionID = r.URL.Query().Get("session_id")
 	filter.OwnedByPrincipalID, filter.OwnedThroughPeerPrincipalID = requestcaller.SessionScopeFilterOfRequest(r)
 	signals, err := s.Store.ListSignals(filter)
-	writeSignals(w, signals, err)
+	writeSignals(w, withoutSignalsHiddenFromRequest(r, signals), err)
 }
 
 // signalResolveRequest is the body of POST /signals/{id}/resolve.
@@ -322,7 +322,7 @@ func (s *Service) ArchiveSessionAndDismissOpenSignals(sessionID string) error {
 func (s *Service) HandleResolveSignal(w http.ResponseWriter, r *http.Request) {
 	signalID := r.PathValue("id")
 	signal, err := s.Store.GetSignal(signalID)
-	if err != nil {
+	if err != nil || hiddenFromRequest(r, signal) {
 		http.Error(w, "signal not found", http.StatusNotFound)
 		return
 	}
@@ -352,6 +352,13 @@ func (s *Service) HandleResolveSignal(w http.ResponseWriter, r *http.Request) {
 	if req.State == msg.SignalStateAcknowledged && signal.Kind == msg.SignalKindQuestion {
 		http.Error(w, "a question cannot be acknowledged; answer it, or resolve it with state=dismissed",
 			http.StatusBadRequest)
+		return
+	}
+
+	// Dismissing a question an account chat asked its administrator is the
+	// administrator's, like answering it, and the chat is told.
+	if req.State == msg.SignalStateDismissed && askedOfAnAdministrator(signal) {
+		s.dismissAccountChatQuestion(w, r, signal)
 		return
 	}
 

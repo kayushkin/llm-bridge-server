@@ -240,6 +240,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 |---|---|---|---|
 | `GET` | `/account-chats/{principal}` | Read the account chat profile and estimated use in the last seven days | operator |
 | `PUT` | `/account-chats/{principal}` | Set an account’s chat instructions, model role, operator notification link and limits | operator |
+| `POST` | `/account-chats/{principal}/administrator-questions` | An account chat's reply asks the chat's administrator a question (`{"question","detail","options"}`): a signal only an administrator answers, and a message to their own chat link | operator |
 | `POST` | `/account-chats/{principal}/preview` | Test the stored chat prompt without sending to Discord | operator |
 | `GET` | `/sessions/{id}` | The session record | owner |
 | `GET` | `/sessions/{id}/actions` | Actions offered in the session, and who ran each and how it ended | owner |
@@ -280,7 +281,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sessions/{id}/placement` | Where the session was started, every machine weighed, and why | owner |
 | `POST` | `/sessions/{id}/rename` | Set the title | owner |
 | `POST` | `/sessions/{id}/resume` | Restart a stopped session with its history | owner |
-| `POST` | `/sessions/{id}/send` | Send a message | owner |
+| `POST` | `/sessions/{id}/send` | Send a message; to an account chat, an administrator's line that the chat's next reply answers to its person | owner |
 | `PUT` | `/sessions/{id}/starter` | Record which service started a session as another principal, for a session created before starters were recorded; the service must hold `can_start_sessions_as` on that principal | operator |
 | `POST` | `/sessions/{id}/stop` | End the session | owner |
 | `GET` | `/sessions/{id}/subscriptions` | The session's subscriptions, open and ended, newest first | owner, or the session's own agent |
@@ -309,7 +310,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/signals` | A session raises a notice about itself | owner |
 | `POST` | `/sessions/{id}/signals/answer` | Answer several of a session's open questions in one reply (`{"answers":{"<signal id>":"<answer>"}}`), each recorded with its own answer; never one a tool call is still blocked on | owner |
 | `GET` | `/signals` | The inbox across sessions (`?state=open&kind=&surface=&session_type=&session_id=&linked_todo_id=&limit=`; `session_type` repeatable) | principal, own sessions only |
-| `POST` | `/signals/{id}/answer` | Answer a question, whether or not its session still runs | owner |
+| `POST` | `/signals/{id}/answer` | Answer a question, whether or not its session still runs; one an account chat asked its administrator takes an administrator and goes into that chat | owner |
 | `POST` | `/signals/{id}/resolve` | Acknowledge or dismiss | owner |
 
 ### Work requests

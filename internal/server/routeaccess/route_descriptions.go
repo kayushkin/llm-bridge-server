@@ -97,7 +97,7 @@ var routeDescriptions = map[string]routeDescription{
 
 	// One session.
 	"GET /sessions/{id}":                                      {routeGroupOneSession, "The session record"},
-	"POST /sessions/{id}/send":                                {routeGroupOneSession, "Send a message"},
+	"POST /sessions/{id}/send":                                {routeGroupOneSession, "Send a message; to an account chat, an administrator's line that the chat's next reply answers to its person"},
 	"POST /sessions/{id}/files":                               {routeGroupOneSession, "Share a file into the session (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN)"},
 	"GET /sessions/{id}/files":                                {routeGroupOneSession, "Files shared into the session"},
 	"GET /sessions/{id}/files/{file_id}/content":              {routeGroupOneSession, "One shared file's bytes, relayed from file-store"},
@@ -106,6 +106,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /sessions/{id}/files-named-by-tools/image":           {routeGroupOneSession, "One such file's bytes when it is an image, only for a path on that list"},
 	"GET /account-chats/{principal}":                          {routeGroupOneSession, "Read the account chat profile and estimated use in the last seven days"},
 	"POST /account-chats/{principal}/preview":                 {routeGroupOneSession, "Test the stored chat prompt without sending to Discord"},
+	"POST /account-chats/{principal}/administrator-questions": {routeGroupOneSession, "An account chat's reply asks the chat's administrator a question (`{\"question\",\"detail\",\"options\"}`): a signal only an administrator answers, and a message to their own chat link"},
 	"PUT /account-chats/{principal}":                          {routeGroupOneSession, "Set an account’s chat instructions, model role, operator notification link and limits"},
 	"POST /sessions/{id}/chat-links":                          {routeGroupOneSession, "Link the session to a person writing to one of our bot accounts: what they send comes in, each turn it starts is sent back (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN)"},
 	"GET /sessions/{id}/chat-links":                           {routeGroupOneSession, "The session's chat links, active and ended"},
@@ -163,7 +164,7 @@ var routeDescriptions = map[string]routeDescription{
 	"DELETE /operation-budgets/{organization_id}":             {routeGroupOperations, "Remove an organization's monthly limit"},
 	"GET /sessions/{id}/signals":                              {routeGroupSignals, "One session's signals"},
 	"POST /sessions/{id}/signals":                             {routeGroupSignals, "A session raises a notice about itself"},
-	"POST /signals/{id}/answer":                               {routeGroupSignals, "Answer a question, whether or not its session still runs"},
+	"POST /signals/{id}/answer":                               {routeGroupSignals, "Answer a question, whether or not its session still runs; one an account chat asked its administrator takes an administrator and goes into that chat"},
 	"POST /sessions/{id}/signals/answer":                      {routeGroupSignals, "Answer several of a session's open questions in one reply (`{\"answers\":{\"<signal id>\":\"<answer>\"}}`), each recorded with its own answer; never one a tool call is still blocked on"},
 	"POST /signals/{id}/resolve":                              {routeGroupSignals, "Acknowledge or dismiss"},
 	"GET /sessions/{id}/brief":                                {routeGroupSignals, "One chat's brief: overall goal, current step, each turn's revision, and its loose ends"},

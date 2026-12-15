@@ -151,6 +151,9 @@ Resolving flips `state`, writes `answer`/`resolved_at`, and (for questions) clea
   with an allow verdict carrying `{option, text}` in `UpdatedInput`.
 - **question, `source:"derived"`** → `POST /sessions/{id}/send`, injecting the option and/or
   freeform text as the next user message.
+- **question, `source:"account_chat"`** → `POST /signals/{id}/answer` from an administrator,
+  which writes the answer into the account chat as the administrator's line (see the last
+  section).
 - **notification** → acknowledge/dismiss marks the record `acknowledged`/`dismissed`; an
   optional freeform reply routes to `/send`. No blocking state to clear.
 
@@ -977,3 +980,33 @@ DOM, and a visibility assertion cannot tell that from scrolled-out-of-view.
 `surface:"kanban"` has no mount in the chat page itself; the board at `/kanban` is bridge-ui's
 and remains where kanban signals are read. chat-core still has no by-todo read, so a
 chat-page kanban pane would need one.
+
+## Questions an account chat asks its administrator (2026-12-15)
+
+An account chat (`internal/chatlinks/README.md`) talks with one person who is not its
+administrator. When that person asked for something only the administrator decides, the
+reply had no way to ask: it filed a todo, told the person it had asked, and the
+administrator heard nothing. `source:"account_chat"` is that question as a signal, raised
+by `POST /account-chats/{principal}/administrator-questions` on the chat's own session,
+with a message to the administrator's chat link.
+
+It breaks three rules every other question follows, and each exception is in
+`signal_account_chat_question.go`:
+
+- **It is not on the thread.** "At most one open question per session, and any message
+  closes it" assumes the person writing in the session is who was asked. Here the session's
+  person is on Discord and the question is for someone else, so `SupersedeStaleQuestions`
+  and `CloseQuestionsAnsweredByMessage` skip it. Without that it was dismissed at the end
+  of the very turn that asked it.
+- **Owning the session does not let you answer.** The chat's session belongs to the
+  person, so `routePrincipalOwnsSignal` would pass them. They are answered 404 and the
+  lists leave the question out. The reply runs with the administrator's token, so it
+  would pass too; chatlinks refuses the agent of any session that acts for an account chat.
+- **The answer is not a message to a harness.** An account chat has no process. The answer
+  is kept as a chat link message of direction `administrator`, and the reply it starts
+  tells the person. Dismissing keeps a line too and starts nothing.
+
+The turn-end classifier no longer runs on account chats (`SkipClassifyReason`): a question
+in a reply is addressed to the person, and as a derived signal it sat in the
+administrator's inbox, where answering it failed because the chat cannot start a process.
+The chat's answer planner (`planQuestionAnswers`) sends each of these questions by itself.

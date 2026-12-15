@@ -235,6 +235,18 @@ func (s *Store) ChatLinkMessagesInState(linkID string, direction msg.ChatLinkDir
 		rowID, string(direction), string(state))
 }
 
+// ChatLinkMessagesGoingIntoSessionInState answers a link's messages on their
+// way into its session in one state, oldest first: what the person sent and
+// what the administrator of an account chat wrote into it.
+func (s *Store) ChatLinkMessagesGoingIntoSessionInState(linkID string, state msg.ChatLinkMessageState) ([]ChatLinkMessage, error) {
+	rowID, ok := rowIDWithPrefix(linkID, chatLinkIDPrefix)
+	if !ok {
+		return nil, ErrChatLinkNotFound
+	}
+	return s.queryChatLinkMessages(chatLinkMessageSelect+` WHERE link_id = $1 AND direction IN ($2, $3) AND state = $4 ORDER BY id`,
+		rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkFromAdministrator), string(state))
+}
+
 // ChatLinkMessagesOfDelivery answers the messages one delivery id ties
 // together, oldest first.
 func (s *Store) ChatLinkMessagesOfDelivery(deliveryID string) ([]ChatLinkMessage, error) {
@@ -298,6 +310,52 @@ func addInboundChatLinkMessage(executor interface {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT DO NOTHING`,
 		rowID, string(msg.ChatLinkInbound), string(msg.ChatLinkMessagePending), body, string(encodedAttachments), string(encodedIDs), multichatEventID,
 		inbound.SenderPlatformUserID, inbound.SenderPlatformDisplayName, at.UTC(), at.UTC())
+	if err != nil {
+		return false, err
+	}
+	inserted, err := result.RowsAffected()
+	return inserted == 1, err
+}
+
+// AdministratorChatLinkMessage is what AddAdministratorChatLinkMessage keeps.
+type AdministratorChatLinkMessage struct {
+	LinkID string
+	// OnceKey names what the line is, so the same thing is kept once on a
+	// link: the id of the question signal it answers. Empty for a line the
+	// administrator typed, which is kept every time. It is stored in the
+	// bus_event_id column, the one unique key a link's messages have.
+	OnceKey string
+	Body    string
+	// StartsAReply keeps the line pending, so the sweep starts a reply to the
+	// person with it. Without it the line is kept delivered: the next reply
+	// anything else starts reads it in the chat's history, and it starts none.
+	StartsAReply             bool
+	AdministratorPrincipalID string
+	AdministratorDisplayName string
+	At                       time.Time
+}
+
+// AddAdministratorChatLinkMessage keeps a line the administrator of an
+// account chat wrote into it, with the administrator as its sender: pending
+// when it starts a reply, delivered when it is only for the chat's history.
+// A line whose OnceKey the link already holds adds nothing and answers false.
+func (s *Store) AddAdministratorChatLinkMessage(line AdministratorChatLinkMessage) (bool, error) {
+	rowID, ok := rowIDWithPrefix(line.LinkID, chatLinkIDPrefix)
+	if !ok {
+		return false, ErrChatLinkNotFound
+	}
+	if line.AdministratorPrincipalID == "" {
+		return false, errors.New("an administrator's chat link message needs the administrator's principal id")
+	}
+	state := msg.ChatLinkMessageDelivered
+	if line.StartsAReply {
+		state = msg.ChatLinkMessagePending
+	}
+	result, err := s.db.Exec(`INSERT INTO chat_link_messages (link_id, direction, state, body, bus_event_id,
+		sender_principal_id, sender_person_display_name, sender_resolved_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING`,
+		rowID, string(msg.ChatLinkFromAdministrator), string(state), line.Body, line.OnceKey,
+		line.AdministratorPrincipalID, line.AdministratorDisplayName, line.At.UTC(), line.At.UTC(), line.At.UTC())
 	if err != nil {
 		return false, err
 	}

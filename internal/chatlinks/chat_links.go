@@ -451,7 +451,7 @@ func (s *Service) Sweep(ctx context.Context) {
 // deliverChatLinkInbound sends a link's pending messages into its session,
 // together, when the session is free and no earlier delivery is in it.
 func (s *Service) deliverChatLinkInbound(ctx context.Context, link store.ChatLink) {
-	inSession, err := s.Store.ChatLinkMessagesInState(link.ID, msg.ChatLinkInbound, msg.ChatLinkMessageInSession)
+	inSession, err := s.Store.ChatLinkMessagesGoingIntoSessionInState(link.ID, msg.ChatLinkMessageInSession)
 	if err != nil {
 		log.Printf("[chat-links] ERROR: %s: read messages in session: %v", link.ID, err)
 		return
@@ -459,7 +459,7 @@ func (s *Service) deliverChatLinkInbound(ctx context.Context, link store.ChatLin
 	if len(inSession) > 0 {
 		return
 	}
-	pending, err := s.Store.ChatLinkMessagesInState(link.ID, msg.ChatLinkInbound, msg.ChatLinkMessagePending)
+	pending, err := s.Store.ChatLinkMessagesGoingIntoSessionInState(link.ID, msg.ChatLinkMessagePending)
 	if err != nil {
 		log.Printf("[chat-links] ERROR: %s: read pending messages: %v", link.ID, err)
 		return
@@ -481,7 +481,25 @@ func (s *Service) deliverChatLinkInbound(ctx context.Context, link store.ChatLin
 		}
 		return
 	}
-	pending, err = s.resolveChatLinkSenders(ctx, link, session.PrincipalID, pending)
+	// Only an account chat takes an administrator's line, and nothing writes
+	// one anywhere else; one found here is refused, never sent in as a
+	// person's message.
+	fromPeople := pending[:0:0]
+	for _, message := range pending {
+		if message.Direction == msg.ChatLinkInbound {
+			fromPeople = append(fromPeople, message)
+			continue
+		}
+		log.Printf("[chat-links] ERROR: %s: %s is an administrator's line on a link whose session %s is not an account chat; refused", link.ID, message.ID, link.SessionID)
+		if err := s.Store.SetChatLinkMessageState(message.ID, msg.ChatLinkMessageFailed, "only an account chat takes an administrator's line", nil, s.ChatLinks.Now()); err != nil {
+			log.Printf("[chat-links] ERROR: %s: mark %s failed: %v", link.ID, message.ID, err)
+			return
+		}
+	}
+	if len(fromPeople) == 0 {
+		return
+	}
+	pending, err = s.resolveChatLinkSenders(ctx, link, session.PrincipalID, fromPeople)
 	if err != nil {
 		return
 	}
@@ -525,7 +543,7 @@ func (s *Service) deliverChatLinkInbound(ctx context.Context, link store.ChatLin
 // with no turn end seen for it: the turn ended in an error or was cut off,
 // which reports no turn end.
 func (s *Service) settleChatLinkTurnWithoutEnd(link store.ChatLink) {
-	inSession, err := s.Store.ChatLinkMessagesInState(link.ID, msg.ChatLinkInbound, msg.ChatLinkMessageInSession)
+	inSession, err := s.Store.ChatLinkMessagesGoingIntoSessionInState(link.ID, msg.ChatLinkMessageInSession)
 	if err != nil || len(inSession) == 0 {
 		return
 	}
@@ -579,9 +597,10 @@ func (s *Service) OnTurnEnd(bridgeID string, ev *msg.Event, state msg.SessionSta
 	s.finishChatLinkDelivery(link, ev.ClientRequestID, reply, reason)
 }
 
-// finishChatLinkDelivery closes a delivery: its inbound messages are
-// delivered, and its reply is kept to send, or failed with reason when there
-// is none — and then the session is told.
+// finishChatLinkDelivery closes a delivery: the messages that went into the
+// session with it, the person's and an administrator's, are delivered, and
+// its reply is kept to send, or failed with reason when there is none — and
+// then the session is told.
 func (s *Service) finishChatLinkDelivery(link store.ChatLink, deliveryID, reply, reason string) {
 	now := s.ChatLinks.Now()
 	delivered, err := s.Store.ChatLinkMessagesOfDelivery(deliveryID)
@@ -590,7 +609,7 @@ func (s *Service) finishChatLinkDelivery(link store.ChatLink, deliveryID, reply,
 		return
 	}
 	for _, message := range delivered {
-		if message.Direction == msg.ChatLinkInbound && message.State == msg.ChatLinkMessageInSession {
+		if message.Direction != msg.ChatLinkOutbound && message.State == msg.ChatLinkMessageInSession {
 			if err := s.Store.SetChatLinkMessageState(message.ID, msg.ChatLinkMessageDelivered, "", nil, now); err != nil {
 				log.Printf("[chat-links] ERROR: %s: mark %s delivered: %v", link.ID, message.ID, err)
 			}

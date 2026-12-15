@@ -14,6 +14,10 @@ import (
 
 // Dependencies is what the signals read from the server that composes them.
 type Dependencies struct {
+	// AccountChats writes an administrator's answer into the account chat
+	// that asked for it. A func, since the chat links are built after the
+	// signals.
+	AccountChats     func() AccountChatAdministratorLines
 	Harness          *harness.Manager
 	HarnessStore     func() *machines.Store
 	IssueReads       func() *issuereads.Reader

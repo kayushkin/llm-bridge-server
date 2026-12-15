@@ -237,6 +237,15 @@ describe('the pure pieces', () => {
     ]);
   });
 
+  it('sends each question an account chat asked its administrator through the one door by itself', () => {
+    const addBot = question({ id: 'sig-add', title: 'May she add the bot?', source: 'account_chat' });
+    const renameBot = question({ id: 'sig-rename', title: 'May she rename the bot?', source: 'account_chat' });
+    expect(planQuestionAnswers([addBot, renameBot], { 'sig-add': 'Yes', 'sig-rename': 'No' })).toEqual([
+      { via: 'question_group', signalId: 'sig-add', answers: { 'sig-add': 'Yes' }, labeledAnswers: 'May she add the bot?\nYes' },
+      { via: 'question_group', signalId: 'sig-rename', answers: { 'sig-rename': 'No' }, labeledAnswers: 'May she rename the bot?\nNo' },
+    ]);
+  });
+
   it('reads only a non-JSON 404 or 405 as a missing route', () => {
     const refusal = (status: number, body: string): ApiError =>
       new ApiError({ message: 'refused', status, body, method: 'POST', path: '/x' });

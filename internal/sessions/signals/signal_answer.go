@@ -57,7 +57,7 @@ type SignalAnswerRequest struct {
 func (s *Service) HandleAnswerSignal(w http.ResponseWriter, r *http.Request) {
 	signalID := r.PathValue("id")
 	signal, err := s.Store.GetSignal(signalID)
-	if err != nil {
+	if err != nil || hiddenFromRequest(r, signal) {
 		http.Error(w, "signal not found", http.StatusNotFound)
 		return
 	}
@@ -81,6 +81,18 @@ func (s *Service) HandleAnswerSignal(w http.ResponseWriter, r *http.Request) {
 	var req SignalAnswerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	// A question an account chat asked its administrator is answered into
+	// that chat, by an administrator and nobody else, and never as a message
+	// to a harness: an account chat has none.
+	if askedOfAnAdministrator(signal) {
+		if req.Answers[signal.ID] == "" {
+			httpjson.WriteJSONError(w, http.StatusBadRequest, "incomplete_answer", fmt.Sprintf("the answer to signal %s (%q) is empty", signal.ID, signal.Title))
+			return
+		}
+		s.answerAccountChatQuestion(w, r, signal, req.Answers[signal.ID])
 		return
 	}
 
@@ -235,6 +247,10 @@ func (s *Service) QuestionsAnsweredInOneReply(sessionID string, answers map[stri
 		q, isOpenQuestion := openByID[id]
 		if !isOpenQuestion {
 			return nil, s.refusalForSignalThatIsNotAnOpenQuestion(sessionID, id), nil
+		}
+		if askedOfAnAdministrator(&q) {
+			return nil, &AnswerRefusal{http.StatusConflict, "question_for_the_administrator",
+				fmt.Sprintf("signal %s is a question an account chat asked its administrator; answer it by itself through POST /signals/%s/answer, which writes the answer into that chat", id, id)}, nil
 		}
 		if q.RequestID != "" && s.ParkedAsks.IsParked(sessionID, q.RequestID) {
 			return nil, &AnswerRefusal{http.StatusConflict, "question_is_parked",
