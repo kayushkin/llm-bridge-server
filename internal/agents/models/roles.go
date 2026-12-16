@@ -30,6 +30,8 @@ import (
 //
 // A role may also name a job whose model the operator chose by name:
 //
+//	orchestrator — the home session, independent of the workers it starts
+//
 //	possession-photo-reader, possession-photo-second-reader — the two models
 //	            possession-store asks, each on its own and then each shown
 //	            the other's answer, what possessions a photo shows. The
@@ -67,12 +69,13 @@ const (
 	RolePossessionPhotoSecondReader = "possession-photo-second-reader"
 
 	RoleTimeEntryReviewer = "time-entry-reviewer"
+	RoleOrchestrator      = "orchestrator"
 )
 
 // CanonicalRoles is the single definition of the valid role set. Iterate this
 // rather than hardcoding the names anywhere else. The tiers come first, from
 // most to least capable, then the roles that name one job.
-var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RoleTimeEntryReviewer, RoleAccountChatBest}
+var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RoleTimeEntryReviewer, RoleAccountChatBest, RoleOrchestrator}
 
 // ErrUnknownRole is returned when a role name is not in CanonicalRoles.
 var ErrUnknownRole = errors.New("unknown role")

@@ -13,6 +13,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/hookvocabulary"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httproutes"
+	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/homesession"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/harnessconfig"
 
@@ -443,7 +444,17 @@ func (s *Service) collectApplicableHooks(sess *store.Session, harness msg.Harnes
 // Returns nil when there's nothing to inject so the caller can skip the
 // HarnessConfig write entirely.
 func (s *Service) BuildCodexHookConfig(sess *store.Session) (map[string][]any, error) {
-	return s.BuildPrehookCommandHookTree(sess, msg.HarnessCodex)
+	tree, err := s.BuildPrehookCommandHookTree(sess, msg.HarnessCodex)
+	if err != nil {
+		return nil, err
+	}
+	// Add the home session's turn context alongside the permission gate.
+	// Supplying codex_hooks at creation would replace the entire tree.
+	if sess.Origin == homesession.Origin && sess.SessionID != "" {
+		hook := homesession.TurnHook(httproutes.PublicBaseURL(s.Cfg.ListenAddr), "codex")
+		tree["UserPromptSubmit"] = append(tree["UserPromptSubmit"], hook)
+	}
+	return tree, nil
 }
 
 // BuildPrehookCommandHookTree builds the {event: [{matcher, hooks:[{type:

@@ -179,6 +179,10 @@ func (s *Service) HandleTakeChanges(w http.ResponseWriter, r *http.Request) {
 		writeChangesFailure(w, r, http.StatusBadGateway, "home_session_unavailable", "the orchestrator could not read the home session, so it cannot say what changed: "+err.Error())
 		return
 	}
+	if id := r.Header.Get("X-Orchestrator-Session"); id != "" && id != session.SessionID {
+		writeChangesFailure(w, r, http.StatusConflict, "home_session_replaced", "this chat is no longer the orchestrator's home session")
+		return
+	}
 	var warnings []string
 	if err := s.home.CopyPersona(r.Context()); err != nil {
 		warnings = append(warnings, "WARNING: the persona could not be copied into the home session's directory, so the next spawn loads the last copy: "+err.Error())
@@ -220,7 +224,20 @@ type changesAnswer struct {
 	Text    string          `json:"text"`
 }
 
+type codexHookContext struct {
+	Event string `json:"hookEventName"`
+	Text  string `json:"additionalContext"`
+}
+
+type codexHookAnswer struct {
+	Output codexHookContext `json:"hookSpecificOutput"`
+}
+
 func writeChanges(w http.ResponseWriter, r *http.Request, delivery changes.Changes, text string) {
+	if r.URL.Query().Get("format") == "codex" {
+		httpjson.WriteJSON(w, codexHookAnswer{Output: codexHookContext{Event: "UserPromptSubmit", Text: text}})
+		return
+	}
 	if wantsText(r) {
 		writeText(w, http.StatusOK, text)
 		return

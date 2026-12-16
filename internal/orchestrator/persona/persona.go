@@ -1,6 +1,6 @@
 // Package persona renders the instruction file the orchestrator hands its home
 // session: persona.md, a text/template written into the session's directory
-// as CLAUDE.md. Every address in it comes from Addresses: the server's own
+// as AGENTS.md or CLAUDE.md. Every address in it comes from Addresses: the server's own
 // address as a session reaches it, with the routes behind it, and the session's
 // own token on every call. (The sweep's persona went on 2026-12-07, when the
 // sweep moved into code.)

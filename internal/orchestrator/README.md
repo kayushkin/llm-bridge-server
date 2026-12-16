@@ -4,12 +4,14 @@ One agent that knows the state of every session, todo and card on this server, d
 
 ## How it works
 
-The orchestrator does not call a model itself. It lives in one long-lived chat, its **home session** (`homesession`), which it creates once and reuses. It replaces the session only when the server answers 404 `session not found` for it, or when the session runs in a directory other than `orchestrator.home_session_directory`; the old one stays as history. The session runs as the principal `orchestrator.home_session_principal_id` names, on the first model of the role `orchestrator.home_session_model_role`, at effort `orchestrator.home_session_effort`. Each use re-pins the model and effort, records the session's spend, and sets its `max_budget` to what is left of the week's limit.
+The orchestrator lives in one long-lived chat, its **home session** (`homesession`). It runs as `orchestrator.home_session_principal_id` on the first model of `orchestrator.home_session_model_role` at `orchestrator.home_session_effort`. The model's provider selects an enabled local instance through `oneshot.instance_by_provider`. The home session supports Claude Code and Codex.
 
-The orchestrator writes two files into the home session's directory, which lies outside every repo:
+To change just this chat, assign a model to the `orchestrator` role with `POST /models/api/roles`, set `orchestrator.home_session_model_role` to `orchestrator` and read `GET /orchestrator/home-session`. The orchestrator checks the model, effort and remaining weekly budget on each use. A change of directory, instance or harness starts a new chat and keeps the old chat as history. The week retains its spend. A missing chat (404 `session not found`) also starts a new one.
 
-- `CLAUDE.md`, the persona rendered with this server's address.
-- `.claude/settings.json`, a `UserPromptSubmit` hook that calls `POST /orchestrator/home-session/changes?format=text` at the start of every turn.
+The orchestrator writes its persona in the home directory outside every repo. Both harnesses call `POST /orchestrator/home-session/changes` on `UserPromptSubmit` and send their session id in `X-Orchestrator-Session`. The server rejects an old session's hook before it can advance the current chat's cursor.
+
+- Claude Code reads `CLAUDE.md` and gets plain text through the hook in `.claude/settings.json`.
+- Codex reads `AGENTS.md`. The bridge adds the turn hook alongside its permission gate at spawn. The hook requests `?format=codex` for `hookSpecificOutput.additionalContext`.
 
 Every call the persona and the hook make carries the session's own `$LLM_BRIDGE_PRINCIPAL_TOKEN`. The routes are operator routes, so that principal must be an administrator.
 
@@ -78,6 +80,7 @@ All of these are stored and editable, and are read at the time of use:
 | `orchestrator.enabled` | the switch |
 | `orchestrator.home_session_principal_id` | the administrator the home session runs as |
 | `orchestrator.home_session_model_role` | the model role |
+| `oneshot.instance_by_provider` | the provider's local instance, shared with one-shot calls |
 | `orchestrator.home_session_effort` | the effort |
 | `orchestrator.persona_name` | the persona's name |
 | `orchestrator.home_session_inline_bytes` | the size of a turn's context |

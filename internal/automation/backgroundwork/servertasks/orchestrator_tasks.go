@@ -59,7 +59,7 @@ func orchestratorTasks(dependencies Dependencies) []backgroundwork.Task {
 			EnabledSettingKey: config.SettingOrchestratorEnabled,
 			SettingKeys: []string{config.SettingOrchestratorEnabled, config.SettingOrchestratorHomeSessionPrincipalID, config.SettingOrchestratorHomeSessionModelRole,
 				config.SettingOrchestratorHomeSessionEffort, config.SettingOrchestratorPersonaName, config.SettingOrchestratorHomeSessionInlineBytes,
-				config.SettingOrchestratorInputStaleAfter, config.SettingOrchestratorHomeSessionDirectory, config.SettingOrchestratorChangelogPath},
+				config.SettingOrchestratorInputStaleAfter, config.SettingOrchestratorHomeSessionDirectory, config.SettingOrchestratorChangelogPath, config.SettingOneShotInstanceByProvider},
 			Problem: func() string {
 				if settings.Boolean(config.SettingOrchestratorEnabled) && strings.TrimSpace(settings.String(config.SettingOrchestratorHomeSessionPrincipalID)) == "" {
 					return config.SettingOrchestratorHomeSessionPrincipalID + " is empty, so the orchestrator cannot make its home session: name an administrator."

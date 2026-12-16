@@ -1,19 +1,11 @@
 // Package homesession keeps the orchestrator's home session: the one
 // long-lived session the orchestrator lives in. The orchestrator creates it
-// once, records its id in its module and reuses it across restarts. Only when
-// the server answers 404 session not found for it, or it runs in another
-// directory, does the orchestrator create another.
+// once, records its id and reuses it until the session disappears or its
+// directory, instance or harness changes.
 //
-// The session runs Claude Code in a directory the orchestrator owns, outside
-// every repo. The orchestrator writes two files there:
-//
-//   - CLAUDE.md, the persona (internal/orchestrator/persona) rendered with this
-//     server's addresses, which Claude Code loads at every spawn of the
-//     session.
-//   - .claude/settings.json, a UserPromptSubmit hook that takes the changes
-//     since the last turn from POST /orchestrator/home-session/changes at the
-//     start of every turn, whoever sent the message, with the session's own
-//     principal token.
+// The session runs in a directory the orchestrator owns, outside
+// every repo. Codex reads AGENTS.md and gets its turn hook from the bridge.
+// Claude Code reads CLAUDE.md and .claude/settings.json.
 //
 // The week's spend is the session's own spend_usd as the server reports it;
 // the weekly limit becomes the session's max_budget, so the server itself
@@ -50,9 +42,11 @@ const ChangesPath = "/orchestrator/home-session/changes"
 type Options struct {
 	// Persona holds what the persona names: the server's address, the
 	// principal the session runs as, its directory and the changelog.
-	Persona persona.Addresses
-	Model   string // the model id it is pinned to
-	Effort  string // the reasoning effort it is pinned to
+	Persona    persona.Addresses
+	InstanceID string
+	Harness    msg.Harness
+	Model      string // the model id it is pinned to
+	Effort     string // the reasoning effort it is pinned to
 	// PersonaName names the home session in the chat.
 	PersonaName string
 }
@@ -79,14 +73,12 @@ func New(bridgeClient *bridgeclient.Client, store *orchestratorstore.Store, opti
 	return &Manager{bridge: bridgeClient, store: store, options: options}
 }
 
-// HookSettings is the .claude/settings.json the home session's directory
-// carries. When the orchestrator cannot answer, the hook says so in the turn
-// rather than leave the turn looking as if nothing changed.
-func HookSettings(bridgeURL string) ([]byte, error) {
-	changesURL := bridgeURL + ChangesPath + "?format=text"
-	command := fmt.Sprintf(`curl -sS --max-time 55 --fail-with-body -X POST -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN" '%s' || echo 'WARNING: POST %s failed (above); this turn does not carry the changes since the last one.'`, changesURL, ChangesPath)
-	settings := claudeCodeSettings{Hooks: claudeCodeHooks{UserPromptSubmit: []claudeCodeHookMatcher{{Hooks: []claudeCodeHook{{Type: "command", Command: command, Timeout: 60}}}}}}
-	return json.MarshalIndent(settings, "", "  ")
+// TurnHook asks for this session's changes. A resumed old chat must never
+// advance the new home session's cursor.
+func TurnHook(bridgeURL, format string) PromptHook {
+	changesURL := bridgeURL + ChangesPath + "?format=" + format
+	command := fmt.Sprintf(`curl -sS --max-time 55 --fail-with-body -H "X-Orchestrator-Session: $LLM_BRIDGE_SESSION_ID" -X POST -H "Authorization: Bearer $LLM_BRIDGE_PRINCIPAL_TOKEN" '%s' || echo 'WARNING: POST %s failed (above); this turn does not carry the changes since the last one.'`, changesURL, ChangesPath)
+	return PromptHook{Hooks: []commandHook{{Type: "command", Command: command, Timeout: 60}}}
 }
 
 type claudeCodeSettings struct {
@@ -94,14 +86,14 @@ type claudeCodeSettings struct {
 }
 
 type claudeCodeHooks struct {
-	UserPromptSubmit []claudeCodeHookMatcher `json:"UserPromptSubmit"`
+	UserPromptSubmit []PromptHook `json:"UserPromptSubmit"`
 }
 
-type claudeCodeHookMatcher struct {
-	Hooks []claudeCodeHook `json:"hooks"`
+type PromptHook struct {
+	Hooks []commandHook `json:"hooks"`
 }
 
-type claudeCodeHook struct {
+type commandHook struct {
 	Type    string `json:"type"`
 	Command string `json:"command"`
 	Timeout int    `json:"timeout"`
@@ -120,10 +112,17 @@ func (m *Manager) PrepareDirectory(ctx context.Context) error {
 }
 
 func prepareDirectory(options Options) error {
+	if options.Harness != msg.HarnessClaudeCode {
+		if err := os.MkdirAll(options.Directory(), 0o755); err != nil {
+			return fmt.Errorf("make the home session directory: %w", err)
+		}
+		return copyPersona(options)
+	}
 	if err := os.MkdirAll(filepath.Join(options.Directory(), ".claude"), 0o755); err != nil {
 		return fmt.Errorf("make the home session directory: %w", err)
 	}
-	settings, err := HookSettings(options.Persona.BridgeURL)
+	hook := TurnHook(options.Persona.BridgeURL, "text")
+	settings, err := json.MarshalIndent(claudeCodeSettings{Hooks: claudeCodeHooks{UserPromptSubmit: []PromptHook{hook}}}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -133,7 +132,7 @@ func prepareDirectory(options Options) error {
 	return copyPersona(options)
 }
 
-// CopyPersona renders the persona to CLAUDE.md in the home session's
+// CopyPersona renders the persona to the harness's file in the home session's
 // directory when the copy differs. A persona that cannot be rendered is an
 // error: the session must not quietly run as someone else.
 func (m *Manager) CopyPersona(ctx context.Context) error {
@@ -144,12 +143,21 @@ func (m *Manager) CopyPersona(ctx context.Context) error {
 	return copyPersona(options)
 }
 
+var personaFile = map[msg.Harness]string{
+	msg.HarnessClaudeCode: "CLAUDE.md",
+	msg.HarnessCodex:      "AGENTS.md",
+}
+
 func copyPersona(options Options) error {
+	name, ok := personaFile[options.Harness]
+	if !ok {
+		return fmt.Errorf("no home session persona or turn hook for %q", options.Harness)
+	}
 	rendered, err := persona.Render(options.Persona)
 	if err != nil {
 		return err
 	}
-	if err := writeIfDifferent(filepath.Join(options.Directory(), "CLAUDE.md"), rendered); err != nil {
+	if err := writeIfDifferent(filepath.Join(options.Directory(), name), rendered); err != nil {
 		return fmt.Errorf("copy the persona into the home session directory: %w", err)
 	}
 	return nil
@@ -191,14 +199,16 @@ func (m *Manager) Ensure(ctx context.Context) (bridgeclient.Session, error) {
 	}
 	if onRecord {
 		session, err := m.bridge.Session(ctx, record.SessionID)
-		if err == nil && session.WorkingDir == options.Directory() {
+		if err == nil && session.WorkingDir == options.Directory() && session.InstanceID == options.InstanceID && session.Harness == string(options.Harness) {
 			return session, m.reconcile(ctx, session, options)
 		}
 		if err == nil {
-			// The hook and the persona copy live in the options' directory,
-			// and the server cannot move a session, so one created elsewhere
-			// never sees them. It stays as history.
-			log.Printf("[orchestrator] HOME SESSION MOVED: home session %s runs in %s, not %s. Creating a new one there; the old one keeps its conversation but is no longer the home session.", record.SessionID, session.WorkingDir, options.Directory())
+			// Directory and harness are fixed at creation. Save the final
+			// spend before ReplaceHomeSession carries it into the week.
+			if err := m.store.RecordHomeSessionSpend(ctx, session.SessionID, session.SpendUSD, time.Now()); err != nil {
+				return bridgeclient.Session{}, err
+			}
+			log.Printf("[orchestrator] keeping %s on %s in %s as history, moving to %s in %s", record.SessionID, session.InstanceID, session.WorkingDir, options.InstanceID, options.Directory())
 			return m.create(ctx, options)
 		}
 		if !errors.Is(err, bridgeclient.ErrSessionNotFound) {
@@ -222,7 +232,8 @@ func (m *Manager) create(ctx context.Context, options Options) (bridgeclient.Ses
 	}
 	principalID := options.Persona.HomeSessionPrincipalID
 	session, err := m.bridge.CreateSession(ctx, msg.CreateSessionRequest{
-		Harness:       msg.HarnessClaudeCode,
+		Harness:       options.Harness,
+		InstanceID:    options.InstanceID,
 		DisplayName:   options.DisplayName(),
 		PrincipalID:   principalID,
 		WorkingDir:    options.Directory(),

@@ -29,6 +29,7 @@ type SessionInfo struct {
 // the Orchestrator cares about. Unknown fields are ignored.
 type Session struct {
 	SessionID        string      `json:"session_id"`
+	InstanceID       string      `json:"instance_id"`
 	HarnessSessionID string      `json:"harness_session_id"`
 	DisplayName      string      `json:"display_name"`
 	Harness          string      `json:"harness"`
@@ -103,6 +104,19 @@ func (c *Client) ModelOfRole(ctx context.Context, role string) (Model, error) {
 		return Model{}, fmt.Errorf("model-store role %q answered a model with no id", role)
 	}
 	return out, nil
+}
+
+// LocalHomeInstance reads the instance with its machine so the home session can
+// check that the harness will see the files on this server.
+func (c *Client) LocalHomeInstance(ctx context.Context, id string) (msg.Instance, error) {
+	var instance msg.Instance
+	if err := c.do(ctx, http.MethodGet, "/instances/"+url.PathEscape(id), nil, &instance); err != nil {
+		return msg.Instance{}, fmt.Errorf("read home session instance %q: %w", id, err)
+	}
+	if instance.ID != id || !instance.Enabled || instance.Machine == nil || instance.Machine.Transport != msg.TransportLocal {
+		return msg.Instance{}, fmt.Errorf("home session needs an enabled local instance, check %q", id)
+	}
+	return instance, nil
 }
 
 // StatusError is an answer from the bridge outside 2xx, with the body it sent.

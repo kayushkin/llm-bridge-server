@@ -17,6 +17,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/persona"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // fakeBridge is the slice of llm-bridge-server the home session uses.
@@ -35,12 +36,14 @@ type fakeBridge struct {
 }
 
 type fakeSession struct {
-	ID        string
-	Spend     float64
-	MaxBudget float64
-	Model     string
-	Effort    string
-	Directory string
+	ID         string
+	Harness    string
+	InstanceID string
+	Spend      float64
+	MaxBudget  float64
+	Model      string
+	Effort     string
+	Directory  string
 }
 
 func (f *fakeBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +60,8 @@ func (f *fakeBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		model, _ := body["harness_config"].(map[string]any)["model"].(string)
 		effort, _ := body["harness_config"].(map[string]any)["effort"].(string)
 		directory, _ := body["working_dir"].(string)
-		f.sessions[id] = &fakeSession{ID: id, Model: model, Effort: effort, Directory: directory}
+		f.sessions[id] = &fakeSession{ID: id, Model: model, Effort: effort, Directory: directory,
+			Harness: body["harness"].(string), InstanceID: body["instance_id"].(string)}
 		f.write(w, f.sessions[id])
 	case len(parts) == 2 && r.Method == http.MethodGet:
 		if f.failReads != 0 {
@@ -112,6 +116,7 @@ func (f *fakeBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeBridge) write(w http.ResponseWriter, s *fakeSession) {
 	json.NewEncoder(w).Encode(map[string]any{
+		"harness": s.Harness, "instance_id": s.InstanceID,
 		"session_id": s.ID, "spend_usd": s.Spend, "max_budget_usd": s.MaxBudget,
 		"harness_config": map[string]any{"model": s.Model, "effort": s.Effort},
 		"working_dir":    s.Directory,
@@ -136,6 +141,7 @@ func newManager(t *testing.T, limit float64) (*Manager, *fakeBridge, *orchestrat
 			BridgeURL: "http://localhost:8160", HomeSessionPrincipalID: "principal_000001",
 			HomeSessionDirectory: filepath.Join(t.TempDir(), "home-session"), ChangelogPath: filepath.Join(t.TempDir(), "changelog.md"),
 		},
+		Harness: msg.HarnessClaudeCode, InstanceID: "claude-test",
 		Model: "claude-fable-5-1", Effort: "low", PersonaName: "Claxon",
 	}
 	manager := New(bridgeclient.New(server.URL, server.Client()), stateStore, fixedOptions(options))
@@ -285,6 +291,39 @@ func TestEnsureReplacesAHomeSessionThatRunsInAnotherDirectory(t *testing.T) {
 	week := weekOf(t, stateStore)
 	if week.SpentUSD != 12 {
 		t.Errorf("week spent = %v, want the 12 the old session spent", week.SpentUSD)
+	}
+}
+
+func TestSwitchToCodexKeepsHistoryAndLatestSpend(t *testing.T) {
+	manager, fake, stateStore := newManager(t, 50)
+	first, err := manager.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.sessions[first.SessionID].Spend = 12
+	options := optionsOf(t, manager)
+	options.InstanceID, options.Harness, options.Model = "codex-test", msg.HarnessCodex, "gpt-6.3-astra"
+	manager.options = fixedOptions(options)
+	second, err := manager.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.SessionID == second.SessionID || second.InstanceID != options.InstanceID || second.Harness != string(msg.HarnessCodex) || second.HarnessConfig.Model != options.Model || second.HarnessConfig.Effort != "low" {
+		t.Fatalf("wrong home after switching to Codex: %+v", second)
+	}
+	if old := fake.sessions[first.SessionID]; old == nil || old.Model != first.HarnessConfig.Model {
+		t.Fatalf("lost or changed the previous chat: %+v", old)
+	}
+	if weekOf(t, stateStore).SpentUSD != 12 || fake.sessions[second.SessionID].MaxBudget != 38 {
+		t.Fatal("the new home did not inherit the remaining weekly budget")
+	}
+	content, err := os.ReadFile(filepath.Join(options.Directory(), "AGENTS.md"))
+	if err != nil || !strings.Contains(string(content), "You are **Claxon**") {
+		t.Fatalf("missing Codex persona: %v", err)
+	}
+	again, err := manager.Ensure(t.Context())
+	if err != nil || again.SessionID != second.SessionID || len(fake.created) != 2 {
+		t.Fatalf("expected to reuse the new home, got %s, %v", again.SessionID, err)
 	}
 }
 

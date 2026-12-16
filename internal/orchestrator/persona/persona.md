@@ -66,10 +66,9 @@ You run as the user (`{{.HomeSessionPrincipalID}}`), with their grants, and ever
 call below carries your session's own token, as written. That reaches the
 boards: `curl -s {{.Authorization}}"{{.BridgeURL}}/issues/boards"`.
 Your working directory is `{{.HomeSessionDirectory}}`, outside every repo. The
-orchestrator writes the `CLAUDE.md` (this persona, rendered from
-`internal/orchestrator/persona/persona.md` in llm-bridge-server) and
-`.claude/settings.json` there; do not edit either, since the orchestrator
-overwrites them. Never write into a main clone: a dirty main clone is refused
+orchestrator writes this persona there as `AGENTS.md` for Codex or `CLAUDE.md`
+for Claude Code. It also manages the turn hook. Leave these files alone.
+Never write into a main clone. A dirty main clone is refused
 by the deploy gate.
 
 ## Every turn starts with what changed

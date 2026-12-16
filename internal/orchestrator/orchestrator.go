@@ -6,8 +6,8 @@
 // The orchestrator does not call a model itself. It lives in one long-lived
 // session, its home session (homesession), which it creates once and reuses.
 // It keeps three context parts (agents, tasks, leftovers) and hands the home
-// session what changed in them at the start of every turn, through a hook in
-// the session's directory that calls POST /orchestrator/home-session/changes.
+// session what changed in them at the start of every turn through a hook
+// that calls POST /orchestrator/home-session/changes.
 // Its sweep (the orchestrator_sweep background work task, every two hours)
 // works out in code what each finished chat left behind in git, keeps one
 // leftover per problem, and sends the home session a message only when a
@@ -24,11 +24,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/aftermath"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/agentsummary"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/bridgeclient"
@@ -132,6 +134,17 @@ func (s *Service) homeSessionOptions(ctx context.Context) (homesession.Options, 
 	if err != nil {
 		return homesession.Options{}, fmt.Errorf("the model of the %q role (%s): %w", role, config.SettingOrchestratorHomeSessionModelRole, err)
 	}
+	instanceID := s.settings.StringMap(config.SettingOneShotInstanceByProvider)[model.Provider]
+	if instanceID == "" {
+		return homesession.Options{}, fmt.Errorf("%s names no instance for model %s (provider %q)", config.SettingOneShotInstanceByProvider, model.ID, model.Provider)
+	}
+	instance, err := s.bridge.LocalHomeInstance(ctx, instanceID)
+	if err != nil {
+		return homesession.Options{}, err
+	}
+	if !slices.Contains(harnesscatalog.HarnessSupportedProviders[instance.HarnessType], model.Provider) {
+		return homesession.Options{}, fmt.Errorf("home session instance %s (%s) does not list provider %q", instance.ID, instance.HarnessType, model.Provider)
+	}
 	return homesession.Options{
 		Persona: persona.Addresses{
 			BridgeURL:              s.bridgeURLForSessions,
@@ -139,6 +152,8 @@ func (s *Service) homeSessionOptions(ctx context.Context) (homesession.Options, 
 			HomeSessionDirectory:   s.settings.String(config.SettingOrchestratorHomeSessionDirectory),
 			ChangelogPath:          s.settings.String(config.SettingOrchestratorChangelogPath),
 		},
+		InstanceID:  instance.ID,
+		Harness:     instance.HarnessType,
 		Model:       model.ID,
 		Effort:      s.settings.String(config.SettingOrchestratorHomeSessionEffort),
 		PersonaName: s.settings.String(config.SettingOrchestratorPersonaName),
