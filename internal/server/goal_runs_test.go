@@ -113,6 +113,25 @@ func goalRunSignals(t *testing.T, st *store.Store, sessionID string) []store.Sig
 	return fromRuns
 }
 
+// waitForGoalRunSignals polls until the session holds at least want
+// notifications from goal runs, and returns them. The server saves a run's new
+// state and only then raises its notification, so a test that has seen the
+// state must still wait for the signal.
+func waitForGoalRunSignals(t *testing.T, st *store.Store, sessionID string, want int) []store.Signal {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		signals := goalRunSignals(t, st, sessionID)
+		if len(signals) >= want {
+			return signals
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %s holds %d goal-run signals, want %d: %+v", sessionID, len(signals), want, signals)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestAGoalRunSendsTheAgentBackUntilTheCheckReadsItDone(t *testing.T) {
 	srv, st, sessionID, checker := goalRunTestSession(t, verdictUnfinished, verdictDone)
 	started := startGoalRun(t, srv, sessionID, msg.StartGoalRunRequest{
@@ -136,7 +155,7 @@ func TestAGoalRunSendsTheAgentBackUntilTheCheckReadsItDone(t *testing.T) {
 	if checker.calls() != 2 || !strings.Contains(checker.requests[0].Prompt, "Make the export tests pass") || checker.requests[0].Caller != "goal-run-checker" {
 		t.Fatalf("checker calls %d, first %+v", checker.calls(), checker.requests[0])
 	}
-	signals := goalRunSignals(t, st, sessionID)
+	signals := waitForGoalRunSignals(t, st, sessionID, 1)
 	if len(signals) != 1 || !strings.HasPrefix(signals[0].Title, "Goal reached") || !strings.Contains(signals[0].Body, "mark "+run.ID+" undone") || signals[0].RequestID != run.ID {
 		t.Fatalf("signals %+v", signals)
 	}
@@ -158,7 +177,7 @@ func TestACarefulRunStopsForThePersonAndResumesWithTheirNote(t *testing.T) {
 	if !strings.Contains(blocked.StateReason, "it needs an API key") || blocked.ContinuationsSent != 0 {
 		t.Fatalf("blocked run %+v", blocked)
 	}
-	if signals := goalRunSignals(t, st, sessionID); len(signals) != 1 || !strings.HasPrefix(signals[0].Title, "Goal run needs you") {
+	if signals := waitForGoalRunSignals(t, st, sessionID, 1); len(signals) != 1 || !strings.HasPrefix(signals[0].Title, "Goal run needs you") {
 		t.Fatalf("signals %+v", signals)
 	}
 
@@ -189,7 +208,7 @@ func TestMarkingARunUndoneSendsTheAgentBackWithTheNote(t *testing.T) {
 		t.Fatalf("after mark undone %+v", view.Run)
 	}
 	waitForGoalRunState(t, st, started.Run.ID, msg.GoalRunComplete)
-	if signals := goalRunSignals(t, st, sessionID); len(signals) != 2 {
+	if signals := waitForGoalRunSignals(t, st, sessionID, 2); len(signals) != 2 {
 		t.Fatalf("a second completion tells the person again; signals %+v", signals)
 	}
 }
