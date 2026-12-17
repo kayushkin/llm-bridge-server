@@ -436,26 +436,16 @@ func (r *subagentRouter) settleUnfinished() {
 		}
 		task.settled = true
 
-		// Canceled, not failed: the task did not report a failure, it was
-		// taken away mid-flight. This is the same canonical status the adapter
-		// maps Claude Code's own "stopped"/"killed" onto.
-		r.manager.broadcastDerived(r.parentID, &msg.Event{
-			Type:      msg.EventSystem,
-			Timestamp: time.Now(),
-			System: &msg.SystemEvent{
-				Subtype:           "task_updated",
-				TaskID:            task.taskID,
-				ToolUseID:         toolUseID,
-				TaskStatus:        msg.TaskStatusCancelled,
-				SubagentSessionID: task.bridgeID,
-				Message:           "the harness process exited before this task reported a status",
-			},
-		})
+		if err := r.manager.broadcastDerived(r.parentID, taskClosedBecauseItsProcessExited(task.taskID, toolUseID, task.bridgeID)); err != nil {
+			log.Printf("[subagent] %s: storing the close of task %s failed: %v", r.parentID, task.taskID, err)
+		}
 
 		if task.bridgeID == "" {
 			continue
 		}
-		r.manager.ForceSessionState(task.bridgeID, msg.SessionError, msg.ReasonParentProcessExited)
+		if _, err := r.manager.ForceSessionState(task.bridgeID, msg.SessionError, msg.ReasonParentProcessExited); err != nil {
+			log.Printf("[subagent] %s: recording that %s's process exited failed: %v", r.parentID, task.bridgeID, err)
+		}
 	}
 
 	// The same close for the tasks that never got a session. There is no row to
@@ -464,18 +454,39 @@ func (r *subagentRouter) settleUnfinished() {
 	// 40 most recent sessions: 20 spawns were left open, and 10-11 of them were
 	// backgrounded shells no code path could ever close.
 	for _, task := range r.unpromoted {
-		r.manager.broadcastDerived(r.parentID, &msg.Event{
-			Type:      msg.EventSystem,
-			Timestamp: time.Now(),
-			System: &msg.SystemEvent{
-				Subtype:    "task_updated",
-				TaskID:     task.taskID,
-				ToolUseID:  task.toolUseID,
-				TaskStatus: msg.TaskStatusCancelled,
-				Message:    "the harness process exited before this task reported a status",
-			},
-		})
+		if err := r.manager.broadcastDerived(r.parentID, taskClosedBecauseItsProcessExited(task.taskID, task.toolUseID, "")); err != nil {
+			log.Printf("[subagent] %s: storing the close of task %s failed: %v", r.parentID, task.taskID, err)
+		}
 		delete(r.unpromoted, task.taskID)
+	}
+}
+
+// taskClosedBecauseItsProcessExited is the close the server writes on a
+// parent's stream for a task its harness process never reported an end for,
+// because the process exited first. Two paths write it: settleUnfinished, when
+// this server sees the process exit, and
+// CloseTasksLeftOpenByReconciledSessions, when the process died with the
+// previous server and this one finds the task still open in the log. Both
+// build it here so that a client cannot tell the two apart.
+//
+// Canceled, not failed: the task did not report a failure, it was taken away
+// mid-flight. This is the same canonical status the adapter maps Claude Code's
+// own "stopped"/"killed" onto.
+//
+// subagentSessionID is the task's own session, and empty for a task that has
+// none, such as a backgrounded shell.
+func taskClosedBecauseItsProcessExited(taskID, toolUseID, subagentSessionID string) *msg.Event {
+	return &msg.Event{
+		Type:      msg.EventSystem,
+		Timestamp: time.Now(),
+		System: &msg.SystemEvent{
+			Subtype:           "task_updated",
+			TaskID:            taskID,
+			ToolUseID:         toolUseID,
+			TaskStatus:        msg.TaskStatusCancelled,
+			SubagentSessionID: subagentSessionID,
+			Message:           "the harness process exited before this task reported a status",
+		},
 	}
 }
 

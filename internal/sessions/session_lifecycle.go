@@ -71,6 +71,11 @@ func (s *Service) ReconcileAndResume() {
 		return
 	}
 	log.Printf("[reconcile] reset %d stale running→idle", len(sessions))
+	// Before any resume, so a resumed process that announces one of these
+	// tasks again is not followed by the close of its earlier run.
+	if err := s.Harness.CloseTasksLeftOpenByReconciledSessions(sessions); err != nil {
+		log.Printf("[reconcile] ERROR: %v", err)
+	}
 
 	if s.HarnessStore() == nil {
 		return
