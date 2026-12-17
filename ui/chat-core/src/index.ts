@@ -378,7 +378,7 @@ export { connectListSSE, connectSessionSSE, summaryFromManaged } from './sync/ss
 export { Prefetcher, type PrefetcherConfig } from './boot/Prefetcher.js';
 
 // ---- Net ----
-export { ApiClient, ApiError, type ApiClientConfig, type CreatedSession, type SendResult } from './net/ApiClient.js';
+export { ApiClient, ApiError, type ApiClientConfig, type CreatedSession, type SendResult, type MessageQueue, type QueueChange } from './net/ApiClient.js';
 export {
   NotesAndIssuesClient,
   type NotesAndIssuesClientConfig,

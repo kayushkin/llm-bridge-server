@@ -853,6 +853,10 @@ func (s *Service) recordSpawnFailure(sess *store.Session, spawnErr error) {
 // StopSession kills a session's harness process and marks it aborted. It is
 // what POST /sessions/{id}/stop does, and what a stop_session action runs.
 func (s *Service) StopSession(bridgeID string) error {
+	defer s.lockDelivery(bridgeID)()
+	if err := s.pausePendingMessages(bridgeID); err != nil {
+		return err
+	}
 	if err := s.Harness.Kill(bridgeID); err != nil {
 		// Process might not be running, just update state
 	}
@@ -942,6 +946,11 @@ func (s *Service) SendAccountAgentMessage(ctx context.Context, id string, req ms
 // person's is; such a caller goes through SendMessageFromThisServer, which
 // also does what the route's wrapper does.
 func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
+	defer s.lockDelivery(bridgeID)()
+	return s.sendUnderDeliveryLock(ctx, bridgeID, req, senderPrincipalID)
+}
+
+func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
 	sess, err := s.Store.GetSession(bridgeID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sessionanswer.PlainText(http.StatusNotFound, "session not found")
@@ -1014,6 +1023,11 @@ func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req
 		}
 	}
 
+	return s.recordAndForwardMessage(ctx, sess, req, senderPrincipalID)
+}
+
+func (s *Service) recordAndForwardMessage(ctx context.Context, sess *store.Session, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
+	bridgeID := sess.SessionID
 	userEvent := msg.Event{
 		Type:            msg.EventUserMessage,
 		BridgeSessionID: bridgeID,
@@ -1258,6 +1272,31 @@ func (s *Service) HandleInterruptSession(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	defer s.lockDelivery(bridgeID)()
+	var request struct {
+		Continuing bool `json:"continuing"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			httpjson.WriteJSONError(w, 400, "invalid_body", err.Error())
+			return
+		}
+	}
+	if !request.Continuing {
+		if err := s.pausePendingMessages(bridgeID); err != nil {
+			writeQueueError(w, err)
+			return
+		}
+	}
+	if err := s.interruptTurn(bridgeID); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	sess.State = string(msg.SessionPaused)
+	httpjson.WriteJSON(w, sess)
+}
+
+func (s *Service) interruptTurn(bridgeID string) error {
 	// The live process registry — not the denormalized state cache — is the
 	// authority on whether there is anything to interrupt. Stop() returns
 	// "session not running" when no live process exists; surface that as the
@@ -1267,8 +1306,7 @@ func (s *Service) HandleInterruptSession(w http.ResponseWriter, r *http.Request)
 	// Stop), silently failing the interrupt. See
 	// docs/findings/2026-07-27-interrupt-dual-emit-turn-hijack.md §2/§5.
 	if err := s.Harness.Stop(bridgeID); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+		return err
 	}
 
 	// `paused` — "user-interrupted, can be resumed" — not `idle`. The two
@@ -1287,10 +1325,8 @@ func (s *Service) HandleInterruptSession(w http.ResponseWriter, r *http.Request)
 	// registered, so a paused session still has a live harness and is NOT
 	// resumable — resume 409s on the process registry, and sending the
 	// next message is what continues it.
-	s.Harness.ForceSessionState(bridgeID, msg.SessionPaused, msg.ReasonUserInterrupt)
-
-	sess.State = string(msg.SessionPaused)
-	httpjson.WriteJSON(w, sess)
+	_, err := s.Harness.ForceSessionState(bridgeID, msg.SessionPaused, msg.ReasonUserInterrupt)
+	return err
 }
 
 func (s *Service) HandleResumeSession(w http.ResponseWriter, r *http.Request) {

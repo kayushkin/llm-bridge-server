@@ -8557,3 +8557,77 @@ dialog.bc-image-viewer {
 @media (prefers-reduced-motion: reduce) {
   .bc-tooltip { animation-name: bc-tooltip-fade; }
 }
+
+/* Split Send and its one-message choices. Anchor the menu above the entire
+   composer so the draft stays readable even when the text box grows. */
+.bc-composer-wrap { position: relative; }
+.bc-send-group, .bc-send-choices { display: flex; align-items: stretch; }
+.bc-send-group:has(.bc-send-choices) .bc-composer-send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.bc-send-group .bc-send-arrow {
+  width: 36px; min-width: 32px; padding: 0; display: grid; place-content: center;
+  border-radius: 0 var(--bc-radius-sm) var(--bc-radius-sm) 0;
+  border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+}
+.bc-send-arrow[aria-expanded=true] svg { transform: rotate(180deg); }
+.bc-queue-count, .bc-send-heading button, .bc-queue-dialog button, .bc-side-reply button,
+.bc-outputs button:not([class]), .bc-output-action {
+  cursor: pointer; border-radius: 7px; padding: 5px 9px; font: inherit; font-size: .88em;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border);
+}
+.bc-queue-count { margin-left: 5px; color: var(--accent); font-weight: bold; min-width: 30px; }
+.bc-send-options, .bc-queue-dialog, .bc-side-reply {
+  background: var(--bg-surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 14px; box-shadow: 0 8px 34px #0003; overflow: auto;
+  overscroll-behavior: contain; overflow-wrap: anywhere; font-size: .95em;
+}
+.bc-send-options {
+  position: absolute; z-index: 24; right: 12px; bottom: calc(100% + 2px); padding: 6px;
+  width: min(320px, calc(100% - 24px)); max-height: min(430px, 52dvh); box-sizing: border-box;
+}
+.bc-send-options button {
+  display: grid; grid-template-columns: 26px 1fr; align-items: center; gap: 8px;
+  background: transparent; border: 0; border-radius: 9px; color: inherit;
+  width: 100%; padding: 9px; text-align: left; font: inherit; cursor: pointer;
+}
+.bc-send-options button > :first-child { font-size: 1.3em; text-align: center; justify-self: center; }
+.bc-send-options button:last-child { border-top: 1px solid var(--border); }
+.bc-send-options small, .bc-outputs small { display: block; font-size: .85em; color: var(--text-muted); line-height: 1.4; }
+.bc-send-options button:enabled:is(:hover,:focus-visible), .bc-output-action:hover,
+.bc-queue-dialog button:enabled:hover, .bc-outputs button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--accent) 19%, var(--bg-surface)); border-color: var(--accent);
+}
+.bc-send-options button:disabled, .bc-queue-dialog button:disabled { opacity: .55; cursor: default; }
+.bc-queue-dialog { padding: 0; width: min(510px, 92vw); max-height: 80dvh; margin: auto; }
+.bc-queue-dialog::backdrop { background: #1117; }
+.bc-queue-dialog > div { padding: 16px; }
+.bc-queue-dialog section, .bc-queue-dialog form { border-top: 1px solid var(--border); padding: 12px 0; }
+.bc-queue-dialog p { margin: 6px 0 10px; white-space: pre-wrap; }
+.bc-queue-dialog button + button { margin-left: 4px; }
+.bc-queue-dialog textarea { box-sizing: border-box; width: 100%; padding: 9px; color: inherit; background: var(--bg); font: inherit; border: 1px solid var(--border); border-radius: 8px; }
+.bc-send-heading { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.bc-send-heading > :first-child { margin-right: auto; }
+.bc-send-heading span { color: var(--text-muted); font-size: .9em; }
+.bc-send-heading strong { font-size: 1.04em; }
+.bc-side-reply { margin: 6px 14px 0; padding: 10px 14px; max-height: 30dvh; box-shadow: none; border-left: 4px solid var(--accent); }
+.bc-side-reply p { margin: 6px 0; }
+.bc-side-reply pre { white-space: pre-wrap; }
+.bc-send-error, .bc-queue-dialog [role=alert], .bc-side-reply [role=alert] { color: var(--error); overflow-wrap: anywhere; padding: 5px 14px; max-height: 6em; overflow: auto; }
+.bc-mc-paneswitch { overflow-x: auto; }
+.bc-outputs { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bc-output-filters { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 12px; }
+.bc-output-list { flex: 1; min-height: 0; padding: 0 12px 18px; overflow: auto; overflow-wrap: anywhere; }
+.bc-output-list h3 { color: var(--text-muted); font-size: .77em; text-transform: uppercase; letter-spacing: .08em; margin: 14px 0 6px; }
+.bc-output-list article { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+.bc-output-list summary { cursor: pointer; font-weight: bold; }
+.bc-output-list pre { max-height: 20em; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.bc-output-list .bc-output-action { margin-top: 8px; }
+@media(max-width: 820px) {
+  .bc-send-group .bc-send-arrow { border-radius: 0 20px 20px 0; width: 32px; }
+  .bc-send-group .bc-queue-count { padding: 3px; font-size: .8em; }
+  .bc-composer-input { min-width: 0; }
+  .bc-send-options { max-height: 46dvh; bottom: 100%; }
+  .bc-mc-paneswitch-btn { padding-inline: 5px; }
+}
+.bc-fork-origin { padding: 2px 14px; }
+.bc-fork-origin button { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: .83em; cursor: pointer; }
+.bc-fork-origin button:hover { text-decoration: underline; color: var(--text); }

@@ -1,3 +1,4 @@
+import { Outputs } from './Outputs'
 import { ChatConversationPane } from '../messages/ChatConversationPane'
 import { OPEN_CONVERSATION_IN_CHAT_EVENT, type OpenConversationInChatDetail } from '../../chatConversationEvents'
 import { Fragment, useCallback, useEffect, useRef, useState, useMemo } from 'react'
@@ -902,6 +903,15 @@ export function ThreadPane({
                 style={paneStyle('turns')}
               />
             )}
+            {pane === 'outputs' && (id ? (
+              <Outputs key={id} id={id} style={paneStyle('outputs')} running={streaming}
+                insert={reference => {
+                  composer.setDraft((composer.draft ? composer.draft + ' ' : '') + reference + ' ')
+                  if (minimal) setMobilePane('turns')
+                  else if (panes.length === 1) showOnlyPane('turns')
+                  splitRowRef.current?.parentElement?.querySelector<HTMLTextAreaElement>('.bc-composer-input')?.focus()
+                }} />
+            ) : <div data-pane="outputs" className="bc-split-pane bc-git-empty" style={paneStyle('outputs')}>Start a chat to see its outputs.</div>)}
             {pane === 'timeline' && <Timeline sessionId={id} style={paneStyle('timeline')} />}
             {/* bridge-ui's own pane, mounted unmodified. It self-fetches off the provider
                 config, which is why the `issuesBasePath` this page was missing had to
@@ -1023,9 +1033,15 @@ export function ThreadPane({
           the reader last left that chat's (hidden, until they press Show); the composer is
           not keyed, because a send from a new chat moves this pane onto the session it made. */}
       {id && <QuestionTray key={id} sessionId={id} onComposerAnswering={setComposerAnswering} />}
+      {settings.forkedFromSessionId && (
+        <div className="bc-fork-origin">
+          <button type="button" onClick={() => select(settings.forkedFromSessionId!)}>↖ Back to parent</button>
+        </div>
+      )}
       <Composer
         sessionId={id}
         turnRunning={streaming}
+        canFork={settings.capabilities.has('fork')}
         composer={composer}
         onFailedAction={setComposerFailedAction}
         answering={id ? composerAnswering : null}

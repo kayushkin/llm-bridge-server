@@ -175,6 +175,19 @@ export interface ApiClientConfig {
   basePath: string;
 }
 
+export interface MessageQueue {
+  revision: number;
+  paused: boolean;
+  problem?: string;
+  messages: { message: string; sender_principal_id: string }[];
+}
+
+export type QueueChange =
+  | { action: 'add'; message: string }
+  | { action: 'pause' | 'resume' }
+  | { action: 'edit'; index: number; message: string }
+  | { action: 'up' | 'down' | 'remove' | 'send'; index: number };
+
 /** Mutation response from POST /sessions and POST /sessions/{id}/send etc. */
 export interface CreatedSession {
   sessionId: string;
@@ -844,6 +857,22 @@ export class ApiClient {
     return this.postJSON(`/sessions/${id}/resume`, {});
   }
 
+  messageQueue(id: string): Promise<MessageQueue> {
+    return this.getJSON(`/sessions/${encodeURIComponent(id)}/message-queue`);
+  }
+
+  changeMessageQueue(id: string, revision: number, change: QueueChange): Promise<MessageQueue> {
+    return this.postJSON(`/sessions/${encodeURIComponent(id)}/message-queue`, { revision, ...change });
+  }
+
+  askOnSide(id: string, question: string): Promise<{ text: string; model: string }> {
+    return this.postJSON(`/sessions/${encodeURIComponent(id)}/side-question`, { question });
+  }
+
+  sessionFiles(id: string): Promise<SessionFile[]> {
+    return this.getJSON(`/sessions/${encodeURIComponent(id)}/files`);
+  }
+
   /**
    * Interrupt/stop a running session's current turn.
    * POST /sessions/{id}/interrupt.
@@ -854,8 +883,8 @@ export class ApiClient {
    * as a thrown error so the caller does NOT optimistically mark the session idle.
    * Never swallow this into a fake-idle.
    */
-  interrupt(id: string): Promise<unknown> {
-    return this.postJSON(`/sessions/${id}/interrupt`, {});
+  interrupt(id: string, continuing = false): Promise<unknown> {
+    return this.postJSON(`/sessions/${id}/interrupt`, continuing ? { continuing } : {});
   }
 
   /**

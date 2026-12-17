@@ -37,6 +37,7 @@ const (
 	SettingOneShotInstanceByProvider         = "oneshot.instance_by_provider"
 	SettingOperationsCompletionModelRole     = "operations.completion_model_role"
 	SettingOperationsGrantEnforcement        = "operations.grant_enforcement"
+	SettingSideQuestionModelRole             = "chat.side_question_model_role"
 	SettingSessionActionsReviewModelRole     = "session_actions.review_model_role"
 	SettingPlacementFirstMessageModelRole    = "placement.first_message_model_role"
 	SettingGoalRunCheckerModelRole           = "goal_runs.checker_model_role"
@@ -68,6 +69,7 @@ var ModelRoleSettings = []string{
 	SettingPromptDriftTaggerModelRole,
 	SettingSessionRenamerModelRole,
 	SettingOperationsCompletionModelRole,
+	SettingSideQuestionModelRole,
 	SettingSessionActionsReviewModelRole,
 	SettingIssuesSuggestionsModelRole,
 	SettingPlacementFirstMessageModelRole,
@@ -187,6 +189,8 @@ func SettingDefinitions() []servicesettings.Definition {
 			Description: "The harness instance that makes images for POST /images and POST /sessions/{id}/images. Its harness must implement -generate-image (llm-bridge-codex does, on the Codex login). Empty switches image generation off."},
 		{Key: SettingOperationsCompletionModelRole, EnvironmentVariable: "LLMBRIDGE_OPERATIONS_COMPLETION_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true,
 			Description: "The model-store role an llm.completion or classification.run uses when its input names no model. Empty means an input must name one: a role, a model id or an alias."},
+		{Key: SettingSideQuestionModelRole, EnvironmentVariable: "LLMBRIDGE_CHAT_SIDE_QUESTION_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "balanced",
+			Description: "The model-store role that answers /btw questions outside the main conversation."},
 		{Key: SettingSessionActionsReviewModelRole, EnvironmentVariable: "LLMBRIDGE_SESSION_ACTIONS_REVIEW_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "balanced",
 			Description: "The model-store role that reviews a run_command button's command when an agent offers it, and whose verdict the button shows. A command it rejects cannot be run; a role none of whose models answers refuses the offer."},
 		{Key: SettingPlacementFirstMessageModelRole, EnvironmentVariable: "LLMBRIDGE_PLACEMENT_FIRST_MESSAGE_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "efficient",
@@ -413,6 +417,7 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	for key, value := range map[string]string{
 		SettingOperationsCompletionModelRole:  c.OperationsCompletionModelRole,
 		SettingOperationsGrantEnforcement:     c.OperationsGrantEnforcement,
+		SettingSideQuestionModelRole:          c.SideQuestionModelRole,
 		SettingSessionActionsReviewModelRole:  c.SessionActionsReviewModelRole,
 		SettingPlacementFirstMessageModelRole: c.PlacementFirstMessageModelRole,
 		SettingGoalRunCheckerModelRole:        c.GoalRunCheckerModelRole,

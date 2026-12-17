@@ -98,6 +98,9 @@ var routeDescriptions = map[string]routeDescription{
 
 	// One session.
 	"GET /sessions/{id}":                                      {routeGroupOneSession, "The session record"},
+	"GET /sessions/{id}/message-queue":                        {routeGroupOneSession, "Read the editable queue of follow-up messages"},
+	"POST /sessions/{id}/message-queue":                       {routeGroupOneSession, "Add, edit, reorder, remove, pause, resume or send a queued message"},
+	"POST /sessions/{id}/side-question":                       {routeGroupOneSession, "Ask a separate question about the recent conversation without starting a turn"},
 	"POST /sessions/{id}/send":                                {routeGroupOneSession, "Send a message; to an account chat, an administrator's line that the chat's next reply answers to its person"},
 	"POST /sessions/{id}/files":                               {routeGroupOneSession, "Share a file into the session (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN)"},
 	"GET /sessions/{id}/files":                                {routeGroupOneSession, "Files shared into the session"},

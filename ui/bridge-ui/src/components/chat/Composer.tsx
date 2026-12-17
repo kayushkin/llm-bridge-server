@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { useChatContext, useConnState, type SessionFile, type useComposer } from '@kayushkin/chat-core'
+import { SendOptions, sideCommand, useMessageQueue, useSideQuestions, type SendAction } from './SendOptions'
 import { composerAutoGrowHeightPx } from './composerAutoGrow'
 import { filesFromPaste, messageWithAttachedFiles, nameForPastedFile } from '../../sessionFileAttachments'
 import { formatBytes } from '../../toolPayloadPreview'
@@ -36,6 +37,7 @@ let nextAttachmentKey = 0
 let nextSentBubbleKey = 0
 
 interface ComposerProps {
+  canFork?: boolean
   sessionId: string | null
   /** True while the SESSION is producing output, as the server reports it (the
    *  STREAMING_STATES set in Chat). This is not `composer.sending`, which
@@ -107,7 +109,7 @@ interface ComposerProps {
  *  else sees the key. A pick puts the record's id in the text, so the agent
  *  reads exactly what the chip names, and the record's chip shows above the box
  *  while its id is still there. */
-export default function Composer({ sessionId, turnRunning, composer, onFailedAction, answering = null }: ComposerProps) {
+export default function Composer({ sessionId, canFork = false, turnRunning, composer, onFailedAction, answering = null }: ComposerProps) {
   const { send, draft, setDraft, sending, stop, interrupting, resume, resuming, resumable } =
     composer
   const connState = useConnState()
@@ -116,7 +118,13 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
   // the test is `=== 'open'`, never `!== 'closed'`.
   const connected = connState === 'open'
   const ref = useRef<HTMLTextAreaElement>(null)
-  const { api } = useChatContext()
+  const sendOptionsButton = useRef<HTMLButtonElement>(null)
+  const { api, store } = useChatContext()
+  const queue = useMessageQueue(sessionId, turnRunning)
+  const side = useSideQuestions(sessionId)
+  const isSideQuestion = sideCommand.test(draft.trim())
+  const [actionError, setActionError] = useState<string>()
+  useEffect(() => setActionError(undefined), [sessionId, draft])
   const filePicker = useRef<HTMLInputElement>(null)
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [uploading, setUploading] = useState(false)
@@ -331,21 +339,53 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
     }
   }
 
-  const submit = async () => {
+  const disabled = (!draft.trim() && attachments.length === 0) || !connected || interrupting || sending || uploading || queue.saving
+  const sideDisabled = !sessionId ? 'Open a chat before asking on the side' : attachments.length ? 'Side questions take text only' : side.pending ? 'Waiting for the side answer' : null
+  const label = uploading ? 'Sharing…' : isSideQuestion ? 'Ask /btw' : turnRunning ? 'Interrupt' : 'Send'
+
+  const submit = async (action: SendAction = isSideQuestion ? 'side' : 'send') => {
     if (answering) {
       await submitAnswer(answering)
       return
     }
-    const hasContent = draft.trim() !== '' || attachments.length > 0
-    if (!hasContent || !connected || interrupting || sending || uploading) return
+    if (disabled) return
+    setActionError(undefined)
+    if (action === 'side') {
+      const question = draft.trim().replace(sideCommand, '').trim()
+      if (!question || sideDisabled) {
+        setActionError(sideDisabled || 'Add a question after /btw.')
+        return
+      }
+      side.ask(question)
+      setDraft('')
+      return
+    }
+    if (action === 'queue' && sessionId) {
+      setUploading(attachments.length > 0)
+      try {
+        const files: SessionFile[] = []
+        for (const item of attachments) files.push(await api.shareSessionFile(sessionId, item.file, item.name))
+        const accepted = await queue.change({ action: 'add', message: messageWithAttachedFiles(draft, files) })
+        if (!accepted) return
+        if (store.getState().drafts.get(sessionId) === draft) setDraft('')
+        for (const item of attachments) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+        setAttachments(current => current.filter(item => !attachments.includes(item)))
+      } catch (error) {
+        if (store.getState().activeId === sessionId) setAttachError(error instanceof Error ? error.message : String(error))
+      } finally {
+        setUploading(false)
+      }
+      return
+    }
+    const fork = action === 'fork'
     // Clear the phrasing up front. `error` is now also set by a failed SEND — it
     // used to be swallowed — and a stale flag from an earlier stop or resume would
     // label the send's own message "couldn't stop".
     onFailedAction(null)
     // Mid-turn submit: interrupt, and only send once the interrupt has landed.
-    if (turnRunning) {
+    if (turnRunning && !fork) {
       try {
-        await stop()
+        await stop(true)
       } catch {
         // A stop that failed leaves the turn running. Sending now is the race the
         // await is here to prevent, so stop at the error the hook already surfaced.
@@ -356,7 +396,7 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
     }
     if (attachments.length === 0) {
       showSentBubble(sentBubbleText(draft, []))
-      await send(draft)
+      await send(draft, { fork })
       return
     }
     // Share first, then send one message naming every file. The files go into the
@@ -369,9 +409,10 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
     showSentBubble(sentBubbleText(typed, toShare.map((attachment) => attachment.name)))
     setUploading(true)
     setAttachError(null)
-    sendingFromNewChat.current = sessionId === null
+    sendingFromNewChat.current = sessionId === null || fork
     try {
       await send(typed, {
+        fork,
         prepareMessage: async (targetSessionId) => {
           const shared: SessionFile[] = []
           try {
@@ -405,7 +446,12 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
     // The record picker goes first: while its list is open, Enter picks and
     // Esc closes the list rather than the answer tray.
     if (referencePicker.handleKeyDown(e)) return
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.altKey && e.key === 'ArrowDown' && sendOptionsButton.current) {
+      e.preventDefault()
+      sendOptionsButton.current.click()
+      return
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void submit()
     } else if (e.key === 'Escape' && answering) {
@@ -458,6 +504,10 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
           ))}
           {attachError && <div className="bc-attach-error">Couldn’t share: {attachError}</div>}
         </div>
+      )}
+      {side.panel}
+      {(actionError || queue.queue?.problem || (queue.queue && queue.problem)) && !queue.managing && (
+        <div className="bc-send-error" role="alert">{actionError || queue.queue?.problem || queue.problem}</div>
       )}
       {referencePicker.pickedChips}
       {referencePicker.menu}
@@ -521,22 +571,21 @@ export default function Composer({ sessionId, turnRunning, composer, onFailedAct
               <span className="bc-composer-btn-label">{uploading ? 'Sharing…' : answering.buttonLabel}</span>
             </button>
           ) : (
-            <button
-              className="bc-composer-btn bc-composer-send"
-              onClick={() => void submit()}
-              aria-label={uploading ? 'Sharing…' : 'Send'}
-              disabled={(!draft.trim() && attachments.length === 0) || !connected || interrupting || sending || uploading}
-              title={
-                !connected
-                  ? 'Not connected'
-                  : turnRunning
-                    ? 'Send (interrupts the running turn first)'
-                    : 'Send'
-              }
-            >
-              <SendIcon />
-              <span className="bc-composer-btn-label">{uploading ? 'Sharing…' : 'Send'}</span>
-            </button>
+            <div className="bc-send-group">
+              <button type="button" className="bc-composer-btn bc-composer-send"
+                onClick={() => void submit()}
+                aria-label={isSideQuestion ? 'Ask /btw' : uploading ? 'Sharing…' : 'Send'}
+                disabled={disabled}
+                title={!connected ? 'Not connected' : isSideQuestion ? 'Ask on the side' :
+                  turnRunning ? 'Send (interrupts the running turn first)' : 'Send'}>
+                <SendIcon />
+                <span className="bc-composer-btn-label">{label}</span>
+              </button>
+              {sessionId && <SendOptions key={sessionId} controls={queue} running={turnRunning}
+                arrow={sendOptionsButton} focusDraft={() => ref.current?.focus()}
+                disabled={disabled} canFork={canFork} sideDisabled={sideDisabled}
+                onPick={action => void submit(action === 'send' && isSideQuestion ? 'side' : action)}/>}
+            </div>
           )}
           {turnRunning && (
             <button

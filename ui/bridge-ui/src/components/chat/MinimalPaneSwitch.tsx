@@ -8,6 +8,7 @@ const PANE_LABELS: Record<PaneKey, string> = {
   kanban: 'Cards',
   git: 'Git',
   attach: 'Terminal',
+  outputs: 'Outputs',
 }
 
 interface MinimalPaneSwitchProps {

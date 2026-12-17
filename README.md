@@ -276,6 +276,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/images` | Make images from a prompt and reference images and share them into the session (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/interrupt` | Stop the current turn | owner |
 | `POST` | `/sessions/{id}/mark-done` | Mark done, archive and dismiss open signals, or reopen | owner |
+| `GET` | `/sessions/{id}/message-queue` | Read the editable queue of follow-up messages | owner |
+| `POST` | `/sessions/{id}/message-queue` | Add, edit, reorder, remove, pause, resume or send a queued message | owner |
 | `GET` | `/sessions/{id}/messages` | History, projected by log-store for reading | owner |
 | `GET` | `/sessions/{id}/messages/raw` | History with nothing left out, about ten times larger | owner |
 | `POST` | `/sessions/{id}/mode` | Switch between events mode and pty mode | owner |
@@ -284,6 +286,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/rename` | Set the title | owner |
 | `POST` | `/sessions/{id}/resume` | Restart a stopped session with its history | owner |
 | `POST` | `/sessions/{id}/send` | Send a message; to an account chat, an administrator's line that the chat's next reply answers to its person | owner |
+| `POST` | `/sessions/{id}/side-question` | Ask a separate question about the recent conversation without starting a turn | operator |
 | `PUT` | `/sessions/{id}/starter` | Record which service started a session as another principal, for a session created before starters were recorded; the service must hold `can_start_sessions_as` on that principal | operator |
 | `POST` | `/sessions/{id}/stop` | End the session | owner |
 | `GET` | `/sessions/{id}/subscriptions` | The session's subscriptions, open and ended, newest first | owner, or the session's own agent |

@@ -1701,3 +1701,26 @@
   height: 24px;
   background: url('./zine/status-asking-frames.png') left center / 600% 100%;
 }
+
+/* Keep the halves against each other as the button tilts. */
+[data-theme="zine"] .bc-send-group:has(.bc-send-choices) .bc-composer-btn,
+[data-theme="zine"] .bc-send-group:has(.bc-send-choices) .bc-composer-btn:hover {
+  transform: none; box-shadow: none;
+}
+[data-theme="zine"] .bc-send-group:has(.bc-send-choices) .bc-composer-send { border-radius: 10px 0 0 10px; }
+[data-theme="zine"] .bc-send-group .bc-send-arrow { padding: 0; border-radius: 0 10px 10px 0; border-left: 0; }
+[data-theme="zine"] .bc-send-options, [data-theme="zine"] .bc-queue-dialog,
+[data-theme="zine"] .bc-side-reply, [data-theme="zine"] .bc-output-list article {
+  background: var(--zine-cream); border: 2px solid var(--zine-ink); color: var(--zine-ink);
+  box-shadow: 3px 3px var(--zine-ink);
+}
+[data-theme="zine"] .bc-side-reply { border-left: 7px solid var(--zine-pink); }
+[data-theme="zine"] .bc-queue-count, [data-theme="zine"] .bc-output-filters button[aria-pressed=true],
+[data-theme="zine"] .bc-send-options button:enabled:is(:hover,:focus-visible) {
+  background: var(--zine-orange); border-color: var(--zine-ink); color: var(--zine-ink);
+}
+[data-theme="zine"] .bc-send-options button:enabled:is(:hover,:focus-visible) small { color: inherit; }
+@media (max-width: 820px) {
+  [data-theme="zine"] .bc-send-group .bc-send-choices .bc-send-arrow { border-radius: 0 16px 16px 0; }
+  [data-theme="zine"] .bc-send-group:has(.bc-send-choices) .bc-composer-send { border-radius: 16px 0 0 16px; }
+}

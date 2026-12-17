@@ -1118,6 +1118,7 @@ function PermissionControls({
  *  map, because the set is closed (`PANE_KEYS`) and TypeScript then refuses a pane added
  *  without an entry for it. The pane's key is also its icon's name (`HeaderIcon`). */
 const PANE_TABS: Record<PaneKey, { label: string; title: string }> = {
+  outputs: { label: 'Outputs', title: 'Files, commits, test runs and decisions' },
   turns: { label: 'Turns', title: 'The conversation — one row per message' },
   timeline: { label: 'Timeline', title: 'Timeline — event-granular, turn → task grouped' },
   kanban: { label: 'Cards', title: 'The kanban cards linked to this session' },
@@ -1146,7 +1147,7 @@ function paneClick(
 }
 
 /** The view tabs: one tab per pane this session can draw, each an icon, and the open
- *  ones also their word. The number keys 1–5 do the same as a click (BridgeChat).
+ *  ones also their word. The number keys 1–6 do the same as a click (BridgeChat).
  *
  *  A closed tab is an icon alone because five words were the widest thing on the row;
  *  the word of the open view stays so the strip still says where you are, until the

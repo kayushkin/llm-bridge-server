@@ -1,6 +1,10 @@
 package sessions
 
-import "github.com/kayushkin/llm-bridge/msg"
+import (
+	"log"
+
+	"github.com/kayushkin/llm-bridge/msg"
+)
 
 // OnTurnEnd is the Manager's turn-end observer. The manager already runs it
 // on its own goroutine; the renamer gets one more so a slow title call never
@@ -12,6 +16,11 @@ func (s *Service) OnTurnEnd(bridgeID string, ev *msg.Event, state msg.SessionSta
 	go s.briefThenReviewTurn(bridgeID, state)
 	go s.GoalRunService.CheckGoalRunAtTurnEnd(bridgeID, state)
 	s.Signals.ClassifyTurnEnd(bridgeID, ev, state)
+	if ev != nil && ev.Result != nil && !ev.Result.IsError && (state == msg.SessionIdle || state == msg.SessionAwaitingUser || state == msg.SessionBackgroundTasksRunning) {
+		if err := s.advanceQueue(bridgeID); err != nil {
+			log.Printf("[queue] %s: %v", bridgeID, err)
+		}
+	}
 }
 
 // TurnReviewer is the session review's turn-end pass as the session core

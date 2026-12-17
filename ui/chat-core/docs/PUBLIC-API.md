@@ -159,12 +159,17 @@ export function useTurns(sessionId: string | null, view?: 'turns' | 'raw'): {
 // `msg.SessionPaused` today, so a control gated on it never renders. Interrupt also
 // leaves the process registered, so an interrupted session is not resumable — it is
 // idle, and sending to it continues it.
+// With fork, the new child receives uploads and the message. The parent keeps running.
+export interface ComposerSendOptions {
+  fork?: boolean;
+  prepareMessage?: (sessionId: string) => Promise<string>;
+}
 export function useComposer(sessionId: string | null): {
-  send: (text: string) => void;
+  send: (text: string, options?: ComposerSendOptions) => Promise<void>;
   draft: string;
   setDraft: (t: string) => void;
   sending: boolean;
-  stop: () => Promise<void>;
+  stop: (continuing?: boolean) => Promise<void>;
   interrupting: boolean;
   paused: boolean;
   resume: () => Promise<void>;
@@ -757,7 +762,11 @@ export class NoteboardClient {
 // /sessions/{id}/permission-mode with `{ mode }` (fails loud on non-2xx). All throw loud
 // on non-2xx like the rest.
 // class ApiClient {
-//   interrupt(id: string): Promise<unknown>;
+//   interrupt(id: string, continuing?: boolean): Promise<unknown>;
+//   messageQueue(id: string): Promise<MessageQueue>;
+//   changeMessageQueue(id: string, revision: number, change: QueueChange): Promise<MessageQueue>;
+//   askOnSide(id: string, question: string): Promise<{ text: string; model: string }>;
+//   sessionFiles(id: string): Promise<SessionFile[]>;
 //   search(q: string): Promise<SearchResponse>;
 //   getSessionDetail(id: string): Promise<ManagedSessionDetail>;  // { sessionId, summary, info, harnessConfig }
 //   setPermissionMode(id: string, mode: string): Promise<unknown>;

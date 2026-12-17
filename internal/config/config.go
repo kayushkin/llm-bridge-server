@@ -49,6 +49,7 @@ type Config struct {
 	MailTicketIntakeEnabled bool
 	MailReplyDraftsEnabled  bool
 	MailOutboundEnabled     bool
+	SideQuestionModelRole   string
 	// SessionActionsReviewModelRole seeds session_actions.review_model_role.
 	SessionActionsReviewModelRole string
 	// PlacementFirstMessageModelRole seeds placement.first_message_model_role.
@@ -450,6 +451,7 @@ func LoadFrom(environment servicesettings.Environment) (*Config, error) {
 		MailTicketIntakeEnabled:                       settings.Boolean(SettingMailTicketIntakeEnabled),
 		MailReplyDraftsEnabled:                        settings.Boolean(SettingMailReplyDraftsEnabled),
 		MailOutboundEnabled:                           settings.Boolean(SettingMailOutboundEnabled),
+		SideQuestionModelRole:                         settings.ModelRole(SettingSideQuestionModelRole),
 		SessionActionsReviewModelRole:                 settings.ModelRole(SettingSessionActionsReviewModelRole),
 		PlacementFirstMessageModelRole:                settings.ModelRole(SettingPlacementFirstMessageModelRole),
 		GoalRunCheckerModelRole:                       settings.ModelRole(SettingGoalRunCheckerModelRole),

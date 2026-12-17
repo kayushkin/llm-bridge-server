@@ -104,6 +104,7 @@ type PrincipalStore interface {
 // Service is the package's state and what it was built with.
 type Service struct {
 	Dependencies
+	deliveryLocks               sync.Map
 	DiscoveryMu                 sync.Mutex
 	HarnessStartLockBySessionID sync.Map
 	// StartsWaitingForMemory holds the id of each session whose start is

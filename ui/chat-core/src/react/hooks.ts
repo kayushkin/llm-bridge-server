@@ -435,6 +435,8 @@ export function isResumableState(state: string): boolean {
  *  other: nothing is posted, the draft comes back, and `error` says why. With it, an
  *  empty `text` still sends, because the message is whatever it returns. */
 export interface ComposerSendOptions {
+  /** Create a child before preparing files or sending anything. */
+  fork?: boolean;
   prepareMessage?: (sessionId: string) => Promise<string>;
 }
 
@@ -445,7 +447,7 @@ export function useComposer(sessionId: string | null): {
   draft: string;
   setDraft: (t: string) => void;
   sending: boolean;
-  stop: () => Promise<void>;
+  stop: (continuing?: boolean) => Promise<void>;
   interrupting: boolean;
   paused: boolean;
   resume: () => Promise<void>;
@@ -467,14 +469,14 @@ export function useComposer(sessionId: string | null): {
 
   const setDraft = useCallback((t: string) => actions.setDraft(key, t), [actions, key]);
 
-  const stop = useCallback(async () => {
+  const stop = useCallback(async (continuing = false) => {
     if (!sessionId) return;
     setInterrupting(true);
     setError(null);
     try {
       // Throws on non-2xx (incl. the 409 "nothing was stopped"). Do NOT mark the
       // session idle on failure — surface the error and rethrow.
-      await api.interrupt(sessionId);
+      await api.interrupt(sessionId, continuing);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       throw e;
@@ -550,6 +552,12 @@ export function useComposer(sessionId: string | null): {
       let targetId: string | null = sessionId;
       let clientId: string | null = null;
       try {
+        if (options?.fork) {
+          if (!sessionId) throw new Error('Open a conversation before forking.');
+          const child = await api.fork(sessionId);
+          targetId = child.sessionId;
+          if (store.getState().activeId === sessionId) actions.setActive(targetId);
+        }
         // Lazy-create a real session for the pending pane on first send.
         if (!targetId) {
           const pending = store.getState().pending;

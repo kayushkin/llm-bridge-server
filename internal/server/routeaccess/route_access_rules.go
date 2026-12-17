@@ -391,6 +391,9 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"POST /sessions/subagent-end-repairs": operatorRoute("writes the end of any subagent row on this server, read from its parent's log"),
 
 	"GET /sessions/{id}":                                      sessionReadRoute(sessionOwnedRoute("id")),
+	"GET /sessions/{id}/message-queue":                        sessionOwnedRoute("id"),
+	"POST /sessions/{id}/message-queue":                       sessionOwnedRoute("id"),
+	"POST /sessions/{id}/side-question":                       operatorRoute("runs a separate model call with session context"),
 	"POST /sessions/{id}/send":                                delegateDrivenSessionRoute("id", SessionAgentReachesItsDelegate),
 	"POST /sessions/{id}/files":                               sessionAgentPostingRoute("id", "shares a file into one session, as its owner or as its own agent"),
 	"GET /sessions/{id}/files":                                sessionOwnedRoute("id"),

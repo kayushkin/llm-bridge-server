@@ -12,6 +12,7 @@ const ICON_PATHS = {
       <path d="M6.5 7.7h7M6.5 10.2h4.5" />
     </>
   ),
+  outputs: <path d="M2 8h16v9H2zM4 8V5h12v3M6 5V2h8v3M8 11h4" />,
   timeline: (
     <>
       <path d="M5 3v14" />

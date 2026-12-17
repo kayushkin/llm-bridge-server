@@ -46,11 +46,11 @@ import { chatKey, migrateLegacyKeys } from './storageKeys'
  *  see `visiblePanes`, which takes that as an argument rather than reading it here. The
  *  flag still means what it means: it is the user's answer for the sessions where the
  *  question can be asked at all. */
-export type PaneKey = 'turns' | 'timeline' | 'kanban' | 'git' | 'attach'
+export type PaneKey = 'turns' | 'timeline' | 'kanban' | 'git' | 'attach' | 'outputs'
 
 /** Draw order, left to right. The array is the layout — `visiblePanes` filters it and
  *  the row renders what comes back, so moving an entry here moves the pane on screen. */
-export const PANE_KEYS: readonly PaneKey[] = ['turns', 'timeline', 'kanban', 'git', 'attach']
+export const PANE_KEYS: readonly PaneKey[] = ['turns', 'timeline', 'kanban', 'git', 'attach', 'outputs']
 
 /** Hidden, not visible — bridge-ui's polarity, kept because an absent flag then means
  *  "shown", which is the state a pane should degrade to. */
@@ -64,6 +64,7 @@ export const DEFAULT_PANES_HIDDEN: PanesHidden = {
   kanban: true,
   git: true,
   attach: true,
+  outputs: true,
 }
 
 // Keys live under the chat prefix. They were written under the page's old prefix while
@@ -94,6 +95,7 @@ export const DEFAULT_PANE_SIZES: PaneSizes = {
   kanban: 1,
   git: 1,
   attach: 1,
+  outputs: 1,
 }
 
 const PANE_SIZES_KEY = chatKey('pane-sizes')

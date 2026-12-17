@@ -151,6 +151,7 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   }
 
   return {
+    forkedFromSessionId: managed?.sessionId === id ? managed?.forkedFromSessionId : undefined,
     capabilities,
     models,
     modelValue,
