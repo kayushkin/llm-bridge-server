@@ -38,21 +38,32 @@ export function useSessionPlacement(
     if (!sessionId) return
     let canceled = false
     fetchFn(`${basePath}/sessions/${encodeURIComponent(sessionId)}/placement`)
-      .then(async res => {
-        if (res.status === 404) {
-          const body = await res.json().catch(() => null) as { error?: string } | null
-          if (body?.error === 'placement_not_recorded') return { state: 'not_recorded' } as const
-          throw new Error(`HTTP 404${body?.error ? ` ${body.error}` : ''}`)
-        }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return { state: 'found', placement: await res.json() as SessionPlacement } as const
-      })
+      .then(readSessionPlacementAnswer)
       .then(next => { if (!canceled) setAnswer({ sessionId, lookup: next }) })
       .catch(err => { if (!canceled) setAnswer({ sessionId, lookup: { state: 'failed', error: err instanceof Error ? err.message : String(err) } }) })
     return () => { canceled = true }
   }, [sessionId, instanceId, refreshOnState, fetchFn, basePath])
 
   return lookup
+}
+
+/**
+ * Reads the answer of `GET /sessions/{id}/placement`. A session the server
+ * recorded no placement for is answered one of two ways: by 204 with no body,
+ * which a browser does not log as an error, or by the older 404
+ * `placement_not_recorded`, which it does. Both read as not recorded, so this
+ * client works with a server from either side of that change. Any other 404,
+ * such as a session that does not exist, is a failure.
+ */
+export async function readSessionPlacementAnswer(res: Response): Promise<Exclude<SessionPlacementLookup, { state: 'loading' | 'failed' }>> {
+  if (res.status === 204) return { state: 'not_recorded' }
+  if (res.status === 404) {
+    const body = await res.json().catch(() => null) as { error?: string } | null
+    if (body?.error === 'placement_not_recorded') return { state: 'not_recorded' }
+    throw new Error(`HTTP 404${body?.error ? ` ${body.error}` : ''}`)
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return { state: 'found', placement: await res.json() as SessionPlacement }
 }
 
 /** The machine its main repository calls home, when the session runs elsewhere. */
