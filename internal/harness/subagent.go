@@ -80,9 +80,10 @@ type subagentRouter struct {
 	// asked for and never supplied. This list answers one narrower question
 	// instead: which spawn rows are still open.
 	//
-	// Keyed by task id, because the closing frames name the task and nothing
-	// here is ever looked up by tool_use_id: an unpromoted task's frames stay on
-	// the parent, so route() never asks about one.
+	// Keyed by task id, because the closing frames name the task. route() asks
+	// it by tool_use_id for one thing only, whether a frame naming an unknown
+	// call came from a backgrounded shell, and the frame stays on the parent
+	// either way; a walk of the few open tasks answers that.
 	unpromoted map[string]*unpromotedTask
 }
 
@@ -383,6 +384,14 @@ func (r *subagentRouter) route(ev *msg.Event) string {
 	}
 	task := r.byToolUse[ev.HarnessParentID]
 	if task == nil {
+		if r.isCallOfUnpromotedTask(ev.HarnessParentID) {
+			// A backgrounded shell's tool_progress frames name its call as
+			// their parent. Its frames belong on the parent, so this is not the
+			// fail-safe at work. Until 2026-12-17 each one was logged as a frame
+			// before its task_started: 416 of the 425 such lines from
+			// 2026-12-10 to 2026-12-17, which hid the few that meant something.
+			return r.parentID
+		}
 		r.warnOnce(ev.HarnessParentID, "frame with parent_tool_use_id=%s arrived before its task_started; routing to parent", ev.HarnessParentID)
 		return r.parentID
 	}
@@ -398,6 +407,17 @@ func (r *subagentRouter) route(ev *msg.Event) string {
 		return bridgeID
 	}
 	return r.parentID
+}
+
+// isCallOfUnpromotedTask reports whether toolUseID is the call that started a
+// task the router gave no session and that is still open.
+func (r *subagentRouter) isCallOfUnpromotedTask(toolUseID string) bool {
+	for _, task := range r.unpromoted {
+		if task.toolUseID == toolUseID {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionIDs returns every subagent session this process promoted, so the

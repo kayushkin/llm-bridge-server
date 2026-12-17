@@ -870,12 +870,25 @@ func (m *Manager) ProcessStartedAt(sessionID string) (time.Time, bool) {
 	return startedAt, ok
 }
 
-// readEvents reads events from process, persists them, updates state,
-// and fans out to all SSE subscribers.
+// readEvents reads the events of a process this server started, with a
+// router that has seen none of its tasks yet.
 func (m *Manager) readEvents(proc HarnessProcess) {
+	m.readEventsRoutingSubagentsWith(proc, newSubagentRouter(m, proc.SessionID()))
+}
+
+// readEventsOfProcessTakenBack reads the events of a process a runner held
+// through this server's restart, with a router that starts from the tasks the
+// process was running when it was taken back.
+func (m *Manager) readEventsOfProcessTakenBack(proc HarnessProcess) {
+	m.readEventsRoutingSubagentsWith(proc, m.subagentRouterResumingTasksLeftOpen(proc.SessionID()))
+}
+
+// readEventsRoutingSubagentsWith reads events from process, persists them,
+// updates state, and fans out to all SSE subscribers. subagents routes the
+// frames of the process's sub-agents to their own sessions.
+func (m *Manager) readEventsRoutingSubagentsWith(proc HarnessProcess, subagents *subagentRouter) {
 	bridgeID := proc.SessionID()
 	harnessIDSet := false
-	subagents := newSubagentRouter(m, bridgeID)
 
 	for event := range proc.Events() {
 		// Drop harness-emitted EventSessionState entirely. SessionState
@@ -922,35 +935,7 @@ func (m *Manager) readEvents(proc HarnessProcess) {
 		// but writing it onto the subagent's row would overwrite the row's own
 		// dedupe key with the parent's UUID and collide the two sessions.
 		if routeID == bridgeID && !harnessIDSet && harnessID != "" {
-			if err := m.store.SetHarnessSessionID(bridgeID, harnessID); err != nil {
-				log.Printf("[harness] failed to set harness_session_id on %s: %v", bridgeID, err)
-			} else {
-				harnessIDSet = true
-
-				// Notify SSE subscribers so frontends learn the harness id.
-				idEvent := msg.Event{
-					Type:             msg.EventSystem,
-					BridgeSessionID:  bridgeID,
-					HarnessSessionID: harnessID,
-					Timestamp:        time.Now(),
-					System:           &msg.SystemEvent{Subtype: "harness_id_set", Message: harnessID},
-				}
-				if data, err := json.Marshal(idEvent); err == nil {
-					rowID, err := m.SessionEvents().StoreSessionEvent(sessionEventRecord(bridgeID, &idEvent, "", "", data))
-					if err != nil {
-						log.Printf("[harness] failed to store harness_id_set event for %s: %v", bridgeID, err)
-					}
-					stored := StoredEvent{Event: idEvent, RowID: rowID}
-					m.mu.RLock()
-					for _, ch := range m.subscribers[bridgeID] {
-						select {
-						case ch <- stored:
-						default:
-						}
-					}
-					m.mu.RUnlock()
-				}
-			}
+			harnessIDSet = m.recordHarnessSessionID(bridgeID, harnessID)
 		}
 
 		// Force bridge_session_id to the routed value. Bridges should already be
@@ -977,79 +962,9 @@ func (m *Manager) readEvents(proc HarnessProcess) {
 			}
 		}
 
-		// Update bookkeeping based on event type. SessionState row
-		// updates are owned by the derivation path (deriveAndBroadcast
-		// → WriteSessionStatus) — readEvents no longer flips state on
-		// EventResult/EventError directly.
-		switch event.Type {
-		case msg.EventSessionInfo:
-			if event.Info != nil {
-				if err := m.store.SetSessionInfo(routeID, event.Info); err != nil {
-					log.Printf("[harness] failed to persist session info: %v", err)
-				}
-				m.mu.RLock()
-				observer := m.sessionInfo
-				m.mu.RUnlock()
-				if observer != nil {
-					go observer(routeID, event.Info)
-				}
-			}
-		case msg.EventHook:
-			// Track awaiting_resolution → completed transitions so a freshly
-			// connected client can recover the pending set without a full
-			// event-stream replay (see /sessions/:id/hooks/pending).
-			m.pending.record(routeID, &event)
-		}
+		m.recordSessionInfoAndPendingHooks(routeID, &event)
 
-		// Fan out to SSE subscribers. Sends are parallel so one slow client
-		// can't starve the others, and each has a bounded timeout. On timeout
-		// the subscriber is evicted — its SSE stream closes, the client
-		// reconnects with Last-Event-ID, and the store replays missed events.
-		stored := StoredEvent{Event: event, RowID: rowID}
-		m.mu.RLock()
-		subs := make([]chan StoredEvent, len(m.subscribers[routeID]))
-		copy(subs, m.subscribers[routeID])
-		m.mu.RUnlock()
-
-		if len(subs) > 0 {
-			const sendTimeout = 5 * time.Second
-			var evictMu sync.Mutex
-			var evicted []chan StoredEvent
-			var wg sync.WaitGroup
-			for _, ch := range subs {
-				wg.Add(1)
-				go func(c chan StoredEvent) {
-					defer wg.Done()
-					timer := time.NewTimer(sendTimeout)
-					defer timer.Stop()
-					select {
-					case c <- stored:
-					case <-timer.C:
-						evictMu.Lock()
-						evicted = append(evicted, c)
-						evictMu.Unlock()
-					}
-				}(ch)
-			}
-			wg.Wait()
-
-			if len(evicted) > 0 {
-				m.mu.Lock()
-				remaining := m.subscribers[routeID]
-				for _, dead := range evicted {
-					for i, s := range remaining {
-						if s == dead {
-							remaining = append(remaining[:i], remaining[i+1:]...)
-							close(dead)
-							break
-						}
-					}
-				}
-				m.subscribers[routeID] = remaining
-				m.mu.Unlock()
-				log.Printf("[harness] evicted %d slow SSE subscribers on session %s", len(evicted), routeID)
-			}
-		}
+		m.sendToSubscribersEvictingSlowOnes(routeID, StoredEvent{Event: event, RowID: rowID})
 
 		// Convenience-event derivation runs AFTER the raw event has
 		// been fanned out so subscribers see cause before effect on
@@ -1068,11 +983,136 @@ func (m *Manager) readEvents(proc HarnessProcess) {
 		eventHandled(proc)
 	}
 
-	// Close all subscriber channels. Subagent sessions live and die with the
-	// process that hosts them, so they are torn down here too: their
-	// per-session maps would otherwise leak for the lifetime of the server,
-	// and any subagent still marked running (the process died before its task
-	// reported a terminal status) would sit at "running" forever.
+	m.tearDownSessionsOfExitedProcess(proc, subagents)
+}
+
+// recordSessionInfoAndPendingHooks keeps what an event says about its
+// session outside the stream: the session info a harness reports, and which
+// hooks wait on a resolution. SessionState row updates are owned by the
+// derivation path (deriveAndBroadcast → WriteSessionStatus), never by this.
+func (m *Manager) recordSessionInfoAndPendingHooks(sessionID string, event *msg.Event) {
+	if event.Type == msg.EventHook {
+		// Track awaiting_resolution → completed transitions so a freshly
+		// connected client can recover the pending set without a full
+		// event-stream replay (see /sessions/:id/hooks/pending).
+		m.pending.record(sessionID, event)
+		return
+	}
+	if event.Type != msg.EventSessionInfo || event.Info == nil {
+		return
+	}
+	if err := m.store.SetSessionInfo(sessionID, event.Info); err != nil {
+		log.Printf("[harness] failed to persist session info: %v", err)
+	}
+	m.mu.RLock()
+	observer := m.sessionInfo
+	m.mu.RUnlock()
+	if observer != nil {
+		go observer(sessionID, event.Info)
+	}
+}
+
+// recordHarnessSessionID writes the harness's own id for the session onto its
+// row, on the first frame that carries one, and tells the session's
+// subscribers with a harness_id_set event so frontends learn it. It answers
+// whether the row now holds the id; a failure is logged, and the next frame
+// carrying the id tries again.
+func (m *Manager) recordHarnessSessionID(bridgeID, harnessID string) bool {
+	if err := m.store.SetHarnessSessionID(bridgeID, harnessID); err != nil {
+		log.Printf("[harness] failed to set harness_session_id on %s: %v", bridgeID, err)
+		return false
+	}
+	idEvent := msg.Event{
+		Type:             msg.EventSystem,
+		BridgeSessionID:  bridgeID,
+		HarnessSessionID: harnessID,
+		Timestamp:        time.Now(),
+		System:           &msg.SystemEvent{Subtype: "harness_id_set", Message: harnessID},
+	}
+	data, err := json.Marshal(idEvent)
+	if err != nil {
+		log.Printf("[harness] ERROR: encode the harness_id_set event for %s: %v", bridgeID, err)
+		return true
+	}
+	rowID, err := m.SessionEvents().StoreSessionEvent(sessionEventRecord(bridgeID, &idEvent, "", "", data))
+	if err != nil {
+		log.Printf("[harness] failed to store harness_id_set event for %s: %v", bridgeID, err)
+	}
+	stored := StoredEvent{Event: idEvent, RowID: rowID}
+	m.mu.RLock()
+	for _, ch := range m.subscribers[bridgeID] {
+		select {
+		case ch <- stored:
+		default:
+		}
+	}
+	m.mu.RUnlock()
+	return true
+}
+
+// sendToSubscribersEvictingSlowOnes fans an event out to the session's SSE
+// subscribers. Sends are parallel so one slow client can't starve the
+// others, and each has a bounded timeout. On timeout the subscriber is
+// evicted — its SSE stream closes, the client reconnects with Last-Event-ID,
+// and the store replays missed events.
+func (m *Manager) sendToSubscribersEvictingSlowOnes(sessionID string, stored StoredEvent) {
+	m.mu.RLock()
+	subs := make([]chan StoredEvent, len(m.subscribers[sessionID]))
+	copy(subs, m.subscribers[sessionID])
+	m.mu.RUnlock()
+	if len(subs) == 0 {
+		return
+	}
+
+	const sendTimeout = 5 * time.Second
+	var evictMu sync.Mutex
+	var evicted []chan StoredEvent
+	var wg sync.WaitGroup
+	for _, ch := range subs {
+		wg.Add(1)
+		go func(c chan StoredEvent) {
+			defer wg.Done()
+			timer := time.NewTimer(sendTimeout)
+			defer timer.Stop()
+			select {
+			case c <- stored:
+			case <-timer.C:
+				evictMu.Lock()
+				evicted = append(evicted, c)
+				evictMu.Unlock()
+			}
+		}(ch)
+	}
+	wg.Wait()
+	if len(evicted) == 0 {
+		return
+	}
+
+	m.mu.Lock()
+	remaining := m.subscribers[sessionID]
+	for _, dead := range evicted {
+		for i, s := range remaining {
+			if s == dead {
+				remaining = append(remaining[:i], remaining[i+1:]...)
+				close(dead)
+				break
+			}
+		}
+	}
+	m.subscribers[sessionID] = remaining
+	m.mu.Unlock()
+	log.Printf("[harness] evicted %d slow SSE subscribers on session %s", len(evicted), sessionID)
+}
+
+// tearDownSessionsOfExitedProcess runs when a process's events end: it closes
+// all subscriber channels of the process's session and of every sub-agent it
+// hosted, and drops their per-session state. Subagent sessions live and die
+// with the process that hosts them, so they are torn down here too: their
+// per-session maps would otherwise leak for the lifetime of the server, and
+// any subagent still marked running (the process died before its task
+// reported a terminal status) would sit at "running" forever.
+func (m *Manager) tearDownSessionsOfExitedProcess(proc HarnessProcess, subagents *subagentRouter) {
+	bridgeID := proc.SessionID()
 	m.mu.Lock()
 	for _, id := range append(subagents.sessionIDs(), bridgeID) {
 		for _, ch := range m.subscribers[id] {
@@ -1102,7 +1142,9 @@ func (m *Manager) readEvents(proc HarnessProcess) {
 	m.pending.drop(bridgeID)
 	subagents.settleUnfinished()
 
-	m.store.UpdateSessionPID(bridgeID, 0)
+	if err := m.store.UpdateSessionPID(bridgeID, 0); err != nil {
+		log.Printf("[harness] ERROR: clear the process id of %s after its process exited: %v", bridgeID, err)
+	}
 }
 
 // eventHandled tells a process whose output is numbered that the event it

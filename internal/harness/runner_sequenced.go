@@ -274,7 +274,7 @@ func (m *Manager) adoptHeldRunnerSessions(connection *RunnerConnection, held []r
 		m.processStartedAt[heldSpawn.SessionID] = time.Now()
 		cleanupDone := m.trackProcessCleanupLocked(heldSpawn.SessionID)
 		m.mu.Unlock()
-		go m.runProcessCleanupTracked(heldSpawn.SessionID, cleanupDone, func() { m.readEvents(process) })
+		go m.runProcessCleanupTracked(heldSpawn.SessionID, cleanupDone, func() { m.readEventsOfProcessTakenBack(process) })
 
 		log.Printf("[runner-server] took session %s back from %s: stored through entry %d, the runner has through %d%s",
 			heldSpawn.SessionID, connection.MachineName, recorded.LastSequence, heldSpawn.LastSequence, map[bool]string{true: ", and its process has ended", false: ""}[heldSpawn.Exited])

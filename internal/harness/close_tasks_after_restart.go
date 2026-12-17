@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -36,7 +37,8 @@ import (
 //
 // A session a runner still holds is in neither list: ResetStaleSessions leaves
 // it, and its sub-agents, to the runner, so the tasks of a process that lives
-// on are left open.
+// on are left open, and the router that reads that process after the take-back
+// starts from them (subagentRouterResumingTasksLeftOpen).
 //
 // A failure on one session is logged and the rest are still closed; the
 // failures come back joined.
@@ -122,6 +124,17 @@ type openTask struct {
 	// id alone, so the latest call is as good a join as any.
 	toolUseID         string
 	subagentSessionID string
+
+	// The rest is what a router needs to take the task back when a runner
+	// held its process through a restart (subagentRouter.takeBackTaskLeftOpen),
+	// all from the latest task_started.
+	taskType                 string
+	description              string
+	subagentHarnessSessionID string
+	// everyToolUseID is each call id the task was announced under since it
+	// last opened, oldest first. A sub-agent's frames name the call that
+	// started it, and under Codex that can be any of them.
+	everyToolUseID []string
 }
 
 // tasksLeftOpen reads a stream's system events, oldest first, and answers the
@@ -149,10 +162,24 @@ func tasksLeftOpen(events []json.RawMessage) ([]openTask, error) {
 		}
 		sys := ev.System
 		if sys.Subtype == "task_started" {
-			if _, already := open[sys.TaskID]; !already {
+			var everyToolUseID []string
+			if already, isOpen := open[sys.TaskID]; isOpen {
+				everyToolUseID = already.everyToolUseID
+			} else {
 				order = append(order, sys.TaskID)
 			}
-			open[sys.TaskID] = &openTask{taskID: sys.TaskID, toolUseID: sys.ToolUseID, subagentSessionID: sys.SubagentSessionID}
+			if sys.ToolUseID != "" && !slices.Contains(everyToolUseID, sys.ToolUseID) {
+				everyToolUseID = append(everyToolUseID, sys.ToolUseID)
+			}
+			open[sys.TaskID] = &openTask{
+				taskID:                   sys.TaskID,
+				toolUseID:                sys.ToolUseID,
+				subagentSessionID:        sys.SubagentSessionID,
+				taskType:                 sys.TaskType,
+				description:              sys.Description,
+				subagentHarnessSessionID: sys.SubagentHarnessSessionID,
+				everyToolUseID:           everyToolUseID,
+			}
 			continue
 		}
 		if msg.TaskStatusIsTerminal(sys.TaskStatus) {
