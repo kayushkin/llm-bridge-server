@@ -221,6 +221,13 @@ func (c *SingleCopy) WriteSessionStatus(bridgeID string, ev *msg.Event) (int64, 
 	return c.writeSessionStatus(bridgeID, ev, true)
 }
 
+// WriteSessionStatusKeepingUpdatedAt stores the status event and writes the
+// status onto the session row, in one transaction, leaving the row's
+// updated_at as it was.
+func (c *SingleCopy) WriteSessionStatusKeepingUpdatedAt(bridgeID string, ev *msg.Event) (int64, error) {
+	return c.writeSessionStatus(bridgeID, ev, false)
+}
+
 func (c *SingleCopy) writeSessionStatus(bridgeID string, ev *msg.Event, touchUpdatedAt bool) (int64, error) {
 	if ev == nil || ev.Type != msg.EventSessionStatus || ev.Status == nil {
 		return 0, fmt.Errorf("WriteSessionStatus: want a %s event carrying a status", msg.EventSessionStatus)

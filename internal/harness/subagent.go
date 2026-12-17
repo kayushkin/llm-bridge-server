@@ -282,9 +282,7 @@ func (r *subagentRouter) ensureSession(toolUseID string, task *subagentTask) str
 	// names it, and discovery keys on that id. Claude Code names none, and
 	// discovery derives the key from the transcript's filename,
 	// subagents/agent-<task_id>.jsonl.
-	if task.harnessSessionID == "" {
-		task.harnessSessionID = "agent-" + task.taskID
-	}
+	task.harnessSessionID = subagentHarnessSessionID(task.taskID, task.harnessSessionID)
 	displayName := task.description
 	if displayName == "" {
 		displayName = task.taskID
@@ -302,6 +300,17 @@ func (r *subagentRouter) ensureSession(toolUseID string, task *subagentTask) str
 		log.Printf("[subagent] %s spawned %s (task=%s, %q)", r.parentID, bridgeID, task.taskID, displayName)
 	}
 	return bridgeID
+}
+
+// subagentHarnessSessionID is the harness session id a subagent's row is
+// keyed by: the one the harness named for it (Codex: a thread), or for a
+// harness that names none (Claude Code) the one discovery derives from the
+// transcript's filename, subagents/agent-<task_id>.jsonl.
+func subagentHarnessSessionID(taskID, namedByHarness string) string {
+	if namedByHarness != "" {
+		return namedByHarness
+	}
+	return "agent-" + taskID
 }
 
 // settle closes out a subagent session when the parent reports its task

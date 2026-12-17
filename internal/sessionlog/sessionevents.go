@@ -28,6 +28,11 @@ type Writes interface {
 	// with the event's id as AsOf, and writes the status onto the session
 	// row. sql.ErrNoRows means no such session, and nothing was stored.
 	WriteSessionStatus(bridgeID string, ev *msg.Event) (int64, error)
+	// WriteSessionStatusKeepingUpdatedAt is WriteSessionStatus for a status
+	// that corrects a row rather than reports new activity: the row keeps its
+	// updated_at, which FileInactive and ArchiveOld read as its last real
+	// change.
+	WriteSessionStatusKeepingUpdatedAt(bridgeID string, ev *msg.Event) (int64, error)
 	// ReconcileSessions resets the sessions a previous process left in one of
 	// states, writing each one's status; see store.ReconcileSessions.
 	ReconcileSessions(states ...msg.SessionState) ([]store.ReconciledSession, error)

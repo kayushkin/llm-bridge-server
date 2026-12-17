@@ -24,6 +24,7 @@ func (s *Service) Mount(mux httproutes.Mux, touchingKeepAwake func(http.HandlerF
 	mux.HandleFunc("POST /sessions/validators", s.HandleSessionsValidatorsLookup)
 	mux.HandleFunc("GET /sessions/search", s.HandleSearchSessions)
 	mux.HandleFunc("GET /sessions/discover", s.HandleDiscoverSessions)
+	mux.HandleFunc("POST /sessions/subagent-end-repairs", s.HandleRepairSubagentEnds)
 	mux.HandleFunc("POST /sessions", touchingKeepAwake(s.HandleCreateSession))
 	mux.HandleFunc("GET /sessions/{id}", s.HandleGetSession)
 	mux.HandleFunc("POST /sessions/{id}/send", touchingKeepAwake(s.HandleSendMessage))

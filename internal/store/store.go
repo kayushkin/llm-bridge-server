@@ -432,6 +432,32 @@ func (s *Store) ListSessionsByStatePaged(state string, limit, offset int) ([]Ses
 	return sessions, rows.Err()
 }
 
+// ListHarnessSubagentsInStates lists every harness subagent (controlled_by
+// harness, with a manager) in one of states, grouped by manager and oldest
+// first within each, so a caller reading each manager's log reads it once.
+func (s *Store) ListHarnessSubagentsInStates(states ...msg.SessionState) ([]Session, error) {
+	stateNames := make([]string, len(states))
+	for i, state := range states {
+		stateNames[i] = string(state)
+	}
+	rows, err := s.dbRO.Query(`SELECT `+sessionColumns+` FROM sessions
+		WHERE state = ANY($1) AND `+isHarnessSubagent+` AND COALESCE(manager_session_id, '') <> ''
+		ORDER BY manager_session_id, created_at`, stateNames)
+	if err != nil {
+		return nil, fmt.Errorf("list harness subagents in states %v: %w", stateNames, err)
+	}
+	defer rows.Close()
+	var sessions []Session
+	for rows.Next() {
+		sess, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, *sess)
+	}
+	return sessions, rows.Err()
+}
+
 // sessionStatusFromColumns is the status a session row carries. A row last
 // written before the status column existed has only its state, and says so
 // with AsOf 0 — the oldest a status can be, so anything a client already holds

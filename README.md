@@ -228,6 +228,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sessions/principals` | Who the sessions you may see were started as, with names and counts | principal, own sessions only |
 | `GET` | `/sessions/recent-bundle` | Recent sessions, to warm the chat page | principal, own sessions only |
 | `GET` | `/sessions/search` | Full-text search, answered by log-store | operator |
+| `POST` | `/sessions/subagent-end-repairs` | One-time repair: write the end a subagent's parent reported onto a row left in error or idle; `{"write":false}` lists what it would change | operator |
 | `GET` | `/sessions/summary` | The chat sidebar's list, projected small | principal, own sessions only |
 | `POST` | `/sessions/summary` | The same, with the id lists in the body, since a long query string makes nginx drop the HTTP/2 connection | principal, own sessions only |
 | `GET` | `/sessions/validators` | Cheap check of which cached sessions changed | principal, own sessions only |

@@ -26,6 +26,10 @@ func (sessionEventsNotEnabled) WriteSessionStatus(string, *msg.Event) (int64, er
 	return 0, ErrSessionEventLogNotEnabled
 }
 
+func (sessionEventsNotEnabled) WriteSessionStatusKeepingUpdatedAt(string, *msg.Event) (int64, error) {
+	return 0, ErrSessionEventLogNotEnabled
+}
+
 func (sessionEventsNotEnabled) ReconcileSessions(...msg.SessionState) ([]store.ReconciledSession, error) {
 	return nil, ErrSessionEventLogNotEnabled
 }

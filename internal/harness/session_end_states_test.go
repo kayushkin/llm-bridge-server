@@ -325,7 +325,7 @@ func TestReasonsWrittenAreInTheVocabulary(t *testing.T) {
 	for _, reason := range []msg.SessionStateReason{
 		msg.ReasonTurnStarted, msg.ReasonToolCalled, msg.ReasonTurnComplete, msg.ReasonIdleReaped,
 		msg.ReasonTaskCompleted, msg.ReasonTaskFailed, msg.ReasonTaskCancelled, msg.ReasonParentProcessExited,
-		msg.ReasonSpawnFailed, msg.ReasonKilled, msg.ReasonStartupReconcile,
+		msg.ReasonSpawnFailed, msg.ReasonKilled, msg.ReasonStartupReconcile, msg.ReasonTaskEndRepairedFromParentLog,
 	} {
 		if !msg.ValidSessionStateReason(reason) {
 			t.Errorf("%s is written but not in msg.SessionStateReasons", reason)

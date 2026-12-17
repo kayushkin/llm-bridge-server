@@ -355,7 +355,9 @@ func (d *derivationState) forceState(next msg.SessionState, reason msg.SessionSt
 // left to close that turn, and was then recorded as error.
 //
 // It reads the reason, not endedByServer, so it holds for a derivation seeded
-// from the row after the process that ran the subagent has gone.
+// from the row after the process that ran the subagent has gone. An end the
+// repair read back from the parent's log (RepairSubagentEndsFromParentLogs) is
+// the parent's report too, written late, so it holds the same way.
 //
 // Call with d.mu held.
 func (d *derivationState) endedByParentTask() bool {
@@ -364,7 +366,8 @@ func (d *derivationState) endedByParentTask() bool {
 	}
 	return d.stateReason == msg.ReasonTaskCompleted ||
 		d.stateReason == msg.ReasonTaskFailed ||
-		d.stateReason == msg.ReasonTaskCancelled
+		d.stateReason == msg.ReasonTaskCancelled ||
+		d.stateReason == msg.ReasonTaskEndRepairedFromParentLog
 }
 
 // isSessionEndState reports whether s is one of the ends a forced state can

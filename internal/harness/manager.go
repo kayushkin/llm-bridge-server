@@ -1436,7 +1436,12 @@ func (m *Manager) broadcastDerived(bridgeID string, ev *msg.Event) error {
 			log.Printf("[harness] failed to store derived event: %v", storeErr)
 		}
 	}
-	stored := StoredEvent{Event: *ev, RowID: rowID}
+	m.sendToSubscribers(bridgeID, StoredEvent{Event: *ev, RowID: rowID})
+	return storeErr
+}
+
+// sendToSubscribers hands a stored event to every stream open on the session.
+func (m *Manager) sendToSubscribers(bridgeID string, stored StoredEvent) {
 	m.mu.RLock()
 	subs := make([]chan StoredEvent, len(m.subscribers[bridgeID]))
 	copy(subs, m.subscribers[bridgeID])
@@ -1448,7 +1453,6 @@ func (m *Manager) broadcastDerived(bridgeID string, ev *msg.Event) error {
 			// Drop on a full channel — replay path covers it.
 		}
 	}
-	return storeErr
 }
 
 // persistedSessionState reads the canonical sessions.state row for
