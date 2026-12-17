@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { HarnessView, JobView, PrincipalView, RunView, TaskView, View } from '@kayushkin/background-work-types'
+import { GroupRepositories, type HarnessView, type JobView, type PrincipalView, type RunView, type TaskView, type View } from '@kayushkin/background-work-types'
 import type { ServiceSetting } from '@kayushkin/llm-bridge-types'
 import type { Run } from '@kayushkin/scheduler-types'
 import { useBridgeConfig } from '../context'
 import { bridgePageAvailableWithoutShellFlags } from '../pageAvailability'
 import {
   ALWAYS_ON_TEXT, BACKGROUND_WORK_NOT_SERVED_TEXT, OPEN_TASKS_STORAGE_KEY, appliesAtRestartText,
-  backgroundWorkGroupLabel, backgroundWorkHasRunningRun, backgroundWorkSections, backgroundWorkSummary, fetchBackgroundWork,
+  backgroundWorkGroupLabel, backgroundWorkHasRunningRun, backgroundWorkSections, backgroundWorkSummary, deployedRevisionText, fetchBackgroundWork, matchingRepositoryUpdates,
   fetchNewestRun, groupIsPerHarness, harnessSubsectionsOf, harnessVersionState, heldUntil, installedVersionText,
   jobRunNowWrite, jobScheduleWrite, jobWritesUnavailableReason, lastRunText, modelRoleSwitchOptions, newestVersionText, noRunText,
   openTaskKeysStillListed, parseOpenTaskKeys, principalOptionsOf, relativeTimeText, roleSwitchWrite, rowSettingsOf,
@@ -66,6 +66,7 @@ export function BridgeBackgroundWork() {
   const [readError, setReadError] = useState<string | null>(null)
   const [reading, setReading] = useState(true)
   const [now, setNow] = useState(() => Date.now())
+  const [repositoryQuery, setRepositoryQuery] = useState('')
   const [openKeys, setOpenKeys] = useState<string[]>(storedOpenTaskKeys)
   const [hashKey, setHashKey] = useState<string | null>(() => taskKeyOfHash(currentHash()))
   const scrolledToHash = useRef<string | null>(null)
@@ -108,6 +109,7 @@ export function BridgeBackgroundWork() {
   useEffect(() => {
     if (!view || hashKey === null || scrolledToHash.current === hashKey) return
     if (!view.tasks.some(task => task.key === hashKey)) return
+    setRepositoryQuery('')
     scrolledToHash.current = hashKey
     setOpenKeys(open => withTaskOpen(open, hashKey, true))
     requestAnimationFrame(() => document.getElementById(taskAnchorId(hashKey))?.scrollIntoView({ block: 'start' }))
@@ -174,11 +176,20 @@ export function BridgeBackgroundWork() {
       {view && backgroundWorkSections(view).map(section => {
         const label = backgroundWorkGroupLabel(section.group)
         const perHarness = groupIsPerHarness(section.group)
-        const parts = harnessSubsectionsOf(section.tasks, view.harnesses ?? [])
+        const repositories = section.group === GroupRepositories
+        const tasks = repositories ? matchingRepositoryUpdates(section.tasks, repositoryQuery) : section.tasks
+        const parts = harnessSubsectionsOf(tasks, view.harnesses ?? [])
         return (
           <SettingsSection key={section.group} id={`background-work:${section.group}`} title={label ?? section.group}
             scope={perHarness ? 'harness' : 'global'} help={tasksSummary(section.tasks)}
             badges={label === null ? <span className="bh-flag bh-flag-warn" {...tooltip('The server sent a group this page has no name for; it is shown by its key.')}>unnamed group</span> : undefined}>
+            {repositories && (
+              <div className="bbw-line bbw-repository-filter">
+                <input type="search" aria-label="Filter repositories" placeholder="Filter repositories" value={repositoryQuery}
+                  onChange={event => setRepositoryQuery(event.target.value)} />
+                <span role="status">{tasks.length === 0 ? 'No matching repositories' : `${tasks.length} of ${section.tasks.length}`}</span>
+              </div>
+            )}
             {parts.groupWide.length > 0 && (
               <ul className="bbw-cards">
                 {parts.groupWide.map(task => <BackgroundWorkTaskCard key={task.key} {...cardProps(task)} />)}
@@ -287,6 +298,9 @@ export function BackgroundWorkTaskCard({ task, roles, now, send, principalChoice
           {problem && <span className="bbw-flag bbw-flag-problem" {...tooltip(problem)}>problem</span>}
           {held && <span className="bbw-flag bbw-flag-warn" {...tooltip(`Held until ${absoluteTimeText(held)}`)}>held</span>}
           {restart && <span className="bbw-flag bbw-flag-warn" {...tooltip(restart)}>at restart</span>}
+          {task.repository_id !== undefined && (
+            <span className="bbw-revision" {...tooltip(task.deployed_commit ?? null)}>{deployedRevisionText(task)}</span>
+          )}
           {lastRun
             ? (
               <span className={`bbw-run bbw-run-${jobRunTone(lastRun.status)}`} {...tooltip(lastRunTooltip(lastRun))}>

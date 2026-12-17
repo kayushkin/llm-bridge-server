@@ -19,6 +19,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
 	schedulerdb "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/db"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -50,10 +51,11 @@ type Harnesses interface {
 
 // Dependencies is everything the view reads.
 type Dependencies struct {
-	Registry  *backgroundwork.Registry
-	Jobs      Jobs
-	Scheduler Scheduler
-	Settings  Settings
+	Registry     *backgroundwork.Registry
+	Repositories *repos.Store
+	Jobs         Jobs
+	Scheduler    Scheduler
+	Settings     Settings
 	// Harnesses describes the harnesses the registry's tasks name.
 	Harnesses Harnesses
 	// TaskPrincipals answers the principal each task acts as, by task key
@@ -154,14 +156,15 @@ func (routes *Routes) View(ctx context.Context) (backgroundwork.View, error) {
 
 // viewSources is what View reads once, before it describes any task.
 type viewSources struct {
-	jobs                 []schedulerdb.Job
-	jobByTask            map[string]schedulerdb.Job
-	latestRunByJob       map[int64]schedulerdb.RunHeader
-	described            map[string]msg.ServiceSetting
-	taskPrincipals       map[string]store.BackgroundWorkPrincipal
-	servicePrincipalByID map[string]*principals.Principal
-	principalChoices     []backgroundwork.PrincipalView
-	now                  time.Time
+	jobs                       []schedulerdb.Job
+	jobByTask                  map[string]schedulerdb.Job
+	latestRunByJob             map[int64]schedulerdb.RunHeader
+	deployedCommitByRepository map[int64]string
+	described                  map[string]msg.ServiceSetting
+	taskPrincipals             map[string]store.BackgroundWorkPrincipal
+	servicePrincipalByID       map[string]*principals.Principal
+	principalChoices           []backgroundwork.PrincipalView
+	now                        time.Time
 }
 
 // readViewSources reads the scheduler's jobs and newest runs, the settings,
@@ -194,6 +197,16 @@ func (routes *Routes) readViewSources(ctx context.Context) (viewSources, error) 
 		principalChoices:     []backgroundwork.PrincipalView{},
 		now:                  routes.dependencies.Now(),
 	}
+	if routes.dependencies.Repositories != nil {
+		latest, err := routes.dependencies.Repositories.LatestDeployments()
+		if err != nil {
+			return viewSources{}, fmt.Errorf("reading repository deployments: %w", err)
+		}
+		sources.deployedCommitByRepository = make(map[int64]string, len(latest))
+		for _, deployment := range latest {
+			sources.deployedCommitByRepository[deployment.RepoID] = deployment.CommitSHA
+		}
+	}
 	for _, job := range jobs {
 		if job.BuiltinTask != "" {
 			sources.jobByTask[job.BuiltinTask] = job
@@ -220,6 +233,8 @@ func (routes *Routes) taskView(task backgroundwork.Task, sources viewSources) (b
 		Description:       task.Description,
 		Group:             task.Group,
 		Harness:           task.Harness,
+		RepositoryID:      task.RepositoryID,
+		DeployedCommit:    sources.deployedCommitByRepository[task.RepositoryID],
 		Kind:              task.Kind,
 		SwitchedBy:        task.SwitchedBy,
 		EnabledSettingKey: task.EnabledSettingKey,

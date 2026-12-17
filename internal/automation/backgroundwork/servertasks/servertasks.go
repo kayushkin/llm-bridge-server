@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/repositorytasks"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgresdumps"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -43,6 +45,8 @@ type Dependencies struct {
 	// the watcher of sessions run outside the bridge, and each harness's
 	// switch and updater.
 	HarnessTasks []backgroundwork.Task
+	// Repositories is absent on servers without the repository module.
+	Repositories *repos.Store
 }
 
 // postgresDumpTimeout bounds one dump or restore check. A restore check
@@ -61,6 +65,13 @@ func NewRegistry(dependencies Dependencies) (*backgroundwork.Registry, error) {
 	tasks = append(tasks, continuousTasks(dependencies)...)
 	tasks = append(tasks, dependencies.HarnessTasks...)
 	tasks = append(tasks, orchestratorTasks(dependencies)...)
+	if dependencies.Repositories != nil {
+		updates, err := repositorytasks.Tasks(dependencies.Repositories)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, updates...)
+	}
 	registry, err := backgroundwork.NewRegistry(tasks...)
 	if err != nil {
 		return nil, err

@@ -2566,6 +2566,11 @@ function backgroundWorkChecks() {
   const row = (task, overrides = {}) => card(task, overrides, true)
   const switchOf = html => /<input type="checkbox" role="switch"[^>]*>/.exec(html)?.[0] ?? ''
 
+  const repository = { ...TIDY_SESSIONS, key: 'repository_update_7', group: 'repositories', repository_id: 7, title: 'Update example', deployed_commit: 'abcdef123456' }
+  const repositoryCard = card(repository)
+  check('a repository card shows its deployed revision, switch and run control',
+    repositoryCard.includes('Deployed abcdef123') && repositoryCard.includes('>Run now<') && switchOf(repositoryCard) !== '' &&
+    card({ ...repository, deployed_commit: undefined }, {}, false).includes('No deploy recorded'), repositoryCard)
   const closed = card(UPDATE_CLAUDE_CODE, {}, false)
   check('a closed card shows its title, its newest run and its switch, and nothing of its body',
     closed.includes('aria-expanded="false"') && closed.includes('>Update Claude Code<') && closed.includes('success 7h ago') &&

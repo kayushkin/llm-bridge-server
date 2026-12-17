@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,6 +26,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/eventtriggers"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
+	"github.com/kayushkin/llm-bridge-server/internal/repositories/gitactivity"
+	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store/storetest"
@@ -141,12 +144,13 @@ func (boot *schedulerBoot) backgroundWork(t *testing.T) backgroundworkroutes.Dep
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := servertasks.NewRegistry(servertasks.Dependencies{Settings: boot.cfg.Settings,
+	repositories := boot.server.RepositoriesForBackgroundWork()
+	registry, err := servertasks.NewRegistry(servertasks.Dependencies{Settings: boot.cfg.Settings, Repositories: repositories,
 		HTTPClientToThisServer: boot.server.HTTPClientToThisServer, PostgresURL: boot.url, HarnessTasks: harnessTasks.Tasks()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return backgroundworkroutes.Dependencies{Registry: registry, Harnesses: harnessTasks, TaskPrincipals: boot.bridgeStore.BackgroundWorkPrincipals,
+	return backgroundworkroutes.Dependencies{Registry: registry, Repositories: repositories, Harnesses: harnessTasks, TaskPrincipals: boot.bridgeStore.BackgroundWorkPrincipals,
 		ServicePrincipals: func(context.Context) ([]*principals.Principal, error) { return nil, nil }}
 }
 
@@ -535,4 +539,54 @@ func TestTheSchedulerBootsAgainAfterItsCloseFunctionRuns(t *testing.T) {
 	if err := boot.boot(t); err != nil {
 		t.Fatalf("second boot after close = %v", err)
 	}
+}
+
+func TestBackgroundWorkDescribesAnOptInRepositoryUpdaterAndItsDeployment(t *testing.T) {
+	boot := newSchedulerBoot(t, runsOn(nil))
+	repoModule, err := repos.Module()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphModule, err := gitactivity.Module()
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := postgrestest.NewDatabase(t, repoModule, graphModule)
+	repositories := repos.New(database.Open(repoModule))
+	if err := boot.server.EnableRepositories(repositories, nil, "no sync", gitactivity.New(database.Open(graphModule))); err != nil {
+		t.Fatal(err)
+	}
+	repository := repos.Repo{Name: "example", Path: t.TempDir(), GitRemote: "https://example.invalid/repo.git"}
+	if err := os.WriteFile(filepath.Join(repository.Path, "deploy.sh"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repositories.UpsertRepo(&repository); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repositories.SetProvenance(repository.ID, repos.ProvenanceOurs); err != nil {
+		t.Fatal(err)
+	}
+	if err := boot.boot(t); err != nil {
+		t.Fatal(err)
+	}
+	// Read the ledger at request time, even before the updater has run.
+	revision := strings.Repeat("a", 40)
+	if err := repositories.RecordDeployment(repository.ID, &repos.Deployment{CommitSHA: revision, DefaultBranch: "trunk", SourcePath: repository.Path}); err != nil {
+		t.Fatal(err)
+	}
+	response := boot.request(t, http.MethodGet, "/background-work", "")
+	var view backgroundwork.View
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range view.Tasks {
+		if task.RepositoryID != repository.ID {
+			continue
+		}
+		if task.Enabled || task.Group != backgroundwork.GroupRepositories || task.Job == nil || task.DeployedCommit != revision || task.LastRun != nil || task.Problem != "" {
+			t.Fatalf("wrong repository card: %+v", task)
+		}
+		return
+	}
+	t.Fatalf("missing repository update, HTTP %d", response.Code)
 }

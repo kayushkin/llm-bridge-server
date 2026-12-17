@@ -84,7 +84,8 @@ not declare, or a switch that is not a boolean (`setting`) or a model role
 |---|---|
 | `Key` | Stable snake_case id, the job's `builtin_task`. Rename only with `FormerKeys`. |
 | `Title`, `Description` | What the page shows. The description says what the task changes and what switching it off stops. |
-| `Group` | The page's section: `sessions`, `models`, `projects_and_work`, `upkeep`, `records`, `harnesses`. |
+| `Group` | The page's section: `sessions`, `models`, `projects_and_work`, `upkeep`, `records`, `harnesses`, `repositories`. |
+| `RepositoryID` | The ID in the repository store, required for the `repositories` group. |
 | `Harness` | Optional, `harnesses` group only: the harness whose part of the group shows the task. |
 | `ActsAsPrincipal` | The task's runs act as a service principal of their own (*Worker programs*), which the view reports and a person can change. |
 | `FormerKeys` | Scheduled only: keys the task had before a rename. At start, while no job names `Key`, a built-in job naming one of them becomes the task's job, keeping its id, schedule, switch, hold and runs. No two tasks may share a former key. |
@@ -138,6 +139,34 @@ Beside the tasks the view answers:
 
 Writes go to the routes that own each record: the scheduler's for a job,
 `PUT /settings/{key}` for a setting. This route writes nothing.
+
+## Repository updates
+
+At start, `repositorytasks` lists live repositories that the repository store
+marks `ours`, with a local home, an absolute path, a registered remote and
+a `deploy.sh`. Each gets a job keyed by `repository_update_<repository ID>`.
+New jobs start off, with daily schedules five minutes apart from 05:00 in
+the scheduler's time zone. A rename keeps the job, schedule and history.
+If the repository no longer qualifies at startup, the server switches off
+the job and keeps its history. The page filters by name. Each card carries `repository_id` and, when the
+ledger has a deployment, its latest `deployed_commit`. Reading the page
+does not contact the remote.
+
+**Run now** works even with the schedule off. It can restart services.
+The job rechecks ownership, retirement, location and origin. It asks origin
+which branch is the default, fetches that branch, checks that the commit
+contains a regular executable `deploy.sh` and fast-forwards only a clean
+main clone on that branch. It refuses untracked files and local commits.
+It never resets a checkout, stashes changes or switches branches.
+
+The job skips deployment only when the latest deployment already names
+that commit. A failed deploy therefore retries on the next run even after
+a successful pull. The job runs the checkout's `./deploy.sh` in a login
+shell with the scheduler's process and secret handling. The script runs
+the shared deploy gate. For a detached deploy, including this server's,
+a successful run means the script accepted the request. Check the deployed
+revision after the restart. The run output distinguishes a handoff from a
+deploy the ledger already confirms.
 
 ## Harnesses
 

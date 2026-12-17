@@ -82,6 +82,15 @@ type repoRegistry interface {
 	GetRepo(id int64) (*repos.Repo, error)
 }
 
+// RepositoriesForBackgroundWork supplies the updater jobs and the deploy
+// ledger on their cards. A server without the module has no such jobs.
+func (s *Server) RepositoriesForBackgroundWork() *repos.Store {
+	if stores := s.repositories.Load(); stores != nil {
+		return stores.repos
+	}
+	return nil
+}
+
 // EnableRepositories serves repo-store and work-graph-store from their
 // modules. syncer is nil when this server cannot run gh, and then
 // POST /repos/repos/{id}/pull-requests/sync answers 503 with

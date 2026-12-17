@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TaskView } from '@kayushkin/background-work-types'
 import {
   ALWAYS_ON_TEXT, APPLIES_AT_RESTART_TEXT, appliesAtRestartText, backgroundWorkGroupLabel, backgroundWorkHasRunningRun,
-  backgroundWorkSections, backgroundWorkSummary, backgroundWorkURL, compareReleases, fetchBackgroundWork, fetchNewestRun,
+  backgroundWorkSections, backgroundWorkSummary, backgroundWorkURL, compareReleases, deployedRevisionText, matchingRepositoryUpdates, fetchBackgroundWork, fetchNewestRun,
   groupIsPerHarness, harnessSubsectionsOf, harnessVersionState, heldUntil, installedVersionText, jobEnabledWrite, jobRunNowWrite,
   jobScheduleWrite, jobWritesUnavailableReason, lastRunText, modelRoleSwitchOptions, newestRunURL, newestVersionText, noRunText,
   openTaskKeysStillListed, parseOpenTaskKeys, principalLabel, principalOptionsOf, refusalText, relativeTimeText, roleSwitchWrite,
@@ -50,8 +50,21 @@ describe('sections', () => {
     expect(backgroundWorkGroupLabel('upkeep')).toBe('Upkeep')
     expect(backgroundWorkGroupLabel('records')).toBe('Records')
     expect(backgroundWorkGroupLabel('harnesses')).toBe('Harnesses')
+    expect(backgroundWorkGroupLabel('repositories')).toBe('Repository updates')
     expect(backgroundWorkGroupLabel(NEW_GROUP_TASK.group)).toBeNull()
     expect(backgroundWorkGroupLabel('toString')).toBeNull()
+  })
+
+  it('filters repository cards by name and distinguishes a missing deploy from a known commit', () => {
+    const tasks = [
+      { ...UPDATE_CODEX, group: 'repositories', repository_id: 7, title: 'Update server', deployed_commit: 'abcdef123456' },
+      { ...UPDATE_CODEX, group: 'repositories', repository_id: 9, title: 'Update client' },
+    ]
+    expect(matchingRepositoryUpdates(tasks, ' SerVER ')).toEqual([tasks[0]])
+    expect(matchingRepositoryUpdates(tasks, 'other')).toEqual([])
+    expect(matchingRepositoryUpdates(tasks, '')).toEqual(tasks)
+    expect(deployedRevisionText(tasks[0])).toBe('Deployed abcdef123')
+    expect(deployedRevisionText(tasks[1])).toBe('No deploy recorded')
   })
 
   it('counts the tasks, those on, and those with a problem', () => {

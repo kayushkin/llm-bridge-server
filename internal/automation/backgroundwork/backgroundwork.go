@@ -47,6 +47,7 @@ const (
 	GroupProjectsAndWork Group = "projects_and_work"
 	GroupUpkeep          Group = "upkeep"
 	GroupRecords         Group = "records"
+	GroupRepositories    Group = "repositories"
 	// GroupHarnesses holds the work the server does for each harness — its
 	// updater and the sync of its session files — under a section per
 	// harness (Task.Harness), and the work of the whole group, which names no
@@ -64,6 +65,8 @@ type Task struct {
 	// Harness is the harness whose section of GroupHarnesses shows the task,
 	// or empty for a task of no one harness.
 	Harness msg.Harness
+	// RepositoryID identifies the repo whose default branch this job updates.
+	RepositoryID int64
 	// ActsAsPrincipal says the task's runs act as a service principal of its
 	// own (the worker programs), which the view reports and a person can
 	// change with PUT /background-work/tasks/{key}/principal.
@@ -137,6 +140,9 @@ func (registry *Registry) add(task Task) error {
 	}
 	if task.Harness != "" && task.Group != GroupHarnesses {
 		return fmt.Errorf("background work: task %q names harness %s, so it belongs in group %s, not %s", task.Key, task.Harness, GroupHarnesses, task.Group)
+	}
+	if (task.Group == GroupRepositories) != (task.RepositoryID > 0) {
+		return fmt.Errorf("background work: only repository tasks must name a repository ID, check %q", task.Key)
 	}
 	if err := registry.checkFormerKeys(task); err != nil {
 		return err
@@ -286,6 +292,8 @@ type TaskView struct {
 	LastRun           *RunView             `json:"last_run,omitempty"`
 	Settings          []msg.ServiceSetting `json:"settings"`
 	Problem           string               `json:"problem,omitempty"`
+	RepositoryID      int64                `json:"repository_id,omitempty"`
+	DeployedCommit    string               `json:"deployed_commit,omitempty"`
 	// ActsAsPrincipal says the task's runs act as a service principal, which
 	// PUT /background-work/tasks/{key}/principal changes. Principal is the one
 	// recorded, absent until the task's first run makes one.

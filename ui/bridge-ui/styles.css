@@ -7497,6 +7497,9 @@
 .bbw-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
 .bbw-summary { font-size: 0.85em; color: var(--text-muted); }
 .bbw-toolbar-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.bbw-revision { color: var(--text-muted); white-space: nowrap; padding-right: 8px; border-right: 1px solid var(--border); }
+.bbw-repository-filter { margin-bottom: 10px; color: var(--text-muted); }
+.bbw-repository-filter input { font: inherit; min-width: 0; max-width: 100%; padding: 6px 10px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
 .bbw-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 
 .bbw-card { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); min-width: 0; }
@@ -7524,7 +7527,7 @@
   .bbw-card-head { flex-wrap: wrap; }
   .bbw-card-toggle { flex-basis: 100%; }
   .bbw-card-title { white-space: normal; }
-  .bbw-card-facts { margin-left: 28px; }
+  .bbw-card-facts { margin-left: 28px; flex: 1 1 0; min-width: 0; flex-wrap: wrap; }
   .bbw-card-body { padding-left: 14px; }
 }
 

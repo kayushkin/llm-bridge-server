@@ -10,7 +10,7 @@
 // `components/BridgeBackgroundWork.tsx` draws the page.
 
 import {
-  GroupHarnesses, GroupModels, GroupProjectsAndWork, GroupRecords, GroupSessions, GroupUpkeep,
+  GroupHarnesses, GroupModels, GroupProjectsAndWork, GroupRecords, GroupRepositories, GroupSessions, GroupUpkeep,
   KindContinuous, KindScheduled,
   SwitchedByModelRole, SwitchedByNothing, SwitchedBySchedulerJob, SwitchedBySetting,
   type Group, type HarnessView, type JobView, type PrincipalView, type RunView, type TaskView, type View,
@@ -62,6 +62,17 @@ const GROUP_LABELS: Readonly<Record<Group, string>> = {
   [GroupUpkeep]: 'Upkeep',
   [GroupRecords]: 'Records',
   [GroupHarnesses]: 'Harnesses',
+  [GroupRepositories]: 'Repository updates',
+}
+
+/** Repository cards use the same schedule and switch as other jobs. */
+export function matchingRepositoryUpdates(tasks: TaskView[], query: string): TaskView[] {
+  const term = query.trim().toLowerCase()
+  return term ? tasks.filter(task => task.title.toLowerCase().includes(term)) : tasks
+}
+
+export function deployedRevisionText(task: TaskView): string {
+  return task.deployed_commit ? `Deployed ${task.deployed_commit.slice(0, 9)}` : 'No deploy recorded'
 }
 
 /** Whether a group holds work done for each harness, which the settings

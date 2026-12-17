@@ -335,7 +335,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
+	repositories := srv.RepositoriesForBackgroundWork()
 	backgroundWork, err := servertasks.NewRegistry(servertasks.Dependencies{
+		Repositories:           repositories,
 		Settings:               cfg.Settings,
 		HTTPClientToThisServer: srv.HTTPClientToThisServer,
 		PostgresURL:            cfg.PostgresURL,
@@ -351,6 +353,7 @@ func main() {
 	// decides a rule while its stored switch is off.
 	closeAutomation, err := enableAutomation(context.Background(), cfg, srv, backgroundworkroutes.Dependencies{
 		Registry:          backgroundWork,
+		Repositories:      repositories,
 		Harnesses:         harnessTasks,
 		TaskPrincipals:    st.BackgroundWorkPrincipals,
 		ServicePrincipals: principalsThatHoldServicePrincipalTokens(accessStores.Principals),

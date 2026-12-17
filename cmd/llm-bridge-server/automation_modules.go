@@ -16,6 +16,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/backgroundworkroutes"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/backgroundwork/repositorytasks"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/rules"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/api"
 	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
@@ -219,6 +220,9 @@ func enableScheduler(ctx context.Context, cfg *config.Config, srv *server.Server
 	// Every scheduled task gets its built-in job before the first tick.
 	scheduler.SetBuiltinTasks(backgroundWork.Registry)
 	if err := scheduler.EnsureBuiltinJobs(); err != nil {
+		return fail(err)
+	}
+	if err := repositorytasks.ReconcileJobs(store, backgroundWork.Registry); err != nil {
 		return fail(err)
 	}
 	if err := scheduler.Start(); err != nil {
