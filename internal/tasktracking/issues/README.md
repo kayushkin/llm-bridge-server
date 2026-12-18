@@ -169,7 +169,7 @@ the unit or a drop-in, and takes effect on restart.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/boards` | `?include_archived=true` to include archived boards |
+| `GET` | `/boards` | Use `include_archived=true` to include archived boards and `tickets_only=true` to keep only boards with at least one ticket whose card still exists. |
 | `POST` | `/boards` | `{"name":…,"description":…}`; `name` required |
 | `GET` | `/boards/{id}` | |
 | `PATCH` | `/boards/{id}` | Any of `name`, `description`, `archived`, `business_hours`, `default_principal_id`, `default_agent_id`, `default_instance_id`, `default_bundle_id`, `classifier`, `assignment_pool`, `organization_id` — see [Board settings](#board-settings). `taxonomy` is refused here with a 400: see [Board classification](#board-classification) |
@@ -311,6 +311,7 @@ A card is a noteboard item plus a placement. Board-scoped operations:
 | `GET` | `/boards/{id}/access` | What the caller of this request may do on the board: `{"principal_id":…,"unrestricted":…,"relations":["can_view","can_edit"]}`. `relations` is every relation that holds, weakest first, with the inclusion rule already applied — ask whether the one you need is in it. Needs `can_view`; **404** otherwise |
 | `GET` | `/boards/{id}/cards` | The assembled board: columns, each with its cards in order, plus `orphans`. Each card carries its shared `work_state` and `work_state_source` — see [Shared work states](#shared-work-states). `?limit=` caps **each column**; `?assignee=`, `?unassigned=`, `?tickets_only=`, `?requester=`, `?channel=`, `?tag=`, `?priority=`, `?status=`, `?due_before=` keep matching cards and `?sort=` orders each column — see [Filtering a board](#filtering-a-board) |
 | `GET` | `/boards/{id}/card-page` | One global page across columns; required `limit`, optional `offset`. Returns board/column metadata, complete page cards and exact matching `total`. Same board view grants as `/cards` |
+| `GET` | `/boards/{id}/ticket-overview` | Requires `can_view` and a [ticket window](#ticket-overview). Returns ticket summaries, columns, classification taxonomy and priority levels. Send the response ETag as `If-None-Match` for a bodyless 304 when unchanged. |
 | `POST` | `/boards/{id}/cards` | Creates the noteboard item **and** places it; `title` and `column_id` required |
 | `PUT` | `/boards/{id}/cards/{cardID}` | Attaches an *existing* noteboard item; 404 if that item does not exist |
 | `DELETE` | `/boards/{id}/cards/{cardID}` | Detaches from this board only; the item survives |
@@ -1776,6 +1777,24 @@ assignments, so a board of thousands of cards is not thousands of reads.
 Reading a ticket needs `can_view` on a board the card sits on and writing one
 needs `can_edit` on every board it sits on — the same rule as any other card
 write.
+
+### Ticket overview
+
+`GET /boards/{id}/ticket-overview` orders tickets by the card's last update,
+newest first. The required `window` selects which tickets to include.
+
+- `week_open` includes every ticket whose card was created in the last seven
+  days. Of the 200 most recently updated older open cards with tickets, it
+  also includes those updated in that period or with a current email link.
+- `open` includes up to 750 tickets outside resolved and closed columns,
+  including columns without a lifecycle state.
+- `resolved` includes up to 750 tickets in resolved columns.
+- `all` includes up to 750 tickets across all columns.
+
+`last_email_at` gives the latest sent or received time for a current email
+link. It counts events for this board or the whole card, skips events that
+a correction replaced and stays absent when no event matches.
+`shared_email_refs` lists email links that appear on multiple returned tickets.
 
 ## Who may see which board
 

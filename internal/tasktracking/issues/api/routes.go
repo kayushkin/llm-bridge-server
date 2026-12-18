@@ -79,6 +79,7 @@ func (a *API) routes() http.Handler {
 	handle("DELETE /boards/{board}", onBoard(administer), a.deleteBoard)
 	handle("GET /boards/{board}/access", onBoard(view), a.boardCallerAccess)
 	handle("GET /boards/{board}/card-page", onBoard(view), a.boardCardPage)
+	handle("GET /boards/{board}/ticket-overview", onBoard(view), a.ticketOverview)
 	handle("GET /boards/{board}/columns", onBoard(view), a.listColumns)
 	handle("POST /boards/{board}/columns", onBoard(administer), a.createColumn)
 	handle("POST /boards/{board}/columns/reorder", onBoard(administer), a.reorderColumns)

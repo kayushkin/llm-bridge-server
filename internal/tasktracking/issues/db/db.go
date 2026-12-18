@@ -55,10 +55,14 @@ func (s *Store) CreateBoard(req *model.CreateBoardRequest) (*model.Board, error)
 	return b, nil
 }
 
-func (s *Store) ListBoards(includeArchived bool) ([]*model.Board, error) {
-	q := `SELECT ` + boardColumns + ` FROM boards`
+func (s *Store) ListMatchingBoards(includeArchived, ticketsOnly bool) ([]*model.Board, error) {
+	q := `SELECT ` + boardColumns + ` FROM boards WHERE true`
 	if !includeArchived {
-		q += ` WHERE archived = 0`
+		q += ` AND archived = 0`
+	}
+	if ticketsOnly {
+		q += ` AND EXISTS (SELECT 1 FROM placements p JOIN tickets USING (card_id)
+			JOIN items i ON i.id = p.card_id WHERE p.board_id = boards.id AND i.deleted_at IS NULL)`
 	}
 	q += ` ORDER BY created_at DESC`
 	rows, err := s.db.Query(q)
@@ -67,6 +71,9 @@ func (s *Store) ListBoards(includeArchived bool) ([]*model.Board, error) {
 	}
 	defer rows.Close()
 	var out []*model.Board
+	if ticketsOnly {
+		out = []*model.Board{}
+	}
 	for rows.Next() {
 		b, err := scanBoard(rows)
 		if err != nil {

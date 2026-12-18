@@ -550,6 +550,30 @@ type BoardCardPage struct {
 	Offset         int             `json:"offset"`
 }
 
+// TicketOverview contains only the fields used to display and filter the inbox.
+type TicketOverview struct {
+	BoardID        string                      `json:"board_id"`
+	Taxonomy       *msg.ClassificationTaxonomy `json:"taxonomy,omitempty"`
+	Columns        []*Column                   `json:"columns" tstype:"Column[],required"`
+	PriorityLadder *PriorityLadder             `json:"priority_ladder,omitempty"`
+	Tickets        []TicketOverviewRow         `json:"tickets"`
+}
+
+type TicketOverviewRow struct {
+	CardID          string                `json:"card_id"`
+	ColumnID        string                `json:"column_id"`
+	Title           string                `json:"title"`
+	Priority        int                   `json:"priority"`
+	Tags            []string              `json:"tags"`
+	CreatedAt       time.Time             `json:"created_at"`
+	UpdatedAt       time.Time             `json:"updated_at"`
+	LastEmailAt     *time.Time            `json:"last_email_at,omitempty"`
+	AssigneeIDs     []string              `json:"assignee_ids,omitempty"`
+	ProjectIDs      []string              `json:"project_ids,omitempty"`
+	SharedEmailRefs []string              `json:"shared_email_refs,omitempty"`
+	Labels          []ClassificationLabel `json:"labels,omitempty"`
+}
+
 type ColumnView struct {
 	Column *Column    `json:"column" tstype:"Column,required"`
 	Cards  []CardView `json:"cards"`

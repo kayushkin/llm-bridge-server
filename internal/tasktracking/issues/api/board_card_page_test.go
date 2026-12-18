@@ -73,3 +73,42 @@ func TestGlobalBoardPageRequiresBoardViewAccess(t *testing.T) {
 	mustStatus(t, requestAs(t, h, asPrincipal(bob), "GET", "/boards/"+f.supportBoardID+"/card-page?limit=25", nil), 404, "ungranted board")
 	mustStatus(t, requestAs(t, h, nil, "GET", "/boards/"+f.financeBoardID+"/card-page?limit=25", nil), 401, "anonymous board")
 }
+
+func TestTicketOverviewChecksBoardAccessBeforeRevision(t *testing.T) {
+	h, grants, _ := setupWithPrincipalEnforcement(t)
+	f := buildTwoBoards(t, h, grants)
+	path := "/boards/" + f.financeBoardID + "/ticket-overview?window=open"
+	headers := asPrincipal(bob)
+	first := requestAs(t, h, headers, "GET", path, nil)
+	mustStatus(t, first, 200, "granted board")
+	tag := first.Header().Get("ETag")
+	if tag == "" {
+		t.Fatal("missing overview revision")
+	}
+	for _, condition := range []string{tag, `"older", W/` + tag, "*"} {
+		headers["If-None-Match"] = condition
+		unchanged := requestAs(t, h, headers, "GET", path, nil)
+		mustStatus(t, unchanged, 304, "unchanged overview")
+		if unchanged.Body.Len() != 0 || unchanged.Header().Get("ETag") != tag {
+			t.Fatalf("expected the same ETag and no body for %s", condition)
+		}
+	}
+	headers["If-None-Match"] = tag
+	mustStatus(t, requestAs(t, h, headers, "GET", "/boards/"+f.supportBoardID+"/ticket-overview?window=open", nil), 404, "ungranted board")
+	mustStatus(t, requestAs(t, h, nil, "GET", path, nil), 401, "anonymous")
+	mustStatus(t, requestAs(t, h, headers, "GET", path+"x", nil), 400, "unknown window")
+	mkLifecycleColumn(t, h, f.financeBoardID, "Another", model.TicketLifecycleNew)
+	mustStatus(t, requestAs(t, h, headers, "GET", path, nil), 200, "changed columns")
+}
+
+func TestTicketOverviewEmptyBoardReturnsArrays(t *testing.T) {
+	h, _, cleanup := setup(t)
+	defer cleanup()
+	boardID := mkBoard(t, h, "Empty")
+	response := do(t, h, "GET", "/boards/"+boardID+"/ticket-overview?window=all", nil)
+	var overview model.TicketOverview
+	decodeSuccessfulResponse(t, response, &overview)
+	if overview.BoardID != boardID || overview.Columns == nil || overview.Tickets == nil {
+		t.Fatalf("expected the board ID and two arrays, got %s", response.Body.String())
+	}
+}

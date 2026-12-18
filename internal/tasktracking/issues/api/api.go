@@ -90,7 +90,7 @@ func cors(h http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Expose-Headers", "ETag")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-None-Match")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(204)
 			return
@@ -147,7 +147,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listBoards(w http.ResponseWriter, r *http.Request) {
 	includeArchived := r.URL.Query().Get("include_archived") == "true"
-	boards, err := a.store.ListBoards(includeArchived)
+	boards, err := a.store.ListMatchingBoards(includeArchived, r.URL.Query().Get("tickets_only") == "true")
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
