@@ -243,12 +243,30 @@ export class ApiClient {
     return (await res.json()) as T;
   }
 
-  private async postJSON<T>(path: string, body?: unknown): Promise<T> {
-    const res = await this.doFetch(`${this.basePath}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+  private async postJSON<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const operation = path === '/sessions' ? 'create session' : path.match(/\/(send|interrupt|validators)$/)?.[1];
+    const started = performance.now();
+    // A queued send can still arrive. Report the wait without retrying or aborting it.
+    const warning = operation && setTimeout(() => {
+      console.warn(`chat-core: ${operation} still waiting for response headers after 5s`);
+    }, 5000);
+    let res: Response;
+    try {
+      res = await this.doFetch(`${this.basePath}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      });
+    } finally {
+      if (warning) clearTimeout(warning);
+    }
+    const elapsed = Math.round(performance.now() - started);
+    if (operation && elapsed >= 1000) {
+      console.warn(`chat-core: ${operation} headers after ${elapsed}ms`, {
+        status: res.status, serverTiming: res.headers.get('Server-Timing'),
+      });
+    }
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new ApiError({
@@ -259,7 +277,8 @@ export class ApiClient {
         path,
       });
     }
-    return (await res.json().catch(() => ({}))) as T;
+    if (res.status === 204) return {} as T;
+    return (await res.json()) as T;
   }
 
   private async putJSON<T>(path: string, body?: unknown): Promise<T> {
@@ -468,9 +487,9 @@ export class ApiClient {
    *  getSummary's id lookups first). This endpoint emits no ETag, so unlike
    *  getSummary there is no conditional-GET ride to preserve and no reason to
    *  keep a GET path beside it. */
-  getValidators(ids: string[]): Promise<ValidatorsResponse> {
+  getValidators(ids: string[], signal?: AbortSignal): Promise<ValidatorsResponse> {
     if (ids.length === 0) return Promise.resolve({});
-    return this.postJSON<ValidatorsResponse>('/sessions/validators', { ids });
+    return this.postJSON<ValidatorsResponse>('/sessions/validators', { ids }, signal);
   }
 
   /** The server's own default turn count for the bounded shape, mirrored here
@@ -489,8 +508,8 @@ export class ApiClient {
    * `MessagesResponse` at all, and `resp.model` would read as undefined with
    * no error anywhere. There is no case where this client wants that shape.
    */
-  getMessages(id: string, opts?: { limit?: number; before?: string | number }): Promise<MessagesResponse> {
-    return this.getJSON<MessagesResponse>(`/sessions/${id}/messages?${readingPageQuery(opts)}`);
+  getMessages(id: string, opts?: { limit?: number; before?: string | number; signal?: AbortSignal }): Promise<MessagesResponse> {
+    return this.getJSON<MessagesResponse>(`/sessions/${id}/messages?${readingPageQuery(opts)}`, { signal: opts?.signal });
   }
 
   /** One entry of the reading page with its tool input and output in full — what a

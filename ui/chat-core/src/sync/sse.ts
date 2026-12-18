@@ -62,7 +62,7 @@ export async function* connectSessionSSE(
   const headers: Record<string, string> = { Accept: 'text/event-stream' };
   if (lastEventId) headers['Last-Event-ID'] = lastEventId;
 
-  const res = await fetchFn(`${basePath}/sessions/${sessionId}/events`, { headers, signal });
+  const res = await fetchFn(`${basePath}/sessions/${sessionId}/events`, { headers, signal, cache: 'no-store' });
   if (!res.ok) throw new Error(`SSE connect failed: ${res.status} ${res.statusText}`);
   if (!res.body) throw new Error('No response body');
 
@@ -115,7 +115,7 @@ export async function* connectListSSE(
 ): AsyncGenerator<SessionListFrame & { summary?: SessionSummary; id?: string }> {
   const headers: Record<string, string> = { Accept: 'text/event-stream' };
   if (lastEventId) headers['Last-Event-ID'] = lastEventId;
-  const res = await fetchFn(`${basePath}/session-events`, { headers, signal });
+  const res = await fetchFn(`${basePath}/session-events`, { headers, signal, cache: 'no-store' });
   if (!res.ok) throw new Error(`list SSE connect failed: ${res.status} ${res.statusText}`);
   if (!res.body) throw new Error('No response body');
 

@@ -1,4 +1,4 @@
-import type { ApiClient } from '../net/ApiClient.js';
+import { ApiError, type ApiClient } from '../net/ApiClient.js';
 import type { SessionCache } from '../cache/SessionCache.js';
 import { DEFAULT_LIST_CACHE_LIMIT, enforceCacheBound } from '../cache/evict.js';
 import type { ChatStoreApi } from '../store/ChatStore.js';
@@ -55,6 +55,7 @@ export class SyncEngine {
   private listAbort: AbortController | null = null;
   private activeAbort: AbortController | null = null;
   private activeStreamId: string | null = null;
+  private validatorRefresh: { controller: AbortController; done: Promise<void> } | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   /** Whether the list stream has ever said hello. Distinguishes the first connect
    *  (boot already read the folders) from a reconnect (they may have changed under
@@ -114,6 +115,7 @@ export class SyncEngine {
 
   stop(): void {
     this.running = false;
+    this.cancelValidatorRefresh();
     this.listAbort?.abort();
     this.activeAbort?.abort();
     this.listAbort = null;
@@ -241,6 +243,7 @@ export class SyncEngine {
 
   private attachActive(sessionId: string | null): void {
     if (this.activeStreamId === sessionId) return;
+    this.cancelValidatorRefresh();
     this.activeAbort?.abort();
     this.activeAbort = null;
     this.activeStreamId = sessionId;
@@ -374,7 +377,7 @@ export class SyncEngine {
 
   async sweepValidators(): Promise<void> {
     try {
-      await this.repairChangedValidators();
+      await this.refreshValidators(this.cachedSessionIds());
     } finally {
       // The bound is local housekeeping, not part of the validator work, so it
       // runs on a tick that found nothing cached and on a tick whose network read
@@ -388,16 +391,14 @@ export class SyncEngine {
     }
   }
 
-  /** Compare each cached session's validator against the server's and repair the
-   *  ones that both changed and are on screen. */
-  private async repairChangedValidators(): Promise<void> {
+  private cachedSessionIds(): string[] {
     const state = this.store.getState();
     // ⚠️ The ACTIVE session is always checked, whatever its position in the map.
     //
     // `turnsBySession` is a Map, so `keys()` is INSERTION order — the sessions
     // opened longest ago. Slicing it alone meant the sweep fetched validators for
-    // the 50 oldest-opened sessions and then repaired only the active one
-    // (`isDisplayed` below), so once a window had opened more than `sweepLimit`
+    // the 50 oldest-opened sessions and then repaired only the active one,
+    // so once a window had opened more than `sweepLimit`
     // sessions the one actually on screen fell outside the slice and was never
     // checked at all. Exactly backwards: it polled 50 tails nobody was looking at
     // and skipped the only one that renders.
@@ -406,41 +407,8 @@ export class SyncEngine {
     // refresh" report, and its severity grows with how much you use the page.
     const active = state.activeId;
     const swept = [...state.turnsBySession.keys()].slice(0, this.sweepLimit);
-    const cachedIds =
-      active && state.turnsBySession.has(active) && !swept.includes(active)
-        ? [active, ...swept]
-        : swept;
-    if (cachedIds.length === 0) return;
-
-    let serverValidators;
-    try {
-      serverValidators = await this.api.getValidators(cachedIds);
-    } catch {
-      return; // network hiccup — try again next tick.
-    }
-
-    for (const id of cachedIds) {
-      const server = serverValidators[id];
-      const local = this.store.getState().turnsBySession.get(id)?.validator;
-      if (validatorsEqual(local, server)) continue;
-      // Idle over-poll fix: a changed validator only justifies pulling the heavy
-      // message tail when this session's tail is actually on screen — i.e. it is
-      // the active/open one. For an UNSELECTED cached session (even a running one)
-      // we stop here: the cheap validator check has already run, and the full
-      // ~500 KB tail is NOT fetched. It self-heals when the session next becomes
-      // active — the active-session SSE resumes from Last-Event-ID and replays the
-      // missed events, and this sweep repairs it once activeId points at it.
-      if (this.isDisplayed(id)) {
-        await this.repairSession(id);
-      }
-    }
-  }
-
-  /** True iff this session's tail is currently being displayed. In this client the
-   *  only displayed tail is the active (open) session; a warm-but-inactive session
-   *  is never on screen, so its tail must not be refetched by the sweep. */
-  private isDisplayed(sessionId: string): boolean {
-    return this.store.getState().activeId === sessionId;
+    if (active && state.turnsBySession.has(active) && !swept.includes(active)) swept.unshift(active);
+    return swept;
   }
 
   /**
@@ -466,34 +434,45 @@ export class SyncEngine {
     if (!sessionId) return;
     const local = this.store.getState().turnsBySession.get(sessionId)?.validator;
     if (!local) return;
-    let serverValidators;
-    try {
-      serverValidators = await this.api.getValidators([sessionId]);
-    } catch {
-      return; // The sweep will try again; a stale tail is not worth a thrown error.
-    }
-    if (validatorsEqual(local, serverValidators[sessionId])) return;
-    // Still the active one? The user may have moved on during the round trip, and
-    // repairing a session nobody is looking at is the over-poll this file already
-    // guards against everywhere else.
-    if (this.store.getState().activeId !== sessionId) return;
-    await this.repairSession(sessionId);
+    await this.refreshValidators([sessionId]);
   }
 
-  /** Silent repair: refetch the tail, repair the cache, and update VISIBLE store
-   *  state only when this session is the active (open) one. */
-  private async repairSession(sessionId: string): Promise<void> {
-    let resp;
+  private cancelValidatorRefresh(): void {
+    this.validatorRefresh?.controller.abort();
+    this.validatorRefresh = null;
+  }
+
+  // Opening a chat, returning to the tab and the timer all check the displayed tail.
+  private refreshValidators(ids: string[]): Promise<void> {
+    if (this.validatorRefresh) return this.validatorRefresh.done;
+    if (!ids.length) return Promise.resolve();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.sweepIntervalMs)]);
+    const done = this.repairDisplayedTail(ids, signal).finally(() => {
+      if (this.validatorRefresh?.controller === controller) this.validatorRefresh = null;
+    });
+    this.validatorRefresh = { controller, done };
+    return done;
+  }
+
+  private async repairDisplayedTail(ids: string[], signal: AbortSignal): Promise<void> {
+    const sessionId = this.store.getState().activeId;
+    let response;
     try {
-      resp = await this.api.getMessages(sessionId, { limit: 30 });
-    } catch {
+      const validators = await this.api.getValidators(ids, signal);
+      if (signal.aborted || !sessionId || !ids.includes(sessionId)) return;
+      const local = this.store.getState().turnsBySession.get(sessionId)?.validator;
+      if (validatorsEqual(local, validators[sessionId])) return;
+      response = await this.api.getMessages(sessionId, { limit: 30, signal });
+    } catch (error) {
+      if (signal.reason?.name === 'AbortError') return;
+      const reason = error instanceof ApiError ? `HTTP ${error.status}` : error instanceof Error ? error.name : typeof error;
+      console.warn(`chat-core: session refresh failed (${reason}); will retry on the next check`);
       return;
     }
-    const model = resp.model;
-    void this.cache.putTurns(model);
-    if (this.store.getState().activeId === sessionId) {
-      this.store.getState().actions.setTurns(sessionId, model);
-    }
+    if (signal.aborted || this.store.getState().activeId !== sessionId) return;
+    void this.cache.putTurns(response.model);
+    this.store.getState().actions.setTurns(sessionId, response.model);
   }
 }
 

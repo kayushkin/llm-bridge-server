@@ -49,6 +49,26 @@ function setup(
 }
 
 describe('SyncEngine.sweepValidators — idle over-poll fix', () => {
+  it('shares a slow check through the message read, then allows the next check', async () => {
+    const { engine, getValidators, getMessages, sid } = setup('br_running');
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    getMessages.mockImplementationOnce(async () => {
+      await held;
+      return { model: modelWith(sid, { maxEventId: 6, eventCount: 6, updatedAt: '' }) };
+    });
+    const first = engine.sweepValidators();
+    const second = engine.sweepValidators();
+    await vi.waitFor(() => expect(getMessages).toHaveBeenCalled());
+    const third = engine.sweepValidators();
+    finish();
+    await Promise.all([first, second, third]);
+    expect(getValidators).toHaveBeenCalledTimes(1);
+    expect(getMessages).toHaveBeenCalledTimes(1);
+    await engine.sweepValidators();
+    expect(getValidators).toHaveBeenCalledTimes(2);
+  });
+
   it('an UNSELECTED running session gets validators only, NO tail fetch', async () => {
     const { engine, getValidators, getMessages } = setup(null);
     await engine.sweepValidators();
@@ -219,7 +239,9 @@ describe('opening a session re-checks it, without waiting for the sweep', () => 
     const store = createChatStore();
     const sid = 'br_cached';
     store.getState().actions.setTurns(sid, modelWith(sid, { maxEventId: 5, eventCount: 5, updatedAt: '' }));
-    const getValidators = vi.fn(async () => ({ [sid]: { maxEventId: 9, eventCount: 9, updatedAt: '' } }));
+    const getValidators = vi.fn(async (_ids: string[], _signal?: AbortSignal) => ({
+      [sid]: { maxEventId: 9, eventCount: 9, updatedAt: '' },
+    }));
     const getMessages = vi.fn(async () => ({
       model: modelWith(sid, { maxEventId: 9, eventCount: 9, updatedAt: '' }),
     }));
@@ -238,6 +260,23 @@ describe('opening a session re-checks it, without waiting for the sweep', () => 
     const engine = new SyncEngine({ store, api, cache });
     return { store, engine, sid, getValidators, getMessages };
   }
+
+  it('cancels the old check on a switch and shares the new check with a timer tick', async () => {
+    const { store, engine, sid, getValidators, getMessages } = setupOpenable();
+    engine.start();
+    try {
+      store.getState().actions.setActive(sid);
+      const firstSignal = getValidators.mock.calls[0]![1] as AbortSignal;
+      store.getState().actions.setActive(null);
+      expect(firstSignal.aborted).toBe(true);
+      store.getState().actions.setActive(sid);
+      await engine.sweepValidators();
+      expect(getValidators).toHaveBeenCalledTimes(2);
+      expect(getMessages).toHaveBeenCalledTimes(1);
+    } finally {
+      engine.stop();
+    }
+  });
 
   it('refetches a CACHED session whose tail has moved on', async () => {
     // ⚠️ The other half. `select()` fetches only when the store has NO tail — that

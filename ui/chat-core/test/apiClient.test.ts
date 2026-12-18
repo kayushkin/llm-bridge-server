@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../src/net/ApiClient.js';
 
 interface FakeRes {
@@ -21,6 +21,29 @@ function fakeFetch(res: FakeRes, record?: (url: string, init?: RequestInit) => v
     } as unknown as Response;
   }) as unknown as typeof fetch;
 }
+
+it('reports a stalled send without logging its content, retrying it or dropping its reply', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    let release!: (res: Response) => void;
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));
+    const api = new ApiClient({ basePath: '/api/bridge', fetch });
+    const sent = api.send('br_private', 'private text');
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('send still waiting'));
+    release(Response.json({ status: 'sent' }, { headers: { 'Server-Timing': 'proxy;dur=9' } }));
+    await expect(sent).resolves.toMatchObject({ status: 'sent' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warning.mock.calls)).not.toContain('private');
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('headers after'), {
+      status: 200, serverTiming: 'proxy;dur=9',
+    });
+  } finally {
+    warning.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 describe('ApiClient.interrupt — fails loud', () => {
   it('throws (does NOT swallow) on a 409 "nothing was stopped"', async () => {
