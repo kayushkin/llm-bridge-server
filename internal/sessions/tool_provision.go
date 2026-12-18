@@ -148,6 +148,10 @@ func (s *Service) resolveBundleToolOffer(ctx context.Context, sess *store.Sessio
 	if err != nil {
 		return nil, fmt.Errorf("session %s was started with bundle %s, which could not be resolved, so it was not started: %w", sess.SessionID, sess.BundleID, err)
 	}
+	return s.bundleToolOffer(ctx, sess, resolution)
+}
+
+func (s *Service) bundleToolOffer(ctx context.Context, sess *store.Session, resolution *bundles.ResolveResponse) (*toolOffer, error) {
 	offer := &toolOffer{Source: toolOfferBundle, Resolution: resolution, IDs: resolution.ToolIDs()}
 	if len(offer.IDs) > 0 {
 		// A harness tool the bundle includes is one the harness already has
@@ -268,6 +272,13 @@ func (s *Service) InjectMCPConfig(sess *store.Session) error {
 	if err != nil {
 		return err
 	}
+	readOnlyServers, err := harnessconfig.DevinReadOnlyServers(sess, cfg)
+	if err != nil {
+		return err
+	}
+	if readOnlyServers != nil && (offer.Source != toolOfferBundle || len(offer.IDs) != len(readOnlyServers)) {
+		return fmt.Errorf("restricted Devin session %s needs its original MCP servers; check the bundle and grants", sess.SessionID)
+	}
 	for _, note := range offer.Notes {
 		log.Printf("[tool-offer] session %s: %s", sess.SessionID, note)
 	}
@@ -293,7 +304,7 @@ func (s *Service) InjectMCPConfig(sess *store.Session) error {
 				sess.SessionID, sess.BundleID, offer.Resolution.Bundles)
 			return harnessconfig.Replace(sess, cfg)
 		}
-		path, err := s.writeProvisionedMCPConfig(ctx, tools.ProvisionRequest{ToolIDs: offer.IDs})
+		path, err := s.writeProvisionedMCPConfig(ctx, tools.ProvisionRequest{ToolIDs: offer.IDs, ReadOnlyServers: readOnlyServers})
 		if err != nil {
 			return fmt.Errorf("session %s bundle %s: provisioning tools %v failed, so it was not started: %w", sess.SessionID, sess.BundleID, offer.IDs, err)
 		}

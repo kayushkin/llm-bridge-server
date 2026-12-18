@@ -86,6 +86,9 @@ func (s *Service) snapshotSessionDefaultsIntoSession(ctx context.Context, sess *
 	if err != nil {
 		return err
 	}
+	if sess.Harness == msg.HarnessDevin && (cfg[harnessconfig.KeyDevinReadOnlyServers] != nil || cfg[harnessconfig.KeyBuiltInToolAllowListPinnedFor] != nil) {
+		return fmt.Errorf("%w: only the bridge can pin a Devin bundle policy", errBuiltInToolAllowListUnenforceable)
+	}
 	defaults := s.harnessDefaultsFor(sess.Harness)
 	layers := PinnedSettingLayers{}
 	pin := func(key string, value any) error {
@@ -181,6 +184,15 @@ func (s *Service) snapshotSessionDefaultsIntoSession(ctx context.Context, sess *
 		}
 	}
 	if bundleRestrictsSession(bundle) {
+		if sess.Harness == msg.HarnessDevin {
+			servers, err := s.devinReadOnlyServers(ctx, sess, cfg, bundle)
+			if err != nil {
+				return err
+			}
+			if err := pin(harnessconfig.KeyDevinReadOnlyServers, servers); err != nil {
+				return err
+			}
+		}
 		_, callerSetTools := cfg[harnessconfig.KeyBuiltInToolAllowList]
 		allowed, err := restrictedSessionBuiltInToolAllowList(sess.Harness, denials.EnabledInToolStore, disabled, callerSetTools)
 		if err != nil {

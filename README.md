@@ -128,6 +128,36 @@ Each SSE `data:` line is one `msg.Event` (`github.com/kayushkin/llm-bridge/msg`;
 
 `cmd/bridge-agent` wraps these calls: it hands one prompt to a new session with a chosen MCP bundle and prints the final answer.
 
+### Read-only repository sessions in Devin
+
+Use `POST /sessions` with `harness: "devin"`, `mode: "events"`, the `bundle_id`
+of a **restricted** bundle and `harness_config: {"permission_mode":"read"}`.
+An agent prompt or read mode alone does not grant repository access.
+
+1. Register a separate MCP server for each provider under `/tools/tools`.
+   Use credentials scoped to reads in the provider, mapped through auth-store.
+   Tag each reviewed operation `read-only:<exact MCP tool name>`. Never tag
+   an operation that can write through one of its arguments. The bridge
+   checks the name, not the arguments or the token's scopes.
+2. For example, with Azure DevOps MCP 2.11.1, use `-d repositories -a pat`,
+   map `PERSONAL_ACCESS_TOKEN` to the provider's required Basic credential,
+   and tag `read-only:repo_repository`, `read-only:repo_branch` and
+   `read-only:repo_file`. The repositories domain also exposes writes.
+   For GitHub, run the official MCP server with `--read-only` and tag
+   `read-only:get_file_contents` after checking its tool list.
+3. Include the enabled server ids in a bundle that inherits a tool or path
+   denial, for example a child of `read-only`. A bundle **without any denial**
+   does not restrict the session. Use the child bundle's id, not its name.
+
+The bridge gives each approved server a session-specific name. The Devin
+prehook permits server discovery, tool discovery for those names and the
+reviewed operations only. It blocks local reads, shell commands, edits and
+other servers even in bypass mode. Devin can still list imported servers;
+this limits calls, not what the CLI loads at startup. Use a trusted working
+directory and trusted MCP launchers. An empty offer fails at creation.
+If grants, bundle membership or reviewed methods change, the bridge checks
+them again at spawn. Stop running sessions before revoking access.
+
 ## Who may call what
 
 Bridge checks gateway requests before dispatch (`internal/server/request_authorization.go`). The separate session host listener checks the Unix socket peer. The last column of the route table below names the rule for each route.

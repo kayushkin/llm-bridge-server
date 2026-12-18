@@ -2,15 +2,18 @@ package sessions
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/harnessconfig"
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/bundles"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/tools"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -23,9 +26,8 @@ import (
 //     resolved set wins, and a session's own list cannot give it back), and
 //   - tool-store's master switch has it disabled, for every session.
 //
-// A bundle may also deny reading paths. Only Claude Code enforces that, with
-// Read deny rules, and a shell reads around a Read rule, so such a session is
-// refused unless every tool tool-store tags runs-commands is off.
+// Claude Code enforces denied paths with Read rules and no shell. Restricted
+// Devin sessions allow no local file tools at all.
 //
 // A deny list cannot turn off a tool nobody has named yet. A harness tool
 // tool-store has never seen is on in the first session that reports it, and is
@@ -33,8 +35,8 @@ import (
 // So a session whose bundle denies anything (a restricted session) is also
 // given an allow list: the harness tools tool-store has enabled, less every
 // tool disabled above. A tool tool-store does not know, or has not enabled, is
-// not on the list, and the harness does not offer it. Only claude_code takes an
-// allow list (--tools); a restricted session of any other harness is refused.
+// not on the list. Claude Code limits the offer with --tools. Devin checks
+// each call in the prehook instead.
 
 const (
 	harnessToolKind            = "harness"
@@ -194,11 +196,14 @@ var errBuiltInToolAllowListUnenforceable = errors.New("built-in tool allow list 
 // refuses a harness that takes no allow list, and a caller's own tools, which
 // would replace the list.
 func restrictedSessionBuiltInToolAllowList(harness msg.Harness, enabledInToolStore, disabled []string, callerSetTools bool) ([]string, error) {
-	if harness != msg.HarnessClaudeCode {
-		return nil, fmt.Errorf("%w: the session's bundle restricts its tools, and only claude_code can be held to an allow list; a %s session would be offered a tool tool-store has not reviewed", errBuiltInToolAllowListUnenforceable, harness)
-	}
 	if callerSetTools {
 		return nil, fmt.Errorf("%w: the session's bundle restricts its tools, and harness_config.tools would replace the allow list tool-store decides; leave tools out", errBuiltInToolAllowListUnenforceable)
+	}
+	if harness == msg.HarnessDevin {
+		return []string{}, nil
+	}
+	if harness != msg.HarnessClaudeCode {
+		return nil, fmt.Errorf("%w: only claude_code and devin enforce restricted bundles; %s cannot enforce a built-in tool allow list", errBuiltInToolAllowListUnenforceable, harness)
 	}
 	off := map[string]bool{}
 	for _, name := range disabled {
@@ -211,6 +216,43 @@ func restrictedSessionBuiltInToolAllowList(harness msg.Harness, enabledInToolSto
 		}
 	}
 	return allowed, nil
+}
+
+func (s *Service) devinReadOnlyServers(ctx context.Context, sess *store.Session, cfg map[string]json.RawMessage, bundle *bundles.ResolveResponse) (map[int64]tools.ReadOnlyMCPServer, error) {
+	if sess.Mode != msg.SessionModeEvents {
+		return nil, fmt.Errorf("%w: restricted Devin sessions require events mode", errBuiltInToolAllowListUnenforceable)
+	}
+	for key := range cfg {
+		switch strings.ToLower(key) {
+		case "devin_hooks", "devin_permission_url", "mcp_config", "tool_store_tools":
+			return nil, fmt.Errorf("%w: leave harness_config.%s out of restricted Devin sessions", errBuiltInToolAllowListUnenforceable, key)
+		}
+	}
+	offer, err := s.bundleToolOffer(ctx, sess, bundle)
+	if err != nil {
+		return nil, err
+	}
+	registered, err := s.ToolRegistry().ListTools(ctx, tools.ListFilter{Kind: tools.KindMCP, EnabledOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("%w: listing MCP tools: %w", errToolStoreUnavailable, err)
+	}
+	servers := make(map[int64]tools.ReadOnlyMCPServer)
+	for _, tool := range registered {
+		if !slices.Contains(offer.IDs, tool.ID) {
+			continue
+		}
+		methods := tool.ReadOnlyMCPMethods()
+		if len(methods) == 0 || strings.Contains(tool.Name, "__") {
+			return nil, fmt.Errorf("%w: MCP tool %d needs read-only:<method> tags and a name without __", errBuiltInToolAllowListUnenforceable, tool.ID)
+		}
+		// Devin also imports MCP servers from user and project settings.
+		// Give each approved server its own name so those cannot match it.
+		servers[tool.ID] = tools.ReadOnlyMCPServer{Name: tool.Name + "-" + strings.ToLower(rand.Text()), Methods: methods}
+	}
+	if len(servers) == 0 || len(servers) != len(offer.IDs) {
+		return nil, fmt.Errorf("%w: restricted Devin sessions need a nonempty bundle of enabled read-only MCP servers after grants", errBuiltInToolAllowListUnenforceable)
+	}
+	return servers, nil
 }
 
 // builtInToolAllowListPinnedOn reads a restricted session's allow list. It
@@ -235,15 +277,13 @@ func builtInToolAllowListPinnedOn(cfg map[string]json.RawMessage) ([]string, err
 var errDeniedReadPathsUnenforceable = errors.New("denied read paths cannot be enforced")
 
 // checkDeniedReadPathsAreEnforceable refuses a session whose bundle denies
-// reading paths that its harness cannot keep it from reading: a harness other
-// than claude_code, a command-running tool left on, or settings the caller set
-// itself, which would replace the settings that carry the Read deny rules.
+// reading paths that its harness cannot keep it from reading.
 func checkDeniedReadPathsAreEnforceable(harness msg.Harness, paths, disabled, commandRunning []string, callerSetSettings bool) error {
-	if len(paths) == 0 {
+	if len(paths) == 0 || harness == msg.HarnessDevin {
 		return nil
 	}
 	if harness != msg.HarnessClaudeCode {
-		return fmt.Errorf("%w: the session's bundle denies reading %v, which only claude_code enforces; a %s session reads files through its shell", errDeniedReadPathsUnenforceable, paths, harness)
+		return fmt.Errorf("%w: only claude_code enforces path rules and restricted Devin blocks local reads entirely; %s cannot deny reading %v", errDeniedReadPathsUnenforceable, harness, paths)
 	}
 	if callerSetSettings {
 		return fmt.Errorf("%w: the session's bundle denies reading %v, and harness_config.settings would replace the settings that carry those Read deny rules; leave settings out", errDeniedReadPathsUnenforceable, paths)

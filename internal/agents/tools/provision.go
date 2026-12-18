@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // ProvisionRequest says which tools to provision, in one of three ways.
@@ -23,6 +25,25 @@ type ProvisionRequest struct {
 	Tools      []string `json:"tools"`
 	ToolIDs    []int64  `json:"tool_ids"`
 	InstanceID string   `json:"instance_id"`
+	// Only the session service can bind a tool id to a private MCP name.
+	ReadOnlyServers map[int64]ReadOnlyMCPServer `json:"-"`
+}
+
+// ReadOnlyMCPServer binds a session's MCP name to the exact operations an
+// operator reviewed. A server may offer both reads and writes.
+type ReadOnlyMCPServer struct {
+	Name    string   `json:"name"`
+	Methods []string `json:"methods"`
+}
+
+func (t *Tool) ReadOnlyMCPMethods() []string {
+	var methods []string
+	for _, tag := range t.Tags {
+		if method, ok := strings.CutPrefix(tag, tagReadOnly+":"); ok && method != "" {
+			methods = append(methods, method)
+		}
+	}
+	return methods
 }
 
 // ProvisionResponse mirrors the shape Claude Code expects in --mcp-config:
@@ -67,6 +88,19 @@ func Provision(ctx context.Context, s *Store, req ProvisionRequest, resolve Reso
 		}
 		if t.MCP == nil {
 			return nil, fmt.Errorf("provision: tool %q has no mcp spec", name)
+		}
+		if req.ReadOnlyServers != nil {
+			server, ok := req.ReadOnlyServers[t.ID]
+			if !ok || server.Name == "" || len(server.Methods) == 0 {
+				return nil, fmt.Errorf("provision: tool %d has no reviewed read-only MCP operations for this session", t.ID)
+			}
+			reviewed := t.ReadOnlyMCPMethods()
+			for _, method := range server.Methods {
+				if !slices.Contains(reviewed, method) {
+					return nil, fmt.Errorf("provision: tool %d no longer marks %q read-only", t.ID, method)
+				}
+			}
+			name = server.Name
 		}
 
 		env, err := resolveEnv(ctx, t, resolve)

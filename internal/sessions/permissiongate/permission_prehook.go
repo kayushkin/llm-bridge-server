@@ -3,12 +3,15 @@ package permissiongate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/harnessconfig"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/hookvocabulary"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/signals"
@@ -69,17 +72,30 @@ func (s *Service) HandleCCPermissionPrehook(w http.ResponseWriter, r *http.Reque
 	// branch and the permission-mode resolution below both need it, Type tells
 	// us whether any human is attached to resolve a parked request, and the
 	// two decode failures below need the same answer to pick their verdict.
-	sess, _ := s.Store.GetSession(bridgeID)
+	sess, sessionErr := s.Store.GetSession(bridgeID)
+	if sessionErr != nil && strings.HasPrefix(r.URL.Path, "/permission/"+hookvocabulary.PermissionGateRouteByHarness[msg.HarnessDevin]+"/") {
+		prehookanswers.WriteDeny(w, "Cannot check Devin session restrictions: "+sessionErr.Error())
+		return
+	}
 	unattended := IsUnattendedSession(sess)
+	devin := sess != nil && sess.Harness == msg.HarnessDevin
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		if devin {
+			prehookanswers.WriteDeny(w, "Cannot read Devin prehook: "+err.Error())
+			return
+		}
 		s.writeHookNoVerdict(w, r, unattended, "read prehook body: "+err.Error())
 		return
 	}
 
 	var payload prehookanswers.Payload
 	if err := json.Unmarshal(body, &payload); err != nil {
+		if devin {
+			prehookanswers.WriteDeny(w, "Cannot decode Devin prehook: "+err.Error())
+			return
+		}
 		s.writeHookNoVerdict(w, r, unattended, "decode prehook payload: "+err.Error())
 		return
 	}
@@ -90,6 +106,15 @@ func (s *Service) HandleCCPermissionPrehook(w http.ResponseWriter, r *http.Reque
 	// from /permission/codex-prehook/.
 	log.Printf("[prehook] %s bridge=%s tool=%s tool_use_id=%s",
 		r.URL.Path, bridgeID, payload.ToolName, payload.ToolUseID)
+
+	reviewedRead := false
+	if devin {
+		reviewedRead, err = checkDevinBundleCall(sess, payload)
+		if err != nil {
+			prehookanswers.WriteDeny(w, err.Error())
+			return
+		}
+	}
 
 	// AskUserQuestion is a user-input solicitation, not a permission check
 	// (the model wants the human's answer, not approval to run). No
@@ -137,7 +162,7 @@ func (s *Service) HandleCCPermissionPrehook(w http.ResponseWriter, r *http.Reque
 		prehookanswers.WriteDeny(w, "Plan mode: only planning tools (Read/Glob/Grep/TodoWrite) are permitted.")
 		return
 	case msg.PermissionModeRead:
-		if isReadOnlyTool(payload.ToolName) {
+		if reviewedRead || isReadOnlyTool(payload.ToolName) {
 			prehookanswers.WriteAllow(w, "permission-mode=read:"+payload.ToolName)
 			return
 		}
@@ -211,6 +236,42 @@ func (s *Service) HandleCCPermissionPrehook(w http.ResponseWriter, r *http.Reque
 	default:
 		s.writeHookNoVerdict(w, r, unattended, "permission-store returned unknown outcome "+res.Outcome)
 	}
+}
+
+// Check the bundle before any permission mode, including bypass. Only a
+// reviewed call may also pass through read mode; other modes still get a say.
+func checkDevinBundleCall(sess *store.Session, payload prehookanswers.Payload) (bool, error) {
+	cfg, err := harnessconfig.Parse(sess)
+	if err != nil {
+		return false, err
+	}
+	servers, err := harnessconfig.DevinReadOnlyServers(sess, cfg)
+	if err != nil || servers == nil {
+		return false, err
+	}
+	if payload.ToolName == "mcp_list_servers" {
+		return true, nil
+	}
+	if payload.ToolName == "mcp_list_tools" {
+		var input struct {
+			ServerName string `json:"server_name"`
+		}
+		if err := json.Unmarshal(payload.ToolInput, &input); err != nil {
+			return false, fmt.Errorf("read MCP discovery request: %w", err)
+		}
+		for _, server := range servers {
+			if input.ServerName == server.Name {
+				return true, nil
+			}
+		}
+	}
+	for _, server := range servers {
+		method, matches := strings.CutPrefix(payload.ToolName, "mcp__"+server.Name+"__")
+		if matches && slices.Contains(server.Methods, method) {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("restricted Devin bundle does not permit %q; use only its reviewed read-only MCP operations", payload.ToolName)
 }
 
 // writeHookNoVerdict answers a prehook that could not reach a verdict at all:
