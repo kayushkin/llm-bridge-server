@@ -43,6 +43,15 @@ func TestRestrictedDevinBundle(t *testing.T) {
 	if _, err := registry.UpsertTool(t.Context(), reader); err != nil {
 		t.Fatal(err)
 	}
+	preflight := doJSON(t, srv, http.MethodGet, "/effective-config?instance_id="+instanceID+"&bundle_id="+request.BundleID, nil)
+	if preflight.StatusCode != http.StatusOK {
+		t.Fatalf("preflight: %s", preflight.Status)
+	}
+	for _, warning := range decodeJSON[msg.EffectiveConfig](t, preflight).Warnings {
+		if strings.Contains(warning, "POST /sessions would refuse") {
+			t.Errorf("preflight rejected the reviewed bundle: %s", warning)
+		}
+	}
 	for _, key := range []string{"devin_hooks", "mcp_config", "tool_store_tools"} {
 		request.HarnessConfig = json.RawMessage(fmt.Sprintf(`{"%s":null}`, key))
 		if body := createSessionExpectingRefusal(t, srv, request); !strings.Contains(body, "harness_config."+key) {

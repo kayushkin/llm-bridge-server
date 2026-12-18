@@ -651,7 +651,7 @@ func (s *Service) HandleDryRunEffectiveConfig(w http.ResponseWriter, r *http.Req
 	sess := &store.Session{
 		SessionID: "(dry run)", Harness: subject.Harness, InstanceID: inst.ID,
 		PrincipalID: subject.PrincipalID, AgentID: subject.AgentID, BundleID: subject.BundleID,
-		CardID: subject.CardID,
+		CardID: subject.CardID, Mode: msg.SessionModeEvents,
 	}
 	s.PermissionGate.SnapshotPermissionModeIntoSession(sess)
 	// What POST /sessions would pin for a creator who names no model, effort,
