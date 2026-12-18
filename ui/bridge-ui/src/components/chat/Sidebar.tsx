@@ -32,8 +32,8 @@ import {
   subagentCaret,
   subagentCaretLabel,
   subagentListing,
-  withoutSpawnedSessions,
 } from './sidebarSubagents'
+import { showSessionInSidebar, sidebarSessionGroups } from './sidebarSessions'
 import { isArchivedFolder } from './bridgeAdapters'
 import {
   loadCollapsedFolders,
@@ -62,7 +62,7 @@ import {
   groupsStillShowingOnlyWaiting,
   hiddenSessionsNote,
 } from '../../sidebarGroupHeaders'
-import { isAwaitingHumanState, isOperatorSessionType, isSessionAwaitingOperator, isSpawnedSession } from '@kayushkin/chat-core'
+import { isAwaitingHumanState, isOperatorSessionType, isSessionAwaitingOperator } from '@kayushkin/chat-core'
 import { useSessionsWithOpenOperatorQuestion } from './sessionsWithOpenQuestion'
 import NewSessionMenu from './NewSessionMenu'
 import { NEW_SESSION_MENU_TOGGLE_ATTRIBUTE, type NewSessionMenuScope } from '../../newSessionMenu'
@@ -382,10 +382,10 @@ export default function Sidebar({
     saveHideSubagents(next)
     setHideSubagentsState(next)
   }, [hideSubagents])
-  const groups = useMemo(() => {
-    const shown = hideArchived ? allGroups.filter((g) => !isArchivedFolder(g.folder)) : allGroups
-    return hideSubagents ? withoutSpawnedSessions(shown) : shown
-  }, [hideArchived, hideSubagents, allGroups])
+  const groups = useMemo(
+    () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }),
+    [hideArchived, hideSubagents, allGroups],
+  )
 
   // Grouping by project. The toggle and each project group's collapse are read back
   // in the initializer like the folders above. The projects and every filed session
@@ -668,23 +668,16 @@ export default function Sidebar({
   // exactly those.
   const filterBadgeCount = activeFilterCount + (hideArchived ? 1 : 0) + (hideSubagents ? 1 : 0)
   const searchActive = filter.search.trim() !== ''
-  // How many rows the list is actually showing. `groups` IS chat-core's
-  // `visibleSessions`, so summing it is the same number `visibleCount` reports —
-  // not a second opinion about what is on screen.
+  // Count only the rows the sidebar shows.
   const visibleSessionCount = useMemo(
     () => groups.reduce((n, g) => n + g.sessions.length, 0),
     [groups],
   )
-  // A connected server's sessions as the sidebar lists them: its store's visible set,
-  // with the archived ones left out when "hide archived" is on and the spawned ones
-  // when "hide sub-agents" is, as this server's are.
+  // Apply the same rules to the merged list and each server's tab count.
   const connectedSessionsShown = useCallback(
     (report: ConnectedServerListReport | undefined): SessionSummary[] => {
       if (!report) return []
-      if (!hideArchived && !hideSubagents) return report.sessions
-      return report.sessions.filter(
-        (s) => !(hideArchived && isArchivedFolder(s.folderName)) && !(hideSubagents && isSpawnedSession(s)),
-      )
+      return report.sessions.filter(session => showSessionInSidebar(session, { hideArchived, hideSubagents }))
     },
     [hideArchived, hideSubagents],
   )

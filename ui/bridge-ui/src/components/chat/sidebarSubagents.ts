@@ -1,4 +1,4 @@
-import { isRunningState, isSpawnedSession, type SessionSummary } from '@kayushkin/chat-core'
+import { isRunningState, type SessionSummary } from '@kayushkin/chat-core'
 import { isArchivedFolder } from './bridgeAdapters'
 
 // How the sidebar lists the sessions a session spawned, under that session's row.
@@ -80,17 +80,4 @@ export function subagentCaretLabel(listing: SubagentListing): string {
 
 function subAgents(count: number): string {
   return count === 1 ? 'sub-agent' : 'sub-agents'
-}
-
-/** The list proper with sub-agents left out: every session another session
- *  spawned is dropped. The list hides those sessions anyway until a purpose chip
- *  is picked; this is for "hide sub-agents", which hides them then too. A folder
- *  left empty keeps its header, as it does under a filter chip. */
-export function withoutSpawnedSessions<Group extends { sessions: SessionSummary[] }>(
-  groups: readonly Group[],
-): Group[] {
-  return groups.map((group) => {
-    const sessions = group.sessions.filter((session) => !isSpawnedSession(session))
-    return sessions.length === group.sessions.length ? group : { ...group, sessions }
-  })
 }

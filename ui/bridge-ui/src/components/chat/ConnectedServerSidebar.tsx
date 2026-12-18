@@ -4,8 +4,7 @@ import { HERALD_MARK, HERALD_MARK_LABEL, isHeraldSession } from '../../heraldSes
 import { connectedServerSessionKey, type ConnectedServerListing, type ConnectedServerSessionRef } from '../../serverListings'
 import { mirroredFilterPatch } from '../../sidebarServerTabs'
 import { OnConnectedServer, useConnectedServers } from './ConnectedServers'
-import { isArchivedFolder } from './bridgeAdapters'
-import { withoutSpawnedSessions } from './sidebarSubagents'
+import { sidebarSessionGroups } from './sidebarSessions'
 import { StatusDot } from './StatusDot'
 import styles from './Chat.module.css'
 
@@ -143,10 +142,10 @@ function ReadableServerTabBody({ server, open, onOpen, hideArchived, hideSubagen
   const { groups: allGroups, loading, moreSessions, loadingOlderSessions, loadOlderSessions } = useSessionList()
   const { filter } = useFilters()
   const connState = useConnState()
-  const groups = useMemo(() => {
-    const shown = hideArchived ? allGroups.filter(g => !isArchivedFolder(g.folder)) : allGroups
-    return hideSubagents ? withoutSpawnedSessions(shown) : shown
-  }, [hideArchived, hideSubagents, allGroups])
+  const groups = useMemo(
+    () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }),
+    [hideArchived, hideSubagents, allGroups],
+  )
   const count = useMemo(() => groups.reduce((n, g) => n + g.sessions.length, 0), [groups])
   const filtered = filter.search.trim() !== '' || filter.harness.length + filter.status.length + filter.type.length + filter.purpose.length + filter.mode.length > 0
   return (

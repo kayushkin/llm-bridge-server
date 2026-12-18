@@ -6,8 +6,8 @@ import {
   subagentCaret,
   subagentCaretLabel,
   subagentListing,
-  withoutSpawnedSessions,
 } from '../src/components/chat/sidebarSubagents'
+import { sidebarSessionGroups } from '../src/components/chat/sidebarSessions'
 
 function subagent(sessionId: string, state: string, folderName = 'Subagents'): SessionSummary {
   return { sessionId, state, folderName, managerSessionId: 'br_parent' } as SessionSummary
@@ -119,7 +119,7 @@ describe('hide sub-agents', () => {
       { folder: 'Subagents', sessions: [waiting] },
       { folder: 'Work', sessions: [chat] },
     ]
-    const kept = withoutSpawnedSessions(groups)
+    const kept = sidebarSessionGroups(groups, { hideArchived: false, hideSubagents: true })
     expect(kept.map((group) => [group.folder, ids(group.sessions)])).toEqual([
       ['', ['br_chat']],
       ['Subagents', []],

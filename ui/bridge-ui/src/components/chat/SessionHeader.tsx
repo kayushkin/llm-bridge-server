@@ -40,6 +40,7 @@ import { ToolsPanel } from './ToolsPanel'
 import type { Machine } from '../../types'
 import { isArchivedFolder, toBridgeSessionInfo } from './bridgeAdapters'
 import { useSelectSession } from './useSelectSession'
+import { isVoicePlaceholder } from './sidebarSessions'
 import {
   ModelChip,
   SessionSettingsError,
@@ -266,7 +267,11 @@ export default function SessionHeader({
   // count), never touches transcripts.
   const orderedIds = useMemo(() => {
     const out: string[] = []
-    for (const g of groups) for (const s of g.sessions) out.push(s.sessionId)
+    for (const group of groups) {
+      for (const session of group.sessions) {
+        if (!isVoicePlaceholder(session)) out.push(session.sessionId)
+      }
+    }
     return out
   }, [groups])
 
