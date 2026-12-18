@@ -342,6 +342,7 @@ func New(st *store.Store, as *agents.Store, hs *machines.Store, hks *hooks.Store
 		cfg:      cfg,
 		settings: attachServiceSettings(cfg, st),
 	}
+	srv.harness.SetModelListPrice(srv.ModelListPrice)
 	srv.composeServices()
 	// The manager promotes harness subagents to sessions below the HTTP layer,
 	// so it needs the same purpose→folder mapping the HTTP layer files

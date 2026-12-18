@@ -8,13 +8,14 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kayushkin/llm-bridge-server/internal/agents/modelpricing"
 )
 
 // Cost assumptions. model-store lists one input and one output price per
 // model and no cache prices, so the cache-adjusted figure rests on these,
 // and every report says so.
 const (
-	cacheReadShareOfInputPrice           = 0.10
 	anthropicCacheWriteShareOfInputPrice = 1.25
 	anthropicProvider                    = "anthropic"
 )
@@ -493,7 +494,7 @@ func modelFigures(run *Run, model string, answers map[answerKey]*Answer, table v
 				writeShare = anthropicCacheWriteShareOfInputPrice
 			}
 			adjustedInput := tokens.InputMean - tokens.CacheReadMean - tokens.CacheWriteMean +
-				cacheReadShareOfInputPrice*tokens.CacheReadMean + writeShare*tokens.CacheWriteMean
+				modelpricing.CacheReadShareOfInputPrice*tokens.CacheReadMean + writeShare*tokens.CacheWriteMean
 			figures.CostPerCallListPrice = pointer(listPrice)
 			figures.CostPerCallCacheAdjusted = pointer(adjustedInput*inputPrice + tokens.OutputMean*outputPrice)
 		}

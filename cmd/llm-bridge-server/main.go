@@ -41,6 +41,9 @@ func main() {
 			return
 		}
 		switch os.Args[1] {
+		case "repair-codex-cost":
+			repairCodexCostCommand(os.Args[2:])
+			return
 		case "mint-enroll":
 			mintEnrollCmd(os.Args[2:])
 			return

@@ -29,6 +29,7 @@ import (
 // session's total for its query source.
 func (s *Store) addAPICallToSessionUsage(db statementWriter, sessionID string, data []byte) error {
 	var ev struct {
+		Harness msg.Harness       `json:"harness"`
 		APICall *msg.APICallEvent `json:"api_call"`
 	}
 	if err := json.Unmarshal(data, &ev); err != nil {
@@ -36,6 +37,12 @@ func (s *Store) addAPICallToSessionUsage(db statementWriter, sessionID string, d
 	}
 	if ev.APICall == nil {
 		return errors.New("api_call event carries no api_call body")
+	}
+	// A long first turn can run for hours before its result names the model.
+	if ev.Harness == msg.HarnessCodex && ev.APICall.Model != "" && ev.APICall.CostUSD > 0 {
+		if _, err := db.Exec(`UPDATE sessions SET model=$2 WHERE session_id=$1 AND model<>$2`, sessionID, ev.APICall.Model); err != nil {
+			return fmt.Errorf("record Codex model: %w", err)
+		}
 	}
 	_, err := db.Exec(addToAPICallUsageSQL,
 		sessionID, ev.APICall.QuerySource, 1,

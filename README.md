@@ -130,6 +130,23 @@ Each SSE `data:` line is one `msg.Event` (`github.com/kayushkin/llm-bridge/msg`;
 
 `cmd/bridge-agent` wraps these calls: it hands one prompt to a new session with a chosen MCP bundle and prints the final answer.
 
+### Codex session cost
+
+The bridge estimates each live Codex call at the model catalog's input and
+output rates. It counts cache reads at 10% of the input rate, the same
+assumption as evaluation reports. The estimate feeds the session budget.
+It does not measure a subscription charge. Missing prices leave calls
+unpriced and produce a server log entry.
+
+For a stopped, unpriced session without a budget, first verify that every
+turn in the Codex rollout used one model. Compare the rollout's cumulative
+token counts with the recorded calls. Run
+`llm-bridge repair-codex-cost -session ID -model MODEL` with the server's
+database setting. For each proven replay add `-repeat EVENT_ID`, using the
+ID of the repeated call. Equal token counts alone cannot prove a replay.
+Check the preview, then add `-apply` to update the cost totals, hourly
+usage and model label together. The original calls and results stay intact.
+
 ### Read-only repository sessions in Devin
 
 Use `POST /sessions` with `harness: "devin"`, `mode: "events"`, the `bundle_id`

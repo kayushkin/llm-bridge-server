@@ -65,6 +65,7 @@ type StoredEvent struct {
 
 // Manager handles harness subprocess lifecycle.
 type Manager struct {
+	modelListPrice      func(string) (float64, float64, bool)
 	codexHistorySyncs   sync.Map // bridge session ID -> serialized history sync state
 	sshProbes           sshReachabilityProbes
 	localHarnessLogins  localHarnessLoginReport
@@ -946,6 +947,7 @@ func (m *Manager) readEventsRoutingSubagentsWith(proc HarnessProcess, subagents 
 		// numbering is per-session, so a subagent's messages number within its
 		// own session rather than punching holes in the parent's sequence.
 		m.AssignMessageID(routeID, &event)
+		m.priceCodexCall(&event)
 
 		// Persist event keyed by bridge_id (stable PK) and capture row ID.
 		var rowID int64
