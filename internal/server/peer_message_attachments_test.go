@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
+	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -192,6 +195,68 @@ func TestAPatchTravelsAsVerifiedFilesAndItsApprovalLandsIt(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for accepting.server.harness.HasProcessOrCleanup(approved.SessionID) && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestAutomaticPatchUsesLocalCodexModelPreference(t *testing.T) {
+	binary := buildMockHarnessOnPath(t)
+	if err := os.Symlink(binary, filepath.Join(filepath.Dir(binary), msg.HarnessBinaryName(msg.HarnessCodex))); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MOCK_HARNESS_NAME", "codex")
+	accepting, initiating, acceptingID, initiatingID := connectedPairByDialingOut(t)
+	grantPeerLevel(t, accepting, acceptingID, "messages")
+	server := accepting.server
+	placing := mustSessionOn(t, accepting, "br_placing")
+	server.peers.Orchestrator = &orchestratorTakingPlacements{sessionID: placing}
+	if err := server.settings.Set(config.SettingOrchestratorEnabled, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.modelStore.AddProvider(models.Provider{ID: "openai", Name: "OpenAI"}); err != nil {
+		t.Fatal(err)
+	}
+	const modelID = "gpt-6.3-astra"
+	if err := server.modelStore.AddModel(models.Model{ID: modelID, Name: modelID, Provider: "openai", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	preferences := msg.BridgePrefs{Defaults: map[string]msg.HarnessDefaults{string(msg.HarnessCodex): {Model: modelID}}}
+	if answer := accepting.requestAsAdministrator(t, "PUT", "/bridge-prefs", preferences); answer.Code != http.StatusOK {
+		t.Fatal(answer.Body.String())
+	}
+	file := decodeAnswer[msg.PeerMessageAttachment](t, uploadPeerAttachment(t, initiating, "work.patch", []byte(testFormatPatch)), http.StatusCreated, "upload")
+	sent := decodeAnswer[msg.PeerMessage](t, sendPeerMessageWithAttachments(t, initiating, initiatingID, msg.PeerMessageKindPatch,
+		msg.PeerMessageBody{Repo: "example", BaseCommit: "505ffa7", Summary: "hang"}, file.ID), http.StatusCreated, "send patch")
+	waitForAttachment(t, accepting, sent.RemoteMessageID, func(a msg.PeerMessageAttachment) bool { return a.State == msg.PeerMessageAttachmentFetched })
+	path := "/peer-messages/" + sent.RemoteMessageID
+	approved := decodeAnswer[msg.PeerMessage](t, accepting.requestAsAdministrator(t, "POST", path+"/approve", msg.PeerMessageApproveRequest{}), http.StatusOK, "approve")
+	token := currentPostingTokenFor(t, server, placing)
+	placement := msg.PeerMessagePlaceRequest{InstanceID: "inst_test", Reason: "Local files"}
+	if answer := bearerJSONRequest(t, accepting, token, "POST", path+"/place", placement); answer.Code != http.StatusConflict || !strings.Contains(answer.Body.String(), "automatic_placement_failed") {
+		t.Fatalf("placement without Codex = %d %s", answer.Code, answer.Body)
+	}
+	instance := &msg.Instance{ID: "local-codex", MachineID: "m_test", Name: "codex", HarnessType: msg.HarnessCodex, Enabled: true}
+	if err := server.harnessStore.CreateInstance(instance); err != nil {
+		t.Fatal(err)
+	}
+	placed := decodeAnswer[msg.PeerMessage](t, bearerJSONRequest(t, accepting, token, "POST", path+"/place", placement), http.StatusOK, "place")
+	t.Cleanup(func() {
+		if err := server.harness.KillAndWaitForCleanup(placed.SessionID, 10*time.Second); err != nil {
+			t.Error(err)
+		}
+	})
+	session, err := server.store.GetSession(placed.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Selection msg.ModelSelection `json:"model_selection"`
+	}
+	if err := json.Unmarshal(session.HarnessConfig, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if session.InstanceID != instance.ID || session.PrincipalID != approved.DecidedBy ||
+		settings.Selection.Model != modelID || settings.Selection.SelectedBy != msg.ModelSelectedByPrefs {
+		t.Fatalf("unexpected placement on %s for %s with %+v", session.InstanceID, session.PrincipalID, settings.Selection)
 	}
 }
 

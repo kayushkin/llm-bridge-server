@@ -1082,7 +1082,7 @@ func (s *Service) HandlePlacePeerMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if strings.HasPrefix(placedBy, "session:") {
-		if err := s.preferDefaultForAutomaticPlacement(&placement); err != nil {
+		if err := s.selectAutomaticPeerInstance(message.Kind, &placement); err != nil {
 			httpjson.WriteJSONError(w, http.StatusConflict, "automatic_placement_failed", err.Error())
 			return
 		}
@@ -1119,15 +1119,18 @@ func (s *Service) HandlePlacePeerMessage(w http.ResponseWriter, r *http.Request)
 	s.writePeerMessage(w, message.ID)
 }
 
-// A running orchestrator may still have instructions to pick Claude Code.
-// Keep its choice of machine. Only an administrator can place work directly
-// on Claude Code, so a stale prompt cannot spend credits.
-func (s *Service) preferDefaultForAutomaticPlacement(placement *msg.PeerMessagePlaceRequest) error {
+// Automatic patches use the default harness and its configured model on the
+// chosen machine. Other requests may need a specific harness, but an old
+// orchestrator prompt must not send them to Claude Code and spend credits.
+func (s *Service) selectAutomaticPeerInstance(kind msg.PeerMessageKind, placement *msg.PeerMessagePlaceRequest) error {
 	chosen, err := s.HarnessStore().GetInstance(placement.InstanceID)
 	if err != nil {
 		return err
 	}
-	if chosen.HarnessType != msg.HarnessClaudeCode {
+	if kind != msg.PeerMessageKindPatch && chosen.HarnessType != msg.HarnessClaudeCode {
+		return nil
+	}
+	if chosen.HarnessType == config.DefaultSessionHarness && chosen.Enabled {
 		return nil
 	}
 	instances, err := s.HarnessStore().ListInstancesByHarness(config.DefaultSessionHarness)
@@ -1265,7 +1268,7 @@ const peerPlacementFrame = `An administrator here approved a %s from another bri
 - **Kind:** %s
 - **Approved by:** %s
 
-Use an enabled %s instance on the machine the work needs unless the operator chose another harness. Then place it:
+Use an enabled %s instance on the machine the work needs. For a patch, use that harness locally. For other requests, honor an operator's choice of harness. Then place it:
 
     bridge-peer place %s --instance <instance id> --reason "<why that instance>"
 

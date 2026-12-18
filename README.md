@@ -106,7 +106,9 @@ This prints a single-use passphrase. `llm-bridge-runner` on the other machine tr
 
 ## Use it
 
-A session runs on an enabled *instance* of its harness, so a machine and an instance must exist first (`POST /machines`, then `POST /instances` with `name`, `harness_type` and `machine_id`). If a request names only an instance, the bridge uses its harness. With neither, it chooses Codex. The chat keeps an explicit target until another is selected. Automatic peer placements use Codex on the selected machine, even when an older orchestrator asks for Claude Code. Only local instances can take patches.
+A session runs on an enabled *instance* of its harness, so a machine and an instance must exist first (`POST /machines`, then `POST /instances` with `name`, `harness_type` and `machine_id`). If a request names only an instance, the bridge uses its harness. With neither, it chooses Codex. The chat keeps an explicit target until another is selected.
+
+The orchestrator places approved patches on local Codex. Each new patch session takes the Codex model from `bridge-prefs.defaults.codex.model`. If the selected machine has no enabled Codex instance, the patch stays approved for another placement. Administrators can still place a patch directly on a different local harness. For other requests the bridge redirects automatic Claude Code placements to Codex on the selected machine.
 
 If Claude Code refuses a new chat's first text message for lack of credits, the bridge retries it once on an eligible Codex instance on the same machine. The chat keeps its ID, principal, directory, permissions and spend ceiling. The new process uses the Codex defaults and its own thread ID. The placement and a system event record the change.
 
