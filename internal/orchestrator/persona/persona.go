@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 )
 
 //go:embed persona.md
@@ -40,6 +42,8 @@ type Addresses struct {
 
 // OrchestratorURL is where the orchestrator's own routes are rooted.
 func (addresses Addresses) OrchestratorURL() string { return addresses.BridgeURL + "/orchestrator" }
+
+func (Addresses) DefaultSessionHarness() string { return string(config.DefaultSessionHarness) }
 
 // Authorization is the curl argument every call in the persona carries.
 func (Addresses) Authorization() string { return SessionPrincipalAuthorization }

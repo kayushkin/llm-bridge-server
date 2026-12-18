@@ -7,6 +7,9 @@ import (
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
+// DefaultSessionHarness applies when the creator has not chosen a harness or instance.
+const DefaultSessionHarness = msg.HarnessCodex
+
 // HarnessesWithSessionFileSwitches are the harnesses whose session files the
 // server reads on its own: the harnesses whose wrapper reports changed
 // sessions (harnesscatalog's report_changed_sessions capability). Each has a

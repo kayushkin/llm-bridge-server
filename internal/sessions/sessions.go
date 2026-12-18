@@ -37,6 +37,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/bundles"
 	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -437,7 +438,20 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 		creatorSubject.ThroughPeerPrincipalID = creation.peerOrigin.PeerPrincipalID
 	}
 
-	h := msg.Harness(req.Harness)
+	if req.Harness == "" {
+		req.Harness = config.DefaultSessionHarness
+		if req.InstanceID != "" {
+			if s.HarnessStore() == nil {
+				return nil, sessionanswer.PlainText(http.StatusServiceUnavailable, "harness-store not configured")
+			}
+			instance, err := s.HarnessStore().GetInstance(req.InstanceID)
+			if err != nil {
+				return nil, sessionanswer.PlainText(http.StatusBadRequest, fmt.Sprintf("read instance %s: %v", req.InstanceID, err))
+			}
+			req.Harness = instance.HarnessType
+		}
+	}
+	h := req.Harness
 	if !harnesscatalog.IsValidHarness(h) {
 		return nil, sessionanswer.PlainText(http.StatusBadRequest, "invalid harness")
 	}

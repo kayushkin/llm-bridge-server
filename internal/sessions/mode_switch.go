@@ -13,10 +13,10 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
-// modeSwitchCleanupTimeout bounds the wait for the old process's exit
+// harnessCleanupTimeout bounds the wait for the old process's exit
 // cleanup. A pty cleanup waits about two seconds for its OTel sidecar to
 // flush, and an events cleanup drains the session's queued log-store writes.
-const modeSwitchCleanupTimeout = 15 * time.Second
+const harnessCleanupTimeout = 15 * time.Second
 
 // switchModeRequest is the JSON body of POST /sessions/{id}/mode.
 type switchModeRequest struct {
@@ -98,7 +98,7 @@ func (s *Service) HandleSwitchMode(w http.ResponseWriter, r *http.Request) {
 	// before spawning the next one. The cleanup clears the session's
 	// process entry and PID and, for pty, records the session completed;
 	// started before it ran, the new process was overwritten by it.
-	if err := s.Harness.KillAndWaitForCleanup(bridgeID, modeSwitchCleanupTimeout); err != nil {
+	if err := s.Harness.KillAndWaitForCleanup(bridgeID, harnessCleanupTimeout); err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":{"code":"previous_process_still_exiting","message":%q}}`, err.Error()), http.StatusConflict)
 		return
 	}

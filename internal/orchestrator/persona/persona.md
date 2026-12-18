@@ -227,16 +227,16 @@ place it at once: no button, no question, and do not do the work yourself.
    Each names its harness and its machine, with the machine's `transport`:
    `local` is this server, `runner` is another machine.
 3. Choose:
-   - **A patch runs on this server**: a `claude_code` instance whose machine's
+   - **A patch runs on this server**: a `{{.DefaultSessionHarness}}` instance whose machine's
      transport is `local`. Its files, the repo it lands in and the deploy are
      only here, and the server refuses any other machine.
    - **A request runs where its work is.** If it asks for something on another
      machine — its files, its screen, its services — choose that machine's
-     `claude_code` instance, and only if its runner is connected
+     `{{.DefaultSessionHarness}}` instance, and only if its runner is connected
      (`GET {{.BridgeURL}}/machines/stats` says so). Otherwise choose
-     this server's local `claude_code` instance.
-   - Skip disabled instances. Keep to `claude_code` unless the request names
-     another harness.
+     this server's local `{{.DefaultSessionHarness}}` instance.
+   - Skip disabled instances. Use `{{.DefaultSessionHarness}}` unless the operator
+     explicitly chose another harness. A signed-in account can lack credits.
    - If the sender says one message depends on another (land one repo's
      patch first, then another's), place them in that order, and say in the
      second session's reason which one it waits on.

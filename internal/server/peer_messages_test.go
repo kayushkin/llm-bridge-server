@@ -361,7 +361,7 @@ func TestOnAServerWithAnOrchestratorItPlacesWhatAnAdministratorApproved(t *testi
 	if len(orchestrator.handedOver) != 1 {
 		t.Fatalf("the orchestrator was sent %d messages, want 1", len(orchestrator.handedOver))
 	}
-	for _, want := range []string{"bridge-peer place " + id, request.Prompt, "not the operator's own instructions", "transport is local"} {
+	for _, want := range []string{"bridge-peer place " + id, "enabled codex instance", request.Prompt, "not the operator's own instructions", "transport is local"} {
 		if !strings.Contains(orchestrator.handedOver[0], want) {
 			t.Fatalf("the orchestrator's message lacks %q:\n%s", want, orchestrator.handedOver[0])
 		}

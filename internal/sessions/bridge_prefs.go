@@ -12,6 +12,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -151,7 +152,12 @@ func (s *BridgePrefsStore) set(prefs BridgePrefs) {
 
 // HandleGetBridgePrefs answers the stored record.
 func (s *Service) HandleGetBridgePrefs(w http.ResponseWriter, r *http.Request) {
-	httpjson.WriteJSON(w, s.BridgePrefs.Get())
+	prefs := s.BridgePrefs.Get()
+	if prefs.LastHarness == "" && prefs.LastInstanceID == "" {
+		prefs.LastHarness = string(config.DefaultSessionHarness)
+		prefs.NewChatPlacement = msg.NewChatPlacementFirstMessage
+	}
+	httpjson.WriteJSON(w, prefs)
 }
 
 // HandlePutBridgePrefs folds a partial record onto the stored one (set).

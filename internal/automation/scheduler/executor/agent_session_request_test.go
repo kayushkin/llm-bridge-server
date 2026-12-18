@@ -13,8 +13,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 )
 
-// recordingBridge is llm-bridge-server holding one enabled claude_code
-// instance. It records each create and send, and answers every read of a
+// recordingBridge offers both Codex and Claude Code. It records each create and send, and answers every read of a
 // session with one that has finished the turn it was sent.
 type recordingBridge struct {
 	creates []msg.CreateSessionRequest
@@ -29,7 +28,10 @@ type recordedSend struct {
 }
 
 func (bridge *recordingBridge) Instances() ([]msg.Instance, error) {
-	return []msg.Instance{{ID: "inst-cc", HarnessType: msg.HarnessClaudeCode, Enabled: true}}, nil
+	return []msg.Instance{
+		{ID: "inst-cc", HarnessType: msg.HarnessClaudeCode, Enabled: true},
+		{ID: "inst-codex", HarnessType: msg.HarnessCodex, Enabled: true},
+	}, nil
 }
 
 func (bridge *recordingBridge) CreateSession(ctx context.Context, request msg.CreateSessionRequest) (*msg.ManagedSession, error) {
@@ -176,5 +178,13 @@ func TestAJobsOwnPrincipalWinsOverTheSetting(t *testing.T) {
 	recordingExecutor(bridge, "principal_000001").Run(AgentRun{Prompt: "p"})
 	if got := bridge.creates[1].PrincipalID; got != "principal_000001" {
 		t.Errorf("principal_id = %q, want the setting's principal_000001", got)
+	}
+}
+
+func TestScheduledJobDefaultsToCodex(t *testing.T) {
+	bridge := &recordingBridge{}
+	result := recordingExecutor(bridge, "principal_000001").Run(AgentRun{Prompt: "work", ModelRole: "balanced"})
+	if result.Status != runstatus.Success || len(bridge.creates) != 1 || bridge.creates[0].Harness != msg.HarnessCodex || bridge.creates[0].InstanceID != "inst-codex" {
+		t.Fatalf("result %+v, creates %+v", result, bridge.creates)
 	}
 }

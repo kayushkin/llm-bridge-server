@@ -53,7 +53,7 @@ func TestBridgeCredentialOf_NoTokenIsRefused(t *testing.T) {
 // With a session's own token, the create names no principal, so the bridge
 // starts the session as the token's principal.
 func TestRunAsk_WithASessionTokenTheCreateNamesNoPrincipal(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
 	cfg.sessionPrincipalID = ""

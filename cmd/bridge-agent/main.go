@@ -68,7 +68,6 @@ import (
 
 const (
 	defaultServer  = "http://localhost:8160"
-	defaultHarness = "claude_code"
 	defaultTimeout = 15 * time.Minute
 
 	// serviceTokenEnvironmentVariable and serviceTokenHeader are the names
@@ -97,7 +96,7 @@ func main() {
 	var (
 		bundle      = flag.String("mcp", "none", "MCP bundle to load — a config file name under ~/.claude/mcp (e.g. browser). \"none\" spawns with no MCP servers.")
 		server      = flag.String("server", envOr("LLMBRIDGE_SERVER", defaultServer), "llm-bridge-server base URL")
-		harness     = flag.String("harness", defaultHarness, "harness to run the delegate on")
+		harness     = flag.String("harness", "", "harness to run the delegate on (defaults to the named instance or the server default)")
 		instance    = flag.String("instance", os.Getenv("LLMBRIDGE_INSTANCE"), "harness instance id (defaults to the server's default instance)")
 		needs       = flag.String("needs", "", "comma-separated needs the delegate's machine must meet, e.g. rust,gpu; with -instance empty the server places every delegate, and with needs it picks a machine that meets them. GET /placement-needs lists them")
 		manager     = flag.String("manager-session", os.Getenv("LLM_BRIDGE_SESSION_ID"), "bridge session id the delegate sits under in the session tree (defaults to the session this command runs in)")
@@ -162,6 +161,11 @@ func main() {
 		os.Exit(2)
 	}
 
+	// Named MCP bundles and computer use require Claude Code's launcher.
+	// Otherwise let the server resolve the instance or apply its default.
+	if *harness == "" && *instance == "" && (*bundle != "none" || *computerUse) {
+		*harness = string(msg.HarnessClaudeCode)
+	}
 	harnessConfig, err := loadBundle(*bundle)
 	if err == nil && *computerUse {
 		harnessConfig["computer_use"] = true

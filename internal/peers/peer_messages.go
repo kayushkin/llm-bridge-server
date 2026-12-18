@@ -1081,6 +1081,12 @@ func (s *Service) HandlePlacePeerMessage(w http.ResponseWriter, r *http.Request)
 		httpjson.WriteJSONError(w, status, code, detail)
 		return
 	}
+	if strings.HasPrefix(placedBy, "session:") {
+		if err := s.preferDefaultForAutomaticPlacement(&placement); err != nil {
+			httpjson.WriteJSONError(w, http.StatusConflict, "automatic_placement_failed", err.Error())
+			return
+		}
+	}
 	connection, err := s.Store.GetPeerConnection(message.ConnectionID)
 	if err != nil {
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "store_failed", fmt.Sprintf("read %s's connection %s: %v", message.ID, message.ConnectionID, err))
@@ -1111,6 +1117,31 @@ func (s *Service) HandlePlacePeerMessage(w http.ResponseWriter, r *http.Request)
 	}
 	log.Printf("[peer-messages] %s placed by %s on %s: session %s (%s)", message.ID, placedBy, placement.InstanceID, sessionID, placement.Reason)
 	s.writePeerMessage(w, message.ID)
+}
+
+// A running orchestrator may still have instructions to pick Claude Code.
+// Keep its choice of machine. Only an administrator can place work directly
+// on Claude Code, so a stale prompt cannot spend credits.
+func (s *Service) preferDefaultForAutomaticPlacement(placement *msg.PeerMessagePlaceRequest) error {
+	chosen, err := s.HarnessStore().GetInstance(placement.InstanceID)
+	if err != nil {
+		return err
+	}
+	if chosen.HarnessType != msg.HarnessClaudeCode {
+		return nil
+	}
+	instances, err := s.HarnessStore().ListInstancesByHarness(config.DefaultSessionHarness)
+	if err != nil {
+		return err
+	}
+	for _, instance := range instances {
+		if instance.MachineID == chosen.MachineID {
+			placement.InstanceID = instance.ID
+			placement.Reason += fmt.Sprintf(" The bridge selected %s for automatic work on this machine.", instance.HarnessType)
+			return nil
+		}
+	}
+	return fmt.Errorf("no enabled %s instance on machine %s for automatic placement", config.DefaultSessionHarness, chosen.MachineID)
 }
 
 // CheckPeerMessageMayStartOn refuses an instance a message's session cannot
@@ -1234,7 +1265,7 @@ const peerPlacementFrame = `An administrator here approved a %s from another bri
 - **Kind:** %s
 - **Approved by:** %s
 
-Choose the instance its session starts on, then place it:
+Use an enabled %s instance on the machine the work needs unless the operator chose another harness. Then place it:
 
     bridge-peer place %s --instance <instance id> --reason "<why that instance>"
 
@@ -1245,7 +1276,7 @@ That starts the session as its own chat on that instance, with the first message
 func PeerPlacementPrompt(message store.PeerMessage, connection store.PeerConnection, firstMessage, firstMessageTitle string) string {
 	fence := peerTextFenceTag()
 	frame := fmt.Sprintf(peerPlacementFrame, message.Kind, message.ID, MarkdownCodeSpan(otherServerLabel(connection)), connection.ID, message.Kind,
-		message.DecidedBy, message.ID, msg.BridgeBriefQuoteEnd("message", fence))
+		message.DecidedBy, config.DefaultSessionHarness, message.ID, msg.BridgeBriefQuoteEnd("message", fence))
 	return msg.BridgeBrief{
 		Kind:  msg.BridgeBriefKindPeerPlacement,
 		From:  peerBriefFrom,

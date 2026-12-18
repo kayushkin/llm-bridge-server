@@ -19,6 +19,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
@@ -619,8 +620,11 @@ func (s *Service) HandleDryRunEffectiveConfig(w http.ResponseWriter, r *http.Req
 		}
 		subject.Harness = inst.HarnessType
 	}
+	if subject.Harness == "" {
+		subject.Harness = config.DefaultSessionHarness
+	}
 	if !harnesscatalog.IsValidHarness(subject.Harness) {
-		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_harness", "harness is required (or an instance_id to take it from)")
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_harness", "unknown harness")
 		return
 	}
 	var inst *msg.Instance

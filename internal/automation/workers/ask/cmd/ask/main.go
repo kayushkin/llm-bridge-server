@@ -7,14 +7,14 @@
 // alert. The spawned agent presents the message and ends its turn with the
 // question, which trips llm-bridge-server's awaiting_user heuristic so the
 // session shows up in the dash session list with the amber "?" status. When the
-// user replies, the bridge resumes the same agent (claude --resume) with full
+// user replies, the bridge resumes the same agent with full
 // context to carry out the optional follow-up action.
 //
 // Design notes:
-//   - Runs on the machine's existing claude_code instance (resolved by harness
+//   - Runs on the machine's existing codex instance (resolved by harness
 //     type + local machine, or --instance by name), on the model-store role in
 //     the scheduler's herald_model_role setting, checked against what
-//     claude_code can run before the session is created. There is NO dedicated CC
+//     codex can run before the session is created. There is no dedicated
 //     instance — one per machine is enough; "herald" is a role, marked by the
 //     herald- session-id prefix and Purpose="herald", not a separate instance.
 //   - Type=herald: llm-bridge-server's isUnattendedSession treats herald like
@@ -67,10 +67,11 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
-	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionstarts"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/textcut"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -110,7 +111,7 @@ type askConfig struct {
 	// session as that principal.
 	sessionRunsAsCallingPrincipal bool
 	// heraldModelRole returns the model-store role a new herald session starts
-	// on, already checked against what claude_code can run, and the model it
+	// on, already checked against what codex can run, and the model it
 	// resolves to. It is called only when a new session is opened.
 	heraldModelRole func() (role, model string, err error)
 }
@@ -126,7 +127,7 @@ func main() {
 		log.Fatal(err)
 	}
 	var (
-		instanceName = flag.String("instance", "", "Harness instance NAME to host the session. Empty = resolve the local machine's claude_code instance.")
+		instanceName = flag.String("instance", "", "Harness instance NAME to host the session. Empty = resolve the local machine's codex instance.")
 		from         = flag.String("from", defaultFromTag, "Originating agent — sets the message's Agent (sender) tag. Use the real agent name, e.g. approval-proposer. Must already be one line of nothing but text: a name carrying control, bidi or line-breaking characters is refused, not rewritten, because ask will not invent an attribution.")
 		title        = flag.String("title", "", "Session display name. Put on one line with control characters removed, but kept at whatever length you give it. Defaults to a truncated form of the question.")
 		onReply      = flag.String("on-reply", "", "Instruction for what the agent should do once the user replies. Empty = just relay the alert; no action expected.")
@@ -264,7 +265,7 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 		return "", fmt.Errorf("resolve instance: %w", err)
 	}
 	if cfg.heraldModelRole == nil {
-		return "", fmt.Errorf("no herald model role reader: a new session would run on whatever the bridge's claude_code default is")
+		return "", fmt.Errorf("no herald model role reader: a new session would run on whatever the bridge's codex default is")
 	}
 	modelRole, model, err := cfg.heraldModelRole()
 	if err != nil {
@@ -291,7 +292,7 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 	sessionID := fmt.Sprintf("%s%d", heraldSessionPrefix, cfg.now.UnixNano())
 	create := &msg.CreateSessionRequest{
 		PrincipalID: cfg.sessionPrincipalID,
-		Harness:     msg.HarnessClaudeCode,
+		Harness:     config.DefaultSessionHarness,
 		InstanceID:  instanceID,
 		DisplayName: displayName,
 		Purpose:     heraldPurpose,
@@ -313,14 +314,14 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 }
 
 // readHeraldModelRole reads the herald_model_role setting from the scheduler
-// and checks that claude_code can run the model it resolves to. It returns the
+// and checks that codex can run the model it resolves to. It returns the
 // role and that model.
 func readHeraldModelRole(ctx context.Context, schedulerURL string, checker sessionmodelrole.Checker) (string, string, error) {
 	role, err := storedmodelroles.ReadModelRole(ctx, schedulerURL, schedulerconfig.SettingHeraldModelRole)
 	if err != nil {
 		return "", "", err
 	}
-	model, err := checker.Check(role, msg.HarnessClaudeCode)
+	model, err := checker.Check(role, config.DefaultSessionHarness)
 	if err != nil {
 		return "", "", fmt.Errorf("%s %q: %w", schedulerconfig.SettingHeraldModelRole, role, err)
 	}
@@ -361,7 +362,7 @@ type instanceView struct {
 
 // resolveInstance returns the instance id to host the session. With a name, it
 // resolves by display name (must be unique). Without a name, it resolves the
-// local machine's single enabled claude_code instance — one CC instance per
+// local machine's single enabled codex instance — one instance per
 // machine is the rule, so there should be exactly one. Fails loudly on zero or
 // ambiguous matches so a question never silently routes to the wrong agent.
 func resolveInstance(bridgeURL, name string) (string, error) {
@@ -397,9 +398,9 @@ func resolveInstance(bridgeURL, name string) (string, error) {
 		}
 	}
 
-	// No name: the local machine's claude_code instance.
+	// No name: the local machine's codex instance.
 	for _, i := range instances {
-		if i.HarnessType != string(msg.HarnessClaudeCode) || !i.Enabled {
+		if i.HarnessType != string(config.DefaultSessionHarness) || !i.Enabled {
 			continue
 		}
 		if i.Machine == nil || i.Machine.Transport != "local" {
@@ -409,11 +410,11 @@ func resolveInstance(bridgeURL, name string) (string, error) {
 	}
 	switch len(matches) {
 	case 0:
-		return "", fmt.Errorf("no enabled local claude_code instance found (pass --instance <name>)")
+		return "", fmt.Errorf("no enabled local codex instance found (pass --instance <name>)")
 	case 1:
 		return matches[0], nil
 	default:
-		return "", fmt.Errorf("%d local claude_code instances — pass --instance <name> to disambiguate", len(matches))
+		return "", fmt.Errorf("%d local codex instances — pass --instance <name> to disambiguate", len(matches))
 	}
 }
 

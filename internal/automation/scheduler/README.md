@@ -174,6 +174,10 @@ autoworker lane records a shortfall, naming the role, the model and the harness.
 | `agent_job_model_role` (`SCHEDULER_AGENT_JOB_MODEL_ROLE`) | `default` | `claude-opus-5-5` | every `type: agent` job that names no `model_role`, read when the job runs |
 | `herald_model_role` (`SCHEDULER_HERALD_MODEL_ROLE`) | `default` | `claude-opus-5-5` | `ask`'s new `herald-…` sessions; a reused `-session` keeps its model |
 
+New agent jobs with no `orchestrator` and new alerts from `ask` use Codex.
+Set the `default` role to a model Codex can run. The job's `agent` field
+names an agent profile. The `orchestrator` field selects the harness.
+
 An agent job's own `model_role` field (POST and PATCH) outranks
 `agent_job_model_role`. It is checked against
 model-store's roles when it is written: 400 for a role model-store does not

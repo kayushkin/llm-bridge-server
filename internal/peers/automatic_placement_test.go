@@ -1,0 +1,44 @@
+package peers
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/kayushkin/llm-bridge-server/internal/machines"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/machinestest"
+	"github.com/kayushkin/llm-bridge/msg"
+)
+
+func TestAutomaticPlacementUsesCodexOnlyOnTheChosenMachine(t *testing.T) {
+	registry := machinestest.NewStore(t)
+	service := Service{Dependencies: Dependencies{HarnessStore: func() *machines.Store { return registry }}}
+	for _, machine := range []msg.Machine{
+		{ID: "here", Name: "server", Hostname: "localhost", Transport: msg.TransportLocal},
+		{ID: "away", Name: "runner", Hostname: "elsewhere", Transport: msg.TransportRunner},
+	} {
+		if err := registry.CreateMachine(&machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register := func(id, machine string, harness msg.Harness, enabled bool) {
+		t.Helper()
+		if err := registry.CreateInstance(&msg.Instance{ID: id, Name: id, MachineID: machine, HarnessType: harness, Enabled: enabled}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register("original", "here", msg.HarnessClaudeCode, true)
+	register("remote", "away", msg.HarnessCodex, true)
+	register("disabled", "here", msg.HarnessCodex, false)
+	placement := msg.PeerMessagePlaceRequest{InstanceID: "original", Reason: "Patch files are on this machine."}
+	if err := service.preferDefaultForAutomaticPlacement(&placement); err == nil || placement.InstanceID != "original" {
+		t.Fatalf("used an unavailable instance: %+v, %v", placement, err)
+	}
+	register("local", "here", msg.HarnessCodex, true)
+	if err := service.preferDefaultForAutomaticPlacement(&placement); err != nil || placement.InstanceID != "local" || !strings.Contains(placement.Reason, "codex") {
+		t.Fatalf("automatic placement: %+v, %v", placement, err)
+	}
+	confirmed := placement
+	if err := service.preferDefaultForAutomaticPlacement(&confirmed); err != nil || confirmed != placement {
+		t.Fatalf("changed a Codex placement: %+v, %v", confirmed, err)
+	}
+}

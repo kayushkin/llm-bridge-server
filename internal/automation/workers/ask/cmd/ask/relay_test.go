@@ -80,10 +80,10 @@ func newInstanceServer(t *testing.T, status int, body string) *instanceServer {
 	return s
 }
 
-// oneLocalClaudeCode is the payload of a correctly configured box: exactly one
-// enabled claude_code instance on the local machine.
-const oneLocalClaudeCode = `[
-  {"id":"inst-1","name":"box","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}}
+// oneLocalCodex is the payload of a correctly configured box: exactly one
+// enabled codex instance on the local machine.
+const oneLocalCodex = `[
+  {"id":"inst-1","name":"box","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}
 ]`
 
 func baseConfig(bridgeURL string) askConfig {
@@ -93,7 +93,7 @@ func baseConfig(bridgeURL string) askConfig {
 		question:  "Approve the update?",
 		now:       time.Date(2026, 8, 8, 12, 0, 0, 123456789, time.UTC),
 		heraldModelRole: func() (string, string, error) {
-			return "default", "claude-test", nil
+			return "default", "gpt-test", nil
 		},
 		sessionPrincipalID: testSessionPrincipalID,
 	}
@@ -102,7 +102,7 @@ func baseConfig(bridgeURL string) askConfig {
 // ------------------------------------------------- the session turn
 
 func TestRunAsk_StartsOneSessionTurn(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 
 	if _, err := runAsk(baseConfig(srv.URL), c.start, io.Discard); err != nil {
@@ -115,7 +115,7 @@ func TestRunAsk_StartsOneSessionTurn(t *testing.T) {
 }
 
 func TestRunAsk_TheCreateCarriesTheValuesLLMBridgeServerReadsBack(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 
 	if _, err := runAsk(baseConfig(srv.URL), c.start, io.Discard); err != nil {
@@ -134,7 +134,7 @@ func TestRunAsk_TheCreateCarriesTheValuesLLMBridgeServerReadsBack(t *testing.T) 
 		{"Create.Purpose", in.Create.Purpose, "herald"},
 		{"Create.Origin", in.Create.Origin, "ask"},
 		{"Create.Type", string(in.Create.Type), "herald"},
-		{"Create.Harness", string(in.Create.Harness), "claude_code"},
+		{"Create.Harness", string(in.Create.Harness), "codex"},
 		{"Create.InstanceID", in.Create.InstanceID, "inst-1"},
 	}
 	for _, c := range checks {
@@ -152,7 +152,7 @@ func TestRunAsk_TheCreateCarriesTheValuesLLMBridgeServerReadsBack(t *testing.T) 
 
 // A new session needs a principal to run as; with none, nothing is started.
 func TestRunAsk_ANewSessionWithNoPrincipalStartsNothing(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
 	cfg.sessionPrincipalID = ""
@@ -170,7 +170,7 @@ func TestRunAsk_ANewSessionWithNoPrincipalStartsNothing(t *testing.T) {
 // drifts, every tool call in a relay turn parks on the permission prehook with
 // nobody to answer it, and the turn wedges — silently, and only in production.
 func TestRunAsk_SessionTypeIsTheOneLLMBridgeServerTreatsAsUnattended(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 
 	if _, err := runAsk(baseConfig(srv.URL), c.start, io.Discard); err != nil {
@@ -182,7 +182,7 @@ func TestRunAsk_SessionTypeIsTheOneLLMBridgeServerTreatsAsUnattended(t *testing.
 }
 
 func TestRunAsk_SessionIDCarriesTheHeraldPrefixAndTheRunsClock(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
 
@@ -204,7 +204,7 @@ func TestRunAsk_SessionIDCarriesTheHeraldPrefixAndTheRunsClock(t *testing.T) {
 // waiting on a human looks exactly like an idle one, so if the prefixes ever
 // converge the reaper closes the question the user has not answered yet.
 func TestRunAsk_SessionIDIsNotReapableByTheAutoworkerIdleReaper(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 
 	id, err := runAsk(baseConfig(srv.URL), c.start, io.Discard)
@@ -217,7 +217,7 @@ func TestRunAsk_SessionIDIsNotReapableByTheAutoworkerIdleReaper(t *testing.T) {
 }
 
 func TestRunAsk_DisplayNameDefaultsToTheQuestionAndTitleOverridesIt(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
@@ -243,7 +243,7 @@ func TestRunAsk_DisplayNameDefaultsToTheQuestionAndTitleOverridesIt(t *testing.T
 // drives that declaration. A test that passed "herald" in from its own fixture
 // would agree with itself while the flag default drifted to something else.
 func TestRunAsk_DefaultFromTagIsTheOneTheFlagCarries(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
 	cfg.from = defaultFromTag
@@ -259,7 +259,7 @@ func TestRunAsk_DefaultFromTagIsTheOneTheFlagCarries(t *testing.T) {
 // -------------------------------------------------------------- dry run
 
 func TestRunAsk_DryRunStartsNothing(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
 	cfg.dryRun = true
@@ -294,7 +294,7 @@ func TestRunAsk_DryRunStartsNothing(t *testing.T) {
 // ------------------------------------------------------ refusing to send
 
 func TestRunAsk_ABlankQuestionIsRefusedBeforeAnythingIsResolved(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
 	cfg.question = ""
@@ -318,7 +318,7 @@ func TestRunAsk_ABlankQuestionIsRefusedBeforeAnythingIsResolved(t *testing.T) {
 
 func TestRunAsk_ABlankFromTagIsRefusedBeforeAnythingIsResolved(t *testing.T) {
 	for _, from := range []string{"", "   ", "\t\n"} {
-		srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+		srv := newInstanceServer(t, 200, oneLocalCodex)
 		c := newStarter()
 		cfg := baseConfig(srv.URL)
 		cfg.from = from
@@ -359,7 +359,7 @@ func TestRunAsk_AnUnresolvableInstanceStopsTheRunBeforeItConnects(t *testing.T) 
 // records and later looks up; handing one back for a session that does not
 // exist turns a loud failure into a dangling reference.
 func TestRunAsk_ARefusedStartReturnsNoSessionID(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	c.failWith = fmt.Errorf("POST /sessions answered 403: principal_mismatch")
 
@@ -379,8 +379,8 @@ func TestRunAsk_ARefusedStartReturnsNoSessionID(t *testing.T) {
 
 func TestResolveInstance_ByNameWhenTheNameIsUnique(t *testing.T) {
 	srv := newInstanceServer(t, 200, `[
-	  {"id":"inst-a","name":"alpha","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}},
-	  {"id":"inst-b","name":"beta","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}}
+	  {"id":"inst-a","name":"alpha","harness_type":"codex","enabled":true,"machine":{"transport":"local"}},
+	  {"id":"inst-b","name":"beta","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}
 	]`)
 
 	got, err := resolveInstance(srv.URL, "beta")
@@ -396,8 +396,8 @@ func TestResolveInstance_ByNameWhenTheNameIsUnique(t *testing.T) {
 // silently routing the user's question to the wrong agent.
 func TestResolveInstance_RefusesAnAmbiguousName(t *testing.T) {
 	srv := newInstanceServer(t, 200, `[
-	  {"id":"inst-a","name":"box","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}},
-	  {"id":"inst-b","name":"box","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}}
+	  {"id":"inst-a","name":"box","harness_type":"codex","enabled":true,"machine":{"transport":"local"}},
+	  {"id":"inst-b","name":"box","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}
 	]`)
 
 	got, err := resolveInstance(srv.URL, "box")
@@ -413,7 +413,7 @@ func TestResolveInstance_RefusesAnAmbiguousName(t *testing.T) {
 }
 
 func TestResolveInstance_ReportsAnUnknownName(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 
 	_, err := resolveInstance(srv.URL, "nosuch")
 	if err == nil {
@@ -424,14 +424,14 @@ func TestResolveInstance_ReportsAnUnknownName(t *testing.T) {
 	}
 }
 
-func TestResolveInstance_WithNoNamePicksTheOneEnabledLocalClaudeCodeInstance(t *testing.T) {
+func TestResolveInstance_WithNoNamePicksTheOneEnabledLocalCodexInstance(t *testing.T) {
 	// Every other row is here to be rejected, each for a different reason.
 	srv := newInstanceServer(t, 200, `[
-	  {"id":"wrong-harness","name":"a","harness_type":"codex","enabled":true,"machine":{"transport":"local"}},
-	  {"id":"disabled","name":"b","harness_type":"claude_code","enabled":false,"machine":{"transport":"local"}},
-	  {"id":"remote","name":"c","harness_type":"claude_code","enabled":true,"machine":{"transport":"ssh"}},
-	  {"id":"no-machine","name":"d","harness_type":"claude_code","enabled":true},
-	  {"id":"the-one","name":"e","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}}
+	  {"id":"wrong-harness","name":"a","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}},
+	  {"id":"disabled","name":"b","harness_type":"codex","enabled":false,"machine":{"transport":"local"}},
+	  {"id":"remote","name":"c","harness_type":"codex","enabled":true,"machine":{"transport":"ssh"}},
+	  {"id":"no-machine","name":"d","harness_type":"codex","enabled":true},
+	  {"id":"the-one","name":"e","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}
 	]`)
 
 	got, err := resolveInstance(srv.URL, "")
@@ -439,7 +439,7 @@ func TestResolveInstance_WithNoNamePicksTheOneEnabledLocalClaudeCodeInstance(t *
 		t.Fatalf("resolveInstance: %v", err)
 	}
 	if got != "the-one" {
-		t.Errorf("resolved %q, want the-one — the only enabled local claude_code row", got)
+		t.Errorf("resolved %q, want the-one — the only enabled local codex row", got)
 	}
 }
 
@@ -451,10 +451,10 @@ func TestResolveInstance_EachRejectionReasonOnItsOwn(t *testing.T) {
 		reason  string
 		payload string
 	}{
-		{"a different harness type", `[{"id":"x","name":"a","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}]`},
-		{"disabled", `[{"id":"x","name":"a","harness_type":"claude_code","enabled":false,"machine":{"transport":"local"}}]`},
-		{"a remote machine", `[{"id":"x","name":"a","harness_type":"claude_code","enabled":true,"machine":{"transport":"ssh"}}]`},
-		{"no machine at all", `[{"id":"x","name":"a","harness_type":"claude_code","enabled":true}]`},
+		{"a different harness type", `[{"id":"x","name":"a","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}}]`},
+		{"disabled", `[{"id":"x","name":"a","harness_type":"codex","enabled":false,"machine":{"transport":"local"}}]`},
+		{"a remote machine", `[{"id":"x","name":"a","harness_type":"codex","enabled":true,"machine":{"transport":"ssh"}}]`},
+		{"no machine at all", `[{"id":"x","name":"a","harness_type":"codex","enabled":true}]`},
 	}
 	for _, tc := range cases {
 		srv := newInstanceServer(t, 200, tc.payload)
@@ -463,16 +463,16 @@ func TestResolveInstance_EachRejectionReasonOnItsOwn(t *testing.T) {
 			t.Errorf("%s: resolved %q, want a refusal", tc.reason, got)
 			continue
 		}
-		if !strings.Contains(err.Error(), "no enabled local claude_code instance") {
+		if !strings.Contains(err.Error(), "no enabled local codex instance") {
 			t.Errorf("%s: error %q does not say what it looked for", tc.reason, err)
 		}
 	}
 }
 
-func TestResolveInstance_RefusesTwoLocalClaudeCodeInstances(t *testing.T) {
+func TestResolveInstance_RefusesTwoLocalCodexInstances(t *testing.T) {
 	srv := newInstanceServer(t, 200, `[
-	  {"id":"inst-a","name":"a","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}},
-	  {"id":"inst-b","name":"b","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}}
+	  {"id":"inst-a","name":"a","harness_type":"codex","enabled":true,"machine":{"transport":"local"}},
+	  {"id":"inst-b","name":"b","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}
 	]`)
 
 	got, err := resolveInstance(srv.URL, "")
@@ -513,7 +513,7 @@ func TestResolveInstance_AnUndecodableBodyIsReportedAsSuch(t *testing.T) {
 }
 
 func TestResolveInstance_AnUnreachableServerIsReported(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	url := srv.URL
 	srv.Close() // nothing is listening now
 
@@ -576,7 +576,7 @@ func reuseConfig(bridgeURL string) askConfig {
 // under this id. A Create here opens a second session with the
 // same title, which is the duplicate the flag exists to prevent.
 func TestRunAsk_ReuseDeliversASendIntoTheNamedSessionAndCreatesNothing(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := reuseConfig(srv.URL)
 
@@ -621,7 +621,7 @@ func TestRunAsk_ReuseRefusesTheCreateTimeFlags(t *testing.T) {
 		{"-title", func(c *askConfig) { c.title = "Approval needed" }},
 	}
 	for _, tc := range cases {
-		srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+		srv := newInstanceServer(t, 200, oneLocalCodex)
 		c := newStarter()
 		cfg := reuseConfig(srv.URL)
 		tc.setUp(&cfg)
@@ -654,7 +654,7 @@ func TestRunAsk_ReuseStillRefusesAnUnreadableQuestionAndFromTag(t *testing.T) {
 		{"question", func(c *askConfig) { c.question = "\x1b\x07" }, "question"},
 		{"from", func(c *askConfig) { c.from = "her\nald" }, "--from"},
 	} {
-		srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+		srv := newInstanceServer(t, 200, oneLocalCodex)
 		c := newStarter()
 		cfg := reuseConfig(srv.URL)
 		tc.setUp(&cfg)
@@ -674,7 +674,7 @@ func TestRunAsk_ReuseStillRefusesAnUnreadableQuestionAndFromTag(t *testing.T) {
 }
 
 func TestRunAsk_ReuseDryRunSendsNothing(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := reuseConfig(srv.URL)
 	cfg.dryRun = true
@@ -699,7 +699,7 @@ func TestRunAsk_ReuseDryRunSendsNothing(t *testing.T) {
 }
 
 func TestRunAsk_ReuseReportsARefusedSend(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 
 	refused := newStarter()
 	refused.failWith = fmt.Errorf("POST /sessions/herald-1754654400000000000/send answered 404: session not found")
@@ -717,7 +717,7 @@ func TestRunAsk_ReuseReportsARefusedSend(t *testing.T) {
 // A new herald session names the herald_model_role role as its own model, so
 // the bridge's per-harness default never decides what it runs on.
 func TestRunAsk_NewSessionNamesTheHeraldModelRole(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	if _, err := runAsk(baseConfig(srv.URL), c.start, io.Discard); err != nil {
 		t.Fatal(err)
@@ -728,16 +728,16 @@ func TestRunAsk_NewSessionNamesTheHeraldModelRole(t *testing.T) {
 	}
 }
 
-// A role that cannot be read or that claude_code cannot run opens nothing.
+// A role that cannot be read or that codex cannot run opens nothing.
 func TestRunAsk_AnUnusableModelRoleStartsNothing(t *testing.T) {
-	srv := newInstanceServer(t, 200, oneLocalClaudeCode)
+	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
 	cfg.heraldModelRole = func() (string, string, error) {
-		return "", "", fmt.Errorf("role \"balanced\" starts a session on gpt-test, and harness claude_code runs only anthropic models")
+		return "", "", fmt.Errorf("role \"balanced\" starts a session on claude-test, and harness codex runs only openai models")
 	}
 	_, err := runAsk(cfg, c.start, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "runs only anthropic") {
+	if err == nil || !strings.Contains(err.Error(), "runs only openai") {
 		t.Fatalf("err = %v, want the harness refusal", err)
 	}
 	if c.calls != 0 {
@@ -750,7 +750,7 @@ func TestRunAsk_AnUnusableModelRoleStartsNothing(t *testing.T) {
 }
 
 // readHeraldModelRole reads the scheduler's setting and checks it against
-// claude_code with model-store and the bridge, all three at their paths under
+// codex with model-store and the bridge, all three at their paths under
 // the one bridge address.
 func TestReadHeraldModelRole(t *testing.T) {
 	role := "default"
@@ -759,11 +759,11 @@ func TestReadHeraldModelRole(t *testing.T) {
 		case "/scheduler/settings":
 			fmt.Fprintf(w, `{"service":"scheduler","settings":[{"key":"herald_model_role","value_type":"model_role","value":%q}]}`, role)
 		case "/models/api/roles/default":
-			fmt.Fprint(w, `{"id":"claude-test","provider":"anthropic"}`)
-		case "/models/api/roles/balanced":
 			fmt.Fprint(w, `{"id":"gpt-test","provider":"openai"}`)
+		case "/models/api/roles/balanced":
+			fmt.Fprint(w, `{"id":"claude-test","provider":"anthropic"}`)
 		case "/harnesses":
-			fmt.Fprint(w, `[{"name":"claude_code","supported_providers":["anthropic"]}]`)
+			fmt.Fprint(w, `[{"name":"codex","supported_providers":["openai"]}]`)
 		default:
 			t.Errorf("unexpected %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -773,8 +773,8 @@ func TestReadHeraldModelRole(t *testing.T) {
 	checker := sessionmodelrole.New(bridgestores.ModelsURL(bridge.URL), bridge.URL)
 
 	gotRole, gotModel, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker)
-	if err != nil || gotRole != "default" || gotModel != "claude-test" {
-		t.Fatalf("got %q %q %v, want default claude-test", gotRole, gotModel, err)
+	if err != nil || gotRole != "default" || gotModel != "gpt-test" {
+		t.Fatalf("got %q %q %v, want default gpt-test", gotRole, gotModel, err)
 	}
 	role = "balanced"
 	if _, _, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker); err == nil || !strings.Contains(err.Error(), "herald_model_role") {

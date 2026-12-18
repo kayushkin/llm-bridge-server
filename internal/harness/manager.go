@@ -1389,7 +1389,7 @@ func (m *Manager) deriveAndBroadcast(bridgeID string, src *msg.Event) {
 	// announced it. Async because observers do slow work (the signal
 	// classifier calls a model): readEvents owns the session's only event
 	// channel, and blocking it here would stall the whole stream.
-	if src.Type == msg.EventResult {
+	if terminal {
 		m.mu.RLock()
 		observer := m.turnEnd
 		m.mu.RUnlock()

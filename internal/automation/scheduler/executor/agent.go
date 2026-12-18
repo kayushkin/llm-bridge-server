@@ -95,11 +95,12 @@ func NewAgentExecutor(bridge Bridge, notesURL, sessionPrincipalID string, defaul
 }
 
 // orchestratorHarness maps scheduler's free-form orchestrator string to the
-// canonical llm-bridge harness kind. Anything unrecognized falls through to
-// claude-code (the interactive default).
+// canonical llm-bridge harness kind. Preserve an explicit choice.
 func orchestratorHarness(orchestrator string) msg.Harness {
 	switch orchestrator {
-	case "", "claude-code", "claude_code":
+	case "":
+		return config.DefaultSessionHarness
+	case "claude-code", "claude_code":
 		return msg.HarnessClaudeCode
 	case "codex":
 		return msg.HarnessCodex
@@ -214,7 +215,7 @@ func (e *AgentExecutor) Run(run AgentRun) Result {
 	sessionID := run.SessionID
 
 	if orchestrator == "" {
-		orchestrator = "claude-code"
+		orchestrator = string(config.DefaultSessionHarness)
 	}
 	sessionPrincipalID := run.SessionPrincipalID
 	if sessionPrincipalID == "" {
