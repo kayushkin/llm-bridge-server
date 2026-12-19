@@ -7677,6 +7677,7 @@
 }
 .bc-file-fold:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
 /* A shared file's chip: its name, then its id in a quieter tone. */
+a.ref-chip-session-file { text-decoration: none; }
 .ref-chip-session-file .ref-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ref-chip-session-file .ref-chip-glyph { margin-right: 0; }
 .ref-chip-file-id { opacity: 0.7; white-space: nowrap; }
@@ -7684,7 +7685,7 @@
 .ref-chip-panel-session-file { display: flex; flex-direction: column; gap: 2px; }
 .ref-chip-panel-session-file > .ref-chip-image-preview,
 .ref-chip-panel-session-file > .ref-chip-file-video { margin-bottom: 6px; }
-.ref-chip-panel-session-file > .ref-chip-image-meta { margin-top: 6px; }
+.ref-chip-panel-session-file > .ref-chip-image-meta { margin-top: 6px; flex-wrap: wrap; }
 .ref-chip-file-video { display: block; width: 100%; max-height: 300px; border-radius: 4px; background: #000; }
 .ref-chip-file-fact-code { font-family: monospace; font-size: 0.95em; overflow-wrap: anywhere; }
 .bc-shared-file-preview { align-self: stretch; font-size: 0.85em; }
@@ -7993,6 +7994,10 @@ dialog.bc-image-viewer {
 /* components/chat/SessionFileViewer.tsx. It borrows the image viewer's frame and bar
    (.bc-gallery); the file fills what is left, on white, as a page expects. */
 .bc-file-viewer-stage { position: relative; flex: 1; min-height: 0; display: flex; }
+.bc-file-viewer-video { width: 100%; min-height: 0; background: #000; }
+.bc-file-viewer-stage .bc-shared-file-preview-body {
+  flex: 1; max-height: none; padding: 20px; color: var(--text); background: var(--bg-surface);
+}
 .bc-file-viewer-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
 .bc-file-viewer-message { margin: auto; padding: 24px; color: #aaa; max-width: 70ch; overflow-wrap: anywhere; }
 .bc-file-viewer-error { color: #ff9a9a; }

@@ -43,6 +43,11 @@ page is a route it renders itself, so a `?session=` deeplink or a card link buil
 lands on another. A host with pages of its own puts them beside it as static routes — they rank
 above the splat.
 
+A shared file opens at `/?session=<session_id>&file=<file_id>`. **Copy link** in the
+file details or viewer includes the router's base path. The viewer reads the
+session's file list even when the message is outside the loaded transcript.
+The link grants no access. Closing the viewer returns to the session.
+
 ```tsx
 import { Routes, Route } from 'react-router-dom'
 import { Bridge } from '@kayushkin/bridge-ui'

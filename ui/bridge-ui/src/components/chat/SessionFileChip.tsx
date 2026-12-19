@@ -2,7 +2,7 @@ import { createContext, useContext, useSyncExternalStore, useState, type JSX } f
 import { useChatContext, type SessionFile } from '@kayushkin/chat-core'
 import { AnchoredPanel, RefChip, timeAgo, truncate, useAnchoredPanel } from './RefChip'
 import { sharedFileGalleryKey, useOpenImage, type GalleryImage } from './ImageGallery'
-import { useOpenSessionFile } from './SessionFileViewer'
+import { CopySessionFileLink, SessionFileLink } from './SessionFileLink'
 import { formatBytes } from '../../toolPayloadPreview'
 import { tooltip } from '../../tooltip'
 import { chatKey } from './storageKeys'
@@ -11,6 +11,7 @@ import {
   sessionFileFacts,
   sessionFileGlyph,
   sessionFileKind,
+  sessionFileViewKind,
   type SessionFileFact,
 } from '../../sessionFileReferences'
 
@@ -49,6 +50,7 @@ export function galleryImageOfSharedFile(
 ): GalleryImage {
   return {
     key: sharedFileGalleryKey(file.file_id),
+    sharedFile: file,
     fileId: file.file_id,
     src: api.sessionFileContentUrl(file.session_id, file.file_id, { inline: true }),
     name: file.filename,
@@ -157,42 +159,43 @@ export function SessionFileChip({
 }): JSX.Element {
   const { api } = useChatContext()
   const { open, toggle, close, wrapRef, panelRef, panelStyle } = useAnchoredPanel()
-  // Keep the viewer mounted when the details panel closes.
-  const fileViewer = useOpenSessionFile(file)
-  const interactive = fileViewer.viewKind === 'page' || fileViewer.viewKind === 'archive'
-  const openViewer = () => {
-    close()
-    fileViewer.open()
-  }
+  const viewKind = sessionFileViewKind(file.media_type, file.filename)
+  const interactive = viewKind === 'page' || viewKind === 'archive'
   const kind = sessionFileKind(file.media_type)
   const text = label ?? file.filename
   const inlineSrc = api.sessionFileContentUrl(file.session_id, file.file_id, { inline: true })
+  const chipClass = `ref-chip${className ? ` ${className}` : ''} ref-chip-session-file${open ? ' ref-chip-open' : ''}`
+  const contents = (
+    <>
+      {kind === 'image' && showThumbnail ? (
+        <img className="ref-chip-image-thumb" src={inlineSrc} alt="" loading="lazy" decoding="async" />
+      ) : (
+        <span className="ref-chip-glyph" aria-hidden>{interactive ? '▶' : sessionFileGlyph(kind)}</span>
+      )}
+      <span className="ref-chip-label">{truncate(text, 48)}</span>
+      {showId && text !== file.file_id && <span className="ref-chip-file-id">{file.file_id}</span>}
+    </>
+  )
   return (
     <span ref={wrapRef} className="ref-chip-wrap" data-ref-kind="session-file" data-ref-id={file.file_id}>
-      <button
-        type="button"
-        className={`ref-chip${className ? ` ${className}` : ''} ref-chip-session-file${open ? ' ref-chip-open' : ''}`}
-        onClick={interactive ? openViewer : toggle}
-        aria-expanded={interactive ? undefined : open}
-        aria-haspopup={interactive ? 'dialog' : undefined}
-        {...tooltip(interactive ? `Open ${file.filename} in the viewer` : `${file.filename} (${file.file_id}) — click for where it came from`)}
-      >
-        {kind === 'image' && showThumbnail ? (
-          <img className="ref-chip-image-thumb" src={inlineSrc} alt="" loading="lazy" decoding="async" />
-        ) : (
-          <span className="ref-chip-glyph" aria-hidden>{interactive ? '▶' : sessionFileGlyph(kind)}</span>
-        )}
-        <span className="ref-chip-label">{truncate(text, 48)}</span>
-        {showId && text !== file.file_id && <span className="ref-chip-file-id">{file.file_id}</span>}
-        {!interactive && <span className="ref-chip-file-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>}
-      </button>
+      {interactive ? (
+        <SessionFileLink file={file} className={chipClass} onClick={close} aria-haspopup="dialog"
+          {...tooltip(`Open ${file.filename} in the viewer`)}>
+          {contents}
+        </SessionFileLink>
+      ) : (
+        <button type="button" className={chipClass} onClick={toggle} aria-expanded={open}
+          {...tooltip(`${file.filename} (${file.file_id}) — click for where it came from`)}>
+          {contents}
+          <span className="ref-chip-file-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        </button>
+      )}
       {interactive && (
         <button type="button" className="ref-chip ref-chip-session-file" onClick={toggle}
-          aria-label={`File details for ${file.filename}`} aria-expanded={open} {...tooltip('File details and download')}>
+          aria-label={`File details for ${file.filename}`} aria-expanded={open} {...tooltip('File details, copy link and download')}>
           ⋯
         </button>
       )}
-      {fileViewer.viewer}
       {open && (
         <AnchoredPanel
           panelRef={panelRef}
@@ -201,7 +204,7 @@ export function SessionFileChip({
           refId={file.file_id}
           refKind="session-file"
         >
-          <SessionFilePanel file={file} personName={personName} onView={fileViewer.viewKind ? openViewer : null} />
+          <SessionFilePanel file={file} personName={personName} close={close} />
         </AnchoredPanel>
       )}
     </span>
@@ -210,7 +213,7 @@ export function SessionFileChip({
 
 /** What the panel shows of one file: the picture or the player, every fact the chat
  *  holds about the record, and the actions. */
-function SessionFilePanel({ file, personName, onView }: { file: SessionFile; personName: string | null; onView: (() => void) | null }): JSX.Element {
+function SessionFilePanel({ file, personName, close }: { file: SessionFile; personName: string | null; close: () => void }): JSX.Element {
   const { api } = useChatContext()
   const kind = sessionFileKind(file.media_type)
   const image = galleryImageOfSharedFile(api, file)
@@ -258,8 +261,9 @@ function SessionFilePanel({ file, personName, onView }: { file: SessionFile; per
         {kind === 'image' && (
           <button type="button" className="ref-chip-image-action" onClick={viewer.open}>View</button>
         )}
-        {onView && (
-          <button type="button" className="ref-chip-image-action" onClick={onView}>View</button>
+        <CopySessionFileLink file={file} className="ref-chip-image-action" />
+        {sessionFileViewKind(file.media_type, file.filename) && (
+          <SessionFileLink file={file} className="ref-chip-image-action" onClick={close}>View</SessionFileLink>
         )}
         <a className="ref-chip-image-action" href={image.downloadHref} download={file.filename}>Download</a>
       </div>

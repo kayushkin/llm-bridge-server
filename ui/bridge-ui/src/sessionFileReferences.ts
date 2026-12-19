@@ -5,6 +5,32 @@
 
 import type { SessionFile } from '@kayushkin/chat-core'
 import { newestSharedNoLaterThan } from './sessionImageMentions'
+import { readConnectedServerSessionRef, writeConnectedServerSessionRef } from './serverListings'
+
+/** Build a bookmark from the owning session only. The current tab can have
+ *  unrelated filters or a local session behind a connected server's thread. */
+export function sessionFileRoute(chat: string, file: SessionFile, connectionId: string | null): string {
+  const params = new URLSearchParams()
+  if (connectionId === null) {
+    params.set('session', file.session_id)
+  } else {
+    params.set('view', 'connected-server')
+    writeConnectedServerSessionRef(params, { connectionId, sessionId: file.session_id })
+  }
+  params.set('file', file.file_id)
+  return `${chat}?${params}`
+}
+
+/** Wait for the thread named in the URL. Another server can have the same ids. */
+export function linkedFileId(params: URLSearchParams, sessionId: string, connectionId: string | null): string | null {
+  const peer = readConnectedServerSessionRef(params)
+  if (peer || params.get('view') === 'connected-server') {
+    if (!peer || peer.connectionId !== connectionId || peer.sessionId !== sessionId) return null
+  } else if (connectionId !== null || params.get('session') !== sessionId) {
+    return null
+  }
+  return params.get('file')
+}
 
 /** The session and file a content address names. */
 export interface SessionFileAddress {

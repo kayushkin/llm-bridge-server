@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import type { SessionFile } from '@kayushkin/chat-core'
+import { CopySessionFileLink } from './SessionFileLink'
 import { tooltip } from '../../tooltip'
 import {
   FITTED, MIN_SCALE, clamp, geometryOf, fitWidthView, maxScaleOf, zoomAbout, constrainView,
@@ -38,6 +40,7 @@ import { formatBytes } from '../../toolPayloadPreview'
 
 /** One image the viewer can show. `key` is stable for the life of the transcript. */
 export interface GalleryImage {
+  sharedFile?: SessionFile
   key: string
   src: string
   name: string
@@ -344,6 +347,7 @@ export function ImageGalleryViewer({
             <GalleryIcon name="compare" /><span>{comparing ? 'Done' : 'Compare'}</span>
           </button>
         )}
+        {current.sharedFile && <CopySessionFileLink key={current.key} file={current.sharedFile} className="bc-gallery-btn" />}
         {openable && (
           <a className="bc-gallery-btn" href={current.src} target="_blank" rel="noreferrer"
             aria-label="Open original in new tab" {...tooltip('Open original in new tab')}>

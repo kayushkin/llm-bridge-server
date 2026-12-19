@@ -2506,12 +2506,20 @@ console.log('Every file shared into a chat carries its reference chip')
   const page = fileOf(4, 'study.html', 'text/html')
   const viewer = fileOf(5, 'study-viewer.zip', 'application/zip')
   const inSession = new Map([picture, video, archive, page, viewer].map(file => [file.file_id, { file, personName: null }]))
-  const inChat = element => renderToStaticMarkup(h(ChatContext.Provider, { value: chat }, h(SessionFilesContext.Provider, { value: inSession }, element)))
+  const inChat = element => renderToStaticMarkup(h(MemoryRouter, { basename: '/ui', initialEntries: ['/ui/'] },
+    h(BridgeContext.Provider, { value: { routes: DEFAULT_BRIDGE_ROUTES } },
+      h(ChatContext.Provider, { value: chat }, h(SessionFilesContext.Provider, { value: inSession }, element)))))
 
   for (const file of [page, viewer]) {
     const chip = inChat(h(RefChip, { kind: 'registered', refId: file.file_id }))
     check('a viewer reference opens a dialog and keeps file details separate',
       chip.includes('aria-haspopup="dialog"') && chip.includes('File details for ' + file.filename) && !chip.includes('<iframe'), chip)
+    const href = `href="/ui?session=${file.session_id}&amp;file=${file.file_id}"`
+    check('a viewer reference is a bookmarkable link under the router base', chip.includes(href), chip)
+    const card = inChat(h(SharedFileCard, { file }))
+    check('View and Download use separate addresses',
+      card.split(href).length === 3 && card.includes('>View</a>') &&
+      card.includes(`href="/api/bridge/sessions/${file.session_id}/files/${file.file_id}/content"`), card)
   }
 
   const pictureCard = inChat(h(SharedFileCard, { file: picture }))

@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { SessionFile } from '@kayushkin/chat-core'
 import {
   imageGroupLabel,
+  linkedFileId,
   localPathOfLink,
   sessionFileAddressOf,
   sessionFileAtLocalPath,
   sessionFileFacts,
   sessionFileGlyph,
   sessionFileKind,
+  sessionFileRoute,
   sessionFileSharerText,
   sessionFileViewKind,
 } from '../src/sessionFileReferences'
@@ -27,6 +29,32 @@ function sharedFile(overrides: Partial<SessionFile> = {}): SessionFile {
     ...overrides,
   }
 }
+
+describe('links to a shared file', () => {
+  const file = sharedFile({ session_id: 'chat/1+a&b', file_id: 'file_000042' })
+
+  it('opens only in the owning chat and keeps the host route', () => {
+    const route = sessionFileRoute('/chat', file, null)
+    expect(route).toBe('/chat?session=chat%2F1%2Ba%26b&file=file_000042')
+    const params = new URL(route, 'https://example.org').searchParams
+    expect(linkedFileId(params, file.session_id, null)).toBe(file.file_id)
+    expect(linkedFileId(params, 'other', null)).toBeNull()
+    expect(linkedFileId(params, file.session_id, 'peer')).toBeNull()
+    params.delete('file')
+    expect(linkedFileId(params, file.session_id, null)).toBeNull()
+  })
+
+  it('keeps a connected server’s file separate from identical ids here or elsewhere', () => {
+    const params = new URL(sessionFileRoute('/', file, 'remote'), 'https://example.org').searchParams
+    expect(params.get('view')).toBe('connected-server')
+    expect(params.has('session')).toBe(false)
+    expect(linkedFileId(params, file.session_id, 'remote')).toBe(file.file_id)
+    params.set('session', file.session_id)
+    expect(linkedFileId(params, file.session_id, null)).toBeNull()
+    expect(linkedFileId(params, file.session_id, 'other')).toBeNull()
+    expect(linkedFileId(params, 'other', 'remote')).toBeNull()
+  })
+})
 
 describe('sessionFileAddressOf', () => {
   it('reads the session and file out of the address the chat draws a picture from', () => {

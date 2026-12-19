@@ -13,8 +13,8 @@ import {
   useSessionFileShown,
 } from './SessionFileChip'
 import { imageGroupFoldKey, sessionFileFoldKey } from '../../foldedSessionFiles'
-import { useOpenSessionFile } from './SessionFileViewer'
-import { imageGroupLabel } from '../../sessionFileReferences'
+import { SessionFileLink } from './SessionFileLink'
+import { imageGroupLabel, sessionFileViewKind } from '../../sessionFileReferences'
 
 export { galleryImageOfSharedFile }
 
@@ -128,17 +128,19 @@ function TextFilePreview({ file, kind }: { file: SessionFile; kind: TextPreviewK
       {state.status === 'failed' && (
         <div className="bc-shared-file-preview-note bc-shared-file-preview-error">Could not load: {state.message}</div>
       )}
-      {state.status === 'loaded' &&
-        (kind === 'markdown' ? (
-          <div className="bc-shared-file-preview-body bc-turns-md">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={PREVIEW_MARKDOWN_COMPONENTS}>
-              {state.text}
-            </ReactMarkdown>
-          </div>
-        ) : (
-          <pre className="bc-shared-file-preview-body">{state.text}</pre>
-        ))}
+      {state.status === 'loaded' && <TextFileBody kind={kind} text={state.text} />}
     </details>
+  )
+}
+
+export function TextFileBody({ kind, text }: { kind: TextPreviewKind; text: string }) {
+  if (kind === 'plain') return <pre className="bc-shared-file-preview-body">{text}</pre>
+  return (
+    <div className="bc-shared-file-preview-body bc-turns-md">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={PREVIEW_MARKDOWN_COMPONENTS}>
+        {text}
+      </ReactMarkdown>
+    </div>
   )
 }
 
@@ -196,7 +198,7 @@ export const SharedFileCard = memo(function SharedFileCard({
   // A file the card neither draws nor plays has nothing to click but its chip, so the
   // card carries the two things a reader wants of it: the viewer when it is a web page
   // or a PDF, and the download.
-  const fileViewer = useOpenSessionFile(file)
+  const viewKind = sessionFileViewKind(file.media_type, file.filename)
   const Block = inProse ? 'span' : 'div'
   return (
     <Block className={`bc-shared-file${inProse ? ' bc-shared-file-in-prose' : ''}`} data-file-id={file.file_id}>
@@ -204,8 +206,8 @@ export const SharedFileCard = memo(function SharedFileCard({
         {foldable && <FoldToggle folded={folded} onToggle={() => setFolded(!folded)} what={file.filename} />}
         <SessionFileChip file={file} personName={shown?.personName ?? null} showThumbnail={folded} />
         <span className="bc-shared-file-size">{formatBytes(file.size_bytes)}</span>
-        {!foldable && fileViewer.viewKind && (
-          <button type="button" className="bc-shared-file-action" onClick={fileViewer.open}>View</button>
+        {!foldable && viewKind && (
+          <SessionFileLink file={file} className="bc-shared-file-action">View</SessionFileLink>
         )}
         {!foldable && (
           <a className="bc-shared-file-action" href={image.downloadHref} download={file.filename}>Download</a>
@@ -219,7 +221,6 @@ export const SharedFileCard = memo(function SharedFileCard({
       ) : null}
       {caption && !folded ? <span className="bc-shared-file-caption">{caption}</span> : null}
       {previewKind && <TextFilePreview file={file} kind={previewKind} />}
-      {fileViewer.viewer}
     </Block>
   )
 })

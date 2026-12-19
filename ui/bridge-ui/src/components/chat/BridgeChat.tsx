@@ -1,4 +1,5 @@
 import { Outputs } from './Outputs'
+import { LinkedSessionFile } from './SessionFileViewer'
 import { ChatConversationPane } from '../messages/ChatConversationPane'
 import { OPEN_CONVERSATION_IN_CHAT_EVENT, type OpenConversationInChatDetail } from '../../chatConversationEvents'
 import { Fragment, useCallback, useEffect, useRef, useState, useMemo } from 'react'
@@ -311,6 +312,7 @@ function BridgeChatPage() {
     const next = new URLSearchParams(searchParams)
     let changed = false
     if (write) {
+      if (!readConnectedServerSessionRef(next)) next.delete('file')
       if (value) next.set('session', value)
       else next.delete('session')
       changed = true
@@ -346,7 +348,10 @@ function BridgeChatPage() {
       changed = true
     }
     const shownConnectedServer = workspaceView === 'connected-server' ? openConnectedServer : null
-    if (writeConnectedServerSessionRef(next, shownConnectedServer)) changed = true
+    if (writeConnectedServerSessionRef(next, shownConnectedServer)) {
+      next.delete('file')
+      changed = true
+    }
     if (!changed) return
     // Replace, not push: browsing sessions must not fill the back stack with one entry
     // per session looked at.
@@ -814,6 +819,7 @@ export function ThreadPane({
     // full layout" restores the desktop layout in one tap and the re-engage pill brings
     // the user back. Recorded on noteboard `96afb01c`.
     <div className={`bc-workspace bc-workspace-focused ${minimal ? 'bc-workspace-minimal' : ''}`}>
+      {id && <LinkedSessionFile sessionId={id} />}
       {minimal ? (
         // Rendered here rather than beside the top bar as bridge-ui does it, and the
         // divergence has a reason: bridge-ui's switch sits at container level because it
