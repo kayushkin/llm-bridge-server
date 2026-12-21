@@ -7,12 +7,17 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/grants"
+	"github.com/kayushkin/llm-bridge-server/internal/access/login"
+	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/workrequests"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 func enableTestWorkRequests(t *testing.T, server *Server) {
@@ -92,6 +97,145 @@ func TestWorkRequestHandoffAndReview(t *testing.T) {
 		if revision.Revision != int64(i+1) || revision.RecordedAt.IsZero() {
 			t.Fatalf("revision %d: %+v", i, revision)
 		}
+	}
+}
+
+func workRequestAgentCaller(t *testing.T, server *Server, session store.Session) accessTestCaller {
+	t.Helper()
+	if err := server.store.CreateSession(&session); err != nil {
+		t.Fatal(err)
+	}
+	token := server.login.HarnessChildTokenSigner().EncodeSessionAgentToken(login.SessionAgentTokenClaims{
+		PrincipalID: session.PrincipalID, SessionID: session.SessionID, ExpiresAt: time.Now().Add(time.Hour),
+	})
+	return accessTestCaller{"session agent", func(_ *accessTestServer, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}}
+}
+
+func TestWorkRequestAgentProposalNeedsHumanAcceptance(t *testing.T) {
+	test := newKanbanTestServer(t)
+	enableTestWorkRequests(t, test.server)
+	session := store.Session{SessionID: "br_proposal", PrincipalID: accessTestAdministratorID,
+		AgentID: "42", Harness: msg.HarnessDevin, State: string(msg.SessionRunning)}
+	agent := workRequestAgentCaller(t, test.server, session)
+	admin := callerAdministratorWithLoginCookie
+	body := fmt.Sprintf(`{"title":"Review","instructions":"Check the thread","issue_id":%q,"assignee_id":%q}`, test.seenCardID, session.PrincipalID)
+	var created workrequests.Revision
+	test.mustDecode(t, test.call(t, agent, "POST", "/work-requests", body), 201, &created)
+	path := "/work-requests/" + created.ID
+	accept := `{"expected_revision":1,"status":"accepted"}`
+	run := `{"expected_revision":1,"options":{}}`
+	for _, attempt := range []struct{ method, path, body string }{
+		{"GET", "/work-requests", ""}, {"GET", path, ""}, {"GET", path + "/history", ""},
+		{"PATCH", path, accept}, {"POST", path + "/run-agent", run},
+	} {
+		if response := test.call(t, agent, attempt.method, attempt.path, attempt.body); response.Code != 403 {
+			t.Fatalf("agent %s %s: %d %s", attempt.method, attempt.path, response.Code, response.Body)
+		}
+	}
+	if response := test.call(t, admin, "POST", path+"/run-agent", run); response.Code != 409 {
+		t.Fatalf("run before approval: %d %s", response.Code, response.Body)
+	}
+	var inbox []workrequests.Revision
+	test.mustDecode(t, test.call(t, admin, "GET", "/work-requests?issue_id="+test.seenCardID+"&status=requested", ""), 200, &inbox)
+	if len(inbox) != 1 || inbox[0].ID != created.ID || inbox[0].RequesterID != session.PrincipalID ||
+		inbox[0].AssigneeID != session.PrincipalID || !slices.Equal(inbox[0].SessionIDs, []string{session.SessionID}) {
+		t.Fatalf("pending proposal: %+v", inbox)
+	}
+	var accepted workrequests.Revision
+	test.mustDecode(t, test.call(t, admin, "PATCH", path, accept), 200, &accepted)
+	if accepted.Status != workrequests.Accepted || accepted.ActorID != session.PrincipalID {
+		t.Fatalf("acceptance: %+v", accepted)
+	}
+	if response := test.call(t, agent, "POST", path+"/run-agent", `{"expected_revision":2,"options":{}}`); response.Code != http.StatusForbidden {
+		t.Fatalf("agent ran accepted work: %d %s", response.Code, response.Body)
+	}
+	var submitted, completed workrequests.Revision
+	test.mustDecode(t, test.call(t, admin, "PATCH", path, `{"expected_revision":2,"status":"submitted","response":"Done"}`), 200, &submitted)
+	approve := `{"expected_revision":3,"status":"completed"}`
+	if response := test.call(t, agent, "PATCH", path, approve); response.Code != http.StatusForbidden {
+		t.Fatalf("agent approved submitted work: %d %s", response.Code, response.Body)
+	}
+	test.mustDecode(t, test.call(t, admin, "PATCH", path, approve), 200, &completed)
+	var history []workrequests.Revision
+	test.mustDecode(t, test.call(t, admin, "GET", path+"/history", ""), 200, &history)
+	if len(history) != 4 || history[0].Action != "agent_proposed" || history[1].Action != "status_changed" || history[3].Status != workrequests.Completed {
+		t.Fatalf("history: %+v", history)
+	}
+	want := workrequests.ProposingAgent{SessionID: session.SessionID, AgentID: session.AgentID, Harness: session.Harness}
+	for _, revision := range append(history, created, inbox[0], accepted, submitted, completed) {
+		if revision.ProposedBy == nil || *revision.ProposedBy != want {
+			t.Fatalf("lost proposing agent: %+v", revision)
+		}
+	}
+}
+
+func TestWorkRequestAgentProposalRequiresLocalSession(t *testing.T) {
+	test := newAccessTestServer(t)
+	enableTestWorkRequests(t, test.server)
+	session := store.Session{SessionID: "br_local", PrincipalID: accessTestAdministratorID,
+		Harness: msg.HarnessMock, State: string(msg.SessionRunning)}
+	agent := workRequestAgentCaller(t, test.server, session)
+	body := fmt.Sprintf(`{"title":"Review","instructions":"Check","assignee_id":%q}`, session.PrincipalID)
+	proxied := accessTestCaller{"public proxy", func(test *accessTestServer, request *http.Request) {
+		agent.present(test, request)
+		request.Header.Set("X-Forwarded-Proto", "https")
+	}}
+	if response := test.call(t, proxied, "POST", "/work-requests", body); response.Code != http.StatusForbidden {
+		t.Fatalf("proposal through public proxy: %d %s", response.Code, response.Body)
+	}
+
+	peer, err := test.stores.Principals.Create(t.Context(), &principals.Principal{Kind: principals.KindPeer, DisplayName: "Peer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := test.stores.Principals.Patch(t.Context(), peer.ID, principals.Patch{IsAdministrator: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := test.server.store.RecordSessionPeerOrigin(store.SessionPeerOrigin{
+		SessionID: session.SessionID, PeerPrincipalID: peer.ID, RemotePrincipalID: "principal_000801",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if response := test.call(t, agent, "POST", "/work-requests", body); response.Code != http.StatusForbidden {
+		t.Fatalf("proposal from an administrator peer: %d %s", response.Code, response.Body)
+	}
+}
+
+func TestWorkRequestAgentProposalScope(t *testing.T) {
+	test := newKanbanTestServer(t)
+	enableTestWorkRequests(t, test.server)
+	session := store.Session{SessionID: "br_member", PrincipalID: accessTestMemberID,
+		Harness: msg.HarnessMock, State: string(msg.SessionRunning)}
+	agent := workRequestAgentCaller(t, test.server, session)
+	body := fmt.Sprintf(`{"title":"Inspect","instructions":"Check","assignee_id":%q`, session.PrincipalID)
+	for _, attempt := range []struct {
+		body string
+		want int
+	}{
+		{fmt.Sprintf(`{"title":"Inspect","instructions":"Check","assignee_id":%q}`, accessTestTargetID), 403},
+		{body + `,"session_id":"br_other"}`, 403},
+		{body + `,"parent_request_id":"other"}`, 403},
+		{body + `,"status":"accepted"}`, 400},
+		{body + `,"proposed_by":{"agent_id":"other"}}`, 400},
+		{body + fmt.Sprintf(`,"issue_id":%q}`, test.seenCardID), 403},
+		{body + fmt.Sprintf(`,"issue_id":%q}`, test.unseenCardID), 404},
+	} {
+		if response := test.call(t, agent, "POST", "/work-requests", attempt.body); response.Code != attempt.want {
+			t.Fatalf("%s: %d %s", attempt.body, response.Code, response.Body)
+		}
+	}
+	var proposal workrequests.Revision
+	test.mustDecode(t, test.call(t, agent, "POST", "/work-requests", body+`}`), 201, &proposal)
+	if proposal.ProposedBy == nil || proposal.ProposedBy.AgentID != "" || proposal.ProposedBy.SessionID != session.SessionID {
+		t.Fatalf("unnamed agent: %+v", proposal)
+	}
+	var human workrequests.Revision
+	test.mustDecode(t, test.call(t, callerMemberWithLoginCookie, "POST", "/work-requests",
+		body+fmt.Sprintf(`,"session_id":%q}`, session.SessionID)), 201, &human)
+	if human.ProposedBy != nil || human.Action != "created" {
+		t.Fatalf("session link mistaken for a proposal: %+v", human)
 	}
 }
 

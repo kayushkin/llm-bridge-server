@@ -15,13 +15,13 @@ func (s *Service) appendRevision(ctx context.Context, next Revision) (Revision, 
 	err := s.DB.QueryRowContext(ctx, `
 		INSERT INTO revisions (id, revision, requester_id, assignee_id, title, instructions,
 			request_type, issue_id, project_id, parent_request_id, session_ids, status,
-			response, action, actor_id, note)
+			response, action, actor_id, note, proposed_by)
 		VALUES (COALESCE(NULLIF($1, ''), 'work_request_' || gen_random_uuid()::text),
-			$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		ON CONFLICT DO NOTHING RETURNING id, recorded_at`,
 		next.ID, next.Revision, next.RequesterID, next.AssigneeID, next.Title, next.Instructions,
 		next.RequestType, next.IssueID, next.ProjectID, next.ParentRequestID, next.SessionIDs,
-		next.Status, next.Response, next.Action, next.ActorID, next.Note).Scan(&next.ID, &next.RecordedAt)
+		next.Status, next.Response, next.Action, next.ActorID, next.Note, next.ProposedBy).Scan(&next.ID, &next.RecordedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Revision{}, errConflict
 	}

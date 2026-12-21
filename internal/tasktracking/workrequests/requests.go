@@ -1,4 +1,4 @@
-// Package workrequests records work one person asks another to do. A request
+// Package workrequests records requests from people and proposals from their agents. A request
 // can name a ticket or a session, but never starts or controls a session.
 package workrequests
 
@@ -11,6 +11,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 //go:embed migrations/*.sql
@@ -39,18 +40,25 @@ type Create struct {
 	SessionID string `json:"session_id,omitempty"`
 }
 
+type ProposingAgent struct {
+	SessionID string      `json:"session_id"`
+	Harness   msg.Harness `json:"harness"`
+	AgentID   string      `json:"agent_id,omitempty"`
+}
+
 type Revision struct {
 	Details
-	ID          string    `json:"id"`
-	Revision    int64     `json:"revision"`
-	RequesterID string    `json:"requester_id"`
-	SessionIDs  []string  `json:"session_ids"`
-	Status      Status    `json:"status"`
-	Response    string    `json:"response,omitempty"`
-	Action      string    `json:"action"`
-	ActorID     string    `json:"actor_id"`
-	Note        string    `json:"note,omitempty"`
-	RecordedAt  time.Time `json:"recorded_at"`
+	ID          string          `json:"id"`
+	Revision    int64           `json:"revision"`
+	RequesterID string          `json:"requester_id"`
+	ProposedBy  *ProposingAgent `json:"proposed_by,omitempty"`
+	SessionIDs  []string        `json:"session_ids"`
+	Status      Status          `json:"status"`
+	Response    string          `json:"response,omitempty"`
+	Action      string          `json:"action"`
+	ActorID     string          `json:"actor_id"`
+	Note        string          `json:"note,omitempty"`
+	RecordedAt  time.Time       `json:"recorded_at"`
 }
 
 type Status string

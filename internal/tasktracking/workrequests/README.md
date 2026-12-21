@@ -1,6 +1,7 @@
 # Work requests
 
-One person asks another for work. A request can stand alone or point to
+People request work. Session agents can propose work to their operators.
+A request can stand alone or point to
 an issue (including a ticket), a project, a parent request or a session.
 The request and its revisions live in the `work_requests` Postgres module.
 Changing a request never starts a session, shares a transcript, changes a
@@ -10,8 +11,22 @@ ticket assignment or closes a ticket.
 
 Use the bridge's normal sign-in and CSRF protection. These are server paths;
 the ticket UI prefixes them with `/api/bridge`. A signed-in person or the
-internal service acting for one can call them. A peer, a session agent, a
-service principal or the internal service acting alone cannot.
+internal service acting for one can call them. Peers, service principals
+and the internal service acting alone cannot.
+
+The only route open to a local session agent is `POST /work-requests`.
+Use `LLM_BRIDGE_PRINCIPAL_TOKEN` as a bearer token and set `assignee_id`
+to the session's human principal. The server rejects proposals through the
+public proxy and from sessions started through a peer, even an administrator
+peer. The usual issue and project checks apply. Omit `parent_request_id`
+and `session_id`. The server links the proposing session itself. The first
+action is `agent_proposed`. Every revision carries `proposed_by` with the
+session ID, harness and agent ID (when set). The human remains the requester
+for access and review. Linking a session by hand does not mark a proposal.
+
+Proposals start as `requested`. Only the human assignee can accept or
+decline. Acceptance does not start work. Even an administrator's agent
+cannot read, accept, run, change or complete requests.
 
 `POST /work-requests` returns the first revision (201):
 

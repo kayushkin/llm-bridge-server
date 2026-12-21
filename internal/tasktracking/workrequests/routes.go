@@ -40,7 +40,7 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, handler Handler,
 		return
 	}
 	caller, ok := requestcaller.FromRequest(r)
-	if !ok || caller.PrincipalID == "" || caller.Peer != nil || caller.SessionAgentTokenOfSessionID != "" {
+	if !ok || caller.PrincipalID == "" || caller.Peer != nil {
 		httpjson.WriteJSONError(w, http.StatusForbidden, "person_required", "work requests require a person")
 		return
 	}
@@ -180,6 +180,29 @@ func (s *Service) Create(r *http.Request, caller requestcaller.Caller) (any, err
 	if strings.TrimSpace(input.Title) == "" || strings.TrimSpace(input.Instructions) == "" || strings.TrimSpace(input.AssigneeID) == "" {
 		return nil, errors.Join(errInvalid, errors.New("title, instructions and assignee_id are required"))
 	}
+	first := Revision{Details: input.Details, Revision: 1, RequesterID: caller.PrincipalID,
+		ActorID: caller.PrincipalID, Action: "created", Status: Requested, SessionIDs: []string{}}
+	if sessionID := caller.SessionAgentTokenOfSessionID; sessionID != "" {
+		// A proposal cannot read a parent request or link someone else's session.
+		if input.AssigneeID != caller.PrincipalID || input.ParentRequestID != "" || (input.SessionID != "" && input.SessionID != sessionID) {
+			return nil, errForbidden
+		}
+		session, err := s.Session(sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if session.PrincipalID != caller.PrincipalID {
+			return nil, errForbidden
+		}
+		first.ProposedBy = &ProposingAgent{SessionID: sessionID, Harness: session.Harness, AgentID: session.AgentID}
+		first.Action = "agent_proposed"
+		first.SessionIDs = append(first.SessionIDs, sessionID)
+	} else if input.SessionID != "" {
+		if err := s.checkSession(caller, input.SessionID); err != nil {
+			return nil, err
+		}
+		first.SessionIDs = append(first.SessionIDs, input.SessionID)
+	}
 	if err := s.checkIssue(caller, input.IssueID, true); err != nil {
 		return nil, err
 	}
@@ -198,14 +221,6 @@ func (s *Service) Create(r *http.Request, caller requestcaller.Caller) (any, err
 		if _, err := s.current(r.Context(), caller, input.ParentRequestID); err != nil {
 			return nil, err
 		}
-	}
-	first := Revision{Details: input.Details, Revision: 1, RequesterID: caller.PrincipalID,
-		ActorID: caller.PrincipalID, Action: "created", Status: Requested, SessionIDs: []string{}}
-	if input.SessionID != "" {
-		if err := s.checkSession(caller, input.SessionID); err != nil {
-			return nil, err
-		}
-		first.SessionIDs = append(first.SessionIDs, input.SessionID)
 	}
 	return s.appendRevision(r.Context(), first)
 }

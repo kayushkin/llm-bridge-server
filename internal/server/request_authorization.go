@@ -25,8 +25,8 @@ package server
 //     without the token is 401; it must never be believed on its own.
 //   - a principal: a login cookie naming a live login session
 //     (login_sessions.go) — which must also carry the session's CSRF token on
-//     anything but GET, HEAD and OPTIONS — or, on the identity-carrying store
-//     proxies only, a session agent token (session_agent_token.go). What a
+//     anything but GET, HEAD and OPTIONS — or, where the route allows it,
+//     a session agent token (session_agent_token.go). What a
 //     principal may do depends on the route's class.
 //   - nobody: 401 on any route that is not open or a harness callback.
 //
@@ -249,8 +249,11 @@ func (s *Server) authorizeAndServe(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case sessionAgentTokenSessionID == "" || rule.Class == routeaccess.RoutePrincipalOrSessionAgentThroughStoreProxy:
-	case rule.Class == routeaccess.RouteAdministratorOrGrantHolder:
-		if caller, credentialError = s.sessionAgentTokenOnGrantHolderRoute(r, pattern, caller, sessionAgentTokenSessionID); credentialError != nil {
+	case rule.Class == routeaccess.RouteWorkRequestParticipant:
+		httpjson.WriteJSONError(w, http.StatusForbidden, "person_required", "a session agent may only propose work to its operator")
+		return
+	case rule.Class == routeaccess.RouteAdministratorOrGrantHolder || rule.Class == routeaccess.RouteCreateWorkRequest:
+		if credentialError = s.checkSessionAgentOrigin(r, pattern, rule.Class, caller, sessionAgentTokenSessionID); credentialError != nil {
 			credentialError.Write(w)
 			return
 		}
@@ -265,14 +268,9 @@ func (s *Server) authorizeAndServe(w http.ResponseWriter, r *http.Request) {
 	s.serveAsCaller(w, r, pattern, rule, caller)
 }
 
-// administratorOfSessionAgentToken decides whether a session agent token may
-// be used off the store proxies. Only an administrator's may: principal-store
-// says that person may do anything here, so the agent of a session they
-// started may reach the operator routes and every session as they could from
-// dash. Everyone else's token stays on the store proxies. It is held to the
-// peer the session was started through, as a posting token is, and never
-// answers through the public reverse proxy, so a token copied out of a
-// transcript reaches nothing from outside this host.
+// Routes without a specific session agent rule require an administrator
+// and a local connection. A peer that started the session must also be
+// an administrator.
 func (s *Server) administratorOfSessionAgentToken(r *http.Request, pattern string, caller requestcaller.Caller, sessionID string) (requestcaller.Caller, *requestcaller.CredentialError) {
 	caller, credentialError := s.administratorOnlyIfSessionPeerIsOne(r.Context(), caller, sessionID)
 	if credentialError != nil {
@@ -290,32 +288,32 @@ func (s *Server) administratorOfSessionAgentToken(r *http.Request, pattern strin
 	return caller, nil
 }
 
-// sessionAgentTokenOnGrantHolderRoute decides whether a session agent token
-// may be used on a RouteAdministratorOrGrantHolder route. Anyone's may, from
-// this host: serveAsCaller then lets in an administrator, and anyone else only
-// with the grant the rule names. A session started through a connected server
-// is refused unless it acts as an administrator, because the grant is this
-// server's and the peer's own grants cannot narrow it.
-func (s *Server) sessionAgentTokenOnGrantHolderRoute(r *http.Request, pattern string, caller requestcaller.Caller, sessionID string) (requestcaller.Caller, *requestcaller.CredentialError) {
-	caller, credentialError := s.administratorOnlyIfSessionPeerIsOne(r.Context(), caller, sessionID)
-	if credentialError != nil {
-		return requestcaller.Caller{}, credentialError
-	}
-	if !caller.IsAdministrator {
-		_, throughPeer, err := s.store.SessionPeerOriginOfLineage(sessionID)
-		if err != nil {
-			return requestcaller.Caller{}, requestcaller.NewCredentialError(http.StatusInternalServerError, "session_peer_origin_unreadable", err.Error())
-		}
-		if throughPeer {
-			return requestcaller.Caller{}, requestcaller.NewCredentialError(http.StatusForbidden, "route_not_for_peer_users", fmt.Sprintf(
-				"%s takes a grant of this server's, and session %s was started through a connected server", pattern, sessionID))
-		}
-	}
+// Grant routes allow an administrator acting through an administrator
+// peer. Work proposals always require a local session.
+func (s *Server) checkSessionAgentOrigin(r *http.Request, pattern string, class routeaccess.RouteAccessClass, caller requestcaller.Caller, sessionID string) *requestcaller.CredentialError {
 	if requestcaller.RequestCameThroughPublicProxy(r) {
-		return requestcaller.Caller{}, requestcaller.NewCredentialError(http.StatusForbidden, "session_agent_token_not_public", fmt.Sprintf(
+		return requestcaller.NewCredentialError(http.StatusForbidden, "session_agent_token_not_public", fmt.Sprintf(
 			"a session agent token reaches %s only from this host, never through the public proxy", pattern))
 	}
-	return caller, nil
+	if class == routeaccess.RouteAdministratorOrGrantHolder && caller.IsAdministrator {
+		limited, credentialError := s.administratorOnlyIfSessionPeerIsOne(r.Context(), caller, sessionID)
+		if credentialError != nil {
+			return credentialError
+		}
+		if limited.IsAdministrator {
+			return nil
+		}
+	} else {
+		_, throughPeer, err := s.store.SessionPeerOriginOfLineage(sessionID)
+		if err != nil {
+			return requestcaller.NewCredentialError(http.StatusInternalServerError, "session_peer_origin_unreadable", err.Error())
+		}
+		if !throughPeer {
+			return nil
+		}
+	}
+	return requestcaller.NewCredentialError(http.StatusForbidden, "route_not_for_peer_users", fmt.Sprintf(
+		"%s requires local access, and session %s was started through a connected server", pattern, sessionID))
 }
 
 // bearerTokenOf returns the token of an "Authorization: Bearer" header, and
@@ -442,7 +440,7 @@ func (s *Server) serveAsCaller(w http.ResponseWriter, r *http.Request, pattern s
 	case routeaccess.RoutePrincipalCreatesSession, routeaccess.RoutePrincipalReadsCatalog, routeaccess.RoutePrincipalActsThroughPeerConnection,
 		routeaccess.RoutePrincipalOrSessionAgentThroughStoreProxy, routeaccess.RoutePrincipalCreatesOperation, routeaccess.RoutePrincipalSeesOwnOperationsOnly,
 		routeaccess.RoutePrincipalManagesOwnLoginSessions, routeaccess.RoutePrincipalSeesPeerConnectionsItMayCallThrough,
-		routeaccess.RouteWorkRequestParticipant:
+		routeaccess.RouteWorkRequestParticipant, routeaccess.RouteCreateWorkRequest:
 	default:
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "route_rule_invalid", fmt.Sprintf("route %q has an access class this server does not handle", pattern))
 		return
@@ -472,9 +470,8 @@ func principalIdentityHeaderNameIn(header http.Header) string {
 // login cookie or its session agent token, and returns the login session's id
 // when the cookie was the credential, or the session agent token's session
 // when the token was. A cookie-authenticated request with an unsafe method is
-// refused here unless it carries the session's CSRF token. Whether the token
-// may be used on this route is the caller's decision: anyone's on the store
-// proxies, an administrator's elsewhere.
+// refused here unless it carries the session's CSRF token. authorizeAndServe
+// decides whether the route accepts that session's agent token.
 func (s *Server) principalOfRequest(r *http.Request, rule routeaccess.RouteAccessRule) (string, string, string, *requestcaller.CredentialError) {
 	if _, hasAuthorization := r.Header["Authorization"]; hasAuthorization {
 		token := bearerTokenOf(r)
@@ -576,6 +573,7 @@ var routeClassesRefusedToPeerUsers = []routeaccess.RouteAccessClass{
 	routeaccess.RoutePrincipalSeesOwnOperationsOnly,
 	routeaccess.RoutePrincipalManagesOwnLoginSessions,
 	routeaccess.RouteWorkRequestParticipant,
+	routeaccess.RouteCreateWorkRequest,
 	routeaccess.RouteAdministratorOrGrantHolder,
 }
 

@@ -94,6 +94,8 @@ const (
 	// RouteLocalSessionHostOnly is served only on the private Unix socket.
 	// The handler checks the connecting process with sessionhost.CheckPeer.
 	RouteLocalSessionHostOnly
+	// A session agent can propose work only to the person it runs as.
+	RouteCreateWorkRequest
 )
 
 // sessionAgentDelegateAccess says whether, and how, a session's own agent may
@@ -303,7 +305,7 @@ var workRequestRoute = RouteAccessRule{Class: RouteWorkRequestParticipant, Reaso
 // HandleFunc/Handle in this package has no rule.
 var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /work-requests":                 workRequestRoute,
-	"POST /work-requests":                workRequestRoute,
+	"POST /work-requests":                {Class: RouteCreateWorkRequest, Reason: "a person requests work or their session proposes it for their acceptance"},
 	"GET /work-requests/{id}":            workRequestRoute,
 	"PATCH /work-requests/{id}":          workRequestRoute,
 	"GET /work-requests/{id}/history":    workRequestRoute,
