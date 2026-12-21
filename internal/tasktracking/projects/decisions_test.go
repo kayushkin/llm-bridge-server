@@ -19,7 +19,11 @@ func decisionIDs(decisions []any) string {
 }
 
 func TestADecisionIsRecordedCheckedListedAndReversed(t *testing.T) {
-	c := newClient(t)
+	// Keep the decisions and their reversal inside the 90-day activity window.
+	store, owners := newTestStore(t), fakeOwners(t)
+	store.now = func() time.Time { return time.Unix(1790000300, 0) }
+	owners.Clock = store.now
+	c := newClientWithOwners(t, store, owners)
 	c.do("POST", "/projects", `{"name":"Messaging"}`, http.StatusCreated)
 	c.do("POST", "/projects", `{"name":"Signal","parent_id":"project_000001"}`, http.StatusCreated)
 	c.do("POST", "/projects", `{"name":"Billing"}`, http.StatusCreated)
