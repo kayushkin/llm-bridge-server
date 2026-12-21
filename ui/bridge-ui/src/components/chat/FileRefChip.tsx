@@ -9,7 +9,8 @@ import {
 } from '@kayushkin/chat-core';
 import { AnchoredPanel, timeAgo, useAnchoredPanel } from './RefChip';
 import { useOpenImage, type GalleryImage } from './ImageGallery';
-import { SessionFileChip, SessionFilesContext, type SessionFileShown } from './SessionFileChip';
+import { SessionFilesContext, type SessionFileShown } from './SessionFileChip';
+import { SharedFileMention } from './SharedFiles';
 import { imageNamedByMention } from '../../sessionImageMentions';
 import { sessionFileKind } from '../../sessionFileReferences';
 import { formatBytes } from '../../toolPayloadPreview';
@@ -49,7 +50,7 @@ export function FileRefChip({ mentionText, className }: { mentionText: string; c
     [sessionFiles, mention?.path, place?.writtenAt],
   );
   if (shared) {
-    return <SessionFileChip file={shared.file} personName={shared.personName} label={mentionText} className={className} />;
+    return <SharedFileMention shown={shared} label={mentionText} className={className} />;
   }
   return <FileRefChipFromTools mentionText={mentionText} className={className} place={place} mention={mention} />;
 }

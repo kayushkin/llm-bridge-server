@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useChatContext, type ApiClient, type SessionFile, type ToolResultImage } from '@kayushkin/chat-core'
@@ -11,12 +11,72 @@ import {
   galleryImageOfSharedFile,
   useFoldedSessionFile,
   useSessionFileShown,
+  type SessionFileShown,
 } from './SessionFileChip'
+import { useBeforePaintEffect } from '../../useBeforePaintEffect'
+import type { RenderItem, SpanSegment } from '../../transcriptRows'
 import { imageGroupFoldKey, sessionFileFoldKey } from '../../foldedSessionFiles'
 import { SessionFileLink } from './SessionFileLink'
 import { imageGroupLabel, sessionFileViewKind } from '../../sessionFileReferences'
 
 export { galleryImageOfSharedFile }
+
+/** Track only mentions the reader can see. Markdown can turn a path, a link or
+ * an id into the same file, and a streaming edit can remove the mention. */
+export function useReplyFileMentions(segments: readonly SpanSegment[]) {
+  const uploads = useMemo(() => {
+    const files = new Map<string, Extract<RenderItem, { kind: 'file' }>>()
+    for (const segment of segments) {
+      for (const item of segment.items) {
+        if (item.kind === 'file' && !files.has(item.file.file_id)) files.set(item.file.file_id, item)
+      }
+    }
+    return files
+  }, [segments])
+  const [first, setFirst] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const register = useCallback((fileId: string, mention: string) => {
+    setFirst(current => current.has(fileId) ? current : new Map(current).set(fileId, mention))
+    return () => setFirst(current => {
+      if (current.get(fileId) !== mention) return current
+      const next = new Map(current)
+      next.delete(fileId)
+      return next
+    })
+  }, [])
+  return useMemo(() => ({ uploads, first, register }), [uploads, first, register])
+}
+
+export const ReplyFileMentions = createContext<ReturnType<typeof useReplyFileMentions> | null>(null)
+
+/** Only the first mention in a reply gets the controls. Later mentions keep
+ * their words. A reference to a previous reply stays a compact chip. */
+export function SharedFileMention({ shown, label, caption, className }: {
+  shown: SessionFileShown
+  label?: string
+  caption?: string
+  className?: string
+}) {
+  const { file, personName } = shown
+  const mentions = useContext(ReplyFileMentions)
+  const mention = useId()
+  const first = mentions?.first.get(file.file_id)
+  const register = mentions?.register
+  const canPlace = !first || first === mention
+  useBeforePaintEffect(() => {
+    if (canPlace) return register?.(file.file_id, mention)
+  }, [canPlace, register, file.file_id, mention])
+
+  if (mentions && first !== mention) return <>{caption ?? label ?? file.filename}</>
+  const uploadedHere = mentions?.uploads.has(file.file_id)
+  if (caption !== undefined || (uploadedHere && (mayDrawAsImage(file.media_type) || mayPlayAsVideo(file.media_type)))) {
+    return <SharedFileCard file={file} inProse caption={caption} label={label} />
+  }
+  const preview = textPreviewKind(file)
+  return (
+    <SessionFileChip file={file} personName={personName} label={label} className={className}
+      panelPreview={preview && <TextFilePreview file={file} kind={preview} />} />
+  )
+}
 
 /**
  * Images, videos and files in the chat: a card for a file shared into the session, a
@@ -172,17 +232,18 @@ function SharedVideo({ src, name, onError }: { src: string; name: string; onErro
  * button, and a View button when it is a web page or a PDF (`SessionFileViewer.tsx`). The fold button puts the picture or video away and leaves
  * the chip, whose panel still shows it.
  *
- * `inProse` is the card where an agent pasted the file's address as a markdown image:
- * it is built from inline elements only, since it sits inside a paragraph, and it
- * shows the agent's own words for the picture under it.
+ * A card in prose uses inline elements so it can sit inside a paragraph.
+ * It keeps the link label or the caption from a Markdown image.
  */
 export const SharedFileCard = memo(function SharedFileCard({
   file,
   inProse = false,
   caption,
+  label,
 }: {
   file: SessionFile
   inProse?: boolean
+  label?: string
   /** The agent's description of the picture, from the markdown image's alt text. */
   caption?: string
 }) {
@@ -204,7 +265,7 @@ export const SharedFileCard = memo(function SharedFileCard({
     <Block className={`bc-shared-file${inProse ? ' bc-shared-file-in-prose' : ''}`} data-file-id={file.file_id}>
       <span className="bc-shared-file-head">
         {foldable && <FoldToggle folded={folded} onToggle={() => setFolded(!folded)} what={file.filename} />}
-        <SessionFileChip file={file} personName={shown?.personName ?? null} showThumbnail={folded} />
+        <SessionFileChip file={file} personName={shown?.personName ?? null} label={label} showThumbnail={folded} />
         <span className="bc-shared-file-size">{formatBytes(file.size_bytes)}</span>
         {!foldable && viewKind && (
           <SessionFileLink file={file} className="bc-shared-file-action">View</SessionFileLink>

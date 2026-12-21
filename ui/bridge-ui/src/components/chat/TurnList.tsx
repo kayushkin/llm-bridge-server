@@ -39,9 +39,9 @@ import { bridgeBriefKindLabel, parseBridgeBrief, type BridgeBrief, type BridgeBr
 import { UntrustedText } from '../PeerMessageCards'
 import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 import { followsTheEndAfterScroll } from '../../transcriptFollowing'
-import { SharedFileCard, SharedImageGrid, ToolResultImageStrip, galleryImageOfSharedFile, galleryImageOfToolResult } from './SharedFiles'
+import { ReplyFileMentions, SharedFileCard, SharedFileMention, SharedImageGrid, ToolResultImageStrip, galleryImageOfSharedFile, galleryImageOfToolResult, useReplyFileMentions } from './SharedFiles'
 import { SessionImagesProvider, type GalleryImage } from './ImageGallery'
-import { SessionFileChip, SessionFilesContext, useSessionFileShown, type SessionFileShown } from './SessionFileChip'
+import { SessionFilesContext, useSessionFileShown, type SessionFileShown } from './SessionFileChip'
 import { localPathOfLink, sessionFileAddressOf, sessionFileAtLocalPath } from '../../sessionFileReferences'
 import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { SessionActionEntry, SessionActionsContext } from './SessionActions'
@@ -119,7 +119,7 @@ function ProseImage({ src, alt }: { src: string; alt: string }) {
   const atAddress = useSessionFileAtAddress(src)
   const atLocalPath = useSessionFileAtLocalPath(useMemo(() => localPathOfLink(src)?.path ?? null, [src]))
   const shown = atAddress ?? atLocalPath
-  if (shown) return <SharedFileCard file={shown.file} inProse caption={alt} />
+  if (shown) return <SharedFileMention shown={shown} caption={alt} />
   return <img src={src} alt={alt} loading="lazy" />
 }
 
@@ -158,7 +158,7 @@ function ProseLink({
   const plainLink = <a href={href} {...anchorProps}>{children}</a>
   if (shown) {
     const words = plainTextOf(children).trim()
-    return <SessionFileChip file={shown.file} personName={shown.personName} label={words || shown.file.filename} />
+    return <SharedFileMention shown={shown} label={words || shown.file.filename} />
   }
   if (local) {
     return (
@@ -415,11 +415,14 @@ export default function TurnList({
   const previousGalleryImages = useRef<GalleryImage[]>([])
   const galleryImages = useMemo(() => {
     const out: GalleryImage[] = []
+    const sharedIds = new Set<string>()
     for (const turn of turns) {
       for (const id of visibleEntryIds(turn.id)) {
         const entry = entries[id]
         if (!entry) continue
         if (entry.kind === 'file' && entry.sessionFile && mayDrawAsImage(entry.sessionFile.media_type)) {
+          if (sharedIds.has(entry.sessionFile.file_id)) continue
+          sharedIds.add(entry.sessionFile.file_id)
           out.push(galleryImageOfSharedFile(api, entry.sessionFile))
         }
         if (view === 'raw' && entry.toolResultImages) {
@@ -1677,10 +1680,13 @@ function SegmentContent({
   onActivateSessionRef: (kind: string, refId: string) => void
 }) {
   const lastAssistant = [...segment.items].reverse().find((it) => it.kind === 'assistant')
+  const mentions = useContext(ReplyFileMentions)
+  const items = segment.items.filter(it => it.kind !== 'file' || !mentions ||
+    (mentions.uploads.get(it.file.file_id) === it && !mentions.first.has(it.file.file_id)))
   return (
     <>
       {segment.notification && <NotificationChip text={segment.notification} ts={segment.ts} />}
-      {groupSharedImages(segment.items).map((it) => {
+      {groupSharedImages(items).map((it) => {
         if (it.kind === 'marker') return <CompactBoundary key={it.key} ts={it.ts} />
         if (it.kind === 'conversationRestored') return <ConversationRestoredNotice key={it.key} ts={it.ts} text={it.text} />
         if (it.kind === 'imageGroup') return <SharedImageGrid key={it.key} files={it.files} />
@@ -1752,7 +1758,7 @@ function isStatusLine(prose: string): boolean {
  *  task's first completion" would have hidden 55 answers over 500 characters,
  *  39 of them the first reply to the person's own message. So every segment's
  *  answer shows, as Claude Code's own terminal shows every turn's text. */
-function SpanRow({
+export function SpanRow({
   rowKey,
   segments,
   agentName,
@@ -1773,6 +1779,7 @@ function SpanRow({
   latest?: boolean
 }) {
   const arriving = useArrivingRow(rowKey, latest)
+  const mentions = useReplyFileMentions(segments)
   const final = segments[segments.length - 1]!
   const finalLast = [...final.items].reverse().find((it) => it.kind === 'assistant')
   const lastAssistant = finalLast && finalLast.kind === 'assistant' ? finalLast : null
@@ -1803,16 +1810,18 @@ function SpanRow({
         )}
         {streaming && !asideLive && <span className="bc-turns-streaming-tag">streaming…</span>}
       </div>
-      {segments.map((seg, i) => (
-        <SegmentContent
-          key={`${seg.turnId}:${i}`}
-          segment={seg}
-          live={streaming && seg === final}
-          foldStatusLines={seg !== final}
-          markdown={markdown}
-          onActivateSessionRef={onActivateSessionRef}
-        />
-      ))}
+      <ReplyFileMentions.Provider value={mentions}>
+        {segments.map((seg, i) => (
+          <SegmentContent
+            key={`${seg.turnId}:${i}`}
+            segment={seg}
+            live={streaming && seg === final}
+            foldStatusLines={seg !== final}
+            markdown={markdown}
+            onActivateSessionRef={onActivateSessionRef}
+          />
+        ))}
+      </ReplyFileMentions.Provider>
     </div>
   )
 }

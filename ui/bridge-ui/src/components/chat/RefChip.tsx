@@ -28,7 +28,8 @@ import { SessionChipOpenQuestions } from './SessionChipOpenQuestions';
 import { useOpenSignalRequestsOfSession } from './sessionsWithOpenQuestion';
 import { SessionActionInText } from './SessionActions';
 import { FileRefChip } from './FileRefChip';
-import { SessionFileChip, useSessionFileShown } from './SessionFileChip';
+import { useSessionFileShown } from './SessionFileChip';
+import { SharedFileMention } from './SharedFiles';
 import {
   RefChipServerContext,
   refChipRoute,
@@ -191,7 +192,7 @@ function RegisteredRefChip({
   // beside the id that was written.
   const shown = useSessionFileShown(refId);
   if (shown) {
-    return <SessionFileChip file={shown.file} personName={shown.personName} label={shown.file.filename} className={className} />;
+    return <SharedFileMention shown={shown} className={className} />;
   }
   return <UnclassifiedRefChip refId={refId} className={className} onActivate={onActivate} />;
 }

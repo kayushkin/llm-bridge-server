@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore, useState, type JSX } from 'react'
+import { createContext, useContext, useSyncExternalStore, useState, type JSX, type ReactNode } from 'react'
 import { useChatContext, type SessionFile } from '@kayushkin/chat-core'
 import { AnchoredPanel, RefChip, timeAgo, truncate, useAnchoredPanel } from './RefChip'
 import { sharedFileGalleryKey, useOpenImage, type GalleryImage } from './ImageGallery'
@@ -19,9 +19,8 @@ import {
  * The reference chip of a file shared into a session, and the fold that puts a
  * picture or video away behind it.
  *
- * Every shared file gets this chip wherever the chat shows it: on its card, under its
- * tile in a group of pictures, where an agent pasted its address as a markdown image
- * or link, and where an agent wrote its name or `file_…` id in prose. The chip's panel
+ * A reply shows this chip once per file, on its card or grid tile until
+ * the agent mentions it in prose (SharedFileMention). The chip's panel
  * says what the record is — its id, kind and size, who shared it into which chat and
  * when, and where it came from when the server recorded that — and offers the viewer
  * (a picture's, or `SessionFileViewer.tsx` for a web page or a PDF) and the download. Folding a card leaves only the chip, so nothing folded is lost.
@@ -145,6 +144,7 @@ export function SessionFileChip({
   personName,
   label,
   className,
+  panelPreview,
   showThumbnail = true,
   showId = true,
 }: {
@@ -152,6 +152,8 @@ export function SessionFileChip({
   personName: string | null
   label?: string
   className?: string
+  /** Text previews inside paragraphs need the panel's space. */
+  panelPreview?: ReactNode
   /** A small picture on an image's chip; off where the picture is drawn right above. */
   showThumbnail?: boolean
   /** The id on the chip itself; off where room is short. The panel always has it. */
@@ -205,6 +207,7 @@ export function SessionFileChip({
           refKind="session-file"
         >
           <SessionFilePanel file={file} personName={personName} close={close} />
+          {panelPreview}
         </AnchoredPanel>
       )}
     </span>
