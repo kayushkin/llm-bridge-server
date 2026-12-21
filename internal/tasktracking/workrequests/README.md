@@ -91,3 +91,54 @@ Only `submitted` accepts and requires `response`. Instead of a status change:
 - Send `session_id` to link another session, or `note` to record a comment.
   A note can also accompany any change. Only notes and session links can be
   added after completion or cancellation.
+
+## Run an email review
+
+Only the assigned administrator may start and poll a review. Accept the
+request first. For an existing ticket, link its `issue_id` at creation.
+Send `POST /work-requests/{id}/run-agent` with the current revision:
+
+```json
+{
+  "expected_revision": 2,
+  "options": {
+    "agent_id": 1,
+    "model_id": "<model-store id>",
+    "board_id": "<board id>",
+    "classify": true
+  }
+}
+```
+
+Use the numeric agent ID, not its slug. The agent supplies the role. The
+model must route to a local Devin instance. The service checks dispatch
+and agent grants and submits one `llm.completion` under the board's
+organization and budget. Devin runs without tools. It sees the instructions,
+ticket text and linked email text, not attachments. Held, capped, completed
+or multi-board tickets and boards with active message triggers are refused.
+
+To open a ticket instead, start with a self-assigned request without an
+`issue_id`. Include `intake_id` and `column_id` in `options` and set
+`classify` to true. Intake must be on and the message pending with
+`no_thread_match`. The service takes the requester, subject and body from
+mail, not from Devin. Do not run another importer on the same pending mail.
+
+While the response says `in_progress` and `action` is `agent_started`,
+poll the same POST with **only** `expected_revision` from that response.
+It checks the saved operation, not a new call. A pending poll writes
+nothing. A changed request returns 409; read it again before acting.
+Cancel the request to prevent a pending result from being applied. This
+does not cancel an operation already in the queue.
+
+On success the service adds an internal summary with a next action and
+submits the work for human review. `classify` also records a decision
+against the board's active axes. It does not accept labels or complete
+the request. The submitted revision's `note` contains the ticket, note
+and optional decision IDs. No timer or inbox scan starts a review.
+
+Mail, issues and work requests commit separately. If a write fails,
+inspect the ticket, intake row and history before intervening. An
+`agent_opening` revision reserves the intake ID even after failure:
+finish a partial creation manually rather than opening another ticket.
+If the server stops during `agent_starting`, `agent_opening` or
+`agent_applying`, the assignee may mark it `failed` after one minute.

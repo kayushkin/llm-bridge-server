@@ -380,6 +380,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/work-requests/{id}` | The current revision | person, participant or administrator |
 | `PATCH` | `/work-requests/{id}` | With `expected_revision`, change status, submit a response, reassign, revise instructions, link a session or add a note | person, participant or administrator |
 | `GET` | `/work-requests/{id}/history` | Every revision with its actor and time, oldest first | person, participant or administrator |
+| `POST` | `/work-requests/{id}/run-agent` | As the assigned operator, run a tool-free Devin review and submit its validated ticket update | person, participant or administrator |
 
 ### Operations
 

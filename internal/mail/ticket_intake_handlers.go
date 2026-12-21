@@ -578,6 +578,40 @@ func (s *Server) intakeMessageOfRequest(w http.ResponseWriter, r *http.Request, 
 	return message, true
 }
 
+// UnmatchedInbound is the precondition for opening a ticket, not a way to
+// read a different mailbox or file a reply as a new conversation.
+func (s *Server) UnmatchedInbound(ctx context.Context, caller Caller, id string) (ticketmail.IntakeMessage, error) {
+	if !settingOn(s.ticketIntakeEnabled) || s.ticketMail == nil || caller.PrincipalID == "" || caller.SessionAgentOfSessionID != "" {
+		return ticketmail.IntakeMessage{}, errors.New("opening a ticket requires enabled intake and a person")
+	}
+	row, err := s.ticketMail.Intake(ctx, id)
+	if err != nil {
+		return row, err
+	}
+	if refused := s.admitCaller(ctx, caller, ruleReadAccount, row.AccountID, "", "GET /api/ticket-intake/messages/{id}"); refused != nil {
+		return row, asMailRefusal(refused)
+	}
+	if row.ID != id || row.State != ticketmail.IntakePending || row.PendingReason != ticketmail.PendingNoThreadMatch {
+		return row, errors.New("intake message is not pending without a thread match")
+	}
+	identity, err := s.ticketMail.MessageIdentity(ctx, row.AccountID, row.MessageID)
+	if err != nil {
+		return row, err
+	}
+	existing, err := s.ticketsLinkingMessage(ctx, row.Locator)
+	if err != nil {
+		return row, err
+	}
+	outbound, tiers, err := s.threadCandidatesOf(ctx, identity)
+	if err != nil {
+		return row, err
+	}
+	if _, cards := decidingTier(tiers); len(existing) != 0 || len(cards) != 0 || outbound != nil || identity.FolderID == sentFolderID {
+		return row, errors.New("message is outbound or matches an existing ticket")
+	}
+	return row, nil
+}
+
 // handleGetTicketIntake answers GET /api/ticket-intake/messages/{id}: the
 // row, the message's own ids, and the cards those ids point at that the
 // caller may view.

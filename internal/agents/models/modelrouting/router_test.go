@@ -87,6 +87,21 @@ func balancedRequest() msg.OneShotRequest {
 	return msg.OneShotRequest{Prompt: "hi", ModelRole: "balanced", Caller: "test-caller"}
 }
 
+func TestPinnedReviewNeverCallsAnotherHarness(t *testing.T) {
+	router, _ := balancedRouter(t, func(*msg.Instance, msg.OneShotRequest) (msg.OneShotResponse, error) {
+		t.Fatal("review reached an unapproved harness")
+		return msg.OneShotResponse{}, nil
+	})
+	route, err := router.ResolveRole("balanced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	route.RequiredDevinInstance = "inst-codex-local"
+	if _, err := router.Run(t.Context(), "review", route, msg.OneShotRequest{}, nil); err == nil {
+		t.Fatal("expected a refusal")
+	}
+}
+
 func TestTheFirstModelOfTheRoleAnswers(t *testing.T) {
 	var asked []msg.OneShotRequest
 	router, _ := balancedRouter(t, func(instance *msg.Instance, request msg.OneShotRequest) (msg.OneShotResponse, error) {

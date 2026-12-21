@@ -171,6 +171,14 @@ func (completion LLMCompletion) Execute(ctx context.Context, intent msg.Operatio
 	if refusal != nil {
 		return *refusal
 	}
+	for _, ref := range intent.Scope {
+		if ref.EntityType == "devin_instance" {
+			if ref.EntityID == "" || route.RequiredDevinInstance != "" || route.Role != "" || len(route.Candidates) != 1 || route.Candidates[0].ModelID != input.Model {
+				return failed("invalid_input", "a pinned Devin call needs one instance and one exact model id")
+			}
+			route.RequiredDevinInstance = ref.EntityID
+		}
+	}
 	gate, refusal := openBudgetGate(receipt)
 	if refusal != nil {
 		return *refusal

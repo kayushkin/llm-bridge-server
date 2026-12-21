@@ -73,11 +73,12 @@ var routeGroupsInReadmeOrder = []routeGroup{
 }
 
 var routeDescriptions = map[string]routeDescription{
-	"GET /work-requests":              {routeGroupWorkRequests, "List current requests by `assignee_id`, `status`, `issue_id`, `project_id`, `parent_request_id` or `session_id`"},
-	"POST /work-requests":             {routeGroupWorkRequests, "Ask a person to do work; [fields and workflow](internal/tasktracking/workrequests/README.md)"},
-	"GET /work-requests/{id}":         {routeGroupWorkRequests, "The current revision"},
-	"PATCH /work-requests/{id}":       {routeGroupWorkRequests, "With `expected_revision`, change status, submit a response, reassign, revise instructions, link a session or add a note"},
-	"GET /work-requests/{id}/history": {routeGroupWorkRequests, "Every revision with its actor and time, oldest first"},
+	"GET /work-requests":                 {routeGroupWorkRequests, "List current requests by `assignee_id`, `status`, `issue_id`, `project_id`, `parent_request_id` or `session_id`"},
+	"POST /work-requests":                {routeGroupWorkRequests, "Ask a person to do work; [fields and workflow](internal/tasktracking/workrequests/README.md)"},
+	"GET /work-requests/{id}":            {routeGroupWorkRequests, "The current revision"},
+	"PATCH /work-requests/{id}":          {routeGroupWorkRequests, "With `expected_revision`, change status, submit a response, reassign, revise instructions, link a session or add a note"},
+	"GET /work-requests/{id}/history":    {routeGroupWorkRequests, "Every revision with its actor and time, oldest first"},
+	"POST /work-requests/{id}/run-agent": {routeGroupWorkRequests, "As the assigned operator, run a tool-free Devin review and submit its validated ticket update"},
 
 	// Sessions.
 	"POST /sessions":                      {routeGroupSessions, "Create a session; `auto_start` starts it"},

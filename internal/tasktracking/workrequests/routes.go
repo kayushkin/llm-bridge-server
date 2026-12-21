@@ -8,15 +8,18 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/modeloperations"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
 type Service struct {
+	AgentWork
 	DB          *sql.DB
 	Principal   func(context.Context, string, bool) (*principals.Principal, error)
 	IssueAccess func(requestcaller.Caller, string) (view, edit bool, err error)
@@ -61,7 +64,10 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, handler Handler,
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	var refusal *modeloperations.Refusal
 	switch {
+	case errors.As(err, &refusal):
+		httpjson.WriteJSONError(w, refusal.Status, refusal.Code, refusal.Message)
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, projects.ErrNotFound):
 		httpjson.WriteJSONError(w, http.StatusNotFound, "not_found", "work request or linked record not found")
 	case errors.Is(err, errInvalid), errors.Is(err, errAssignee):
@@ -78,7 +84,11 @@ func writeError(w http.ResponseWriter, err error) {
 }
 
 func decode(r *http.Request, input any) error {
-	decoder := json.NewDecoder(r.Body)
+	return decodeObject(r.Body, input)
+}
+
+func decodeObject(body io.Reader, input any) error {
+	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(input); err != nil {
 		return errors.Join(errInvalid, err)
@@ -211,6 +221,14 @@ func (s *Service) Update(r *http.Request, caller requestcaller.Caller) (any, err
 	}
 	if err := change.validate(); err != nil {
 		return nil, errors.Join(errInvalid, err)
+	}
+	if current.Action == "agent_applying" || current.Action == "agent_opening" || current.Action == "agent_starting" {
+		if time.Since(current.RecordedAt) < time.Minute || change.Status != Failed {
+			return nil, errTransition
+		}
+	}
+	if current.Action == "agent_started" && change.Status != Cancelled && change.Status != Failed {
+		return nil, errTransition
 	}
 	next, err := current.next(caller, change)
 	if err != nil {

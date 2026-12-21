@@ -13,6 +13,12 @@ import (
 
 func (s *Server) EnableWorkRequests(db *sql.DB) {
 	s.workRequests.Store(&workrequests.Service{
+		AgentWork: workrequests.AgentWork{
+			Operations: issuesModelOperations{server: s},
+			Target:     s.workAgentTarget,
+			Source:     s.workAgentSource,
+			Apply:      s.applyWorkAgentResult,
+		},
 		DB: db, Principal: s.principalStore.Get, Session: s.store.GetSession,
 		IssueAccess: s.workRequestIssueAccess,
 		Project: func(id string) (projects.Project, error) {
@@ -59,4 +65,5 @@ func (s *Server) registerWorkRequestRoutes() {
 	s.mux.HandleFunc("GET /work-requests/{id}", handle((*workrequests.Service).Get, http.StatusOK))
 	s.mux.HandleFunc("PATCH /work-requests/{id}", handle((*workrequests.Service).Update, http.StatusOK))
 	s.mux.HandleFunc("GET /work-requests/{id}/history", handle((*workrequests.Service).History, http.StatusOK))
+	s.mux.HandleFunc("POST /work-requests/{id}/run-agent", handle((*workrequests.Service).RunAgent, http.StatusOK))
 }

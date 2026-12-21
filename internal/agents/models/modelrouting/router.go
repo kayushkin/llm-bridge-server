@@ -46,6 +46,8 @@ type Candidate struct {
 
 // Route is the models to try for one call, in order.
 type Route struct {
+	// A queued tool-free review must not follow a changed provider mapping.
+	RequiredDevinInstance string
 	// Requested is what the caller named: a role, a model id or an alias.
 	Requested string
 	// Role is the model-store role Requested named; empty when it named one
@@ -203,7 +205,7 @@ func (router *Router) Run(ctx context.Context, caller string, route Route, reque
 			attempts = append(attempts, msg.OneShotAttempt{Model: candidate.ModelID, Error: ctx.Err().Error()})
 			break
 		}
-		attempt, response, answered := router.try(ctx, candidate, request, admit)
+		attempt, response, answered := router.try(ctx, candidate, request, admit, route.RequiredDevinInstance)
 		if answered {
 			response.InstanceID = attempt.InstanceID
 			if response.Model == "" {
@@ -240,7 +242,7 @@ func replyCutOffAtOutputCap(response msg.OneShotResponse) bool {
 }
 
 // try makes one attempt: admit, instance, limits, call.
-func (router *Router) try(ctx context.Context, candidate Candidate, request msg.OneShotRequest, admit func(Candidate) string) (msg.OneShotAttempt, msg.OneShotResponse, bool) {
+func (router *Router) try(ctx context.Context, candidate Candidate, request msg.OneShotRequest, admit func(Candidate) string, requiredDevinInstance string) (msg.OneShotAttempt, msg.OneShotResponse, bool) {
 	attempt := msg.OneShotAttempt{Model: candidate.ModelID}
 	if admit != nil {
 		if reason := admit(candidate); reason != "" {
@@ -261,6 +263,10 @@ func (router *Router) try(ctx context.Context, candidate Candidate, request msg.
 	instance, err := router.Instances.GetInstance(instanceID)
 	if err != nil {
 		attempt.Error = fmt.Sprintf("instance %s: %v", instanceID, err)
+		return attempt, msg.OneShotResponse{}, false
+	}
+	if requiredDevinInstance != "" && (instance.ID != requiredDevinInstance || instance.HarnessType != msg.HarnessDevin) {
+		attempt.Error = "the required Devin instance no longer serves this model"
 		return attempt, msg.OneShotResponse{}, false
 	}
 	if !instance.Enabled {

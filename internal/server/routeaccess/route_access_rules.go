@@ -302,11 +302,12 @@ var workRequestRoute = RouteAccessRule{Class: RouteWorkRequestParticipant, Reaso
 // service token; TestEveryRegisteredRouteIsClassified fails when a
 // HandleFunc/Handle in this package has no rule.
 var RouteAccessRules = map[string]RouteAccessRule{
-	"GET /work-requests":              workRequestRoute,
-	"POST /work-requests":             workRequestRoute,
-	"GET /work-requests/{id}":         workRequestRoute,
-	"PATCH /work-requests/{id}":       workRequestRoute,
-	"GET /work-requests/{id}/history": workRequestRoute,
+	"GET /work-requests":                 workRequestRoute,
+	"POST /work-requests":                workRequestRoute,
+	"GET /work-requests/{id}":            workRequestRoute,
+	"PATCH /work-requests/{id}":          workRequestRoute,
+	"GET /work-requests/{id}/history":    workRequestRoute,
+	"POST /work-requests/{id}/run-agent": workRequestRoute,
 
 	// Open.
 	"GET /health":                                         OpenRoute("liveness for load balancers and healthcheck"),
