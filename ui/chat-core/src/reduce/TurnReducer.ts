@@ -260,6 +260,7 @@ function sameMaterializedEntry(held: Entry, incoming: Entry): boolean {
     held.primary === incoming.primary &&
     held.groupId === incoming.groupId &&
     held.messageId === incoming.messageId &&
+    held.messagePhase === incoming.messagePhase &&
     held.toolName === incoming.toolName &&
     held.subtype === incoming.subtype
   );
@@ -788,6 +789,17 @@ function applyPayload(prev: Entry, ev: WireEvent): Entry {
   // events and no consumer looked at it, which is how another session's rows
   // ended up rendering as this one's.
   if (raw.harness_parent_id) next.harnessParentId = raw.harness_parent_id;
+  if (raw.harness === 'codex') {
+    if (ev.type === 'stream' && raw.harness_message_id) next.harnessMessageId = raw.harness_message_id;
+    if (ev.type === 'system' &&
+        (raw.system?.subtype === 'item_started' || raw.system?.subtype === 'agent_message_complete')) {
+      const item = raw.raw?.item;
+      if (item?.type === 'agentMessage' && item.id && item.phase) {
+        next.harnessMessageId = item.id;
+        next.messagePhase = item.phase;
+      }
+    }
+  }
   // Carried on every event type rather than in the switch, same as the two above,
   // and for the same reason the page carries them: so nothing has to read `raw`.
   if (raw.client_request_id) next.clientRequestId = raw.client_request_id;
@@ -939,13 +951,38 @@ function annotatedRecord(entries: Record<string, Entry>): Record<string, Entry> 
   // A materialized entry is the page's own — judged by the entry's stamp, which
   // survives a cache round trip, not by this tail's frame-id map, which does not.
   const isMaterialized = (e: Entry) => !isLiveEntry(e);
-  const annotated = annotateOTelDuplicates(Object.values(entries));
+  const heldEntries = Object.values(entries);
+  // A reconnect can start halfway through an already assembled message.
+  // surfaceStreamedMessages promotes only finished messages. Hidden raw
+  // fragments and live streams alone say nothing about completion.
+  const completeMessages = new Map<string, string>();
+  const phases = new Map<string, string>();
+  for (const entry of heldEntries) {
+    if (entry.role === 'assistant' && entry.messageId && entry.text && entry.primary && !entry.duplicate &&
+        (entry.kind === 'result' ||
+         (isMaterialized(entry) && entry.kind === 'text' && entry.eventType === 'stream'))) {
+      completeMessages.set(entry.messageId, entry.turnId);
+    }
+    if (isLiveEntry(entry) && entry.kind === 'system' && entry.harnessMessageId && entry.messagePhase) {
+      phases.set(`${entry.turnId}|${entry.harnessMessageId}`, entry.messagePhase);
+    }
+  }
+  const annotated = annotateOTelDuplicates(heldEntries);
   const out: Record<string, Entry> = {};
   for (const a of annotated) {
     const held = entries[a.id];
     if (!held) {
       out[a.id] = a;
       continue;
+    }
+    // Keep replays in Raw. Recompute this even on cache reads, which can
+    // hand back both the page's whole message and a live suffix.
+    const liveStream = isLiveEntry(held) && held.role === 'assistant' &&
+      held.kind === 'text' && held.eventType === 'stream';
+    const replay = liveStream && !!held.messageId && completeMessages.get(held.messageId) === held.turnId;
+    if (liveStream && held.harnessMessageId) {
+      const phase = phases.get(`${held.turnId}|${held.harnessMessageId}`);
+      if (phase) a.messagePhase = phase;
     }
     // Two rules on top of the annotator's fresh verdict:
     //  - a MATERIALIZED entry's server-side `duplicate` stands. log-store decides
@@ -959,10 +996,11 @@ function annotatedRecord(entries: Record<string, Entry>): Record<string, Entry> 
     //    identity, and the annotator's `{...e}` rebuild broke that promise for
     //    every entry on every repair.
     const serverDuplicate = isMaterialized(held) && held.duplicate === true;
-    const duplicate = a.duplicate || serverDuplicate;
+    const duplicate = a.duplicate || serverDuplicate || replay;
     const primary = duplicate ? false : a.primary;
     const groupId = a.groupId ?? (isMaterialized(held) ? held.groupId : undefined);
-    if (held.duplicate === duplicate && held.primary === primary && held.groupId === groupId) {
+    if (held.duplicate === duplicate && held.primary === primary && held.groupId === groupId &&
+        held.messagePhase === a.messagePhase) {
       out[a.id] = held;
       continue;
     }

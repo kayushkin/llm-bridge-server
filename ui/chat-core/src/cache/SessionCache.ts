@@ -8,7 +8,7 @@ import type { SessionSummary, TurnModel, Validator } from '../net/types.js';
 // TRUTH (the SyncEngine reconciles).
 
 const DB_NAME = 'chat-core';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 /** How long to wait for the IndexedDB connection before giving up on the cache.
  *
@@ -116,7 +116,9 @@ export class SessionCache {
           // Version 4 empties the cached transcripts a build before `Entry.origin` wrote.
           // Their live rows carry no stamp, so the merge would read them as page history
           // and draw the prompt twice one last time. The next page fetch refills them.
-          if (oldVersion > 0 && oldVersion < 4) {
+          // Version 5 refreshes transcripts that predate messagePhase so
+          // progress updates do not briefly appear as answers on reload.
+          if (oldVersion > 0 && oldVersion < 5) {
             void transaction.objectStore('turns').clear();
             void transaction.objectStore('validators').clear();
           }

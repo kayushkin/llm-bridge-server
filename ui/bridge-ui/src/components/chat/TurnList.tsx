@@ -945,7 +945,9 @@ function userActorLabelOfTurn(turnEntries: (Entry | undefined)[]): string {
  *     show it); tool_result, hook/permission and other system/meta events are dropped
  *     the same as before.
  *
- * CLASSIFICATION is a fact on the wire, decided per message and never revisited:
+ * Use the harness's phase when it supplies one. Codex gives each tool
+ * a message id of its own, so a tool on the same message cannot identify
+ * its commentary. For messages without a phase:
  *   - text on a message that ALSO carries a tool call → narration (the commentary
  *     written before acting; the result never repeats it);
  *   - text on a message with NO tool call → the answer (prose). The terminating
@@ -980,6 +982,7 @@ export function buildTurnItems(
     results: string[]
     thinkings: string[]
     hasTool: boolean
+    phase?: string
   }
   const groups = new Map<string, MessageGroup>()
 
@@ -1061,6 +1064,7 @@ export function buildTurnItems(
       if (e.usage) g.item.usage = e.usage
       switch (e.kind) {
         case 'text':
+          if (e.messagePhase) g.phase = e.messagePhase
           if (e.text) g.texts.push(e.text)
           g.item.entryIds.push(e.id)
           break
@@ -1089,7 +1093,7 @@ export function buildTurnItems(
   for (const g of groups.values()) {
     const text = g.texts.join('\n\n')
     const resultText = g.results.join('\n\n')
-    if (g.hasTool) {
+    if (g.phase === 'commentary' || (g.phase !== 'final_answer' && g.hasTool)) {
       // Narration, from birth. A result on a tooled message does not occur on the
       // measured wire (the result rides the ANSWER message), but if one arrives it
       // is still the authoritative prose.
@@ -1120,7 +1124,7 @@ export function buildTurnItems(
       if (it.kind !== 'assistant') break // user/marker after it: nothing open
       const g = groups.get(it.key)
       if (!g) break
-      if (!g.hasTool && g.results.length === 0 && g.texts.length > 0) {
+      if (!g.phase && !g.hasTool && g.results.length === 0 && g.texts.length > 0) {
         it.narration = it.prose
         it.prose = ''
       }

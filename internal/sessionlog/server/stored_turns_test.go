@@ -273,8 +273,8 @@ func TestTurnMaterializer_BuildsTurnsWhenTheyEnd(t *testing.T) {
 // turn holds, bump materializerVersion in stored_turns.go so every stored turn is
 // rebuilt on its next read. Either way, then update both constants below.
 const (
-	fingerprintedMaterializerVersion = 8
-	materializerRulesFingerprint     = "04f9262448635e6be54d71a85262034b306359786205122cca5f7fc1004b673c"
+	fingerprintedMaterializerVersion = 9
+	materializerRulesFingerprint     = "a92bd082ba5e9069a7f4b69094f912417b224d4047a4cab4cf7a75fd1e945f17"
 )
 
 func TestMaterializerVersionTracksTheRules(t *testing.T) {

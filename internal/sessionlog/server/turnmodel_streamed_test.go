@@ -66,6 +66,35 @@ func sameStrings(a, b []string) bool {
 	return true
 }
 
+func TestStreamedMessagePhaseSurvivesProjection(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	event := func(id int64, ev msg.Event) store.EventRow {
+		ev.Harness, ev.TurnID = msg.HarnessCodex, "turn1"
+		ev.Timestamp = base.Add(time.Duration(id) * time.Second)
+		return mkRow(t, id, ev)
+	}
+	stream := func(id int64, messageID, nativeID string) store.EventRow {
+		return event(id, msg.Event{Type: msg.EventStream, MessageID: messageID, HarnessMessageID: nativeID,
+			Stream: &msg.HarnessStream{Delta: &msg.BlockDelta{Type: msg.DeltaText, Text: "Done."}}})
+	}
+	rows := []store.EventRow{
+		event(1, msg.Event{Type: msg.EventSystem, System: &msg.SystemEvent{Subtype: "item_started"},
+			Raw: json.RawMessage(`{"item":{"type":"agentMessage","id":"native_b","phase":"final_answer"}}`)}),
+		stream(2, "msg_a", "native_a"),
+		event(3, msg.Event{Type: msg.EventSystem, System: &msg.SystemEvent{Subtype: "agent_message_complete"},
+			Raw: json.RawMessage(`{"item":{"type":"agentMessage","id":"native_a","phase":"commentary"}}`)}),
+		stream(4, "msg_b", "native_b"),
+		stream(5, "msg_c", ""),
+		event(6, msg.Event{Type: msg.EventResult, MessageID: "msg_result", Result: &msg.ResultEvent{}}),
+	}
+	page := projectForReading(buildTurnModel("s", rows, false))
+	for id, want := range map[string]string{"e_2": "commentary", "e_4": "final_answer", "e_5": ""} {
+		if e, ok := page.Entries[id]; !ok || e.MessagePhase != want {
+			t.Errorf("entry %s present=%v phase=%q, want %q", id, ok, e.MessagePhase, want)
+		}
+	}
+}
+
 // The fault. A Codex turn: the agent says what it is about to do, runs a command,
 // then answers. Its words arrive as stream deltas and no block is ever sent; only
 // the answer is repeated by the result. The page used to carry the result alone,

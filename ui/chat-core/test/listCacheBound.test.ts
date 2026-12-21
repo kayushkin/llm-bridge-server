@@ -319,11 +319,9 @@ describe('database upgrade', () => {
     upgraded.close();
   });
 
-  it('version 4 empties transcripts written before entries carried `origin`, and keeps the list', async () => {
-    // A pre-stamp transcript holds live rows nothing marks as live; read back, the merge
-    // takes them for page history and draws the prompt twice (liveReplayCacheRoundTrip).
+  it.each([3, 4])('refreshes version %i transcripts missing origin or message phase, and keeps the list', async version => {
     const { openDB } = await import('idb');
-    const v3 = await openDB('chat-core', 3, {
+    const previous = await openDB('chat-core', version, {
       upgrade(db) {
         db.createObjectStore('list', { keyPath: 'sessionId' }).createIndex('updatedAt', 'updatedAt');
         db.createObjectStore('turns', { keyPath: 'sessionId' });
@@ -331,10 +329,10 @@ describe('database upgrade', () => {
       },
     });
     const unstamped = model('br_unstamped', '2026-09-01T00:00:00Z');
-    await v3.put('turns', unstamped);
-    await v3.put('validators', { sessionId: 'br_unstamped', validator: unstamped.validator });
-    await v3.put('list', { sessionId: 'br_unstamped', summary: { sessionId: 'br_unstamped' }, updatedAt: '2026-09-01T00:00:00Z' });
-    v3.close();
+    await previous.put('turns', unstamped);
+    await previous.put('validators', { sessionId: 'br_unstamped', validator: unstamped.validator });
+    await previous.put('list', { sessionId: 'br_unstamped', summary: { sessionId: 'br_unstamped' }, updatedAt: '2026-09-01T00:00:00Z' });
+    previous.close();
 
     const cache = new SessionCache(true);
     const hydrated = await cache.hydrate();

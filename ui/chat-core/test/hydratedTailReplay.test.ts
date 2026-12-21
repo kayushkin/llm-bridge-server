@@ -29,6 +29,8 @@ const block = (streamId: number, text: string) =>
   });
 const result = (streamId: number, text: string) =>
   frame(streamId, 'result', { message_id: MSG, result: { text } });
+const delta = (streamId: number, text: string) =>
+  frame(streamId, 'stream', { message_id: MSG, stream: { delta: { type: 'text_delta', text } } });
 
 // What log-store materializes for this turn: the prompt and the result. The streamed
 // answer block is server-marked `duplicate` and is NOT on the collapsed page.
@@ -54,6 +56,91 @@ function pageWithoutTheBlock(): TurnModel {
 
 const copies = (s: string | undefined) => (s ?? '').split(ANSWER).length - 1;
 const modelOf = (store: ReturnType<typeof createChatStore>) => store.getState().turnsBySession.get(SID)!;
+
+describe('a live Codex message phase', () => {
+  const notification = (id: number, subtype: string, phase: string) =>
+    frame(id, 'system', { harness: 'codex', system: { subtype },
+      raw: { item: { type: 'agentMessage', id: 'native_a', phase } } });
+  const text = (id: number, nativeId: string) => frame(id, 'stream', {
+    harness: 'codex', message_id: MSG, harness_message_id: nativeId,
+    stream: { delta: { type: 'text_delta', text: 'Done.' } },
+  });
+
+  it('uses the native item id to find the phase as text arrives', () => {
+    const store = createChatStore();
+    const actions = store.getState().actions;
+    actions.applyTailEvent(SID, notification(1, 'item_started', 'commentary'));
+    actions.applyTailEvent(SID, text(2, 'native_a'));
+    expect(modelOf(store).entries[`${MSG}_text`]?.messagePhase).toBe('commentary');
+    const restored = createChatStore();
+    restored.getState().actions.setTurns(SID, modelOf(store));
+    expect(modelOf(restored).entries[`${MSG}_text`]?.messagePhase).toBe('commentary');
+  });
+
+  it('picks up the phase from completion when the replay missed the start', () => {
+    const store = createChatStore();
+    const actions = store.getState().actions;
+    actions.applyTailEvent(SID, text(1, 'native_a'));
+    actions.applyTailEvent(SID, notification(2, 'agent_message_complete', 'final_answer'));
+    expect(modelOf(store).entries[`${MSG}_text`]?.messagePhase).toBe('final_answer');
+  });
+
+  it('does not assign another item’s phase to matching words', () => {
+    const store = createChatStore();
+    store.getState().actions.applyTailEvents(SID, [notification(1, 'item_started', 'commentary'), text(2, 'native_b')]);
+    expect(modelOf(store).entries[`${MSG}_text`]?.messagePhase).toBeUndefined();
+  });
+});
+
+describe('a reconnect that starts partway through a completed message', () => {
+  function completedPage(kind: 'text' | 'result') {
+    const page = pageWithoutTheBlock();
+    page.entries.e_3 = { ...page.entries.e_3!, kind, eventType: kind === 'text' ? 'stream' : 'result' };
+    return page;
+  }
+
+  function visibleText(model: TurnModel) {
+    return Object.values(model.entries)
+      .filter(entry => entry.messageId === MSG && !entry.duplicate)
+      .map(entry => entry.text);
+  }
+
+  it.each(['text', 'result'] as const)('shows the whole %s once before the next page arrives', kind => {
+    const store = createChatStore();
+    const actions = store.getState().actions;
+    actions.setTurns(SID, completedPage(kind));
+    actions.applyTailEvents(SID, [delta(98, 'complete. '), delta(99, 'Say the word.')]);
+    expect(visibleText(modelOf(store))).toEqual([ANSWER]);
+    const refreshed = createChatStore();
+    refreshed.getState().actions.setTurns(SID, modelOf(store));
+    expect(visibleText(modelOf(refreshed))).toEqual([ANSWER]);
+  });
+
+  it('handles a page landing after the live tail and a cache containing both copies', () => {
+    const store = createChatStore();
+    const actions = store.getState().actions;
+    actions.applyTailEvents(SID, [delta(98, 'Say the word.')]);
+    const live = modelOf(store).entries[`${MSG}_text`]!;
+    actions.setTurns(SID, completedPage('result'));
+    expect(visibleText(modelOf(store))).toEqual([ANSWER]);
+    const cached = completedPage('text');
+    cached.entries[live.id] = live;
+    cached.turns[0]!.entryIds.push(live.id);
+    const refreshed = createChatStore();
+    refreshed.getState().actions.setTurns(SID, cached);
+    expect(visibleText(modelOf(refreshed))).toEqual([ANSWER]);
+  });
+
+  it('keeps repeated words in an open stream when the page has only a hidden fragment', () => {
+    const page = completedPage('text');
+    page.entries.e_3 = { ...page.entries.e_3!, text: 'Go', duplicate: true, primary: false };
+    const store = createChatStore();
+    const actions = store.getState().actions;
+    actions.setTurns(SID, page);
+    actions.applyTailEvents(SID, [delta(98, 'Go'), delta(99, ' Go')]);
+    expect(visibleText(modelOf(store))).toEqual(['Go Go']);
+  });
+});
 
 /** The live tab: the turn streams in, then the page lands over it. */
 function liveTab() {
@@ -118,8 +205,6 @@ describe('a replayed frame onto a hydrated live-keyed entry', () => {
 // of the reply per reload. A frame no newer than the handed-back entry holds is
 // a replay.
 describe('a replayed delta and block onto a hydrated live-keyed entry', () => {
-  const delta = (streamId: number, text: string) =>
-    frame(streamId, 'stream', { message_id: MSG, stream: { delta: { type: 'text_delta', text } } });
   const turnFrames = () => [delta(99, ANSWER), block(100, ANSWER), result(101, ANSWER)];
 
   function liveStreamedTab() {

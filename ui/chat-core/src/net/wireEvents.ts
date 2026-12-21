@@ -22,6 +22,9 @@ export interface WireEvent {
 
 /** Canonical bridge Event payload (the `data` of a WireEvent), narrowed. */
 export interface WireEventData {
+  harness?: string;
+  /** Codex sends an agent message's phase on its item lifecycle events. */
+  raw?: { item?: { type?: string; id?: string; phase?: string } };
   /** Injected by log-store on replay; the monotonic row id. */
   event_id?: number;
   type?: string;

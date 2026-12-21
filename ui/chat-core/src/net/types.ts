@@ -306,6 +306,10 @@ export interface Entry {
    *  shapes. Absent on bookkeeping entries (system, session_state, …) that
    *  belong to no message bubble. */
   messageId?: string;
+  /** Phase reported by the harness for this assistant message. */
+  messagePhase?: string;
+  /** Native id used only to join live item metadata to streamed text. */
+  harnessMessageId?: string;
 
   /** Token usage for this entry, when the source event reported it. camelCase on the
    *  wire; read directly by the UI (`entry.usage`) — there is no per-entry hook. */

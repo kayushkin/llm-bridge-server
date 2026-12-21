@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -41,6 +42,8 @@ type Entry struct {
 	// paths are never populated where it is not. Empty for bookkeeping events
 	// (system, session_state, api_call, …) that belong to no message bubble.
 	MessageID string `json:"messageId,omitempty"`
+	// MessagePhase is the phase the harness reported for this message.
+	MessagePhase string `json:"messagePhase,omitempty"`
 
 	Text       string          `json:"text,omitempty"`
 	ToolName   string          `json:"toolName,omitempty"`
@@ -448,6 +451,50 @@ type aggregateSources struct {
 	AutoCompactThresholdTokens int `json:"autoCompactThresholdTokens,omitempty"`
 }
 
+// Codex sends the phase on the item notifications and the words on separate
+// stream events. Only the native item ID joins the two. The bridge message ID
+// still groups the text and result for display.
+type codexItemNotification struct {
+	Item struct {
+		ID    string `json:"id"`
+		Type  string `json:"type"`
+		Phase string `json:"phase"`
+	} `json:"item"`
+}
+
+type codexMessageKey struct {
+	turnID, itemID string
+}
+
+type codexMessagePhases struct {
+	firstText map[codexMessageKey]string
+	phase     map[codexMessageKey]string
+}
+
+func (p codexMessagePhases) observe(ev *msg.Event, entry Entry, textDelta bool) {
+	if ev.Harness != msg.HarnessCodex {
+		return
+	}
+	if textDelta && ev.HarnessMessageID != "" {
+		key := codexMessageKey{entry.TurnID, ev.HarnessMessageID}
+		if p.firstText[key] == "" {
+			p.firstText[key] = entry.ID
+		}
+	}
+	if ev.System == nil || (ev.System.Subtype != "item_started" && ev.System.Subtype != "agent_message_complete") || len(ev.Raw) == 0 {
+		return
+	}
+	var notification codexItemNotification
+	if err := json.Unmarshal(ev.Raw, &notification); err != nil {
+		log.Printf("session log: read Codex item phase for event %d: %v", entry.EventID, err)
+		return
+	}
+	item := notification.Item
+	if item.Type == "agentMessage" && item.ID != "" && item.Phase != "" {
+		p.phase[codexMessageKey{entry.TurnID, item.ID}] = item.Phase
+	}
+}
+
 // buildTurnModelWithAggregateSources is buildTurnModel with the dual-emit pairs
 // given rather than found in the rows, also reporting where the aggregates came
 // from. `pairs` may name twins outside `rows`: a copy paired with one is annotated
@@ -474,6 +521,7 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 	// surfaceStreamedMessages, collected here for the reason textBlockIDs is: only
 	// the event says which kind of delta it was.
 	streamTextIDs := map[string]bool{}
+	phases := codexMessagePhases{firstText: make(map[codexMessageKey]string), phase: make(map[codexMessageKey]string)}
 
 	var maxEventID int64
 
@@ -574,6 +622,7 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 		if ev.Type == msg.EventStream && ev.Stream != nil && ev.Stream.Delta != nil && ev.Stream.Delta.Type == msg.DeltaText {
 			streamTextIDs[id] = true
 		}
+		phases.observe(&ev, e, streamTextIDs[id])
 		e.HarnessParentID = ev.HarnessParentID
 		e.MessageID = ev.MessageID
 		if isRecovered(&ev) {
@@ -662,6 +711,11 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 	// all of it. A harness that streams deltas and sends no block (Codex) left
 	// nothing on the page for any message but the one its result repeats.
 	surfaceStreamedMessages(turns, entries, streamTextIDs, textBlockIDs)
+	for key, id := range phases.firstText {
+		e := entries[id]
+		e.MessagePhase = phases.phase[key]
+		entries[id] = e
+	}
 
 	// Validator is derived from the events actually present. maxEventID is the
 	// high-water row id in this page; the count endpoint (/validators) reports

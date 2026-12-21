@@ -41,6 +41,39 @@ const spanItemKeys = (row: TranscriptRow | undefined) =>
   row?.kind === 'span' ? row.segments.map((segment) => segment.items.map((item) => item.key)) : null
 
 describe('buildTurnItems', () => {
+  const streamedText = (id: string, text: string, messagePhase?: string): Entry => ({
+    id, eventId: 1, text, messageId: `msg_${id}`, messagePhase, turnId: 'turn_1',
+    ts: '2026-01-01T10:00:05Z', kind: 'text', eventType: 'stream',
+    role: 'assistant', source: 'harness', primary: true, duplicate: false,
+  })
+
+  it('keeps commentary in Narration when tools and the answer have their own ids', () => {
+    const entries: Record<string, Entry> = {
+      a: streamedText('a', 'Checking.', 'commentary'),
+      tool: { ...streamedText('tool', ''), kind: 'tool_call', eventType: 'tool_call' },
+      b: streamedText('b', 'Testing.', 'commentary'),
+      c: { ...streamedText('c', 'It works.'), kind: 'result', eventType: 'result' },
+    }
+    expect(buildTurnItems(entries, Object.keys(entries))).toMatchObject([
+      { narration: 'Checking.\n\nTesting.', narrationCount: 2, prose: 'It works.', thinking: '' },
+    ])
+  })
+
+  it('shows the reported phase while streaming and after a pause', () => {
+    const a = streamedText('a', 'Checking.', 'commentary')
+    const b = streamedText('b', 'Answer.', 'final_answer')
+    for (const live of [true, false]) {
+      expect(buildTurnItems({ a }, ['a'], live)).toMatchObject([{ narration: a.text, prose: '' }])
+      expect(buildTurnItems({ a, b }, ['a', 'b'], live)).toMatchObject([{ narration: a.text, prose: b.text }])
+    }
+  })
+
+  it('still promotes a message without a phase or result after streaming stops', () => {
+    const a = streamedText('a', 'Answer.')
+    expect(buildTurnItems({ a }, ['a'], true)).toMatchObject([{ narration: a.text, prose: '' }])
+    expect(buildTurnItems({ a }, ['a'])).toMatchObject([{ narration: '', prose: a.text }])
+  })
+
   it('keeps spacing within streamed reasoning and separates different messages', () => {
     const entries: Record<string, Entry> = {}
     for (const [eventId, text] of ['Check', ' the', ' out', 'put', '.\nNext line.', 'Done.'].entries()) {
