@@ -3,10 +3,11 @@ import { act, createElement as h, StrictMode, type ContextType } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { parseHTML } from 'linkedom'
 import { ChatContext, type SessionAction, type SessionFile } from '@kayushkin/chat-core'
-import { SpanRow } from '../src/components/chat/TurnList'
+import { SpanRow, UserTurnRow } from '../src/components/chat/TurnList'
 import { SessionFilesContext } from '../src/components/chat/SessionFileChip'
 import { SessionActionsContext } from '../src/components/chat/SessionActions'
-import type { RenderItem } from '../src/transcriptRows'
+import { placeUserAttachments, type RenderItem } from '../src/transcriptRows'
+import { messageWithAttachedFiles } from '../src/sessionFileAttachments'
 
 const ts = '2026-01-01T10:00:00Z'
 function upload(file_id: string, filename: string, media_type: string): SessionFile {
@@ -53,6 +54,25 @@ function renderItems(items: RenderItem[], markdown = true, placedInProse = new S
 function chips(file: SessionFile) {
   return document.querySelectorAll(`[data-ref-kind="session-file"][data-ref-id="${file.file_id}"]`)
 }
+
+it.each(['**plain prompt**', ''])('shows a clickable chip and preview inside the user message %j', draft => {
+  const file: SessionFile = { ...image, shared_by: 'user' }
+  const text = messageWithAttachedFiles(draft, [file])
+  const { rows } = placeUserAttachments([
+    { kind: 'file', key: 'share', item: { kind: 'file', key: 'share', ts, file, sharedByAgent: false, actor: 'User' } },
+    { kind: 'user', key: 'sent', item: { kind: 'user', key: 'sent', ts, text, entryIds: ['sent'], actor: 'User' } },
+  ], file.session_id)
+  expect(rows).toHaveLength(1)
+  if (rows[0].kind !== 'user') throw new Error('missing user row')
+  const message = h(UserTurnRow, { item: rows[0].item, sourceNames: [], markdown: true, onActivateSessionRef: () => {} })
+  act(() => root.render(h(ChatContext.Provider, { value: chat }, message)))
+  expect(document.querySelector('.bc-turns-text')?.textContent ?? '').toBe(draft)
+  expect(document.body.textContent).not.toContain(file.path)
+  expect(document.body.textContent).not.toContain('Attached file:')
+  expect(chips(file)).toHaveLength(1)
+  expect(chips(file)[0].querySelector('button')?.textContent).toContain(file.filename)
+  expect(document.querySelectorAll('.bc-turns-user .bc-image-thumb')).toHaveLength(1)
+})
 
 it('joins narration across files and actions placed in the answer and splits it again for visible cards', () => {
   const update = (narration: string, narrationCount: number, prose = ''): RenderItem => ({

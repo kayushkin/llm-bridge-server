@@ -47,7 +47,7 @@ import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { SessionActionEntry, SessionActionsContext } from './SessionActions'
 import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
-import { adjacentNarrationGroups, transcriptRows, type RenderItem, type SpanSegment } from '../../transcriptRows'
+import { adjacentNarrationGroups, placeUserAttachments, transcriptRows, type RenderItem, type SpanSegment } from '../../transcriptRows'
 
 // react-markdown types `components` over intrinsic elements only; `ref-chip` is the
 // custom hast element remarkRefChips emits, so we cast the map like bridge-ui does.
@@ -516,6 +516,34 @@ export default function TurnList({
     [],
   )
 
+  // The first prompt on a page can name files shared on the page before
+  // it. Only request the session's file list when the transcript lacks one.
+  const [listed, setListed] = useState<{ api: typeof api; sessionId: string; files: SessionFile[] }>()
+  const { rows, needsFiles } = useMemo(() => {
+    if (view === 'raw') return { rows: [], needsFiles: false }
+    const transcript = transcriptRows(
+      turns.map((turn, t) => ({
+        turnId: turn.id,
+        items: buildTurnItems(
+          entries,
+          visibleEntryIds(turn.id),
+          streaming && provisionalWindowOpen && t === turns.length - 1,
+        ),
+      })),
+      streaming,
+    )
+    const files = listed?.api === api && listed.sessionId === sessionId ? listed.files : undefined
+    return placeUserAttachments(transcript, sessionId, files)
+  }, [turns, entries, view, visibleEntryIds, streaming, provisionalWindowOpen, sessionId, api, listed])
+  useEffect(() => {
+    if (!needsFiles || !sessionId) return
+    let active = true
+    api.sessionFiles(sessionId).then(files => {
+      if (active) setListed({ api, sessionId, files })
+    }).catch(error => console.error('Could not load the attachments for this chat', error))
+    return () => { active = false }
+  }, [api, sessionId, needsFiles])
+
   // Recomputed when the model (turns/entries), the view or the markdown/streaming
   // flags change.
   //
@@ -570,18 +598,6 @@ export default function TurnList({
       //
       // Which items are rows, and each row's key, is `transcriptRows`' rule
       // (src/transcriptRows.ts), where it has a test: no two rows may share a key.
-      const lastTurnIdx = turns.length - 1
-      const rows = transcriptRows(
-        turns.map((turn, t) => ({
-          turnId: turn.id,
-          items: buildTurnItems(
-            entries,
-            visibleEntryIds(turn.id),
-            streaming && provisionalWindowOpen && t === lastTurnIdx,
-          ),
-        })),
-        streaming,
-      )
       const out: React.ReactNode[] = rows.map((row) => {
         if (row.kind === 'user') {
           return (
@@ -626,10 +642,7 @@ export default function TurnList({
       sourceNamesForEntries,
       onActivateSessionRef,
       streaming,
-      // Load-bearing: the provisional-narration window closing is what PROMOTES a
-      // finished answer out of the narration dropdown. Omit it and the timer fires
-      // into a memo that never recomputes, which is the bug this fixes.
-      provisionalWindowOpen,
+      rows,
     ],
   )
 
@@ -1479,7 +1492,7 @@ function rowMarks(latest: boolean, arriving: boolean) {
  *
  *  ⚠️ User prompts render as PLAIN text, never markdown. bridge-ui parity, and
  *  it is the safer direction: what the user typed is shown as typed. */
-const UserTurnRow = memo(function UserTurnRow({
+export const UserTurnRow = memo(function UserTurnRow({
   item,
   sourceNames,
   markdown,
@@ -1512,9 +1525,10 @@ const UserTurnRow = memo(function UserTurnRow({
       </div>
       {brief ? (
         <BridgeBriefCard brief={brief} nested={false} onActivateSessionRef={onActivateSessionRef} writtenAt={item.ts} />
-      ) : (
+      ) : item.text ? (
         <div className="bc-turns-text">{item.text}</div>
-      )}
+      ) : null}
+      {item.attachments?.map(file => <SharedFileCard key={file.file_id} file={file} />)}
     </div>
   )
 })

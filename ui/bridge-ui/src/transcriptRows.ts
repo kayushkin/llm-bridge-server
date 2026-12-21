@@ -12,6 +12,7 @@
 
 import type { Entry, SessionAction, SessionFile } from '@kayushkin/chat-core'
 import type { BridgeBrief } from './bridgeBrief'
+import { attachmentFooter } from './sessionFileAttachments'
 
 /** One rendered row derived from a turn's CONTENT (not from turn.role). A chat-core turn
  *  is opened by the user prompt (turn.role === 'user') but carries the assistant's whole
@@ -24,6 +25,7 @@ export type RenderItem =
       key: string
       ts: string
       text: string
+      attachments?: SessionFile[]
       entryIds: string[]
       /** Set on a message the server held while it waited to restart, drawn from
        *  its `message_held_for_restart` event until the message is sent. Absent
@@ -123,6 +125,42 @@ export type TranscriptRow =
   | { kind: 'file'; key: string; item: Extract<RenderItem, { kind: 'file' }> }
   /** The agent's reply, across every turn it ran before a person next wrote. */
   | { kind: 'span'; key: string; segments: SpanSegment[]; streaming: boolean }
+
+/** A share can land in the preceding turn, or even on an older page.
+ *  Place it after assembling rows so a person's upload still ends an agent
+ *  reply. Match only the exact copy path the server gave this session.
+ *  Keep unmatched text and independent file rows intact. */
+export function placeUserAttachments(rows: TranscriptRow[], sessionId: string | null, listed: readonly SessionFile[] = []) {
+  const uploads = new Map<string, SessionFile>()
+  const remember = (file: SessionFile) => {
+    if (file.session_id === sessionId && file.shared_by === 'user' && file.path) uploads.set(file.path, file)
+  }
+  for (const file of listed) remember(file)
+  for (const row of rows) if (row.kind === 'file') remember(row.item.file)
+
+  let needsFiles = false
+  const placed = new Set<string>()
+  const linked = rows.map(row => {
+    if (row.kind !== 'user' || row.item.brief) return row
+    const footer = attachmentFooter(row.item.text)
+    if (!footer) return row
+    const attachments = new Map<string, SessionFile>()
+    for (const path of footer.paths) {
+      const file = uploads.get(path)
+      if (!file) {
+        needsFiles = true
+        return row
+      }
+      attachments.set(file.file_id, file)
+    }
+    for (const id of attachments.keys()) placed.add(id)
+    return { ...row, item: { ...row.item, text: footer.text, attachments: [...attachments.values()] } }
+  })
+  return {
+    rows: linked.filter(row => row.kind !== 'file' || !placed.has(row.item.file.file_id)),
+    needsFiles,
+  }
+}
 
 /** The transcript's rows, in order, from each turn's items.
  *

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from '@kayushkin/chat-core'
 import { buildTurnItems } from '../src/components/chat/TurnList'
-import { adjacentNarrationGroups, transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
+import { adjacentNarrationGroups, placeUserAttachments, transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
+import { messageWithAttachedFiles } from '../src/sessionFileAttachments'
 
 const user = (key: string): RenderItem => ({
   kind: 'user', key, ts: '2026-01-01T10:00:00Z', text: 'a question', entryIds: [key], actor: 'Priya Raman',
@@ -117,6 +118,49 @@ it('joins adjacent steps across turns until a notification, marker or reasoning 
   ])
   expect([...groups.values()].map(group => group.text)).toEqual(['first\n\nlast', 'third', 'fourth', 'fifth'])
   expect([...groups.values()][0]?.last).toBe(last)
+})
+
+describe('user attachments', () => {
+  function upload(key: string, name: string) {
+    const item = file(key, false) as Extract<RenderItem, { kind: 'file' }>
+    return { ...item, file: { ...item.file, filename: name, path: `/uploads/br_1/${item.file.file_id}/${name}` } }
+  }
+  const first = upload('001', 'two words.png')
+  const second = upload('002', 'two words.png')
+  const prompt = (text: string): RenderItem => ({ ...user('question'), text } as RenderItem)
+
+  it('moves uploads from a previous turn into one prompt in the order sent, preserving the raw text', () => {
+    const text = messageWithAttachedFiles('**literal**', [second.file, first.file, second.file])
+    const original = transcriptRows([
+      { turnId: 'a', items: [assistant('reply'), first, second] },
+      { turnId: 'b', items: [prompt(text)] },
+    ], false)
+    const { rows } = placeUserAttachments(original, 'br_1')
+    expect(keysOf(rows)).toEqual(['span:a', 'question'])
+    expect(rows[1]).toMatchObject({ item: { text: '**literal**', attachments: [second.file, first.file] } })
+    expect(original[3]).toMatchObject({ item: { text } })
+  })
+
+  it('matches a file-only send when the upload is outside the loaded page', () => {
+    const text = messageWithAttachedFiles('', [first.file])
+    const original = transcriptRows([{ turnId: 'b', items: [prompt(text)] }], false)
+    expect(placeUserAttachments(original, 'br_1')).toMatchObject({ needsFiles: true, rows: original })
+    expect(placeUserAttachments(original, 'br_1', [first.file])).toMatchObject({
+      needsFiles: false, rows: [{ item: { text: '', attachments: [first.file] } }],
+    })
+  })
+
+  it('does not interpret typed paths, agent files, other sessions or unmatched filenames as uploads', () => {
+    const line = messageWithAttachedFiles('', [first.file])
+    for (const text of ['Example: ' + line, line + '\nmore', 'Attached file: ' + first.file.filename, first.file.path]) {
+      const original = transcriptRows([{ turnId: 'a', items: [first, prompt(text)] }], false)
+      expect(placeUserAttachments(original, 'br_1').rows).toEqual(original)
+    }
+    const original = transcriptRows([{ turnId: 'a', items: [prompt(line)] }], false)
+    expect(placeUserAttachments(original, 'br_1', [
+      { ...first.file, shared_by: 'agent' }, { ...first.file, session_id: 'br_2' }, second.file,
+    ]).rows).toEqual(original)
+  })
 })
 
 describe('transcriptRows', () => {

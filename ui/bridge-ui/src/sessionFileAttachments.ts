@@ -1,5 +1,7 @@
 import type { SessionFile } from '@kayushkin/chat-core'
 
+const attachmentPrefix = 'Attached file: '
+
 /**
  * The message a send carries when files were attached to it.
  *
@@ -12,8 +14,21 @@ import type { SessionFile } from '@kayushkin/chat-core'
 export function messageWithAttachedFiles(draft: string, shared: readonly SessionFile[]): string {
   const typed = draft.trim()
   if (shared.length === 0) return typed
-  const lines = shared.map((file) => `Attached file: ${file.path}`)
+  const lines = shared.map((file) => attachmentPrefix + file.path)
   return typed ? `${typed}\n\n${lines.join('\n')}` : lines.join('\n')
+}
+
+/** Read only the final paragraph the composer appends. The caller must
+ *  verify each path against the user's uploads before replacing any text. */
+export function attachmentFooter(message: string) {
+  if (!message.includes(attachmentPrefix)) return null
+  const separator = message.lastIndexOf('\n\n')
+  const lines = (separator < 0 ? message : message.slice(separator + 2)).split('\n')
+  if (!lines.every(line => line.startsWith(attachmentPrefix) && line.length > attachmentPrefix.length)) return null
+  return {
+    text: separator < 0 ? '' : message.slice(0, separator),
+    paths: lines.map(line => line.slice(attachmentPrefix.length)),
+  }
 }
 
 /**
