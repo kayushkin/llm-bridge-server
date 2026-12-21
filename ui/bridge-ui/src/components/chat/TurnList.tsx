@@ -12,7 +12,7 @@ import { Fragment,
   type ReactNode,
 } from 'react'
 import { VList, type VListHandle } from 'virtua'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTurns, remarkRefChips, useResolvableIdPatterns, useActiveSession, usePendingSession, toolIdOf, useFullEntry, newestSessionActions, sessionActionIdsPlacedInProse, useChatContext } from '@kayushkin/chat-core'
 import { RefChip } from './RefChip'
@@ -147,12 +147,12 @@ function ProseLink({
   anchorProps,
   children,
 }: {
-  href: string | undefined
+  href: string
   anchorProps: Record<string, unknown>
   children: ReactNode
 }) {
-  const atAddress = useSessionFileAtAddress(href ?? '')
-  const local = useMemo(() => localPathOfLink(href ?? ''), [href])
+  const atAddress = useSessionFileAtAddress(href)
+  const local = useMemo(() => localPathOfLink(href), [href])
   const atLocalPath = useSessionFileAtLocalPath(local?.path ?? null)
   const shown = atAddress ?? atLocalPath
   const plainLink = <a href={href} {...anchorProps}>{children}</a>
@@ -1828,7 +1828,7 @@ function SpanRow({
 // every session-list poll — for text that had not changed. The inline `components`
 // object was also a new `ref-chip` component TYPE each render, so React unmounted and
 // remounted every reference chip, closing any chip panel that was open.
-const ProseBody = memo(function ProseBody({
+export const ProseBody = memo(function ProseBody({
   text,
   markdown,
   onActivateSessionRef,
@@ -1852,18 +1852,27 @@ const ProseBody = memo(function ProseBody({
         ),
         // An agent that pastes a shared file's content address as a picture or a link
         // has named a record: draw the record's chip, not a bare picture or address.
-        img: ({ src, alt }: { src?: unknown; alt?: string }) => (
-          <ProseImage src={typeof src === 'string' ? src : ''} alt={alt ?? ''} />
-        ),
-        a: ({ node: _node, href, children, ...rest }: { node?: unknown; href?: string; children?: ReactNode }) => (
-          <ProseLink href={href} anchorProps={rest}>{children}</ProseLink>
-        ),
+        img: ({ src, alt }: { src?: unknown; alt?: string }) =>
+          typeof src === 'string' && src ? <ProseImage src={src} alt={alt ?? ''} /> : alt,
+        a: ({ node: _node, href, children, ...rest }: { node?: unknown; href?: string; children?: ReactNode }) =>
+          href ? <ProseLink href={href} anchorProps={rest}>{children}</ProseLink> : children,
       }) as unknown as MdComponents,
     [onActivateSessionRef],
   )
   const sessionFiles = useContext(SessionFilesContext)
   const sessionFileIds = useMemo(() => [...(sessionFiles?.keys() ?? [])], [sessionFiles])
   const remarkPlugins = remarkPluginsFor(useResolvableIdPatterns(), sessionFileIds)
+  const { api } = useChatContext()
+
+  // Markdown strips unknown schemes before ProseLink and ProseImage see them.
+  // Only a file shared in this chat can give a sandbox path a browser address.
+  function proseUrl(url: string) {
+    if (!/^sandbox:/i.test(url)) return defaultUrlTransform(url)
+    const local = localPathOfLink(url.slice('sandbox:'.length))
+    if (!local || !sessionFiles) return undefined
+    const match = sessionFileAtLocalPath(sessionFiles.values(), local.path, writtenAt)
+    return match && api.sessionFileContentUrl(match.file.session_id, match.file.file_id)
+  }
   // The plain-text toggle wins, and it takes the vibes with it: TXT is the "show me
   // exactly what the model sent" mode, and a rail drawn beside unparsed source would be
   // claiming a structure the user just asked not to have interpreted.
@@ -1871,7 +1880,7 @@ const ProseBody = memo(function ProseBody({
   return (
     <div className={`bc-turns-text bc-turns-md ${styles.vibeProse}`}>
       <FileMentionPlaceContext.Provider value={fileMentionPlace}>
-        <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>
+        <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={proseUrl}>
           {text}
         </ReactMarkdown>
       </FileMentionPlaceContext.Provider>

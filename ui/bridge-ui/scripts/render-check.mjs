@@ -27,6 +27,7 @@ import { RefChip } from '../src/components/chat/RefChip.tsx'
 import { RefChipServerContext } from '../src/components/chat/refChipServer.ts'
 import { SharedFileCard, SharedImageGrid } from '../src/components/chat/SharedFiles.tsx'
 import { SessionFilesContext } from '../src/components/chat/SessionFileChip.tsx'
+import { ProseBody } from '../src/components/chat/TurnList.tsx'
 import { ConnectedServerThread } from '../src/components/chat/ConnectedServerThread.tsx'
 import { peerConnectionBridgeConfig, CONNECTED_SERVER_PATH_SOURCES } from '../src/peers.ts'
 import { TextWithReferenceLinks } from '../src/components/chat/ReferenceText.tsx'
@@ -2513,10 +2514,11 @@ console.log('Every file shared into a chat carries its reference chip')
   })
   const picture = fileOf(1, 'hood.png', 'image/png')
   const video = fileOf(2, 'turntable.mp4', 'video/mp4')
-  const archive = fileOf(3, 'models.zip', 'application/zip')
+  const archive = { ...fileOf(3, 'models.zip', 'application/zip'), source_path: '/mnt/data/models.zip' }
+  const source = { ...fileOf(6, 'source files.zip', 'application/zip'), source_path: '/mnt/data/source files.zip' }
   const page = fileOf(4, 'study.html', 'text/html')
   const viewer = fileOf(5, 'study-viewer.zip', 'application/zip')
-  const inSession = new Map([picture, video, archive, page, viewer].map(file => [file.file_id, { file, personName: null }]))
+  const inSession = new Map([picture, video, archive, page, viewer, source].map(file => [file.file_id, { file, personName: null }]))
   const inChat = element => renderToStaticMarkup(h(MemoryRouter, { basename: '/ui', initialEntries: ['/ui/'] },
     h(BridgeContext.Provider, { value: { routes: DEFAULT_BRIDGE_ROUTES } },
       h(ChatContext.Provider, { value: chat }, h(SessionFilesContext.Provider, { value: inSession }, element)))))
@@ -2550,6 +2552,19 @@ console.log('Every file shared into a chat carries its reference chip')
   const archiveCard = inChat(h(SharedFileCard, { file: archive }))
   check('any other shared file still carries its chip, and has nothing to fold',
     archiveCard.includes('data-ref-id="file_000003"') && !archiveCard.includes('bc-file-fold'), archiveCard)
+
+  const prose = text => inChat(h(ProseBody, { text, markdown: true, writtenAt: archive.created_at, onActivateSessionRef() {} }))
+  const downloads = prose('[Download](sandbox:/mnt/data/models.zip) · [Source and tests](sandbox:/mnt/data/source%20files.zip)')
+  check('each sandbox link keeps its label and opens its own shared archive',
+    /data-ref-id="file_000003"[^]*?>Download<[^]*?data-ref-id="file_000006"[^]*?>Source and tests</.test(downloads) &&
+      !downloads.includes('href=""'), downloads)
+  const unmatched = prose('[Missing](sandbox:/elsewhere/models.zip) [Bad](sandbox://host/models.zip) [Blocked](javascript:alert) [Web](https://example.org/)')
+  check('unshared sandbox paths leave readable labels without a link back to the chat',
+    unmatched.includes('Missing') && unmatched.includes('Bad') && !unmatched.includes('data-ref-id') &&
+      unmatched.match(/href="[^"]*"/g)?.join() === 'href="https://example.org/"', unmatched)
+  const embedded = prose(`![Model](sandbox:${picture.path})`)
+  check('a sandbox image uses the shared picture card', embedded.includes('data-ref-id="file_000001"') &&
+    embedded.includes('bc-image-thumb') && !embedded.includes('sandbox:'), embedded)
 
   const inProse = inChat(h('p', null, h(SharedFileCard, { file: picture, inProse: true, caption: 'The hood from the front' })))
   check('a picture an agent pasted into its reply is built from inline elements, with the agent’s words under it',
