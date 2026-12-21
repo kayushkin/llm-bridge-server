@@ -9,6 +9,7 @@ import {
   sessionActionRunBy,
   sessionActionStatusText,
   sessionActionTarget,
+  showsActionAtOffer,
 } from '../../sessionActionView'
 import { RefChip } from './RefChip'
 import { ReferenceMarkdown } from './ReferenceText'
@@ -47,8 +48,7 @@ export const SessionActionsContext = createContext<SessionActionsInSession>(NO_S
  *  itself shows how the run is going, and the server's log keeps every step. */
 export function SessionActionEntry({ action }: { action: SessionAction }) {
   const { newest, placedInProse } = useContext(SessionActionsContext)
-  if (action.state !== 'offered') return null
-  if (placedInProse.has(action.action_id)) return null
+  if (!showsActionAtOffer(action, placedInProse)) return null
   return <SessionActionButton action={newest.get(action.action_id) ?? action} />
 }
 

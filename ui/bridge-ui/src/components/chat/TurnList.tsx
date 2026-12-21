@@ -45,8 +45,9 @@ import { SessionFilesContext, useSessionFileShown, type SessionFileShown } from 
 import { localPathOfLink, sessionFileAddressOf, sessionFileAtLocalPath } from '../../sessionFileReferences'
 import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { SessionActionEntry, SessionActionsContext } from './SessionActions'
+import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
-import { transcriptRows, type RenderItem, type SpanSegment } from '../../transcriptRows'
+import { adjacentNarrationGroups, transcriptRows, type RenderItem, type SpanSegment } from '../../transcriptRows'
 
 // react-markdown types `components` over intrinsic elements only; `ref-chip` is the
 // custom hast element remarkRefChips emits, so we cast the map like bridge-ui does.
@@ -1138,15 +1139,9 @@ export function buildTurnItems(
       it.kind !== 'assistant' || it.prose || it.narration || it.thinking || it.errors.length > 0,
   )
 
-  // PRESENTATION pass: consecutive assistant messages merge into ONE block item —
-  // one header, one narration dropdown holding every step's text in order, the
-  // answer as prose beneath it. Per-message rows were measured correct and REPORTED
-  // as worse: what reads as one agent message arrived as many rows, and the level-2
-  // "N steps" summary expanded into one dropdown per step. The block is the visual
-  // unit; the MESSAGE stays the unit of classification, so nothing here relocates
-  // text — narration only ever appends to the dropdown, the answer only ever lands
-  // as prose, and the block's key is its FIRST message's key, which appending never
-  // changes (so an open dropdown survives the turn growing).
+  // Group messages in display order. A new step after an answer or error
+  // starts a new block so it cannot move above that answer. SpanRow joins
+  // narration across gaps left by files and buttons placed in the reply.
   const merged: RenderItem[] = []
   let block: Extract<RenderItem, { kind: 'assistant' }> | null = null
   for (const it of perMessage) {
@@ -1155,7 +1150,7 @@ export function buildTurnItems(
       merged.push(it)
       continue
     }
-    if (!block) {
+    if (!block || (it.narration && (block.prose || block.errors.length))) {
       block = { ...it, narrationCount: it.narration ? 1 : 0 }
       merged.push(block)
       continue
@@ -1666,47 +1661,44 @@ function groupSharedImages(items: RenderItem[]): SegmentItem[] {
 
 /** One segment's content: its notification chip, then per item — reasoning and
  *  narration as collapsed asides, prose through ProseBody, errors as chips.
- *  `live` opens the LAST item's asides (only the final segment of a streaming
- *  span passes true). */
+ *  A group can start in an earlier segment than its live step. */
 function SegmentContent({
   segment,
-  live,
+  liveAssistant,
+  narrationGroups,
   foldStatusLines,
   markdown,
   onActivateSessionRef,
 }: {
   segment: SpanSegment
-  live: boolean
+  liveAssistant: Extract<RenderItem, { kind: 'assistant' }> | null
+  narrationGroups: ReturnType<typeof adjacentNarrationGroups>
   /** Fold a short answer into a Status aside: true for every segment but the span's
    *  last, so the newest status line stays readable until the next one arrives. */
   foldStatusLines: boolean
   markdown: boolean
   onActivateSessionRef: (kind: string, refId: string) => void
 }) {
-  const lastAssistant = [...segment.items].reverse().find((it) => it.kind === 'assistant')
-  const mentions = useContext(ReplyFileMentions)
-  const items = segment.items.filter(it => it.kind !== 'file' || !mentions ||
-    (mentions.uploads.get(it.file.file_id) === it && !mentions.first.has(it.file.file_id)))
   return (
     <>
       {segment.notification && <NotificationChip text={segment.notification} ts={segment.ts} />}
-      {groupSharedImages(items).map((it) => {
+      {groupSharedImages(segment.items).map((it) => {
         if (it.kind === 'marker') return <CompactBoundary key={it.key} ts={it.ts} />
         if (it.kind === 'conversationRestored') return <ConversationRestoredNotice key={it.key} ts={it.ts} text={it.text} />
         if (it.kind === 'imageGroup') return <SharedImageGrid key={it.key} files={it.files} />
         if (it.kind === 'file') return <SharedFileCard key={it.key} file={it.file} />
         if (it.kind === 'action') return <SessionActionEntry key={it.key} action={it.action} />
         if (it.kind !== 'assistant') return null
-        const itemLive = live && it === lastAssistant && !!(it.thinking || it.narration)
+        const narration = narrationGroups.get(it)
         return (
           <Fragment key={it.key}>
-            {it.thinking && <Aside variant="reasoning" text={it.thinking} live={itemLive} />}
-            {it.narration && (
+            {it.thinking && <Aside variant="reasoning" text={it.thinking} live={it === liveAssistant} />}
+            {narration && (
               <Aside
                 variant="narration"
-                text={it.narration}
-                live={itemLive}
-                count={it.narrationCount}
+                text={narration.text}
+                live={narration.last === liveAssistant}
+                count={narration.count}
               />
             )}
             {it.prose && foldStatusLines && it.errors.length === 0 && isStatusLine(it.prose) ? (
@@ -1784,7 +1776,17 @@ export function SpanRow({
 }) {
   const arriving = useArrivingRow(rowKey, latest)
   const mentions = useReplyFileMentions(segments)
-  const final = segments[segments.length - 1]!
+  const { placedInProse } = useContext(SessionActionsContext)
+  const visibleSegments = segments.map(segment => ({
+    ...segment,
+    items: segment.items.filter(item => {
+      if (item.kind === 'action') return showsActionAtOffer(item.action, placedInProse)
+      if (item.kind !== 'file') return true
+      return mentions.uploads.get(item.file.file_id) === item && !mentions.first.has(item.file.file_id)
+    }),
+  }))
+  const narrationGroups = adjacentNarrationGroups(visibleSegments)
+  const final = visibleSegments[visibleSegments.length - 1]!
   const finalLast = [...final.items].reverse().find((it) => it.kind === 'assistant')
   const lastAssistant = finalLast && finalLast.kind === 'assistant' ? finalLast : null
   const asideLive = streaming && !!(lastAssistant?.thinking || lastAssistant?.narration)
@@ -1815,11 +1817,12 @@ export function SpanRow({
         {streaming && !asideLive && <span className="bc-turns-streaming-tag">streaming…</span>}
       </div>
       <ReplyFileMentions.Provider value={mentions}>
-        {segments.map((seg, i) => (
+        {visibleSegments.map((seg, i) => (
           <SegmentContent
             key={`${seg.turnId}:${i}`}
             segment={seg}
-            live={streaming && seg === final}
+            liveAssistant={streaming ? lastAssistant : null}
+            narrationGroups={narrationGroups}
             foldStatusLines={seg !== final}
             markdown={markdown}
             onActivateSessionRef={onActivateSessionRef}

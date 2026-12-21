@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from '@kayushkin/chat-core'
 import { buildTurnItems } from '../src/components/chat/TurnList'
-import { transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
+import { adjacentNarrationGroups, transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
 
 const user = (key: string): RenderItem => ({
   kind: 'user', key, ts: '2026-01-01T10:00:00Z', text: 'a question', entryIds: [key], actor: 'Priya Raman',
@@ -68,6 +68,19 @@ describe('buildTurnItems', () => {
     }
   })
 
+  it('keeps prose and errors between updates in the same turn', () => {
+    for (const kind of ['result', 'error'] as const) {
+      const entries = {
+        a: streamedText('a', 'First', 'commentary'),
+        b: { ...streamedText('b', 'Message'), kind, eventType: kind },
+        c: streamedText('c', 'Second', 'commentary'),
+      }
+      const items = buildTurnItems(entries, Object.keys(entries))
+      const groups = adjacentNarrationGroups([{ items, notification: null, turnId: 'one', ts: entries.a.ts }])
+      expect([...groups.values()].map(group => group.text)).toEqual(['First', 'Second'])
+    }
+  })
+
   it('still promotes a message without a phase or result after streaming stops', () => {
     const a = streamedText('a', 'Answer.')
     expect(buildTurnItems({ a }, ['a'], true)).toMatchObject([{ narration: a.text, prose: '' }])
@@ -88,6 +101,22 @@ describe('buildTurnItems', () => {
       { thinking: 'Check the output.\nNext line.\n\nDone.', prose: '', narration: '' },
     ])
   })
+})
+
+it('joins adjacent steps across turns until a notification, marker or reasoning appears', () => {
+  const step = (key: string) => ({ ...assistant(key, ''), narration: key })
+  const ts = '2026-01-01T10:00:05Z'
+  const last = step('last')
+  const groups = adjacentNarrationGroups([
+    { turnId: 'one', ts, notification: null, items: [step('first')] },
+    { turnId: 'two', ts, notification: null, items: [last] },
+    { turnId: 'three', ts, notification: 'done', items: [
+      step('third'), { kind: 'marker', key: 'mark', ts }, step('fourth'),
+      { ...step('fifth'), thinking: 'Checked.' },
+    ] },
+  ])
+  expect([...groups.values()].map(group => group.text)).toEqual(['first\n\nlast', 'third', 'fourth', 'fifth'])
+  expect([...groups.values()][0]?.last).toBe(last)
 })
 
 describe('transcriptRows', () => {

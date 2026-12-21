@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, createElement as h, StrictMode, type ContextType } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { parseHTML } from 'linkedom'
-import { ChatContext, type SessionFile } from '@kayushkin/chat-core'
+import { ChatContext, type SessionAction, type SessionFile } from '@kayushkin/chat-core'
 import { SpanRow } from '../src/components/chat/TurnList'
 import { SessionFilesContext } from '../src/components/chat/SessionFileChip'
+import { SessionActionsContext } from '../src/components/chat/SessionActions'
 import type { RenderItem } from '../src/transcriptRows'
 
 const ts = '2026-01-01T10:00:00Z'
@@ -38,15 +39,47 @@ function render(files: SessionFile[], prose: string, markdown = true) {
   }))
   items.push({ kind: 'assistant', key: 'answer', ts, prose, narration: image.file_id,
     thinking: video.file_id, errors: [], entryIds: ['answer'] })
+  renderItems(items, markdown)
+}
+
+function renderItems(items: RenderItem[], markdown = true, placedInProse = new Set<string>()) {
   const reply = h(SpanRow, { rowKey: 'reply', segments: [{ turnId: 'turn', ts, notification: null, items }],
     agentName: 'assistant', streaming: false, markdown, sourceNamesForEntries: () => [], onActivateSessionRef: () => {} })
   act(() => root.render(h(StrictMode, null, h(ChatContext.Provider, { value: chat },
-    h(SessionFilesContext.Provider, { value: shared }, reply)))))
+    h(SessionActionsContext.Provider, { value: { newest: new Map(), placedInProse } },
+      h(SessionFilesContext.Provider, { value: shared }, reply))))))
 }
 
 function chips(file: SessionFile) {
   return document.querySelectorAll(`[data-ref-kind="session-file"][data-ref-id="${file.file_id}"]`)
 }
+
+it('joins narration across files and actions placed in the answer and splits it again for visible cards', () => {
+  const update = (narration: string, narrationCount: number, prose = ''): RenderItem => ({
+    kind: 'assistant', key: narration, ts, narration, narrationCount, prose, thinking: '', errors: [], entryIds: [narration],
+  })
+  const action: SessionAction = { action_id: 'session_action_000001', session_id: 'br_1',
+    offer: { type: 'deploy', label: 'Deploy', repo_id: 12 }, state: 'offered', command: 'deploy', offered_at: ts }
+  const items = (prose: string): RenderItem[] => [
+    update('First', 6),
+    { kind: 'action', key: 'offer', ts, action },
+    update('Second', 2),
+    { kind: 'file', key: 'image', ts, file: image, sharedByAgent: true, actor: 'assistant' },
+    update('Third', 1),
+    { kind: 'action', key: 'run', ts, action: { ...action, state: 'running' } },
+    update('Fourth', 1, prose),
+  ]
+  const groups = () => Array.from(document.querySelectorAll('.bc-turns-aside-narration .bc-turns-aside-text'), el => el.textContent)
+  renderItems(items('See file_000002'), true, new Set([action.action_id]))
+  expect(groups()).toEqual(['First\n\nSecond\n\nThird\n\nFourth'])
+  expect(document.querySelector('summary')?.textContent).toContain('Narration · 10 steps')
+  expect(chips(image)).toHaveLength(1)
+  expect(document.querySelector('.bc-turns-md .bc-image-thumb')).toBeTruthy()
+  renderItems(items('Finished.'))
+  expect(groups()).toEqual(['First', 'Second', 'Third\n\nFourth'])
+  expect(document.querySelectorAll('.bc-session-action-button')).toHaveLength(1)
+  expect(chips(image)).toHaveLength(1)
+})
 
 it('shows the video once where the answer names it, and restores the upload if the mention goes away', () => {
   render([video], 'Here is the check. file_000001')

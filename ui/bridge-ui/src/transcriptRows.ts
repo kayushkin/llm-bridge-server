@@ -75,6 +75,40 @@ export interface SpanSegment {
   items: RenderItem[]
 }
 
+type AssistantItem = Extract<RenderItem, { kind: 'assistant' }>
+
+/** Group after placing file cards and action buttons. Draw each group at its
+ *  first step and follow the last step for live updates. Leave prose in its
+ *  original item so grouping never remounts the file mentions inside it. */
+export function adjacentNarrationGroups(visibleSegments: readonly SpanSegment[]) {
+  type Group = { text: string; count: number; last: AssistantItem }
+  const groups = new Map<AssistantItem, Group>()
+  let current: Group | undefined
+  for (const segment of visibleSegments) {
+    if (segment.notification) current = undefined
+    for (const item of segment.items) {
+      if (item.kind !== 'assistant') {
+        current = undefined
+        continue
+      }
+      // Thinking appears before narration, prose and errors after it.
+      if (item.thinking) current = undefined
+      if (item.narration) {
+        if (!current) {
+          current = { text: '', count: 0, last: item }
+          groups.set(item, current)
+        }
+        if (current.text) current.text += '\n\n'
+        current.text += item.narration
+        current.count += item.narrationCount ?? 1
+        current.last = item
+      }
+      if (item.prose || item.errors.length) current = undefined
+    }
+  }
+  return groups
+}
+
 /** One turn's items, in the order its entries arrived. */
 export interface TurnItems {
   turnId: string

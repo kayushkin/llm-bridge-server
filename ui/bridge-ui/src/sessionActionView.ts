@@ -6,6 +6,11 @@ import type { SessionAction, SessionActionType } from '@kayushkin/chat-core'
  * tests; `components/chat/SessionActions.tsx` only draws them.
  */
 
+/** The button stays at its offer only when it has no place in the reply. */
+export function showsActionAtOffer(action: SessionAction, placedInProse: ReadonlySet<string>): boolean {
+  return action.state === 'offered' && !placedInProse.has(action.action_id)
+}
+
 /** What each action type does, in a few words, for the line under the label. */
 export const SESSION_ACTION_TYPE_LABEL: Record<SessionActionType, string> = {
   deploy: 'Deploy',
