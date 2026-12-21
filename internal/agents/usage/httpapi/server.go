@@ -23,6 +23,7 @@ import (
 // Server answers usage-store's routes. All but /health live under /api/usage.
 type Server struct {
 	store          *usage.Store
+	sessionCosts   *sessionCosts
 	tokenUsage     TokenUsageReader
 	anthropic      *anthropic.Collector
 	codex          *codex.Client
@@ -107,6 +108,7 @@ func (s *Server) adminHint(provider string) string {
 var RoutePatterns = []string{
 	"GET /api/usage",
 	"GET /api/usage/limits",
+	"GET /api/usage/sessions/{id}/weekly-share",
 	"GET /api/usage/limits/{provider}",
 	"GET /api/usage/limits/{provider}/history",
 	"POST /api/usage/limits/refresh",
@@ -126,6 +128,7 @@ var RoutePatterns = []string{
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/usage", s.handleUsage)
 	s.mux.HandleFunc("GET /api/usage/limits", s.handleLimits)
+	s.mux.HandleFunc("GET /api/usage/sessions/{id}/weekly-share", s.handleSessionWeeklyShare)
 	s.mux.HandleFunc("GET /api/usage/limits/{provider}", s.handleProviderLimits)
 	s.mux.HandleFunc("GET /api/usage/limits/{provider}/history", s.handleHistory)
 	s.mux.HandleFunc("POST /api/usage/limits/refresh", s.handleRefresh)

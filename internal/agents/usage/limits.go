@@ -340,6 +340,7 @@ type LimitHistoryRow struct {
 	Unit          string      `json:"unit,omitempty"`
 	Scope         *LimitScope `json:"scope,omitempty"`
 	PlanType      string      `json:"plan_type,omitempty"`
+	Tier          string      `json:"tier,omitempty"`
 	Source        string      `json:"source"`
 }
 
@@ -351,7 +352,7 @@ func (s *Store) HistoryLimits(f LimitHistoryFilter) ([]LimitHistoryRow, error) {
 	if f.Since < 0 || f.Until < 0 || f.Limit < 0 {
 		return nil, fmt.Errorf("since, until and limit may not be negative (since %d, until %d, limit %d)", f.Since, f.Until, f.Limit)
 	}
-	q := `SELECT snapshot_at, window_key, used_percent, window_minutes, resets_at, plan_type, source,
+	q := `SELECT snapshot_at, window_key, used_percent, window_minutes, resets_at, plan_type, COALESCE(tier, ''), source,
 	             used_amount, limit_amount, COALESCE(unit, ''), scope_kind, scope_model_id, scope_model_label
 	      FROM limit_snapshots WHERE provider = $1`
 	args := []interface{}{f.Provider}
@@ -387,7 +388,7 @@ func (s *Store) HistoryLimits(f LimitHistoryFilter) ([]LimitHistoryRow, error) {
 		var plan sql.NullString
 		var used, lim sql.NullFloat64
 		var scope scopeColumns
-		if err := rows.Scan(&r.SnapshotAt, &r.WindowKey, &r.UsedPercent, &winMin, &resets, &plan, &r.Source,
+		if err := rows.Scan(&r.SnapshotAt, &r.WindowKey, &r.UsedPercent, &winMin, &resets, &plan, &r.Tier, &r.Source,
 			&used, &lim, &r.Unit, &scope.kind, &scope.modelID, &scope.modelLabel); err != nil {
 			return nil, err
 		}

@@ -20,6 +20,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/authstoreclient"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/server"
+	sessionlogstore "github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
 )
 
 // limitsStaleAfterIdleIntervals is how many idle intervals old a limits
@@ -58,7 +60,7 @@ func (reader modelStoreTokenUsage) TokenUsageOverTheLastDays(days int) ([]usages
 // evaluations.runs.enabled) is on at that moment. It answers the function that
 // stops the loops and closes the pools, and why spend refresh can do nothing
 // on this server whatever its switch says, or "" when it can.
-func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *server.Server, models *models.Store) (func(), string, error) {
+func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *server.Server, models *models.Store, sessions *store.Store, sessionLog *sessionlogstore.Store) (func(), string, error) {
 	settings := cfg.Settings
 	usageDB, err := openAgentsModule(ctx, cfg.PostgresURL, usage.Module)
 	if err != nil {
@@ -162,6 +164,7 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 
 	usageHandlers := usagestorehttpapi.New(usageStore, modelStoreTokenUsage{models: models}, anthropicLimits, codexClient, devinLimits, limitsRefresher,
 		time.Duration(limitsStaleAfterIdleIntervals)*idleInterval, collectors)
+	usageHandlers.UseSessionCosts(sessions, sessionLog)
 	srv.EnableUsage(usageHandlers)
 	go limitsRefresher.Run(loops, limitsRefreshCheckEvery, func() bool { return settings.Boolean(config.SettingUsageLimitsRefreshEnabled) })
 	log.Printf("usage-store: reading limits every %s, every %s while the usage page is open, while %s is on (now %t; codex: %t, devin: %t)",

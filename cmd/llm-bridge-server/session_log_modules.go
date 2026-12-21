@@ -44,8 +44,8 @@ func openSessionLogStore(ctx context.Context, url string, asynchronousCommit boo
 // the harness manager writes stored in it, in this process, with the
 // session row or runner spawn the event describes written in the same
 // transaction. It must run before any session starts or resumes. The
-// returned function closes the pools.
-func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Server, bridge *store.Store) (func(), error) {
+// caller closes the store after its readers stop.
+func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Server, bridge *store.Store) (*sessionlogstore.Store, error) {
 	sessionLogStore, err := openSessionLogStore(ctx, cfg.PostgresURL, cfg.Settings.Boolean(config.SettingSessionLogAsynchronousCommit))
 	if err != nil {
 		return nil, fmt.Errorf("log-store: %w", err)
@@ -85,11 +85,7 @@ func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Serve
 			log.Printf("[log-store] ERROR: turn index backfill STOPPED: %v", err)
 		}
 	}()
-	return func() {
-		if err := sessionLogStore.Close(); err != nil {
-			log.Printf("postgres: closing log-store: %v", err)
-		}
-	}, nil
+	return sessionLogStore, nil
 }
 
 // importLogStoreCmd copies a standalone log-store's SQLite file into the

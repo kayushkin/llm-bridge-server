@@ -1,0 +1,8 @@
+{
+  "name": "@kayushkin/usage-types",
+  "version": "0.1.0",
+  "type": "module",
+  "types": "./model.ts",
+  "exports": { ".": { "types": "./model.ts", "default": "./model.ts" } },
+  "license": "Apache-2.0"
+}

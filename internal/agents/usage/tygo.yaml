@@ -1,0 +1,5 @@
+packages:
+  - path: "github.com/kayushkin/llm-bridge-server/internal/agents/usage"
+    output_path: "ts/model.ts"
+    include_files:
+      - "weekly_share.go"

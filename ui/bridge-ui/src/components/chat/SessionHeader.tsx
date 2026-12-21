@@ -48,6 +48,7 @@ import {
   type useSessionSettings,
 } from './SessionSettings'
 import { SessionUsage } from './SessionUsage'
+import { useSessionWeeklyShare } from '../../sessionWeeklyShare'
 import { HeaderIcon } from './HeaderIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
 import styles from './Chat.module.css'
@@ -160,6 +161,8 @@ export default function SessionHeader({
   // Cost + context are PURE selectors (no network); info is lazily fetched once per
   // session and cached by the store.
   const { totalUsd, totalAcu, byModel, byQuerySource } = useSessionCost(id)
+  const subscriptionProvider = summary ? harnessMap.get(summary.harness)?.usage_provider : undefined
+  const weeklyShare = useSessionWeeklyShare(id, subscriptionProvider)
   const { tokens, limit, pct, autoCompactThresholdTokens } = useContextUsage(id)
   const { info, loading: infoLoading } = useSessionInfo(id)
 
@@ -451,6 +454,8 @@ export default function SessionHeader({
           pct={pct}
           autoCompactThresholdTokens={autoCompactThresholdTokens}
           cost={{ totalUsd, totalAcu, byModel, bySource: byQuerySource }}
+          subscriptionProvider={subscriptionProvider}
+          weeklyShare={weeklyShare}
           usdPerAcu={usdPerAcu}
           showCost={totalUsd > 0 || totalAcu > 0 || spendCeiling !== undefined || managed !== null}
           ceiling={spendCeiling}

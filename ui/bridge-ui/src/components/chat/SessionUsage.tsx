@@ -1,6 +1,10 @@
 import { useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { formatCost } from '../../utils'
+import type { SessionWeeklyShare } from '@kayushkin/usage-types'
+import { formatWeeklyShare, weeklySessionPercent } from '../../sessionWeeklyShare'
+import { formatLocalDateTime } from '../../subscriptionLimits'
+import { tooltip } from '../../tooltip'
 import { autoCompactNotch, contextTokenCount, contextUsageLine, shortMoney } from '../../sessionHeader'
 import { acuText, usageCostNote, usageCostOf, usdText } from '../../usageCost'
 import {
@@ -17,24 +21,17 @@ import { ContextRing } from './SessionSettings'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow, usePopupKeptInsideHeader } from './useHeaderPopup'
 import styles from './Chat.module.css'
 
-/** What the session has used, as one group on the header row: the context ring, spend
- *  in its short form, and Compact. A click on the ring or on the spend opens one pop-up
- *  with the exact figures: the context window as a meter, the exact spend, the spend
- *  ceiling and its editor, spend by model and by source, and Compact now. The pop-up is
- *  where Compact lives once the header is too narrow to keep its button on the row.
- *
- *  The short form drops up to half a unit ("$12" for $12.06), so the exact sum is also
- *  in the spend's title.
- *
- *  With a ceiling, the spend reads as the pair the server compares ("$3/$10") and takes
- *  its color from that pair; see `SpendCeiling` for why it is that pair and not the
- *  itemised spend. */
+/** The context ring and cost open the same breakdown. Subscription sessions
+ *  show the API price and estimated share of a weekly allowance. A ceiling
+ *  always shows the pair the server uses to stop the session. */
 export function SessionUsage({
   tokens,
   limit,
   pct,
   autoCompactThresholdTokens,
   cost,
+  subscriptionProvider,
+  weeklyShare,
   usdPerAcu = 0,
   showCost,
   ceiling,
@@ -48,6 +45,8 @@ export function SessionUsage({
    *  Absent, no notch is drawn; see `autoCompactNotch`. */
   autoCompactThresholdTokens?: number
   cost: CostAggregate
+  subscriptionProvider?: string
+  weeklyShare?: SessionWeeklyShare | null
   /** Price per ACU from `usage.devin.usd_per_acu`; 0 leaves ACUs unconverted. */
   usdPerAcu?: number
   /** False until there is spend, a ceiling or a loaded session to show spend for. */
@@ -79,12 +78,17 @@ export function SessionUsage({
 
   const tone = ceiling ? ceilingTone(ceiling.spendUSD, ceiling.maxBudgetUSD) : ''
   const costClass = ceiling ? ` bc-cost-ceiling${tone ? ` bc-cost-ceiling-${tone}` : ''}` : ''
+  const showApiPrice = Boolean(subscriptionProvider || weeklyShare) && reportedAcu === 0
+  const share = weeklyShare ? weeklySessionPercent(weeklyShare, resolved.usd) : null
+  const shareText = share?.total != null ? formatWeeklyShare(share.total) : null
+  const apiName = `API equivalent ${spendSummary}${shareText ? `, ${shareText} of a weekly allowance for this session` : ''}`
   const costTitle = ceiling
     ? `${formatCost(ceiling.spendUSD)} spent of this session's ${formatCost(ceiling.maxBudgetUSD)} ceiling — bridge-server stops the session here\nclick for the breakdown`
     : `${spendSummary} spent\nclick for the breakdown`
   const costName = ceiling
     ? `Spend ${formatCost(ceiling.spendUSD)} of a ${formatCost(ceiling.maxBudgetUSD)} ceiling`
     : `Spend ${spendSummary}`
+  const label = showApiPrice ? (ceiling ? `${apiName}, ${costName}` : apiName) : costName
   const toggle = () => setOpen((wasOpen) => !wasOpen)
 
   const byModel = mapEntriesSortedDesc(cost.byModel)
@@ -111,16 +115,22 @@ export function SessionUsage({
           onClick={toggle}
           aria-expanded={open}
           aria-haspopup="dialog"
-          aria-label={`${costName}; open context and spend`}
-          title={costTitle}
+          aria-label={`${label}, open context and spend`}
+          {...tooltip(showApiPrice ? `${label}\nOpen the breakdown` : costTitle)}
         >
+          {showApiPrice && (
+            <span className={styles.weeklyCost}>
+              <span className={styles.apiPrice}><span className={styles.apiLabel}>API </span>{formatCost(resolved.usd)}</span>
+              {shareText && <span className={styles.weeklyShare}>{shareText}<span className={styles.weekLabel}> wk</span></span>}
+            </span>
+          )}
           {ceiling ? (
             <>
               <ShortMoneyMark usd={ceiling.spendUSD} />
               <span className={styles.shortMoneySlash} aria-hidden>/</span>
               <ShortMoneyMark usd={ceiling.maxBudgetUSD} />
             </>
-          ) : showAcuOnly ? (
+          ) : showApiPrice ? null : showAcuOnly ? (
             acuText(resolved.acu)
           ) : (
             <>
@@ -184,7 +194,7 @@ export function SessionUsage({
               <CeilingPanelRows ceiling={ceiling} />
               {ceilingEditor && <CeilingEditor {...ceilingEditor} />}
               <div className="bc-cost-panel-row bc-cost-panel-total">
-                <span className="bc-cost-panel-label">API spend</span>
+                <span className="bc-cost-panel-label">{showApiPrice ? 'API equivalent' : 'API spend'}</span>
                 <span className="bc-cost-panel-value">
                   {resolved.usd > 0
                     ? `${resolved.usdConverted > 0 ? '≈' : ''}${formatCost(resolved.usd)}`
@@ -193,6 +203,41 @@ export function SessionUsage({
                       : formatCost(0)}
                 </span>
               </div>
+              {weeklyShare && (
+                <div className="bc-cost-panel-group">
+                  <div className="bc-cost-panel-group-label">Weekly subscription</div>
+                  <div className="bc-cost-panel-row">
+                    <span className="bc-cost-panel-label">This session</span>
+                    <span className="bc-cost-panel-value">{shareText ?? 'No estimate yet'}</span>
+                  </div>
+                  {weeklyShare.previous_usd > 0 && share?.current != null && (
+                    <div className="bc-cost-panel-row bc-cost-panel-sub">
+                      <span className="bc-cost-panel-label">Since the last reset</span>
+                      <span className="bc-cost-panel-value">{formatWeeklyShare(share.current)}</span>
+                    </div>
+                  )}
+                  <div className="bc-cost-panel-row">
+                    <span className="bc-cost-panel-label">Account this week</span>
+                    <span className="bc-cost-panel-value">{weeklyShare.account_percent}%</span>
+                  </div>
+                  {weeklyShare.weekly_usd != null && (
+                    <div className="bc-cost-panel-row bc-cost-panel-sub">
+                      <span className="bc-cost-panel-label">API price per 1%</span>
+                      <span className="bc-cost-panel-value">≈{formatCost(weeklyShare.weekly_usd / 100)}</span>
+                    </div>
+                  )}
+                  <div className={styles.weeklyNote}>
+                    Resets {formatLocalDateTime(weeklyShare.resets_at)}.
+                    {weeklyShare.weekly_usd == null && ' Waiting for enough usage to estimate a rate.'}
+                    {weeklyShare.previous_usd > 0 && (shareText
+                      ? ' Session total adds the shares from each window.'
+                      : ' Some session costs lack a matching rate.')}
+                  </div>
+                </div>
+              )}
+              {showApiPrice && !weeklyShare && (
+                <div className={styles.weeklyNote}>Weekly usage unavailable.</div>
+              )}
               {reportedAcu > 0 && (
                 <div className="bc-cost-panel-row bc-cost-panel-sub">
                   <span className="bc-cost-panel-label">ACUs</span>

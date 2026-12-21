@@ -51,6 +51,7 @@ standalone usage-store's SQLite file into the module, keeping every id.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/usage` | Token totals (`day` / `week` / `month`) from model-store's old daily usage rows, which nothing writes now |
+| GET | `/api/usage/sessions/{id}/weekly-share` | Session cost before resets, conversion rate and account reading. 204 without a fresh weekly window |
 | GET | `/api/usage/limits` | Latest snapshot for every provider |
 | GET | `/api/usage/limits/{provider}` | Latest snapshot for one provider |
 | GET | `/api/usage/limits/{provider}/history?window=&since=&until=&limit=` | Snapshot history (for graphing), with each window's `used`, `limit`, `unit` and `scope`. A bound that is not a whole number, or is negative, is 400 |
@@ -65,6 +66,32 @@ standalone usage-store's SQLite file into the module, keeping every id.
 | POST | `/api/usage/reset-credit-uses` | A person uses one of Codex's reset credits: `{"provider":"codex","credit_id"}` |
 | POST | `/api/usage/reset-credit-uses/{id}/retry` | Ask Codex again about a try that got no answer, with its key |
 | GET | `/health` | Liveness |
+
+## Session share of the weekly allowance
+
+The header shows the session's API price equivalent. The percentage estimates
+how much of a weekly allowance that work took. Opening the breakdown shows
+the provider's current account reading separately. Neither changes a budget,
+the routing rules or the provider's meter.
+
+For the last 28 days the server matches each complete hour of recorded session
+cost growth to weekly readings within 15 minutes of each end of the hour.
+It uses the harness catalog to group sessions by provider and skips hours
+with no recorded cost, missing readings or a full meter. The rate is the sum
+of matched dollars divided by the sum of the meter increases. It takes at
+least five percentage points to show a rate. Work outside the bridge, the
+mix of models and provider rounding can all affect the estimate.
+
+A plan or tier change, a meter drop, a reset time moving by more than 15
+minutes on a used window, a scheduled reset or a successful credit starts a
+new period. Only scheduled resets and confirmed credits on the same plan
+and tier can reuse the preceding rate samples while the new period has too
+little data. A session crossing a boundary uses its recorded cost at that
+instant. For an unexplained change the boundary is the first changed reading.
+The header adds the resulting shares, which can exceed 100%. If any part
+lacks a rate, it leaves the total share blank.
+
+Regenerate the response type with `./generate-ts.sh` from this directory.
 
 ## Reset credits
 

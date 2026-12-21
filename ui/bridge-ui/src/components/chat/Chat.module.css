@@ -675,6 +675,37 @@
   gap: 5px;
   flex: none;
 }
+.weeklyCost {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.apiPrice { font-weight: 650; }
+.apiLabel, .weekLabel {
+  font-size: 0.83em;
+  font-weight: 500;
+}
+.weeklyShare {
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  padding-inline-start: 6px;
+}
+.weeklyNote {
+  margin-top: 4px;
+  max-width: 30ch;
+  font-size: 0.92em;
+  line-height: 1.4;
+  color: var(--text-muted);
+  white-space: normal;
+}
+@container session-header (max-width: 880px) {
+  .weeklyCost { flex-direction: column; align-items: center; gap: 1px; font-size: 0.88em; }
+  .weeklyShare { border: none; padding: 0; }
+}
+@container session-header (max-width: 620px) {
+  .apiLabel, .weekLabel { display: none; }
+}
 .usageRingButton {
   display: inline-flex;
   padding: 0;

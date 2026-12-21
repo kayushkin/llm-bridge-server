@@ -14,6 +14,7 @@ var evalStoreRouteRule = operatorRoute("eval-store's cases are copies of real mo
 
 var UsageAndEvalStoreRouteAccessRules = map[string]RouteAccessRule{
 	"GET /usage/api/usage":                                        usageStoreRouteRule,
+	"GET /usage/api/usage/sessions/{id}/weekly-share":             usageStoreRouteRule,
 	"GET /usage/api/usage/limits":                                 usageStoreRouteRule,
 	"GET /usage/api/usage/limits/{provider}":                      usageStoreRouteRule,
 	"GET /usage/api/usage/limits/{provider}/history":              usageStoreRouteRule,
@@ -66,6 +67,7 @@ const (
 var usageAndEvalStoreRouteDescriptions = map[string]routeDescription{
 	"GET /usage/api/usage":                                        {routeGroupUsageStore, "Token totals per agent, orchestrator and model over the last `day`, `week` and `month`, from model-store's old daily usage rows"},
 	"GET /usage/api/usage/limits":                                 {routeGroupUsageStore, "The latest limits snapshot of `anthropic`, `codex` and `devin`, each with `stale_after`"},
+	"GET /usage/api/usage/sessions/{id}/weekly-share":             {routeGroupUsageStore, "A session's estimated share of the weekly subscription, split at resets and plan changes"},
 	"GET /usage/api/usage/limits/{provider}":                      {routeGroupUsageStore, "One provider's latest limits snapshot; 404 when it has none"},
 	"GET /usage/api/usage/limits/{provider}/history":              {routeGroupUsageStore, "One provider's snapshot rows, oldest first: `window`, `since`, `until`, `limit`"},
 	"POST /usage/api/usage/limits/refresh":                        {routeGroupUsageStore, "Read `?provider=anthropic|codex|devin` now and keep the snapshot"},

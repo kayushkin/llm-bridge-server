@@ -2124,6 +2124,17 @@ console.log('\nSession header: the context ring and short spend')
   const cents = renderToStaticMarkup(h(ShortMoneyMark, { usd: 0.05 }))
   check('the cent sign is its own element for a skin to draw', /class="bc-short-money-cent[^"]*">¢</.test(cents), cents)
 
+  const weekly = renderToStaticMarkup(h(SessionUsage, {
+    tokens: 0, limit: 0, pct: 0, showCost: true,
+    cost: { totalUsd: 12.34 },
+    ceiling: { spendUSD: 13, maxBudgetUSD: 20 },
+    weeklyShare: { weekly_usd: 2000, previous_usd: 0, account_percent: 43 },
+  }))
+  const weeklyText = weekly.replace(/<[^>]+>/g, '')
+  check('the session header shows the API equivalent and session share', weeklyText.includes('API $12.34') && weeklyText.includes('≈0.62%'), weeklyText)
+  check('the ceiling still uses gated spend', weeklyText.includes('$13/$20'), weeklyText)
+  check('the account total stays out of the session share', !weeklyText.includes('43%'), weeklyText)
+
   const acuPriced = renderToStaticMarkup(h(SessionUsage, {
     tokens: 0, limit: 0, pct: 0,
     cost: { totalUsd: 0, totalAcu: 0.445 },

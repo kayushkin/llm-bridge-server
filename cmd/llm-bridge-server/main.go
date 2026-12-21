@@ -246,11 +246,15 @@ func main() {
 
 	// log-store: every session event. Nothing below may start or resume a
 	// session before it is the harness manager's session event log.
-	closeSessionLog, err := enableSessionLog(context.Background(), cfg, srv, st)
+	sessionLogStore, err := enableSessionLog(context.Background(), cfg, srv, st)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
-	defer closeSessionLog()
+	defer func() {
+		if err := sessionLogStore.Close(); err != nil {
+			log.Printf("postgres: closing log-store: %v", err)
+		}
+	}()
 
 	// The modules that keep their records in Postgres. With no URL they are
 	// off and their routes answer 503; with one, a module that cannot be
@@ -326,7 +330,7 @@ func main() {
 
 	// usage-store and eval-store, in Postgres. Their background loops act
 	// only while their stored switches are on.
-	closeUsageAndEvalStores, spendRefreshProblem, err := enableUsageAndEvalStores(context.Background(), cfg, srv, mds)
+	closeUsageAndEvalStores, spendRefreshProblem, err := enableUsageAndEvalStores(context.Background(), cfg, srv, mds, st, sessionLogStore)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}

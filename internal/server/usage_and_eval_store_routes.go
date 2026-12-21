@@ -157,6 +157,7 @@ func (s *Server) evalStoreRoute() http.HandlerFunc {
 func (s *Server) registerUsageAndEvalStoreRoutes() {
 	s.mux.HandleFunc("GET /usage/api/usage", s.usageStoreRoute())
 	s.mux.HandleFunc("GET /usage/api/usage/limits", s.usageStoreRoute())
+	s.mux.HandleFunc("GET /usage/api/usage/sessions/{id}/weekly-share", s.usageStoreRoute())
 	s.mux.HandleFunc("GET /usage/api/usage/limits/{provider}", s.usageStoreRoute())
 	s.mux.HandleFunc("GET /usage/api/usage/limits/{provider}/history", s.usageStoreRoute())
 	s.mux.HandleFunc("POST /usage/api/usage/limits/refresh", s.usageStoreRoute())
