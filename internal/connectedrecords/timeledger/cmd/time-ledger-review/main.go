@@ -6,8 +6,8 @@
 //
 // The answer is kept as a review signed with the model's id. Kinds and the
 // parent it names are applied as the model's, which never undoes the
-// operator's. The model comes from model-store's role -role (claude-opus-5-5,
-// chosen by the operator), asked through llm-bridge-server's POST /oneshot.
+// operator's. The model comes from model-store's role -role (time-entry-reviewer
+// when none is given), asked through llm-bridge-server's POST /oneshot.
 //
 // The time ledger and the stores whose records it links (calendar, locations,
 // photos, messages, budget, online activity) and model-store's list prices

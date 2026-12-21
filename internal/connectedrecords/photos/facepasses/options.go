@@ -42,7 +42,7 @@ const (
 
 // DefaultGuessModels are the model-store ids GuessFaceGroups asks, each on
 // its own.
-func DefaultGuessModels() []string { return []string{"claude-opus-5-5", "gpt-6-astra"} }
+func DefaultGuessModels() []string { return []string{"claude-opus-5-6", "gpt-6-astra"} }
 
 // DefaultContextOnlyModels are the models of DefaultGuessModels asked to
 // judge from the records and whole photos, with no faces to compare.

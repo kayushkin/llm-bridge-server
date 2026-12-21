@@ -38,13 +38,16 @@ import (
 //	            operator chose claude-opus-5-5 and gpt-6-astra on 2026-11-06
 //	            so that two different makers' models must agree, and moved
 //	            the second reader to gpt-6.2-astra on 2026-11-17 and to
-//	            gpt-6.3-astra on 2026-12-11. Each holds
+//	            gpt-6.3-astra on 2026-12-11, and the first reader to
+//	            claude-opus-5-6 on 2026-12-21. Each holds
 //	            one model and no fallback: a reader that cannot answer stops
 //	            the review rather than let a third model stand in.
 //
 //	time-entry-reviewer — the model time-ledger-store asks, for each time
 //	            entry with its sources and evidence, whether the operator did
-//	            it. The operator chose claude-opus-5-5 by name on 2026-11-07.
+//	            it. The operator chose claude-opus-5-5 by name on 2026-11-07,
+//	            and on 2026-12-21 pointed the review at the default role
+//	            instead (background_work.time_ledger_review.model_role).
 //	            It holds one model and no fallback: a review another model
 //	            wrote would be signed with a name the operator did not pick.
 //
