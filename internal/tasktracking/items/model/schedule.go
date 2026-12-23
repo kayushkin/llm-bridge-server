@@ -70,6 +70,15 @@ type Schedule struct {
 
 	Remind *Remind `json:"remind,omitempty"`
 
+	// ArchiveUnfinishedAfter is how long past its due time an occurrence may stay
+	// open before the coordinator archives it, as a positive ISO 8601 duration
+	// ("PT12H", "P1D"). Instance mode only. It is for an occurrence that is worth
+	// nothing once its time has gone, such as reading for a weekly meeting: without
+	// it every missed week stays open beside the next one. Empty, the default,
+	// leaves an unfinished occurrence open until someone closes it, which is right
+	// for a chore that is still owed.
+	ArchiveUnfinishedAfter string `json:"archive_unfinished_after,omitempty"`
+
 	// LastMaterializedAt is the occurrence instant the coordinator has already
 	// acted on. It is bookkeeping written by the coordinator, not by the user,
 	// and it is what makes materialization idempotent: a coordinator run that
@@ -182,6 +191,10 @@ func (s *Schedule) Validate() error {
 		return fmt.Errorf("schedule.mode must be %q or %q, got %q", ScheduleModeInstance, ScheduleModeRolling, boundedtext.Value(s.Mode))
 	}
 
+	if err := s.validateArchiveUnfinishedAfter(); err != nil {
+		return err
+	}
+
 	if s.Remind != nil {
 		for _, lead := range s.Remind.Lead {
 			if _, err := ParseISO8601Duration(lead); err != nil {
@@ -197,6 +210,23 @@ func (s *Schedule) Validate() error {
 		}
 	}
 
+	return nil
+}
+
+func (s *Schedule) validateArchiveUnfinishedAfter() error {
+	if s.ArchiveUnfinishedAfter == "" {
+		return nil
+	}
+	after, err := ParseISO8601Duration(s.ArchiveUnfinishedAfter)
+	if err != nil {
+		return fmt.Errorf("schedule.archive_unfinished_after %q: %s", boundedtext.Value(s.ArchiveUnfinishedAfter), boundedtext.ErrorMessage(err))
+	}
+	if after.Negative {
+		return fmt.Errorf("schedule.archive_unfinished_after %q must be positive: it counts from the due time forward", boundedtext.Value(s.ArchiveUnfinishedAfter))
+	}
+	if !s.HasDueRecurrence() || s.EffectiveMode() != ScheduleModeInstance {
+		return fmt.Errorf("schedule.archive_unfinished_after needs a due recurrence (rrule or rdate) in mode %q: it closes the item made for each occurrence, and no other schedule makes one", ScheduleModeInstance)
+	}
 	return nil
 }
 
@@ -263,6 +293,32 @@ func (s *Schedule) DueOccurrences(dueAt *time.Time, from, to time.Time) ([]time.
 		return nil, nil
 	}
 	return s.expand(s.RRule, s.RDate, s.ExDate, dueAt, from, to)
+}
+
+// UnfinishedOccurrenceExpired reports whether an open item due at occurrenceDue
+// has outlived ArchiveUnfinishedAfter by now. It is false for a due time the rule
+// does not produce: a child someone moved to another day, or made by hand under
+// the template, is their own plan and not an occurrence that was missed.
+func (s *Schedule) UnfinishedOccurrenceExpired(templateDueAt *time.Time, occurrenceDue, now time.Time) (bool, error) {
+	if s.ArchiveUnfinishedAfter == "" {
+		return false, nil
+	}
+	after, err := ParseISO8601Duration(s.ArchiveUnfinishedAfter)
+	if err != nil {
+		return false, fmt.Errorf("archive_unfinished_after %q: %w", s.ArchiveUnfinishedAfter, err)
+	}
+	location, err := s.Location()
+	if err != nil {
+		return false, err
+	}
+	if now.Before(after.ApplyTo(occurrenceDue.In(location))) {
+		return false, nil
+	}
+	occurrences, err := s.DueOccurrences(templateDueAt, occurrenceDue, occurrenceDue)
+	if err != nil {
+		return false, err
+	}
+	return len(occurrences) > 0, nil
 }
 
 // NagOccurrences expands the nag rule — the instants an unfinished item should

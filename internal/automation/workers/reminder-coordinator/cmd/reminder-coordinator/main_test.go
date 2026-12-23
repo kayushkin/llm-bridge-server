@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -110,6 +111,14 @@ func (f *fakeItemStores) patch(itemType, id string, fields map[string]any) error
 	}
 	for key, value := range fields {
 		merged[key] = value
+	}
+	// A status the tick changed is what its later steps read back.
+	if status, ok := fields["status"].(string); ok {
+		for _, item := range f.items {
+			if item.ID == id {
+				item.Status = status
+			}
+		}
 	}
 	return nil
 }
@@ -982,6 +991,109 @@ func TestAnArchivedTemplateStopsProducingOccurrences(t *testing.T) {
 	if len(nbDone.created) != 1 {
 		t.Fatalf("a template marked done produced %d occurrences, want 1 — a series must outlive "+
 			"one completed occurrence", len(nbDone.created))
+	}
+}
+
+// A weekly reading that nobody marked done used to stay open beside the next
+// week's, one more each week. With archive_unfinished_after set, the ones past
+// their time are archived and nothing else under the template is touched.
+func TestAnUnfinishedOccurrencePastItsTimeIsArchived(t *testing.T) {
+	loc := pacific(t)
+	anchor := time.Date(2026, 9, 22, 9, 0, 0, 0, loc)
+	now := time.Date(2026, 10, 20, 21, 0, 0, 0, loc)
+	child := func(id, status string, due time.Time) *model.Item {
+		return &model.Item{
+			ID: id, Type: "todo", Title: "Weekly reading", Status: status,
+			Tags: []string{"personal"}, DueAt: &due, ParentID: ptr("template"),
+		}
+	}
+	items := func(archiveAfter string) []*model.Item {
+		held := child("held", "open", time.Date(2026, 10, 6, 9, 0, 0, 0, loc))
+		held.HeldAt = &anchor
+		undated := child("undated", "open", anchor)
+		undated.DueAt = nil
+		return []*model.Item{
+			{
+				ID: "template", Type: "todo", Title: "Weekly reading", Status: "done", Tags: []string{"personal"},
+				Schedule: &model.Schedule{
+					DTStart: &anchor, TZID: "America/Los_Angeles", RRule: "FREQ=WEEKLY;BYDAY=TU",
+					Mode: model.ScheduleModeInstance, ArchiveUnfinishedAfter: archiveAfter,
+					LastMaterializedAt: ptr(time.Date(2026, 10, 27, 9, 0, 0, 0, loc)),
+				},
+			},
+			child("finished", "done", time.Date(2026, 9, 29, 9, 0, 0, 0, loc)),
+			held,
+			child("missed", "open", time.Date(2026, 10, 13, 9, 0, 0, 0, loc)),
+			child("exactly at its time", "open", time.Date(2026, 10, 20, 9, 0, 0, 0, loc)),
+			child("moved to another day", "open", time.Date(2026, 10, 17, 14, 0, 0, 0, loc)),
+			child("next week", "open", time.Date(2026, 10, 27, 9, 0, 0, 0, loc)),
+			undated,
+		}
+	}
+
+	nb := newFakeItemStores(items("PT12H")...)
+	coordinator, _, _ := newTestCoordinator(t, now, nb)
+	if err := coordinator.archiveExpiredOccurrences(); err != nil {
+		t.Fatalf("archiveExpiredOccurrences: %v", err)
+	}
+	want := map[string]map[string]any{
+		"missed":              {"status": "archived"},
+		"exactly at its time": {"status": "archived"},
+	}
+	if !reflect.DeepEqual(nb.patched, want) {
+		t.Errorf("patched = %v, want %v", nb.patched, want)
+	}
+
+	// A chore that is still owed says nothing about expiring, and stays open.
+	nb = newFakeItemStores(items("")...)
+	coordinator, _, _ = newTestCoordinator(t, now, nb)
+	if err := coordinator.archiveExpiredOccurrences(); err != nil {
+		t.Fatalf("archiveExpiredOccurrences: %v", err)
+	}
+	if len(nb.patched) != 0 {
+		t.Errorf("a template with no archive_unfinished_after had occurrences changed: %v", nb.patched)
+	}
+
+	nb = newFakeItemStores(items("PT12H")...)
+	coordinator, _, _ = newTestCoordinator(t, now, nb)
+	coordinator.DryRun = true
+	if err := coordinator.archiveExpiredOccurrences(); err != nil {
+		t.Fatalf("archiveExpiredOccurrences: %v", err)
+	}
+	if len(nb.patched) != 0 {
+		t.Errorf("a dry run changed %v", nb.patched)
+	}
+}
+
+// The tick that archives an occurrence must not also tell the user it is overdue.
+func TestARunArchivesBeforeItBuildsTheBoard(t *testing.T) {
+	loc := pacific(t)
+	anchor := time.Date(2026, 9, 22, 9, 0, 0, 0, loc)
+	nb := newFakeItemStores(
+		&model.Item{
+			ID: "template", Type: "todo", Title: "Weekly reading", Status: "done", Tags: []string{"personal"},
+			Schedule: &model.Schedule{
+				DTStart: &anchor, TZID: "America/Los_Angeles", RRule: "FREQ=WEEKLY;BYDAY=TU",
+				ArchiveUnfinishedAfter: "PT12H",
+				LastMaterializedAt:     ptr(time.Date(2026, 10, 27, 9, 0, 0, 0, loc)),
+			},
+		},
+		&model.Item{
+			ID: "missed", Type: "todo", Title: "Weekly reading", Status: "open", Tags: []string{"personal"},
+			DueAt: ptr(time.Date(2026, 10, 20, 9, 0, 0, 0, loc)), ParentID: ptr("template"),
+		},
+	)
+	coordinator, herald, _ := newTestCoordinator(t, time.Date(2026, 10, 21, 10, 0, 0, 0, loc), nb)
+	if err := coordinator.Run(); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, message := range herald.sessions {
+		if strings.Contains(message, "Weekly reading") {
+			t.Errorf("the nudge lists an occurrence the same run archived:\n%s", message)
+		}
+	}
+	if nb.patched["missed"]["status"] != "archived" {
+		t.Errorf("the missed occurrence was not archived: %v", nb.patched["missed"])
 	}
 }
 

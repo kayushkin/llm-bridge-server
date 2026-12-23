@@ -248,6 +248,11 @@ is the series anchor, not the current due date.
 - **`mode`** — `instance` (default) materializes each occurrence as a child item,
   so a consumer sees ordinary todos and never has to understand recurrence.
   `rolling` keeps one row whose `due_at` advances on completion, with no history.
+- **`archive_unfinished_after`** — how long past its due time an occurrence may
+  stay open, as a positive ISO-8601 duration (`PT12H`, `P1D`), before the
+  reminder coordinator archives it. Instance mode only, and off when empty: a
+  missed chore is still owed, while reading for last week's meeting is not. It
+  leaves alone an occurrence that is held or that someone moved to another time.
 - **`remind.lead`** takes ISO-8601 offsets before due (`-P1D`), calendar-aware.
 - **`remind.nag`** is a second rule that repeats until the item is done.
 - An invalid rule is rejected at write time rather than expanding to nothing.

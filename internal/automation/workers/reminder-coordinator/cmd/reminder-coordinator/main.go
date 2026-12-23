@@ -22,10 +22,11 @@
 // Each tick:
 //
 //  1. materialize  due occurrences of recurring templates into real todos
-//  2. roll         completed rolling-mode items forward to their next occurrence
-//  3. digest       rewrite the standing "Today" note — the always-available board
-//  4. calendar     mirror opted-in items to Google Calendar (secondary, opt-in)
-//  5. nudge        at most ONE herald session, and only when something new fired
+//  2. archive      unfinished occurrences past their template's archive_unfinished_after
+//  3. roll         completed rolling-mode items forward to their next occurrence
+//  4. digest       rewrite the standing "Today" note — the always-available board
+//  5. calendar     mirror opted-in items to Google Calendar (secondary, opt-in)
+//  6. nudge        at most ONE herald session, and only when something new fired
 //
 // The digest note is the primary surface and is rewritten every tick, so it is
 // always current and always in one place. Chat is the exception channel, not the
@@ -435,6 +436,9 @@ func (c *Coordinator) Run() error {
 	if err := c.materializeDueOccurrences(); err != nil {
 		return fmt.Errorf("materialize: %w", err)
 	}
+	if err := c.archiveExpiredOccurrences(); err != nil {
+		return fmt.Errorf("archive expired occurrences: %w", err)
+	}
 	if err := c.rollCompletedRollingItems(); err != nil {
 		return fmt.Errorf("roll: %w", err)
 	}
@@ -594,6 +598,54 @@ func hasChildDueAt(children []*model.Item, occurrence time.Time) bool {
 		}
 	}
 	return false
+}
+
+// ------------------------------------------------------------------ archive
+
+// archiveExpiredOccurrences closes the occurrences nobody finished in the time
+// their template allows (schedule.archive_unfinished_after). A template that sets
+// no such time keeps every unfinished occurrence open.
+//
+// It archives rather than marks done, because nothing says the work was done. A
+// held occurrence is left alone: a hold is the user parking it.
+//
+// It runs before the board is built, so the digest and the nudge never list an
+// occurrence this tick closed. The template's own status does not matter: an
+// archived template makes no more occurrences, and its last ones still expire.
+func (c *Coordinator) archiveExpiredOccurrences() error {
+	templates, err := c.items.ListScheduled(c.ScopeTag)
+	if err != nil {
+		return err
+	}
+	for _, template := range templates {
+		if template.Schedule == nil || template.Schedule.ArchiveUnfinishedAfter == "" {
+			continue
+		}
+		children, err := c.items.ListChildren(template.ID)
+		if err != nil {
+			return fmt.Errorf("children of %s: %w", template.ID, err)
+		}
+		for _, child := range children {
+			if child.Status != "open" || child.DueAt == nil || child.Held() {
+				continue
+			}
+			expired, err := template.Schedule.UnfinishedOccurrenceExpired(template.DueAt, *child.DueAt, c.Now)
+			if err != nil {
+				return fmt.Errorf("template %s (%q): %w", template.ID, template.Title, err)
+			}
+			if !expired {
+				continue
+			}
+			log.Printf("%sarchive: %q was due %s and is still open", dryPrefix(c.DryRun), child.Title, child.DueAt.Format(time.RFC3339))
+			if c.DryRun {
+				continue
+			}
+			if err := c.items.PatchTodo(child.ID, map[string]any{"status": "archived"}); err != nil {
+				return fmt.Errorf("archive occurrence %s: %w", child.ID, err)
+			}
+		}
+	}
+	return nil
 }
 
 // ------------------------------------------------------------------ roll
@@ -1681,7 +1733,7 @@ func (n *ItemsClient) ListScheduled(tag string) ([]*model.Item, error) {
 
 // ListChildren feeds hasChildDueAt, one of the two guards against spawning a
 // duplicate occurrence. An instance-mode template keeps one child per occurrence
-// and never retires them, so this is the list that grows without anyone deciding
+// and never deletes them, so this is the list that grows without anyone deciding
 // it should — and a guard that reads only some of the children cannot see a
 // duplicate among the rest. A template and its occurrences are todos, so the
 // children are read from issues.

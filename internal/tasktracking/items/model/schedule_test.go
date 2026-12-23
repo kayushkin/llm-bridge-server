@@ -416,3 +416,58 @@ func TestRRulePrefixIsTolerated(t *testing.T) {
 		t.Fatalf("Validate rejected a prefixed rule: %v", err)
 	}
 }
+
+// archive_unfinished_after closes the item made for an occurrence, so it means
+// nothing on a schedule that makes none, and a duration before the due time
+// would archive work before it was due.
+func TestArchiveUnfinishedAfterIsRefusedWhereItMeansNothing(t *testing.T) {
+	anchor := time.Date(2026, 9, 22, 16, 0, 0, 0, time.UTC)
+	weekly := func(mode, after string) *Schedule {
+		return &Schedule{DTStart: &anchor, TZID: "America/Los_Angeles", RRule: "FREQ=WEEKLY;BYDAY=TU", Mode: mode, ArchiveUnfinishedAfter: after}
+	}
+	for name, test := range map[string]struct {
+		schedule *Schedule
+		valid    bool
+	}{
+		"instance mode":       {weekly(ScheduleModeInstance, "PT12H"), true},
+		"mode left to itself": {weekly("", "P1D"), true},
+		"unset on rolling":    {weekly(ScheduleModeRolling, ""), true},
+		"rolling mode":        {weekly(ScheduleModeRolling, "PT12H"), false},
+		"before the due time": {weekly(ScheduleModeInstance, "-PT12H"), false},
+		"not a duration":      {weekly(ScheduleModeInstance, "12 hours"), false},
+		"no recurrence":       {&Schedule{TZID: "America/Los_Angeles", ArchiveUnfinishedAfter: "PT12H"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := test.schedule.Validate(); (err == nil) != test.valid {
+				t.Fatalf("Validate() = %v, want valid %v", err, test.valid)
+			}
+		})
+	}
+}
+
+// "P1D" after 9am is 9am the next day by the clock on the wall, on the day the
+// clocks go back too, when that is 25 hours later.
+func TestAnUnfinishedOccurrenceExpiresByTheCalendarAcrossDST(t *testing.T) {
+	location, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2026, 10, 31, 9, 0, 0, 0, location)
+	schedule := &Schedule{DTStart: &due, TZID: "America/Los_Angeles", RRule: "FREQ=DAILY", ArchiveUnfinishedAfter: "P1D"}
+	for _, test := range []struct {
+		now  time.Time
+		want bool
+	}{
+		{time.Date(2026, 11, 1, 8, 59, 59, 0, location), false},
+		{time.Date(2026, 11, 1, 9, 0, 0, 0, location), true},
+	} {
+		// The due time as the store hands it back: an instant, with no zone name.
+		expired, err := schedule.UnfinishedOccurrenceExpired(nil, due.UTC(), test.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if expired != test.want {
+			t.Errorf("at %s expired = %v, want %v", test.now, expired, test.want)
+		}
+	}
+}
