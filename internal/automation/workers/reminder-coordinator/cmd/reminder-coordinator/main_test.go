@@ -95,6 +95,9 @@ func (f *fakeItemStores) CreateItem(req *model.CreateItemRequest) (*model.Item, 
 func (f *fakeItemStores) PatchTodo(id string, fields map[string]any) error {
 	return f.patch(model.TypeTodo, id, fields)
 }
+func (f *fakeItemStores) ArchiveTodo(id string) error {
+	return f.PatchTodo(id, map[string]any{"status": "archived"})
+}
 func (f *fakeItemStores) PatchNote(id string, fields map[string]any) error {
 	return f.patch(model.TypeNote, id, fields)
 }

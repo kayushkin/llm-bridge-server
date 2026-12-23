@@ -384,6 +384,7 @@ type itemStores interface {
 	FindByTag(itemType, tag string) (*model.Item, error)
 	CreateItem(req *model.CreateItemRequest) (*model.Item, error)
 	PatchTodo(id string, fields map[string]any) error
+	ArchiveTodo(id string) error
 	PatchNote(id string, fields map[string]any) error
 	SetSchedule(id string, schedule *model.Schedule, dryRun bool) error
 }
@@ -640,7 +641,7 @@ func (c *Coordinator) archiveExpiredOccurrences() error {
 			if c.DryRun {
 				continue
 			}
-			if err := c.items.PatchTodo(child.ID, map[string]any{"status": "archived"}); err != nil {
+			if err := c.items.ArchiveTodo(child.ID); err != nil {
 				return fmt.Errorf("archive occurrence %s: %w", child.ID, err)
 			}
 		}
@@ -1806,6 +1807,15 @@ func itemPath(id string) string {
 // PatchTodo changes fields of a todo, in issues.
 func (n *ItemsClient) PatchTodo(id string, fields map[string]any) error {
 	return n.do("PATCH", n.IssuesURL, itemPath(id), fields, nil)
+}
+
+// ArchiveTodo closes a todo without calling it done.
+func (n *ItemsClient) ArchiveTodo(id string) error {
+	return n.do("PATCH", n.IssuesURL, itemPath(id), todoStatusPatch{Status: "archived"}, nil)
+}
+
+type todoStatusPatch struct {
+	Status string `json:"status"`
 }
 
 // PatchNote changes fields of a note — the digest note — in notes.
