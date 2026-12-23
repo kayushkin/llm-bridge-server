@@ -226,27 +226,44 @@
 .bc-orchestrator-dot.on { background: #22c55e; box-shadow: 0 0 6px #22c55e88; }
 .bc-orchestrator-dot.idle { background: var(--text-dim); }
 .bc-orchestrator-dot.off { background: #ef4444; }
-.bc-orchestrator-caret { flex: none; padding: 3px 6px; opacity: 0.8; border: none; background: none; color: inherit; font-size: 1em; line-height: 1; cursor: pointer; }
+.bc-orchestrator-caret { flex: none; min-width: 30px; padding: 0 6px; opacity: 0.8; border: none; background: none; color: inherit; font-size: 1em; line-height: 1; cursor: pointer; }
 .bc-orchestrator-caret:hover { opacity: 1; }
-.bc-orchestrator-row .bc-session-item-main { min-width: 0; }
+/* The name takes whatever width is left, which pins the two buttons after it to the
+   row's right edge. They must not move: opening Needs you clears the alert, the status
+   words come back, and a button that slid aside for them left a second press in the
+   same place landing on the name, which opens the chat. */
+.bc-orchestrator-row .bc-session-item-main { flex: 1 1 0; min-width: 0; padding-right: 4px; container: orchestrator-name / inline-size; }
 .bc-orchestrator-label { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The words shrink before the name does. */
 .bc-orchestrator-status { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: 0.78em; font-weight: 400; }
+/* Too narrow for both, the words go and the name stays whole; the hover label has them. */
+@container orchestrator-name (max-width: 170px) { .bc-orchestrator-status { display: none; } }
 .bc-conductor[data-state="alert"] .bc-orchestrator-status { color: #f59e0b; font-weight: 600; }
+.bc-orchestrator-signals,
+.bc-orchestrator-caret { align-self: stretch; display: inline-flex; align-items: center; justify-content: center; }
+/* The button is the row's full height and wider than what it draws, so a press near the
+   count opens Needs you: neither the home session's chat to its left nor the settings to
+   its right. The pill inside is what shows. */
 .bc-orchestrator-signals {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border: 1px solid transparent;
-  border-radius: 10px;
+  min-width: 60px;
+  padding: 0 4px;
+  border: none;
   background: none;
   color: var(--text-muted);
   cursor: pointer;
   font-size: 0.85em;
 }
-.bc-orchestrator-signals:hover { border-color: var(--accent); color: var(--accent); }
+.bc-orchestrator-signals-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.bc-orchestrator-signals:hover .bc-orchestrator-signals-pill,
+.bc-orchestrator-signals[aria-expanded="true"] .bc-orchestrator-signals-pill { border-color: var(--accent); color: var(--accent); }
 .bc-orchestrator-needs-count {
   padding: 0 6px;
   border-radius: 8px;
@@ -257,8 +274,11 @@
 }
 .bc-orchestrator-page-link { color: var(--accent); font-size: 0.92em; text-decoration: none; }
 /* Needs you, dropped down under the row by ▸: the inbox's cards on the page's own
-   background, scrolling inside a cap so a long backlog never pushes the list away. */
-.bc-needs-you-dropdown { max-height: 50vh; overflow-y: auto; border-top: 1px solid var(--border); background: var(--bg); }
+   background, scrolling inside a cap so a long backlog never pushes the list away.
+   `.bc-orchestrator` is in each selector because the dropdown also carries the inbox's
+   own class, whose stylesheet loads later and capped this at the inbox's 24vh. */
+.bc-orchestrator .bc-needs-you-dropdown { max-height: 50vh; padding-top: 8px; border-top: 1px solid var(--border); background: var(--bg); }
+.bc-orchestrator .bc-needs-you-dropdown > button { flex: none; align-self: stretch; padding: 7px 8px; font-size: 0.8rem; }
 .bc-needs-you-empty { margin: 0; color: var(--text-dim); font-size: 0.85em; }
 .bc-orchestrator-page-link:hover { text-decoration: underline; }
 .bc-orchestrator-panel {

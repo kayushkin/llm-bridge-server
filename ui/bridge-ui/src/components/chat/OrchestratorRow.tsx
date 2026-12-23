@@ -228,8 +228,10 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
           title={needsYou > 0 ? `${needsYou} need${needsYou === 1 ? 's' : ''} you` : 'Nothing needs you'}
           aria-label={needsYou > 0 ? `Signals: ${needsYou} need you` : 'Signals'}
         >
-          {needsYou > 0 && <span className="bc-orchestrator-needs-count">{needsYou}</span>}
-          <span aria-hidden>{signalsOpen ? '▾' : '▸'}</span>
+          <span className="bc-orchestrator-signals-pill">
+            {needsYou > 0 && <span className="bc-orchestrator-needs-count">{needsYou}</span>}
+            <span aria-hidden>{signalsOpen ? '▾' : '▸'}</span>
+          </span>
         </button>
         <button
           type="button"
