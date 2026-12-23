@@ -79,7 +79,7 @@ func TestARunnerSpawnCarriesTheSessionWorkingDirectory(t *testing.T) {
 		outgoing:    make(chan *runnerprotocol.RunnerMessage, 4),
 		sessions:    map[string]*RunnerProcess{},
 	}
-	registry.register(conn)
+	registry.registerUnlessOvertaken(conn)
 	manager.runners = registry
 
 	sess := &store.Session{SessionID: "sess-runner", Harness: msg.HarnessClaudeCode, WorkingDir: "/srv/session"}
@@ -207,7 +207,7 @@ func TestARunnerSpawnCarriesTheSessionEnvironmentAndComputerUse(t *testing.T) {
 		outgoing: make(chan *runnerprotocol.RunnerMessage, 4),
 		sessions: map[string]*RunnerProcess{},
 	}
-	registry.register(conn)
+	registry.registerUnlessOvertaken(conn)
 	manager.runners = registry
 
 	if tool := manager.RunnerComputerUse("remote"); tool == nil || tool.Command != "/mnt/c/x/llm-bridge-computer-use.exe" {

@@ -16,7 +16,7 @@ func testRunnerConnection() *RunnerConnection {
 		outgoing: make(chan *runnerprotocol.RunnerMessage, 4), sessions: map[string]*RunnerProcess{},
 		closedSignal: make(chan struct{}),
 	}
-	registry.register(conn)
+	registry.registerUnlessOvertaken(conn)
 	return conn
 }
 

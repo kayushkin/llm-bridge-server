@@ -32,7 +32,6 @@ var Version = "dev"
 // Defaults for connection lifecycle.
 const (
 	dialTimeout         = 10 * time.Second
-	welcomeTimeout      = 10 * time.Second
 	defaultPingInterval = 30 * time.Second
 	pongTimeout         = 90 * time.Second
 	writeTimeout        = 10 * time.Second
@@ -278,7 +277,9 @@ func (c *Client) serveConnection(ctx context.Context, conn *websocket.Conn, hell
 		return fmt.Errorf("send hello: %w", err)
 	}
 
-	conn.SetReadDeadline(time.Now().Add(welcomeTimeout))
+	if err := conn.SetReadDeadline(time.Now().Add(runnerprotocol.WelcomeTimeout)); err != nil {
+		return fmt.Errorf("limit the wait for the welcome: %w", err)
+	}
 	var welcome runnerprotocol.RunnerMessage
 	if err := conn.ReadJSON(&welcome); err != nil {
 		return fmt.Errorf("read welcome: %w", err)

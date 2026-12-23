@@ -13,13 +13,13 @@ func TestStartupWaitEndsOnlyForTheReturningMachine(t *testing.T) {
 	if wait == nil || wait != registry.StartupRunnerWait(connection.MachineID) {
 		t.Fatal("expected one wait for the machine")
 	}
-	registry.register(&RunnerConnection{MachineID: "m_desktop", MachineName: "desktop"})
+	registry.registerUnlessOvertaken(&RunnerConnection{MachineID: "m_desktop", MachineName: "desktop"})
 	select {
 	case <-wait:
 		t.Fatal("another machine ended the wait")
 	default:
 	}
-	registry.register(connection)
+	registry.registerUnlessOvertaken(connection)
 	select {
 	case <-wait:
 	default:

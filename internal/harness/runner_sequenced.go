@@ -34,9 +34,12 @@ const (
 	// acknowledgements when more are waiting. With none waiting, each handled
 	// entry is acknowledged at once.
 	sequencedAcknowledgeEvery = 64
-	// adoptionCleanupWait is how long taking a session back waits for the
-	// teardown of the process handle it had on an earlier connection.
-	adoptionCleanupWait = 10 * time.Second
+	// adoptionCleanupWait is how long a reconnecting runner's Hello waits, over
+	// all the sessions it kept, for the teardown of the process handles they
+	// had on an earlier connection. The runner has to be answered before it
+	// gives up on its Welcome; the rest of that time is for reading and
+	// writing the records.
+	adoptionCleanupWait = runnerprotocol.WelcomeTimeout - 3*time.Second
 	// runnerReturnMargin is added to the hold limit when deciding how long to
 	// wait for a runner that may be holding sessions, to cover its reconnect.
 	runnerReturnMargin = 2 * time.Minute
@@ -218,15 +221,25 @@ func (p *RunnerProcess) EntryBeingHandled() (spawnID string, sequence uint64, se
 // it back starts nothing: the session gets a handle on the process it already
 // had, and the runner is told from which entry to send again. Anything else
 // the runner kept is left out of the answer, which tells the runner to end it.
+//
+// Once a later connection from the machine has overtaken this one it stops,
+// and its answer is not sent. The spawns are the later connection's to settle,
+// and what this runner said it kept may be out of date by then: each record is
+// read first and the connection checked after, so a record that the later
+// connection has moved on is never judged against the older Hello.
 func (m *Manager) adoptHeldRunnerSessions(connection *RunnerConnection, held []runnerprotocol.RunnerHeldSession) []runnerprotocol.RunnerAdoptSession {
 	heldBySession := make(map[string]runnerprotocol.RunnerHeldSession, len(held))
 	for _, spawn := range held {
 		heldBySession[spawn.SessionID] = spawn
 	}
 
+	cleanupDeadline := time.Now().Add(adoptionCleanupWait)
 	var adopt []runnerprotocol.RunnerAdoptSession
 	for _, heldSpawn := range held {
 		recorded, err := m.store.RunnerSpawnOfSession(heldSpawn.SessionID)
+		if connection.isOvertaken() {
+			return adopt
+		}
 		if err != nil {
 			log.Printf("[runner-server] ERROR: %s: %v; not taking session %s back", connection.MachineName, err, heldSpawn.SessionID)
 			continue
@@ -262,14 +275,26 @@ func (m *Manager) adoptHeldRunnerSessions(connection *RunnerConnection, held []r
 		// A handle left from an earlier connection must be gone first: its
 		// teardown clears the same per-session records this one is about to
 		// fill.
-		if err := m.waitForProcessCleanup(heldSpawn.SessionID, adoptionCleanupWait); err != nil {
+		err = m.waitForProcessCleanup(heldSpawn.SessionID, cleanupDeadline, connection.overtaken)
+		if connection.isOvertaken() {
+			return adopt
+		}
+		if err != nil {
 			log.Printf("[runner-server] ERROR: %s: %v; not taking session %s back", connection.MachineName, err, heldSpawn.SessionID)
 			continue
 		}
 
+		// Checked under the lock the handles are kept under: a later
+		// connection looks for this session's handle after overtaking this
+		// one, so either it finds the one made here and waits for its
+		// teardown, or this one sees that it is overtaken and makes none.
+		m.mu.Lock()
+		if connection.isOvertaken() {
+			m.mu.Unlock()
+			return adopt
+		}
 		process := newSequencedRunnerProcess(heldSpawn.SessionID, heldSpawn.SpawnID, connection, m.store, recorded.LastSequence)
 		connection.registerSession(process)
-		m.mu.Lock()
 		m.processes[heldSpawn.SessionID] = process
 		m.processStartedAt[heldSpawn.SessionID] = time.Now()
 		cleanupDone := m.trackProcessCleanupLocked(heldSpawn.SessionID)
@@ -284,6 +309,9 @@ func (m *Manager) adoptHeldRunnerSessions(connection *RunnerConnection, held []r
 	// A spawn this server counts as running on the machine, which the runner
 	// did not report, has no process any more.
 	open, err := m.store.OpenRunnerSpawnsOnMachine(connection.MachineID)
+	if connection.isOvertaken() {
+		return adopt
+	}
 	if err != nil {
 		log.Printf("[runner-server] ERROR: %v", err)
 		return adopt
@@ -300,8 +328,9 @@ func (m *Manager) adoptHeldRunnerSessions(connection *RunnerConnection, held []r
 }
 
 // waitForProcessCleanup waits for the teardown of the session's previous
-// process handle, if one is still running.
-func (m *Manager) waitForProcessCleanup(sessionID string, timeout time.Duration) error {
+// process handle, if one is still running, until the deadline or until
+// overtaken closes.
+func (m *Manager) waitForProcessCleanup(sessionID string, deadline time.Time, overtaken <-chan struct{}) error {
 	m.mu.Lock()
 	cleanupDone := m.processCleanups[sessionID]
 	m.mu.Unlock()
@@ -311,8 +340,10 @@ func (m *Manager) waitForProcessCleanup(sessionID string, timeout time.Duration)
 	select {
 	case <-cleanupDone:
 		return nil
-	case <-time.After(timeout):
-		return fmt.Errorf("session %s: the teardown of its previous process handle did not finish within %s", sessionID, timeout)
+	case <-overtaken:
+		return errRunnerAcceptOvertaken
+	case <-time.After(time.Until(deadline)):
+		return fmt.Errorf("the teardown of its previous process handle did not finish within %s of the runner's return", adoptionCleanupWait)
 	}
 }
 

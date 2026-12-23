@@ -113,6 +113,11 @@ const (
 	CurrentProtocolVersion         = ProtocolVersionSequencedOutput
 )
 
+// WelcomeTimeout is how long a runner waits for the server's answer to its
+// Hello. After that it closes the connection and dials again, so whatever the
+// server does between the two has to take less.
+const WelcomeTimeout = 10 * time.Second
+
 // RunnerHello is sent by the runner immediately after the WS upgrade.
 // Authentication is the Authorization: Bearer header on the upgrade
 // request — the server resolves the token to a Machine row by hash.

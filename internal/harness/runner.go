@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -31,6 +32,10 @@ const runnerWriteTimeout = 10 * time.Second
 // Send/Kill, etc.) return an error rather than block indefinitely.
 const runnerOutgoingBuffer = 256
 
+// errRunnerAcceptOvertaken ends an accept whose runner dialed again before the
+// server was done with it.
+var errRunnerAcceptOvertaken = errors.New("the runner dialed again before this connection was ready; the later connection takes its place")
+
 // RunnerRegistry tracks every llm-bridge-runner currently dialed in to
 // this server. Indexed by Machine.Name (the canonical name resolved
 // from the bearer token at handshake) so the harness manager can route
@@ -40,6 +45,9 @@ type RunnerRegistry struct {
 	localMachineID string
 	mu             sync.RWMutex
 	conns          map[string]*RunnerConnection // machineName → connection
+	// latestAccepts is the connection whose Hello came last for each machine,
+	// from that Hello until it closes, registered or not (beginAccept).
+	latestAccepts map[string]*RunnerConnection // machineID → connection
 
 	// machineStatsReceiver gets each machine_stats frame, filed under the
 	// machine the runner's token belongs to. Nil drops them.
@@ -165,6 +173,7 @@ func (r *RunnerRegistry) SetMachineStatsReceiver(receiver func(machineID string,
 func NewRunnerRegistry() *RunnerRegistry {
 	return &RunnerRegistry{
 		conns:             make(map[string]*RunnerConnection),
+		latestAccepts:     make(map[string]*RunnerConnection),
 		startedAt:         time.Now(),
 		absentSince:       make(map[string]time.Time),
 		firstRegistration: make(map[string]chan struct{}),
@@ -228,23 +237,43 @@ func (r *RunnerRegistry) List() []*RunnerConnection {
 	return out
 }
 
-// register attaches a new RunnerConnection. If a previous connection
-// existed under the same machine name (stale, not yet timed out), it is
-// closed — last writer wins. The previous connection is returned for
-// caller cleanup.
-func (r *RunnerRegistry) register(c *RunnerConnection) *RunnerConnection {
+// beginAccept makes c the machine's latest accept, which overtakes any earlier
+// one still being settled: a runner dials again only after giving up on the
+// connection before, so only the latest has a runner at the other end. It
+// returns the connection registered for the machine until now, nil for none,
+// which the caller closes. Both happen under one lock, so what it returns is
+// always older than c.
+func (r *RunnerRegistry) beginAccept(c *RunnerConnection) (registered *RunnerConnection) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	prev := r.conns[c.MachineName]
+	if earlier := r.latestAccepts[c.MachineID]; earlier != nil {
+		close(earlier.overtaken)
+	}
+	r.latestAccepts[c.MachineID] = c
+	return r.conns[c.MachineName]
+}
+
+// registerUnlessOvertaken makes c the machine's connection and reports whether
+// it did. It leaves the registry as it is when a later accept for the machine
+// has begun, however long c took to get here.
+func (r *RunnerRegistry) registerUnlessOvertaken(c *RunnerConnection) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c.isOvertaken() {
+		return false
+	}
 	r.conns[c.MachineName] = c
 	r.endStartupWaitLocked(c.MachineID)
-	return prev
+	return true
 }
 
 // deregister removes a connection. No-op if a newer one has taken its slot.
 func (r *RunnerRegistry) deregister(c *RunnerConnection) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.latestAccepts[c.MachineID] == c {
+		delete(r.latestAccepts, c.MachineID)
+	}
 	if r.conns[c.MachineName] == c {
 		delete(r.conns, c.MachineName)
 		r.absentSince[c.MachineID] = time.Now()
@@ -266,6 +295,11 @@ type RunnerConnection struct {
 	registry *RunnerRegistry
 	outgoing chan *runnerprotocol.RunnerMessage
 
+	// overtaken closes when a later Hello arrives for the same machine. From
+	// then on this connection must not register, nor touch the machine's
+	// sessions.
+	overtaken chan struct{}
+
 	mu       sync.Mutex
 	sessions map[string]*RunnerProcess // sessionID → RunnerProcess
 	closed   bool
@@ -280,6 +314,16 @@ type RunnerConnection struct {
 	// awaiting the runner's next frame (runner_harness_logins.go).
 	harnessLogins      []runnerprotocol.HarnessLogin
 	claudeLoginWaiters map[string]chan *runnerprotocol.RunnerClaudeOAuthRecovery
+}
+
+// isOvertaken reports whether a later accept for the machine has begun.
+func (c *RunnerConnection) isOvertaken() bool {
+	select {
+	case <-c.overtaken:
+		return true
+	default:
+		return false
+	}
 }
 
 // SessionCount is how many sessions this runner is running for the server.
@@ -392,6 +436,7 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 		outgoing:      make(chan *runnerprotocol.RunnerMessage, runnerOutgoingBuffer),
 		sessions:      make(map[string]*RunnerProcess),
 
+		overtaken:    make(chan struct{}),
 		closedSignal: make(chan struct{}),
 	}
 
@@ -406,7 +451,7 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 
 	// An older connection for this machine goes first, so the sessions it
 	// carried are torn down before any of them is taken back on this one.
-	if prev := r.Get(rc.MachineName); prev != nil {
+	if prev := r.beginAccept(rc); prev != nil {
 		log.Printf("[runner-server] replacing stale connection for %s", rc.MachineName)
 		prev.close()
 	}
@@ -420,6 +465,10 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 	r.mu.RUnlock()
 	if heldSessions != nil && runnerVersion >= runnerprotocol.ProtocolVersionSequencedOutput {
 		adopt = heldSessions(rc, hello.Hello.HeldSessions)
+	}
+	if rc.isOvertaken() {
+		rc.close()
+		return errRunnerAcceptOvertaken
 	}
 
 	welcome := &runnerprotocol.RunnerMessage{
@@ -442,7 +491,10 @@ func (r *RunnerRegistry) AcceptRunner(ctx context.Context, conn *websocket.Conn,
 	}
 
 	// Wake pending starts only after adoption and the welcome both succeeded.
-	r.register(rc)
+	if !r.registerUnlessOvertaken(rc) {
+		rc.close()
+		return errRunnerAcceptOvertaken
+	}
 	deadline := time.Duration(RunnerPingIntervalSecs*3) * time.Second
 	conn.SetReadDeadline(time.Now().Add(deadline))
 	// Runner sends WS pings every PingIntervalSecs; server (this side)

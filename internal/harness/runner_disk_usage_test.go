@@ -16,7 +16,7 @@ func TestRequestDiskUsagePairsTheAnswerWithItsRequest(t *testing.T) {
 		outgoing: make(chan *runnerprotocol.RunnerMessage, 4), sessions: map[string]*RunnerProcess{},
 		closedSignal: make(chan struct{}),
 	}
-	registry.register(conn)
+	registry.registerUnlessOvertaken(conn)
 
 	go func() {
 		sent := <-conn.outgoing
