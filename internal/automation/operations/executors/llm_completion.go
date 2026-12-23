@@ -189,7 +189,7 @@ func (completion LLMCompletion) Execute(ctx context.Context, intent msg.Operatio
 	if err != nil {
 		return gate.callFailure(ctx, err, "")
 	}
-	if err := receipt.RecordModelCall(response.Model, response.Usage); err != nil {
+	if err := receipt.RecordModelCall(response); err != nil {
 		return writeFailure(err)
 	}
 	if err := receipt.AddEvidence(routeEvidence(route, response)); err != nil {

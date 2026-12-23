@@ -124,6 +124,10 @@ const oneCallUSD = 0.002 + 0.001
 
 func TestACompletionIsPricedAtListPriceAndCountedAgainstTheMonth(t *testing.T) {
 	h := newHarness(t)
+	h.caller.response.Cost = &msg.Cost{ACU: 0.25, TotalUSD: 0.75}
+	h.caller.response.Usage.CacheReadTokens = 600
+	h.caller.response.Usage.CacheWriteTokens = 400
+	h.caller.response.Usage.ReasoningTokens = 20
 	receipt := h.submit(t, "k1", msg.LLMCompletionInput{Prompt: "say hello"}, 0)
 	h.run(t)
 	finished := h.receipt(t, receipt.ID)
@@ -137,7 +141,8 @@ func TestACompletionIsPricedAtListPriceAndCountedAgainstTheMonth(t *testing.T) {
 	}
 	usage := finished.Usage
 	if usage == nil || usage.Calls != 1 || usage.CostBasis != msg.OperationCostBasisListPrice || math.Abs(usage.Cost.TotalUSD-oneCallUSD) > 1e-12 ||
-		usage.Tokens.InputTokens != 1000 || usage.Tokens.CacheReadTokens != 1000 {
+		usage.Tokens.InputTokens != 1000 || usage.Tokens.CacheReadTokens != 600 || usage.Tokens.CacheWriteTokens != 400 ||
+		usage.Tokens.TotalTokens != 2200 || usage.Tokens.ReasoningTokens != 20 || usage.Cost.ACU != 0.25 {
 		t.Fatalf("usage %+v", usage)
 	}
 	if h.caller.calls[0].Model != "claude-haiku-4-5" {

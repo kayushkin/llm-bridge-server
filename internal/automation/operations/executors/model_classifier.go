@@ -153,7 +153,7 @@ func (classifier ModelClassifier) Execute(ctx context.Context, intent msg.Operat
 		if err != nil {
 			return gate.callFailure(ctx, err, fmt.Sprintf("batch starting at item %d of %d: ", start+1, total))
 		}
-		if err := receipt.RecordModelCall(response.Model, response.Usage); err != nil {
+		if err := receipt.RecordModelCall(response); err != nil {
 			return writeFailure(err)
 		}
 		if start == 0 {

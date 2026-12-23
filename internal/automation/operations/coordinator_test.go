@@ -399,7 +399,7 @@ func TestAChildsSpendingCountsAgainstItsRootsCap(t *testing.T) {
 				}
 			}
 			// $1 per million input tokens: 1000 tokens is $0.001.
-			if err := receipt.RecordModelCall("priced-model", msg.TokenUsage{InputTokens: 1000}); err != nil {
+			if err := receipt.RecordModelCall(msg.OneShotResponse{Model: "priced-model", Usage: msg.TokenUsage{InputTokens: 1000}}); err != nil {
 				t.Fatal(err)
 			}
 			return operations.Result{State: msg.OperationStateSucceeded}

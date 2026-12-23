@@ -682,14 +682,18 @@ func (w *leasedReceiptWriter) ModelHasListPrice(model string) bool {
 	return model != "" && known
 }
 
-func (w *leasedReceiptWriter) RecordModelCall(model string, tokens msg.TokenUsage) error {
+func (w *leasedReceiptWriter) RecordModelCall(response msg.OneShotResponse) error {
+	model, tokens := response.Model, response.Usage
 	call := operationstore.ModelCall{Model: model, Tokens: tokens}
+	if response.Cost != nil {
+		call.ACU = response.Cost.ACU
+	}
 	inputPerMillion, outputPerMillion, known := w.coordinator.config.ModelListPrice(model)
 	if known {
 		call.CostKnown = true
 		call.CostUSD = listPriceUSD(tokens, inputPerMillion, outputPerMillion)
 	} else {
-		log.Printf("operations: %s: model-store has no price for %q; the call's tokens are recorded and its cost is not", w.operation.Receipt.ID, model)
+		log.Printf("operations: %s: model-store has no list price for %q. Recording usage without a dollar charge", w.operation.Receipt.ID, model)
 	}
 	_, err := w.coordinator.store.RecordModelCall(w.operation.Receipt.ID, w.operation.LeaseToken, w.coordinator.config.Now(), call)
 	return err

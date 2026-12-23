@@ -89,9 +89,8 @@ type ReceiptWriter interface {
 	// ModelHasListPrice reports whether model-store prices model, so a call
 	// under a budget can be accounted for. Check before calling when limited.
 	ModelHasListPrice(model string) bool
-	// RecordModelCall adds one model call's tokens, priced at list price, to
-	// the receipt and to the organization's month.
-	RecordModelCall(model string, tokens msg.TokenUsage) error
+	// RecordModelCall records the harness usage and charges the budget at list price.
+	RecordModelCall(response msg.OneShotResponse) error
 	// EffectHeaders are the correlation, operation and idempotency headers a
 	// call making effectNumber must carry.
 	EffectHeaders(effectNumber int) http.Header

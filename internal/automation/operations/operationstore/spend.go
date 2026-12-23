@@ -19,6 +19,7 @@ import (
 type ModelCall struct {
 	Model   string
 	Tokens  msg.TokenUsage
+	ACU     float64
 	CostUSD float64
 	// CostKnown is false when model-store has no price for Model; CostUSD is
 	// then 0 and says nothing.
@@ -36,9 +37,11 @@ func (s *Store) RecordModelCall(operationID string, leaseToken int64, now time.T
 		usage.Calls++
 		usage.Tokens.InputTokens += call.Tokens.InputTokens
 		usage.Tokens.OutputTokens += call.Tokens.OutputTokens
-		usage.Tokens.TotalTokens += call.Tokens.InputTokens + call.Tokens.OutputTokens
+		usage.Tokens.TotalTokens += call.Tokens.InputTokens + call.Tokens.CacheReadTokens + call.Tokens.CacheWriteTokens + call.Tokens.OutputTokens
 		usage.Tokens.CacheReadTokens += call.Tokens.CacheReadTokens
 		usage.Tokens.CacheWriteTokens += call.Tokens.CacheWriteTokens
+		usage.Tokens.ReasoningTokens += call.Tokens.ReasoningTokens
+		usage.Cost.ACU += call.ACU
 		usage.Cost.TotalUSD += call.CostUSD
 		return msg.OperationEventProgress, nil
 	}, func(tx *sql.Tx, operation Operation) error {
