@@ -837,7 +837,7 @@
 /* Done is the one icon that earns a color: it is the only control on the row
    that changes what the session IS rather than how it is displayed. */
 .iconButtonDone[aria-pressed='true'] {
-  color: #22c55e;
+  color: oklch(from #22c55e min(l, var(--colored-text-lightness, 1)) c h);
   background: color-mix(in srgb, #22c55e 14%, transparent);
   border-color: color-mix(in srgb, #22c55e 45%, transparent);
 }
@@ -933,9 +933,9 @@
   stroke-width: 1.6;
   stroke-linecap: butt;
 }
-.contextRingWarn { color: #f59e0b; }
+.contextRingWarn { color: oklch(from #f59e0b min(l, var(--colored-text-lightness, 1)) c h); }
 .contextRingWarn .contextRingArc { stroke: #f59e0b; }
-.contextRingCrit { color: #ef4444; }
+.contextRingCrit { color: oklch(from #ef4444 min(l, var(--colored-text-lightness, 1)) c h); }
 .contextRingCrit .contextRingArc { stroke: #ef4444; }
 
 /* ---- The details dropdown ----
@@ -994,7 +994,7 @@
   flex: 0 0 auto;
   padding: 4px 10px;
   font-size: 0.72rem;
-  color: #ef4444;
+  color: oklch(from #ef4444 min(l, var(--colored-text-lightness, 1)) c h);
   border-top: 1px solid var(--border);
   word-break: break-word;
 }
@@ -1337,7 +1337,7 @@
   .statusPulse { animation: none; }
 }
 .statusCompacting {
-  color: #a78bfa;
+  color: oklch(from #a78bfa min(l, var(--colored-text-lightness, 1)) c h);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   font-weight: 600;
@@ -1995,11 +1995,11 @@
   align-items: baseline;
   gap: 0.5em;
   cursor: pointer;
-  color: var(--bc-muted, #8a8f98);
+  color: oklch(from #8a8f98 min(l, var(--colored-text-lightness, 1)) c h);
   font-size: 0.85em;
 }
 .notificationChipSummary:hover {
-  color: var(--bc-fg, #e6e6e6);
+  color: oklch(from #e6e6e6 min(l, var(--colored-text-lightness, 1)) c h);
 }
 .notificationChipLabel {
   overflow: hidden;

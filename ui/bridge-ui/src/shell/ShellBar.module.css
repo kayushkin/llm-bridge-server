@@ -32,7 +32,7 @@
 }
 .control:hover { background: var(--bg); border-color: var(--border); color: var(--text); }
 .control svg { width: 16px; height: 16px; flex-shrink: 0; }
-.logout:hover { color: #ef4444; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); }
+.logout:hover { color: oklch(from #ef4444 min(l, var(--colored-text-lightness, 1)) c h); border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); }
 
 /* Below 641px the label goes and the icon stays, so the groups keep the room. */
 @media (max-width: 640px) {

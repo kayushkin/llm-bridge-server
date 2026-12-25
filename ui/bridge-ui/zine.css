@@ -25,9 +25,9 @@
   --zine-ink: #2E3B7A;
   --zine-ink-dark: #222C5E;
   --zine-orange: #EE7E43;
-  --zine-orange-dark: #C2521F;
+  --zine-orange-dark: #A03F10;
   --zine-pink: #EC6FA4;
-  --zine-pink-dark: #C24880;
+  --zine-pink-dark: #A6336A;
   --zine-pink-light: #F5B2CC;
 }
 
@@ -41,21 +41,33 @@
   --scrollbar-thumb: color-mix(in srgb, var(--zine-ink) 55%, var(--zine-paper));
   --scrollbar-thumb-hover: var(--zine-ink);
   --text: var(--zine-ink-dark);
-  --text-muted: #4B568C;
-  --text-dim: #6A739F;
-  --text-faint: #8F95B8;
+  --text-muted: #434E84;
+  --text-dim: #525C8D;
+  --text-faint: #566090;
   --accent: var(--zine-orange-dark);
-  --accent-hover: #A5421A;
+  --accent-hover: #86330B;
   --accent-on: var(--zine-cream);
   --accent-soft: color-mix(in srgb, var(--zine-pink) 22%, var(--zine-cream));
-  --success: #2F7A4B;
+  --success: #23633B;
   --success-bg: #D8EBD3;
-  --error: #C23B4A;
+  --error: #A32B39;
   --error-bg: #F8D9DC;
-  --warning: #9A6A00;
+  --warning: #775100;
   --warning-bg: #F6E7BF;
   --info: var(--zine-ink);
   --info-bg: #DCE0F2;
+  --bg-secondary: var(--zine-cream);
+  --bg-base: color-mix(in srgb, var(--zine-ink) 5%, var(--zine-cream));
+  --bg-sunken: color-mix(in srgb, var(--zine-ink) 5%, var(--zine-cream));
+  --bg-table-head: color-mix(in srgb, var(--zine-orange) 16%, var(--zine-paper));
+  --text-placeholder: var(--text-dim);
+  /* What theme.css says of these: they carry rules written for the dark theme
+     over to paper, and hold every text at 4.5:1 or better. */
+  --colored-text-lightness: 0.44;
+  --tint-lightness: 0.92;
+  --faded-text-opacity: 0.78;
+  --faded-row-opacity: 1;
+  --shade-strength: 0.15;
   --mono: 'Space Mono', ui-monospace, monospace;
 
   /* bridge-ui's chat surfaces mix toward white for their edges, which vanishes

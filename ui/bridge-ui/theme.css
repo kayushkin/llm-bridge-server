@@ -38,6 +38,24 @@
   --warning-bg: #3a3a2a;
   --info: #6fb3cf;
   --info-bg: #2a3a4e;
+  /* Surfaces set into or onto the page, and the color of a placeholder. */
+  --bg-secondary: #1a1a2e;
+  --bg-base: #0a0a14;
+  --bg-sunken: #0e0e1a;
+  --bg-table-head: #181818;
+  --text-placeholder: #757575;
+  /* How a rule written for the dark theme reads on a pale one. A hard-coded hue
+     used for text keeps its hue and has its lightness capped
+     (`oklch(from #22c55e min(l, var(--colored-text-lightness, 1)) c h)`), and one
+     used as a dark tint behind text has it raised to a floor. Faded text stops
+     fading at `--faded-text-opacity` when it is plain --text, and a faded row that
+     holds muted or colored text at `--faded-row-opacity`. `--shade-strength` scales
+     the black laid over a surface to sink it. These dark values change nothing. */
+  --colored-text-lightness: 1;
+  --tint-lightness: 0;
+  --faded-text-opacity: 0;
+  --faded-row-opacity: 0;
+  --shade-strength: 1;
 }
 
 [data-theme="light"] {
@@ -51,23 +69,35 @@
   --scrollbar-thumb-hover: #a8adb5;
   --text: #1a1a2e;
   --text-muted: #555;
-  --text-dim: #777;
-  --text-faint: #999;
-  --accent: #7c3aed;
+  --text-dim: #656565;
+  --text-faint: #686868;
+  --accent: #7432e6;
   --accent-hover: #6d28d9;
   --accent-on: #ffffff;
-  --success: #16a34a;
+  --success: #12743a;
   --success-bg: #dcfce7;
-  --error: #dc2626;
+  --error: #c02020;
   --error-bg: #fef2f2;
-  --warning: #ca8a04;
+  --warning: #8a5b00;
   --warning-bg: #fefce8;
-  --info: #2563eb;
+  --info: #1d5ae0;
   --info-bg: #eff6ff;
+  --bg-secondary: #ffffff;
+  --bg-base: #f1f3f7;
+  --bg-sunken: #f1f3f7;
+  --bg-table-head: #eaecf0;
+  --text-placeholder: #656565;
+  --colored-text-lightness: 0.47;
+  --tint-lightness: 0.94;
+  --faded-text-opacity: 0.78;
+  --faded-row-opacity: 1;
+  --shade-strength: 0.2;
 }
 
 /* ===== Reset ===== */
 * { margin: 0; padding: 0; box-sizing: border-box; }
+
+::placeholder { color: var(--text-placeholder); }
 
 /* ===== Scrollbars ===== */
 
