@@ -1,6 +1,8 @@
 package sessions
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -29,8 +31,15 @@ func (s *Service) HandleSessionPlacement(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !found {
-		httpjson.WriteJSONError(w, http.StatusNotFound, "placement_not_recorded", fmt.Sprintf(
-			"session %s has no recorded placement: it does not exist, it was created before placements were recorded (2026-12-07), or it was forked, discovered or started by its harness, and so runs where its parent or its files are", sessionID))
+		if _, err := s.Store.GetSession(sessionID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				httpjson.WriteJSONError(w, http.StatusNotFound, "session_not_found", fmt.Sprintf("session %s does not exist", sessionID))
+				return
+			}
+			httpjson.WriteJSONError(w, http.StatusInternalServerError, "read_session", err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	httpjson.WriteJSON(w, placement)

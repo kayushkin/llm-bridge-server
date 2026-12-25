@@ -148,7 +148,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /sessions/{id}/git/repos":                            {routeGroupOneSession, "Git repos in the session's directory"},
 	"GET /sessions/{id}/git":                                  {routeGroupOneSession, "Status and diff of one of them (`?repo=`)"},
 	"GET /sessions/{id}/effective-config":                     {routeGroupOneSession, "Every setting the session runs with, and which layer decided it"},
-	"GET /sessions/{id}/placement":                            {routeGroupOneSession, "Where the session was started, every machine weighed, and why"},
+	"GET /sessions/{id}/placement":                            {routeGroupOneSession, "Where the session was started, every machine weighed, and why, when recorded"},
 	"GET /sessions/{id}/hooks/pending":                        {routeGroupOneSession, "Hooks waiting on a human decision"},
 	"POST /sessions/{id}/hooks/{request_id}/resolve":          {routeGroupOneSession, "Allow or deny one"},
 	"GET /sessions/{id}/tools/{tool_use_id}/snapshots":        {routeGroupOneSession, "File snapshots before and after an Edit or Write (snapshot-store)"},

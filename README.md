@@ -339,7 +339,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sessions/{id}/messages/raw` | History with nothing left out, about ten times larger | owner |
 | `POST` | `/sessions/{id}/mode` | Switch between events mode and pty mode | owner |
 | `PUT` | `/sessions/{id}/permission-mode` | `ask`, `auto` or `bypass` for this session | operator |
-| `GET` | `/sessions/{id}/placement` | Where the session was started, every machine weighed, and why | owner |
+| `GET` | `/sessions/{id}/placement` | Where the session was started, every machine weighed, and why, when recorded | owner |
 | `POST` | `/sessions/{id}/rename` | Set the title | owner |
 | `POST` | `/sessions/{id}/resume` | Restart a stopped session with its history | owner |
 | `POST` | `/sessions/{id}/send` | Send a message; to an account chat, an administrator's line that the chat's next reply answers to its person | owner |
