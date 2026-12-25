@@ -197,6 +197,72 @@ func TestCalendarEvents(t *testing.T) {
 	}
 }
 
+func TestCalendarEventsUsesTheSchedulerTimeZone(t *testing.T) {
+	originalLocal := time.Local
+	time.Local = time.FixedZone("scheduler", -8*60*60)
+	t.Cleanup(func() { time.Local = originalLocal })
+
+	srv := setup(t, "")
+	body, _ := json.Marshal(map[string]string{"name": "four-am", "schedule": "0 4 * * *", "command": "echo hi"})
+	req := httptest.NewRequest("POST", "/api/jobs", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", w.Code, w.Body.String())
+	}
+
+	from := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	to := from.Add(13 * time.Hour)
+	req = httptest.NewRequest("GET", "/api/calendar/events?from="+from.Format(time.RFC3339)+"&to="+to.Format(time.RFC3339), nil)
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("calendar events: %d %s", w.Code, w.Body.String())
+	}
+	var events []struct {
+		Start time.Time `json:"start"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&events); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1: %s", len(events), w.Body.String())
+	}
+	want := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	if !events[0].Start.Equal(want) {
+		t.Fatalf("start = %s, want %s", events[0].Start, want)
+	}
+}
+
+func TestCalendarEventsDoesNotSilentlyCutOffAJob(t *testing.T) {
+	srv := setup(t, "")
+	body, _ := json.Marshal(map[string]string{"name": "every-minute", "schedule": "* * * * *", "command": "echo hi"})
+	req := httptest.NewRequest("POST", "/api/jobs", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", w.Code, w.Body.String())
+	}
+
+	from := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	to := from.Add(9 * time.Hour)
+	req = httptest.NewRequest("GET", "/api/calendar/events?from="+from.Format(time.RFC3339)+"&to="+to.Format(time.RFC3339), nil)
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("calendar events: %d %s", w.Code, w.Body.String())
+	}
+	var events []struct {
+		Start time.Time `json:"start"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&events); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got, want := len(events), 541; got != want {
+		t.Fatalf("events = %d, want %d; the endpoint must not truncate at 500", got, want)
+	}
+}
+
 // TestCalendarEventsBadRange pins the structured 400 when 'to' is not after
 // 'from' — the endpoint validates its window rather than returning a stub.
 func TestCalendarEventsBadRange(t *testing.T) {

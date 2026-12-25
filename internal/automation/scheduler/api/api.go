@@ -529,10 +529,11 @@ func (s *Server) handleJobSub(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCalendarEvents returns every scheduled occurrence of every enabled job
-// whose cron expression fires between ?from and ?to (both RFC3339). This is the
-// single source of truth for populating a calendar view with cron jobs — the
-// Job record holds only the cron expression, so we expand it here with the
-// same parser robfig/cron uses at runtime.
+// whose cron expression fires between ?from and ?to (both RFC3339). It reads
+// each cron expression in the server's local zone, as the scheduler does at
+// runtime. This is the single source of truth for populating a calendar view
+// with cron jobs — the Job record holds only the cron expression, so we expand
+// it here with the same parser robfig/cron uses at runtime.
 func (s *Server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
@@ -581,7 +582,6 @@ func (s *Server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := make([]occurrence, 0)
-	const maxPerJob = 500
 	for _, j := range jobs {
 		// A triggered job has no schedule, so it has no occurrences.
 		if !j.Enabled || j.EventTrigger != nil {
@@ -592,14 +592,15 @@ func (s *Server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		// Skip occurrences before the job's hold expires.
-		windowStart := from
+		windowStart := from.In(time.Local)
 		if j.HoldUntil != nil && j.HoldUntil.After(windowStart) {
-			windowStart = *j.HoldUntil
+			windowStart = j.HoldUntil.In(time.Local)
 		}
+		windowEnd := to.In(time.Local)
 		// Next() returns the *next* activation strictly after its argument,
 		// so step back one second to include a fire at exactly windowStart.
 		next := sched.Next(windowStart.Add(-time.Second))
-		for i := 0; i < maxPerJob && !next.IsZero() && !next.After(to); i++ {
+		for !next.IsZero() && !next.After(windowEnd) {
 			out = append(out, occurrence{
 				ID:          fmt.Sprintf("sched-%d-%d", j.ID, next.Unix()),
 				JobID:       j.ID,
