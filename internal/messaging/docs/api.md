@@ -691,6 +691,16 @@ One logged message by its `ref`, `message_` and the row id in at least six digit
 
 Every mautrix-gmessages puppet the bridge's database (`GMESSAGES_DB`, table `ghost`) gives a phone number, as `[{"user_id":"@gmessages_1.5:chat.example","phone_number":"+12025550101"}]`, sorted by user id; the number is as the bridge wrote it (E.164). `GMESSAGES_DB` unset is a 503. message-store's importer reads it to find the phone archive's thread for a Google Messages room. dash does not proxy it.
 
+### Images from Google Messages
+
+These routes are gmessages-web-bridge's (`googlemessagesweb/operator_http.go`), mounted among multichat's because they are about the same rooms. dash proxies all but the last.
+
+- `GET /conversations/{room_id}/image-saving` answers `{"room_id","choice","saves_images","save_images_by_default","withheld_images":[…]}`. `choice` is `default`, `save` or `ask`; `saves_images` is what it comes to. `withheld_images` are the ones not saved yet, oldest first, each with its `withheld_image_id`, the `placeholder_event_id` of the notice that stands for it, a `state` (`withheld`, `approved`, `failed`) and the `error` of a failed one. A room that is not from Google Messages for web is a 404.
+- `PUT /conversations/{room_id}/image-saving` with `{"choice":"ask"}` sets it, for images that arrive from then on, and answers as the GET.
+- `PUT /google-messages/image-saving-settings` with `{"save_images_by_default":false}` sets what the rooms left on `default` do.
+- `POST /google-messages/withheld-images/{withheld_image_id}/approve` has the extension read that one image from the page. The image then replaces its notice, as an edit of it. A failed one may be approved again.
+- `GET /google-messages/extension-health` is 200 while texts can arrive, and 503 with the reason when no Google Messages tab has asked for work in 30 minutes.
+
 ### GET /discord/status
 
 What the Discord bridge is doing, read-only: it reads the mautrix-discord database at `DISCORD_DB` (opened `?mode=ro`), Synapse's `joined_rooms` for `@admin`, and the message log. It never calls Discord and never reads the Discord token — `logged_in` is a SQL `discord_token IS NOT NULL`.

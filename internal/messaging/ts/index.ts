@@ -3,3 +3,4 @@
 export * from './db'
 export * from './discord_status'
 export * from './awaiting_reply'
+export * from './google_messages_images'

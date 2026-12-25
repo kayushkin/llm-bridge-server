@@ -1252,6 +1252,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/messaging/conversations/tags/bulk` | Every room's tags | operator |
 | `GET` | `/messaging/conversations/visibility-settings` | The auto-hide rule | operator |
 | `PUT` | `/messaging/conversations/visibility-settings` | Replace the auto-hide rule | operator |
+| `GET` | `/messaging/conversations/{room_id}/image-saving` | Whether a Google Messages room's images are saved, and the ones withheld until the operator approves them | operator |
+| `PUT` | `/messaging/conversations/{room_id}/image-saving` | Choose for a Google Messages room: `save`, `ask` (save none until approved) or `default` | operator |
 | `GET` | `/messaging/conversations/{room_id}/members` | A room's members | operator |
 | `GET` | `/messaging/conversations/{room_id}/messages` | A room's messages from Synapse, with reactions; `from` pages back | operator, or `can_use_messaging` on messaging_capability `read_messages` |
 | `POST` | `/messaging/conversations/{room_id}/reactions` | React to a message, as the operator | operator |
@@ -1274,7 +1276,10 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/messaging/emoji/discord/server-sweep` | List the custom emoji of every other server the account is in, one every 30 seconds | operator |
 | `PUT` | `/messaging/emoji/favorites` | Replace the favorite emoji | operator |
 | `PUT` | `/messaging/emoji/settings` | Replace the emoji settings | operator |
+| `GET` | `/messaging/google-messages/extension-health` | 503 with the reason when no Google Messages tab has asked for work in 30 minutes | operator |
+| `PUT` | `/messaging/google-messages/image-saving-settings` | Whether the Google Messages rooms left on `default` save images | operator |
 | `GET` | `/messaging/google-messages/phone-numbers` | The phone number mautrix-gmessages records for each puppet | operator |
+| `POST` | `/messaging/google-messages/withheld-images/{withheld_image_id}/approve` | Have the extension read one withheld image from the page and save it | operator |
 | `GET` | `/messaging/health` | `{"status":"ok"}` | operator |
 | `GET` | `/messaging/inbound-platforms` | Every platform multichat knows (`matrix.KnownPlatforms`), in the order the bridges were added | operator |
 | `GET` | `/messaging/media/{server_name}/{media_id}` | The file behind an mxc:// URI, through Synapse's authenticated media API | operator |
@@ -1301,12 +1306,14 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/google-messages-web/extension/conversations` | The conversation list the page shows: ids and names | anyone |
 | `POST` | `/google-messages-web/extension/log` | A line for this server's log from the extension | anyone |
 | `POST` | `/google-messages-web/extension/messages` | Messages the page shows, posted into each conversation's room once | anyone |
-| `POST` | `/google-messages-web/extension/messages/unknown` | Which of these page message ids are not in Matrix yet | anyone |
+| `POST` | `/google-messages-web/extension/messages/unknown` | Which of these page message ids are not in Matrix yet, and whether the conversation's images are saved | anyone |
 | `POST` | `/google-messages-web/extension/outbox/{outbox_id}/result` | How typing a reply ended: sent, failed or unconfirmed | anyone |
 | `GET` | `/google-messages-web/extension/package.tar.gz` | The extension's files and a config.json naming this server's public address | anyone |
 | `PUT` | `/google-messages-web/extension/pause` | Pause the extension for at most 15 minutes, in memory | anyone |
+| `PUT` | `/google-messages-web/extension/tab-report` | What the extension says about its tab each minute, for the health check | anyone |
 | `GET` | `/google-messages-web/extension/version` | The embedded extension's manifest version | anyone |
-| `GET` | `/google-messages-web/extension/work` | Whether the extension is paused, and the replies to type, each claimed once | anyone |
+| `POST` | `/google-messages-web/extension/withheld-images/{withheld_image_id}/result` | The bytes of an image the operator approved, or why the page did not give them | anyone |
+| `GET` | `/google-messages-web/extension/work` | Whether the extension is paused, the replies to type, each claimed once, and the approved images to read | anyone |
 | `GET` | `/google-messages-web/health` | `{"status":"ok"}`, with no token | anyone |
 
 ### short-name-store (short names), mounted in this process

@@ -206,7 +206,7 @@ func (c *MatrixClient) InviteAndJoin(ctx context.Context, roomID, userID string)
 }
 
 // SendMessage sends an m.room.message as userID, dated timestampMilliseconds.
-func (c *MatrixClient) SendMessage(ctx context.Context, roomID, userID string, timestampMilliseconds int64, content map[string]any) (string, error) {
+func (c *MatrixClient) SendMessage(ctx context.Context, roomID, userID string, timestampMilliseconds int64, content MessageContent) (string, error) {
 	query := asUser(userID)
 	if timestampMilliseconds > 0 {
 		query.Set("ts", strconv.FormatInt(timestampMilliseconds, 10))
@@ -225,7 +225,7 @@ func (c *MatrixClient) SendMessage(ctx context.Context, roomID, userID string, t
 // SendNotice posts an m.notice from the bridge bot, for things the operator
 // must see in the room itself.
 func (c *MatrixClient) SendNotice(ctx context.Context, roomID, text string) error {
-	_, err := c.SendMessage(ctx, roomID, c.UserID(BotLocalpart), 0, map[string]any{"msgtype": "m.notice", "body": text})
+	_, err := c.SendMessage(ctx, roomID, c.UserID(BotLocalpart), 0, noticeContent(text))
 	return err
 }
 

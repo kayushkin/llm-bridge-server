@@ -12,10 +12,11 @@ import (
 )
 
 // Listener is gmessages-web-bridge running in this server: the extension
-// API, which the server mounts on its own listener, and the appservice
-// listener Synapse sends transactions to.
+// and operator APIs, which the server mounts on its own listener, and the
+// appservice listener Synapse sends transactions to.
 type Listener struct {
 	extension  http.Handler
+	operator   http.Handler
 	appservice *http.Server
 }
 
@@ -34,8 +35,11 @@ func Start(ctx context.Context, database *sql.DB, config Config) (*Listener, err
 	matrix := NewMatrixClient(config.HomeserverURL, config.HomeserverDomain, config.AppserviceToken)
 	core := NewBridge(store, matrix, config.OperatorMatrixUserID)
 
+	activity := newExtensionActivity()
 	extensionMux := http.NewServeMux()
-	(&ExtensionAPI{Bridge: core, Store: store, Token: config.ExtensionToken, PublicBaseURL: config.PublicBaseURL, ExtensionFiles: extensionFiles}).Register(extensionMux)
+	(&ExtensionAPI{Bridge: core, Store: store, Token: config.ExtensionToken, PublicBaseURL: config.PublicBaseURL, ExtensionFiles: extensionFiles, activity: activity}).Register(extensionMux)
+	operatorMux := http.NewServeMux()
+	(&OperatorAPI{Bridge: core, activity: activity}).Register(operatorMux)
 	appserviceMux := http.NewServeMux()
 	(&AppserviceAPI{Bridge: core, Store: store, HomeserverToken: config.HomeserverToken, OperatorUserID: config.OperatorMatrixUserID}).Register(appserviceMux)
 
@@ -78,11 +82,15 @@ func Start(ctx context.Context, database *sql.DB, config Config) (*Listener, err
 			}
 		}
 	}()
-	return &Listener{extension: extensionMux, appservice: appservice}, nil
+	return &Listener{extension: extensionMux, operator: operatorMux, appservice: appservice}, nil
 }
 
 // ExtensionHandler serves the Chrome extension's routes, rooted at /.
 func (listener *Listener) ExtensionHandler() http.Handler { return listener.extension }
+
+// OperatorHandler serves the operator's routes, rooted at /: which images are
+// saved, approving one, and whether texts are arriving.
+func (listener *Listener) OperatorHandler() http.Handler { return listener.operator }
 
 // Close stops the appservice listener.
 func (listener *Listener) Close() {

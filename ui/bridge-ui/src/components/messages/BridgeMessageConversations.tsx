@@ -31,6 +31,7 @@ import {
 import { errorText, useMultichat } from './useMultichat'
 import { MultichatNotConfigured, TagChip, TagChips } from './messagesShared'
 import { MessageContent, ReactionChips } from './MessageContent'
+import { ImageSavingEditor, useWithheldImages, WithheldImageOffer } from './ImageSaving'
 import { EmojiFace, EmojiPickerButton, EmojiPickerPanel, EmojiSuggestionList, useEmojiChoices, type EmojiSuggestion } from './EmojiPicker'
 import { useEmojiCatalog, useDailyNitroCheck } from './useEmojiCatalog'
 import { captionsForFiles, humanFileSize, pendingAttachment, type PendingAttachment } from '../../messageAttachments'
@@ -552,8 +553,9 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
                   : null}
                 tagEditor={merged || pickedHistory ? null : (
                   <details className={styles.roomSettings}>
-                    <summary className={styles.muted}>⚙ Chat settings: tags, visibility, linking, who this is</summary>
+                    <summary className={styles.muted}>⚙ Chat settings: tags, visibility, images, linking, who this is</summary>
                     <ConversationVisibilityEditor conversation={picked} settings={visibilitySettings} write={writeVisibility} />
+                    <ImageSavingEditor conversation={picked} />
                     <ConversationTagEditor conversation={picked} tags={tags} tagMaps={tagMaps} write={writeTags} />
                     {pickedRow && <ConversationLinkEditor key={picked.room_id} conversation={picked}
                       chats={pickedRow.chats.some(chat => chat.room_id === picked.room_id) ? pickedRow.chats : [picked]} conversations={conversations} write={writeLinks} />}
@@ -774,6 +776,7 @@ export function ConversationThread({ conversations, histories = NO_HISTORIES, st
     return room ? { label: chatLabel(conversations, room), title: `Sent in ${conversationShownName(room)}. Click to answer there.` } : { label: '', title: '' }
   }
 
+  const { withheld: withheldImages, error: withheldImagesError, approve: approveWithheldImage } = useWithheldImages(conversations)
   const discordConversation = conversations.find(conversation => conversation.platform === DISCORD_PLATFORM) ?? null
   const discordStatus = useDiscordStatus(discordConversation !== null)
   const discordNames = useDiscordNames(discordConversation, discordConversation ? pages?.[discordConversation.room_id]?.messages ?? null : null, discordStatus)
@@ -1126,6 +1129,7 @@ export function ConversationThread({ conversations, histories = NO_HISTORIES, st
       )}
       {tagEditor}
       {error && <pre className={styles.error}>{error}</pre>}
+      {withheldImagesError && <pre className={styles.error}>Which images are waiting to be saved could not be read: {withheldImagesError}</pre>}
       <div className={styles.messages} ref={scroller}>
         {canLoadOlder && (
           <button type="button" className={styles.olderButton} disabled={loadingOlder} onClick={() => { void loadOlder() }}>
@@ -1155,6 +1159,7 @@ export function ConversationThread({ conversations, histories = NO_HISTORIES, st
               <div className={styles.messageBody}>
                 <MessageContent message={message} messageType={message.msg_type}
                   discordNames={message.roomID === discordConversation?.room_id ? discordNames : NO_DISCORD_NAMES} />
+                {withheldImages.has(message.event_id) && <WithheldImageOffer image={withheldImages.get(message.event_id)!} approve={approveWithheldImage} />}
               </div>
               {!historyByID.has(message.roomID) && <>
               <ReactionChips reactions={message.reactions} busy={reacting}

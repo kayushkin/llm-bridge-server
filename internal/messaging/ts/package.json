@@ -5,7 +5,7 @@
   "type": "module",
   "types": "./index.ts",
   "exports": { ".": { "types": "./index.ts", "default": "./index.ts" } },
-  "files": ["index.ts", "db.ts", "discord_status.ts", "awaiting_reply.ts", "README.md"],
+  "files": ["index.ts", "db.ts", "discord_status.ts", "awaiting_reply.ts", "google_messages_images.ts", "README.md"],
   "license": "Apache-2.0",
   "author": "kayushkin",
   "repository": { "type": "git", "url": "git+https://github.com/kayushkin/multichat.git", "directory": "ts" }

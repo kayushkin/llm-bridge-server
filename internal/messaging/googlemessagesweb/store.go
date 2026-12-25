@@ -1,6 +1,7 @@
 package googlemessagesweb
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -55,6 +56,16 @@ type Conversation struct {
 	ConversationID string `json:"conversation_id"`
 	Name           string `json:"name"`
 	RoomID         string `json:"room_id"`
+	// ImageSaving is what the operator chose for the images in it.
+	ImageSaving ImageSavingChoice `json:"image_saving"`
+}
+
+const conversationColumns = `conversation_id, name, room_id, image_saving`
+
+func scanConversation(row interface{ Scan(...any) error }) (Conversation, error) {
+	var c Conversation
+	err := row.Scan(&c.ConversationID, &c.Name, &c.RoomID, &c.ImageSaving)
+	return c, err
 }
 
 // UpsertConversation records a conversation's name and returns the stored row
@@ -69,7 +80,7 @@ func (s *Store) UpsertConversation(conversationID, name string) (Conversation, b
 		if err != nil {
 			return Conversation{}, false, err
 		}
-		return Conversation{ConversationID: conversationID, Name: name}, false, nil
+		return Conversation{ConversationID: conversationID, Name: name, ImageSaving: ImageSavingDefault}, false, nil
 	}
 	if existing.Name == name {
 		return existing, false, nil
@@ -83,8 +94,7 @@ func (s *Store) UpsertConversation(conversationID, name string) (Conversation, b
 
 // Conversation reads one conversation.
 func (s *Store) Conversation(conversationID string) (Conversation, bool, error) {
-	var c Conversation
-	err := s.database.QueryRow(`SELECT conversation_id, name, room_id FROM conversations WHERE conversation_id = $1`, conversationID).Scan(&c.ConversationID, &c.Name, &c.RoomID)
+	c, err := scanConversation(s.database.QueryRow(`SELECT `+conversationColumns+` FROM conversations WHERE conversation_id = $1`, conversationID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Conversation{}, false, nil
 	}
@@ -93,15 +103,15 @@ func (s *Store) Conversation(conversationID string) (Conversation, bool, error) 
 
 // ListConversations reads every conversation, by name.
 func (s *Store) ListConversations() ([]Conversation, error) {
-	rows, err := s.database.Query(`SELECT conversation_id, name, room_id FROM conversations ORDER BY name`)
+	rows, err := s.database.Query(`SELECT ` + conversationColumns + ` FROM conversations ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	conversations := []Conversation{}
 	for rows.Next() {
-		var c Conversation
-		if err := rows.Scan(&c.ConversationID, &c.Name, &c.RoomID); err != nil {
+		c, err := scanConversation(rows)
+		if err != nil {
 			return nil, err
 		}
 		conversations = append(conversations, c)
@@ -111,8 +121,7 @@ func (s *Store) ListConversations() ([]Conversation, error) {
 
 // ConversationByRoom finds the conversation a Matrix room belongs to.
 func (s *Store) ConversationByRoom(roomID string) (Conversation, bool, error) {
-	var c Conversation
-	err := s.database.QueryRow(`SELECT conversation_id, name, room_id FROM conversations WHERE room_id = $1 AND room_id != ''`, roomID).Scan(&c.ConversationID, &c.Name, &c.RoomID)
+	c, err := scanConversation(s.database.QueryRow(`SELECT `+conversationColumns+` FROM conversations WHERE room_id = $1 AND room_id != ''`, roomID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Conversation{}, false, nil
 	}
@@ -192,15 +201,27 @@ func (s *Store) KnownMessageIDs(messageIDs []string) (map[string]bool, error) {
 	return known, nil
 }
 
-// RecordMessage records that a page message is in Matrix as eventID.
-func (s *Store) RecordMessage(messageID, conversationID, eventID string, outgoing bool, senderUserID string, timestampMilliseconds int64) error {
+// RecordMessage records that a page message is in Matrix as eventID, with the
+// images of it that were withheld.
+func (s *Store) RecordMessage(messageID, conversationID, eventID string, outgoing bool, senderUserID string, timestampMilliseconds int64, withheld ...WithheldImage) error {
 	outgoingInteger := 0
 	if outgoing {
 		outgoingInteger = 1
 	}
-	_, err := s.database.Exec(`INSERT INTO messages (message_id, conversation_id, event_id, outgoing, sender_user_id, timestamp_ms, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		messageID, conversationID, eventID, outgoingInteger, senderUserID, timestampMilliseconds, now())
-	return err
+	return postgresstorage.InTransaction(context.Background(), s.database, func(transaction *sql.Tx) error {
+		if _, err := transaction.Exec(`INSERT INTO messages (message_id, conversation_id, event_id, outgoing, sender_user_id, timestamp_ms, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			messageID, conversationID, eventID, outgoingInteger, senderUserID, timestampMilliseconds, now()); err != nil {
+			return err
+		}
+		for _, image := range withheld {
+			if _, err := transaction.Exec(`INSERT INTO withheld_images (conversation_id, message_id, part_index, room_id, placeholder_event_id, sender_user_id, timestamp_ms, state, created_at, updated_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
+				conversationID, messageID, image.PartIndex, image.RoomID, image.PlaceholderEventID, senderUserID, timestampMilliseconds, WithheldImageStateWithheld, now()); err != nil {
+				return fmt.Errorf("withheld image %d of message %s: %w", image.PartIndex, messageID, err)
+			}
+		}
+		return nil
+	})
 }
 
 // OutboxItem is one message the operator sent from Matrix.

@@ -177,7 +177,7 @@ func enableGoogleMessagesWeb(ctx context.Context, cfg *config.Config, srv *serve
 		return err
 	}
 	*closers = append(*closers, listener.Close)
-	srv.MessagingRoutes().EnableGoogleMessagesWeb(listener.ExtensionHandler())
+	srv.MessagingRoutes().EnableGoogleMessagesWeb(listener.ExtensionHandler(), listener.OperatorHandler())
 	log.Printf("postgres: google_messages_web open; extension API at /google-messages-web/, appservice listening on %s", bridgeConfig.AppserviceListenAddress)
 	return nil
 }

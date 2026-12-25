@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/share/mise/shims:$(go env GOBIN 2>/dev/null || echo "$HOME/go/bin"):$PATH"
 
-MODULE=$(awk '/^module /{print $2}' go.mod)
+# The folder the types come from, as tygo.yaml names it.
+MODULE=github.com/kayushkin/llm-bridge-server/internal/messaging
 COMMIT=$(git rev-parse HEAD)
 SHORT=$(git rev-parse --short HEAD)
 DIRTY=""

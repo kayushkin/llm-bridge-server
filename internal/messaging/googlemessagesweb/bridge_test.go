@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -55,11 +56,20 @@ func (f *fakeMatrix) InviteAndJoin(ctx context.Context, roomID, userID string) e
 	f.joins = append(f.joins, roomID+" "+userID)
 	return nil
 }
-func (f *fakeMatrix) SendMessage(ctx context.Context, roomID, userID string, timestamp int64, content map[string]any) (string, error) {
+func (f *fakeMatrix) SendMessage(ctx context.Context, roomID, userID string, timestamp int64, content MessageContent) (string, error) {
 	if f.failSend {
 		return "", fmt.Errorf("synapse is down")
 	}
-	f.sent = append(f.sent, sentEvent{roomID, userID, timestamp, content})
+	// Kept as Synapse would see it.
+	asJSON, err := json.Marshal(content)
+	if err != nil {
+		return "", err
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(asJSON, &wire); err != nil {
+		return "", err
+	}
+	f.sent = append(f.sent, sentEvent{roomID, userID, timestamp, wire})
 	return fmt.Sprintf("$event%d", len(f.sent)), nil
 }
 func (f *fakeMatrix) SendNotice(ctx context.Context, roomID, text string) error {

@@ -12,6 +12,10 @@
 // after five minutes, so nothing here polls with a timer: ticks come from the
 // service worker, and waits end on a change to the page.
 //
+// A picture stays on the page when the server says the conversation's pictures
+// are not saved: its message goes up without the bytes, and only once the
+// operator approves that one picture does a tick ask for them.
+//
 // It reads only what the page shows. The selectors are the page's own
 // data-e2e-* test attributes and mws-* element names, measured on 2026-10-20;
 // when Google changes the page, these are what break.
@@ -25,6 +29,9 @@ const CONVERSATIONS_READ_PER_TICK = 3;
 // A conversation that opens but shows no dated messages is tried on this many
 // passes before it is left alone until its list entry changes.
 const EMPTY_READ_ATTEMPTS = 3;
+// How many times one read may ask the page for older messages, about 25 at a
+// time, to reach the last one the server has or a picture it wants.
+const OLDER_LOADS_PER_READ = 200;
 
 const readSignatureByConversation = new Map();
 const emptyReadAttemptsByConversation = new Map();
@@ -182,8 +189,7 @@ function readOpenConversation() {
         const text = messageTextOf(part);
         parts.push(text === null ? { kind: 'unsupported', description: `a text part the bridge could not read (${label})` } : { kind: 'text', text });
       } else if (tag === 'mws-image-message-part') {
-        const image = part.querySelector('img');
-        parts.push(image && image.src ? { kind: 'image', source: image.src } : { kind: 'unsupported', description: `an image the page had not loaded (${label})` });
+        parts.push({ kind: 'image', source: part.querySelector('img')?.src || '', label });
       } else {
         parts.push({ kind: 'unsupported', description: `${tag}: ${label}` });
       }
@@ -214,10 +220,15 @@ async function imageAsBase64(source) {
   return { mime_type: blob.type, data_base64: String(dataURL).split(',', 2)[1] };
 }
 
-async function withImageBytes(message) {
+// withImagesForServer turns a message's pictures into what the server is sent:
+// their bytes, or, when the conversation's pictures are not saved, a mark that
+// one was there. The page's own address for a picture never leaves it.
+async function withImagesForServer(message, saveImages) {
   const parts = [];
   for (const part of message.parts) {
     if (part.kind !== 'image') { parts.push(part); continue; }
+    if (!saveImages) { parts.push({ kind: 'withheld-image' }); continue; }
+    if (!part.source) { parts.push({ kind: 'unsupported', description: `an image the page had not loaded (${part.label})` }); continue; }
     try {
       parts.push({ kind: 'image', ...(await imageAsBase64(part.source)) });
     } catch (error) {
@@ -244,13 +255,87 @@ async function openConversation(item) {
   return Boolean(opened);
 }
 
+// messagesScroller is the element that scrolls the open conversation.
+function messagesScroller() {
+  let element = document.querySelector('[data-e2e-messages-list-content]');
+  while (element) {
+    const overflow = getComputedStyle(element).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && element.scrollHeight > element.clientHeight) return element;
+    element = element.parentElement;
+  }
+  return null;
+}
+
+function scrollMessagesTo(end) {
+  const scroller = messagesScroller();
+  if (!scroller) return false;
+  const reversed = getComputedStyle(scroller).flexDirection === 'column-reverse';
+  if (end === 'oldest') scroller.scrollTop = reversed ? -scroller.scrollHeight : 0;
+  else scroller.scrollTop = reversed ? 0 : scroller.scrollHeight;
+  // A tab nobody looks at draws nothing, so Chrome sends it no scroll event.
+  scroller.dispatchEvent(new Event('scroll'));
+  return true;
+}
+
+function oldestShownMessageID() {
+  return document.querySelector('mws-message-wrapper[msg-id]')?.getAttribute('msg-id') || '';
+}
+
+// loadOlderMessages scrolls to the oldest message shown and waits for the page
+// to put older ones before it. False means none came.
+async function loadOlderMessages() {
+  const oldestBefore = oldestShownMessageID();
+  if (!scrollMessagesTo('oldest')) return false;
+  if (!(await waitFor(() => oldestShownMessageID() !== oldestBefore, OPEN_TIMEOUT_MILLISECONDS))) return false;
+  await waitForQuiet(document.querySelector('[data-e2e-messages-list-content]'), OPEN_TIMEOUT_MILLISECONDS);
+  return true;
+}
+
+// joinReadings puts a later reading of the open conversation together with
+// what was read before, oldest first, whether or not the page still holds the
+// newer messages once it has loaded older ones.
+function joinReadings(kept, reading) {
+  const keptIDs = new Set(kept.map((message) => message.message_id));
+  const firstKept = reading.findIndex((message) => keptIDs.has(message.message_id));
+  if (firstKept === -1) return [...reading, ...kept];
+  return [...reading.slice(0, firstKept), ...kept, ...reading.slice(firstKept).filter((message) => !keptIDs.has(message.message_id))];
+}
+
+// readSinceLastKnown reads the open conversation back to the newest message the
+// server has. When it has some of the conversation but none of what the page
+// shows, the ones between were missed while nothing was reading, so older ones
+// are loaded until one it has appears.
+async function readSinceLastKnown(conversationID, conversationName) {
+  const ask = (messages) => server('/extension/messages/unknown', 'POST', { conversation_id: conversationID, message_ids: messages.map((message) => message.message_id) });
+  let messages = readOpenConversation();
+  let answer = await ask(messages);
+  let loads = 0;
+  const missedSome = () => messages.length > 0 && answer.conversation_has_messages && answer.unknown.length === messages.length;
+  while (missedSome() && loads < OLDER_LOADS_PER_READ && await loadOlderMessages()) {
+    loads++;
+    messages = joinReadings(messages, readOpenConversation());
+    answer = await ask(messages);
+  }
+  if (loads > 0) {
+    scrollMessagesTo('newest');
+    report('info', `${conversationID} (${conversationName}): loaded older messages ${loads} times to catch up`);
+  }
+  if (missedSome()) report('error', `${conversationID} (${conversationName}): none of the ${messages.length} messages the page gave is one the server has; older ones than these were missed`);
+  // The oldest load can reach past where the server's record of the
+  // conversation begins; posting those now would put them after newer ones.
+  const known = new Set(messages.map((message) => message.message_id));
+  for (const id of answer.unknown) known.delete(id);
+  const oldestKnown = messages.findIndex((message) => known.has(message.message_id));
+  if (loads > 0 && oldestKnown > 0) messages = messages.slice(oldestKnown);
+  return { messages, answer };
+}
+
 // sendUnknownMessages posts the open conversation's messages the server has not
 // seen. Messages with images go one at a time, since they are large.
 async function sendUnknownMessages(conversationID, conversationName) {
-  const messages = readOpenConversation();
+  const { messages, answer } = await readSinceLastKnown(conversationID, conversationName);
   if (messages.length === 0) return 0;
-  const { unknown } = await server('/extension/messages/unknown', 'POST', { message_ids: messages.map((message) => message.message_id) });
-  const unknownIDs = new Set(unknown);
+  const unknownIDs = new Set(answer.unknown);
   const fresh = messages.filter((message) => unknownIDs.has(message.message_id));
   let batch = [];
   const flush = async () => {
@@ -259,18 +344,40 @@ async function sendUnknownMessages(conversationID, conversationName) {
     batch = [];
   };
   for (const message of fresh) {
-    const hasImage = message.parts.some((part) => part.kind === 'image');
-    if (hasImage) {
-      await flush();
-      batch = [await withImageBytes(message)];
-      await flush();
-    } else {
-      batch.push(message);
-      if (batch.length >= 25) await flush();
-    }
+    const carriesImage = answer.save_images && message.parts.some((part) => part.kind === 'image');
+    if (carriesImage) await flush();
+    batch.push(await withImagesForServer(message, answer.save_images));
+    if (carriesImage || batch.length >= 25) await flush();
   }
   await flush();
   return fresh.length;
+}
+
+// --- Reading an image the operator approved --------------------------------
+
+async function saveApprovedImage(image, items) {
+  const finish = (result) => server(`/extension/withheld-images/${image.withheld_image_id}/result`, 'POST', result);
+  const failed = (error) => finish({ outcome: 'failed', error });
+  const listItem = items.find((candidate) => candidate.conversationID === image.conversation_id);
+  if (!listItem) return failed('the conversation is not in the list on the page');
+  if (!(await openConversation(listItem))) return failed('the conversation did not open');
+  if (!(await waitFor(() => readOpenConversation().length > 0, OPEN_TIMEOUT_MILLISECONDS))) return failed('the conversation showed no messages');
+  // Anything new in it goes up first, as before a reply.
+  await sendUnknownMessages(listItem.conversationID, listItem.name);
+  const wrapper = () => document.querySelector(`mws-message-wrapper[msg-id="${CSS.escape(image.message_id)}"]`);
+  for (let loads = 0; !wrapper() && loads < OLDER_LOADS_PER_READ; loads++) {
+    if (!(await loadOlderMessages())) break;
+  }
+  if (!wrapper()) return failed('the page no longer shows the message');
+  wrapper().scrollIntoView();
+  const partOnPage = () => readOpenConversation().find((message) => message.message_id === image.message_id)?.parts[image.part_index];
+  const part = await waitFor(() => (partOnPage()?.source ? partOnPage() : null), OPEN_TIMEOUT_MILLISECONDS);
+  if (!part) return failed('the page did not load the picture');
+  try {
+    return await finish({ outcome: 'read', ...(await imageAsBase64(part.source)) });
+  } finally {
+    scrollMessagesTo('newest');
+  }
 }
 
 async function readChangedConversations(items) {
@@ -445,6 +552,9 @@ async function reportConversationNames() {
 // pass does one round of work. A tick from the service worker also asks the
 // server for queued replies; a change to the list only reads.
 async function pass(withOutbox) {
+  // A change to the list can ask for a pass while a tick is still learning of
+  // a pause.
+  if (!withOutbox && Date.now() < pausedUntil) return;
   if (withOutbox) {
     const work = await server('/extension/work');
     // A pause means someone else is using this tab: touch nothing, and let no
@@ -457,6 +567,13 @@ async function pass(withOutbox) {
         await sendOutboxItem(outboxItem, items);
       } catch (error) {
         report('error', `outbox ${outboxItem.outbox_id}: ${error.message}`);
+      }
+    }
+    for (const image of work.images_to_save) {
+      try {
+        await saveApprovedImage(image, items);
+      } catch (error) {
+        report('error', `withheld image ${image.withheld_image_id}: ${error.message}`);
       }
     }
   }

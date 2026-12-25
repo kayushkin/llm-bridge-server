@@ -17,7 +17,7 @@ func TestOneWorkRequestSaysWhetherTheExtensionIsPausedAndHandsAPausedOneNoReplie
 	if err := bridge.QueueOperatorMessage(ctx, conversation.RoomID, "$reply", "m.text", "on my way"); err != nil {
 		t.Fatal(err)
 	}
-	api := &ExtensionAPI{Bridge: bridge, Store: store, Token: "secret"}
+	api := &ExtensionAPI{Bridge: bridge, Store: store, Token: "secret", activity: newExtensionActivity()}
 	mux := http.NewServeMux()
 	api.Register(mux)
 	call := func(method, path, body string) map[string]any {

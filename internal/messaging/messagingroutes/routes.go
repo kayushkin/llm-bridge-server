@@ -26,16 +26,21 @@ const (
 type Routes struct {
 	messaging         atomic.Pointer[http.Handler]
 	googleMessagesWeb atomic.Pointer[http.Handler]
-	shortNames        atomic.Pointer[http.Handler]
+	// googleMessagesOperator is gmessages-web-bridge's routes for the operator,
+	// mounted among multichat's because they are about the same rooms.
+	googleMessagesOperator atomic.Pointer[http.Handler]
+	shortNames             atomic.Pointer[http.Handler]
 }
 
 // EnableMessaging serves /messaging/ from multichat's handler, rooted at /.
 func (routes *Routes) EnableMessaging(handler http.Handler) { routes.messaging.Store(&handler) }
 
 // EnableGoogleMessagesWeb serves /google-messages-web/ from the extension
-// API's handler, rooted at /.
-func (routes *Routes) EnableGoogleMessagesWeb(handler http.Handler) {
-	routes.googleMessagesWeb.Store(&handler)
+// API's handler, rooted at /, and gmessages-web-bridge's routes under
+// /messaging/ from its operator handler, rooted there.
+func (routes *Routes) EnableGoogleMessagesWeb(extension, operator http.Handler) {
+	routes.googleMessagesWeb.Store(&extension)
+	routes.googleMessagesOperator.Store(&operator)
 }
 
 // EnableShortNames serves /short-names/ from the short names module's
@@ -66,8 +71,16 @@ func (routes *Routes) messagingRoute() http.Handler {
 }
 
 func (routes *Routes) googleMessagesWebRoute() http.Handler {
-	return http.StripPrefix(GoogleMessagesWebMountPrefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		answer(&routes.googleMessagesWeb, "google_messages_web_off", "gmessages-web-bridge is not open in this server: google_messages_web.appservice_listen_address is not set").ServeHTTP(w, r)
+	return googleMessagesRoute(GoogleMessagesWebMountPrefix, &routes.googleMessagesWeb)
+}
+
+func (routes *Routes) googleMessagesOperatorRoute() http.Handler {
+	return googleMessagesRoute(MessagingMountPrefix, &routes.googleMessagesOperator)
+}
+
+func googleMessagesRoute(prefix string, handler *atomic.Pointer[http.Handler]) http.Handler {
+	return http.StripPrefix(prefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer(handler, "google_messages_web_off", "gmessages-web-bridge is not open in this server: google_messages_web.appservice_listen_address is not set").ServeHTTP(w, r)
 	}))
 }
 
@@ -152,6 +165,13 @@ func (routes *Routes) Mount(mux httproutes.Mux) {
 	mux.Handle("GET /messaging/media/{server_name}/{media_id}", messaging)
 	mux.Handle("POST /messaging/short-names/assign", messaging)
 
+	googleMessagesOperator := routes.googleMessagesOperatorRoute()
+	mux.Handle("GET /messaging/conversations/{room_id}/image-saving", googleMessagesOperator)
+	mux.Handle("PUT /messaging/conversations/{room_id}/image-saving", googleMessagesOperator)
+	mux.Handle("PUT /messaging/google-messages/image-saving-settings", googleMessagesOperator)
+	mux.Handle("POST /messaging/google-messages/withheld-images/{withheld_image_id}/approve", googleMessagesOperator)
+	mux.Handle("GET /messaging/google-messages/extension-health", googleMessagesOperator)
+
 	googleMessagesWeb := routes.googleMessagesWebRoute()
 	mux.Handle("GET /google-messages-web/health", googleMessagesWeb)
 	mux.Handle("GET /google-messages-web/extension/package.tar.gz", googleMessagesWeb)
@@ -161,6 +181,8 @@ func (routes *Routes) Mount(mux httproutes.Mux) {
 	mux.Handle("POST /google-messages-web/extension/messages", googleMessagesWeb)
 	mux.Handle("GET /google-messages-web/extension/work", googleMessagesWeb)
 	mux.Handle("POST /google-messages-web/extension/outbox/{outbox_id}/result", googleMessagesWeb)
+	mux.Handle("POST /google-messages-web/extension/withheld-images/{withheld_image_id}/result", googleMessagesWeb)
+	mux.Handle("PUT /google-messages-web/extension/tab-report", googleMessagesWeb)
 	mux.Handle("POST /google-messages-web/extension/log", googleMessagesWeb)
 	mux.Handle("PUT /google-messages-web/extension/pause", googleMessagesWeb)
 	mux.Handle("GET /google-messages-web/conversations", googleMessagesWeb)

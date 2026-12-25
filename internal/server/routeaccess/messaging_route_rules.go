@@ -114,6 +114,11 @@ var messagingRouteSummaries = map[string]string{
 	"GET /messaging/message-log/{ref}":                                                             "One logged message by its ref (message_026563)",
 	"GET /messaging/discord/status":                                                                "The Discord bridge's account, servers and channels, with logged counts",
 	"POST /messaging/discord/direct-messages/open":                                                 "Open the room for a Discord DM the bridge knows, sending nothing",
+	"GET /messaging/conversations/{room_id}/image-saving":                                          "Whether a Google Messages room's images are saved, and the ones withheld until the operator approves them",
+	"PUT /messaging/conversations/{room_id}/image-saving":                                          "Choose for a Google Messages room: `save`, `ask` (save none until approved) or `default`",
+	"PUT /messaging/google-messages/image-saving-settings":                                         "Whether the Google Messages rooms left on `default` save images",
+	"POST /messaging/google-messages/withheld-images/{withheld_image_id}/approve":                  "Have the extension read one withheld image from the page and save it",
+	"GET /messaging/google-messages/extension-health":                                              "503 with the reason when no Google Messages tab has asked for work in 30 minutes",
 	"GET /messaging/google-messages/phone-numbers":                                                 "The phone number mautrix-gmessages records for each puppet",
 	"GET /messaging/emoji":                                                                         "The custom emoji catalog, favorites, settings and the Nitro check",
 	"POST /messaging/emoji/discord/refresh":                                                        "Fetch the bridged servers' custom emoji with the Event-Manager bot",
@@ -126,17 +131,19 @@ var messagingRouteSummaries = map[string]string{
 }
 
 var googleMessagesWebRouteSummaries = map[string]string{
-	"GET /google-messages-web/health":                               "`{\"status\":\"ok\"}`, with no token",
-	"GET /google-messages-web/extension/package.tar.gz":             "The extension's files and a config.json naming this server's public address",
-	"GET /google-messages-web/extension/version":                    "The embedded extension's manifest version",
-	"POST /google-messages-web/extension/conversations":             "The conversation list the page shows: ids and names",
-	"POST /google-messages-web/extension/messages/unknown":          "Which of these page message ids are not in Matrix yet",
-	"POST /google-messages-web/extension/messages":                  "Messages the page shows, posted into each conversation's room once",
-	"GET /google-messages-web/extension/work":                       "Whether the extension is paused, and the replies to type, each claimed once",
-	"POST /google-messages-web/extension/outbox/{outbox_id}/result": "How typing a reply ended: sent, failed or unconfirmed",
-	"POST /google-messages-web/extension/log":                       "A line for this server's log from the extension",
-	"PUT /google-messages-web/extension/pause":                      "Pause the extension for at most 15 minutes, in memory",
-	"GET /google-messages-web/conversations":                        "Every conversation and its room",
+	"GET /google-messages-web/health":                                                "`{\"status\":\"ok\"}`, with no token",
+	"GET /google-messages-web/extension/package.tar.gz":                              "The extension's files and a config.json naming this server's public address",
+	"GET /google-messages-web/extension/version":                                     "The embedded extension's manifest version",
+	"POST /google-messages-web/extension/conversations":                              "The conversation list the page shows: ids and names",
+	"POST /google-messages-web/extension/messages/unknown":                           "Which of these page message ids are not in Matrix yet, and whether the conversation's images are saved",
+	"POST /google-messages-web/extension/messages":                                   "Messages the page shows, posted into each conversation's room once",
+	"GET /google-messages-web/extension/work":                                        "Whether the extension is paused, the replies to type, each claimed once, and the approved images to read",
+	"POST /google-messages-web/extension/outbox/{outbox_id}/result":                  "How typing a reply ended: sent, failed or unconfirmed",
+	"POST /google-messages-web/extension/withheld-images/{withheld_image_id}/result": "The bytes of an image the operator approved, or why the page did not give them",
+	"PUT /google-messages-web/extension/tab-report":                                  "What the extension says about its tab each minute, for the health check",
+	"POST /google-messages-web/extension/log":                                        "A line for this server's log from the extension",
+	"PUT /google-messages-web/extension/pause":                                       "Pause the extension for at most 15 minutes, in memory",
+	"GET /google-messages-web/conversations":                                         "Every conversation and its room",
 }
 
 var shortNamesRouteSummaries = map[string]string{

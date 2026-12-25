@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Google Messages bridge (kayushkin)",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Reads conversations from Google Messages for web into the operator's Matrix server, and types the operator's replies into the page.",
   "background": {
     "service_worker": "background.js"
   },
   "permissions": [
+    "alarms",
     "debugger"
   ],
   "host_permissions": [

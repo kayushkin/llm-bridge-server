@@ -3,7 +3,9 @@
 // Messages tab that bridges and ticks it every few seconds, since its timers
 // are not slowed the way a hidden tab's are. It reloads the extension when the
 // files on disk are newer than the ones running, and it types replies through
-// Chrome's debugger, because the page ignores input a script makes.
+// Chrome's debugger, because the page ignores input a script makes. Once a
+// minute it opens a Messages tab if there is none, and tells the server
+// whether one is bridging.
 
 const TICK_MILLISECONDS = 5000;
 
@@ -137,3 +139,46 @@ setInterval(() => {
   reloadIfFilesChanged().catch((error) => console.error('reload check failed', error));
   if (chosenPort) chosenPort.postMessage({ kind: 'tick' });
 }, TICK_MILLISECONDS);
+
+// --- Keeping a Messages tab open ---------------------------------------------
+
+// With no Messages tab nothing reads texts, and nothing used to say so: from
+// 2026-11-16 to 2026-12-25 none arrived. An alarm wakes this worker once a
+// minute even when it has gone idle for want of a tab.
+const TAB_CHECK_ALARM = 'check-messages-tab';
+const MESSAGES_PAGE = 'https://messages.google.com/web/conversations';
+
+// A minute's delay lets Chrome restore its own tabs first after it starts.
+chrome.alarms.get(TAB_CHECK_ALARM).then((alarm) => {
+  if (!alarm) chrome.alarms.create(TAB_CHECK_ALARM, { delayInMinutes: 1, periodInMinutes: 1 });
+});
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name !== TAB_CHECK_ALARM) return;
+  checkMessagesTab().catch((error) => console.error('tab check failed', error));
+});
+
+async function checkMessagesTab() {
+  const report = await keepMessagesTab();
+  const answer = await callServer('/extension/tab-report', 'PUT', { report });
+  if (!answer.ok) throw new Error(`tab report: ${answer.status} ${answer.text}`);
+}
+
+// keepMessagesTab opens a Messages tab if there is none, wakes one Chrome put
+// to sleep, and says in words what the tab is doing.
+async function keepMessagesTab() {
+  const open = await chrome.tabs.query({ url: 'https://messages.google.com/*' });
+  if (open.length === 0) {
+    if ((await chrome.windows.getAll({ windowTypes: ['normal'] })).length === 0) await chrome.windows.create({ url: MESSAGES_PAGE, focused: false });
+    else await chrome.tabs.create({ url: MESSAGES_PAGE, pinned: true, active: false });
+    return 'no Messages tab was open; opened one';
+  }
+  for (const tab of open) {
+    // Chrome's Memory Saver would otherwise unload a tab nobody looks at.
+    if (tab.autoDiscardable) await chrome.tabs.update(tab.id, { autoDiscardable: false });
+    if (tab.discarded) await chrome.tabs.reload(tab.id);
+  }
+  if (chosenPort) return 'a tab is bridging';
+  // The first two parts of the path name the page; the third is a conversation.
+  const pages = open.map((tab) => new URL(tab.url || tab.pendingUrl).pathname.split('/').slice(0, 3).join('/'));
+  return `no tab shows the conversation list; open: ${pages.join(', ')}. At /web/welcome or /web/authentication the phone must be paired again`;
+}

@@ -16,6 +16,7 @@ import { EMOJI_ROUTES_CALLED } from './emojiCatalog'
 import { AWAITING_REPLY_ROUTES_CALLED } from './awaitingReply'
 import { MESSAGE_STORE_ROUTES_CALLED } from './messageAccounts'
 import { ROOM_SHORT_NAME_ROUTES_CALLED } from './messageShortNames'
+import { IMAGE_SAVING_ROUTES_CALLED } from './imageSaving'
 import { AUTO_REACTION_ROUTES_CALLED, DISCORD_SIGNUP_STORE_THROUGH_MULTICHAT } from './autoReactions'
 
 /** How many messages one page asks for. multichat takes 1–200. */
@@ -54,6 +55,8 @@ export const MULTICHAT_ROUTES_CALLED: readonly string[] = [
   'PUT /conversations/{room_id}/visibility',
   'GET /conversations/visibility-settings',
   'PUT /conversations/visibility-settings',
+  // Whether a Google Messages chat's images are saved, and saving a withheld one.
+  ...IMAGE_SAVING_ROUTES_CALLED,
   // Images, custom emoji and custom reactions, loaded by <img> (MessageContent).
   'GET /media/{server_name}/{media_id}',
   // Channel names for a Discord room's `<#id>` tokens, and which server's

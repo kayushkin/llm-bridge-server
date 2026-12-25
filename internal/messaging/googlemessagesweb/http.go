@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -53,6 +54,7 @@ type ExtensionAPI struct {
 	Token          string
 	PublicBaseURL  string
 	ExtensionFiles fs.FS
+	activity       *extensionActivity
 
 	// pausedUntil is when the extension may act again. It lives in memory
 	// only: a restart ends a pause, and a pause outlives no one who set it.
@@ -73,6 +75,8 @@ func (a *ExtensionAPI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /extension/messages", a.authorized(a.receiveMessages))
 	mux.HandleFunc("GET /extension/work", a.authorized(a.serveWork))
 	mux.HandleFunc("POST /extension/outbox/{outbox_id}/result", a.authorized(a.receiveSendResult))
+	mux.HandleFunc("POST /extension/withheld-images/{withheld_image_id}/result", a.authorized(a.receiveApprovedImage))
+	mux.HandleFunc("PUT /extension/tab-report", a.authorized(a.receiveTabReport))
 	mux.HandleFunc("POST /extension/log", a.authorized(a.receiveLog))
 	mux.HandleFunc("PUT /extension/pause", a.authorized(a.setPause))
 	mux.HandleFunc("GET /conversations", a.authorized(a.listConversations))
@@ -219,18 +223,20 @@ func (a *ExtensionAPI) receiveConversations(w http.ResponseWriter, r *http.Reque
 
 func (a *ExtensionAPI) answerUnknownMessages(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		MessageIDs []string `json:"message_ids"`
+		// ConversationID is what the extension has named since version 0.5.0.
+		ConversationID string   `json:"conversation_id"`
+		MessageIDs     []string `json:"message_ids"`
 	}
 	if err := decodeJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	unknown, err := a.Bridge.UnknownMessageIDs(request.MessageIDs)
+	answer, err := a.Bridge.WhatIsUnknownIn(request.ConversationID, request.MessageIDs)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]string{"unknown": unknown})
+	writeJSON(w, http.StatusOK, answer)
 }
 
 type messagesRequest struct {
@@ -261,15 +267,32 @@ func (a *ExtensionAPI) receiveMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+// extensionWork is what one pass of the extension is to do.
+type extensionWork struct {
+	PausedUntilMilliseconds int64           `json:"paused_until_ms"`
+	Outbox                  []OutboxItem    `json:"outbox"`
+	ImagesToSave            []WithheldImage `json:"images_to_save"`
+}
+
 // serveWork answers the extension's one request per pass: whether it is
 // paused, and if not, the replies it should type, claimed so no pass types one
-// twice. A paused extension is handed nothing.
+// twice, and the approved images it should read, handed out until it says how
+// that went, since reading one twice does no harm. A paused extension is
+// handed nothing.
 func (a *ExtensionAPI) serveWork(w http.ResponseWriter, r *http.Request) {
+	a.activity.askedForWork(time.Now())
 	a.pauseMutex.Lock()
 	pausedUntil := a.pausedUntil
 	a.pauseMutex.Unlock()
 	if time.Now().Before(pausedUntil) {
-		writeJSON(w, http.StatusOK, map[string]any{"paused_until_ms": pausedUntil.UnixMilli(), "outbox": []OutboxItem{}})
+		writeJSON(w, http.StatusOK, extensionWork{PausedUntilMilliseconds: pausedUntil.UnixMilli(), Outbox: []OutboxItem{}, ImagesToSave: []WithheldImage{}})
+		return
+	}
+	// Read before the replies are claimed: a failure after the claim would
+	// lose them.
+	images, err := a.Store.ApprovedImages()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
 	items, err := a.Store.ClaimQueuedOutbox()
@@ -280,7 +303,74 @@ func (a *ExtensionAPI) serveWork(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []OutboxItem{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"paused_until_ms": 0, "outbox": items})
+	writeJSON(w, http.StatusOK, extensionWork{Outbox: items, ImagesToSave: images})
+}
+
+// Outcomes of the extension's attempt to read an approved image.
+const (
+	ReadOutcomeRead   = "read"
+	ReadOutcomeFailed = "failed"
+)
+
+func (a *ExtensionAPI) receiveApprovedImage(w http.ResponseWriter, r *http.Request) {
+	withheldImageID, err := strconv.ParseInt(r.PathValue("withheld_image_id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("withheld_image_id: %w", err))
+		return
+	}
+	var request struct {
+		Outcome    string `json:"outcome"`
+		MimeType   string `json:"mime_type"`
+		DataBase64 string `json:"data_base64"`
+		Error      string `json:"error"`
+	}
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	switch request.Outcome {
+	case ReadOutcomeRead:
+		data, decodeErr := base64.StdEncoding.DecodeString(request.DataBase64)
+		if decodeErr != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("data_base64: %w", decodeErr))
+			return
+		}
+		if len(data) == 0 {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("data_base64 holds no image"))
+			return
+		}
+		err = a.Bridge.SaveApprovedImage(r.Context(), withheldImageID, request.MimeType, data)
+	case ReadOutcomeFailed:
+		err = a.Bridge.FailApprovedImage(withheldImageID, request.Error)
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Errorf("outcome must be %q or %q", ReadOutcomeRead, ReadOutcomeFailed))
+		return
+	}
+	if err != nil {
+		writeError(w, statusOfImageSavingError(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"outcome": request.Outcome})
+}
+
+// receiveTabReport takes the extension's word, each minute, on whether a tab
+// is bridging and if not why, for the health check to repeat.
+func (a *ExtensionAPI) receiveTabReport(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Report string `json:"report"`
+	}
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if request.Report == "" {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("report is required"))
+		return
+	}
+	if a.activity.reportedTab(request.Report, time.Now()) {
+		log.Printf("extension tab: %s", request.Report)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *ExtensionAPI) receiveSendResult(w http.ResponseWriter, r *http.Request) {

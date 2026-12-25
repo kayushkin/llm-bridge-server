@@ -3,12 +3,14 @@
 # ./generate-ts.sh after changing a wire type. Rendered: the message log,
 # the auto-reaction rules, the Discord
 # bridge status (bridge-ui's Discord page), conversation links and
-# conversation visibility (its Conversations page) and the awaiting-reply
-# list (its Waiting on you page); ts/index.ts re-exports them all.
+# conversation visibility (its Conversations page), the awaiting-reply list
+# (its Waiting on you page) and which Google Messages images are saved
+# (gmessages-web-bridge's, on the Conversations page); ts/index.ts re-exports
+# them all.
 # multichat has no frontend of its own; bridge-ui reads these. tygo keeps one entry per Go
 # package, so each package renders to one file.
 packages:
-  - path: "github.com/kayushkin/multichat/internal/db"
+  - path: "github.com/kayushkin/llm-bridge-server/internal/messaging/db"
     output_path: "ts/db.ts"
     type_mappings:
       "time.Time": "string"
@@ -20,14 +22,14 @@ packages:
       - "auto_reactions.go"
       - "conversation_visibility.go"
       - "awaiting_reply.go"
-  - path: "github.com/kayushkin/multichat/internal/discordbridge"
+  - path: "github.com/kayushkin/llm-bridge-server/internal/messaging/discordbridge"
     output_path: "ts/discord_status.ts"
     type_mappings:
       "time.Time": "string"
     optional_type: "null"
     include_files:
       - "status.go"
-  - path: "github.com/kayushkin/multichat/internal/awaitingreply"
+  - path: "github.com/kayushkin/llm-bridge-server/internal/messaging/awaitingreply"
     output_path: "ts/awaiting_reply.ts"
     type_mappings:
       "time.Time": "string"
@@ -37,3 +39,8 @@ packages:
       - "types.go"
     frontmatter: |
       import type { AwaitingReplySettings } from './db'
+  - path: "github.com/kayushkin/llm-bridge-server/internal/messaging/googlemessagesweb"
+    output_path: "ts/google_messages_images.ts"
+    optional_type: "null"
+    include_files:
+      - "image_saving_types.go"

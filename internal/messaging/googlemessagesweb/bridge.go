@@ -21,16 +21,19 @@ type MatrixAPI interface {
 	SetRoomName(ctx context.Context, roomID, name string) error
 	SetBridgeState(ctx context.Context, roomID, conversationID, name string) error
 	InviteAndJoin(ctx context.Context, roomID, userID string) error
-	SendMessage(ctx context.Context, roomID, userID string, timestampMilliseconds int64, content map[string]any) (string, error)
+	SendMessage(ctx context.Context, roomID, userID string, timestampMilliseconds int64, content MessageContent) (string, error)
 	SendNotice(ctx context.Context, roomID, text string) error
 	UploadMedia(ctx context.Context, userID, filename, mimeType string, data []byte) (string, error)
 }
 
 // Message part kinds the extension sends.
 const (
-	PartKindText        = "text"
-	PartKindImage       = "image"
-	PartKindUnsupported = "unsupported"
+	PartKindText  = "text"
+	PartKindImage = "image"
+	// PartKindWithheldImage is an image the extension left on the page, since
+	// the conversation's images are not saved without the operator's approval.
+	PartKindWithheldImage = "withheld-image"
+	PartKindUnsupported   = "unsupported"
 )
 
 // PagePart is one part of a message as the page shows it.
@@ -190,11 +193,11 @@ func (b *Bridge) IngestMessages(ctx context.Context, conversationID, conversatio
 		if err != nil {
 			return result, err
 		}
-		eventIDs, err := b.postParts(ctx, conversation.RoomID, senderUserID, message)
+		eventIDs, withheld, err := b.postParts(ctx, conversation, senderUserID, message)
 		if err != nil {
 			return result, fmt.Errorf("post message %s: %w", message.MessageID, err)
 		}
-		if err := b.store.RecordMessage(message.MessageID, conversationID, strings.Join(eventIDs, ","), message.Outgoing, senderUserID, message.TimestampMilliseconds); err != nil {
+		if err := b.store.RecordMessage(message.MessageID, conversationID, strings.Join(eventIDs, ","), message.Outgoing, senderUserID, message.TimestampMilliseconds, withheld...); err != nil {
 			return result, err
 		}
 		result.Posted = append(result.Posted, message.MessageID)
@@ -308,51 +311,77 @@ func (b *Bridge) senderInRoom(ctx context.Context, conversation Conversation, me
 	return userID, nil
 }
 
-// postParts sends each part of a message as its own event and returns their ids.
-func (b *Bridge) postParts(ctx context.Context, roomID, senderUserID string, message PageMessage) ([]string, error) {
+// postParts sends each part of a message as its own event. It returns their
+// ids, and the images it withheld: when the conversation's images are not
+// saved, an image part becomes a notice, whether or not the extension sent its
+// bytes, so an extension that has not heard of the choice saves nothing either.
+func (b *Bridge) postParts(ctx context.Context, conversation Conversation, senderUserID string, message PageMessage) ([]string, []WithheldImage, error) {
 	if len(message.Parts) == 0 {
-		return nil, fmt.Errorf("message has no parts")
+		return nil, nil, fmt.Errorf("message has no parts")
+	}
+	savesImages, err := b.savesImages(conversation)
+	if err != nil {
+		return nil, nil, err
 	}
 	var eventIDs []string
+	var withheld []WithheldImage
 	for index, part := range message.Parts {
-		var content map[string]any
-		switch part.Kind {
-		case PartKindText:
-			content = map[string]any{"msgtype": "m.text", "body": part.Text}
-		case PartKindImage:
-			data, err := base64.StdEncoding.DecodeString(part.DataBase64)
-			if err != nil {
-				return nil, fmt.Errorf("part %d: image is not base64: %w", index, err)
-			}
-			if part.MimeType == "" {
-				return nil, fmt.Errorf("part %d: image has no mime_type", index)
-			}
-			if !strings.HasPrefix(part.MimeType, "image/") {
-				// The page's image address answered with something else, such as
-				// an HTML sign-in page (three such parts on 2026-10-22). Uploading
-				// it would post an image nobody can see; say what came instead.
-				log.Printf("message %s part %d: the image fetch returned %s (%d bytes), not an image", message.MessageID, index, part.MimeType, len(data))
-				content = map[string]any{"msgtype": "m.notice", "body": fmt.Sprintf("An image was here, but the bridge got %s instead of the picture.", part.MimeType)}
-				break
-			}
-			filename := message.MessageID + "-" + fmt.Sprint(index) + extensionForMimeType(part.MimeType)
-			uri, err := b.matrix.UploadMedia(ctx, senderUserID, filename, part.MimeType, data)
-			if err != nil {
-				return nil, fmt.Errorf("part %d: upload image: %w", index, err)
-			}
-			content = map[string]any{"msgtype": "m.image", "body": filename, "url": uri, "info": map[string]any{"mimetype": part.MimeType, "size": len(data)}}
-		case PartKindUnsupported:
-			content = map[string]any{"msgtype": "m.notice", "body": "This bridge cannot carry this part of the message yet: " + part.Description}
-		default:
-			return nil, fmt.Errorf("part %d: unknown kind %q", index, part.Kind)
+		withhold := part.Kind == PartKindWithheldImage || part.Kind == PartKindImage && !savesImages
+		var content MessageContent
+		if withhold {
+			content = noticeContent(WithheldImageNotice)
+		} else if content, err = b.partContent(ctx, senderUserID, message, index, part); err != nil {
+			return nil, nil, err
 		}
-		eventID, err := b.matrix.SendMessage(ctx, roomID, senderUserID, message.TimestampMilliseconds, content)
+		eventID, err := b.matrix.SendMessage(ctx, conversation.RoomID, senderUserID, message.TimestampMilliseconds, content)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		eventIDs = append(eventIDs, eventID)
+		if withhold {
+			withheld = append(withheld, WithheldImage{PartIndex: index, RoomID: conversation.RoomID, PlaceholderEventID: eventID})
+		}
 	}
-	return eventIDs, nil
+	return eventIDs, withheld, nil
+}
+
+// partContent is the Matrix content of one part. An image is uploaded to the
+// media store to make it.
+func (b *Bridge) partContent(ctx context.Context, senderUserID string, message PageMessage, index int, part PagePart) (MessageContent, error) {
+	switch part.Kind {
+	case PartKindText:
+		return textContent(part.Text), nil
+	case PartKindImage:
+		data, err := base64.StdEncoding.DecodeString(part.DataBase64)
+		if err != nil {
+			return MessageContent{}, fmt.Errorf("part %d: image is not base64: %w", index, err)
+		}
+		if part.MimeType == "" {
+			return MessageContent{}, fmt.Errorf("part %d: image has no mime_type", index)
+		}
+		if !strings.HasPrefix(part.MimeType, "image/") {
+			// The page's image address answered with something else, such as
+			// an HTML sign-in page (three such parts on 2026-10-22). Uploading
+			// it would post an image nobody can see; say what came instead.
+			log.Printf("message %s part %d: the image fetch returned %s (%d bytes), not an image", message.MessageID, index, part.MimeType, len(data))
+			return noticeContent(fmt.Sprintf("An image was here, but the bridge got %s instead of the picture.", part.MimeType)), nil
+		}
+		return b.uploadImage(ctx, senderUserID, message.MessageID, index, part.MimeType, data)
+	case PartKindUnsupported:
+		return noticeContent("This bridge cannot carry this part of the message yet: " + part.Description), nil
+	}
+	return MessageContent{}, fmt.Errorf("part %d: unknown kind %q", index, part.Kind)
+}
+
+// uploadImage saves an image to the media store and returns the content of
+// the message that shows it.
+func (b *Bridge) uploadImage(ctx context.Context, senderUserID, messageID string, partIndex int, mimeType string, data []byte) (MessageContent, error) {
+	filename := messageID + "-" + fmt.Sprint(partIndex) + extensionForMimeType(mimeType)
+	uri, err := b.matrix.UploadMedia(ctx, senderUserID, filename, mimeType, data)
+	if err != nil {
+		return MessageContent{}, fmt.Errorf("part %d: upload image: %w", partIndex, err)
+	}
+	return MessageContent{MessageType: "m.image", Body: filename, URL: uri, Info: &MediaInfo{MimeType: mimeType, Size: len(data)}}, nil
 }
 
 func extensionForMimeType(mimeType string) string {
