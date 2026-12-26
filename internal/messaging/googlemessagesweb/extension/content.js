@@ -32,9 +32,22 @@ const EMPTY_READ_ATTEMPTS = 3;
 // How many times one read may ask the page for older messages, about 25 at a
 // time, to reach the last one the server has or a picture it wants.
 const OLDER_LOADS_PER_READ = 200;
+// A load of older messages can stall (2026-12-26: one gave nothing in 15
+// seconds, and the same scroll worked a minute later), so it is asked for this
+// many times before the page is taken to have no older ones.
+const ATTEMPTS_PER_OLDER_LOAD = 3;
+// A conversation whose missed messages cannot be reached is tried on this many
+// passes before what the page does show is posted with a gap before it.
+const CATCH_UP_ATTEMPTS = 3;
 
 const readSignatureByConversation = new Map();
 const emptyReadAttemptsByConversation = new Map();
+const catchUpAttemptsByConversation = new Map();
+// The page lists only its newest conversations, about 29. After a long absence
+// ones further down hold missed messages too, so the list is made longer for as
+// long as the conversations it last showed had something new.
+let listReachesBackFarEnough = false;
+let postedSinceListGrew = 0;
 let reportedNamesSignature = '';
 let busy = false;
 let passWanted = null;
@@ -255,15 +268,29 @@ async function openConversation(item) {
   return Boolean(opened);
 }
 
-// messagesScroller is the element that scrolls the open conversation.
-function messagesScroller() {
-  let element = document.querySelector('[data-e2e-messages-list-content]');
+function scrollingAncestorOf(element) {
   while (element) {
     const overflow = getComputedStyle(element).overflowY;
     if ((overflow === 'auto' || overflow === 'scroll') && element.scrollHeight > element.clientHeight) return element;
     element = element.parentElement;
   }
   return null;
+}
+
+// messagesScroller is the element that scrolls the open conversation.
+function messagesScroller() {
+  return scrollingAncestorOf(document.querySelector('[data-e2e-messages-list-content]'));
+}
+
+// listOlderConversations scrolls the conversation list to its end and waits for
+// the page to list more. False means none came.
+async function listOlderConversations() {
+  const scroller = scrollingAncestorOf(document.querySelector('a[data-e2e-conversation]'));
+  if (!scroller) return false;
+  const listed = conversationListItems().length;
+  scroller.scrollTop = scroller.scrollHeight;
+  scroller.dispatchEvent(new Event('scroll'));
+  return Boolean(await waitFor(() => conversationListItems().length > listed, OPEN_TIMEOUT_MILLISECONDS));
 }
 
 function scrollMessagesTo(end) {
@@ -285,10 +312,20 @@ function oldestShownMessageID() {
 // to put older ones before it. False means none came.
 async function loadOlderMessages() {
   const oldestBefore = oldestShownMessageID();
-  if (!scrollMessagesTo('oldest')) return false;
-  if (!(await waitFor(() => oldestShownMessageID() !== oldestBefore, OPEN_TIMEOUT_MILLISECONDS))) return false;
-  await waitForQuiet(document.querySelector('[data-e2e-messages-list-content]'), OPEN_TIMEOUT_MILLISECONDS);
-  return true;
+  for (let attempt = 0; attempt < ATTEMPTS_PER_OLDER_LOAD; attempt++) {
+    // Already at the oldest message, a scroll there moves nothing and asks for
+    // nothing, so a second attempt leaves it first.
+    if (attempt > 0) {
+      scrollMessagesTo('newest');
+      await waitForQuiet(document.querySelector('[data-e2e-messages-list-content]'), OPEN_TIMEOUT_MILLISECONDS);
+    }
+    if (!scrollMessagesTo('oldest')) return false;
+    if (await waitFor(() => oldestShownMessageID() !== oldestBefore, OPEN_TIMEOUT_MILLISECONDS)) {
+      await waitForQuiet(document.querySelector('[data-e2e-messages-list-content]'), OPEN_TIMEOUT_MILLISECONDS);
+      return true;
+    }
+  }
+  return false;
 }
 
 // joinReadings puts a later reading of the open conversation together with
@@ -300,6 +337,10 @@ function joinReadings(kept, reading) {
   if (firstKept === -1) return [...reading, ...kept];
   return [...reading.slice(0, firstKept), ...kept, ...reading.slice(firstKept).filter((message) => !keptIDs.has(message.message_id))];
 }
+
+// CatchUpIncomplete says a conversation's missed messages were not all reached,
+// so nothing of it may be posted yet: the newest ones alone would hide the gap.
+class CatchUpIncomplete extends Error {}
 
 // readSinceLastKnown reads the open conversation back to the newest message the
 // server has. When it has some of the conversation but none of what the page
@@ -320,7 +361,16 @@ async function readSinceLastKnown(conversationID, conversationName) {
     scrollMessagesTo('newest');
     report('info', `${conversationID} (${conversationName}): loaded older messages ${loads} times to catch up`);
   }
-  if (missedSome()) report('error', `${conversationID} (${conversationName}): none of the ${messages.length} messages the page gave is one the server has; older ones than these were missed`);
+  if (missedSome()) {
+    const attempts = (catchUpAttemptsByConversation.get(conversationID) || 0) + 1;
+    const what = `${conversationID} (${conversationName}): none of the ${messages.length} messages the page gave is one the server has`;
+    if (attempts < CATCH_UP_ATTEMPTS) {
+      catchUpAttemptsByConversation.set(conversationID, attempts);
+      throw new CatchUpIncomplete(`${what}; posting none of them yet, trying again next pass (${attempts} of ${CATCH_UP_ATTEMPTS})`);
+    }
+    report('error', `${what} on ${CATCH_UP_ATTEMPTS} passes; posting them, and older ones than these were missed`);
+  }
+  catchUpAttemptsByConversation.delete(conversationID);
   // The oldest load can reach past where the server's record of the
   // conversation begins; posting those now would put them after newer ones.
   const known = new Set(messages.map((message) => message.message_id));
@@ -380,13 +430,16 @@ async function saveApprovedImage(image, items) {
   }
 }
 
+// readChangedConversations answers whether it got through every changed
+// conversation on the list; false means another pass goes on with the rest.
 async function readChangedConversations(items) {
   let read = 0;
+  let finished = true;
   for (const item of items) {
     if (read >= CONVERSATIONS_READ_PER_TICK) {
       // More changed than one pass reads: go on at once, not at the next tick.
       wantPass();
-      break;
+      return false;
     }
     if (readSignatureByConversation.get(item.conversationID) === item.signature) continue;
     read++;
@@ -416,12 +469,35 @@ async function readChangedConversations(items) {
     }
     emptyReadAttemptsByConversation.delete(item.conversationID);
     await waitForQuiet(document.querySelector('[data-e2e-messages-list-content]'), OPEN_TIMEOUT_MILLISECONDS);
-    const posted = await sendUnknownMessages(item.conversationID, item.name);
+    let posted;
+    try {
+      posted = await sendUnknownMessages(item.conversationID, item.name);
+    } catch (error) {
+      if (!(error instanceof CatchUpIncomplete)) throw error;
+      report('error', error.message);
+      finished = false;
+      continue;
+    }
+    postedSinceListGrew += posted;
     // Reading it marked it read, which changes its entry once more; take the
     // entry as read now so that change opens nothing.
     readSignatureByConversation.set(item.conversationID, listEntrySignature(item.name, item.snippet, false));
     if (posted > 0) console.log('[gmessages bridge]', `${item.name}: sent ${posted} new messages`);
   }
+  return finished;
+}
+
+// reachFurtherDownTheList makes the list longer once everything on it is read,
+// and asks for a pass over what that showed.
+async function reachFurtherDownTheList() {
+  if (listReachesBackFarEnough || conversationListItems().length === 0) return;
+  if (postedSinceListGrew > 0 && await listOlderConversations()) {
+    postedSinceListGrew = 0;
+    report('info', `listed older conversations to catch up; ${conversationListItems().length} are listed now`);
+    wantPass();
+    return;
+  }
+  listReachesBackFarEnough = true;
 }
 
 // --- Sending the operator's replies ----------------------------------------
@@ -496,7 +572,14 @@ async function sendOutboxItem(item, items) {
   if (!(await openConversation(listItem))) return finish('failed', '', 'the conversation did not open');
   // Anything new in the conversation goes to the server first, so the reply
   // is the only new outgoing message after Send.
-  await sendUnknownMessages(listItem.conversationID, listItem.name);
+  try {
+    await sendUnknownMessages(listItem.conversationID, listItem.name);
+  } catch (error) {
+    if (!(error instanceof CatchUpIncomplete)) throw error;
+    // Sent now, the reply would read as the newest known message and hide the
+    // ones still missing before it.
+    return finish('failed', '', `not typed: messages missed earlier in this conversation are still being fetched, so send it again in a few minutes (${error.message})`);
+  }
   let box;
   try {
     box = messageBox();
@@ -578,8 +661,9 @@ async function pass(withOutbox) {
     }
   }
   await reportConversationNames();
-  await readChangedConversations(conversationListItems());
+  const finished = await readChangedConversations(conversationListItems());
   await returnToConversationList();
+  if (finished) await reachFurtherDownTheList();
 }
 
 // wantPass runs a pass now, or right after the one running, never two at once.
