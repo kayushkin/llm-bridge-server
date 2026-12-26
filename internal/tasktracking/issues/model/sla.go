@@ -746,8 +746,8 @@ type SLAPreview struct {
 // ============================ Reports ============================
 
 // DefaultPageLimit and MaximumPageLimit bound one page of every list the
-// issues routes answer a page at a time: a report's rows, export jobs, and
-// routing decisions, holds and ended duty claims.
+// issues routes answer a page at a time: a report's rows, routing
+// decisions, holds and ended duty claims.
 const (
 	DefaultPageLimit = 50
 	MaximumPageLimit = 200
@@ -762,9 +762,9 @@ const (
 	// no opened_from.
 	DefaultSLAReportWindowDays = 30
 	// MaximumSLAReportTickets is the most tickets one report totals. A
-	// window holding more is refused, and an export is the way to read it.
+	// window holding more is refused, and the export is the way to read it.
 	MaximumSLAReportTickets = 2000
-	// MaximumSLAExportTickets is the most tickets one export holds.
+	// MaximumSLAExportTickets is the most tickets one export writes.
 	MaximumSLAExportTickets = 20000
 )
 
@@ -819,7 +819,7 @@ type SLAReport struct {
 
 // ============================ Exports ============================
 
-// SLAExportFormat is what an export's content is written as.
+// SLAExportFormat is what GET /boards/{id}/sla/export writes a report as.
 type SLAExportFormat string
 
 const (
@@ -829,67 +829,6 @@ const (
 
 // SLAExportFormats is the vocabulary.
 var SLAExportFormats = []SLAExportFormat{SLAExportFormatCSV, SLAExportFormatJSON}
-
-// SLAExportState is where an export job stands.
-type SLAExportState string
-
-const (
-	SLAExportQueued    SLAExportState = "queued"
-	SLAExportRunning   SLAExportState = "running"
-	SLAExportCompleted SLAExportState = "completed"
-	SLAExportFailed    SLAExportState = "failed"
-)
-
-// SLAExportStates is the vocabulary.
-var SLAExportStates = []SLAExportState{SLAExportQueued, SLAExportRunning, SLAExportCompleted, SLAExportFailed}
-
-// SLAExportErrorCode is why an export failed.
-type SLAExportErrorCode string
-
-const (
-	// SLAExportRefusedAuthority — when the rows were collected, the person
-	// who asked could no longer view the board.
-	SLAExportRefusedAuthority SLAExportErrorCode = "refused_authority"
-	// SLAExportAuthorityUnknown — who may view the board could not be read,
-	// so nothing was collected.
-	SLAExportAuthorityUnknown SLAExportErrorCode = "authority_unknown"
-	// SLAExportTooManyTickets — the window holds more tickets than one
-	// export takes.
-	SLAExportTooManyTickets SLAExportErrorCode = "too_many_tickets"
-	// SLAExportSourceUnavailable — an owner the rows are read from could not
-	// answer; its error is in the detail as given.
-	SLAExportSourceUnavailable SLAExportErrorCode = "source_unavailable"
-	// SLAExportSwitchedOff — the server's SLA switch was off when the rows
-	// were to be collected.
-	SLAExportSwitchedOff SLAExportErrorCode = "sla_off"
-	// SLAExportInterrupted — the job did not finish in the time allowed,
-	// which is what a server restart mid-export looks like. Ask again.
-	SLAExportInterrupted SLAExportErrorCode = "interrupted"
-)
-
-// SLAExportErrorCodes is the vocabulary.
-var SLAExportErrorCodes = []SLAExportErrorCode{
-	SLAExportRefusedAuthority, SLAExportAuthorityUnknown, SLAExportTooManyTickets,
-	SLAExportSourceUnavailable, SLAExportSwitchedOff, SLAExportInterrupted,
-}
-
-// MaximumSLAExportRunSeconds is how long an export may take. One still
-// unfinished after that reads as failed, interrupted.
-const MaximumSLAExportRunSeconds = 15 * 60
-
-// CreateSLAExportRequest is POST /boards/{id}/sla/exports.
-type CreateSLAExportRequest struct {
-	OpenedFrom time.Time       `json:"opened_from"`
-	OpenedTo   time.Time       `json:"opened_to"`
-	Format     SLAExportFormat `json:"format"`
-}
-
-func (r *CreateSLAExportRequest) Validate() error {
-	if !knownRoutingValue(r.Format, SLAExportFormats) {
-		return fmt.Errorf("format %q is not one of %v", boundedtext.Value(string(r.Format)), SLAExportFormats)
-	}
-	return ValidateSLAWindow(r.OpenedFrom, r.OpenedTo)
-}
 
 // ValidateSLAWindow holds a window of opening times to its bounds.
 func ValidateSLAWindow(from, to time.Time) error {
@@ -903,30 +842,6 @@ func ValidateSLAWindow(from, to time.Time) error {
 		return fmt.Errorf("the window from opened_from to opened_to is at most %d days", MaximumSLAWindowDays)
 	}
 	return nil
-}
-
-// SLAExport is one export job: who asked, for what, how it went, and what
-// its content was computed from. The content itself is read from
-// GET /sla-exports/{id}/content.
-type SLAExport struct {
-	ID          string          `json:"id"`
-	BoardID     string          `json:"board_id"`
-	RequestedBy string          `json:"requested_by"`
-	Window      SLAWindow       `json:"window"`
-	Format      SLAExportFormat `json:"format"`
-	State       SLAExportState  `json:"state"`
-	// ErrorCode and ErrorDetail are set only in state failed.
-	ErrorCode   SLAExportErrorCode `json:"error_code,omitempty"`
-	ErrorDetail string             `json:"error_detail,omitempty"`
-	CreatedAt   time.Time          `json:"created_at"`
-	StartedAt   *time.Time         `json:"started_at,omitempty"`
-	FinishedAt  *time.Time         `json:"finished_at,omitempty"`
-	// Provenance, TicketCount, ContentBytes and ContentSHA256 are set only
-	// in state completed.
-	Provenance    *SLAReportProvenance `json:"provenance,omitempty"`
-	TicketCount   int                  `json:"ticket_count"`
-	ContentBytes  int64                `json:"content_bytes"`
-	ContentSHA256 string               `json:"content_sha256,omitempty"`
 }
 
 // ============================ Vocabulary ============================
@@ -946,8 +861,6 @@ type SLAVocabulary struct {
 	EvidenceGapKinds        []SLAEvidenceGapKind   `json:"evidence_gap_kinds"`
 	NoteVisibilities        []NoteVisibility       `json:"note_visibilities"`
 	ExportFormats           []SLAExportFormat      `json:"export_formats"`
-	ExportStates            []SLAExportState       `json:"export_states"`
-	ExportErrorCodes        []SLAExportErrorCode   `json:"export_error_codes"`
 	MaximumHolidays         int                    `json:"maximum_holidays"`
 	MaximumTargets          int                    `json:"maximum_targets"`
 	MaximumTargetSeconds    int64                  `json:"maximum_target_seconds"`
@@ -957,7 +870,6 @@ type SLAVocabulary struct {
 	MaximumReportPageLimit  int                    `json:"maximum_report_page_limit"`
 	MaximumReportTickets    int                    `json:"maximum_report_tickets"`
 	MaximumExportTickets    int                    `json:"maximum_export_tickets"`
-	MaximumExportRunSeconds int                    `json:"maximum_export_run_seconds"`
 }
 
 // TheSLAVocabulary is the vocabulary as served.
@@ -967,11 +879,9 @@ func TheSLAVocabulary() SLAVocabulary {
 		ReopenRules: SLAReopenRules, MilestoneKinds: SLAMilestoneKinds, MilestoneStates: SLAMilestoneStates,
 		NoTargetReasons: SLANoTargetReasons, NotGovernedReasons: SLANotGovernedReasons, PauseReasons: SLAPauseReasons,
 		StartEvidenceKinds: SLAStartEvidenceKinds, EvidenceGapKinds: SLAEvidenceGapKinds, NoteVisibilities: NoteVisibilities,
-		ExportFormats: SLAExportFormats, ExportStates: SLAExportStates, ExportErrorCodes: SLAExportErrorCodes,
-		MaximumHolidays: MaxHolidays, MaximumTargets: MaximumSLATargets, MaximumTargetSeconds: MaximumSLATargetSeconds,
+		ExportFormats: SLAExportFormats, MaximumHolidays: MaxHolidays, MaximumTargets: MaximumSLATargets, MaximumTargetSeconds: MaximumSLATargetSeconds,
 		MaximumWindowDays: MaximumSLAWindowDays, DefaultReportWindowDays: DefaultSLAReportWindowDays,
 		DefaultReportPageLimit: DefaultPageLimit, MaximumReportPageLimit: MaximumPageLimit,
 		MaximumReportTickets: MaximumSLAReportTickets, MaximumExportTickets: MaximumSLAExportTickets,
-		MaximumExportRunSeconds: MaximumSLAExportRunSeconds,
 	}
 }

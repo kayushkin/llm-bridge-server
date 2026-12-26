@@ -1,14 +1,11 @@
 package api
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -29,10 +26,6 @@ import (
 // every answer is worked out at the read from the ticket, the card's events,
 // the card's priority and the publication that governs it. The README's
 // "Contractual SLA" says what each answer means.
-
-// WaitForSLAExports returns when every export job this process started has
-// ended. A test calls it instead of polling.
-func (a *API) WaitForSLAExports() { a.slaExportsInFlight.Wait() }
 
 // slaSourceError marks a failure of an owner the SLA reads from that is not
 // this store's own database: the card content. Its message is the owner's.
@@ -350,111 +343,16 @@ func (a *API) slaReportOfWindow(boardID string, window model.SLAWindow, maximumT
 	return &report, nil
 }
 
-// ============================ Exports ============================
+// ============================ The export ============================
 
-// startSLAExport runs an export job in this process, apart from the request
-// that asked for it.
-func (a *API) startSLAExport(exportID string) {
-	a.slaExportsInFlight.Add(1)
-	go func() {
-		defer a.slaExportsInFlight.Done()
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				log.Printf("[issues-sla] ERROR export %s panicked: %v", exportID, recovered)
-				a.failSLAExport(exportID, slaExportFailure{model.SLAExportSourceUnavailable, fmt.Sprintf("the export stopped on a fault in this server: %v", recovered)})
-			}
-		}()
-		a.runSLAExport(exportID)
-	}()
-}
-
-// slaExportFailure is why a job ended without content.
-type slaExportFailure struct {
-	code   model.SLAExportErrorCode
-	detail string
-}
-
-func (a *API) failSLAExport(exportID string, failure slaExportFailure) {
-	if _, _, err := a.store.FailSLAExport(exportID, failure.code, failure.detail); err != nil {
-		log.Printf("[issues-sla] ERROR export %s failed (%s: %s) and that could not be recorded: %v", exportID, failure.code, failure.detail, err)
-	}
-}
-
-// runSLAExport starts one queued job and collects it. Every way it can end
-// is written to the job.
-func (a *API) runSLAExport(exportID string) {
-	export, started, err := a.store.StartSLAExport(exportID)
-	if err != nil {
-		log.Printf("[issues-sla] ERROR export %s could not be started: %v", exportID, err)
-		return
-	}
-	if !started {
-		return
-	}
-	if failure := a.collectSLAExport(export); failure != nil {
-		a.failSLAExport(exportID, *failure)
-	}
-}
-
-// collectSLAExport stores a started job's content, or says why it could not.
-// Who may view the board is asked now, not when the job was accepted: a grant
-// taken away in between takes the export with it.
-func (a *API) collectSLAExport(export *model.SLAExport) *slaExportFailure {
-	if !a.sla.on() {
-		return &slaExportFailure{model.SLAExportSwitchedOff, "contractual SLA was switched off on this server before the rows were collected"}
-	}
-	if _, err := a.store.GetBoard(export.BoardID); err != nil {
-		return &slaExportFailure{model.SLAExportSourceUnavailable, fmt.Sprintf("reading board %s: %v", export.BoardID, err)}
-	}
-	access, administrator, refusal := a.boardAccessOfPrincipal(export.RequestedBy)
-	switch {
-	case refusal != nil && refusal.Status == http.StatusBadGateway:
-		return &slaExportFailure{model.SLAExportAuthorityUnknown, refusal.Message}
-	case refusal != nil:
-		return &slaExportFailure{model.SLAExportRefusedAuthority, refusal.Message}
-	case !administrator && access.LevelOn(export.BoardID) < BoardAccessView:
-		return &slaExportFailure{model.SLAExportRefusedAuthority, fmt.Sprintf("%s may not view board %s", export.RequestedBy, export.BoardID)}
-	}
-	report, err := a.slaReportOfWindow(export.BoardID, export.Window, model.MaximumSLAExportTickets, a.clock().UTC())
-	var tooLarge *errSLAWindowTooLarge
-	switch {
-	case errors.As(err, &tooLarge):
-		return &slaExportFailure{model.SLAExportTooManyTickets, err.Error()}
-	case err != nil:
-		return &slaExportFailure{model.SLAExportSourceUnavailable, err.Error()}
-	}
-	content, err := slaExportContentOf(export.Format, report)
-	if err != nil {
-		return &slaExportFailure{model.SLAExportSourceUnavailable, "writing the content: " + err.Error()}
-	}
-	digest := sha256.Sum256(content)
-	if _, _, err := a.store.CompleteSLAExport(export.ID, report.Provenance, len(report.Tickets), content, hex.EncodeToString(digest[:])); err != nil {
-		return &slaExportFailure{model.SLAExportSourceUnavailable, "storing the content: " + err.Error()}
-	}
-	return nil
-}
-
-// slaExportAsRead is a job as a reader sees it now. One still unfinished
-// past the time a job may take did not survive whatever ran it, and is
-// failed by the read that finds it so.
-func (a *API) slaExportAsRead(export *model.SLAExport) (*model.SLAExport, error) {
-	unfinished := export.State == model.SLAExportQueued || export.State == model.SLAExportRunning
-	if !unfinished || a.clock().Sub(export.CreatedAt) <= model.MaximumSLAExportRunSeconds*time.Second {
-		return export, nil
-	}
-	failed, _, err := a.store.FailSLAExport(export.ID, model.SLAExportInterrupted,
-		fmt.Sprintf("the export did not finish within %d seconds; ask for it again", model.MaximumSLAExportRunSeconds))
-	return failed, err
-}
-
-func slaExportContentOf(format model.SLAExportFormat, report *model.SLAReport) ([]byte, error) {
-	switch format {
-	case model.SLAExportFormatJSON:
-		return json.Marshal(report)
-	case model.SLAExportFormatCSV:
-		return slaReportAsCSV(report)
-	}
-	return nil, fmt.Errorf("format %q is not one an export is written as", format)
+// slaExportWriters writes a report as each format of the export: the
+// Content-Type it is answered as, and the writer.
+var slaExportWriters = map[model.SLAExportFormat]struct {
+	contentType string
+	write       func(io.Writer, *model.SLAReport) error
+}{
+	model.SLAExportFormatCSV:  {"text/csv; charset=utf-8", writeSLAReportAsCSV},
+	model.SLAExportFormatJSON: {"application/json", func(to io.Writer, report *model.SLAReport) error { return json.NewEncoder(to).Encode(report) }},
 }
 
 // slaCSVColumn is one column of an export written as CSV: its header and how
@@ -577,24 +475,24 @@ var slaExportCSVColumns = []slaCSVColumn{
 	{"operational_over_budget", operationalCell(func(o model.SLAOperationalTiming) string { return csvOptional(o.OverBudget, strconv.FormatBool) })},
 }
 
-func slaReportAsCSV(report *model.SLAReport) ([]byte, error) {
-	var buffer bytes.Buffer
-	writer := csv.NewWriter(&buffer)
+// writeSLAReportAsCSV writes a row of headers, then one row per ticket.
+func writeSLAReportAsCSV(to io.Writer, report *model.SLAReport) error {
+	writer := csv.NewWriter(to)
 	record := make([]string, len(slaExportCSVColumns))
 	for index, column := range slaExportCSVColumns {
 		record[index] = column.header
 	}
 	if err := writer.Write(record); err != nil {
-		return nil, err
+		return err
 	}
 	for _, ticket := range report.Tickets {
 		for index, column := range slaExportCSVColumns {
 			record[index] = column.cell(ticket)
 		}
 		if err := writer.Write(record); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	writer.Flush()
-	return buffer.Bytes(), writer.Error()
+	return writer.Error()
 }

@@ -245,7 +245,7 @@ until a person publishes a revision on it.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/sla-vocabulary` | Every value the records below can carry: weekdays, reopen rules, milestone kinds and states, no-target and not-governed reasons, pause reasons, start evidence, evidence gaps, export formats, states and error codes, and every bound. Open to any signed-in caller |
+| `GET` | `/sla-vocabulary` | Every value the records below can carry: weekdays, reopen rules, milestone kinds and states, no-target and not-governed reasons, pause reasons, start evidence, evidence gaps, export formats, and every bound. Open to any signed-in caller |
 | `GET` | `/boards/{id}/sla` | `{"board_id","enabled","policy","governs_new_tickets"}`: the policy with its `published_revision` and `last_publication`. Answers with the switch off, which is how a client learns it is off. `ETag: "sla-publication-<sequence>"`. `can_view` |
 | `GET` | `/boards/{id}/sla/revisions` | Every revision, newest first. `can_view` |
 | `POST` | `/boards/{id}/sla/revisions` | `{"definition":{…},"note":…}`. Writes the next revision and publishes nothing. 400 names what the definition leaves unstated. `can_administer` |
@@ -255,10 +255,7 @@ until a person publishes a revision on it.
 | `GET` | `/boards/{id}/sla/publications` | Every publication and withdrawal, newest first: the policy's history. `can_view` |
 | `POST` | `/boards/{id}/sla/preview` | `{"revision":N \| "definition":{…}, "starts_at":…}`: the deadline each priority would get for a clock starting then, with nothing paused. Stores nothing. `can_administer` |
 | `GET` | `/boards/{id}/sla/report` | `?opened_from=&opened_to=` (RFC 3339; default the last 30 days; at most 366 days) `&limit=` (1–200, default 50) `&offset=`. `provenance`, `totals` of the whole window, and one page of `tickets`, newest opened first. 422 `sla_report_too_large` over 2000 tickets. `can_view` |
-| `GET` | `/boards/{id}/sla/exports` | The caller's own export jobs on the board, newest first (`?limit=`, 1–200). The internal service and an administrator see everyone's. `can_view` |
-| `POST` | `/boards/{id}/sla/exports` | `{"opened_from":…,"opened_to":…,"format":"csv"\|"json"}`. **202** with the job, `queued`, and `Location: /sla-exports/{id}`. The internal service is 403 `principal_required`. `can_view` |
-| `GET` | `/sla-exports/{id}` | The job (`sla_export_000001`): state, error, provenance, ticket count, size and SHA-256. Only to the person who asked, while they may still view the board; anyone else gets the 404 of a job that is not there |
-| `GET` | `/sla-exports/{id}/content` | The content, as `text/csv` or `application/json`, with `ETag: "sha256-<hex>"`. The same rule, checked again at each download. 409 `sla_export_not_completed` for a job with none |
+| `GET` | `/boards/{id}/sla/export` | `?format=csv\|json` (required) and the report's `opened_from`, `opened_to` and defaults. Every row of the window as a file to download, worked out while the request waits: `text/csv`, one row per ticket, or `application/json`, the report with every row. `Content-Disposition: attachment; filename=sla-report-<board>-<from>-<to>.<format>`. 422 `sla_report_too_large` over 20000 tickets. `can_view` |
 | `GET` | `/cards/{id}/sla` | `{"card_id","as_of","boards":[…]}`: how the ticket stands on each board it sits on that the caller may view; `?board_id=` for one. 404 `not_a_ticket_on_a_board` for a card that is no ticket. `can_view` |
 
 ### Classification learning and support intelligence routes
@@ -1456,7 +1453,7 @@ Limits, each a consequence of reading only what was recorded:
 - **A card on two boards** has one standing per board, each from that board's
   policy and that board's columns.
 
-#### Reports and exports
+#### Reports and the export
 
 `GET /boards/{id}/sla/report` reads the tickets the board opened in a window
 and answers `provenance` (the board, `as_of`, the window, the policy, the
@@ -1464,31 +1461,17 @@ revisions that governed at least one ticket, `events_recorded_through`),
 `totals` of the whole window (tickets, governed, not governed, each milestone
 by state, reopened, with evidence gaps), and one page of rows. A row is ids,
 states, times and counts: never a card's title or body, a name or an address.
-A window of more than 2000 tickets is refused, and an export takes it.
+A window of more than 2000 tickets is refused, and the export takes it.
 
-An **export** is the same answer for up to 20000 tickets, collected apart from
-the request. `POST /boards/{id}/sla/exports` records the job and answers 202;
-`GET /sla-exports/{id}` says how it went (`queued`, `running`, `completed`,
-`failed` with `error_code` and `error_detail`), with what its content was
-computed from and its SHA-256; `GET /sla-exports/{id}/content` is the CSV or
-JSON. JSON content is the report's own shape with every row.
-
-- **Authority is the requester's, read three times.** The gate checks
-  `can_view` when the job is asked for. The job checks it again when it
-  collects the rows: a grant taken away in between fails the job
-  `refused_authority`, and one that cannot be read fails it
-  `authority_unknown`, with nothing collected. And each read of the job or its
-  content checks it again, so a finished export is not handed over after its
-  requester can no longer view the board.
-- **Only the requester reads it.** Another person, whatever they hold on the
-  board, gets the 404 of a job that does not exist, and does not see it
-  listed. The internal service and an administrator are not narrowed.
-- **An owner that cannot answer fails the job** `source_unavailable`, with the
-  owner's error as given. `too_many_tickets` and `sla_off` are the other two
-  ways a collection ends without content.
-- **A job runs in the process that accepted it.** One still unfinished 15
-  minutes after it was asked for, which is what a restart mid-export leaves,
-  reads as `failed`, `interrupted`; ask again. No job is retried by itself.
+The **export**, `GET /boards/{id}/sla/export?format=csv|json`, is the same
+answer for up to 20000 tickets as a file: the CSV has one row per ticket, the
+JSON is the report's own shape with every row and no next page. It is worked
+out while the request waits, as the report is, so it is held to `can_view` as
+that stands at the download, an owner that cannot answer is the same 502
+`sla_source_unavailable`, and nothing is stored. Until 2026-12-25 an export
+was a job a person asked for and downloaded later (`/sla-exports/{id}`);
+migration 0008 drops its table, and stops the start if the table holds a
+row.
 
 ### Classification learning and support intelligence
 

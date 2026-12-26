@@ -130,9 +130,9 @@ func (a *API) routes() http.Handler {
 	handle("POST /boards/{board}/routing/holds/{hold}/cancel", onBoard(administer), routing(a.cancelBoardRoutingHold))
 
 	// The policy, a report and how tickets stand: can_view, as the tickets
-	// themselves are. Asking for an export is asking for what the report
-	// holds, so it is can_view too. Writing a revision, publishing,
-	// withdrawing and previewing: can_administer.
+	// themselves are. The export is the report as a file, so it is can_view
+	// too. Writing a revision, publishing, withdrawing and previewing:
+	// can_administer.
 	handle("GET /boards/{board}/sla", onBoard(view), a.requiringBoard(a.boardSLA))
 	handle("GET /boards/{board}/sla/revisions", onBoard(view), sla(a.listSLARevisions))
 	handle("POST /boards/{board}/sla/revisions", onBoard(administer), sla(a.createSLARevision))
@@ -142,8 +142,7 @@ func (a *API) routes() http.Handler {
 	handle("GET /boards/{board}/sla/publications", onBoard(view), sla(a.boardSLAPublications))
 	handle("POST /boards/{board}/sla/preview", onBoard(administer), sla(a.previewBoardSLA))
 	handle("GET /boards/{board}/sla/report", onBoard(view), sla(a.boardSLAReport))
-	handle("GET /boards/{board}/sla/exports", onBoard(view), sla(a.listSLAExports))
-	handle("POST /boards/{board}/sla/exports", onBoard(view), sla(a.createSLAExport))
+	handle("GET /boards/{board}/sla/export", onBoard(view), sla(a.boardSLAExport))
 
 	columnOf := a.boardOfRecord("column", "", func(id string) (string, error) {
 		column, err := a.store.GetColumn(id)
@@ -216,18 +215,6 @@ func (a *API) routes() http.Handler {
 		return decision.BoardID, nil
 	})
 	handle("GET /routing-decisions/{decision}", routingDecisionOf(edit), a.requiringSupportRouting(a.routingDecisionByID))
-	// Whoever may view the board now: an export made while its requester could
-	// see the board is not handed over after they no longer can. The handler
-	// then holds a person to their own exports.
-	slaExportOf := a.boardOfRecord("export", "an SLA export", func(id string) (string, error) {
-		export, err := a.store.GetSLAExport(id)
-		if err != nil {
-			return "", err
-		}
-		return export.BoardID, nil
-	})
-	handle("GET /sla-exports/{export}", slaExportOf(view), a.requiringSLA(a.slaExport))
-	handle("GET /sla-exports/{export}/content", slaExportOf(view), a.requiringSLA(a.slaExportContent))
 	messageTriggerOf := a.boardOfRecord("trigger", "a message trigger", func(id string) (string, error) {
 		trigger, err := a.store.GetMessageTrigger(id)
 		if err != nil {

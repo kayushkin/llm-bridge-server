@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -200,14 +201,30 @@ func slaReportWindow(r *http.Request, asOf time.Time) (model.SLAWindow, error) {
 	return window, model.ValidateSLAWindow(window.From, window.To)
 }
 
-func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
-	boardID := r.PathValue("board")
+// windowedSLAReport reads the report of the request's window, at most
+// maximumTickets tickets, or answers why it cannot. tooLargeAdvice ends the
+// 422 a window holding more is answered.
+func (a *API) windowedSLAReport(w http.ResponseWriter, r *http.Request, maximumTickets int, tooLargeAdvice string) (*model.SLAReport, bool) {
 	asOf := a.clock().UTC()
 	window, err := slaReportWindow(r, asOf)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, false
 	}
+	report, err := a.slaReportOfWindow(r.PathValue("board"), window, maximumTickets, asOf)
+	var tooLarge *errSLAWindowTooLarge
+	switch {
+	case errors.As(err, &tooLarge):
+		writeCoded(w, http.StatusUnprocessableEntity, "sla_report_too_large", err.Error()+tooLargeAdvice)
+		return nil, false
+	case err != nil:
+		writeSLAReadError(w, err)
+		return nil, false
+	}
+	return report, true
+}
+
+func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
 	limit, ok := pageLimit(w, r)
 	if !ok {
 		return
@@ -217,15 +234,9 @@ func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	report, err := a.slaReportOfWindow(boardID, window, model.MaximumSLAReportTickets, asOf)
-	var tooLarge *errSLAWindowTooLarge
-	if errors.As(err, &tooLarge) {
-		writeCoded(w, http.StatusUnprocessableEntity, "sla_report_too_large",
-			err.Error()+fmt.Sprintf(", or ask for an export (POST /boards/%s/sla/exports), which takes up to %d", boardID, model.MaximumSLAExportTickets))
-		return
-	}
-	if err != nil {
-		writeSLAReadError(w, err)
+	report, ok := a.windowedSLAReport(w, r, model.MaximumSLAReportTickets,
+		fmt.Sprintf(", or download the export (GET /boards/%s/sla/export?format=csv), which takes up to %d", r.PathValue("board"), model.MaximumSLAExportTickets))
+	if !ok {
 		return
 	}
 	// The totals are of the whole window; the rows are one page of it.
@@ -238,110 +249,35 @@ func (a *API) boardSLAReport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
-// listSLAExports answers a person the exports they asked for and nobody
-// else's. The internal service and an administrator, whom nothing narrows,
-// see the board's.
-func (a *API) listSLAExports(w http.ResponseWriter, r *http.Request) {
-	limit, ok := pageLimit(w, r)
+// slaExportFileTime is how a window's ends are written in the export's file
+// name.
+const slaExportFileTime = "20060102T150405Z"
+
+// boardSLAExport answers the report of the window with every row, as a file
+// to download: one CSV row per ticket, or the report's JSON. It is worked out
+// while the request waits, as the report is.
+func (a *API) boardSLAExport(w http.ResponseWriter, r *http.Request) {
+	format := model.SLAExportFormat(r.URL.Query().Get("format"))
+	writer, known := slaExportWriters[format]
+	if !known {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("format must be one of %v, got %q", model.SLAExportFormats, boundedtext.Value(string(format))))
+		return
+	}
+	report, ok := a.windowedSLAReport(w, r, model.MaximumSLAExportTickets, "")
 	if !ok {
 		return
 	}
-	requestedBy := ""
-	if access := principalBoardAccessFrom(r); access != nil {
-		requestedBy = access.PrincipalID
-	}
-	exports, err := a.store.ListSLAExportsOfBoard(r.PathValue("board"), requestedBy, limit)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	for index := range exports {
-		asRead, err := a.slaExportAsRead(&exports[index])
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		exports[index] = *asRead
-	}
-	writeJSON(w, http.StatusOK, exports)
-}
-
-// createSLAExport accepts a job and starts it. An export is collected under
-// one person's authority and handed back to that person, so somebody has to
-// be asking.
-func (a *API) createSLAExport(w http.ResponseWriter, r *http.Request) {
-	requestedBy := callerPrincipalID(r)
-	if requestedBy == "" {
-		writeCoded(w, http.StatusForbidden, "principal_required",
-			"an export is collected under the authority of the principal who asks for it, and handed only to them; the internal service names nobody")
-		return
-	}
-	var request model.CreateSLAExportRequest
-	if !decodedValidJSON(w, r, &request) {
-		return
-	}
-	export, err := a.store.CreateSLAExport(r.PathValue("board"), requestedBy, model.SLAWindow{From: request.OpenedFrom, To: request.OpenedTo}, request.Format)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	a.startSLAExport(export.ID)
-	w.Header().Set("Location", "/sla-exports/"+export.ID)
-	writeJSON(w, http.StatusAccepted, export)
-}
-
-// slaExportForCaller reads the route's job for the request's caller. The
-// gate has already held the caller to viewing the job's board, as that stands
-// now; this holds a person to their own jobs. Another person's job is the
-// same 404 as one that does not exist.
-func (a *API) slaExportForCaller(r *http.Request) (*model.SLAExport, error) {
-	export, err := a.store.GetSLAExport(r.PathValue("export"))
-	if err != nil {
-		return nil, dbRefusal(err)
-	}
-	if access := principalBoardAccessFrom(r); access != nil && access.PrincipalID != export.RequestedBy {
-		return nil, &Refusal{Status: http.StatusNotFound, Message: "not found"}
-	}
-	return a.slaExportAsRead(export)
-}
-
-func (a *API) slaExport(w http.ResponseWriter, r *http.Request) {
-	export, err := a.slaExportForCaller(r)
-	if err != nil {
-		writeRefusal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, export)
-}
-
-func (a *API) slaExportContent(w http.ResponseWriter, r *http.Request) {
-	export, err := a.slaExportForCaller(r)
-	if err != nil {
-		writeRefusal(w, err)
-		return
-	}
-	if export.State != model.SLAExportCompleted {
-		writeCoded(w, http.StatusConflict, "sla_export_not_completed",
-			fmt.Sprintf("%s is %s and has no content; read GET /sla-exports/%s for how it went", export.ID, export.State, export.ID))
-		return
-	}
-	content, err := a.store.SLAExportContent(export.ID)
-	if err != nil {
-		mapDBErr(w, err)
-		return
-	}
-	contentType := "application/json"
-	if export.Format == model.SLAExportFormatCSV {
-		contentType = "text/csv; charset=utf-8"
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.%s"`, export.ID, export.Format))
-	w.Header().Set("ETag", `"sha256-`+export.ContentSHA256+`"`)
+	provenance := report.Provenance
+	name := fmt.Sprintf("sla-report-%s-%s-%s.%s", provenance.BoardID,
+		provenance.Window.From.Format(slaExportFileTime), provenance.Window.To.Format(slaExportFileTime), format)
+	w.Header().Set("Content-Type", writer.contentType)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(content); err != nil {
-		log.Printf("[issues-sla] export %s: writing its content to the reader: %v", export.ID, err)
+	// Both writers fail only when the reader has gone: the JSON encoder
+	// writes nothing until the whole report is encoded.
+	if err := writer.write(w, report); err != nil {
+		log.Printf("[issues-sla] the %s export of board %s: writing it to the reader: %v", format, provenance.BoardID, err)
 	}
 }
 

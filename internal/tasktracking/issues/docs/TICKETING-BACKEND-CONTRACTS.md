@@ -262,7 +262,9 @@ SLA calendars and permission-scoped reporting". Built on 2026-12-04 as the
 tables `sla_policies`, `sla_policy_revisions`, `sla_policy_publications` and
 `sla_exports`, the column `card_events.lifecycle_state`, the package
 `slatiming`, and the routes under `/boards/{id}/sla`, `/cards/{id}/sla` and
-`/sla-exports/{id}`. The contract is the README's *Contractual SLA*.
+`/sla-exports/{id}`. On 2026-12-25 the export jobs gave way to one download,
+`GET /boards/{id}/sla/export`, and migration 0008 dropped `sla_exports`. The
+contract is the README's *Contractual SLA*.
 
 ### What was already there, and is reused
 
@@ -276,7 +278,7 @@ tables `sla_policies`, `sla_policy_revisions`, `sla_policy_publications` and
 | Priority | The issue's content, read by card id | Which target applies |
 | Operational timing | `timeaccounting`, the priority ladder, the board's `business_hours` | Reported beside the SLA as `operational`, never mixed in |
 | Versioned policy with a person's switch | Routing's policy, revisions and activations | The same shape: policy, revisions, publications |
-| Who may see a board | The gate, reading principal-store and grant-store at each request | Every SLA read; an export reads it again when it collects |
+| Who may see a board | The gate, reading principal-store and grant-store at each request | Every SLA read, the export included |
 
 What did not exist: a calendar with a history (the board's `business_hours`
 is one interval a day, replaced in place), any first-response or resolution
@@ -286,14 +288,13 @@ any report or export of tickets over a period.
 ### How the build met the rules above
 
 - **Rule 1, effects through owner commands.** The SLA has no effects. It
-  writes its own policy and export rows and nothing else: no card, event,
+  writes its own policy rows and nothing else: no card, event,
   assignment, ticket or mail is written or changed, and a test holds that a
   publication leaves a card's events as they were.
 - **Rule 2, authority when the effect happens.** A publication is a person's
-  act under their own sign-in. An export is collected under its requester's
-  `can_view` as read at collection, and handed back under it as read at each
-  download; revoked in between, the job fails `refused_authority` or the
-  download is a 404.
+  act under their own sign-in. The export is worked out in the request, under
+  the `can_view` the caller holds then, so no grant can change between asking
+  and receiving.
 - **Rule 3, one effect per cause.** A ticket's governing revision is derived
   from the publications' times and never written, so there is nothing to
   write twice. The walk over events is insensitive to repeats.
@@ -302,8 +303,7 @@ any report or export of tickets over a period.
 - **Rule 5, nothing deleted.** Revisions and publications are rows, never
   changed. A withdrawal is a publication with no revision.
 - **Rule 6, ids.** `sla_policy_000001`, `sla_policy_revision_000001`,
-  `sla_publication_000001`, `sla_export_000001`. None is a reference type
-  yet.
+  `sla_publication_000001`. None is a reference type yet.
 
 ### Decisions the request left open
 
@@ -334,20 +334,19 @@ any report or export of tickets over a period.
   hold are the two. Operational `clock_state` is not read as an SLA pause: it
   pauses whenever anyone else has the ball, which is a different question.
   A routing hold never pauses an SLA: it is us not having placed the work.
-- **Exports run in the process that accepted them**, with their state in the
-  database. This is not the operations coordinator: an operation's result is
-  a receipt, not a file, and the content would have needed a second home. The
-  cost is that a restart loses a running job, which then reads `interrupted`.
-- **Content sits in the job's row**, bounded by 20000 tickets, rather than in
-  file-store, whose files hang on a card.
+- **The export is a download, not a job.** Until 2026-12-25 an export was a
+  job that ran apart from the request, kept its content in its row, read its
+  requester's grant a second time when it collected, and read `interrupted`
+  after a restart. Its rows were the report's, so the download answers them
+  the way the report does, in the request, and keeps nothing.
 
 ### Limits
 
 - Priority changes are not in the event log, so a target follows the card's
   priority at the read.
 - A reclassified column takes effect for a card at its next move.
-- No retention is set for export content; rows stay until someone decides.
-- An export is not retried by the server.
+- An export of up to 20000 tickets is worked out while the request waits; a
+  reader that gives up gets nothing and asks again.
 - The reference system's source was not read for this build. Only the
   request's description of it was used.
 
@@ -362,7 +361,7 @@ any report or export of tickets over a period.
   `GET /cards/{id}/sla` or a report. An escalation trigger would be built on
   the automation side, on a timer of its own.
 - **UI**: the generated types in `ts/model.ts` (`SLAPolicyDefinition`,
-  `BoardSLA`, `TicketSLA`, `SLAReport`, `SLAExport`, `SLAVocabulary`) and
+  `BoardSLA`, `TicketSLA`, `SLAReport`, `SLAVocabulary`) and
   `GET /sla-vocabulary` are the contract for a configuration page, a
   dashboard and a report page. `operational` in each row is what lets a page
   label the two kinds of timing apart.

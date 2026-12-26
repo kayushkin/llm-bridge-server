@@ -1,12 +1,11 @@
 package api_test
 
 import (
-	"crypto/sha256"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"mime"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +52,6 @@ func newSLAHarness(t *testing.T) *slaHarness {
 	issues := api.New(harness.store, issuecontent.New(notes.URL), harness.directory, llmbridge.New(bridge.URL), bundlestore.New(bundles.URL))
 	issues.SetReferenceStore(fakeReferenceStore(t))
 	t.Cleanup(issues.WaitForMessageTriggers)
-	t.Cleanup(issues.WaitForSLAExports)
 	issues.SetPrincipalEnforcement(api.PrincipalEnforcement{Grants: harness.grants})
 	issues.SetSLA(api.Switch{Enabled: func() bool { return harness.slaEnabled }, SettingName: "issues.sla.enabled"})
 	issues.SetClock(func() time.Time { return time.Now().Add(harness.offset) })
@@ -254,8 +252,7 @@ func TestSLAAnswersNothingWhileTheServerSwitchIsOff(t *testing.T) {
 		{"GET", "/boards/" + board.id + "/sla/publications", nil},
 		{"POST", "/boards/" + board.id + "/sla/preview", model.PreviewSLARequest{Revision: 1, StartsAt: time.Now()}},
 		{"GET", "/boards/" + board.id + "/sla/report", nil},
-		{"GET", "/boards/" + board.id + "/sla/exports", nil},
-		{"POST", "/boards/" + board.id + "/sla/exports", model.CreateSLAExportRequest{OpenedFrom: time.Now().Add(-time.Hour), OpenedTo: time.Now(), Format: model.SLAExportFormatCSV}},
+		{"GET", "/boards/" + board.id + "/sla/export?format=csv", nil},
 		{"GET", "/cards/" + cardID + "/sla", nil},
 	} {
 		recorder := h.must(503, asPrincipal(boardAdministrator), call.method, call.path, call.body, `"sla-publication-0"`, nil)
@@ -579,7 +576,7 @@ func TestATicketThePolicyPromisesNothingGetsNoDeadline(t *testing.T) {
 	h.notes.mu.Lock()
 	h.notes.failStatus = 500
 	h.notes.mu.Unlock()
-	for _, path := range []string{"/cards/" + unranked + "/sla", "/boards/" + board.id + "/sla/report"} {
+	for _, path := range []string{"/cards/" + unranked + "/sla", "/boards/" + board.id + "/sla/report", "/boards/" + board.id + "/sla/export?format=csv"} {
 		if recorder := h.must(502, asPrincipal(viewer), "GET", path, nil, "", nil); codeOf(recorder) != "sla_source_unavailable" {
 			t.Errorf("GET %s with the card content failing: %s", path, recorder.Body.String())
 		}
@@ -614,8 +611,7 @@ func TestSLARoutesAreHeldToTheirBoardAndTheirCaller(t *testing.T) {
 		{"GET", "/boards/" + other.id + "/sla/revisions", nil},
 		{"GET", "/boards/" + other.id + "/sla/publications", nil},
 		{"GET", "/boards/" + other.id + "/sla/report", nil},
-		{"GET", "/boards/" + other.id + "/sla/exports", nil},
-		{"POST", "/boards/" + other.id + "/sla/exports", model.CreateSLAExportRequest{OpenedFrom: time.Now().Add(-time.Hour), OpenedTo: time.Now(), Format: model.SLAExportFormatCSV}},
+		{"GET", "/boards/" + other.id + "/sla/export?format=csv", nil},
 		{"POST", "/boards/" + other.id + "/sla/revisions", model.CreateSLAPolicyRevisionRequest{Definition: slaDefinition(8)}},
 		{"GET", "/cards/" + theirs + "/sla", nil},
 		{"GET", "/cards/" + mine + "/sla?board_id=" + other.id, nil},
@@ -733,52 +729,47 @@ func TestAPreviewShowsWhatADefinitionWouldPromiseAndStoresNothing(t *testing.T) 
 	h.must(404, asPrincipal(boardAdministrator), "POST", "/boards/"+board.id+"/sla/preview", model.PreviewSLARequest{Revision: 4, StartsAt: time.Now()}, "", nil)
 }
 
-func (h *slaHarness) exportRequest(format model.SLAExportFormat) model.CreateSLAExportRequest {
-	return model.CreateSLAExportRequest{OpenedFrom: time.Now().Add(-time.Hour).UTC(), OpenedTo: time.Now().Add(time.Hour).UTC(), Format: format}
+// exportQuery asks for the export of the tickets opened in the hour before
+// and the hour after now.
+func exportQuery(format model.SLAExportFormat) string {
+	return "?" + url.Values{
+		"format":      {string(format)},
+		"opened_from": {time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)},
+		"opened_to":   {time.Now().Add(time.Hour).UTC().Format(time.RFC3339)},
+	}.Encode()
 }
 
-func (h *slaHarness) exportJob(caller map[string]string, exportID string) model.SLAExport {
-	h.t.Helper()
-	var export model.SLAExport
-	h.must(200, caller, "GET", "/sla-exports/"+exportID, nil, "", &export)
-	return export
+// downloadFileName is the file name an answer's Content-Disposition gives.
+func downloadFileName(t *testing.T, answer *httptest.ResponseRecorder) string {
+	t.Helper()
+	disposition, parameters, err := mime.ParseMediaType(answer.Header().Get("Content-Disposition"))
+	if err != nil || disposition != "attachment" {
+		t.Fatalf("Content-Disposition %q: %v", answer.Header().Get("Content-Disposition"), err)
+	}
+	return parameters["filename"]
 }
 
-func TestAnExportIsCollectedAndHandedBackUnderItsRequestersAuthority(t *testing.T) {
+func TestTheExportIsTheWholeReportAsAFile(t *testing.T) {
 	h := newSLAHarness(t)
 	board := h.supportBoard("support")
 	revision := h.publish(board.id, slaDefinition(8))
 	first := h.ticket(board.id, board.incoming, "first secret title", 1)
 	second := h.ticket(board.id, board.incoming, "second secret title", 2)
 	h.note(first, board.id, ann, model.NoteVisibilityRequester)
-	exportsPath := "/boards/" + board.id + "/sla/exports"
+	exportPath := "/boards/" + board.id + "/sla/export"
 
-	// Somebody has to be asking, for a window and a format the store takes.
-	if recorder := h.must(403, asService, "POST", exportsPath, h.exportRequest(model.SLAExportFormatCSV), "", nil); codeOf(recorder) != "principal_required" {
-		t.Errorf("the internal service asking for an export: %s", recorder.Body.String())
-	}
-	h.must(400, asPrincipal(viewer), "POST", exportsPath, model.CreateSLAExportRequest{OpenedFrom: time.Now().Add(-400 * 24 * time.Hour), OpenedTo: time.Now(), Format: model.SLAExportFormatCSV}, "", nil)
-	h.must(400, asPrincipal(viewer), "POST", exportsPath, h.exportRequest("xlsx"), "", nil)
-	h.must(400, asPrincipal(viewer), "POST", exportsPath, model.CreateSLAExportRequest{Format: model.SLAExportFormatCSV}, "", nil)
+	// A format the export is written as, and a window within the bounds.
+	h.must(400, asPrincipal(viewer), "GET", exportPath, nil, "", nil)
+	h.must(400, asPrincipal(viewer), "GET", exportPath+"?format=xlsx", nil, "", nil)
+	h.must(400, asPrincipal(viewer), "GET", exportPath+"?format=csv&opened_from=2025-01-01T00:00:00Z&opened_to=2026-06-01T00:00:00Z", nil, "", nil)
 
-	var accepted model.SLAExport
-	recorder := h.must(202, asPrincipal(viewer), "POST", exportsPath, h.exportRequest(model.SLAExportFormatCSV), "", &accepted)
-	if accepted.State != model.SLAExportQueued || accepted.RequestedBy != viewer || accepted.BoardID != board.id || recorder.Header().Get("Location") != "/sla-exports/"+accepted.ID {
-		t.Fatalf("an accepted export: %+v", accepted)
+	content := h.must(200, asPrincipal(viewer), "GET", exportPath+exportQuery(model.SLAExportFormatCSV), nil, "", nil)
+	header := content.Header()
+	if !strings.HasPrefix(header.Get("Content-Type"), "text/csv") || header.Get("Cache-Control") != "private, no-store" || header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("the headers of the CSV: %v", header)
 	}
-	h.issues.WaitForSLAExports()
-	completed := h.exportJob(asPrincipal(viewer), accepted.ID)
-	if completed.State != model.SLAExportCompleted || completed.TicketCount != 2 || completed.ContentBytes == 0 || completed.StartedAt == nil || completed.FinishedAt == nil ||
-		completed.Provenance == nil || completed.Provenance.BoardID != board.id || len(completed.Provenance.PolicyRevisionIDs) != 1 ||
-		completed.Provenance.PolicyRevisionIDs[0] != revision.ID || completed.Provenance.AsOf.IsZero() || completed.ErrorCode != "" {
-		t.Fatalf("a completed export: %+v", completed)
-	}
-
-	content := h.must(200, asPrincipal(viewer), "GET", "/sla-exports/"+accepted.ID+"/content", nil, "", nil)
-	digest := sha256.Sum256(content.Body.Bytes())
-	if hex.EncodeToString(digest[:]) != completed.ContentSHA256 || int64(content.Body.Len()) != completed.ContentBytes ||
-		!strings.HasPrefix(content.Header().Get("Content-Type"), "text/csv") || !strings.Contains(content.Header().Get("Content-Disposition"), accepted.ID+".csv") {
-		t.Fatalf("the content does not match its record: %v", content.Header())
+	if name := downloadFileName(t, content); !strings.HasPrefix(name, "sla-report-"+board.id+"-") || !strings.HasSuffix(name, ".csv") {
+		t.Errorf("the CSV's file name: %q", name)
 	}
 	rows, err := csv.NewReader(strings.NewReader(content.Body.String())).ReadAll()
 	if err != nil || len(rows) != 3 {
@@ -810,148 +801,21 @@ func TestAnExportIsCollectedAndHandedBackUnderItsRequestersAuthority(t *testing.
 		t.Errorf("an export carries a card's title")
 	}
 
-	// The same window as JSON is a report.
-	var asJSON model.SLAExport
-	h.must(202, asPrincipal(viewer), "POST", exportsPath, h.exportRequest(model.SLAExportFormatJSON), "", &asJSON)
-	h.issues.WaitForSLAExports()
+	// As JSON it is the report with every row and no next page. The internal
+	// service, whom nothing narrows, downloads it too.
 	var report model.SLAReport
-	h.must(200, asPrincipal(viewer), "GET", "/sla-exports/"+asJSON.ID+"/content", nil, "", &report)
-	if report.Totals.Tickets != 2 || len(report.Tickets) != 2 || report.Provenance.BoardID != board.id {
-		t.Errorf("the JSON export: %+v", report.Totals)
+	asJSON := h.must(200, asService, "GET", exportPath+exportQuery(model.SLAExportFormatJSON), nil, "", &report)
+	if report.Totals.Tickets != 2 || len(report.Tickets) != 2 || report.NextOffset != nil || report.Provenance.BoardID != board.id ||
+		len(report.Provenance.PolicyRevisionIDs) != 1 || report.Provenance.PolicyRevisionIDs[0] != revision.ID {
+		t.Errorf("the JSON export: %+v", report.Provenance)
+	}
+	if asJSON.Header().Get("Content-Type") != "application/json" || !strings.HasSuffix(downloadFileName(t, asJSON), ".json") {
+		t.Errorf("the headers of the JSON: %v", asJSON.Header())
 	}
 
-	// Another person, whatever they hold on the board, is not shown it.
-	for _, person := range []string{ann, boardAdministrator} {
-		h.must(404, asPrincipal(person), "GET", "/sla-exports/"+accepted.ID, nil, "", nil)
-		h.must(404, asPrincipal(person), "GET", "/sla-exports/"+accepted.ID+"/content", nil, "", nil)
-		var theirs []model.SLAExport
-		h.must(200, asPrincipal(person), "GET", exportsPath, nil, "", &theirs)
-		if len(theirs) != 0 {
-			t.Errorf("%s was listed another person's exports: %+v", person, theirs)
-		}
-	}
-	var mine []model.SLAExport
-	h.must(200, asPrincipal(viewer), "GET", exportsPath, nil, "", &mine)
-	if len(mine) != 2 || mine[0].ID != asJSON.ID {
-		t.Errorf("the requester's own exports, newest first: %+v", mine)
-	}
-	// The internal service, whom nothing narrows, is listed the board's.
-	var boards []model.SLAExport
-	h.must(200, asService, "GET", exportsPath, nil, "", &boards)
-	if len(boards) != 2 || boards[0].ID != asJSON.ID {
-		t.Errorf("the board's exports, as the internal service: %+v", boards)
-	}
-	h.must(404, asPrincipal(viewer), "GET", "/sla-exports/sla_export_999999", nil, "", nil)
-	h.must(404, asPrincipal(viewer), "GET", "/sla-exports/"+accepted.ID+"/rows", nil, "", nil)
-	h.must(405, asPrincipal(viewer), "DELETE", "/sla-exports/"+accepted.ID, nil, "", nil)
-
-	// The grant is read again at the download: taken away, the finished
-	// export is no longer handed over, to the person who asked either.
+	// The grant is read at each download.
 	h.grants.give(viewer, "", board.id)
-	h.must(404, asPrincipal(viewer), "GET", "/sla-exports/"+accepted.ID+"/content", nil, "", nil)
-	h.must(404, asPrincipal(viewer), "GET", "/sla-exports/"+accepted.ID, nil, "", nil)
+	h.must(404, asPrincipal(viewer), "GET", exportPath+exportQuery(model.SLAExportFormatCSV), nil, "", nil)
 	h.grants.give(viewer, grantstore.RelationCanView, board.id)
-	h.must(200, asPrincipal(viewer), "GET", "/sla-exports/"+accepted.ID+"/content", nil, "", nil)
-}
-
-func TestAnExportThatCannotBeCollectedSaysWhy(t *testing.T) {
-	h := newSLAHarness(t)
-	board := h.supportBoard("support")
-	h.publish(board.id, slaDefinition(8))
-	h.ticket(board.id, board.incoming, "printer", 1)
-	window := model.SLAWindow{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}
-	queued := func() string {
-		t.Helper()
-		export, err := h.store.CreateSLAExport(board.id, viewer, window, model.SLAExportFormatCSV)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return export.ID
-	}
-	wantFailed := func(what, exportID string, code model.SLAExportErrorCode) {
-		t.Helper()
-		export := h.exportJob(asService, exportID)
-		if export.State != model.SLAExportFailed || export.ErrorCode != code || export.ErrorDetail == "" || export.Provenance != nil || export.ContentBytes != 0 || export.FinishedAt == nil {
-			t.Errorf("%s: %+v", what, export)
-		}
-		if recorder := h.must(409, asService, "GET", "/sla-exports/"+exportID+"/content", nil, "", nil); codeOf(recorder) != "sla_export_not_completed" {
-			t.Errorf("%s: the content of a failed export: %s", what, recorder.Body.String())
-		}
-		if content, err := h.store.SLAExportContent(exportID); content != nil || err == nil {
-			t.Errorf("%s: a failed export holds content", what)
-		}
-	}
-
-	// The requester's grant was taken away after the job was accepted and
-	// before its rows were collected.
-	revoked := queued()
-	h.grants.give(viewer, "", board.id)
-	h.issues.RunSLAExportNow(revoked)
-	wantFailed("the grant revoked before collection", revoked, model.SLAExportRefusedAuthority)
-	h.grants.give(viewer, grantstore.RelationCanView, board.id)
-
-	// The requester was disabled.
-	disabled := queued()
-	h.directory.change(func(d *routingDirectory) {
-		principal := d.principals[viewer]
-		principal.DisabledAt = 1
-		d.principals[viewer] = principal
-	})
-	h.issues.RunSLAExportNow(disabled)
-	wantFailed("the requester disabled before collection", disabled, model.SLAExportRefusedAuthority)
-	h.directory.change(func(d *routingDirectory) {
-		principal := d.principals[viewer]
-		principal.DisabledAt = 0
-		d.principals[viewer] = principal
-	})
-
-	// Who may view the board could not be read: nothing is collected on a
-	// guess.
-	unknown := queued()
-	h.grants.mu.Lock()
-	h.grants.fail = errors.New("grant-store is not answering")
-	h.grants.mu.Unlock()
-	h.issues.RunSLAExportNow(unknown)
-	h.grants.mu.Lock()
-	h.grants.fail = nil
-	h.grants.mu.Unlock()
-	wantFailed("the grants unreadable at collection", unknown, model.SLAExportAuthorityUnknown)
-
-	// The card content could not be read: the owner's failure is the job's.
-	unavailable := queued()
-	h.notes.mu.Lock()
-	h.notes.failStatus = 500
-	h.notes.mu.Unlock()
-	h.issues.RunSLAExportNow(unavailable)
-	h.notes.mu.Lock()
-	h.notes.failStatus = 0
-	h.notes.mu.Unlock()
-	wantFailed("the card content unreadable at collection", unavailable, model.SLAExportSourceUnavailable)
-
-	// The switch was turned off.
-	switchedOff := queued()
-	h.slaEnabled = false
-	h.issues.RunSLAExportNow(switchedOff)
-	h.slaEnabled = true
-	wantFailed("the switch off at collection", switchedOff, model.SLAExportSwitchedOff)
-
-	// A job nothing ever ran, as after a restart: past the time a job may
-	// take it reads as interrupted, and running it afterwards changes
-	// nothing.
-	lost := queued()
-	if export := h.exportJob(asService, lost); export.State != model.SLAExportQueued {
-		t.Fatalf("a job just queued: %+v", export)
-	}
-	h.offset = 16 * time.Minute
-	wantFailed("a job that never ran", lost, model.SLAExportInterrupted)
-	h.offset = 0
-	h.issues.RunSLAExportNow(lost)
-	wantFailed("a job that never ran, run late", lost, model.SLAExportInterrupted)
-
-	// With everything back, the same request completes.
-	good := queued()
-	h.issues.RunSLAExportNow(good)
-	if export := h.exportJob(asPrincipal(viewer), good); export.State != model.SLAExportCompleted || export.TicketCount != 1 {
-		t.Errorf("an export with nothing in its way: %+v", export)
-	}
+	h.must(200, asPrincipal(viewer), "GET", exportPath+exportQuery(model.SLAExportFormatCSV), nil, "", nil)
 }

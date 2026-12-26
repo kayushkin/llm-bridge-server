@@ -66,9 +66,6 @@ type API struct {
 	sla            *Switch
 	// now is the clock duty, routing and SLA read. Nil means time.Now.
 	now func() time.Time
-	// slaExportsInFlight counts export jobs started by startSLAExport that
-	// have not ended; WaitForSLAExports waits on it.
-	slaExportsInFlight sync.WaitGroup
 	// routingLocksByBoard holds one mutex per board, so one card at a time
 	// is evaluated and decided on a board; see routeCard.
 	routingLocksByBoard sync.Map

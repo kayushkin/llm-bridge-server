@@ -11,24 +11,23 @@ import (
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
 
-// Contractual SLA: a board's policy, its revisions and publications, the
-// tickets a window of opening times holds, and export jobs.
+// Contractual SLA: a board's policy, its revisions and publications, and the
+// tickets a window of opening times holds.
 //
 // Nothing here works out a deadline. How a ticket stands is computed by
 // package slatiming from what this file reads; the store keeps only what was
-// decided (a revision, a publication) and what was asked for (an export).
+// decided (a revision, a publication).
 //
 // Every time written here is the store's own clock, as a ticket's and a
 // placement's are. Which revision governs a ticket is read by comparing a
 // publication's time with the ticket's and the placement's, and two clocks
 // could put a publication on the wrong side of a ticket opened beside it.
 
-// The id prefixes of the four kinds of record.
+// The id prefixes of the three kinds of record.
 const (
 	SLAPolicyIDPrefix         = "sla_policy"
 	SLAPolicyRevisionIDPrefix = "sla_policy_revision"
 	SLAPublicationIDPrefix    = "sla_publication"
-	SLAExportIDPrefix         = "sla_export"
 )
 
 var (
@@ -305,141 +304,4 @@ func (s *Store) ListSLATicketsOfBoard(boardID string, from, to time.Time, limit 
 		 WHERE p.board_id = ? AND GREATEST(t.created_at, p.created_at) >= ? AND GREATEST(t.created_at, p.created_at) < ?
 		 ORDER BY GREATEST(t.created_at, p.created_at) DESC, t.card_id ASC LIMIT ?`,
 		boardID, storedTime(from), storedTime(to), limit)
-}
-
-// ============================ Exports ============================
-
-const slaExportColumns = `seq, board_id, requested_by, opened_from, opened_to, format, state, error_code, error_detail,
-	created_at, started_at, finished_at, provenance, ticket_count, content_bytes, content_sha256`
-
-func scanSLAExport(r scanner) (model.SLAExport, error) {
-	var export model.SLAExport
-	var sequence int64
-	var startedAt, finishedAt sql.NullTime
-	var provenance string
-	if err := r.Scan(&sequence, &export.BoardID, &export.RequestedBy, &export.Window.From, &export.Window.To, &export.Format, &export.State, &export.ErrorCode, &export.ErrorDetail,
-		&export.CreatedAt, &startedAt, &finishedAt, &provenance, &export.TicketCount, &export.ContentBytes, &export.ContentSHA256); err != nil {
-		return export, err
-	}
-	export.ID = postgresstorage.FormatRecordID(SLAExportIDPrefix, sequence)
-	if startedAt.Valid {
-		export.StartedAt = &startedAt.Time
-	}
-	if finishedAt.Valid {
-		export.FinishedAt = &finishedAt.Time
-	}
-	if provenance != "" {
-		export.Provenance = &model.SLAReportProvenance{}
-		if err := json.Unmarshal([]byte(provenance), export.Provenance); err != nil {
-			return export, fmt.Errorf("reading the stored provenance of %s: %w", export.ID, err)
-		}
-	}
-	return export, nil
-}
-
-// oneSLAExport is the export job the statement answers, or ErrNotFound.
-func oneSLAExport(run executor, statement string, arguments ...any) (*model.SLAExport, error) {
-	export, err := scanSLAExport(run.QueryRow(statement, arguments...))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &export, nil
-}
-
-// CreateSLAExport records an export job as queued.
-func (s *Store) CreateSLAExport(boardID, requestedBy string, window model.SLAWindow, format model.SLAExportFormat) (*model.SLAExport, error) {
-	return oneSLAExport(s.db,
-		`INSERT INTO sla_exports (board_id, requested_by, opened_from, opened_to, format, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-		 RETURNING `+slaExportColumns,
-		boardID, requestedBy, storedTime(window.From), storedTime(window.To), format, model.SLAExportQueued, now())
-}
-
-func slaExportSequence(exportID string) (int64, error) {
-	sequence, err := postgresstorage.ParseRecordID(SLAExportIDPrefix, exportID)
-	if err != nil {
-		return 0, ErrNotFound
-	}
-	return sequence, nil
-}
-
-// GetSLAExport reads one export job, without its content.
-func (s *Store) GetSLAExport(exportID string) (*model.SLAExport, error) {
-	sequence, err := slaExportSequence(exportID)
-	if err != nil {
-		return nil, err
-	}
-	return oneSLAExport(s.db, `SELECT `+slaExportColumns+` FROM sla_exports WHERE seq = ?`, sequence)
-}
-
-// ListSLAExportsOfBoard is the board's export jobs, newest first, at most
-// limit of them. A requestedBy narrows them to one person's.
-func (s *Store) ListSLAExportsOfBoard(boardID, requestedBy string, limit int) ([]model.SLAExport, error) {
-	return queryAll(s.db, scanSLAExport,
-		`SELECT `+slaExportColumns+` FROM sla_exports WHERE board_id = ? AND (? = '' OR requested_by = ?) ORDER BY seq DESC LIMIT ?`,
-		boardID, requestedBy, requestedBy, limit)
-}
-
-// moveSLAExport makes one change of state on a job that is still in one of
-// the states it may be changed from, and answers the job as it then is.
-// moved is false when the job had left those states already: a job is
-// finished once, by whoever gets there first.
-func (s *Store) moveSLAExport(exportID string, from []model.SLAExportState, assignments string, arguments ...any) (export *model.SLAExport, moved bool, err error) {
-	sequence, err := slaExportSequence(exportID)
-	if err != nil {
-		return nil, false, err
-	}
-	arguments = append(arguments, sequence)
-	for _, state := range from {
-		arguments = append(arguments, state)
-	}
-	export, err = oneSLAExport(s.db,
-		`UPDATE sla_exports SET `+assignments+` WHERE seq = ? AND state IN (`+placeholders(len(from))+`) RETURNING `+slaExportColumns, arguments...)
-	if errors.Is(err, ErrNotFound) {
-		export, err = s.GetSLAExport(exportID)
-		return export, false, err
-	}
-	return export, err == nil, err
-}
-
-// StartSLAExport marks a queued job running.
-func (s *Store) StartSLAExport(exportID string) (*model.SLAExport, bool, error) {
-	return s.moveSLAExport(exportID, []model.SLAExportState{model.SLAExportQueued}, `state = ?, started_at = ?`, model.SLAExportRunning, now())
-}
-
-// CompleteSLAExport stores a running job's content and what it was computed
-// from. A job that is no longer running (it was failed as interrupted while
-// its rows were collected) keeps the state it has, and the content is not
-// stored.
-func (s *Store) CompleteSLAExport(exportID string, provenance model.SLAReportProvenance, ticketCount int, content []byte, contentSHA256 string) (*model.SLAExport, bool, error) {
-	encoded, err := json.Marshal(provenance)
-	if err != nil {
-		return nil, false, err
-	}
-	return s.moveSLAExport(exportID, []model.SLAExportState{model.SLAExportRunning},
-		`state = ?, finished_at = ?, provenance = ?, ticket_count = ?, content = ?, content_bytes = ?, content_sha256 = ?`,
-		model.SLAExportCompleted, now(), string(encoded), ticketCount, content, int64(len(content)), contentSHA256)
-}
-
-// FailSLAExport ends a queued or running job with the reason.
-func (s *Store) FailSLAExport(exportID string, code model.SLAExportErrorCode, detail string) (*model.SLAExport, bool, error) {
-	return s.moveSLAExport(exportID, []model.SLAExportState{model.SLAExportQueued, model.SLAExportRunning},
-		`state = ?, finished_at = ?, error_code = ?, error_detail = ?`, model.SLAExportFailed, now(), code, detail)
-}
-
-// SLAExportContent is a completed job's content. A job that is missing, or
-// has none, is ErrNotFound.
-func (s *Store) SLAExportContent(exportID string) ([]byte, error) {
-	sequence, err := slaExportSequence(exportID)
-	if err != nil {
-		return nil, err
-	}
-	var content []byte
-	err = s.db.QueryRow(`SELECT content FROM sla_exports WHERE seq = ? AND state = ?`, sequence, model.SLAExportCompleted).Scan(&content)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && content == nil) {
-		return nil, ErrNotFound
-	}
-	return content, err
 }
