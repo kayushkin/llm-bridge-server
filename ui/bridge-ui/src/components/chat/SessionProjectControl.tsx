@@ -15,7 +15,7 @@ import {
 } from '../../projects'
 import { SessionFilingProposalNote } from './SessionFilingProposal'
 import { projectPickerRows } from '../../sessionHeader'
-import { HeaderIcon } from './HeaderIcon'
+import { LineIcon } from './LineIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
 import styles from './Chat.module.css'
 
@@ -199,10 +199,10 @@ export function SessionProjectControl({
       disabled={saving}
       onClick={() => (open ? close() : setOpen(true))}
     >
-      <HeaderIcon name="folder" small />
+      <LineIcon name="folder" small />
       <span className={styles.projectPickerToggleName}>{name}</span>
       {shownUnder.length > 1 && <span className={styles.projectPickerToggleMore}>+{shownUnder.length - 1}</span>}
-      <span className={styles.projectPickerToggleCaret}><HeaderIcon name="caret" small /></span>
+      <span className={styles.projectPickerToggleCaret}><LineIcon name="caret" small /></span>
     </button>
   )
 

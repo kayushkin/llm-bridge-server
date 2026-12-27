@@ -16,7 +16,7 @@ import {
   type CostAggregate,
   type SpendCeiling,
 } from './CostBreakdown'
-import { HeaderIcon } from './HeaderIcon'
+import { LineIcon } from './LineIcon'
 import { ContextRing } from './SessionSettings'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow, usePopupKeptInsideHeader } from './useHeaderPopup'
 import styles from './Chat.module.css'
@@ -149,7 +149,7 @@ export function SessionUsage({
           aria-label={compact.running ? 'Compacting context' : 'Compact context'}
           title={compact.running ? 'Compacting context…' : 'Compact context'}
         >
-          {compact.running ? '⏳' : <HeaderIcon name="compact" small />}
+          {compact.running ? '⏳' : <LineIcon name="compact" small />}
         </button>
       )}
       {open && (
@@ -280,7 +280,7 @@ export function SessionUsage({
               onClick={compact.run}
               disabled={compact.running}
             >
-              <HeaderIcon name="compact" small />
+              <LineIcon name="compact" small />
               {compact.running ? 'Compacting…' : 'Compact now'}
             </button>
           )}

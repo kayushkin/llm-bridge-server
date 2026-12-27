@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useChatContext, type MessageQueue, type QueueChange } from '@kayushkin/chat-core'
 import ReactMarkdown from 'react-markdown'
-import { HeaderIcon } from './HeaderIcon'
+import { LineIcon } from './LineIcon'
 
 export type SendAction = 'send' | 'queue' | 'fork' | 'side'
 
@@ -231,13 +231,13 @@ export function SendOptions({ controls, running, disabled, canFork, sideDisabled
           <span aria-hidden="true">↵</span><span><b>{running ? 'Interrupt & send' : 'Send now'}</b><small>{running ? 'Stop this turn and send now' : 'Start a new turn'}</small></span>
         </button>
         <button type="button" disabled={disabled || !queue} onClick={() => pick('queue')}>
-          <HeaderIcon name="timeline"/><span><b>Add to queue</b><small>{queue?.paused ? 'Wait until you resume' : 'Send after this turn'}</small></span>
+          <LineIcon name="timeline"/><span><b>Add to queue</b><small>{queue?.paused ? 'Wait until you resume' : 'Send after this turn'}</small></span>
         </button>
         <button type="button" disabled={disabled || !canFork} onClick={() => pick('fork')}>
-          <HeaderIcon name="git"/><span><b>Fork &amp; send</b><small>{canFork ? 'Continue in a new chat' : 'Fork unavailable in this chat'}</small></span>
+          <LineIcon name="git"/><span><b>Fork &amp; send</b><small>{canFork ? 'Continue in a new chat' : 'Fork unavailable in this chat'}</small></span>
         </button>
         <button type="button" disabled={disabled || !!sideDisabled} onClick={() => pick('side')}>
-          <HeaderIcon name="turns"/><span><b>Ask on the side · /btw</b><small>{sideDisabled || 'Use recent context without interrupting'}</small></span>
+          <LineIcon name="turns"/><span><b>Ask on the side · /btw</b><small>{sideDisabled || 'Use recent context without interrupting'}</small></span>
         </button>
         <button type="button" onClick={manage}>
           <span aria-hidden="true">≡</span><span><b>{queue ? 'Manage queue · ' + count : 'Reload queue'}</b><small>{problem || (queue?.paused ? 'Paused' : 'Edit, reorder or pause')}</small></span>
