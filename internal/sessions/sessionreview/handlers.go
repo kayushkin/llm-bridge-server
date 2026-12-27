@@ -28,9 +28,15 @@ func NewHandlers(service *Service) *Handlers {
 	return &Handlers{service: service}
 }
 
+// DefaultListLimit and MaximumListLimit bound ?limit= on the list routes: a
+// list holds DefaultListLimit records when the query names no limit, and a
+// limit above MaximumListLimit is refused.
 const (
-	defaultListLimit                   = 100
-	maximumListLimit                   = 500
+	DefaultListLimit = 100
+	MaximumListLimit = 500
+)
+
+const (
 	maximumRequestBodyBytes            = 64 << 10
 	maximumDecisionNoteCharacters      = 2000
 	maximumChangeReferenceCharacters   = 300
@@ -338,11 +344,11 @@ func callerName(r *http.Request) string {
 func readLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
 	raw := r.URL.Query().Get("limit")
 	if raw == "" {
-		return defaultListLimit, true
+		return DefaultListLimit, true
 	}
 	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 || limit > maximumListLimit {
-		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_limit", fmt.Sprintf("limit is a whole number from 1 to %d", maximumListLimit))
+	if err != nil || limit < 1 || limit > MaximumListLimit {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_limit", fmt.Sprintf("limit is a whole number from 1 to %d", MaximumListLimit))
 		return 0, false
 	}
 	return limit, true
