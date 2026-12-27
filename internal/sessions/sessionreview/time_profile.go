@@ -153,15 +153,43 @@ func profileSession(facts ProfileFacts, events []sessionlogstore.TimingEvent, fo
 	profile.ProfiledThroughEventID = events[len(events)-1].ID
 
 	totals := sliceTotals{}
-	calls := map[string]sessionlogstore.TimingEvent{}
-	callOrder := []string{}
-	toolSeen, toolLeft := map[string]time.Time{}, map[string]time.Time{}
-	taskLeft := map[string]time.Time{}
-	notifications := map[string]taskNotification{}
+	reading := readSessionEvents(&profile, events, totals)
+	steps := reading.timeSteps(facts.MachineID, profile.RepositoryID, folders)
+	sweepForeground(steps, totals)
+	for _, step := range steps {
+		if step.InBackground {
+			totals.addSplitByDay(SliceBackgroundStep, string(step.Kind), step.RepositoryID, step.StartedAt, step.EndedAt)
+		}
+		if step.EndedAt.Sub(step.StartedAt) >= minimumStoredStep {
+			profile.Steps = append(profile.Steps, step)
+		}
+	}
+	profile.Slices = totals.list()
+	return profile
+}
+
+// sessionEventReading is what one pass over a session's events gathers to
+// time its calls: each call by tool id in the order it was made, when each
+// tool id entered and left the in-flight lists, and each background task's
+// notification.
+type sessionEventReading struct {
+	calls         map[string]sessionlogstore.TimingEvent
+	callOrder     []string
+	toolSeen      map[string]time.Time
+	toolLeft      map[string]time.Time
+	taskLeft      map[string]time.Time
+	notifications map[string]taskNotification
+}
+
+// readSessionEvents reads the events in id order. It adds each active
+// state's time to totals and each silence and status event to the profile,
+// and answers what timing the calls needs.
+func readSessionEvents(profile *SessionTimeProfile, events []sessionlogstore.TimingEvent, totals sliceTotals) sessionEventReading {
+	reading := sessionEventReading{calls: map[string]sessionlogstore.TimingEvent{}, toolSeen: map[string]time.Time{}, toolLeft: map[string]time.Time{},
+		taskLeft: map[string]time.Time{}, notifications: map[string]taskNotification{}}
 	toolsInFlight, tasksInFlight := map[string]bool{}, map[string]bool{}
 	state, stateSince := "", time.Time{}
 	var previousEventAt time.Time
-
 	for _, event := range events {
 		if !previousEventAt.IsZero() && slices.Contains(silentStates, state) && event.CreatedAt.Sub(previousEventAt) >= silenceMinimum {
 			profile.Silences = append(profile.Silences, Silence{StartedAt: previousEventAt, EndedAt: event.CreatedAt, State: state})
@@ -174,65 +202,65 @@ func profileSession(facts ProfileFacts, events []sessionlogstore.TimingEvent, fo
 				totals.addSplitByDay(SliceState, state, 0, stateSince, event.CreatedAt)
 			}
 			state, stateSince = event.State, event.CreatedAt
-			toolsInFlight = noteLeaving(toolsInFlight, event.ToolIDsInFlight, toolSeen, toolLeft, event.CreatedAt)
-			tasksInFlight = noteLeaving(tasksInFlight, event.TaskIDsInFlight, map[string]time.Time{}, taskLeft, event.CreatedAt)
+			toolsInFlight = noteLeaving(toolsInFlight, event.ToolIDsInFlight, reading.toolSeen, reading.toolLeft, event.CreatedAt)
+			tasksInFlight = noteLeaving(tasksInFlight, event.TaskIDsInFlight, map[string]time.Time{}, reading.taskLeft, event.CreatedAt)
 		case string(msg.EventToolCall):
-			if _, seen := calls[event.ToolID]; event.ToolID != "" && !seen {
-				calls[event.ToolID] = event
-				callOrder = append(callOrder, event.ToolID)
+			if _, seen := reading.calls[event.ToolID]; event.ToolID != "" && !seen {
+				reading.calls[event.ToolID] = event
+				reading.callOrder = append(reading.callOrder, event.ToolID)
 			}
 		case string(msg.EventUserMessage):
 			for toolID, notification := range readTaskNotifications(event.TaskNotifications, event.CreatedAt) {
-				if _, seen := notifications[toolID]; !seen {
-					notifications[toolID] = notification
+				if _, seen := reading.notifications[toolID]; !seen {
+					reading.notifications[toolID] = notification
 				}
 			}
 		}
 	}
+	return reading
+}
 
+// timeSteps times each call the session made, in the order it made them,
+// and marks the reruns among them.
+func (reading sessionEventReading) timeSteps(machineID string, workingFolderRepository int64, folders repositoryFolderIndex) []TimeStep {
 	steps := []TimeStep{}
 	editStarts := []time.Time{}
 	lastNamedRepository := int64(0)
-	for _, toolID := range callOrder {
-		call := calls[toolID]
+	for _, toolID := range reading.callOrder {
+		call := reading.calls[toolID]
 		if editsFiles(call.ToolName, call.Command) {
 			editStarts = append(editStarts, call.CreatedAt)
 		}
-		namedRepository := folders.repositoryOfCommand(facts.MachineID, call.Command)
+		namedRepository := folders.repositoryOfCommand(machineID, call.Command)
 		if namedRepository != 0 {
 			lastNamedRepository = namedRepository
 		}
-		step, timed := timeStep(call, toolSeen, toolLeft, taskLeft, notifications)
+		step, timed := timeStep(call, reading.toolSeen, reading.toolLeft, reading.taskLeft, reading.notifications)
 		if !timed {
 			continue
 		}
-		step.Kind = sortStep(call.ToolName, call.Command, call.Description)
-		step.RepositoryID = stepRepository(namedRepository, lastNamedRepository, profile.RepositoryID)
-		step.Label = stepLabel(call.Description, call.Command)
-		if call.Command != "" {
-			step.CommandDigest = commandDigest(call.Command)
-		}
-		if limit, limited := timeLimitOf(call.ToolName, call.TimeoutMilliseconds, step.InBackground); limited {
-			length := step.EndedAt.Sub(step.StartedAt)
-			if length >= limit-cutOffMarginBefore && length <= limit+cutOffMarginAfter {
-				step.EndedAs = StepTimeLimit
-			}
-		}
+		describeStep(&step, call)
+		step.RepositoryID = stepRepository(namedRepository, lastNamedRepository, workingFolderRepository)
 		steps = append(steps, step)
 	}
 	markRerunsWithoutChange(steps, editStarts)
+	return steps
+}
 
-	sweepForeground(steps, totals)
-	for _, step := range steps {
-		if step.InBackground {
-			totals.addSplitByDay(SliceBackgroundStep, string(step.Kind), step.RepositoryID, step.StartedAt, step.EndedAt)
-		}
-		if step.EndedAt.Sub(step.StartedAt) >= minimumStoredStep {
-			profile.Steps = append(profile.Steps, step)
+// describeStep sorts a timed step, labels it, and marks it cut off when it
+// ended at its tool's time limit.
+func describeStep(step *TimeStep, call sessionlogstore.TimingEvent) {
+	step.Kind = sortStep(call.ToolName, call.Command, call.Description)
+	step.Label = stepLabel(call.Description, call.Command)
+	if call.Command != "" {
+		step.CommandDigest = commandDigest(call.Command)
+	}
+	if limit, limited := timeLimitOf(call.ToolName, call.TimeoutMilliseconds, step.InBackground); limited {
+		length := step.EndedAt.Sub(step.StartedAt)
+		if length >= limit-cutOffMarginBefore && length <= limit+cutOffMarginAfter {
+			step.EndedAs = StepTimeLimit
 		}
 	}
-	profile.Slices = totals.list()
-	return profile
 }
 
 // stepRepository is the repository a step counts for: the one its command
@@ -325,10 +353,13 @@ func timeStep(call sessionlogstore.TimingEvent, toolSeen, toolLeft, taskLeft map
 	return step, true
 }
 
+// backgroundEndings are the ends a background task's notification can
+// report.
+var backgroundEndings = []StepEnding{StepCompleted, StepFailed, StepKilled}
+
 func backgroundEnding(status string) StepEnding {
-	switch StepEnding(status) {
-	case StepCompleted, StepFailed, StepKilled:
-		return StepEnding(status)
+	if ending := StepEnding(status); slices.Contains(backgroundEndings, ending) {
+		return ending
 	}
 	return StepEndUnreported
 }

@@ -209,7 +209,15 @@ func (names displayNames) describeKey(key TimeWasteKey) string {
 		return fmt.Sprintf("Machine %s (%s).", orUnnamed(names.machines[key.MachineID]), key.MachineID)
 	case WasteKeyHarness:
 		return fmt.Sprintf("Sessions of harness %s.", key.Harness)
+	case WasteKeyRepository:
+		return names.describeRepositoryKey(key)
 	}
+	return fmt.Sprintf("Waste kind %s, which GET /session-review/vocabulary does not list.", key.WasteKind)
+}
+
+// describeRepositoryKey says which repository, and for a slow step which
+// kind of step, a key counts.
+func (names displayNames) describeRepositoryKey(key TimeWasteKey) string {
 	repository := "No repository: the steps named no repository's folder and the sessions' working folders were in none."
 	if key.RepositoryID != 0 {
 		repository = fmt.Sprintf("Repository %s (repo-store id %d).", orUnnamed(names.repositories[key.RepositoryID]), key.RepositoryID)

@@ -75,7 +75,7 @@ tool's output.
    (state, reason, the tools and subagents in flight), its `tool_call` events
    (tool, command, description, `run_in_background`, `timeout`) and the task
    notices in its user messages, never a `tool_result`. It keeps, per session:
-   time in each state by UTC day and repository; foreground time (the session
+   time in each state by UTC day; foreground time (the session
    waited on a call, each moment counted once, for the call in flight that
    started first) and background time by step kind; every step of 5 seconds
    or more; and silences, ten minutes or more with no event in

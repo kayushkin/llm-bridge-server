@@ -151,47 +151,52 @@ func measureMachineContention(measures wasteMeasures, steps []WindowStep) {
 		}
 	}
 	for machineID, machineSteps := range byMachine {
-		measured := measures.of(TimeWasteKey{WasteKind: WasteMachineContention, MachineID: machineID})
-		sort.Slice(machineSteps, func(i, j int) bool { return machineSteps[i].StartedAt.Before(machineSteps[j].StartedAt) })
-		moments := make([]time.Time, 0, 2*len(machineSteps))
-		for _, step := range machineSteps {
-			measured.session(step.SessionID).ofSeconds += step.Seconds()
-			moments = append(moments, step.StartedAt, step.EndedAt)
+		measureContentionOnMachine(measures.of(TimeWasteKey{WasteKind: WasteMachineContention, MachineID: machineID}), machineSteps)
+	}
+}
+
+// measureContentionOnMachine sweeps one machine's heavy steps in time order,
+// one stretch between two consecutive starts or ends at a time.
+func measureContentionOnMachine(measured *keyedWaste, machineSteps []WindowStep) {
+	sort.Slice(machineSteps, func(i, j int) bool { return machineSteps[i].StartedAt.Before(machineSteps[j].StartedAt) })
+	moments := make([]time.Time, 0, 2*len(machineSteps))
+	for _, step := range machineSteps {
+		measured.session(step.SessionID).ofSeconds += step.Seconds()
+		moments = append(moments, step.StartedAt, step.EndedAt)
+	}
+	sort.Slice(moments, func(i, j int) bool { return moments[i].Before(moments[j]) })
+	overlapping := map[int]bool{}
+	running := []int{}
+	next := 0
+	for index := 0; index+1 < len(moments); index++ {
+		from, to := moments[index], moments[index+1]
+		if !to.After(from) {
+			continue
 		}
-		sort.Slice(moments, func(i, j int) bool { return moments[i].Before(moments[j]) })
-		overlapping := map[int]bool{}
-		running := []int{}
-		next := 0
-		for index := 0; index+1 < len(moments); index++ {
-			from, to := moments[index], moments[index+1]
-			if !to.After(from) {
-				continue
-			}
-			for next < len(machineSteps) && !machineSteps[next].StartedAt.After(from) {
-				running = append(running, next)
-				next++
-			}
-			running = slices.DeleteFunc(running, func(stepIndex int) bool { return !machineSteps[stepIndex].EndedAt.After(from) })
-			sessions := map[string]bool{}
-			for _, stepIndex := range running {
-				sessions[machineSteps[stepIndex].SessionID] = true
-			}
-			if len(sessions) < 2 {
-				continue
-			}
-			seconds := to.Sub(from).Seconds()
-			measured.groupSeconds += seconds
-			for sessionID := range sessions {
-				measured.session(sessionID).seconds += seconds
-			}
-			for _, stepIndex := range running {
-				overlapping[stepIndex] = true
-			}
+		for next < len(machineSteps) && !machineSteps[next].StartedAt.After(from) {
+			running = append(running, next)
+			next++
 		}
-		for stepIndex := range machineSteps {
-			if overlapping[stepIndex] {
-				measured.steps = append(measured.steps, machineSteps[stepIndex])
-			}
+		running = slices.DeleteFunc(running, func(stepIndex int) bool { return !machineSteps[stepIndex].EndedAt.After(from) })
+		sessions := map[string]bool{}
+		for _, stepIndex := range running {
+			sessions[machineSteps[stepIndex].SessionID] = true
+		}
+		if len(sessions) < 2 {
+			continue
+		}
+		seconds := to.Sub(from).Seconds()
+		measured.groupSeconds += seconds
+		for sessionID := range sessions {
+			measured.session(sessionID).seconds += seconds
+		}
+		for _, stepIndex := range running {
+			overlapping[stepIndex] = true
+		}
+	}
+	for stepIndex := range machineSteps {
+		if overlapping[stepIndex] {
+			measured.steps = append(measured.steps, machineSteps[stepIndex])
 		}
 	}
 }
