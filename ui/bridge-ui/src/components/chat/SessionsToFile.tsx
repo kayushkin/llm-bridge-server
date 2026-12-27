@@ -5,6 +5,7 @@ import { useBridgeConfig } from '../../context'
 import {
   PROJECTS_PAGE_AUTHOR,
   acceptSessionFilingBody,
+  dismissSessionFilingBody,
   projectPathName,
   projectTree,
   proposedSessionFilingsPath,
@@ -67,7 +68,7 @@ export function SessionsToFile({ projects, onSelectSession, onChanged, reloadSig
       setBusy(filing.id)
       setError(null)
       try {
-        const body = decision === 'accept' ? acceptSessionFilingBody(PROJECTS_PAGE_AUTHOR, projectId) : JSON.stringify({ decided_by: PROJECTS_PAGE_AUTHOR })
+        const body = decision === 'accept' ? acceptSessionFilingBody(PROJECTS_PAGE_AUTHOR, projectId) : dismissSessionFilingBody(PROJECTS_PAGE_AUTHOR)
         await readJSON<unknown>(
           await fetchFn(sessionFilingDecisionPath(projectsBasePath, filing.id, decision), {
             method: 'POST',

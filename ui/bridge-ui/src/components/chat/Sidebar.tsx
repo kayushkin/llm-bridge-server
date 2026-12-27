@@ -58,8 +58,14 @@ import {
   BACKGROUND_DESCRIPTION,
   BACKGROUND_GROUP_KEY,
   NOT_FILED_DESCRIPTION,
+  NOT_FILED_GROUP_KEY,
   groupSessionsByProject,
+  projectTree,
+  proposedFilingBySession,
+  sessionFilingProposal,
+  type SessionFilingProposal,
 } from '../../projects'
+import { SessionFilingProposalLine } from './SessionFilingProposal'
 import { SessionQuestionMarker } from './QuestionMarkers'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 import {
@@ -434,6 +440,20 @@ export default function Sidebar({
       (sessionId) => loadedSessionsById.get(sessionId),
     )
   }, [groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf, loadedSessionsById])
+
+  // The session filer's waiting proposals, by the chat each is for, drawn as a line
+  // under that chat's row in "Not filed" with File and ✕ (`SessionFilingProposal.tsx`).
+  // Only there: a chat with a filing of its own has nothing left to decide.
+  const filingProposalBySession = useMemo(() => {
+    const projectsById = new Map(projectStore.projects.map((p) => [p.id, p]))
+    const proposals = new Map<string, SessionFilingProposal>()
+    for (const [sessionId, filing] of proposedFilingBySession(projectStore.proposedFilings)) {
+      proposals.set(sessionId, sessionFilingProposal(filing, projectsById))
+    }
+    return proposals
+  }, [projectStore.proposedFilings, projectStore.projects])
+  const projectTreeRows = useMemo(() => projectTree(projectStore.projects), [projectStore.projects])
+  const decideSessionFiling = projectStore.decideSessionFiling
 
   // Write on change rather than from inside the toggles. The collapse toggle is a
   // functional `setState` updater, and React may call one of those twice — a save in
@@ -857,7 +877,7 @@ export default function Sidebar({
     // A session's row, and under it the sessions it spawned when its caret is open.
     // `keyPrefix` scopes the keys: grouped by project, one session can sit under two
     // projects, and every row goes into ONE flat array of siblings.
-    const pushSessionRows = (s: SessionSummary, keyPrefix: string): void => {
+    const pushSessionRows = (s: SessionSummary, keyPrefix: string, inNotFiledGroup = false): void => {
       const subagents = subagentsOf(s.sessionId)
       const listing = subagentListing(subagents, { hideArchived, hideSubagents })
       const caret = subagentCaret(listing)
@@ -893,6 +913,20 @@ export default function Sidebar({
           onDismissQuestion={closeQuestionPanel}
         />,
       )
+      // The filer's waiting proposal for this chat, as a line of its own under the
+      // row: a row is one grid line of four columns, and buttons do not nest.
+      const filingProposal = inNotFiledGroup ? filingProposalBySession.get(s.sessionId) : undefined
+      if (filingProposal) {
+        out.push(
+          <SessionFilingProposalLine
+            key={`${keyPrefix}${s.sessionId}:filing-proposal`}
+            proposal={filingProposal}
+            sessionName={s.displayName || s.sessionId}
+            projectTreeRows={projectTreeRows}
+            decide={decideSessionFiling}
+          />,
+        )
+      }
       // The sessions this one spawned, drawn under it.
       //
       // ⚠️ These come from `subagentsOf`, NOT from `groups`, and that is the whole
@@ -1061,7 +1095,9 @@ export default function Sidebar({
           </SidebarGroupHeader>,
         )
         if (collapsed) continue
-        for (const s of onlyWaiting ? waitingSessions : pg.sessions) pushSessionRows(s, `p:${pg.key}:`)
+        for (const s of onlyWaiting ? waitingSessions : pg.sessions) {
+          pushSessionRows(s, `p:${pg.key}:`, pg.key === NOT_FILED_GROUP_KEY)
+        }
         if (onlyWaiting) pushHiddenSessionsNote(`pn:${pg.key}`, groupKey, pg.sessions.length, waitingSessions.length)
       }
       return out
@@ -1151,6 +1187,9 @@ export default function Sidebar({
     collapsedProjectGroups,
     toggleProjectGroupCollapsed,
     onOpenProjects,
+    filingProposalBySession,
+    projectTreeRows,
+    decideSessionFiling,
   ])
 
   // The session the open menu points at, resolved from the loaded window so the menu

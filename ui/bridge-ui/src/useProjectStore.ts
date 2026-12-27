@@ -1,16 +1,21 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { Link, Project } from '@kayushkin/project-store-types'
+import type { Link, Project, SessionFiling } from '@kayushkin/project-store-types'
 import { useBridgeConfig } from './context'
 import type { FetchFn } from './types'
 import {
+  acceptSessionFilingBody,
+  dismissSessionFilingBody,
   fileSessionBody,
   projectLinkPath,
   projectLinksPath,
   projectsPath,
+  proposedSessionFilingsPath,
+  sessionFilingDecisionPath,
   sessionLinksPath,
   sessionMovePlan,
   type LinkListAnswer,
   type ProjectListAnswer,
+  type SessionFilingListAnswer,
 } from './projects'
 
 // The projects and every filed session, read once and shared by the sidebar's
@@ -19,6 +24,11 @@ import {
 // read; so, like `useDevServerPreviews`, there is one poll per host however
 // many components read it. A filing re-reads at once, so the sidebar moves the
 // session as soon as project-store has it.
+//
+// The same read brings the session filer's waiting proposals (`GET
+// /session-filings?status=proposed`), which the sidebar draws on a chat's row and
+// the header in its project list. They fail apart from the rest: a store that
+// cannot answer for them still groups the sidebar, and says why they are missing.
 
 const POLL_INTERVAL_MS = 60_000
 
@@ -30,13 +40,23 @@ export const FILED_BY = 'bridge-ui session header'
 export interface ProjectStoreState {
   projects: Project[]
   sessionLinks: Link[]
+  /** The session filer's filings that wait on a person. */
+  proposedFilings: SessionFiling[]
   /** The store's refusal verbatim, or the network failure. */
   error: string | null
+  /** The same for the waiting proposals alone; they are then the last ones read. */
+  proposedFilingsError: string | null
   /** False until the first answer, so a reader can tell "none" from "not yet". */
   loaded: boolean
 }
 
-const NOT_LOADED: ProjectStoreState = { projects: [], sessionLinks: [], error: null, loaded: false }
+const NOT_LOADED: ProjectStoreState = {
+  projects: [], sessionLinks: [], proposedFilings: [], error: null, proposedFilingsError: null, loaded: false,
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
 async function readJSON<T>(response: Response, what: string): Promise<T> {
   if (!response.ok) {
@@ -83,14 +103,24 @@ class ProjectStoreReader {
   refresh = (): Promise<void> => {
     if (this.inFlight) return this.inFlight
     this.inFlight = (async () => {
+      // Started beside the other two and settled by itself, so its failure is its own.
+      const proposals = this.fetchFn(proposedSessionFilingsPath(this.base))
+        .then((r) => readJSON<SessionFilingListAnswer>(r, 'project-store waiting session filings'))
+        .then(
+          (answer) => ({ proposedFilings: answer.session_filings, proposedFilingsError: null }),
+          (error: unknown) => ({ proposedFilings: this.state.proposedFilings, proposedFilingsError: messageOf(error) }),
+        )
       try {
         const [projects, links] = await Promise.all([
           this.fetchFn(projectsPath(this.base)).then((r) => readJSON<ProjectListAnswer>(r, 'project-store projects')),
           this.fetchFn(sessionLinksPath(this.base)).then((r) => readJSON<LinkListAnswer>(r, 'project-store filed sessions')),
         ])
-        this.state = { projects: projects.projects, sessionLinks: links.links, error: null, loaded: true }
+        this.state = { ...this.state, projects: projects.projects, sessionLinks: links.links, error: null, loaded: true }
       } catch (error) {
-        this.state = { ...this.state, error: error instanceof Error ? error.message : String(error), loaded: true }
+        this.state = { ...this.state, error: messageOf(error), loaded: true }
+      }
+      try {
+        this.state = { ...this.state, ...(await proposals) }
       } finally {
         this.inFlight = null
       }
@@ -125,6 +155,32 @@ class ProjectStoreReader {
       await this.refresh()
     }
   }
+
+  /** Decide a waiting filing: accept files the session under `projectId`, or
+   *  under the project the filing proposes when null; dismiss leaves it
+   *  unfiled. project-store records `decidedBy`. A refusal is thrown verbatim,
+   *  and the store is read again either way, since a refusal usually means
+   *  someone else decided it first. */
+  decideSessionFiling = async (
+    filingId: string,
+    decision: 'accept' | 'dismiss',
+    projectId: string | null,
+    decidedBy: string,
+  ): Promise<void> => {
+    try {
+      const response = await this.fetchFn(sessionFilingDecisionPath(this.base, filingId, decision), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: decision === 'accept' ? acceptSessionFilingBody(decidedBy, projectId) : dismissSessionFilingBody(decidedBy),
+      })
+      await readJSON<unknown>(
+        response,
+        decision === 'accept' ? 'project-store refused the filing' : 'project-store refused to leave the session unfiled',
+      )
+    } finally {
+      await this.refresh()
+    }
+  }
 }
 
 const readers = new WeakMap<FetchFn, Map<string, ProjectStoreReader>>()
@@ -148,12 +204,20 @@ const notLoaded = (): ProjectStoreState => NOT_LOADED
 const nothingToRefresh = (): Promise<void> => Promise.resolve()
 const nothingToMove = (): Promise<void> => Promise.reject(new Error('this host does not proxy project-store'))
 
+export type DecideSessionFiling = (
+  filingId: string,
+  decision: 'accept' | 'dismiss',
+  projectId: string | null,
+  decidedBy: string,
+) => Promise<void>
+
 /** The projects and filed sessions, shared; `enabled` is false when the host
  *  proxies no project-store, and then nothing is fetched. */
 export function useProjectStore(): ProjectStoreState & {
   enabled: boolean
   refresh: () => Promise<void>
   moveSession: (sessionId: string, targetProjectId: string | null) => Promise<void>
+  decideSessionFiling: DecideSessionFiling
 } {
   const { fetch: fetchFn, projectsBasePath } = useBridgeConfig()
   const reader = projectsBasePath ? readerFor(fetchFn, projectsBasePath) : null
@@ -164,5 +228,10 @@ export function useProjectStore(): ProjectStoreState & {
       reader ? reader.moveSession(sessionId, targetProjectId) : nothingToMove(),
     [reader],
   )
-  return { ...state, enabled: reader !== null, refresh, moveSession }
+  const decideSessionFiling = useCallback<DecideSessionFiling>(
+    (filingId, decision, projectId, decidedBy) =>
+      reader ? reader.decideSessionFiling(filingId, decision, projectId, decidedBy) : nothingToMove(),
+    [reader],
+  )
+  return { ...state, enabled: reader !== null, refresh, moveSession, decideSessionFiling }
 }

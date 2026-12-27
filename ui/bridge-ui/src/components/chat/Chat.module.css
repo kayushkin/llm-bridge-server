@@ -2532,6 +2532,89 @@
 .projectPickerToggle:not([data-filed]) { color: var(--text-dim); font-weight: 400; }
 /* Under its starter's project, with no filing of its own: the name, set apart. */
 .projectPickerToggle[data-filed-through-starter] { font-style: italic; font-weight: 400; }
+/* The session filer left a proposal: the folder takes the accent, so a chat that
+   waits on a filing decision reads apart from one nobody has looked at. */
+.projectPickerToggle[data-filing-proposed] { color: var(--accent); }
+
+/* The filer's proposal at the top of the header's project list. */
+.projectProposal {
+  flex: none;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 6px;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+.projectProposalText { max-width: 300px; }
+.projectProposalWhy { color: var(--text-muted); }
+.projectProposalButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* The filer's proposal under a chat's row in the sidebar's "Not filed" group:
+   indented to the row's name, one line, the project's name cut with an ellipsis
+   before the buttons are. */
+.filingProposal {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0 6px 4px 30px;
+  font-size: 0.78em;
+  color: var(--text-muted);
+}
+.filingProposalText {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+.filingProposalName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+}
+.filingProposalOdds { flex: none; opacity: 0.8; }
+.filingProposalButton {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.filingProposalButton:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.filingProposalButton:disabled { opacity: 0.5; cursor: default; }
+.filingProposalSelect {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bc-surface, transparent);
+  color: inherit;
+  font: inherit;
+}
+.filingProposalError {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--error);
+}
 .projectPickerToggleName {
   max-width: 150px;
   overflow: hidden;
