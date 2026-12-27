@@ -52,7 +52,10 @@ noticed and dropped, and nothing read it across chats. The failure kinds in
    any session's agent, a connected server, a principal that is not a person,
    and a disabled one). A dismissal needs a reason. After making the change,
    anyone allowed on the route records it with `change_ref` (a commit as
-   `repo@sha`, a prompt section's id, a skill's id).
+   `repo@sha`, a prompt section's id, a skill's id). Which decisions a state
+   allows is one list, `ProposalDecisionRules`: the store's writes and the 409
+   read it, and every proposal answers it as `allowed_decisions`. An
+   acceptance stays on record when an accepted proposal is later dismissed.
 5. **Later check, at each read of an applied proposal.** It compares the share
    of chats with the failure in the 14 days before `applied_at` and the 14 days
    after, by a one-sided Fisher exact test at 0.05. Chats in a window are the

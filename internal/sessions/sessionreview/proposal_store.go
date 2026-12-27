@@ -26,8 +26,15 @@ type ChangeProposal struct {
 	Draft *ProposalDraft `json:"draft,omitempty"`
 	// Failure is why the draft failed, present on draft_failed.
 	Failure *Failure `json:"failure,omitempty"`
-	// Decision is the person's acceptance or dismissal.
-	Decision *ProposalDecision `json:"decision,omitempty"`
+	// Acceptance is the person's acceptance, present from accepted on and
+	// kept when an accepted proposal is dismissed.
+	Acceptance *ProposalDecision `json:"acceptance,omitempty"`
+	// Dismissal is the person's dismissal and its reason, present on
+	// dismissed.
+	Dismissal *ProposalDecision `json:"dismissal,omitempty"`
+	// AllowedDecisions is what a person may decide on the proposal in its
+	// state now, by ProposalDecisionRules.
+	AllowedDecisions []ProposalDecisionKind `json:"allowed_decisions"`
 	// Applied is the change made, present on applied.
 	Applied *AppliedChange `json:"applied,omitempty"`
 	// LaterCheck is whether the failure fell after the change, worked out at
@@ -63,7 +70,8 @@ type ProposalDraft struct {
 	Body   string `json:"body"`
 }
 
-// ProposalDecision is a person's acceptance or dismissal of a proposal.
+// ProposalDecision is one decision a person made on a proposal: who, when,
+// and their note or reason.
 type ProposalDecision struct {
 	By   string    `json:"by"`
 	At   time.Time `json:"at"`
@@ -83,7 +91,8 @@ type AppliedChange struct {
 // time proposal aims at.
 const proposalSelect = `SELECT proposal.seq, proposal.failure_kind, proposal.failure_group_seq, proposal.time_waste_group_seq, proposal.state,
 	proposal.operation_id, proposal.fix_kind, proposal.title, proposal.target, proposal.body, proposal.failure_code, proposal.failure_message,
-	proposal.decided_by, proposal.decided_at, proposal.decision_note, proposal.applied_change_ref, proposal.applied_at, proposal.applied_recorded_by,
+	proposal.accepted_by, proposal.accepted_at, proposal.acceptance_note, proposal.dismissed_by, proposal.dismissed_at, proposal.dismissal_reason,
+	proposal.applied_change_ref, proposal.applied_at, proposal.applied_recorded_by,
 	proposal.created_at, proposal.updated_at,
 	waste.waste_kind, waste.repository_id, waste.step_kind, waste.machine_id, waste.harness
 	FROM change_proposals proposal LEFT JOIN time_waste_groups waste ON waste.seq = proposal.time_waste_group_seq`
@@ -95,13 +104,13 @@ func scanProposal(row rowScanner) (ChangeProposal, error) {
 	var repositoryID sql.NullInt64
 	var draft ProposalDraft
 	var failureCode, failureMessage string
-	var decision ProposalDecision
-	var decidedAt sql.NullTime
+	var acceptance, dismissal ProposalDecision
+	var acceptedAt, dismissedAt sql.NullTime
 	var applied AppliedChange
 	var appliedAt sql.NullTime
 	err := row.Scan(&proposal.seq, &proposal.FailureKind, &failureGroupSeq, &timeWasteGroupSeq, &proposal.State, &proposal.OperationID,
 		&draft.FixKind, &draft.Title, &draft.Target, &draft.Body, &failureCode, &failureMessage,
-		&decision.By, &decidedAt, &decision.Note, &applied.ChangeRef, &appliedAt, &applied.RecordedBy,
+		&acceptance.By, &acceptedAt, &acceptance.Note, &dismissal.By, &dismissedAt, &dismissal.Note, &applied.ChangeRef, &appliedAt, &applied.RecordedBy,
 		&proposal.CreatedAt, &proposal.UpdatedAt, &wasteKind, &repositoryID, &stepKind, &machineID, &harness)
 	if err != nil {
 		return ChangeProposal{}, err
@@ -119,10 +128,15 @@ func scanProposal(row rowScanner) (ChangeProposal, error) {
 	if draft.FixKind != "" {
 		proposal.Draft = &draft
 	}
-	if decidedAt.Valid {
-		decision.At = decidedAt.Time
-		proposal.Decision = &decision
+	if acceptedAt.Valid {
+		acceptance.At = acceptedAt.Time
+		proposal.Acceptance = &acceptance
 	}
+	if dismissedAt.Valid {
+		dismissal.At = dismissedAt.Time
+		proposal.Dismissal = &dismissal
+	}
+	proposal.AllowedDecisions = allowedDecisions(proposal.State)
 	if appliedAt.Valid {
 		applied.At = appliedAt.Time
 		proposal.Applied = &applied
@@ -176,23 +190,24 @@ func (s *Store) CompleteProposalDraft(proposal ChangeProposal, draft ProposalDra
 // AcceptProposal records a person's acceptance of a proposed change.
 func (s *Store) AcceptProposal(proposal ChangeProposal, decidedBy, note string) error {
 	return expectOneRow(s.db.Exec(`
-		UPDATE change_proposals SET state = 'accepted', decided_by = $2, decided_at = now(), decision_note = $3, updated_at = now()
-		WHERE seq = $1 AND state = 'proposed'`, proposal.seq, decidedBy, note))
+		UPDATE change_proposals SET state = 'accepted', accepted_by = $2, accepted_at = now(), acceptance_note = $3, updated_at = now()
+		WHERE seq = $1 AND state = ANY($4::text[])`, proposal.seq, decidedBy, note, statesAllowing(DecisionAccept)))
 }
 
-// DismissProposal records a person's dismissal of a proposal that is proposed
-// or accepted and not yet applied, or whose draft failed.
+// DismissProposal records a person's dismissal of a proposal in a state
+// ProposalDecisionRules allows it from, keeping any acceptance before it.
 func (s *Store) DismissProposal(proposal ChangeProposal, decidedBy, reason string) error {
 	return expectOneRow(s.db.Exec(`
-		UPDATE change_proposals SET state = 'dismissed', decided_by = $2, decided_at = now(), decision_note = $3, updated_at = now()
-		WHERE seq = $1 AND state IN ('proposed', 'accepted', 'draft_failed')`, proposal.seq, decidedBy, reason))
+		UPDATE change_proposals SET state = 'dismissed', dismissed_by = $2, dismissed_at = now(), dismissal_reason = $3, updated_at = now()
+		WHERE seq = $1 AND state = ANY($4::text[])`, proposal.seq, decidedBy, reason, statesAllowing(DecisionDismiss)))
 }
 
 // RecordProposalApplied records the change made for an accepted proposal.
 func (s *Store) RecordProposalApplied(proposal ChangeProposal, applied AppliedChange) error {
 	return expectOneRow(s.db.Exec(`
 		UPDATE change_proposals SET state = 'applied', applied_change_ref = $2, applied_at = $3, applied_recorded_by = $4, updated_at = now()
-		WHERE seq = $1 AND state = 'accepted'`, proposal.seq, applied.ChangeRef, applied.At.UTC(), applied.RecordedBy))
+		WHERE seq = $1 AND state = ANY($5::text[])`, proposal.seq, applied.ChangeRef, applied.At.UTC(), applied.RecordedBy,
+		statesAllowing(DecisionRecordApplied)))
 }
 
 // GetProposal answers one proposal.
@@ -287,7 +302,7 @@ func (s *Store) StandingProposalForTimeWaste(key TimeWasteKey, appliedAfter, dis
 // parameter appliedAfter, or dismissed after the one in dismissedAfter.
 func proposalStands(appliedAfter, dismissedAfter string) string {
 	return `(proposal.state IN ('drafting', 'proposed', 'accepted')
-	OR (proposal.state = 'applied' AND proposal.applied_at > ` + appliedAfter + `) OR (proposal.state = 'dismissed' AND proposal.decided_at > ` + dismissedAfter + `))`
+	OR (proposal.state = 'applied' AND proposal.applied_at > ` + appliedAfter + `) OR (proposal.state = 'dismissed' AND proposal.dismissed_at > ` + dismissedAfter + `))`
 }
 
 func (s *Store) standingProposal(row *sql.Row) (ChangeProposal, bool, error) {

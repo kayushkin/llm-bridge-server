@@ -287,10 +287,12 @@ const laterCheckMinimumSamplesPerWindow = 10
 // TimeLaterCheck is the later check of one applied time proposal.
 type TimeLaterCheck struct {
 	WindowDays int `json:"window_days"`
-	// Measure says what one sample is.
-	Measure string               `json:"measure"`
-	Before  TimeLaterCheckWindow `json:"before"`
-	After   TimeLaterCheckWindow `json:"after"`
+	// Measure says what one sample is, and SampleUnit what each sample and
+	// median is in.
+	Measure    string               `json:"measure"`
+	SampleUnit SampleUnit           `json:"sample_unit"`
+	Before     TimeLaterCheckWindow `json:"before"`
+	After      TimeLaterCheckWindow `json:"after"`
 	// PValueCut and PValueWorse are the one-sided Mann-Whitney p-values
 	// that the after samples are lower, and higher, than the before ones;
 	// absent when the windows were not compared.
@@ -349,7 +351,7 @@ func timeLaterCheckSamples(key TimeWasteKey, window wasteWindow) ([]float64, flo
 		return []float64{}, 0
 	}
 	samples := []float64{}
-	if key.WasteKind == WasteSlowStep {
+	if timeLaterCheckSampleUnit(key.WasteKind) == SampleUnitSeconds {
 		for _, step := range measured.steps {
 			samples = append(samples, step.Seconds())
 		}
@@ -380,7 +382,7 @@ func decideTimeLaterCheck(inputs timeLaterCheckInputs) TimeLaterCheck {
 	inputs.before.Samples, inputs.after.Samples = len(inputs.beforeSamples), len(inputs.afterSamples)
 	inputs.before.Median, inputs.after.Median = median(inputs.beforeSamples), median(inputs.afterSamples)
 	check := TimeLaterCheck{WindowDays: int(LaterCheckWindow / day), Measure: timeLaterCheckMeasure(inputs.key.WasteKind),
-		Before: inputs.before, After: inputs.after}
+		SampleUnit: timeLaterCheckSampleUnit(inputs.key.WasteKind), Before: inputs.before, After: inputs.after}
 	switch {
 	case inputs.now.Before(inputs.after.End):
 		check.Verdict = LaterCheckTooEarly
@@ -411,13 +413,33 @@ func decideTimeLaterCheck(inputs timeLaterCheckInputs) TimeLaterCheck {
 	} else {
 		check.Succeeded = check.Verdict == LaterCheckCut
 	}
-	check.Explanation = "Median " + formatSample(inputs.key.WasteKind, *inputs.before.Median) + " before the change over " + itoa(len(inputs.beforeSamples)) +
-		" samples, and " + formatSample(inputs.key.WasteKind, *inputs.after.Median) + " after over " + itoa(len(inputs.afterSamples)) + "."
+	check.Explanation = "Median " + formatSample(check.SampleUnit, *inputs.before.Median) + " before the change over " + itoa(len(inputs.beforeSamples)) +
+		" samples, and " + formatSample(check.SampleUnit, *inputs.after.Median) + " after over " + itoa(len(inputs.afterSamples)) + "."
 	return check
 }
 
-func formatSample(kind WasteKind, value float64) string {
+// SampleUnit is what each sample of a time later check measures.
+type SampleUnit string
+
+const (
+	// SampleUnitSeconds is a step's length in seconds.
+	SampleUnitSeconds SampleUnit = "seconds"
+	// SampleUnitShare is a session's share of its measured time, from 0 to
+	// 1.
+	SampleUnitShare SampleUnit = "share"
+)
+
+// timeLaterCheckSampleUnit says what a waste kind's later check samples: a
+// slow step's lengths, every other kind's shares.
+func timeLaterCheckSampleUnit(kind WasteKind) SampleUnit {
 	if kind == WasteSlowStep {
+		return SampleUnitSeconds
+	}
+	return SampleUnitShare
+}
+
+func formatSample(unit SampleUnit, value float64) string {
+	if unit == SampleUnitSeconds {
 		return formatSeconds(value)
 	}
 	return itoa(int(math.Round(value*100))) + "%"

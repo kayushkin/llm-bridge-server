@@ -1,6 +1,9 @@
 package sessionreview
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // FailureKind is what a finding says went wrong in a turn. The list came from
 // a study of four weeks of chats on 2026-12-07 (note
@@ -148,6 +151,85 @@ type Vocabulary struct {
 	TimeLimitRules    []TimeLimitRule               `json:"time_limit_rules"`
 	WasteKinds        []WasteKindDescription        `json:"waste_kinds"`
 	ProfileExclusions []ProfileExclusionDescription `json:"profile_exclusions"`
+	// ProposalDecisions is each decision a person makes on a proposal and
+	// the states it may be made from.
+	ProposalDecisions []ProposalDecisionRule `json:"proposal_decisions"`
+}
+
+// ProposalDecisionKind is a decision a person makes on a change proposal,
+// named as the route under /session-review/proposals/{id}/ that makes it.
+type ProposalDecisionKind string
+
+const (
+	DecisionAccept        ProposalDecisionKind = "accept"
+	DecisionDismiss       ProposalDecisionKind = "dismiss"
+	DecisionRecordApplied ProposalDecisionKind = "applied"
+)
+
+// ProposalDecisionRule is one decision and the states a proposal may be in
+// when a person makes it.
+type ProposalDecisionRule struct {
+	Decision   ProposalDecisionKind `json:"decision"`
+	FromStates []ProposalState      `json:"from_states"`
+	// Made says the decision in the past tense, for the answer that refuses
+	// it.
+	Made string `json:"made"`
+}
+
+// ProposalDecisionRules is every decision and the states it may be made
+// from. The store's writes, the refusal of a decision a state does not allow,
+// and each proposal's allowed_decisions all read it.
+var ProposalDecisionRules = []ProposalDecisionRule{
+	{Decision: DecisionAccept, FromStates: []ProposalState{ProposalProposed}, Made: "accepted"},
+	{Decision: DecisionDismiss, FromStates: []ProposalState{ProposalProposed, ProposalAccepted, ProposalDraftFailed}, Made: "dismissed"},
+	{Decision: DecisionRecordApplied, FromStates: []ProposalState{ProposalAccepted}, Made: "recorded as applied"},
+}
+
+// decisionRule answers the rule of a decision. Every decision has one, so a
+// missing rule is a fault in this package.
+func decisionRule(decision ProposalDecisionKind) ProposalDecisionRule {
+	for _, rule := range ProposalDecisionRules {
+		if rule.Decision == decision {
+			return rule
+		}
+	}
+	panic("session review: decision " + string(decision) + " has no rule in ProposalDecisionRules")
+}
+
+// statesAllowing answers the states a decision may be made from, as the
+// store's writes match them.
+func statesAllowing(decision ProposalDecisionKind) []string {
+	states := []string{}
+	for _, state := range decisionRule(decision).FromStates {
+		states = append(states, string(state))
+	}
+	return states
+}
+
+// allowedDecisions answers the decisions a person may make on a proposal in
+// state, in the order of ProposalDecisionRules.
+func allowedDecisions(state ProposalState) []ProposalDecisionKind {
+	allowed := []ProposalDecisionKind{}
+	for _, rule := range ProposalDecisionRules {
+		if slices.Contains(rule.FromStates, state) {
+			allowed = append(allowed, rule.Decision)
+		}
+	}
+	return allowed
+}
+
+// decisionRefusalText says when a decision may be made, for the answer that
+// refuses it.
+func decisionRefusalText(decision ProposalDecisionKind) string {
+	return decisionRule(decision).Made + " only while " + joinWithOr(statesAllowing(decision))
+}
+
+// joinWithOr joins words as "a", "a or b", "a, b or c".
+func joinWithOr(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
 }
 
 // ProfileExclusionDescription is one reason a profile holds no time.

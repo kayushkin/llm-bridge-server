@@ -298,10 +298,10 @@ func proposalPrompt(run ReviewRun, group FailureGroup, dismissed []ChangeProposa
 		prompt.WriteString("\n## Earlier proposals for this failure that a person dismissed\n\nPropose something else, or answer what the reason says.\n\n")
 	}
 	for _, earlier := range dismissed {
-		if earlier.Draft == nil || earlier.Decision == nil {
+		if earlier.Draft == nil || earlier.Dismissal == nil {
 			continue
 		}
-		fmt.Fprintf(&prompt, "- %s (%s, on %s): dismissed because: %s\n", earlier.Draft.Title, earlier.Draft.FixKind, earlier.Draft.Target, earlier.Decision.Note)
+		fmt.Fprintf(&prompt, "- %s (%s, on %s): dismissed because: %s\n", earlier.Draft.Title, earlier.Draft.FixKind, earlier.Draft.Target, earlier.Dismissal.Note)
 	}
 	return prompt.String()
 }

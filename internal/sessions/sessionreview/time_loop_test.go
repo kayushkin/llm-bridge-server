@@ -407,8 +407,15 @@ func TestTimeLaterCheckVerdicts(t *testing.T) {
 	inputs := timeLaterCheckInputs{key: key, fixKind: FixPipelineChange, now: afterEnd.Add(time.Hour), earliestCover: beforeStart.Add(-day), coverFound: true,
 		before: TimeLaterCheckWindow{Start: beforeStart, End: beforeEnd}, after: TimeLaterCheckWindow{Start: afterStart, End: afterEnd},
 		beforeSamples: high, afterSamples: low}
-	if check := decideTimeLaterCheck(inputs); check.Verdict != LaterCheckCut || !check.Succeeded || check.Before.Samples != 10 || check.After.Median == nil {
-		t.Fatalf("check = %+v; want a cut that succeeded", check)
+	if check := decideTimeLaterCheck(inputs); check.Verdict != LaterCheckCut || !check.Succeeded || check.Before.Samples != 10 || check.After.Median == nil ||
+		check.SampleUnit != SampleUnitShare || !strings.Contains(check.Explanation, "70%") {
+		t.Fatalf("check = %+v; want a cut that succeeded, with shares", check)
+	}
+	slow := inputs
+	slow.key = TimeWasteKey{WasteKind: WasteSlowStep, RepositoryID: 7, StepKind: StepTest}
+	slow.beforeSamples, slow.afterSamples = []float64{300, 320, 310, 290, 330, 305, 315, 295, 325, 300}, []float64{60, 70, 65, 55, 80, 75, 60, 70, 65, 60}
+	if check := decideTimeLaterCheck(slow); check.SampleUnit != SampleUnitSeconds || !strings.Contains(check.Explanation, "5 min") {
+		t.Fatalf("a slow step's check reads seconds: %+v", check)
 	}
 	early := inputs
 	early.now = afterEnd.Add(-time.Hour)

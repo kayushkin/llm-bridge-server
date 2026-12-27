@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"slices"
 	"time"
+
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // The time table: where the profiled sessions' time went in a window of
@@ -211,16 +213,12 @@ func buildTimeTable(windowStart, windowEnd time.Time, window wasteWindow, counts
 	table.States = stateList(states)
 	table.Foreground, table.Background = kindList(foreground), kindList(background)
 	table.Coverage.SessionsWithTime = len(sessionsWithTime)
-	table.Coverage.ToolRunningSeconds = states["tool_running"]
+	table.Coverage.ToolRunningSeconds = states[string(msg.SessionToolRunning)]
 	table.Coverage.UnsortedSeconds = foreground[StepUnsorted]
 	for _, seconds := range foreground {
 		table.Coverage.ForegroundStepSeconds += seconds
 	}
-	for _, exclusion := range ProfileExclusions {
-		if count := counts[exclusion.Reason]; count > 0 {
-			table.Coverage.SessionsLeftOut = append(table.Coverage.SessionsLeftOut, LeftOutSessions{Reason: exclusion.Reason, Sessions: count})
-		}
-	}
+	table.Coverage.SessionsLeftOut = leftOutList(counts)
 	table.Repositories = []RepositoryTime{}
 	for id, totals := range repositories {
 		row := RepositoryTime{RepositoryID: id, RepositoryName: names.repositories[id], Sessions: len(totals.sessions),
@@ -265,12 +263,44 @@ func buildTimeTable(windowStart, windowEnd time.Time, window wasteWindow, counts
 // kindList lists the kinds with time in the vocabulary's order.
 func kindList(seconds map[StepKind]float64) []KindSeconds {
 	listed := []KindSeconds{}
+	known := map[StepKind]bool{}
 	for _, description := range StepKinds {
+		known[description.Kind] = true
 		if value := seconds[description.Kind]; value > 0 {
 			listed = append(listed, KindSeconds{Kind: description.Kind, Seconds: value})
 		}
 	}
-	return listed
+	// A kind stored before the vocabulary dropped it comes after the rest,
+	// by name, so the rows always add up to the totals.
+	unlisted := []KindSeconds{}
+	for kind, value := range seconds {
+		if !known[kind] && value > 0 {
+			unlisted = append(unlisted, KindSeconds{Kind: kind, Seconds: value})
+		}
+	}
+	slices.SortFunc(unlisted, func(a, b KindSeconds) int { return cmp.Compare(a.Kind, b.Kind) })
+	return append(listed, unlisted...)
+}
+
+// leftOutList lists the sessions left out by reason, in the vocabulary's
+// order, then any reason it lacks, by name.
+func leftOutList(counts ProfileCounts) []LeftOutSessions {
+	listed := []LeftOutSessions{}
+	known := map[ProfileExclusion]bool{ProfileIncluded: true}
+	for _, exclusion := range ProfileExclusions {
+		known[exclusion.Reason] = true
+		if count := counts[exclusion.Reason]; count > 0 {
+			listed = append(listed, LeftOutSessions{Reason: exclusion.Reason, Sessions: count})
+		}
+	}
+	unlisted := []LeftOutSessions{}
+	for reason, count := range counts {
+		if !known[reason] && count > 0 {
+			unlisted = append(unlisted, LeftOutSessions{Reason: reason, Sessions: count})
+		}
+	}
+	slices.SortFunc(unlisted, func(a, b LeftOutSessions) int { return cmp.Compare(a.Reason, b.Reason) })
+	return append(listed, unlisted...)
 }
 
 // stateList lists the states with time, the most first.

@@ -180,7 +180,7 @@ func TestProposalPromptShowsReasonsNotChatText(t *testing.T) {
 		t.Fatalf("a kind nobody dismissed shows no dismissals:\n%s", prompt)
 	}
 	dismissed := []ChangeProposal{{Draft: &ProposalDraft{Title: "Add a rule to the host prompt", FixKind: FixPromptEdit, Target: "host prompt"},
-		Decision: &ProposalDecision{Note: "prose rules are not followed; want a check"}}}
+		Dismissal: &ProposalDecision{Note: "prose rules are not followed; want a check"}}}
 	withDismissal := proposalPrompt(run, group, dismissed)
 	if !strings.Contains(withDismissal, "Add a rule to the host prompt") || !strings.Contains(withDismissal, "prose rules are not followed; want a check") {
 		t.Fatalf("an earlier dismissal and its reason reach the next draft:\n%s", withDismissal)

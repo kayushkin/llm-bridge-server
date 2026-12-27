@@ -369,7 +369,7 @@ func TestADismissedKindRestsAndItsReasonReachesTheNextDraft(t *testing.T) {
 		t.Fatalf("a dismissed kind was drafted again at once: %d new intents, group %+v", len(fixture.operations.intents)-intentsBefore, run.Groups[0])
 	}
 
-	if _, err := fixture.service.Store.db.Exec(`UPDATE change_proposals SET decided_at = now() - interval '29 days'`); err != nil {
+	if _, err := fixture.service.Store.db.Exec(`UPDATE change_proposals SET dismissed_at = now() - interval '29 days'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.service.RunReview(ctx, testOperator, DefaultRunWindowDays); err != nil {
