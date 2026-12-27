@@ -189,6 +189,9 @@ export type {
   HookResolveInput,
   ModelOption,
   SessionConfig,
+  SessionHandoffRequest,
+  SessionRunsOn,
+  SessionRunChange,
   ManagedSessionDetail,
   SummaryResponse,
   RecentBundleResponse,
@@ -200,6 +203,12 @@ export type {
   SearchResponse,
 } from './net/types.js';
 export { HOOK_SOURCE_PERMISSION, HOOK_SOURCE_USER_INPUT } from './net/types.js';
+export {
+  SESSION_HANDED_OFF_SUBTYPE,
+  SESSION_MODEL_CHANGED_SUBTYPE,
+  SESSION_FORKED_SUBTYPE,
+  SESSION_HANDOFF_FAILED_SUBTYPE,
+} from './net/types.js';
 export type {
   WireEvent,
   WireEventData,

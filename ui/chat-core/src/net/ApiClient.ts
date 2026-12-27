@@ -15,6 +15,7 @@ import type {
   SearchResponse,
   SessionConfig,
   SessionAction,
+  SessionHandoffRequest,
   SessionFile,
   SessionPermissionState,
   SessionSummaryFilterAxes,
@@ -61,6 +62,29 @@ import { HOOK_PHASE_AWAITING, pendingHookFromWire } from '../store/pendingHooks.
  *  Every extra hit is another row the list cannot paint until summaries can be
  *  fetched by id. Raise this together with that fetch, never before it. */
 export const SEARCH_HIT_LIMIT = 100;
+
+/** One session record as `GET /sessions/{id}` and `POST /sessions/{id}/handoff` answer it,
+ *  mapped key by key: a field the server left out stays absent. */
+function sessionDetailFromWire(wire: ManagedSessionDetailWire): ManagedSessionDetail {
+  const summary = summaryFromManaged(wire);
+  return {
+    sessionId: summary.sessionId,
+    summary,
+    info: wire.info ? sessionInfoFromWire(wire.info) : null,
+    harnessConfig: wire.harness_config ? harnessConfigFromWire(wire.harness_config) : null,
+    ...(wire.origin !== undefined ? { origin: wire.origin } : {}),
+    ...(wire.pid !== undefined ? { pid: wire.pid } : {}),
+    ...(wire.harness_session_id !== undefined ? { harnessSessionId: wire.harness_session_id } : {}),
+    ...(wire.parent_id !== undefined ? { forkParentHarnessSessionId: wire.parent_id } : {}),
+    ...(wire.forked_from_session_id !== undefined
+      ? { forkedFromSessionId: wire.forked_from_session_id }
+      : {}),
+    ...(wire.manager_session_id !== undefined ? { managerSessionId: wire.manager_session_id } : {}),
+    ...(wire.working_dir !== undefined ? { workingDir: wire.working_dir } : {}),
+    ...(wire.spend_usd !== undefined ? { spendUsd: wire.spend_usd } : {}),
+    ...(wire.max_budget_usd !== undefined ? { maxBudgetUsd: wire.max_budget_usd } : {}),
+  };
+}
 
 /** Map the opaque snake_case `harness_config` bag to the camelCase `HarnessConfig`.
  *  The bridge's well-known keys are copied explicitly (so a wire rename fails the
@@ -591,31 +615,7 @@ export class ApiClient {
    *  things. That is why this maps key by key instead of defaulting like
    *  `summaryFromManaged` does. */
   async getSessionDetail(id: string): Promise<ManagedSessionDetail> {
-    const wire = await this.getJSON<ManagedSessionDetailWire>(`/sessions/${id}`);
-    const summary = summaryFromManaged(wire);
-    return {
-      sessionId: summary.sessionId,
-      summary,
-      info: wire.info ? sessionInfoFromWire(wire.info) : null,
-      harnessConfig: wire.harness_config ? harnessConfigFromWire(wire.harness_config) : null,
-      ...(wire.origin !== undefined ? { origin: wire.origin } : {}),
-      ...(wire.pid !== undefined ? { pid: wire.pid } : {}),
-      ...(wire.harness_session_id !== undefined
-        ? { harnessSessionId: wire.harness_session_id }
-        : {}),
-      ...(wire.parent_id !== undefined
-        ? { forkParentHarnessSessionId: wire.parent_id }
-        : {}),
-      ...(wire.forked_from_session_id !== undefined
-        ? { forkedFromSessionId: wire.forked_from_session_id }
-        : {}),
-      ...(wire.manager_session_id !== undefined
-        ? { managerSessionId: wire.manager_session_id }
-        : {}),
-      ...(wire.working_dir !== undefined ? { workingDir: wire.working_dir } : {}),
-      ...(wire.spend_usd !== undefined ? { spendUsd: wire.spend_usd } : {}),
-      ...(wire.max_budget_usd !== undefined ? { maxBudgetUsd: wire.max_budget_usd } : {}),
-    };
+    return sessionDetailFromWire(await this.getJSON<ManagedSessionDetailWire>(`/sessions/${id}`));
   }
 
   // --- mutations (existing bridge endpoints; see bridge-ui useBridgeSession.ts) ---
@@ -830,6 +830,27 @@ export class ApiClient {
     if (config.disabledTools !== undefined) body.disabled_tools = config.disabledTools;
     const wire = await this.postJSON<Partial<ManagedSessionDetailWire>>(`/sessions/${id}/config`, body);
     return wire.harness_config ? harnessConfigFromWire(wire.harness_config) : null;
+  }
+
+  /**
+   * Hand a session off to another instance or model. POST /sessions/{id}/handoff. The
+   * session keeps its id; the answer is its record after the move. A message the server
+   * moved the session for and then could not send again comes back as `resendError`. LOUD:
+   * throws on any non-2xx, such as the 409 for a session that is working.
+   */
+  async handOffSession(
+    id: string,
+    request: SessionHandoffRequest,
+  ): Promise<{ session: ManagedSessionDetail; resendError: string | null }> {
+    const body: Record<string, unknown> = {};
+    if (request.instanceId !== undefined) body.instance_id = request.instanceId;
+    if (request.model !== undefined) body.model = request.model;
+    if (request.resendUnansweredMessage) body.resend_unanswered_message = true;
+    const wire = await this.postJSON<{ session: ManagedSessionDetailWire; resend_error?: string }>(
+      `/sessions/${id}/handoff`,
+      body,
+    );
+    return { session: sessionDetailFromWire(wire.session), resendError: wire.resend_error ?? null };
   }
 
   /**

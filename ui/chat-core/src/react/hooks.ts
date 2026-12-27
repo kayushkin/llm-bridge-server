@@ -8,6 +8,7 @@ import type {
   ModelOption,
   PendingHook,
   SessionConfig,
+  SessionHandoffRequest,
   SessionInfo,
   SessionPermissionState,
   SessionStatus,
@@ -25,6 +26,7 @@ import {
 import { pendingSessionConfig } from '../store/pendingConfig.js';
 import { changeSessionPermissionState } from '../store/permissionState.js';
 import { changeSessionConfig } from '../store/sessionConfig.js';
+import { handOffSession } from '../store/sessionHandoff.js';
 import { setSessionDone } from '../store/markDone.js';
 import { renameSession } from '../store/renameSession.js';
 import { isHarnessSubagent } from '../store/sessionStates.js';
@@ -1100,6 +1102,11 @@ export function useModels(harnessId?: string | null): ModelOption[] {
  *  refused. A picker that reads `useManagedSession(id).session.harnessConfig` therefore
  *  shows the truth once the returned promise settles.
  *
+ *  `handOff` moves the session to another instance or model and puts the record the
+ *  server answers with in the store (`handOffSession`); the active session stays the same
+ *  one. Its promise resolves to `resendError`, which is why the unanswered message was not
+ *  sent again when that was asked for.
+ *
  *  ⚠️ `compacting` answers "is THIS session compacting", not "did this hook ask for a
  *  compaction". It was a bare boolean, and a bare boolean is a claim about the wrong
  *  subject: switching sessions mid-compaction carried it onto whatever session was opened
@@ -1117,6 +1124,8 @@ export function useSessionControls(sessionId: string | null): {
   fork: (displayName?: string) => Promise<void>;
   switchMode: (mode: 'events' | 'pty') => Promise<void>;
   setConfig: (config: SessionConfig) => Promise<void>;
+  handOff: (request: SessionHandoffRequest) => Promise<{ resendError: string | null }>;
+  handingOff: boolean;
   compacting: boolean;
   forking: boolean;
   error: string | null;
@@ -1127,6 +1136,8 @@ export function useSessionControls(sessionId: string | null): {
   // of why the flag does not leak across a session switch.
   const [compactingSession, setCompactingSession] = useState<string | null>(null);
   const [forking, setForking] = useState(false);
+  // The session a handoff is in flight FOR, or null, as for a compaction.
+  const [handingOffSession, setHandingOffSession] = useState<string | null>(null);
   // The last control error and the session it came from. Read through `error` below, so a
   // switch to another session hides it rather than carrying it over.
   const [errorOfSession, setErrorOfSession] = useState<{ sessionId: string; message: string } | null>(null);
@@ -1244,7 +1255,25 @@ export function useSessionControls(sessionId: string | null): {
     [api, store, sessionId, clearError, recordError],
   );
 
-  return { compact, fork, switchMode, setConfig, compacting, forking, error };
+  const handOff = useCallback(
+    async (request: SessionHandoffRequest) => {
+      if (!sessionId) return { resendError: null };
+      clearError();
+      setHandingOffSession(sessionId);
+      try {
+        return await handOffSession({ store, api }, sessionId, request);
+      } catch (e) {
+        recordError(sessionId, e);
+        throw e;
+      } finally {
+        setHandingOffSession(null);
+      }
+    },
+    [api, store, sessionId, clearError, recordError],
+  );
+  const handingOff = handingOffSession !== null && handingOffSession === sessionId;
+
+  return { compact, fork, switchMode, setConfig, handOff, handingOff, compacting, forking, error };
 }
 
 /**

@@ -201,6 +201,35 @@ export interface SessionFile {
   generation?: SessionFileGeneration;
 }
 
+/** What a session ran on at one moment — `msg.SessionRunsOn`. `machine_name` is the
+ *  machine's name when it was written, for display; `model` is the registry id. */
+export interface SessionRunsOn {
+  harness: string;
+  instance_id?: string;
+  machine_id?: string;
+  machine_name?: string;
+  model?: string;
+}
+
+/** The system subtypes that say what a session runs on changed, or that it was forked —
+ *  llm-bridge `msg/session_handoff.go`. Each entry carries `runChange`, except
+ *  `session_handoff_failed`, whose `text` says what went wrong. */
+export const SESSION_HANDED_OFF_SUBTYPE = 'session_handed_off';
+export const SESSION_MODEL_CHANGED_SUBTYPE = 'session_model_changed';
+export const SESSION_FORKED_SUBTYPE = 'session_forked';
+export const SESSION_HANDOFF_FAILED_SUBTYPE = 'session_handoff_failed';
+
+/** What changed — the canonical `msg.SessionRunChange`, snake_case as the server sends
+ *  it. On `session_forked`, `to` is what the new session runs on and
+ *  `forked_session_id` is its id; the session itself did not change. */
+export interface SessionRunChange {
+  from: SessionRunsOn;
+  to: SessionRunsOn;
+  handoff_id?: string;
+  cause?: string;
+  forked_session_id?: string;
+}
+
 /** What a session action does when a person confirms it — `msg.SessionActionType`. */
 export type SessionActionType =
   | 'deploy'
@@ -382,6 +411,9 @@ export interface Entry {
    *  whose record is `offered` is where the button was put; later entries are the
    *  steps of its run. */
   sessionAction?: SessionAction;
+  /** system entries of the subtypes `session_handed_off`, `session_model_changed` and
+   *  `session_forked`: what the session runs on now, or what its fork does. */
+  runChange?: SessionRunChange;
   /** The caller-minted per-turn id, used to correlate an optimistic user row with
    *  the real `user_message`.
    *
@@ -730,6 +762,17 @@ export interface SessionConfig {
   effort?: string;
   maxBudget?: number;
   disabledTools?: string[];
+}
+
+/** Where `POST /sessions/{id}/handoff` moves a session: to another instance, to another
+ *  model, or both. `ApiClient.handOffSession` maps it to the snake_case body and leaves
+ *  absent fields out. An absent `model` keeps the session's on an instance of the same
+ *  harness and takes the harness's default on another. `resendUnansweredMessage` sends
+ *  the last message again when a usage limit held its answer back. */
+export interface SessionHandoffRequest {
+  instanceId?: string;
+  model?: string;
+  resendUnansweredMessage?: boolean;
 }
 
 // ---- Endpoint response shapes ----

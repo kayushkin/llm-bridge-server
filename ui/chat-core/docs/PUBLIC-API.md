@@ -252,12 +252,18 @@ export function pendingSessionConfig(opts: NewSessionOpts | null | undefined): S
 // model/effort change (POST /config); when its promise settles, the cached
 // `useManagedSession(id).session.harnessConfig` holds what the server saved, whether the
 // change was accepted or refused (`changeSessionConfig`). `error` is the last control error
-// of THIS session, or null; a switch to another session hides it.
+// of THIS session, or null; a switch to another session hides it. `handOff` moves the session
+// to another instance or model and puts the record the server answers with in the store; the
+// session keeps its id, so the active chat stays the same one. `resendError` says why the
+// unanswered message was not sent again, when that was asked for. A handoff or model change
+// made elsewhere arrives as a system event, and the SyncEngine then rereads the held record.
 export function useSessionControls(sessionId: string | null): {
   compact: (summary?: string) => Promise<void>;
   fork: (displayName?: string) => Promise<void>;
   switchMode: (mode: 'events' | 'pty') => Promise<void>;
   setConfig: (config: SessionConfig) => Promise<void>;
+  handOff: (request: SessionHandoffRequest) => Promise<{ resendError: string | null }>;
+  handingOff: boolean;
   compacting: boolean;
   forking: boolean;
   error: string | null;
@@ -809,6 +815,7 @@ Mirror the exact canonical bridge endpoints (verified against bridge-ui `useBrid
 //   fork(id: string, displayName?: string): Promise<CreatedSession>;           // POST /sessions/{id}/fork — { display_name, type:'interactive' }
 //   switchMode(id: string, mode: 'events'|'pty'): Promise<unknown>;            // POST /sessions/{id}/mode — { mode }
 //   setConfig(id: string, config: SessionConfig): Promise<HarnessConfig | null>; // POST /sessions/{id}/config — { model?, effort?, max_budget?, disabled_tools? }; resolves to the saved harness_config
+//   handOffSession(id: string, request: SessionHandoffRequest): Promise<{ session: ManagedSessionDetail; resendError: string | null }>; // POST /sessions/{id}/handoff — { instance_id?, model?, resend_unanswered_message? }
 //   getHarnesses(): Promise<HarnessMeta[]>;                                     // GET /harnesses (canonical harness registry)
 //   getModels(): Promise<ModelOption[]>;                                       // GET /models (enabled rows → ModelOption)
 //   listSessionActions(id: string): Promise<SessionAction[]>;                 // GET /sessions/{id}/actions

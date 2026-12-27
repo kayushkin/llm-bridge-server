@@ -286,6 +286,14 @@ never invented. log-store's `Entry` struct and the live-tail reducer populate th
   mints the session and stamps this, because it is the only party that knows the id — a harness
   knows only its own task id. Empty is a real answer, not a gap: a backgrounded shell task
   (`taskType` `local_bash`) never gets a session.
+- `runChange?: SessionRunChange` — the canonical `msg.SessionRunChange`, **snake_case inside**
+  like `sessionFile`: `{ from, to, handoff_id?, cause?, forked_session_id? }`, where `from` and
+  `to` are `{ harness, instance_id?, machine_id?, machine_name?, model? }`. Rides on a kind
+  `'system'` entry of subtype `session_handed_off` (the session moved to another instance and
+  keeps its id), `session_model_changed` (the same instance, another model) or `session_forked`
+  (`to` is what the new session runs on, `forked_session_id` its id). A
+  `session_handoff_failed` entry carries none; its `text` says what went wrong. Wire:
+  `system.run_change`.
 - `harnessParentId?: string` — set when the entry is a **subagent's own work rather than this
   session's** (`Event.harness_parent_id`: the tool_use_id of the Task call that spawned it).
   The server routes a subagent's frames into the subagent's own session, so a session's model

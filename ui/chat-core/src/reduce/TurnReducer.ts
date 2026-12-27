@@ -753,6 +753,7 @@ function applyPayload(prev: Entry, ev: WireEvent): Entry {
         next.taskOutputFile = raw.system.task_output_file;
       }
       if (raw.system?.held_message_id !== undefined) next.heldMessageId = raw.system.held_message_id;
+      if (raw.system?.run_change !== undefined) next.runChange = raw.system.run_change;
       if (raw.system?.task_type !== undefined) next.taskType = raw.system.task_type;
       if (raw.system?.subagent_type !== undefined) {
         next.subagentType = raw.system.subagent_type;

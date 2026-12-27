@@ -1,4 +1,4 @@
-import type { SessionAction, SessionFile, SessionStatus } from './types.js';
+import type { SessionAction, SessionFile, SessionRunChange, SessionStatus } from './types.js';
 // The raw SSE/event wire shapes the live-tail reducer consumes. These mirror the
 // canonical llm-bridge `msg.Event` JSON (snake_case on the wire, as emitted by
 // llm-bridge-server) — deliberately narrow to the fields chat-core reads. The
@@ -125,6 +125,9 @@ export interface WireEventData {
      *  Empty is a real answer, not a gap: a backgrounded shell task never gets
      *  a session. */
     subagent_session_id?: string;
+    /** What the session runs on now, or what its fork does (llm-bridge
+     *  `SystemEvent.RunChange`). */
+    run_change?: SessionRunChange;
   };
   state?: { state?: string; previous?: string; reason?: string };
   /** Body of a `session_status` event — the session's whole status. */

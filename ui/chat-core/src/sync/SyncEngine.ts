@@ -7,6 +7,7 @@ import type { WireEvent } from '../net/wireEvents.js';
 import { connectListSSE, connectSessionSSE } from './sse.js';
 import { clearOpenSignalsCache } from '../react/signals.js';
 import { announceSignalsChanged } from '../store/signalResolve.js';
+import { changesWhatTheSessionRunsOn } from '../store/sessionHandoff.js';
 import { announceSessionBriefsChanged } from '../store/sessionBriefChanges.js';
 import { oneRunPerWindow } from './oneRunPerWindow.js';
 
@@ -358,12 +359,28 @@ export class SyncEngine {
     // `applyTailEvent` here would still leave every selector in the app running once
     // per frame — React's auto-batching coalesces the RENDERS and nothing else.
     this.store.getState().actions.applyTailEvents(sessionId, batch);
+    if (changesWhatTheSessionRunsOn(batch)) void this.rereadSessionDetail(sessionId);
 
     // ONE cache write for the batch rather than one per frame — and coalesced on top of
     // that, because IndexedDB structured-clones its argument on the main thread. See
     // SessionCache.scheduleTurnsWrite.
     const model = this.store.getState().turnsBySession.get(sessionId);
     if (model) this.cache.scheduleTurnsWrite(model);
+  }
+
+  /** Read a session's record again after the stream said it runs on something else: a
+   *  handoff or a model change made in another tab, or by the server itself. Only a
+   *  record already held is read again; opening a session reads it fresh. */
+  private async rereadSessionDetail(sessionId: string): Promise<void> {
+    if (!this.store.getState().sessionDetail.has(sessionId)) return;
+    try {
+      const detail = await this.api.getSessionDetail(sessionId);
+      const { actions } = this.store.getState();
+      actions.replaceHeldSummary(detail.summary);
+      actions.setSessionDetail(sessionId, detail);
+    } catch (error) {
+      console.error(`chat-core: could not read session ${sessionId} again after what it runs on changed`, error);
+    }
   }
 
   private lastEventIdFor(sessionId: string): string | undefined {
