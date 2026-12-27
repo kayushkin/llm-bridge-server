@@ -252,8 +252,10 @@ async function sharedPollChecks() {
 
   console.log('SharedPoll — one poll, many subscribers')
   {
+    // An interval no run of these checks lasts, so every request counted here is
+    // one a subscriber caused. The ticks have a poll of their own below.
     let loads = 0
-    const poll = new SharedPoll(async () => { loads++; return { ok: true, value: [{ id: 'a' }] } }, [], 20)
+    const poll = new SharedPoll(async () => { loads++; return { ok: true, value: [{ id: 'a' }] } }, [], 3_600_000)
     check('nobody watching means no request', loads === 0 && poll.polling === false)
 
     const notified = [0, 0, 0]
@@ -269,11 +271,6 @@ async function sharedPollChecks() {
     await settle()
     check('a late subscriber reuses the answer', loads === 1, `loads=${loads}`)
     late()
-
-    // The interval belongs to the store, so it ticks once for everyone.
-    await after(70)
-    const ticked = loads
-    check('the shared timer ticks once per interval', ticked >= 2 && ticked <= 5, `loads=${ticked}`)
 
     // Two components can pass the same callback. A Set collapses them into one
     // entry, so counting entries would stop the timer under a live subscriber.
@@ -292,17 +289,27 @@ async function sharedPollChecks() {
     off[2]()
     check('the last one out stops the timer', poll.polling === false && poll.subscriberCount === 0)
 
-    const idle = loads
-    await after(70)
-    check('and no request fires once nobody is watching', loads === idle, `loads=${loads} idle=${idle}`)
-
     // Coming back (a tab switch, a route change) renders the last answer at
     // once instead of flashing empty, and refreshes behind it.
     const back = poll.subscribe(() => {})
     check('resubscribing keeps the cached answer', poll.getSnapshot().data.length === 1 && poll.getSnapshot().loading === false)
     await settle()
-    check('and refreshes it', loads === idle + 1, `loads=${loads}`)
+    check('and refreshes it', loads === 2, `loads=${loads}`)
     back()
+  }
+  {
+    let loads = 0
+    const poll = new SharedPoll(async () => { loads++; return { ok: true, value: [] } }, [], 20)
+    const off = [0, 1, 2].map(() => poll.subscribe(() => {}))
+
+    // The interval belongs to the store, so it ticks once for everyone.
+    await after(70)
+    check('the shared timer ticks once per interval', loads >= 2 && loads <= 5, `loads=${loads}`)
+
+    off.forEach(unsubscribe => unsubscribe())
+    const idle = loads
+    await after(70)
+    check('and no request fires once nobody is watching', loads === idle, `loads=${loads} idle=${idle}`)
   }
 
   console.log('SharedPoll — what a subscriber sees')
