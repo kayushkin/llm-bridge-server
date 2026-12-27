@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { openLooseEnds, useOpenSignalsByAttention, useSessionBriefs, useSessionNames, type Signal, type SignalRequest } from '@kayushkin/chat-core'
 import { SignalStack, type SignalEntry } from './SignalStack'
 import { chatBriefSections, type ChatBriefCard } from '../../chatBriefSections'
@@ -14,6 +15,7 @@ import { ChatBriefCardView, RemarkRow, useOrchestratorRemarks } from './ChatBrie
 import { SignalRequestCard } from './SignalCard'
 import { RefChip } from './RefChip'
 import { backgroundSessionTypeLabel, sessionTypeOfRequest, signalSection } from '../../signalAttentionSections'
+import { useBridgeConfig } from '../../context'
 import { tooltip } from '../../tooltip'
 import { timeAgo } from '../../utils'
 import { useCloseInOrder, type CloseInOrderState } from './useCloseInOrder'
@@ -46,6 +48,7 @@ export default function SignalsPage({
   /** The header's way off the page, drawn by the host. */
   backControl: ReactNode
 }) {
+  const { routes } = useBridgeConfig()
   const { operator, background, sessionTypeOf, available, loading, error, reload } = useOpenSignalsByAttention()
   // A message from a connected server is drawn by its own card, not as the
   // question the server raises for it.
@@ -198,6 +201,7 @@ export default function SignalsPage({
         }}>
           {loading ? 'Loading…' : 'Refresh'}
         </button>
+        {routes.sessionReview && <Link className="bc-ctrl-btn" to={routes.sessionReview}>Session review</Link>}
         {backControl}
       </div>
       <div className={styles.signalGroups} data-signal-groups="" role="group" aria-label="Signal groups">

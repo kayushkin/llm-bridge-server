@@ -20,6 +20,9 @@ export interface BridgeRoutes {
   chat: string
   /** Every open signal across sessions, on a page of its own. */
   signals: string
+  /** The session review: where sessions' time went, the latest review run,
+   *  and the change proposals a person decides. Linked from the signals page. */
+  sessionReview: string
   instances: string
   sessions: string
   auth: string
@@ -123,6 +126,7 @@ export interface BridgeRoutes {
 export const DEFAULT_BRIDGE_ROUTES: BridgeRoutes = {
   chat: '/',
   signals: '/signals',
+  sessionReview: '/session-review',
   instances: '/instances',
   sessions: '/sessions',
   auth: '/auth',

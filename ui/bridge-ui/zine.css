@@ -1624,8 +1624,11 @@
   font-weight: 400;
 }
 
-/* Signals. Keep the stripes on open sessions so the list stays easy to scan. */
-[data-theme="zine"] [data-signals-page] h2 {
+/* Signals, and the session review beside them, which takes the same title,
+   tabs and cards. Keep the stripes on open sessions so the list stays easy to
+   scan. */
+[data-theme="zine"] [data-signals-page] h2,
+[data-theme="zine"] [data-session-review-title] {
   font: clamp(1.4rem, 5cqw, 2.4rem)/1.1 'Archivo Black', sans-serif;
   letter-spacing: -.05em;
   color: var(--zine-ink);
@@ -1670,13 +1673,13 @@
   border: 1.5px solid var(--zine-ink);
   transform: translateY(-80%) rotate(45deg);
 }
-[data-theme="zine"] [data-signal-groups] { border-color: var(--zine-ink); }
-[data-theme="zine"] [data-signal-groups] button[aria-pressed="true"] {
+[data-theme="zine"] :is([data-signal-groups], [data-session-review-tabs]) { border-color: var(--zine-ink); }
+[data-theme="zine"] :is([data-signal-groups], [data-session-review-tabs]) button[aria-pressed="true"] {
   background: var(--zine-ink);
   color: var(--zine-cream);
 }
-[data-theme="zine"] [data-signal-groups] button[aria-pressed="true"] span { background: var(--zine-pink-light); }
-[data-theme="zine"] [data-signal-entry] {
+[data-theme="zine"] :is([data-signal-groups], [data-session-review-tabs]) button[aria-pressed="true"] span { background: var(--zine-pink-light); }
+[data-theme="zine"] :is([data-signal-entry], [data-session-review-card]) {
   border: 2px solid var(--zine-ink);
   box-shadow: 3px 3px 0 var(--zine-ink);
 }

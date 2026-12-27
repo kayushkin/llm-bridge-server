@@ -1,0 +1,151 @@
+/* The Session review page. A CSS module, like Previews, so the page carries
+   its own styles into dist/ beside its .js (scripts/copy-css.mjs). It sits on
+   the signals page's frame (Chat.module.css: signalsPage and the rest) and
+   widens it for its tables. Colors are theme.css variables so every theme
+   works; the zine skin adds its borders through the data-session-review-*
+   hooks. */
+
+.page .wide { width: min(100%, 1200px); }
+
+.unavailable {
+  margin: 0;
+  padding: 12px 14px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.error {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--error);
+  background: var(--error-bg);
+  border: 1px solid var(--error);
+  border-radius: 6px;
+}
+.error :global(.bc-ctrl-btn) { margin-left: 6px; }
+/* An error between the tabs and the body, lined up with the body's text. */
+.error.banner { margin: 8px max(18px, calc((100% - 1200px) / 2 + 18px)) 0; }
+.note { margin: 0; font-size: 0.85em; color: var(--text-muted); }
+.muted { color: var(--text-muted); }
+.line { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.quote { font-style: italic; }
+.id { font-family: var(--mono, ui-monospace, monospace); font-size: 0.85em; overflow-wrap: anywhere; }
+a.id { color: var(--accent); }
+.nowrap { white-space: nowrap; }
+.number { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---- Proposals ---- */
+
+/* A grid, not a flex column: the section titles carry flex: 1. */
+.proposalList { display: grid; gap: 12px; }
+.proposalList > h3 { margin-top: 10px; }
+.proposalList > h3:first-child { margin-top: 0; }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.cardHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 0.85em; }
+.state { padding: 1px 8px; font-weight: 700; border: 1px solid var(--border); border-radius: 999px; }
+.draftTitle { margin: 0; font-size: 1.05rem; line-height: 1.35; }
+.draftBody { min-width: 0; font-size: 0.92em; }
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 0.88em;
+}
+.facts dt { color: var(--text-muted); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle, var(--border));
+}
+.control { display: flex; flex: 1 1 260px; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.control .error { align-self: stretch; }
+.field { display: flex; flex-direction: column; gap: 4px; width: 100%; font-size: 0.82em; color: var(--text-muted); }
+.field :is(textarea, input) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 1.05em;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.field textarea { resize: vertical; }
+.field :is(textarea, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.laterCheck {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-sunken, var(--bg));
+  border-radius: 8px;
+}
+.laterCheckTitle { margin: 0; font-size: 0.92rem; }
+
+/* ---- Tables ---- */
+
+.tableWrap { min-width: 0; overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 0.82em; }
+.table th {
+  padding: 6px 8px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+.table td { padding: 6px 8px; vertical-align: top; color: var(--text); border-bottom: 1px solid var(--border); }
+
+.kindList { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; }
+.kindLabel { font-weight: 600; }
+.unknownMark { font-size: 0.85em; color: var(--warning); }
+.stepLabel { font-weight: 600; overflow-wrap: anywhere; }
+.plainList { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.twoColumns { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+.windowPicker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* ---- The latest run ---- */
+
+.runStart { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.group { min-width: 0; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 9px; }
+.groupSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 10px 12px;
+  font-size: 0.88em;
+  list-style: none;
+  cursor: pointer;
+}
+.groupSummary::-webkit-details-marker { display: none; }
+.groupSummary::before { content: '▸'; color: var(--text-muted); }
+.group[open] > .groupSummary::before { content: '▾'; }
+.groupKind { font-weight: 700; }
+.groupId { margin-left: auto; color: var(--text-dim); }
+.groupBody { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; }
+.evidenceTitle { margin: 6px 0 0; font-size: 0.85rem; }

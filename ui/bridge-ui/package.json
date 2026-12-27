@@ -49,6 +49,7 @@
     "@kayushkin/project-store-types": "file:../../internal/tasktracking/projects/ts",
     "@kayushkin/repo-store-types": "file:../../internal/repositories/repos/ts",
     "@kayushkin/scheduler-types": "file:../../internal/automation/scheduler/ts",
+    "@kayushkin/session-review-types": "file:../../internal/sessions/sessionreview/ts",
     "@kayushkin/tool-store-types": "file:../../internal/agents/tools/ts",
     "@kayushkin/usage-types": "file:../../internal/agents/usage/ts",
     "@kayushkin/work-graph-store-types": "file:../../internal/repositories/gitactivity/ts",

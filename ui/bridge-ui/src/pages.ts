@@ -3,6 +3,7 @@ import type { BridgeConfig, BridgeRoutes } from './context'
 import { BRIDGE_PAGE_AVAILABILITY } from './pageAvailability'
 import { BridgeChat } from './components/chat/BridgeChat'
 import { BridgeSignals } from './components/BridgeSignals'
+import { BridgeSessionReview } from './components/BridgeSessionReview'
 import { BridgeInstances } from './components/BridgeInstances'
 import { BridgeSessions } from './components/BridgeSessions'
 import { BridgeAuth } from './components/BridgeAuth'
@@ -114,6 +115,8 @@ export const BRIDGE_PAGES: readonly BridgePage[] = [
   { route: 'chat', label: 'Chat', group: 'work', listed: true, end: true, component: BridgeChat },
   // Routed, not listed: the chat sidebar's orchestrator row opens it.
   { route: 'signals', label: 'Signals', group: 'work', listed: false, component: BridgeSignals },
+  // Routed, not listed: the signals page links to it.
+  { route: 'sessionReview', label: 'Session review', group: 'work', listed: false, component: BridgeSessionReview },
   { route: 'sessions', label: 'Sessions', group: 'work', listed: true, component: BridgeSessions },
   { route: 'kanban', label: 'Kanban', group: 'work', listed: true, available: BRIDGE_PAGE_AVAILABILITY.kanban, component: BridgeKanban },
   { route: 'kanbanSettings', label: 'Board settings', group: 'work', listed: false, component: BridgeKanbanSettings },
