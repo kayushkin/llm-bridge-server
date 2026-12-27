@@ -315,14 +315,73 @@ export interface SessionProjectGroup {
 
 export const NOT_FILED_LABEL = 'Not filed'
 
+/** Where a session sits when the sidebar is grouped by project. */
+export type SessionProjectPlace =
+  | {
+      kind: 'projects'
+      projectIds: string[]
+      /** The session whose filing decided it: the session itself, or, for a
+       *  session with no filing of its own, the nearest session above it (the
+       *  one that started it, or started that one) that is filed. */
+      filedSessionId: string
+    }
+  | { kind: 'not_filed' }
+
+/**
+ * The projects a session belongs under, read from project-store's links.
+ *
+ * A session's own filing decides. A session another session started
+ * (`managerSessionId`) is never filed by the session filer, so with no filing
+ * of its own it takes the projects of the nearest session above it that has
+ * one: a chat's delegates and sub-agents sit under the chat's project and move
+ * with it when the chat is filed again. Nothing is written for this: the
+ * chat's link is the one record, and this reads it through the id of the
+ * session that started each one.
+ *
+ * The step from a session to its starter needs only the starter's id, which
+ * the session's own row carries, so a session one step under a filed chat is
+ * placed whether or not the chat's row is loaded. A step further up needs the
+ * row between (`sessionById`); where that row is not loaded the walk stops.
+ * A project the list of projects does not hold, such as an archived one, does
+ * not count as a filing.
+ */
+export function sessionProjectPlace(
+  session: Pick<SessionSummary, 'sessionId' | 'managerSessionId'>,
+  filings: ReadonlyMap<string, readonly Link[]>,
+  projectsById: ReadonlyMap<string, Project>,
+  sessionById: (sessionId: string) => Pick<SessionSummary, 'sessionId' | 'managerSessionId'> | undefined,
+): SessionProjectPlace {
+  const projectIdsOf = (sessionId: string): string[] =>
+    [...new Set((filings.get(sessionId) ?? []).map((l) => l.project_id))].filter((id) => projectsById.has(id))
+  const own = projectIdsOf(session.sessionId)
+  if (own.length > 0) return { kind: 'projects', projectIds: own, filedSessionId: session.sessionId }
+  // The visited set stops a ring of sessions naming each other, which the
+  // server never makes; a bad answer ends the walk rather than hang the page.
+  const visited = new Set([session.sessionId])
+  let current = session
+  while (current.managerSessionId && !visited.has(current.managerSessionId)) {
+    const startedById = current.managerSessionId
+    visited.add(startedById)
+    const inherited = projectIdsOf(startedById)
+    if (inherited.length > 0) return { kind: 'projects', projectIds: inherited, filedSessionId: startedById }
+    const startedBy = sessionById(startedById)
+    if (!startedBy) break
+    current = startedBy
+  }
+  return { kind: 'not_filed' }
+}
+
 /**
  * Regroup the sidebar's sessions under the projects they are filed under.
  *
  * `sessions` is the list as the sidebar shows it (filtered, in its own order),
  * and each group keeps that order. A project with no session on screen gets no
- * group. A session filed under two projects appears in both. Sessions filed
- * nowhere — or only under a project the list of projects does not hold, such
- * as an archived one — go to "Not filed", last.
+ * group. A session filed under two projects appears in both. A session another
+ * session started sits under the project of the session that started it
+ * (`sessionProjectPlace`; `sessionById` is every loaded session, filtered out
+ * of the list or not). Sessions filed nowhere — or only under a project the
+ * list of projects does not hold, such as an archived one — go to "Not filed",
+ * last.
  *
  * The project that was worked in most recently comes first: groups are ordered
  * by the newest `orderStampOf` among their sessions on screen, so the order
@@ -338,6 +397,7 @@ export function groupSessionsByProject(
   links: readonly Link[],
   projects: readonly Project[],
   orderStampOf: (session: SessionSummary) => string,
+  sessionById: (sessionId: string) => SessionSummary | undefined,
 ): SessionProjectGroup[] {
   const projectsById = new Map(projects.map((p) => [p.id, p]))
   const filings = sessionFilings(links)
@@ -348,13 +408,12 @@ export function groupSessionsByProject(
     // The flat list can hold a row twice only by mistake; one group row each.
     if (seen.has(session.sessionId)) continue
     seen.add(session.sessionId)
-    const projectIds = [...new Set((filings.get(session.sessionId) ?? []).map((l) => l.project_id))]
-      .filter((id) => projectsById.has(id))
-    if (projectIds.length === 0) {
+    const place = sessionProjectPlace(session, filings, projectsById, sessionById)
+    if (place.kind !== 'projects') {
       notFiled.push(session)
       continue
     }
-    for (const id of projectIds) {
+    for (const id of place.projectIds) {
       const list = byProject.get(id) ?? []
       list.push(session)
       byProject.set(id, list)

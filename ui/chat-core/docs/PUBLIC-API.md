@@ -528,6 +528,9 @@ export interface TimelineOptions {
 }
 export function isSubagentSession(s: SessionSummary): boolean;   // purpose === 'subagent'
 export function useIsSubagentSession(sessionId: string | null): boolean;
+// Every session the store has loaded, by id, whatever the filter shows: for following
+// a session to the session that started it. A session on a page not read yet is absent.
+export function useLoadedSessionsById(): ReadonlyMap<string, SessionSummary>;
 
 export interface TimelineView {
   items: TimelineItem[];          // flat, ordered — every event

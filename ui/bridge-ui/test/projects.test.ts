@@ -12,6 +12,8 @@ import {
   entityTypeHeading,
   filedSessionSpend,
   groupSessionsByProject,
+  sessionFilings,
+  sessionProjectPlace,
   lastActivitySeconds,
   openCardCounts,
   ownedThingsByType,
@@ -124,6 +126,9 @@ describe('groupSessionsByProject — the sidebar', () => {
   /** The stamp the sidebar orders a row by, as chat-core hands it over. */
   const stampFrom = (stamps: Record<string, string>) => (s: SessionSummary) => stamps[s.sessionId] ?? s.updatedAt
 
+  /** The loaded sessions by id, as chat-core's `useLoadedSessionsById` hands them over. */
+  const among = (loaded: SessionSummary[]) => (sessionId: string) => loaded.find((s) => s.sessionId === sessionId)
+
   it('puts the project worked in most recently first, keeps list order inside a group, and puts Not filed last', () => {
     const sessions = [
       session('br_4'),
@@ -138,7 +143,7 @@ describe('groupSessionsByProject — the sidebar', () => {
       br_3: '2026-09-28T09:00:00Z', // LLM bridge platform, and Discord signups
       br_4: '2026-09-28T13:00:00Z', // not filed, and newer than every project
       br_5: '2026-09-28T08:00:00Z',
-    }))
+    }), among(sessions))
     expect(groups.map((g) => [g.key, g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
       ['project_000004', 'LLM bridge platform › Access and gating', ['br_1']],
       ['project_000002', 'Discord signups', ['br_3', 'br_2']],
@@ -154,7 +159,7 @@ describe('groupSessionsByProject — the sidebar', () => {
       br_1: '2026-09-28T10:00:00Z', // Access and gating
       br_2: '2026-09-28T09:00:00Z', // Discord signups
       br_3: '2026-09-28T11:00:00Z', // Discord signups and LLM bridge platform
-    }))
+    }), among(sessions))
     expect(groups.map((g) => g.key)).toEqual(['project_000002', 'project_000003', 'project_000004'])
     expect(groups[0].sessions.map((s) => s.sessionId)).toEqual(['br_2', 'br_3'])
   })
@@ -165,19 +170,75 @@ describe('groupSessionsByProject — the sidebar', () => {
     const groups = groupSessionsByProject(sessions, links, ALL, stampFrom({
       br_1: '2026-09-28T10:00:00Z',
       br_2: '2026-09-28T11:00:00Z',
-    }))
+    }), among(sessions))
     expect(groups.map((g) => g.key)).toEqual(['project_000002', 'project_000004'])
   })
 
   it('keeps the project tree order between projects whose newest stamps are equal', () => {
     const sessions = [session('br_1'), session('br_2'), session('br_3')]
-    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt)
+    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
     expect(groups.map((g) => g.key)).toEqual(['project_000002', 'project_000003', 'project_000004'])
   })
 
   it('draws no group for a project with no session on screen, and no Not filed when all are filed', () => {
-    const groups = groupSessionsByProject([session('br_1')], links, ALL, (s) => s.updatedAt)
+    const groups = groupSessionsByProject([session('br_1')], links, ALL, (s) => s.updatedAt, among([session('br_1')]))
     expect(groups.map((g) => g.key)).toEqual(['project_000004'])
+  })
+
+  it('puts a session another session started under the project of the session that started it', () => {
+    const chat = session('br_1') // filed under Access and gating
+    const delegate = session('br_1_delegate', { type: 'autonomous', purpose: 'delegate', managerSessionId: 'br_1' })
+    const subagent = session('br_1_subagent', { type: 'system', purpose: 'subagent', managerSessionId: 'br_1_delegate' })
+    const sessions = [delegate, subagent, chat]
+    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
+    expect(groups.map((g) => [g.key, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['project_000004', ['br_1_delegate', 'br_1_subagent', 'br_1']],
+    ])
+  })
+
+  it('places a spawned session by its starter\'s id alone, with the starter filtered out of the list and not loaded', () => {
+    const delegate = session('br_2_delegate', { type: 'autonomous', purpose: 'delegate', managerSessionId: 'br_2' })
+    const groups = groupSessionsByProject([delegate], links, ALL, (s) => s.updatedAt, () => undefined)
+    expect(groups.map((g) => g.key)).toEqual(['project_000002'])
+  })
+
+  it('lets a spawned session\'s own filing outrank its starter\'s, and follows the starter into every project it is filed under', () => {
+    const own = session('br_2', { managerSessionId: 'br_1' }) // filed under Discord itself
+    const under = session('br_3_delegate', { managerSessionId: 'br_3' }) // br_3 is filed under two projects
+    const sessions = [own, under]
+    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
+    expect(groups.map((g) => [g.key, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['project_000002', ['br_2', 'br_3_delegate']],
+      ['project_000003', ['br_3_delegate']],
+    ])
+  })
+
+  it('leaves a spawned session unfiled when nothing above it is filed, or the row between is not loaded', () => {
+    const unfiledChat = session('br_4')
+    const delegate = session('br_4_delegate', { managerSessionId: 'br_4' })
+    // Two steps under the filed br_1, but the session between them is not loaded.
+    const deep = session('br_deep', { managerSessionId: 'br_not_loaded' })
+    // A ring the server never makes: the walk ends rather than hang.
+    const ringA = session('br_ring_a', { managerSessionId: 'br_ring_b' })
+    const ringB = session('br_ring_b', { managerSessionId: 'br_ring_a' })
+    const sessions = [unfiledChat, delegate, deep, ringA, ringB]
+    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
+    expect(groups.map((g) => [g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['Not filed', ['br_4', 'br_4_delegate', 'br_deep', 'br_ring_a', 'br_ring_b']],
+    ])
+  })
+
+  it('says which session\'s filing placed a session', () => {
+    const filings = sessionFilings(links)
+    const byId = new Map(ALL.map((p) => [p.id, p]))
+    expect(sessionProjectPlace(session('br_1'), filings, byId, () => undefined)).toEqual({
+      kind: 'projects', projectIds: ['project_000004'], filedSessionId: 'br_1',
+    })
+    expect(sessionProjectPlace(session('br_x', { managerSessionId: 'br_1' }), filings, byId, () => undefined)).toEqual({
+      kind: 'projects', projectIds: ['project_000004'], filedSessionId: 'br_1',
+    })
+    // Filed only under a project the list does not hold: no filing.
+    expect(sessionProjectPlace(session('br_5'), filings, byId, () => undefined)).toEqual({ kind: 'not_filed' })
   })
 
   it('reads the session links once for every project', () => {

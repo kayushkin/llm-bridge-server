@@ -28,6 +28,7 @@ export {
   useSpendCeiling,
   useSessionStatus,
   useIsSubagentSession,
+  useLoadedSessionsById,
   useInProgressTodo,
   usePrefetch,
 } from './react/hooks.js';

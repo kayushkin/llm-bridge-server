@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
+import { useLoadedSessionsById } from '@kayushkin/chat-core'
 import { useProjectStore } from '../../useProjectStore'
-import { projectPathName, projectTree, sessionFilings, sessionsFiledByProject } from '../../projects'
+import { projectPathName, projectTree, sessionFilings, sessionProjectPlace, sessionsFiledByProject } from '../../projects'
 import { projectPickerRows } from '../../sessionHeader'
 import { HeaderIcon } from './HeaderIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
@@ -16,20 +17,29 @@ import styles from './Chat.module.css'
 // filed under it, and "No project". Moving writes the new link before deleting
 // the old one, so a refusal leaves the session where it was; the refusal is
 // shown verbatim. Drawn only when the host proxies project-store.
+//
+// A session another session started, with no filing of its own, sits under the
+// project of the session that started it (`sessionProjectPlace`), and the
+// control says so: that project's name, marked as taken from the starter, with
+// nothing ticked in the list, since picking one there files this session itself.
 
 /** The picker's value for "filed nowhere". No project id is empty. */
 const NOT_FILED = ''
 
 export function SessionProjectControl({
   sessionId,
+  managerSessionId,
   placement,
 }: {
   sessionId: string
+  /** The session that started this one, '' for none: its summary's own field. */
+  managerSessionId: string
   /** `row`: the folder before the session name, its list in a pop-up under it.
    *  `menu`: the Project line of the ⋯ menu, its list opening in the menu. */
   placement: 'row' | 'menu'
 }): JSX.Element | null {
   const { enabled, loaded, projects, sessionLinks, moveSession } = useProjectStore()
+  const loadedSessionsById = useLoadedSessionsById()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
@@ -46,7 +56,12 @@ export function SessionProjectControl({
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const tree = useMemo(() => projectTree(projects), [projects])
-  const filings = useMemo(() => sessionFilings(sessionLinks).get(sessionId) ?? [], [sessionLinks, sessionId])
+  const filingsBySession = useMemo(() => sessionFilings(sessionLinks), [sessionLinks])
+  const filings = useMemo(() => filingsBySession.get(sessionId) ?? [], [filingsBySession, sessionId])
+  const place = useMemo(
+    () => sessionProjectPlace({ sessionId, managerSessionId }, filingsBySession, projectsById, (id) => loadedSessionsById.get(id)),
+    [sessionId, managerSessionId, filingsBySession, projectsById, loadedSessionsById],
+  )
   const rows = useMemo(
     () => projectPickerRows(tree, sessionsFiledByProject(sessionLinks), search),
     [tree, sessionLinks, search],
@@ -56,9 +71,19 @@ export function SessionProjectControl({
 
   const filedUnder = filings.map((l) => projectsById.get(l.project_id)).filter((p) => p !== undefined)
   const current = filedUnder[0]?.id ?? NOT_FILED
+  // The projects of the session that started this one, when this one has no
+  // filing of its own.
+  const takenFromStarter =
+    place.kind === 'projects' && place.filedSessionId !== sessionId
+      ? place.projectIds.map((id) => projectsById.get(id)).filter((p) => p !== undefined)
+      : []
+  const shownUnder = filedUnder.length ? filedUnder : takenFromStarter
+  const namesOf = (list: typeof shownUnder) => list.map((p) => `${projectPathName(p, projectsById)} (${p.id})`).join(', ')
   const title = filedUnder.length
-    ? `Filed under ${filedUnder.map((p) => `${projectPathName(p, projectsById)} (${p.id})`).join(', ')}. Pick another project to move it.`
-    : 'File this session under a project'
+    ? `Filed under ${namesOf(filedUnder)}. Pick another project to move it.`
+    : takenFromStarter.length && place.kind === 'projects'
+      ? `Under ${namesOf(takenFromStarter)}, the project of the session that started it (${place.filedSessionId}). Pick a project to file this session itself.`
+      : 'File this session under a project'
 
   const choose = (next: string) => {
     if (next === current) {
@@ -129,12 +154,13 @@ export function SessionProjectControl({
     </div>
   )
 
-  const name = filedUnder[0]?.name ?? 'No project'
+  const name = shownUnder[0]?.name ?? 'No project'
   const toggle = (
     <button
       type="button"
       className={`${styles.projectPickerToggle}${open ? ` ${styles.projectPickerToggleOpen}` : ''}`}
-      data-filed={filedUnder.length > 0 || undefined}
+      data-filed={shownUnder.length > 0 || undefined}
+      data-filed-through-starter={(filedUnder.length === 0 && takenFromStarter.length > 0) || undefined}
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={`Project this session is filed under: ${name}`}
@@ -144,7 +170,7 @@ export function SessionProjectControl({
     >
       <HeaderIcon name="folder" small />
       <span className={styles.projectPickerToggleName}>{name}</span>
-      {filedUnder.length > 1 && <span className={styles.projectPickerToggleMore}>+{filedUnder.length - 1}</span>}
+      {shownUnder.length > 1 && <span className={styles.projectPickerToggleMore}>+{shownUnder.length - 1}</span>}
       <span className={styles.projectPickerToggleCaret}><HeaderIcon name="caret" small /></span>
     </button>
   )
