@@ -36,8 +36,8 @@ const (
 
 // StoredTimeProfile is one session's profile as the store keeps it.
 type StoredTimeProfile struct {
-	SessionTimeProfile
-	InstanceID string
+	SessionTimeProfile `tstype:",extends"`
+	InstanceID         string
 	// SessionLastActive is the session's last activity as listed before its
 	// events were read.
 	SessionLastActive time.Time
@@ -182,20 +182,20 @@ type ProfiledSession struct {
 
 // WindowSlice is one stored slice with its session's facts.
 type WindowSlice struct {
-	ProfiledSession
-	TimeSlice
+	ProfiledSession `tstype:",extends"`
+	TimeSlice       `tstype:",extends"`
 }
 
 // WindowStep is one stored step with its session's facts.
 type WindowStep struct {
-	ProfiledSession
-	TimeStep
+	ProfiledSession `tstype:",extends"`
+	TimeStep        `tstype:",extends"`
 }
 
 // WindowSilence is one stored silence with its session's facts.
 type WindowSilence struct {
-	ProfiledSession
-	Silence
+	ProfiledSession `tstype:",extends"`
+	Silence         `tstype:",extends"`
 }
 
 // TimeSlicesOfDays answers every slice of the UTC days from firstDay up to,
@@ -371,9 +371,9 @@ type TimeWasteKey struct {
 
 // TimeWasteGroup is the wasted time of one key in one run.
 type TimeWasteGroup struct {
-	ID          string `json:"id"`
-	ReviewRunID string `json:"review_run_id"`
-	TimeWasteKey
+	ID           string `json:"id"`
+	ReviewRunID  string `json:"review_run_id"`
+	TimeWasteKey `tstype:",extends"`
 	// RepositoryName and MachineName name the key's repository and machine
 	// for display, read when the group is answered.
 	RepositoryName string  `json:"repository_name,omitempty"`
@@ -432,7 +432,7 @@ type TimeWasteSilence struct {
 
 // NewTimeWasteGroup is one time waste group of a run to record.
 type NewTimeWasteGroup struct {
-	TimeWasteKey
+	TimeWasteKey  `tstype:",extends"`
 	Seconds       float64
 	SessionCount  int
 	EarnsProposal bool

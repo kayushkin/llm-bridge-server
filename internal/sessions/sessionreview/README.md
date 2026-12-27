@@ -61,9 +61,82 @@ noticed and dropped, and nothing read it across chats. The failure kinds in
    `too_few_chats` (under 10 in a window), `cut`, `worse`, `no_clear_change`. A
    change succeeded on `cut`; a prompt removal succeeded unless `worse`.
 
+## Where the time went
+
+The second half of the review asks where sessions spent their time, to find
+slow or low-value steps in build, test and deploy work and stretches where
+nothing happened. It reads timing alone: the same evidence never includes a
+tool's output.
+
+1. **Profiles, a pass a minute** (`time_profiler.go`). A session is profiled
+   once it changed and has been quiet five minutes; one that keeps working is
+   profiled again at most hourly. Each pass looks back six hours, and once a
+   day over 90 days. The profiler reads a session's `session_status` events
+   (state, reason, the tools and subagents in flight), its `tool_call` events
+   (tool, command, description, `run_in_background`, `timeout`) and the task
+   notices in its user messages, never a `tool_result`. It keeps, per session:
+   time in each state by UTC day and repository; foreground time (the session
+   waited on a call, each moment counted once, for the call in flight that
+   started first) and background time by step kind; every step of 5 seconds
+   or more; and silences, ten minutes or more with no event in
+   `model_generating` or `compacting`. A profile is replaced whole when the
+   session is read again, and never deleted. Harness subagents are left out,
+   because their parent's profile counts the wait for them, and so are
+   sessions with no status events.
+2. **Sorting steps** (`time_vocabulary.go`, served by the vocabulary). The
+   first step rule that matches decides a call's kind: waiting, test, build,
+   deploy, render, subagent, file tool. A shell command no rule matches is
+   `unsorted`, and the time table shows it as such; any other tool is
+   `other_tool`. A step counts for the repository its command names (a path
+   under a machine's reported copy of it), else the one the session's last
+   command named, else its working folder's.
+3. **The time table**, `GET /session-review/time?window_days=7` (whole UTC
+   days, 1 to 90): coverage, states, foreground and background by kind, each
+   repository and machine, and the longest steps.
+4. **Wasted time, grouped by each review run** (`time_waste.go`), over the
+   run's window:
+   - `waiting_loop`: foreground time spent waiting, by repository;
+   - `slow_step`: test, build, deploy and render time, by repository and step
+     kind;
+   - `rerun_without_change`: a command run again with no edit seen between,
+     by repository;
+   - `cut_off_at_time_limit`: a foreground call that ended at its tool's time
+     limit, by repository;
+   - `machine_contention`: stretches where two or more sessions ran heavy
+     steps on one machine at once, by machine;
+   - `silent_turn`: silences, by harness.
+
+   A group is kept when one session lost five minutes to it, and earns a
+   proposal when it cost two hours across three sessions that each lost five
+   minutes. A run drafts at most three time proposals, the costliest first.
+   A proposal stands for its key, and blocks a second one, while it is
+   drafting, proposed or accepted and for 15 days after it is applied; a
+   dismissed one rests 28 days. The draft is shown the counts, the sessions
+   that lost the most, and the longest steps and silences by label. Fix kinds include
+   `pipeline_change`, a change to a build, test or deploy script.
+5. **Later check of an applied time proposal**, at each read. It compares the
+   14 whole UTC days before the applied day with the 14 after it: step
+   lengths for a slow step, each session's share of the measured time for the
+   other kinds. A one-sided Mann–Whitney test at 0.05 decides. Verdicts:
+   `too_early`, `no_baseline` (profiles did not cover the whole window
+   before), `too_few_samples` (under 10 in a window), `cut`, `worse` and
+   `no_clear_change`.
+
+What the profile cannot see:
+- A step a session runs on another machine over ssh counts on the session's
+  own machine.
+- A command that names no repository folder counts for the last one named,
+  else the working folder's.
+- A path written from `~` resolves only when a machine's repositories folder
+  sits directly in its home folder.
+- A rerun is judged by no edit seen: a shell command can change files in ways
+  no rule catches.
+- A cut-off is inferred from how close a call's end came to its limit.
+
 ## Settings
 
-All three are stored behavior settings, read at each use, empty by default.
+All four are stored behavior settings, read at each use. The three model
+settings are empty by default.
 
 - `session_review.turn_model_role`: the role that reviews turns. Empty: no
   turn is reviewed.
@@ -71,6 +144,8 @@ All three are stored behavior settings, read at each use, empty by default.
   a run groups and drafts nothing.
 - `session_review.organization_id`: the principal-store group the operations
   are charged to. Empty: no model is called.
+- `session_review.time_profiles.enabled`: whether the profiler runs, on by
+  default. It calls no model. Off, the profiles already kept still read.
 
 Every call is an operation with a correlation id starting
 `session-review-turn:` or `session-review-proposal:`, so eval-store can import
@@ -85,13 +160,14 @@ All are operator routes (`internal/server/session_review_routes.go`; rules in
 
 | Route | What |
 |---|---|
-| `GET /session-review/vocabulary` | failure kinds and fix kinds |
+| `GET /session-review/vocabulary` | failure kinds, fix kinds, step kinds and rules, waste kinds and their bars, profile exclusions |
+| `GET /session-review/time?window_days=` | where profiled sessions' time went, by repository and machine |
 | `GET /session-review/turn-reviews?session_id=&state=&limit=` | reviews with findings, after settling |
 | `GET /session-review/turn-reviews/{id}` | one review |
 | `POST /session-review/runs {"window_days"}` | run a review; 201 |
-| `GET /session-review/runs?limit=` | runs with their groups |
-| `GET /session-review/runs/{id}` | one run with each group's findings |
-| `GET /session-review/proposals?state=&failure_kind=&limit=` | proposals, drafts settled, later checks worked out |
+| `GET /session-review/runs?limit=` | runs with their failure and time waste groups |
+| `GET /session-review/runs/{id}` | one run with each failure group's findings and each time waste group's evidence |
+| `GET /session-review/proposals?state=&failure_kind=&waste_kind=&limit=` | proposals, drafts settled, later checks worked out |
 | `GET /session-review/proposals/{id}` | one proposal |
 | `POST /session-review/proposals/{id}/accept {"note"}` | a person accepts |
 | `POST /session-review/proposals/{id}/dismiss {"reason"}` | a person dismisses |
@@ -101,14 +177,18 @@ All are operator routes (`internal/server/session_review_routes.go`; rules in
 
 Module `session_review` (schema and role `session_review_module`). Ids are
 prefix and number: `turn_review_000001`, `session_review_run_000001`,
-`failure_group_000001`, `change_proposal_000001`. Findings hold the reviewer's
+`failure_group_000001`, `time_waste_group_000001`, `change_proposal_000001`.
+Time profiles live in `session_time_profiles`, `session_time_slices`,
+`session_time_steps` and `session_time_silences`, keyed by session id;
+`repository_folders_seen` keeps every folder a machine reported as a copy of a
+repository, so a step in a worktree removed since still finds its repository.
+A step's label is its call's description, or the first line of its command
+with secrets and long opaque strings cut out. Findings hold the reviewer's
 reason, which describes a chat in the reviewer's words; like the briefs, they
 are the operator's own records and stay in the database.
 
 ## Not built yet
 
-- A page to read and decide proposals. Today they are read and decided through
-  the routes.
-- reference-store types for the four ids, so they show as chips.
+- reference-store types for the five ids, so they show as chips.
 - Grouping repeated failed tool calls across chats, which the study also
   found; the session log holds them as `tool_result` events with `is_error`.

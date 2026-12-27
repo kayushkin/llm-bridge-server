@@ -45,8 +45,8 @@ type ChangeProposal struct {
 // ProposalTimeWaste is the time waste group a time proposal aims at, and the
 // key it stands for.
 type ProposalTimeWaste struct {
-	GroupID string `json:"group_id"`
-	TimeWasteKey
+	GroupID      string `json:"group_id"`
+	TimeWasteKey `tstype:",extends"`
 	// RepositoryName and MachineName name the key for display, read when the
 	// proposal is answered.
 	RepositoryName string `json:"repository_name,omitempty"`

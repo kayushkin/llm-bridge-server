@@ -70,8 +70,12 @@ func (sources *fakeSources) RepositoryCopies() ([]RepositoryFolder, map[string]s
 	return sources.copies, sources.repositoriesFolders, nil
 }
 
-func (sources *fakeSources) RepositoryNames() (map[int64]string, error) { return sources.repositoryNames, nil }
-func (sources *fakeSources) MachineNames() (map[string]string, error)   { return sources.machineNames, nil }
+func (sources *fakeSources) RepositoryNames() (map[int64]string, error) {
+	return sources.repositoryNames, nil
+}
+func (sources *fakeSources) MachineNames() (map[string]string, error) {
+	return sources.machineNames, nil
+}
 
 // addTimedSession records a session on the laptop whose events the fake
 // session log answers, last active at the timeline's last event.

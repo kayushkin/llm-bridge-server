@@ -376,7 +376,7 @@ func writeStoreError(w http.ResponseWriter, what string, err error) {
 // ProposalStateConflict is the 409 answer to a decision the proposal's state
 // does not allow: the error and the proposal as it is.
 type ProposalStateConflict struct {
-	Error    httpErrorBody  `json:"error"`
+	Error    httpErrorBody  `json:"error" tstype:"{ code: string; message: string }"`
 	Proposal ChangeProposal `json:"proposal"`
 }
 

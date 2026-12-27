@@ -11,9 +11,10 @@ import (
 // before the change was applied and the window of the same length after, and
 // is worked out at each read, so it needs no timer.
 
+// LaterCheckWindow, the length of each of the two windows, is declared in
+// review_run.go, out of the files the TypeScript types are read from.
+
 const (
-	// LaterCheckWindow is the length of each of the two windows.
-	LaterCheckWindow = 14 * 24 * time.Hour
 	// laterCheckMinimumChatsPerWindow is the fewest chats either window must
 	// hold before a difference means anything.
 	laterCheckMinimumChatsPerWindow = 10

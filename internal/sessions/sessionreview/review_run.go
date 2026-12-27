@@ -35,6 +35,9 @@ const (
 	// its proposal: one default window, so the next draft for it reads
 	// findings the dismissed one never saw.
 	DismissalRest = DefaultRunWindowDays * 24 * time.Hour
+	// LaterCheckWindow is the length of each of the later check's two
+	// windows, before and after a change was applied.
+	LaterCheckWindow = 14 * 24 * time.Hour
 	// settleLimit bounds the reviews a run settles before it counts.
 	settleLimit = 1000
 

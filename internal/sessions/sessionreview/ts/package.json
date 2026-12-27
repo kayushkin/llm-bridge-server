@@ -1,0 +1,12 @@
+{
+  "name": "@kayushkin/session-review-types",
+  "version": "0.1.0",
+  "description": "TypeScript types for the session review's wire format. Generated from the Go types in the parent package — the Go package is the source of truth.",
+  "type": "module",
+  "types": "./model.ts",
+  "exports": { ".": { "types": "./model.ts", "default": "./model.ts" } },
+  "files": ["model.ts"],
+  "license": "MIT",
+  "author": "kayushkin",
+  "repository": { "type": "git", "url": "git+https://github.com/kayushkin/llm-bridge-server.git", "directory": "internal/sessions/sessionreview/ts" }
+}

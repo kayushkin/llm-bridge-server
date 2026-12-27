@@ -1,0 +1,22 @@
+# TypeScript types generated from the session review's Go wire types. The Go
+# structs are the source of truth; ts/ is a render of them. Regenerate with
+# ./generate-ts.sh after changing a wire type. Only the files that declare
+# wire types are read; the rest hold internals.
+packages:
+  - path: "github.com/kayushkin/llm-bridge-server/internal/sessions/sessionreview"
+    output_path: "ts/model.ts"
+    type_mappings:
+      "json.RawMessage": "unknown"
+      "time.Time": "string"
+    include_files:
+      - "vocabulary.go"
+      - "time_vocabulary.go"
+      - "store.go"
+      - "run_store.go"
+      - "proposal_store.go"
+      - "later_check.go"
+      - "time_profile.go"
+      - "time_store.go"
+      - "time_table.go"
+      - "time_waste.go"
+      - "handlers.go"
