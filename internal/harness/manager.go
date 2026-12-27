@@ -1144,6 +1144,14 @@ func (m *Manager) tearDownSessionsOfExitedProcess(proc HarnessProcess, subagents
 	m.pending.drop(bridgeID)
 	subagents.settleUnfinished()
 
+	// The process reported its subagents' work as well as its own, so the
+	// watcher reads their transcripts from here on, as it does this session's
+	// (runProcessCleanupTracked).
+	for _, id := range subagents.sessionIDs() {
+		if err := m.store.AdvanceExternalActivityMark(id, time.Now()); err != nil {
+			log.Printf("[harness] ERROR session %s: record where its parent's process stopped writing: %v; a later run of it outside the bridge may be imported twice in part", id, err)
+		}
+	}
 	if err := m.store.UpdateSessionPID(bridgeID, 0); err != nil {
 		log.Printf("[harness] ERROR: clear the process id of %s after its process exited: %v", bridgeID, err)
 	}
@@ -1622,9 +1630,8 @@ func (m *Manager) BroadcastEvent(ev *msg.Event) (int64, error) {
 
 // StoreEventWithoutMovingState persists ev and fans it out like
 // BroadcastEvent, and leaves the session's state, status and turn ends as
-// they are. It is for an event that is a record of work and not news of it:
-// a line of a subagent's transcript read off disk while the subagent's
-// parent, whose process is running, is the one reporting what state it is in.
+// they are. It is for an event that is a record and not news of the session's
+// work, such as a note the server leaves about a turn it could not retry.
 func (m *Manager) StoreEventWithoutMovingState(ev *msg.Event) (int64, error) {
 	return m.storeEventAndFanOut(ev)
 }
