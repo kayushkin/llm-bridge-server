@@ -2,7 +2,14 @@ import { useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { useLoadedSessionsById } from '@kayushkin/chat-core'
 import { useProjectStore } from '../../useProjectStore'
-import { projectPathName, projectTree, sessionFilings, sessionProjectPlace, sessionsFiledByProject } from '../../projects'
+import {
+  projectPathName,
+  projectTree,
+  sessionFilings,
+  sessionProjectPlace,
+  sessionsFiledByProject,
+  type SessionProjectSubject,
+} from '../../projects'
 import { projectPickerRows } from '../../sessionHeader'
 import { HeaderIcon } from './HeaderIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
@@ -27,17 +34,17 @@ import styles from './Chat.module.css'
 const NOT_FILED = ''
 
 export function SessionProjectControl({
-  sessionId,
-  managerSessionId,
+  session,
   placement,
 }: {
-  sessionId: string
-  /** The session that started this one, '' for none: its summary's own field. */
-  managerSessionId: string
+  /** The open session: its id, what started it and what kind it is, which
+   *  together decide the project it sits under (its summary carries all four). */
+  session: SessionProjectSubject
   /** `row`: the folder before the session name, its list in a pop-up under it.
    *  `menu`: the Project line of the ⋯ menu, its list opening in the menu. */
   placement: 'row' | 'menu'
 }): JSX.Element | null {
+  const { sessionId } = session
   const { enabled, loaded, projects, sessionLinks, moveSession } = useProjectStore()
   const loadedSessionsById = useLoadedSessionsById()
   const [open, setOpen] = useState(false)
@@ -59,8 +66,8 @@ export function SessionProjectControl({
   const filingsBySession = useMemo(() => sessionFilings(sessionLinks), [sessionLinks])
   const filings = useMemo(() => filingsBySession.get(sessionId) ?? [], [filingsBySession, sessionId])
   const place = useMemo(
-    () => sessionProjectPlace({ sessionId, managerSessionId }, filingsBySession, projectsById, (id) => loadedSessionsById.get(id)),
-    [sessionId, managerSessionId, filingsBySession, projectsById, loadedSessionsById],
+    () => sessionProjectPlace(session, filingsBySession, projectsById, (id) => loadedSessionsById.get(id)),
+    [session, filingsBySession, projectsById, loadedSessionsById],
   )
   const rows = useMemo(
     () => projectPickerRows(tree, sessionsFiledByProject(sessionLinks), search),

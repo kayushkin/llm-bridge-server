@@ -12,6 +12,7 @@ import {
   entityTypeHeading,
   filedSessionSpend,
   groupSessionsByProject,
+  projectFilerFilesSession,
   sessionFilings,
   sessionProjectPlace,
   lastActivitySeconds,
@@ -213,19 +214,52 @@ describe('groupSessionsByProject — the sidebar', () => {
     ])
   })
 
-  it('leaves a spawned session unfiled when nothing above it is filed, or the row between is not loaded', () => {
+  it('keeps a session started under an unfiled chat with that chat, and puts one whose starter cannot be read in Background', () => {
     const unfiledChat = session('br_4')
-    const delegate = session('br_4_delegate', { managerSessionId: 'br_4' })
+    const delegate = session('br_4_delegate', { type: 'autonomous', purpose: 'delegate', managerSessionId: 'br_4' })
     // Two steps under the filed br_1, but the session between them is not loaded.
-    const deep = session('br_deep', { managerSessionId: 'br_not_loaded' })
+    const deep = session('br_deep', { type: 'system', purpose: 'subagent', managerSessionId: 'br_not_loaded' })
     // A ring the server never makes: the walk ends rather than hang.
     const ringA = session('br_ring_a', { managerSessionId: 'br_ring_b' })
     const ringB = session('br_ring_b', { managerSessionId: 'br_ring_a' })
     const sessions = [unfiledChat, delegate, deep, ringA, ringB]
     const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
-    expect(groups.map((g) => [g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
-      ['Not filed', ['br_4', 'br_4_delegate', 'br_deep', 'br_ring_a', 'br_ring_b']],
+    expect(groups.map((g) => [g.key, g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['', 'Not filed', ['br_4', 'br_4_delegate']],
+      ['background', 'Background', ['br_deep', 'br_ring_a', 'br_ring_b']],
     ])
+  })
+
+  it('puts what the session filer never files in Background, after Not filed, however new it is', () => {
+    const sessions = [
+      session('br_job', { type: 'autonomous', purpose: 'scheduled-task', updatedAt: '2026-09-28T23:00:00Z' }),
+      session('br_herald', { type: 'herald', purpose: 'herald' }),
+      session('br_voice', { purpose: 'voice' }),
+      session('br_job_subagent', { type: 'system', purpose: 'subagent', managerSessionId: 'br_job' }),
+      session('br_4'), // a chat nobody has filed
+      session('br_1'), // filed under Access and gating
+      session('br_5'), // a chat filed only under a project the list does not hold
+    ]
+    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
+    expect(groups.map((g) => [g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['LLM bridge platform › Access and gating', ['br_1']],
+      ['Not filed', ['br_4', 'br_5']],
+      ['Background', ['br_job', 'br_herald', 'br_voice', 'br_job_subagent']],
+    ])
+  })
+
+  it('files a background session under a project when a person filed it by hand', () => {
+    const job = session('br_2', { type: 'autonomous', purpose: 'scheduled-task' }) // br_2 is filed under Discord
+    const groups = groupSessionsByProject([job], links, ALL, (s) => s.updatedAt, among([job]))
+    expect(groups.map((g) => g.key)).toEqual(['project_000002'])
+  })
+
+  it('says the filer files a chat and nothing else', () => {
+    expect(projectFilerFilesSession(session('br_1'))).toBe(true)
+    expect(projectFilerFilesSession(session('br_1', { managerSessionId: 'br_0' }))).toBe(false)
+    expect(projectFilerFilesSession(session('br_1', { purpose: 'voice' }))).toBe(false)
+    expect(projectFilerFilesSession(session('br_1', { type: 'autonomous' }))).toBe(false)
+    expect(projectFilerFilesSession(session('br_1', { type: 'external', purpose: 'discovered' }))).toBe(false)
   })
 
   it('says which session\'s filing placed a session', () => {
@@ -239,6 +273,7 @@ describe('groupSessionsByProject — the sidebar', () => {
     })
     // Filed only under a project the list does not hold: no filing.
     expect(sessionProjectPlace(session('br_5'), filings, byId, () => undefined)).toEqual({ kind: 'not_filed' })
+    expect(sessionProjectPlace(session('br_job', { type: 'autonomous', purpose: 'autoworker' }), filings, byId, () => undefined)).toEqual({ kind: 'background' })
   })
 
   it('reads the session links once for every project', () => {
