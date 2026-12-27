@@ -60,6 +60,17 @@ describe('a session action', () => {
     expect(newest.get('session_action_000001')?.state).toBe('failed');
     expect(newest.get('session_action_000002')?.state).toBe('offered');
   });
+
+  it('is withdrawn once its agent takes it back, with the reason, and never as the agent speaking again', () => {
+    const s = apply([
+      ev('session_action', { session_action: action('session_action_000001', 'offered') }),
+      ev('session_action', {
+        session_action: { ...action('session_action_000001', 'withdrawn'), withdrawn_at: '2026-12-27T06:00:00Z', withdrawn_reason: 'dash is live' },
+      }),
+    ]);
+    expect(newestSessionActions(entries(s)).get('session_action_000001')).toMatchObject({ state: 'withdrawn', withdrawn_reason: 'dash is live' });
+    expect(entries(s).filter((e) => e.kind === 'action').map((e) => e.role)).toEqual(['assistant', 'system']);
+  });
 });
 
 describe('a session action id written in text', () => {

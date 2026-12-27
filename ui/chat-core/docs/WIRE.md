@@ -79,9 +79,11 @@ plain name, 503 no file-store) throws.
 ### `POST /sessions/{id}/actions/{action_id}/run`
 Confirms a session action the agent offered: llm-bridge-server runs it and answers the
 `SessionAction` as `running`; the run's end arrives as a `session_action` event. LOUD: 409
-when it already ran or when what it would run changed since it was offered. `GET
+when it already ran, when its agent withdrew it (`session_action_withdrawn`, the message
+says why) or when what it would run changed since it was offered. `GET
 /sessions/{id}/actions` lists every action's newest record. The agent offers one with
-`POST /sessions/{id}/actions` (its `bridge-button` command); the client never does.
+`POST /sessions/{id}/actions` (its `bridge-button` command) and takes back one that is out
+of date with `POST …/actions/{action_id}/withdraw`; the client never does either.
 
 ### `POST /sessions/{id}/interrupt`
 Interrupt/stop the running turn. The client treats this as a LOUD call: any non-2xx throws
@@ -302,7 +304,8 @@ never invented. log-store's `Entry` struct and the live-tail reducer populate th
 - `sessionAction?: SessionAction` — kind `'action'`: a session action (`session_action`
   event, `msg.SessionAction`) as that event recorded it. Every change is its own event
   carrying the whole record: the entry whose record is `offered` (role `assistant`) is where
-  the button goes, and each later one (role `system`) is a step of its one run.
+  the button goes, and each later one (role `system`) is a step of its one run, or its
+  withdrawal: state `withdrawn`, with `withdrawn_at` and `withdrawn_reason`, and no run.
   `newestSessionActions(entries)` gives each action's current record;
   `ApiClient.runSessionAction` confirms one. The agent places a button by writing its id
   (`session_action_000007`) in its reply: `parseRefChips` gives it kind `'action'`, and

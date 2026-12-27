@@ -1823,6 +1823,20 @@ console.log('Session actions: reviews and results')
   check('a rejected command draws a disabled button', /<button[^>]*class="bc-session-action-button"[^>]*disabled/.test(html), html)
   check('and says why, naming the reviewer', html.includes('This command cannot be run.') && html.includes('gpt-5.6-terra'), html)
 
+  const withdrawn = {
+    action_id: 'session_action_000022', session_id: 'br_1', state: 'withdrawn',
+    offer: { label: 'Deploy by hand', type: 'run_command', shell_command: './deploy.sh', maximum_cost_usd: 0.5 },
+    command: 'in /repos/dash, run with `bash -l -c`:\n./deploy.sh', offered_at: '',
+    withdrawn_at: '2026-12-27T06:00:00Z', withdrawn_reason: 'dash was deployed at 21:45',
+    review: { verdict: 'caution', reasons: 'It deploys.', model: 'gpt-5.6-terra', reviewed_at: '' },
+  }
+  const outOfDate = renderToStaticMarkup(inSession({ newest: new Map([[withdrawn.action_id, withdrawn]]), placedInProse: new Set() },
+    h(SessionActionEntry, { action: { ...withdrawn, state: 'offered' } })))
+  check('a withdrawn button is drawn disabled, where it was offered', /<button[^>]*class="bc-session-action-button"[^>]*disabled/.test(outOfDate), outOfDate)
+  check('and says it is out of date, and why', outOfDate.includes('Out of date') && outOfDate.includes('dash was deployed at 21:45'), outOfDate)
+  check('and claims no press, and drops the review and the cost of a run it will never have',
+    !outOfDate.includes('Confirmed by') && !outOfDate.includes('Reviewed:') && !outOfDate.includes('up to $'), outOfDate)
+
   const answered = {
     action_id: 'session_action_000021', session_id: 'br_1', state: 'succeeded', run_by_principal_id: 'principal_000001',
     offer: { label: 'Find tech events', type: 'model_call', message: 'q', model: 'balanced', maximum_cost_usd: 0.2 },

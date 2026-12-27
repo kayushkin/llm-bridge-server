@@ -18,8 +18,8 @@ type SessionAction = msg.SessionAction
 // ErrSessionActionNotFound is an action id this session does not hold.
 var ErrSessionActionNotFound = errors.New("session action not found")
 
-// ErrSessionActionNotOffered is a confirm of an action that has already run
-// or is running. An action runs once.
+// ErrSessionActionNotOffered is a confirm or a withdrawal of an action that
+// is not waiting: it is running, has run, or was withdrawn. An action runs once.
 var ErrSessionActionNotOffered = errors.New("session action is not waiting to be confirmed")
 
 const sessionActionIDPrefix = "session_action_"
@@ -116,6 +116,35 @@ func (s *Store) StartSessionAction(sessionID, actionID, runByPrincipalID string,
 	return s.GetSessionAction(sessionID, actionID)
 }
 
+// WithdrawSessionAction takes back an action nobody has confirmed, recording
+// when and why, and returns the record as it now is. A confirm and a
+// withdrawal change the row only while it is offered, so whichever comes first
+// stands and the other is ErrSessionActionNotOffered.
+func (s *Store) WithdrawSessionAction(sessionID, actionID, reason string, withdrawnAt time.Time) (SessionAction, error) {
+	rowID, ok := sessionActionRowIDOf(actionID)
+	if !ok {
+		return SessionAction{}, ErrSessionActionNotFound
+	}
+	result, err := s.db.Exec(
+		`UPDATE session_actions SET state = $1, withdrawn_reason = $2, withdrawn_at = $3
+		 WHERE session_id = $4 AND id = $5 AND state = $6`,
+		string(msg.SessionActionWithdrawn), reason, withdrawnAt.UTC(), sessionID, rowID, string(msg.SessionActionOffered))
+	if err != nil {
+		return SessionAction{}, fmt.Errorf("withdraw session action %s: %w", actionID, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return SessionAction{}, fmt.Errorf("withdraw session action %s: %w", actionID, err)
+	}
+	if changed == 0 {
+		if _, err := s.GetSessionAction(sessionID, actionID); err != nil {
+			return SessionAction{}, err
+		}
+		return SessionAction{}, ErrSessionActionNotOffered
+	}
+	return s.GetSessionAction(sessionID, actionID)
+}
+
 // SessionActionEnd is how a run ended.
 type SessionActionEnd struct {
 	State           msg.SessionActionState
@@ -200,7 +229,7 @@ func (s *Store) MarkRunningSessionActionsOutcomeUnknown(explanation string, now 
 
 const sessionActionSelect = `SELECT id, session_id, label, type, repo_id, scheduler_job_id, message, shell_command, working_directory,
 	result_format, model, maximum_cost_usd, command, state, offered_at, run_by_principal_id, started_at, finished_at, output, error,
-	result_session_id, review, cost_usd, inputs, target_session_id, report_success FROM session_actions`
+	result_session_id, review, cost_usd, inputs, target_session_id, report_success, withdrawn_at, withdrawn_reason FROM session_actions`
 
 func sessionActionIDOf(rowID int64) string {
 	return fmt.Sprintf("%s%06d", sessionActionIDPrefix, rowID)
@@ -224,12 +253,13 @@ func scanSessionAction(scanner sessionActionScanner) (SessionAction, error) {
 	var rowID int64
 	var actionType, resultFormat, state, review, inputs string
 	var offeredAt time.Time
-	var startedAt, finishedAt sql.NullTime
+	var startedAt, finishedAt, withdrawnAt sql.NullTime
 	var reportSuccess sql.NullBool
 	if err := scanner.Scan(&rowID, &action.SessionID, &action.Offer.Label, &actionType, &action.Offer.RepoID, &action.Offer.SchedulerJobID,
 		&action.Offer.Message, &action.Offer.ShellCommand, &action.Offer.WorkingDirectory, &resultFormat, &action.Offer.Model,
 		&action.Offer.MaximumCostUSD, &action.Command, &state, &offeredAt, &action.RunByPrincipalID, &startedAt, &finishedAt,
-		&action.Output, &action.Error, &action.ResultSessionID, &review, &action.CostUSD, &inputs, &action.Offer.TargetSessionID, &reportSuccess); err != nil {
+		&action.Output, &action.Error, &action.ResultSessionID, &review, &action.CostUSD, &inputs, &action.Offer.TargetSessionID, &reportSuccess,
+		&withdrawnAt, &action.WithdrawnReason); err != nil {
 		return SessionAction{}, err
 	}
 	if reportSuccess.Valid {
@@ -252,6 +282,10 @@ func scanSessionAction(scanner sessionActionScanner) (SessionAction, error) {
 	if finishedAt.Valid {
 		finished := finishedAt.Time.UTC()
 		action.FinishedAt = &finished
+	}
+	if withdrawnAt.Valid {
+		withdrawn := withdrawnAt.Time.UTC()
+		action.WithdrawnAt = &withdrawn
 	}
 	if review != "" {
 		var decoded msg.SessionActionReview

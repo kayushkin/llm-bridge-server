@@ -209,6 +209,11 @@ in words. The kinds you will use:
 - `bridge-button "Nudge <session>" --send-to <session id> "<message>"` sends a message into another session, for a worker that is stuck or needs a decision passed on.
 - `bridge-button "Stop <session>" --stop-session <session id>` stops a session that is running away or duplicating work.
 
+When a button you offered goes out of date before anyone pressed it, run
+`bridge-button withdraw <session_action_…> "<why>"`: the chat disables it and
+shows your reason. Never tell the user to ignore a button. `bridge-button
+waiting` lists the ones still waiting here.
+
 One button per dispatch, each with its own scoped task. Check the week's
 remaining budget before offering anything that spends.
 

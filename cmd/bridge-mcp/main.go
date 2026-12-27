@@ -1,6 +1,6 @@
 // bridge-mcp is an MCP server, over stdio, that gives an agent the bridge's
 // session features as tools: make an image, show the person a file, and offer
-// a button in the chat.
+// or withdraw a button in the chat.
 //
 // It acts for the one session that started it, with the posting token
 // llm-bridge-server gives every harness child (LLM_BRIDGE_SESSION_POSTING_TOKEN
@@ -90,9 +90,18 @@ func main() {
 			"send_to_session (target_session_id, message; optional inputs) or stop_session (target_session_id). " +
 			"A reviewer model reads every run_command. A failed press is always reported to you as a new message; a successful one only when report_success is true, " +
 			"which it is by default for run_command and run_scheduler_job: set it false when the result under the button is all the person needs, true when your next step waits on a press of another kind. " +
-			"Write the action_id from the answer in your reply where the button should appear.",
+			"Write the action_id from the answer in your reply where the button should appear. " +
+			"When a button you offered goes out of date, take it back with withdraw_button.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPointer(false)},
 	}, offerButton)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "withdraw_button",
+		Description: "Take back a button you offered in this chat that nobody has pressed, as soon as it is out of date: you did the work yourself, something else did it, or a newer button replaces it. " +
+			"The chat then draws it disabled with your reason beside it, so never tell the person to ignore a button. A withdrawn button cannot be brought back; offer a new one. " +
+			"Refused when the button is running or has run.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPointer(false)},
+	}, withdrawButton)
 
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Fatal(err)
@@ -221,6 +230,31 @@ func offerButton(ctx context.Context, _ *mcp.CallToolRequest, offer msg.SessionA
 		return nil, nil, err
 	}
 	answer, err := postToSession(ctx, actionsURL, token, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	record, err := decodeRecord(answer)
+	return nil, record, err
+}
+
+type withdrawButtonInput struct {
+	ActionID string `json:"action_id" jsonschema:"the button's id, session_action_ and its number, as offer_button answered it"`
+	Reason   string `json:"reason" jsonschema:"why it is out of date, in one short line the person reads beside the disabled button"`
+}
+
+func withdrawButton(ctx context.Context, _ *mcp.CallToolRequest, input withdrawButtonInput) (*mcp.CallToolResult, map[string]any, error) {
+	actionsURL, token, err := sessionAddress(actionsURLEnvironmentVariable)
+	if err != nil {
+		return nil, nil, err
+	}
+	if input.ActionID == "" {
+		return nil, nil, errors.New("action_id is empty")
+	}
+	body, err := json.Marshal(msg.SessionActionWithdrawRequest{Reason: input.Reason})
+	if err != nil {
+		return nil, nil, err
+	}
+	answer, err := postToSession(ctx, actionsURL+"/"+url.PathEscape(input.ActionID)+"/withdraw", token, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, err
 	}

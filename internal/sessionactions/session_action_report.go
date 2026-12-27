@@ -11,6 +11,10 @@ package sessionactions
 // The message is a <bridge-report kind="session-action"> block, so the chat
 // folds it instead of drawing it as something the person wrote.
 //
+// The report also names the session's other buttons still waiting, because a
+// press is what most often puts them out of date, and the agent can withdraw
+// those (session_action_withdrawal.go).
+//
 // A deploy is not reported here: deploy-gate already sends the session that
 // started a deploy its outcome, and a second report would only repeat it.
 
@@ -40,8 +44,9 @@ func SessionActionReportsToItsSession(action store.SessionAction) bool {
 	return action.Offer.ReportSuccess == nil || *action.Offer.ReportSuccess
 }
 
-// SessionActionReport is the message the agent receives when its button's run ends.
-func SessionActionReport(action store.SessionAction) string {
+// SessionActionReport is the message the agent receives when its button's run
+// ends. stillWaiting is the session's other buttons a person can still press.
+func SessionActionReport(action store.SessionAction, stillWaiting []store.SessionAction) string {
 	var report strings.Builder
 	fmt.Fprintf(&report, "[session action] The person pressed your button %s, %q, and it %s.",
 		action.ActionID, action.Offer.Label, describeSessionActionEnd(action.State))
@@ -53,6 +58,15 @@ func SessionActionReport(action store.SessionAction) string {
 	}
 	if action.Output != "" {
 		fmt.Fprintf(&report, "\n\nOutput:\n%s", action.Output)
+	}
+	if len(stillWaiting) > 0 {
+		names := make([]string, len(stillWaiting))
+		for index, waiting := range stillWaiting {
+			names[index] = fmt.Sprintf("%s (%q)", waiting.ActionID, waiting.Offer.Label)
+		}
+		fmt.Fprintf(&report, "\n\nYour buttons still waiting in this chat: %s. Withdraw any that is now out of date with "+
+			"`bridge-button withdraw <id> \"<why>\"` or the withdraw_button tool; the chat then disables it, so never tell the person to ignore a button.",
+			strings.Join(names, ", "))
 	}
 	report.WriteString("\n\nThis is a report, not a new instruction: the person's last request still stands. Carry on with it, and tell them what this outcome means.")
 	return msg.WrapBridgeReport(msg.BridgeReportKindSessionAction, report.String())
@@ -76,7 +90,24 @@ func (s *Service) reportSessionActionToItsSession(action store.SessionAction) {
 	if !SessionActionReportsToItsSession(action) {
 		return
 	}
-	if _, err := s.SendMessageInternally(action.SessionID, SessionActionReport(action)); err != nil {
+	actions, err := s.Store.ListSessionActions(action.SessionID)
+	if err != nil {
+		log.Printf("[session-actions] ERROR %s: the report does not name the buttons still waiting in %s: %v", action.ActionID, action.SessionID, err)
+	}
+	if _, err := s.SendMessageInternally(action.SessionID, SessionActionReport(action, PressableSessionActions(actions))); err != nil {
 		log.Printf("[session-actions] ERROR %s ended %s but its session %s was not told: %v", action.ActionID, action.State, action.SessionID, err)
 	}
+}
+
+// PressableSessionActions is the actions a person can still press: offered,
+// and not rejected by their reviewer.
+func PressableSessionActions(actions []store.SessionAction) []store.SessionAction {
+	pressable := []store.SessionAction{}
+	for _, action := range actions {
+		rejected := action.Review != nil && action.Review.Verdict == msg.SessionActionReviewReject
+		if action.State == msg.SessionActionOffered && !rejected {
+			pressable = append(pressable, action)
+		}
+	}
+	return pressable
 }

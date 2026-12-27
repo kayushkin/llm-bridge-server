@@ -77,7 +77,13 @@ export function sessionActionRunBy(action: SessionAction): string {
   return action.run_by_principal_id || 'the internal service'
 }
 
-/** The state shown on the button once it has been pressed. */
+/** Whether a person confirmed it, so there is a run to tell of. A button still waiting,
+ *  or withdrawn by its agent before anyone pressed it, has none. */
+export function sessionActionWasConfirmed(action: SessionAction): boolean {
+  return action.state !== 'offered' && action.state !== 'withdrawn'
+}
+
+/** The state shown beside the button once it no longer waits. */
 export function sessionActionStatusText(action: SessionAction): string {
   switch (action.state) {
     case 'offered':
@@ -90,5 +96,7 @@ export function sessionActionStatusText(action: SessionAction): string {
       return 'Failed'
     case 'outcome_unknown':
       return 'Outcome unknown'
+    case 'withdrawn':
+      return 'Out of date'
   }
 }

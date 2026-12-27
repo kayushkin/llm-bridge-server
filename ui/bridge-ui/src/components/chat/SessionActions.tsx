@@ -9,6 +9,7 @@ import {
   sessionActionRunBy,
   sessionActionStatusText,
   sessionActionTarget,
+  sessionActionWasConfirmed,
   showsActionAtOffer,
 } from '../../sessionActionView'
 import { RefChip } from './RefChip'
@@ -23,7 +24,8 @@ import { ReferenceMarkdown } from './ReferenceText'
  * agent never placed is drawn where it was offered instead. Either way the button's
  * text is the agent's label, "What it runs" shows the server's own statement of the
  * command, and pressing asks again in place — Confirm or Cancel. Only Confirm reaches
- * the server, which runs the action and records who pressed it.
+ * the server, which runs the action and records who pressed it. A button its agent
+ * withdrew as out of date is drawn disabled, with the agent's reason under it.
  *
  * Every element is phrasing content (span, button, code) so the button can sit inside
  * a paragraph; the stylesheet lays it out.
@@ -91,7 +93,11 @@ function SessionActionButton({ action }: { action: SessionAction }) {
 
   const costText = sessionActionCostText(action)
   const target = sessionActionTarget(action)
-  const review = action.review
+  const withdrawn = action.state === 'withdrawn'
+  const wasConfirmed = sessionActionWasConfirmed(action)
+  // What it may spend and what its reviewer said matter only to someone who could still
+  // press it, or did.
+  const review = withdrawn ? undefined : action.review
   return (
     <span className={`bc-session-action bc-session-action-${action.state}`} data-action-id={action.action_id}>
       <span className="bc-session-action-head">
@@ -109,14 +115,14 @@ function SessionActionButton({ action }: { action: SessionAction }) {
             {target.verb} <RefChip kind="session" refId={target.sessionId} />
           </span>
         )}
-        {costText && <span className="bc-session-action-cost">{costText}</span>}
+        {costText && !withdrawn && <span className="bc-session-action-cost">{costText}</span>}
         {review && (
           <span className={`bc-session-action-review bc-session-action-review-${review.verdict}`} title={review.reasons}>
             {SESSION_ACTION_REVIEW_LABEL[review.verdict]}
           </span>
         )}
         {action.state !== 'offered' && (
-          <span className="bc-session-action-status" title={`Confirmed by ${sessionActionRunBy(action)}`}>
+          <span className="bc-session-action-status" title={wasConfirmed ? `Confirmed by ${sessionActionRunBy(action)}` : undefined}>
             {sessionActionStatusText(action)}
           </span>
         )}
@@ -172,7 +178,7 @@ function SessionActionButton({ action }: { action: SessionAction }) {
       {showingCommand && (
         <code className="bc-session-action-command">
           {action.command}
-          {action.state !== 'offered' && `\n\nConfirmed by ${sessionActionRunBy(action)}.`}
+          {wasConfirmed && `\n\nConfirmed by ${sessionActionRunBy(action)}.`}
         </code>
       )}
       {review && (showingCommand || review.verdict !== 'approve') && (
@@ -182,7 +188,8 @@ function SessionActionButton({ action }: { action: SessionAction }) {
         </span>
       )}
       {refusal && <span className="bc-session-action-refusal">{refusal}</span>}
-      {action.state !== 'offered' && <SessionActionOutcome action={action} />}
+      {withdrawn && <span className="bc-session-action-withdrawn-reason">{action.withdrawn_reason}</span>}
+      {wasConfirmed && <SessionActionOutcome action={action} />}
     </span>
   )
 }

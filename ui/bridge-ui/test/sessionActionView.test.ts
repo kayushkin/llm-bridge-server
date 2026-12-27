@@ -7,6 +7,7 @@ import {
   sessionActionRunBy,
   sessionActionStatusText,
   sessionActionTarget,
+  sessionActionWasConfirmed,
 } from '../src/sessionActionView'
 
 const action = (overrides: Partial<SessionAction> = {}): SessionAction => ({
@@ -22,7 +23,7 @@ const action = (overrides: Partial<SessionAction> = {}): SessionAction => ({
 describe('a session action in the chat', () => {
   it('can be pressed only while it waits for its one run', () => {
     expect(sessionActionIsConfirmable(action())).toBe(true)
-    for (const state of ['running', 'succeeded', 'failed', 'outcome_unknown'] as const) {
+    for (const state of ['running', 'succeeded', 'failed', 'outcome_unknown', 'withdrawn'] as const) {
       expect(sessionActionIsConfirmable(action({ state }))).toBe(false)
     }
   })
@@ -37,6 +38,13 @@ describe('a session action in the chat', () => {
     expect(sessionActionStatusText(action({ state: 'succeeded' }))).toBe('Done')
     expect(sessionActionStatusText(action({ state: 'failed' }))).toBe('Failed')
     expect(sessionActionStatusText(action({ state: 'outcome_unknown' }))).toBe('Outcome unknown')
+  })
+
+  it('says a withdrawn button is out of date, and that nobody pressed it', () => {
+    expect(sessionActionStatusText(action({ state: 'withdrawn' }))).toBe('Out of date')
+    expect(sessionActionWasConfirmed(action({ state: 'withdrawn' }))).toBe(false)
+    expect(sessionActionWasConfirmed(action())).toBe(false)
+    expect(sessionActionWasConfirmed(action({ state: 'failed' }))).toBe(true)
   })
 })
 

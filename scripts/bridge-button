@@ -12,6 +12,8 @@
 #   bridge-button "Tidy old worktrees"     --new-session "<task>"
 #   bridge-button "Answer the test chat"   --send-to <session id> "<message>"
 #   bridge-button "Stop the test chat"     --stop-session <session id>
+#   bridge-button withdraw <action id> "<why it is out of date>"
+#   bridge-button waiting
 #
 # Then write the action id it prints (session_action_…) in your reply where the
 # button should be; the chat draws the button there. The label is the button's
@@ -51,6 +53,14 @@
 # suits a button your next step waits on. --deploy takes neither: deploy-gate
 # tells this session how the deploy went.
 #
+# When a button you offered goes out of date before anyone pressed it — you did
+# the work yourself, something else did, or a newer button replaces it — withdraw
+# it: the chat draws it disabled with your reason beside it, and a press is
+# refused. So never tell the person to ignore a button. A withdrawn button cannot
+# be brought back; offer a new one. "waiting" lists the ones still waiting, and
+# offering a button names the others that are.
+#   bridge-button withdraw session_action_000012 "dash was deployed at 21:45"
+#
 # A button is for work the server does, never for answering a question: ask with
 # AskUserQuestion, whose options the chat already draws as one-click answers.
 #
@@ -61,13 +71,46 @@
 set -euo pipefail
 
 usage() {
-  sed -n '6,14p' "$0" | sed 's/^#   /usage: /' >&2
+  sed -n '6,16p' "$0" | sed 's/^#   /usage: /' >&2
   exit 2
 }
-[ $# -ge 3 ] || usage
+[ $# -ge 1 ] || usage
 : "${LLM_BRIDGE_SESSION_ACTIONS_URL:?is unset: this process was not started by llm-bridge-server with actions on}"
 : "${LLM_BRIDGE_SESSION_POSTING_TOKEN:?is unset: this process was not started by llm-bridge-server with actions on}"
 
+# other_waiting ACTION-ID: this session's buttons a person can still press, one
+# per line, without the one named.
+other_waiting() {
+  local actions
+  if ! actions=$(curl --fail-with-body --silent --show-error "$LLM_BRIDGE_SESSION_ACTIONS_URL" \
+    -H "Authorization: Bearer $LLM_BRIDGE_SESSION_POSTING_TOKEN"); then
+    echo "bridge-button: the buttons still waiting could not be read: $actions" >&2
+    return 1
+  fi
+  jq -r --arg except "$1" '.[] | select(.state == "offered" and .review.verdict != "reject" and .action_id != $except)
+    | "\(.action_id)  \(.offer.label)  (offered \(.offered_at))"' <<<"$actions"
+}
+
+if [ "$1" = waiting ] && [ $# -eq 1 ]; then
+  other_waiting ""
+  exit
+fi
+if [ "$1" = withdraw ] && [[ "${2:-}" != --* ]]; then
+  [ $# -eq 3 ] || usage
+  [[ "$2" =~ ^session_action_[0-9]+$ ]] || { echo "bridge-button: $2 is not a button's id (session_action_…)" >&2; exit 2; }
+  if ! record=$(curl --fail-with-body --silent --show-error -X POST "$LLM_BRIDGE_SESSION_ACTIONS_URL/$2/withdraw" \
+    -H "Authorization: Bearer $LLM_BRIDGE_SESSION_POSTING_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary "$(jq -n --arg reason "$3" '{reason:$reason}')"); then
+    echo "bridge-button: $2 was not withdrawn: $record" >&2
+    exit 1
+  fi
+  echo "$record"
+  echo "bridge-button: $2 is withdrawn; the chat draws it disabled with your reason" >&2
+  exit 0
+fi
+
+[ $# -ge 3 ] || usage
 label="$1"; shift
 offer=$(jq -n --arg label "$label" '{label:$label}')
 set_field() { offer=$(jq --arg key "$1" --arg value "$2" '.[$key]=$value' <<<"$offer"); }
@@ -112,3 +155,5 @@ echo "$record"
 review=$(jq -r 'if .review then "reviewer (\(.review.model)): \(.review.verdict) — \(.review.reasons)" else empty end' <<<"$record")
 [ -z "$review" ] || echo "bridge-button: $review" >&2
 echo "bridge-button: write $(jq -r .action_id <<<"$record") in your reply where the button should appear" >&2
+waiting=$(other_waiting "$(jq -r .action_id <<<"$record")") || exit 0
+[ -z "$waiting" ] || printf 'bridge-button: also still waiting in this chat; withdraw any that is out of date:\n%s\n' "$waiting" >&2

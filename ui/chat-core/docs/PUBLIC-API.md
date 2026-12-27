@@ -812,7 +812,7 @@ Mirror the exact canonical bridge endpoints (verified against bridge-ui `useBrid
 //   getHarnesses(): Promise<HarnessMeta[]>;                                     // GET /harnesses (canonical harness registry)
 //   getModels(): Promise<ModelOption[]>;                                       // GET /models (enabled rows → ModelOption)
 //   listSessionActions(id: string): Promise<SessionAction[]>;                 // GET /sessions/{id}/actions
-//   runSessionAction(id: string, actionId: string): Promise<SessionAction>;   // POST /sessions/{id}/actions/{action_id}/run — 409 if already run or changed
+//   runSessionAction(id: string, actionId: string): Promise<SessionAction>;   // POST /sessions/{id}/actions/{action_id}/run — 409 if already run, withdrawn or changed
 // }
 ```
 

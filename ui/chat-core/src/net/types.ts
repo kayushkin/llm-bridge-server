@@ -226,8 +226,9 @@ export interface SessionActionReview {
   reviewed_at: string;
 }
 
-/** Where a session action is in its one run — `msg.SessionActionState`. */
-export type SessionActionState = 'offered' | 'running' | 'succeeded' | 'failed' | 'outcome_unknown';
+/** Where a session action is: waiting, in its one run, or withdrawn by its agent as out
+ *  of date without one — `msg.SessionActionState`. */
+export type SessionActionState = 'offered' | 'running' | 'succeeded' | 'failed' | 'outcome_unknown' | 'withdrawn';
 
 /** What the agent asked for — `msg.SessionActionOffer`. `type` decides which fields
  *  are set. */
@@ -272,6 +273,9 @@ export interface SessionAction {
   run_by_principal_id?: string;
   started_at?: string;
   finished_at?: string;
+  /** When and why its agent took it back; set only while `state` is `withdrawn`. */
+  withdrawn_at?: string;
+  withdrawn_reason?: string;
   output?: string;
   error?: string;
   result_session_id?: string;

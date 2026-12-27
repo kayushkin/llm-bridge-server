@@ -302,9 +302,10 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/account-chats/{principal}/administrator-questions` | Raise a question for the administrator of the account chat of the principal named (`{"question","detail","options"}`): a signal only an administrator answers, and a message to their own chat link | operator |
 | `POST` | `/account-chats/{principal}/preview` | Test the stored chat prompt without sending to Discord | operator |
 | `GET` | `/sessions/{id}` | The session record | owner |
-| `GET` | `/sessions/{id}/actions` | Actions offered in the session, and who ran each and how it ended | owner |
+| `GET` | `/sessions/{id}/actions` | Actions offered in the session, and who ran each and how it ended, or why it was withdrawn (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/actions` | Offer an action the person can confirm from the chat (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/actions/{action_id}/run` | Confirm an action: the server runs it (owner only, never the agent) | owner |
+| `POST` | `/sessions/{id}/actions/{action_id}/withdraw` | Take back an action nobody has confirmed because it is out of date (`{"reason"}`): the chat draws it disabled with the reason (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |
 | `GET` | `/sessions/{id}/attach` | WebSocket onto a pty-mode session's terminal | owner |
 | `GET` | `/sessions/{id}/attach-token` | The token the attach WebSocket needs | owner |
 | `PUT` | `/sessions/{id}/bypass-permissions` | Old boolean form of the above | operator |

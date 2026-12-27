@@ -8,7 +8,9 @@ package sessionactions
 // command. This server writes Command — exactly what a confirm runs — from the
 // offer, and the chat shows it under the button. Confirming takes the
 // session's owner: the agent's session posting token opens the offer route
-// and not the run route, so an agent cannot press its own button.
+// and not the run route, so an agent cannot press its own button. The same
+// token withdraws one: an agent whose button is out of date takes it back
+// (session_action_withdrawal.go), and the chat draws it disabled.
 //
 // Every change to an action is a row update in session_actions, which is the
 // log of each press, and an EventSessionAction carrying the whole record, so
@@ -169,6 +171,10 @@ func (s *Service) HandleRunSessionAction(w http.ResponseWriter, r *http.Request)
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "read_session_action", err.Error())
 		return
 	}
+	if offered.State == msg.SessionActionWithdrawn {
+		writeSessionActionWithdrawn(w, offered)
+		return
+	}
 	// What a confirm runs is what the person was shown. Described again now,
 	// so a repo that moved or a scheduler job that was changed since the offer
 	// is refused rather than run under the old description.
@@ -207,6 +213,10 @@ func (s *Service) HandleRunSessionAction(w http.ResponseWriter, r *http.Request)
 		current, readErr := s.Store.GetSessionAction(session.SessionID, actionID)
 		if readErr != nil {
 			httpjson.WriteJSONError(w, http.StatusInternalServerError, "read_session_action", readErr.Error())
+			return
+		}
+		if current.State == msg.SessionActionWithdrawn {
+			writeSessionActionWithdrawn(w, current)
 			return
 		}
 		httpjson.WriteJSONError(w, http.StatusConflict, "session_action_already_run", fmt.Sprintf(

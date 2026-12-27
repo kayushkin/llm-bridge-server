@@ -7751,6 +7751,14 @@ pre.bc-shared-file-preview-body { white-space: pre-wrap; overflow-wrap: anywhere
 .bc-session-action-succeeded .bc-session-action-status { color: var(--success, #6fcf97); }
 .bc-session-action-failed .bc-session-action-status,
 .bc-session-action-outcome_unknown .bc-session-action-status { color: var(--error, #e57373); }
+/* Withdrawn by its agent as out of date: the box fades to a plain edge and the label is
+   struck through, so it reads as gone at a glance; the reason stays readable. */
+.bc-session-action.bc-session-action-withdrawn { border-style: dashed; background: transparent; }
+.bc-session-action-withdrawn .bc-session-action-button {
+  border-color: var(--border); background: transparent; color: var(--text-muted);
+  font-weight: 400; text-decoration: line-through;
+}
+.bc-session-action-withdrawn-reason { font-size: 0.9em; color: var(--text-muted); overflow-wrap: anywhere; }
 .bc-session-action-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bc-session-action-confirm-question { color: var(--text-muted); font-size: 0.9em; }
 /* A text box on a button: its label above, the field below, one per line so a
