@@ -81,6 +81,16 @@ func TestRepositoryCopiesRouteAnswersEveryMachineThatReported(t *testing.T) {
 		t.Fatalf("server %+v, want its report with the copy matched to repo 7", server)
 	}
 
+	service.recordRepositoryCopies("m_media", msg.RepositoryCopiesReport{RepositoriesFolder: "/tmp/repos", ReadAt: readAt,
+		Copies: []msg.RepositoryCopy{{Path: "/tmp/repos/project", OriginRemoteURL: "https://github.com/example/another"}}})
+	machinesWithCopy, err := service.MachinesWithCopyOf(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machinesWithCopy) != 2 || !machinesWithCopy["m_server"] || !machinesWithCopy["m_laptop"] {
+		t.Fatalf("machines with a copy of repo 7: %v, want m_server and m_laptop, and not the folder of that name on m_media", machinesWithCopy)
+	}
+
 	service.RepoStoreRepositoriesIncludingRetired = func() ([]repos.Repo, error) { return nil, errors.New("repo-store is not open in this server") }
 	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest("GET", "/machines/repository-copies", nil))

@@ -112,7 +112,8 @@ fi
 
 [ $# -ge 3 ] || usage
 label="$1"; shift
-offer=$(jq -n --arg label "$label" '{label:$label}')
+# jq before 1.7 reserves the word label, so no jq variable may have that name.
+offer=$(jq -n --arg button_label "$label" '{"label":$button_label}')
 set_field() { offer=$(jq --arg key "$1" --arg value "$2" '.[$key]=$value' <<<"$offer"); }
 set_number() { offer=$(jq --arg key "$1" --argjson value "$2" '.[$key]=$value' <<<"$offer"); }
 while [ $# -gt 0 ]; do
@@ -137,8 +138,8 @@ while [ $# -gt 0 ]; do
     --no-report)     set_number report_success false; shift ;;
     --input|--secret-input)
       [ $# -ge 3 ] || usage
-      offer=$(jq --arg name "$2" --arg label "$3" --argjson secret "$([ "$1" = --secret-input ] && echo true || echo false)" \
-        '.inputs += [{name:$name, label:$label} + (if $secret then {secret:true} else {} end)]' <<<"$offer")
+      offer=$(jq --arg name "$2" --arg input_label "$3" --argjson secret "$([ "$1" = --secret-input ] && echo true || echo false)" \
+        '.inputs += [{name:$name, "label":$input_label} + (if $secret then {secret:true} else {} end)]' <<<"$offer")
       shift 3 ;;
     *) usage ;;
   esac

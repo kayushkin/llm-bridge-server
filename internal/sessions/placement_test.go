@@ -19,6 +19,18 @@ func nvidiaReading() *msg.MachineStats {
 	return &msg.MachineStats{GPUs: []msg.MachineGPU{{Name: "NVIDIA GeForce RTX 4080"}}}
 }
 
+func calmLoad() *placementLoad {
+	return &placementLoad{cpuUsagePercent: 12, availableMemoryBytes: 14 * gibibyte}
+}
+
+func busyCPULoad() *placementLoad {
+	return &placementLoad{cpuUsagePercent: 97, availableMemoryBytes: 9 * gibibyte}
+}
+
+func shortOfMemoryLoad() *placementLoad {
+	return &placementLoad{cpuUsagePercent: 30, availableMemoryBytes: 1 * gibibyte}
+}
+
 // The three machines placement weighs here: this server's (small, no GPU,
 // no cargo), a Windows PC with a GPU and cargo, and a media server with a
 // GPU and no cargo.
@@ -172,5 +184,39 @@ func TestPlacementSkipsThisServerWhenItsHarnessIsNotSignedIn(t *testing.T) {
 	}
 	if !strings.Contains(decision.candidates[0].Reason, "devin is not signed in: Not logged in.") {
 		t.Errorf("this server's candidate should say it is signed out: %+v", decision.candidates[0])
+	}
+}
+
+func TestAMachineIsBusyByItsAverageNotByOneReading(t *testing.T) {
+	reading := func(cpu float64, gibibytes int64) msg.MachineStats {
+		return msg.MachineStats{CPUUsagePercent: &cpu, MemoryAvailableBytes: uint64(gibibytes * gibibyte)}
+	}
+	for name, c := range map[string]struct {
+		readings []msg.MachineStats
+		want     string
+	}{
+		"one full minute in five":   {[]msg.MachineStats{reading(100, 12), reading(10, 12), reading(10, 12), reading(10, 12), reading(10, 12)}, ""},
+		"full all along":            {[]msg.MachineStats{reading(100, 12), reading(95, 12), reading(96, 12)}, "it averaged 97% CPU over the last 5 minutes"},
+		"idle but short of memory":  {[]msg.MachineStats{reading(5, 1), reading(5, 1)}, "it averaged 1.0 GiB of free memory over the last 5 minutes"},
+		"no reading":                {nil, ""},
+		"memory only, and plenty":   {[]msg.MachineStats{{MemoryAvailableBytes: uint64(12 * gibibyte)}}, ""},
+		"Windows short, WSL plenty": {[]msg.MachineStats{{MemoryAvailableBytes: uint64(1 * gibibyte), WSL: &msg.MachineStats{MemoryAvailableBytes: uint64(16 * gibibyte)}}}, "it averaged 1.0 GiB of free memory over the last 5 minutes"},
+	} {
+		option := placementOption{load: loadOfReadings(c.readings)}
+		if got := option.whyBusy(); got != c.want {
+			t.Errorf("%s: busy because %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestPlacementWithNeedsTakesABusyMachineWhenNoOtherMeetsThem(t *testing.T) {
+	options := placementOptionsForTest()
+	options[1].load, options[2].load = calmLoad(), busyCPULoad()
+	if got := chosenInstance(t, decidePlacement([]msg.PlacementNeed{msg.PlacementNeedGPU}, "", options), options); got != "inst_pc" {
+		t.Errorf("gpu with the media server busy: placed on %s, want the PC", got)
+	}
+	options[1].load, options[2].load = busyCPULoad(), calmLoad()
+	if got := chosenInstance(t, decidePlacement([]msg.PlacementNeed{msg.PlacementNeedRust}, "", options), options); got != "inst_pc" {
+		t.Errorf("rust with the PC busy: placed on %s, want the PC, the only machine with cargo", got)
 	}
 }

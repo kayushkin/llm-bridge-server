@@ -21,9 +21,9 @@ import (
 //
 // The rules, in order:
 //   - A session that names needs goes to the runner machine with the most free
-//     memory among those that meet them all, and to this server's own machine
-//     only when no runner machine does. Rust builds and GPU work are what the
-//     other machines are for.
+//     memory among those that meet them all, one that is not busy before one
+//     that is, and to this server's own machine only when no runner machine
+//     does. Rust builds and GPU work are what the other machines are for.
 //   - A session that names none starts on its manager session's machine, so a
 //     delegate works beside the session that drives it.
 //   - Otherwise it starts on this server's own machine.
@@ -32,7 +32,13 @@ import (
 //     (placement_by_first_message.go). Work that needs this server's machine
 //     runs here; any other need goes to a runner as above; a message that
 //     needs nothing in particular goes to the runner machine with the most
-//     free memory, keeping this server's machine for the work only it can do.
+//     free memory, one that is not busy before one that is, keeping this
+//     server's machine for the work only it can do.
+//
+// A machine is busy when its readings over the last placementLoadWindow
+// average more than busyCPUUsagePercent of its CPU, or less free memory than
+// busyAvailableMemoryBytes. Busy never refuses a session: it only sends it to
+// a machine that is not, when one can take it.
 //
 // Every decision is recorded (session_placements) with each machine weighed
 // and why it was or was not taken.
@@ -40,6 +46,19 @@ import (
 // placementReadingFreshness is how old a machine's newest reading may be and
 // still count: a runner sends one a minute.
 const placementReadingFreshness = 3 * time.Minute
+
+// placementLoadWindow is how far back a machine's readings count towards
+// whether it is busy. One reading says little: a compile fills every core for
+// a few seconds and a build for half an hour.
+const placementLoadWindow = 5 * time.Minute
+
+// busyCPUUsagePercent and busyAvailableMemoryBytes are the averages past
+// which a machine is busy. An agent's harness holds about 250 MB, and what it
+// builds or tests holds gigabytes.
+const (
+	busyCPUUsagePercent            = 80.0
+	busyAvailableMemoryBytes int64 = 2 << 30
+)
 
 // localToolchainsLifetime is how long this machine's own toolchain list is
 // reused before a login shell is asked again.
@@ -68,10 +87,58 @@ type placementOption struct {
 	reading *msg.MachineStats
 	// availableMemoryBytes is negative when not known.
 	availableMemoryBytes int64
-	sessions             int
+	// load is the machine's average over placementLoadWindow, or nil when it
+	// sent no reading in that time.
+	load     *placementLoad
+	sessions int
 	// refusedByGrants says why the principal's grants refuse the machine, or
 	// is empty.
 	refusedByGrants string
+}
+
+// placementLoad is a machine's average load over placementLoadWindow.
+type placementLoad struct {
+	// cpuUsagePercent is negative when no reading carried it.
+	cpuUsagePercent      float64
+	availableMemoryBytes int64
+}
+
+// loadOfReadings averages a machine's recent readings, or is nil for none.
+func loadOfReadings(readings []msg.MachineStats) *placementLoad {
+	if len(readings) == 0 {
+		return nil
+	}
+	var memorySum int64
+	var cpuSum float64
+	cpuReadings := 0
+	for _, reading := range readings {
+		memorySum += readingAvailableMemoryBytes(reading)
+		if reading.CPUUsagePercent != nil {
+			cpuSum += *reading.CPUUsagePercent
+			cpuReadings++
+		}
+	}
+	load := placementLoad{cpuUsagePercent: -1, availableMemoryBytes: memorySum / int64(len(readings))}
+	if cpuReadings > 0 {
+		load.cpuUsagePercent = cpuSum / float64(cpuReadings)
+	}
+	return &load
+}
+
+// whyBusy says what makes the machine busy, or is empty when it is not, or
+// when it sent no reading that could say.
+func (option placementOption) whyBusy() string {
+	if option.load == nil {
+		return ""
+	}
+	minutes := int(placementLoadWindow.Minutes())
+	if option.load.cpuUsagePercent > busyCPUUsagePercent {
+		return fmt.Sprintf("it averaged %.0f%% CPU over the last %d minutes", option.load.cpuUsagePercent, minutes)
+	}
+	if option.load.availableMemoryBytes < busyAvailableMemoryBytes {
+		return fmt.Sprintf("it averaged %.1f GiB of free memory over the last %d minutes", float64(option.load.availableMemoryBytes)/(1<<30), minutes)
+	}
+	return ""
 }
 
 // whyNot says why the option cannot take a session with these needs, or is
@@ -144,6 +211,9 @@ func (option placementOption) candidate(whyNot string) msg.PlacementCandidate {
 	reason := whyNot
 	if reason == "" {
 		reason = "could take it"
+		if whyBusy := option.whyBusy(); whyBusy != "" {
+			reason = "could take it, but is busy: " + whyBusy
+		}
 	}
 	return msg.PlacementCandidate{
 		MachineID:            option.instance.MachineID,
@@ -179,16 +249,35 @@ func weighPlacementOptions(needs []msg.PlacementNeed, options []placementOption)
 	return decision, eligible
 }
 
-// runnerWithMostFreeMemory is the eligible runner machine with the most free
-// memory, or -1 when none is eligible.
-func runnerWithMostFreeMemory(eligible []int, options []placementOption) int {
-	best := -1
+// leastLoadedRunner is the eligible runner machine with the most free memory
+// among those that are not busy, or among all of them when every one is, and
+// why it was taken over the others. It is -1 when none is eligible.
+func leastLoadedRunner(eligible []int, options []placementOption) (int, string) {
+	best, bestIsBusy := -1, false
+	var passedOver []string
 	for _, index := range eligible {
-		if !options[index].local && (best < 0 || options[index].availableMemoryBytes > options[best].availableMemoryBytes) {
-			best = index
+		option := options[index]
+		if option.local {
+			continue
+		}
+		whyBusy := option.whyBusy()
+		if whyBusy != "" {
+			passedOver = append(passedOver, fmt.Sprintf("%s is busy (%s)", option.machineName, whyBusy))
+		}
+		isBusy := whyBusy != ""
+		calmer := bestIsBusy && !isBusy
+		if best < 0 || calmer || (bestIsBusy == isBusy && option.availableMemoryBytes > options[best].availableMemoryBytes) {
+			best, bestIsBusy = index, isBusy
 		}
 	}
-	return best
+	switch {
+	case len(passedOver) == 0:
+		return best, "this one has the most free memory"
+	case bestIsBusy:
+		return best, "each is busy and this one has the most free memory"
+	default:
+		return best, fmt.Sprintf("this one has the most free memory of those that are not busy; %s", strings.Join(passedOver, ", "))
+	}
 }
 
 // decidePlacement applies the rules above to the options, in their order.
@@ -212,8 +301,8 @@ func decidePlacement(needs []msg.PlacementNeed, managerMachineID string, options
 		return decision
 	}
 	named := describeNeeds(needs)
-	if best := runnerWithMostFreeMemory(eligible, options); best >= 0 {
-		return choose(best, fmt.Sprintf("it needs %s, and of the other machines that have it this one has the most free memory", named))
+	if best, why := leastLoadedRunner(eligible, options); best >= 0 {
+		return choose(best, fmt.Sprintf("it needs %s, and of the other machines that have it %s", named, why))
 	}
 	for _, index := range eligible {
 		if options[index].local {
@@ -376,6 +465,12 @@ func (s *Service) placementOptionFor(ctx context.Context, inst msg.Instance, rea
 		option.reading = &reading
 		option.availableMemoryBytes = readingAvailableMemoryBytes(reading)
 	}
+	now := time.Now()
+	recentReadings, err := s.Store.MachineStatsSamplesBetween(machine.ID, now.Add(-placementLoadWindow), now)
+	if err != nil {
+		return placementOption{}, fmt.Errorf("read the recent load of machine %s: %w", machine.ID, err)
+	}
+	option.load = loadOfReadings(recentReadings)
 	if logins, _ := s.Harness.MachineHarnessLogins(machine); logins != nil {
 		if login, reported := harnesslogins.Of(logins, inst.HarnessType); reported {
 			option.harnessLogin = &login

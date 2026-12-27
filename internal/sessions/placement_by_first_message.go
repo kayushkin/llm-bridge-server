@@ -10,6 +10,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/oneshot"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/toolchains"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -74,8 +75,8 @@ const firstMessagePlacementSystemPrompt = `You decide which machine a new agent 
 This server runs on one machine, the server machine, and can start sessions on other machines too. A session on any machine can call this server's own HTTP routes: its stores (todos, notes, people, calendar records, predictions, skills and the rest), sessions, buttons and shared files. Each listed repository has a home machine where its sessions run, so that its work happens in one copy and not in two; the server sends a session to the home of the repository it works on. Only the server machine has the files in the server's home folder, the services and containers that run beside this server rather than inside it with their logs and units, and the command-line tools installed there.
 
 Answer with:
-- repository_ids: every listed repository the task will read or change, the one the work is mainly about first. Empty when it touches none.
-- related_session_ids: every listed open chat the message continues, or that already works on the same task or the same change, so the new session runs beside it and reads it first. Empty when none.
+- repository_ids: every listed repository the task will read or change, the one the work is mainly about first. Empty when it touches none. A repository the message only mentions, as an example or to say which sessions or machines it asks about, is not one the task reads or changes: a question about where sessions run or how busy the machines are touches no repository.
+- related_session_ids: every listed open chat the message continues, or that already works on the same task or the same change, so the new session runs beside it and reads it first. A chat the message only asks about, or counts among others, is not one it continues. Empty when none.
 - needs: every need that applies, from this list:
 %s
 - reason: one short sentence.
@@ -302,17 +303,17 @@ func distinctShown[T comparable](named, shown []T, kind string) ([]T, error) {
 // decideFirstMessagePlacementByNeeds places by what the first message needs.
 // A need goes where decidePlacement sends it, so server_machine keeps the
 // session here and rust or gpu send it to a runner. A message that needs
-// nothing in particular goes to the runner machine with the most free
-// memory, and to this server's machine only when no runner can take it: that
-// keeps this server's machine for the work only it can do.
+// nothing in particular goes to the least loaded runner machine, and to this
+// server's machine only when no runner can take it: that keeps this server's
+// machine for the work only it can do.
 func decideFirstMessagePlacementByNeeds(needs []msg.PlacementNeed, options []placementOption) placementDecision {
 	if len(needs) > 0 {
 		return decidePlacement(needs, "", options)
 	}
 	decision, eligible := weighPlacementOptions(nil, options)
-	if best := runnerWithMostFreeMemory(eligible, options); best >= 0 {
+	if best, why := leastLoadedRunner(eligible, options); best >= 0 {
 		decision.chosen = best
-		decision.reason = "it needs nothing only this server's machine has, and of the other machines this one has the most free memory"
+		decision.reason = "it needs nothing only this server's machine has, and of the other machines " + why
 		return decision
 	}
 	for _, index := range eligible {
@@ -331,6 +332,10 @@ func decideFirstMessagePlacementByNeeds(needs []msg.PlacementNeed, options []pla
 type placementTarget struct {
 	machineID   string
 	machineName string
+	// repositoryID is the repository whose home the machine is, or 0 when a
+	// related chat pointed at it. Only a repository's work can be done in
+	// another machine's copy.
+	repositoryID int64
 	// because says why, as the start of the placement's reason.
 	because string
 }
@@ -340,7 +345,7 @@ type placementTarget struct {
 func placementTargetOf(repositories []msg.PlacementRepository, related []msg.PlacementRelatedSession) *placementTarget {
 	if len(repositories) > 0 {
 		home := repositories[0]
-		return &placementTarget{machineID: home.HomeMachineID, machineName: home.HomeMachineName,
+		return &placementTarget{machineID: home.HomeMachineID, machineName: home.HomeMachineName, repositoryID: home.RepoID,
 			because: fmt.Sprintf("it works on %s, whose home machine is %s", home.Name, home.HomeMachineName)}
 	}
 	if len(related) > 0 {
@@ -351,14 +356,85 @@ func placementTargetOf(repositories []msg.PlacementRepository, related []msg.Pla
 	return nil
 }
 
+// buildTools are the toolchains a machine must share with a repository's
+// home to stand in for it.
+var buildTools = []string{toolchains.Cargo, "go", "node"}
+
+// whyCannotStandIn says why the option cannot take a session from a busy
+// home, or is empty when it can. It must be a runner machine that holds a
+// copy of the repository, meets the session's needs, has every build tool the
+// home has, and is known not to be busy. This server's machine never stands
+// in: it is kept for the work only it can do.
+func (option placementOption) whyCannotStandIn(needs []msg.PlacementNeed, home placementOption, machinesWithCopy map[string]bool) string {
+	switch {
+	case option.local:
+		return "it is this server's machine"
+	case !machinesWithCopy[option.instance.MachineID]:
+		return "it reported no copy that matches the repository"
+	case option.load == nil:
+		return "its load is not known"
+	}
+	if whyNot := option.whyNot(needs); whyNot != "" {
+		return whyNot
+	}
+	if whyBusy := option.whyBusy(); whyBusy != "" {
+		return whyBusy
+	}
+	for _, tool := range buildTools {
+		if toolchains.Has(home.toolchains, tool) && !toolchains.Has(option.toolchains, tool) {
+			return fmt.Sprintf("a login shell there finds no %s, which %s has", tool, home.machineName)
+		}
+	}
+	return ""
+}
+
+// standInForBusyHome is the machine that takes a repository's session while
+// its home is busy: the one with the most free memory among those that can
+// stand in. It is -1 when none can, with why. Work on the GPU stays at home,
+// where the repository's display and drivers are set up, and so does work
+// that needs this server's machine.
+func standInForBusyHome(needs []msg.PlacementNeed, home int, options []placementOption, machinesWithCopy map[string]bool) (int, string) {
+	for _, need := range needs {
+		if need == msg.PlacementNeedGPU || need == msg.PlacementNeedServerMachine {
+			return -1, fmt.Sprintf("work that needs %s stays at its home", need)
+		}
+	}
+	if options[home].toolchains == nil {
+		return -1, "its build tools are not known, so no other machine can be checked for them"
+	}
+	best := -1
+	var refusals []string
+	for index, option := range options {
+		if index == home {
+			continue
+		}
+		if why := option.whyCannotStandIn(needs, options[home], machinesWithCopy); why != "" {
+			refusals = append(refusals, fmt.Sprintf("%s: %s", option.machineName, why))
+			continue
+		}
+		if best < 0 || option.availableMemoryBytes > options[best].availableMemoryBytes {
+			best = index
+		}
+	}
+	if best >= 0 {
+		return best, ""
+	}
+	return -1, "no other machine can stand in for it (" + strings.Join(refusals, "; ") + ")"
+}
+
 // decideFirstMessagePlacement places at the target whenever the target can
-// take the session, whatever its needs say: a repository's work belongs in
-// its home's copy. When the target cannot — its runner is gone, its harness
-// is signed out, the principal may not use it, or it has no instance of the
-// session's harness — it places by needs, and answers why the target could
-// not. The answer's second value is empty when the target took it or there
-// was none.
-func decideFirstMessagePlacement(needs []msg.PlacementNeed, target *placementTarget, options []placementOption) (placementDecision, string) {
+// take the session. A repository's home takes it whatever its needs say: the
+// work belongs in the home's copy. A related chat's machine takes it only
+// when it also meets the needs: a model names a chat as related far more
+// readily than a session needs that chat's files. A home that is busy gives the session to a machine that
+// can stand in for it (standInForBusyHome), and keeps it when none can;
+// machinesWithCopy is the machines that hold a copy of the target's
+// repository. When the target cannot take it — its runner is gone, its
+// harness is signed out, the principal may not use it, or it has no instance
+// of the session's harness — it places by needs. The answer's second value
+// says why the target did not take it, and is empty when it did or there was
+// none.
+func decideFirstMessagePlacement(needs []msg.PlacementNeed, target *placementTarget, options []placementOption, machinesWithCopy map[string]bool) (placementDecision, string) {
 	if target == nil {
 		return decideFirstMessagePlacementByNeeds(needs, options), ""
 	}
@@ -368,13 +444,29 @@ func decideFirstMessagePlacement(needs []msg.PlacementNeed, target *placementTar
 		if option.instance.MachineID != target.machineID {
 			continue
 		}
-		if whyNot := option.whyNot(nil); whyNot != "" {
+		var neededHere []msg.PlacementNeed
+		if target.repositoryID == 0 {
+			neededHere = needs
+		}
+		if whyNot := option.whyNot(neededHere); whyNot != "" {
 			targetWhyNot = fmt.Sprintf("%s cannot take it: %s", target.machineName, whyNot)
 			break
 		}
 		decision.chosen = index
 		decision.reason = target.because
-		return decision, ""
+		whyBusy := option.whyBusy()
+		if whyBusy == "" || target.repositoryID == 0 {
+			return decision, ""
+		}
+		standIn, whyNone := standInForBusyHome(needs, index, options, machinesWithCopy)
+		if standIn < 0 {
+			decision.reason = fmt.Sprintf("%s; %s is busy (%s), but %s", target.because, target.machineName, whyBusy, whyNone)
+			return decision, ""
+		}
+		decision.chosen = standIn
+		decision.reason = fmt.Sprintf("%s, but %s is busy (%s); %s is not, and has a copy of it and the same build tools",
+			target.because, target.machineName, whyBusy, options[standIn].machineName)
+		return decision, fmt.Sprintf("%s is busy (%s)", target.machineName, whyBusy)
 	}
 	fallback := decideFirstMessagePlacementByNeeds(needs, options)
 	fallback.reason = fmt.Sprintf("%s, but %s; %s", target.because, targetWhyNot, fallback.reason)
@@ -426,7 +518,14 @@ func (s *Service) placementFromFirstMessage(ctx context.Context, sess *store.Ses
 	if err != nil {
 		return stay("weighing the machines", err)
 	}
-	decision, targetWhyNot := decideFirstMessagePlacement(answer.Needs, placementTargetOf(placedRepositories, related), options)
+	target := placementTargetOf(placedRepositories, related)
+	machinesWithCopy, err := s.readForStandIn(ctx, target, options)
+	if err != nil {
+		// The home can still take the session, so this only costs the choice
+		// of a calmer machine; the reason then names what was not known.
+		log.Printf("[placement] ERROR %s: find a machine to stand in for the busy home: %v", sess.SessionID, err)
+	}
+	decision, targetWhyNot := decideFirstMessagePlacement(answer.Needs, target, options, machinesWithCopy)
 	read := fmt.Sprintf("%s read its first message: %s", model, answer.Reason)
 	var placement msg.SessionPlacement
 	if decision.chosen < 0 {
@@ -444,6 +543,30 @@ func (s *Service) placementFromFirstMessage(ctx context.Context, sess *store.Ses
 	placement.AwayFromHome = len(placedRepositories) > 0 && placement.MachineID != placedRepositories[0].HomeMachineID
 	placement.NoteForAgent = placementNoteForAgent(placement, targetWhyNot)
 	return placement
+}
+
+// readForStandIn reads what only a busy home needs: which machines hold a
+// copy of its repository, and, when the home is this server's machine, that
+// machine's build tools, which it sets on its option. It reads nothing and
+// answers nil when the target is no repository's home or is not busy.
+func (s *Service) readForStandIn(ctx context.Context, target *placementTarget, options []placementOption) (map[string]bool, error) {
+	if target == nil || target.repositoryID == 0 {
+		return nil, nil
+	}
+	for index := range options {
+		if options[index].instance.MachineID != target.machineID || options[index].whyBusy() == "" {
+			continue
+		}
+		if options[index].local && options[index].toolchains == nil {
+			found, err := s.LocalToolchains.read(ctx)
+			if err != nil {
+				return nil, err
+			}
+			options[index].toolchains = found
+		}
+		return s.MachineRoutes.MachinesWithCopyOf(target.repositoryID)
+	}
+	return nil, nil
 }
 
 // noMachineCanTakeIt says why no machine took a session.

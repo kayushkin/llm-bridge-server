@@ -129,6 +129,31 @@ func (s *Service) HandleMachineRepositoryCopies(w http.ResponseWriter, r *http.R
 	httpjson.WriteJSON(w, answer)
 }
 
+// MachinesWithCopyOf is the machines whose latest report holds a copy of the
+// repository, by machine id. A machine whose folder could not be read when it
+// last reported counts as holding none.
+func (s *Service) MachinesWithCopyOf(repoID int64) (map[string]bool, error) {
+	reports, err := s.Store.LatestMachineRepositoryCopies()
+	if err != nil {
+		return nil, err
+	}
+	repositories, err := s.RepoStoreRepositoriesIncludingRetired()
+	if err != nil {
+		return nil, err
+	}
+	repoIDsOfRemote := repoIDsByRemote(repositories)
+	machinesWithCopy := map[string]bool{}
+	for machineID, report := range reports {
+		for _, repositoryCopy := range matchRepositoryCopiesToRepoStore(report.Copies, repoIDsOfRemote) {
+			if repositoryCopy.RepoID == repoID {
+				machinesWithCopy[machineID] = true
+				break
+			}
+		}
+	}
+	return machinesWithCopy, nil
+}
+
 // repoIDsByRemote indexes repo-store's repositories by the comparable form
 // of their remotes. A remote two repositories share holds both ids.
 func repoIDsByRemote(repositories []repos.Repo) map[string][]int64 {
