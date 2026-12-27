@@ -1,4 +1,4 @@
-import { Fragment,
+import {
   cloneElement,
   isValidElement,
   memo,
@@ -43,11 +43,14 @@ import { ReplyFileMentions, SharedFileCard, SharedFileMention, SharedImageGrid, 
 import { SessionImagesProvider, type GalleryImage } from './ImageGallery'
 import { SessionFilesContext, useSessionFileShown, type SessionFileShown } from './SessionFileChip'
 import { localPathOfLink, sessionFileAddressOf, sessionFileAtLocalPath } from '../../sessionFileReferences'
-import { mayDrawAsImage } from '../../sessionFileAttachments'
-import { SessionActionEntry, SessionActionsContext } from './SessionActions'
+import { NO_SESSION_ACTIONS, SessionActionEntry, SessionActionsContext } from './SessionActions'
 import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
-import { adjacentWorkStepGroups, harnessOfSpans, placeUserAttachments, transcriptRows, type RenderItem, type RunChangeItem, type SpanSegment, type WorkStep, type WorkStepGroup } from '../../transcriptRows'
+import { harnessOfSpans, placeUserAttachments, replyBlocks, transcriptRows, type RenderItem, type ReplyBlock, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
+import { mayDrawAsImage } from '../../sessionFileAttachments'
+import { parseSessionNotice } from '../../sessionNotices'
+import { CompactionLine, WorkLog } from './WorkLog'
+import { LineIcon } from './LineIcon'
 import { isRunChangeSubtype, runChangeNotice } from '../../sessionHandoff'
 import { useRunsOnNames } from '../../useRunsOnNames'
 import { tooltip } from '../../tooltip'
@@ -917,27 +920,6 @@ interface TurnItemProps {
   resultedToolIds: ReadonlySet<string>
 }
 
-/** A message the person did not write, though it arrives as a user_message because
- *  that is the only way to start the agent's turn:
- *   - Claude Code's `<task-notification>…</task-notification>`: a background task ended;
- *   - llm-bridge's `<bridge-report kind="…">…</bridge-report>` (msg.WrapBridgeReport):
- *     a button's outcome, how a deploy this session started ended, or that the
- *     harness was restarted under the session;
- *   - the same reports as the server and deploy-gate wrote them before 2026-10-21,
- *     untagged, starting `[session action] `, `[deploy-gate] ` or `[llm-bridge] `.
- *     Nothing writes the untagged form any more.
- *  Anchored at both ends, so a real prompt that merely quotes one still renders. */
-function isHarnessNotification(text: string): boolean {
-  const t = text.trim()
-  return (
-    (t.startsWith('<task-notification>') && t.endsWith('</task-notification>')) ||
-    (/^<bridge-report kind="[a-z-]+">/.test(t) && t.endsWith('</bridge-report>')) ||
-    t.startsWith('[session action] ') ||
-    t.startsWith('[deploy-gate] ') ||
-    t.startsWith('[llm-bridge] ')
-  )
-}
-
 /** The label over a person's message or shared file: who wrote it, by the name the
  *  server recorded beside their principal id when it was written. "You" for the row
  *  this browser just sent and the server has not confirmed (it is the viewer's own),
@@ -958,7 +940,8 @@ function userActorLabelOfTurn(turnEntries: (Entry | undefined)[]): string {
 
 /** Split one turn's visible entries into content-derived render items. The unit is the
  *  MESSAGE (dash docs/chat-turns-per-message.md):
- *   - a user_message (role user text) → its OWN `user` item (dropping task-notifications);
+ *   - a user_message (role user text) → its OWN `user` item, or a `notice` when no person
+ *     wrote it (`parseSessionNotice`);
  *   - a `compact_boundary` system entry → a `marker` item;
  *   - every other conversation entry (text / result / thinking / error / tool_call)
  *     joins its MESSAGE's assistant item, keyed `msg:<messageId>` — stable from birth,
@@ -1070,8 +1053,9 @@ export function buildTurnItems(
       continue
     }
     if (e.role === 'user' && (e.kind === 'text' || e.kind === 'result') && e.text) {
-      if (isHarnessNotification(e.text)) {
-        out.push({ kind: 'notification', key: id, ts: e.ts, text: e.text })
+      const notice = parseSessionNotice(e.text)
+      if (notice) {
+        out.push({ kind: 'notice', key: id, ts: e.ts, notice })
         continue
       }
       out.push({ kind: 'user', key: id, ts: e.ts, text: e.text, entryIds: [id], brief: parseBridgeBrief(e.text) ?? undefined, actor: userActorLabel(e) })
@@ -1256,7 +1240,7 @@ const TurnItem = memo(function TurnItem({
         if (!entry) return null
         // compact_boundary is a horizontal marker, not a bubble.
         if (entry.kind === 'system' && entry.subtype === 'compact_boundary') {
-          return <CompactBoundary key={id} ts={entry.ts} />
+          return <CompactionLine key={id} ts={entry.ts} />
         }
         if (entry.kind === 'system' && entry.subtype === CONVERSATION_RESTORED_SUBTYPE) {
           return <ConversationRestoredNotice key={id} ts={entry.ts} text={entry.text ?? ''} />
@@ -1311,8 +1295,8 @@ const TurnItem = memo(function TurnItem({
   )
 })
 
-/** The Turns-view sources badge: which sources reported the content on screen, when
- *  more than one did. Deliberately a label and not a control — the Turns view hides the
+/** The Turns-view sources badge: how many sources reported the content on screen, when
+ *  more than one did, and which on hover. Deliberately a label and not a control — the Turns view hides the
  *  duplicate copies, and the per-copy audit (event ids, primary/duplicate, each copy's
  *  body) stays in Raw, which is the one place that shows every entry. Renders nothing
  *  for single-source content, which is the ordinary case. */
@@ -1322,9 +1306,9 @@ function SourcesTag({ names }: { names: string[] }) {
     <span
       className={styles.turnsSourcesBadge}
       data-testid="turns-sources-badge"
-      title={`Reported by ${names.length} sources: ${names.join(', ')}. Per-copy detail is in the Raw view.`}
+      {...tooltip(`Reported by ${names.join(' and ')}. Each copy is in the Raw view.`)}
     >
-      {names.length} sources: {names.join(' + ')}
+      {names.length} sources
     </span>
   )
 }
@@ -1336,8 +1320,6 @@ function sourceLabel(sources: Entry[]): string {
   return seen.join(' + ')
 }
 
-/** A context-compaction marker — the harness dropped older context. Mirrors
- *  bridge-ui's bc-turns-marker (compact variant). */
 /** llm-bridge msg.SystemSubtypeConversationRestored. */
 const CONVERSATION_RESTORED_SUBTYPE = 'conversation_restored'
 
@@ -1393,147 +1375,9 @@ function RunChangeRow({ item, onActivateSessionRef, latest = false }: {
   )
 }
 
-function CompactBoundary({ ts }: { ts: string }) {
-  return (
-    <div className="bc-turns-marker bc-turns-marker-compact" role="separator">
-      <span className="bc-turns-marker-line" aria-hidden />
-      <span className="bc-turns-marker-text">Context compacted</span>
-      <span className="bc-turns-marker-ts">{formatHMS(ts)}</span>
-      <span className="bc-turns-marker-line" aria-hidden />
-    </div>
-  )
-}
-
 /** Codes that terminate a turn (contract): styled as a hard/red chip. Everything
  *  else is informational — retryable → amber, otherwise red. */
 const TERMINAL_ERROR_CODES = new Set(['TURN_IDLE_TIMEOUT', 'PROCESS_DIED'])
-
-/**
- * A box for what is secondary to the answer: the steps of the work (`WorkStepsAside`),
- * or a status line. It stands open while the reply is being written (`live`), with a
- * "…", and folds away when the answer lands.
- *
- * ⚠️ ONE element type, always `<details>`. This used to render a `<div>` while live and
- * a `<details>` once settled, and swapping the element is what made an opened box snap
- * shut: React cannot re-render a `<div>` into a `<details>`, so it unmounts one and
- * mounts the other, and `open` is DOM state that dies with the node. Every flip of
- * `live` therefore threw away the user's choice — which is the reported
- * "I open the reasoning section and it resets when new things stream in".
- *
- * `open` is set imperatively rather than passed as a prop, and that is the difference
- * between a hint and a cage. Passing `open={live}` would make React own it: the box
- * would spring back open on the next streamed token no matter how many times the user
- * closed it, and slam shut the moment the turn ended. Setting it once on the transition
- * INTO live opens it when reasoning starts and then leaves it alone — the user closes it
- * and it stays closed, the turn ends and it stays as they left it.
- */
-function Aside({
-  variant,
-  icon,
-  label,
-  preview,
-  live = false,
-  children,
-}: {
-  variant: 'steps' | 'status'
-  icon: string
-  label: ReactNode
-  /** The one line a shut box shows beside its label. */
-  preview: string
-  live?: boolean
-  children: ReactNode
-}) {
-  const cls = `bc-turns-aside bc-turns-aside-${variant}${live ? ' bc-turns-aside-live' : ''}`
-  const ref = useRef<HTMLDetailsElement>(null)
-  const wasLive = useRef(false)
-  // Whether the user has taken control of this box. Once they have, it is theirs: no
-  // stream event, and no end of turn, moves it again. Before they do, it follows the
-  // turn — open while there is something being said, shut once the answer is there.
-  const userDecided = useRef(false)
-  // ⚠️ Set while THIS component changes `open`, because assigning `el.open` fires a
-  // `toggle` event exactly like a click does — the HTML spec makes no distinction. Without
-  // this the first auto-open would mark the box as user-decided and the auto-collapse
-  // below would never run again. The comment here previously claimed a programmatic
-  // change fires nothing; it does.
-  const changingOurselves = useRef(false)
-
-  useEffect(() => {
-    const el = ref.current
-    if (!el || userDecided.current) return
-    // EDGES only, never every render. Re-asserting `open` on each streamed token is the
-    // cage the prop version would have been — the box would spring back open however
-    // many times it was closed.
-    const next = live && !wasLive.current ? true : !live && wasLive.current ? false : null
-    wasLive.current = live
-    if (next === null || el.open === next) return
-    changingOurselves.current = true
-    el.open = next
-  }, [live])
-
-  return (
-    <details
-      ref={ref}
-      className={cls}
-      onToggle={() => {
-        // Ours or theirs? Both arrive here identically, so the flag is the only way to
-        // tell — and getting it wrong means the box either never auto-collapses or never
-        // respects a click.
-        if (changingOurselves.current) {
-          changingOurselves.current = false
-          return
-        }
-        userDecided.current = true
-      }}
-    >
-      <summary>
-        <span className="bc-turns-aside-icon" aria-hidden>{icon}</span>
-        <span className="bc-turns-aside-label">{label}</span>
-        {live && <span className="bc-turns-aside-dots" aria-hidden>…</span>}
-        <span className="bc-turns-aside-preview">{preview}</span>
-      </summary>
-      <div className="bc-turns-aside-text">{children}</div>
-    </details>
-  )
-}
-
-/** The agent's work ahead of an answer: its reasoning and narration in one box, in the
- *  order they came. Open, each step is tinted by its kind, and the words of the label
- *  carry the same two colors, so the label says which is which. */
-function WorkStepsAside({ steps, live }: { steps: readonly WorkStep[]; live?: boolean }) {
-  const reasoned = steps.some((step) => step.kind === 'reasoning')
-  const narrated = steps.some((step) => step.kind === 'narration')
-  return (
-    <Aside
-      variant="steps"
-      icon={reasoned ? '💭' : '💬'}
-      label={
-        <>
-          {reasoned && <span className="bc-turns-step-word-reasoning">Reasoning</span>}
-          {reasoned && narrated && ' + '}
-          {narrated && <span className="bc-turns-step-word-narration">{reasoned ? 'narration' : 'Narration'}</span>}
-          {steps.length >= 2 && ` · ${steps.length} steps`}
-        </>
-      }
-      preview={lastLineOf(steps[steps.length - 1]?.text ?? '')}
-      live={live}
-    >
-      {steps.map((step, index) => (
-        <div key={index} className={`bc-turns-step bc-turns-step-${step.kind}`}>{step.text}</div>
-      ))}
-    </Aside>
-  )
-}
-
-/** The last non-empty line of a step: what the agent said most recently, for the
- *  one-line preview a shut box shows beside its label. */
-function lastLineOf(text: string): string {
-  const lines = text.split('\n')
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim()
-    if (line) return line
-  }
-  return ''
-}
 
 /** Row keys that have mounted at least once on this page. virtua unmounts a row
  *  scrolled out of view and mounts it again on the way back; this is how a row
@@ -1686,38 +1530,6 @@ function UserFileRow({ item, latest = false }: { item: Extract<RenderItem, { kin
   )
 }
 
-/** The salvageable meaning of a notification: a task-notification's human summary
- *  when the harness provided one; a bridge report's first sentence, without its
- *  `[session action]`, `[deploy-gate]` or `[llm-bridge]` tag; else the text stripped of its tags. */
-function taskNotificationLabel(text: string): string {
-  const summary = text.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]?.trim()
-  if (summary) return summary
-  const report = text
-    .trim()
-    .replace(/^<bridge-report kind="[a-z-]+">\s*/, '')
-    .match(/^\[(?:session action|deploy-gate|llm-bridge)\] ([^\n]+?\.)(?:\s|$)/)?.[1]
-  if (report) return report.length > 140 ? `${report.slice(0, 140)}…` : report
-  const stripped = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-  return stripped.length > 140 ? `${stripped.slice(0, 140)}…` : stripped || 'background notification'
-}
-
-/** A hidden harness notification, surfaced: a formatted, auto-collapsed chip at
- *  the seam it explains. The reader never wrote it, so it is not a user row —
- *  but hiding it entirely is why a span used to read as unexplained separate
- *  answers. Expands to the raw text for audit. */
-function NotificationChip({ text, ts }: { text: string; ts: string }) {
-  return (
-    <details className={`bc-turns-notification ${styles.notificationChip}`}>
-      <summary className={styles.notificationChipSummary}>
-        <span aria-hidden>⏱</span>
-        <span className={styles.notificationChipLabel}>{taskNotificationLabel(text)}</span>
-        <span className="bc-turns-ts">{formatHMS(ts)}</span>
-      </summary>
-      <CappedText className={styles.entryPre} text={text} />
-    </details>
-  )
-}
-
 function sameGalleryImage(a: GalleryImage, b: GalleryImage): boolean {
   return a.key === b.key && a.src === b.src && a.name === b.name && a.sizeBytes === b.sizeBytes
 }
@@ -1727,94 +1539,70 @@ function toolImageLabel(entry: Entry): string {
   return entry.toolName ?? (entry.kind === 'tool_call' ? 'tool' : 'result')
 }
 
-type SegmentItem = RenderItem | { kind: 'imageGroup'; key: string; files: SessionFile[] }
-
-/** Runs of two or more images shared back to back, folded into one grid item, so a
- *  batch of screenshots reads as one compact block rather than a card per line. */
-function groupSharedImages(items: RenderItem[]): SegmentItem[] {
-  const out: SegmentItem[] = []
-  let run: Extract<RenderItem, { kind: 'file' }>[] = []
-  const flush = () => {
-    if (run.length >= 2) out.push({ kind: 'imageGroup', key: run[0]!.key, files: run.map((it) => it.file) })
-    else out.push(...run)
-    run = []
-  }
-  for (const it of items) {
-    if (it.kind === 'file' && mayDrawAsImage(it.file.media_type)) {
-      run.push(it)
-      continue
-    }
-    flush()
-    out.push(it)
-  }
-  flush()
-  return out
-}
-
-/** One segment's content: its notification chip, then per item — the steps of the
- *  work as one collapsed aside, prose through ProseBody, errors as chips.
- *  A group can start in an earlier segment than its live step. */
-function SegmentContent({
-  segment,
-  liveAssistant,
-  workStepGroups,
-  foldStatusLines,
+/** One block of a reply: the work ahead of an answer as one folded box, the answer
+ *  itself with the errors its message ended with, or a thing that stands alone. */
+function ReplyBlockView({
+  block,
+  live,
   markdown,
   onActivateSessionRef,
 }: {
-  segment: SpanSegment
-  liveAssistant: Extract<RenderItem, { kind: 'assistant' }> | null
-  workStepGroups: ReadonlyMap<RenderItem, WorkStepGroup>
-  /** Fold a short answer into a Status aside: true for every segment but the span's
-   *  last, so the newest status line stays readable until the next one arrives. */
-  foldStatusLines: boolean
+  block: ReplyBlock
+  live: boolean
   markdown: boolean
   onActivateSessionRef: (kind: string, refId: string) => void
 }) {
-  return (
-    <>
-      {segment.notification && <NotificationChip text={segment.notification} ts={segment.ts} />}
-      {groupSharedImages(segment.items).map((it) => {
-        if (it.kind === 'marker') return <CompactBoundary key={it.key} ts={it.ts} />
-        if (it.kind === 'conversationRestored') return <ConversationRestoredNotice key={it.key} ts={it.ts} text={it.text} />
-        if (it.kind === 'runChange') return <RunChangeLine key={it.key} item={it} onActivateSessionRef={onActivateSessionRef} />
-        if (it.kind === 'imageGroup') return <SharedImageGrid key={it.key} files={it.files} />
-        if (it.kind === 'file') return <SharedFileCard key={it.key} file={it.file} />
-        if (it.kind === 'action') return <SessionActionEntry key={it.key} action={it.action} />
-        if (it.kind !== 'assistant') return null
-        const work = workStepGroups.get(it)
-        return (
-          <Fragment key={it.key}>
-            {work && <WorkStepsAside steps={work.steps} live={work.last === liveAssistant} />}
-            {it.prose && foldStatusLines && it.errors.length === 0 && isStatusLine(it.prose) ? (
-              <Aside variant="status" icon="⏳" label="Status" preview={it.prose.trim()}>{it.prose.trim()}</Aside>
-            ) : it.prose && (
-              <ProseBody
-                text={it.prose}
-                markdown={markdown}
-                onActivateSessionRef={onActivateSessionRef}
-                writtenAt={it.ts}
-              />
-            )}
-            {it.errors.map((e) => (
-              <EntryBody
-                key={e.id}
-                entry={e}
-                view="turns"
-                turnHasText={true}
-                markdown={markdown}
-                onActivateSessionRef={onActivateSessionRef}
-              />
-            ))}
-          </Fragment>
-        )
-      })}
-    </>
-  )
+  switch (block.kind) {
+    case 'work':
+      return (
+        <WorkLog
+          lines={block.lines}
+          live={live}
+          drawMarkdown={(text, writtenAt) => (
+            // An agent this chat started wrote it. A button it names is not this chat's to press.
+            <SessionActionsContext.Provider value={NO_SESSION_ACTIONS}>
+              <ProseBody text={text} markdown={markdown} onActivateSessionRef={onActivateSessionRef} writtenAt={writtenAt} />
+            </SessionActionsContext.Provider>
+          )}
+        />
+      )
+    case 'answer':
+      return (
+        <>
+          {block.item.prose && (
+            <ProseBody
+              text={block.item.prose}
+              markdown={markdown}
+              onActivateSessionRef={onActivateSessionRef}
+              writtenAt={block.item.ts}
+            />
+          )}
+          {block.item.errors.map((e) => (
+            <EntryBody
+              key={e.id}
+              entry={e}
+              view="turns"
+              turnHasText={true}
+              markdown={markdown}
+              onActivateSessionRef={onActivateSessionRef}
+            />
+          ))}
+        </>
+      )
+    case 'imageGroup':
+      return <SharedImageGrid files={block.files} />
+    case 'item':
+      switch (block.item.kind) {
+        case 'file': return <SharedFileCard file={block.item.file} />
+        case 'action': return <SessionActionEntry action={block.item.action} />
+        case 'runChange': return <RunChangeLine item={block.item} onActivateSessionRef={onActivateSessionRef} />
+        case 'conversationRestored': return <ConversationRestoredNotice ts={block.item.ts} text={block.item.text} />
+      }
+  }
 }
 
 /** Whether an answer that is not the span's last reads as a status line — "waiting
- *  for runs 4–6", "the sweeps are still running" — and folds into a Status aside.
+ *  for runs 4–6", "the sweeps are still running" — and joins the work around it.
  *  One paragraph of at most 300 characters: measured 2026-10-22 over 2330 sessions,
  *  that took 72 of the 154 answers ahead of a span's last segment, nearly all of
  *  them status lines; the few short facts among them ("Pushed as …@12dcebe") stay
@@ -1825,10 +1613,10 @@ function isStatusLine(prose: string): boolean {
 }
 
 /** ONE message row for a whole response span (owner-designed, 2026-08-25): one
- *  header, and each segment in order — its notification chip at the seam it
- *  explains, the steps of its work folded, its answer at full prose weight,
- *  or, ahead of the last segment, folded into a Status aside when it is a short
- *  status line (isStatusLine).
+ *  header, then its blocks in order (`replyBlocks`) — the work between two answers
+ *  folded into one box, notices and compactions included, and each answer at full
+ *  prose weight. An answer ahead of the last segment that is a short status line
+ *  (isStatusLine) is part of the work.
  *  Keyed by the span's FIRST turn id, which growing never changes.
  *
  *  Until 2026-10-21 every segment but the last folded into one "N progress
@@ -1870,7 +1658,12 @@ export function SpanRow({
       return mentions.uploads.get(item.file.file_id) === item && !mentions.first.has(item.file.file_id)
     }),
   }))
-  const workStepGroups = adjacentWorkStepGroups(visibleSegments)
+  // A button or a file the sentence names is drawn inside it, and the box's plain text
+  // would lose it.
+  const namesAButtonOrFile = (prose: string) =>
+    [...placedInProse, ...mentions.uploads.keys()].some((id) => prose.toLowerCase().includes(id.toLowerCase()))
+  const blocks = replyBlocks(visibleSegments, (item, inLastSegment) =>
+    !inLastSegment && isStatusLine(item.prose) && !namesAButtonOrFile(item.prose))
   const final = visibleSegments[visibleSegments.length - 1]!
   const finalLast = [...final.items].reverse().find((it) => it.kind === 'assistant')
   const lastAssistant = finalLast && finalLast.kind === 'assistant' ? finalLast : null
@@ -1899,13 +1692,11 @@ export function SpanRow({
         {streaming && !stepBeingWritten && <span className="bc-turns-streaming-tag">streaming…</span>}
       </div>
       <ReplyFileMentions.Provider value={mentions}>
-        {visibleSegments.map((seg, i) => (
-          <SegmentContent
-            key={`${seg.turnId}:${i}`}
-            segment={seg}
-            liveAssistant={streaming ? lastAssistant : null}
-            workStepGroups={workStepGroups}
-            foldStatusLines={seg !== final}
+        {blocks.map((block) => (
+          <ReplyBlockView
+            key={block.key}
+            block={block}
+            live={streaming && block.kind === 'work' && block.lastWriter !== null && block.lastWriter === lastAssistant}
             markdown={markdown}
             onActivateSessionRef={onActivateSessionRef}
           />
@@ -2027,8 +1818,8 @@ function EntryBody({
       const chipClass =
         entry.retryable && !isTerminal ? styles.errorChipRetryable : styles.errorChipTerminal
       return (
-        <div className={`${styles.errorChip} ${chipClass}`}>
-          <span aria-hidden>⚠</span>
+        <div className={`bc-turns-error-line ${styles.errorChip} ${chipClass}`}>
+          <LineIcon name="warning" small />
           {entry.code && <span className={styles.errorChipCode}>{entry.code}</span>}
           <span>{entry.text ?? 'error'}</span>
           {entry.statusCode ? (
@@ -2039,7 +1830,7 @@ function EntryBody({
       )
     }
     case 'thinking':
-      return <WorkStepsAside steps={[{ kind: 'reasoning', text: entry.text ?? '' }]} />
+      return <WorkLog lines={[{ kind: 'reasoning', key: entry.id, text: entry.text ?? '' }]} drawMarkdown={(text) => text} />
     case 'tool_call':
       // bridge-ui's own tool renderers — Bash, Grep, Web, File and
       // Edit/Write/MultiEdit/NotebookEdit — reached through `toToolEvent`, which had
@@ -2095,7 +1886,7 @@ function EntryBody({
       // A narration system entry renders as a collapsed aside; any other subtype is
       // informational text. Never raw JSON.
       if (entry.subtype && entry.subtype.includes('narration')) {
-        return <WorkStepsAside steps={[{ kind: 'narration', text: entry.text ?? '' }]} />
+        return <WorkLog lines={[{ kind: 'narration', key: entry.id, text: entry.text ?? '' }]} drawMarkdown={(text) => text} />
       }
       if (entry.text) return <div className="bc-turns-text">{entry.text}</div>
       return null

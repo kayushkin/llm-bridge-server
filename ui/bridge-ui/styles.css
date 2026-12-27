@@ -751,6 +751,7 @@
 .bc-turns-marker-line { flex: 1; height: 1px; background: var(--border); }
 .bc-turns-marker-text { font-weight: 600; color: var(--text-muted); white-space: nowrap; }
 .bc-turns-marker-ts { white-space: nowrap; opacity: 0.7; }
+.bc-turns-marker-compact svg { color: oklch(from #a78bfa min(l, var(--colored-text-lightness, 1)) c h); margin-right: -4px; }
 .bc-turns-marker-compact .bc-turns-marker-text { color: oklch(from #a78bfa min(l, var(--colored-text-lightness, 1)) c h); }
 .bc-turns-marker-compact .bc-turns-marker-line { background: color-mix(in srgb, #a78bfa 30%, var(--border)); }
 .bc-turns-marker-restored .bc-turns-marker-text { color: oklch(from #38bdf8 min(l, var(--colored-text-lightness, 1)) c h); }
@@ -803,13 +804,15 @@
 }
 .bc-turns-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
   font-size: 0.7rem;
   color: var(--text-dim);
 }
 .bc-turns-actor {
   font-weight: 600;
+  white-space: nowrap;
   color: var(--accent);
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -895,56 +898,82 @@
   padding: 5px 8px;
   border-left: 3px solid color-mix(in srgb, var(--step-accent) 70%, var(--border));
   background: color-mix(in srgb, var(--step-accent) 13%, transparent);
+  color: color-mix(in srgb, var(--text) 82%, transparent);
 }
 
+/* The agent's work ahead of an answer, folded (WorkLog). Shut, it is one line on a wide
+   pane; on a phone the count takes the first line and what the agent last wrote the
+   second. */
 .bc-turns-aside {
-  --aside-accent: var(--text-dim);
-  font-style: italic;
-  color: var(--text-dim);
   font-size: 0.82em;
-  border-left: 2px solid color-mix(in srgb, var(--aside-accent) 40%, var(--border));
-  padding: 2px 0 2px 8px;
-  background: color-mix(in srgb, var(--aside-accent) 4%, transparent);
-  border-radius: 0 4px 4px 0;
+  color: var(--text-dim);
+  border: 1px solid color-mix(in srgb, var(--text-dim) 22%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-dim) 5%, transparent);
 }
-
-.bc-turns-aside summary {
-  cursor: pointer;
-  font-style: normal;
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  color: var(--aside-accent);
-  letter-spacing: 0.5px;
+.bc-turns-aside > summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  list-style: none;
+  gap: 2px 10px;
+  padding: 4px 10px 4px 24px;
+  position: relative;
+  container-type: inline-size;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
+.bc-turns-aside > summary,
+.bc-turns-notice > summary { cursor: pointer; list-style: none; border-radius: 5px; }
+.bc-turns-aside > summary:hover,
+.bc-turns-notice > summary:hover { background: color-mix(in srgb, var(--text-dim) 9%, transparent); }
+.bc-turns-aside > summary:focus-visible,
+.bc-turns-notice > summary:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.bc-turns-aside > summary::-webkit-details-marker,
+.bc-turns-notice > summary::-webkit-details-marker { display: none; }
+/* The triangle is drawn, not a character, so it turns and every font shows the same one. */
+.bc-turns-aside > summary::before,
+.bc-turns-notice > summary::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: calc(4px + 0.75em - 4px);
+  border: 4px solid transparent;
+  border-left: 6px solid currentColor;
+  border-right-width: 0;
+  opacity: 0.7;
+}
+.bc-turns-aside[open] > summary::before,
+.bc-turns-notice[open] > summary::before { transform: rotate(90deg); }
+.bc-turns-aside-label { font-weight: 600; white-space: nowrap; }
+/* The words name the two tints, which show only while the box is open. A narrow box
+   drops them for the count, so the line has room for what the agent last wrote. */
+@container (max-width: 460px) {
+  .bc-turns-aside:not([open]) .bc-turns-aside-kinds:not(:only-child),
+  .bc-turns-tally-word { display: none; }
+}
+/* One thing that happened in the work and how often: a mark and a count. */
+.bc-turns-tally { display: inline-flex; align-items: center; gap: 2px; white-space: pre; }
+.bc-turns-tally,
+.bc-turns-notice-mark { color: var(--tone, var(--text-muted)); }
+:is(.bc-turns-tally, .bc-turns-notice)[data-tone="succeeded"] { --tone: var(--success); }
+:is(.bc-turns-tally, .bc-turns-notice)[data-tone="failed"] { --tone: var(--error); }
+:is(.bc-turns-tally, .bc-turns-notice)[data-tone="stopped"] { --tone: var(--warning); }
+:is(.bc-turns-tally, .bc-turns-notice)[data-tone="message"] { --tone: var(--accent); }
+.bc-turns-tally[data-tone="compaction"] { --tone: oklch(from #a78bfa min(l, var(--colored-text-lightness, 1)) c h); }
 /* The one-line preview of the latest step, shown while the box is shut, so a closed
-   box still says what the agent was last doing. */
+   box still says what the agent was last doing. With less room than this beside the
+   counts it takes a line of its own. */
 .bc-turns-aside-preview {
-  flex: 1 1 auto;
+  flex: 1 1 16em;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-transform: none;
-  letter-spacing: 0;
   font-style: italic;
-  font-size: 0.78rem;
   color: var(--text-dim);
 }
 .bc-turns-aside[open] .bc-turns-aside-preview { display: none; }
-.bc-turns-aside summary::-webkit-details-marker { display: none; }
-.bc-turns-aside summary::before {
-  content: '▸';
-  font-size: 0.7rem;
-  transition: transform 0.15s;
-}
-.bc-turns-aside[open] summary::before { content: '▾'; }
-
-.bc-turns-aside-label { flex: 0 0 auto; }
 .bc-turns-aside-dots {
   animation: bc-aside-pulse 1.2s ease-in-out infinite;
 }
@@ -955,17 +984,62 @@
 @media (prefers-reduced-motion: reduce) {
   .bc-turns-aside-dots { animation: none; }
 }
-.bc-turns-aside-text {
+.bc-turns-aside-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 2px;
+  border-top: 1px solid color-mix(in srgb, var(--text-dim) 18%, transparent);
+  line-height: 1.5;
+}
+.bc-turns-aside-lines > .bc-turns-step {
   white-space: pre-wrap;
-  word-break: break-word;
-  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.bc-turns-aside-lines > .bc-turns-marker { padding: 5px 10px; }
+
+/* A background task that ended, a report from the server, a message from another chat:
+   one line with a mark for how it went, opening to the rest. */
+.bc-turns-notice {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.bc-turns-notice > summary {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 10px 4px 24px;
+  line-height: 1.5;
+}
+.bc-turns-notice-mark { display: inline-flex; padding-top: 0.12em; }
+.bc-turns-notice-what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+/* Stays in one piece when it fits on a line, so "(exit 1)" is not cut in two. */
+.bc-turns-notice-ending { display: inline-block; color: var(--tone, var(--text-muted)); }
+.bc-turns-notice > summary .bc-turns-ts { font-size: 0.9em; opacity: 0.7; padding-top: 0.1em; }
+.bc-turns-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 10px 8px 24px;
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in srgb, var(--tone, var(--text-dim)) 45%, transparent);
+}
+.bc-turns-notice-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.bc-turns-notice-code {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-dim) 12%, transparent);
+  font-size: 0.9em;
   line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.bc-turns-aside-live .bc-turns-aside-text {
-  border-top: 1px dashed color-mix(in srgb, var(--aside-accent) 20%, transparent);
-  padding-top: 4px;
-  margin-top: 6px;
-}
+.bc-turns-notice-facts { margin: 0; font-family: monospace; font-size: 0.68rem; color: var(--text-muted); }
+.bc-turns-notice-facts > div { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.bc-turns-notice-facts dt { opacity: 0.8; }
+.bc-turns-notice-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 /* Timeline pane */
 .bc-timeline {

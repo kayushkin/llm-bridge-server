@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from '@kayushkin/chat-core'
 import { buildTurnItems } from '../src/components/chat/TurnList'
-import { adjacentWorkStepGroups, harnessOfSpans, placeUserAttachments, transcriptRows, type RenderItem, type TranscriptRow, type WorkStep } from '../src/transcriptRows'
+import { harnessOfSpans, placeUserAttachments, replyBlocks, transcriptRows, type RenderItem, type SpanSegment, type TranscriptRow, type WorkStep } from '../src/transcriptRows'
+import type { SessionNotice } from '../src/sessionNotices'
 import { messageWithAttachedFiles } from '../src/sessionFileAttachments'
 
 const narration = (text: string): WorkStep => ({ kind: 'narration', text })
@@ -12,8 +13,16 @@ const user = (key: string): RenderItem => ({
 const assistant = (key: string, prose = 'an answer', steps: WorkStep[] = []): RenderItem => ({
   kind: 'assistant', key, ts: '2026-01-01T10:00:05Z', steps, prose, errors: [], entryIds: [key],
 })
-const notification = (key: string): RenderItem => ({
-  kind: 'notification', key, ts: '2026-01-01T10:05:00Z', text: '<task-notification>done</task-notification>',
+const taskDone: SessionNotice = { title: 'Run the tests', outcome: 'succeeded', ending: null, fromChat: null, parts: [] }
+const notice = (key: string): RenderItem => ({ kind: 'notice', key, ts: '2026-01-01T10:05:00Z', notice: taskDone })
+/** Each block of a reply in short: the lines of a box, or what stands alone. */
+const drawn = (segments: SpanSegment[], foldsIntoWork = (_item: unknown, _last: boolean) => false) =>
+  replyBlocks(segments, foldsIntoWork).map((block) =>
+    block.kind === 'work' ? block.lines.map((line) => ('text' in line ? line.text : line.kind))
+      : block.kind === 'answer' ? block.item.prose || 'errors'
+        : block.kind === 'item' ? block.item.key : `${block.files.length} images`)
+const segment = (turnId: string, items: RenderItem[], opener: SessionNotice | null = null): SpanSegment => ({
+  turnId, ts: '2026-01-01T10:00:05Z', notice: opener, items,
 })
 const file = (key: string, sharedByAgent: boolean): RenderItem => ({
   kind: 'file',
@@ -79,8 +88,7 @@ describe('buildTurnItems', () => {
         c: streamedText('c', 'Second', 'commentary'),
       }
       const items = buildTurnItems(entries, Object.keys(entries))
-      const groups = adjacentWorkStepGroups([{ items, notification: null, turnId: 'one', ts: entries.a.ts }])
-      expect([...groups.values()].map(group => group.steps)).toEqual([[narration('First')], [narration('Second')]])
+      expect(drawn([segment('one', items)])).toEqual([['First'], kind === 'error' ? 'errors' : 'Message', ['Second']])
     }
   })
 
@@ -136,20 +144,51 @@ describe('buildTurnItems', () => {
   })
 })
 
-it('joins adjacent steps of both kinds across turns until a notification, a marker or an answer', () => {
+describe('replyBlocks', () => {
   const step = (key: string) => assistant(key, '', [narration(key)])
-  const ts = '2026-01-01T10:00:05Z'
-  const last = step('last')
-  const groups = adjacentWorkStepGroups([
-    { turnId: 'one', ts, notification: null, items: [step('first')] },
-    { turnId: 'two', ts, notification: null, items: [last] },
-    { turnId: 'three', ts, notification: 'done', items: [
-      step('third'), { kind: 'marker', key: 'mark', ts }, step('fourth'),
-      assistant('fifth', 'Answered.', [reasoning('fifth')]), step('sixth'),
-    ] },
-  ])
-  expect([...groups.values()].map(group => group.steps.map(({ text }) => text))).toEqual([['first', 'last'], ['third'], ['fourth', 'fifth'], ['sixth']])
-  expect([...groups.values()][0]?.last).toBe(last)
+  const marker = (key: string): RenderItem => ({ kind: 'marker', key, ts: '2026-01-01T10:00:05Z' })
+
+  it('keeps the work between two answers in one box, notices and compactions included', () => {
+    expect(drawn([
+      segment('one', [step('first')]),
+      segment('two', [assistant('second', '', [reasoning('second')]), marker('mark'), step('third')]),
+      segment('three', [step('fourth'), marker('mark'), assistant('fifth', 'Answered.', [reasoning('fifth')]), step('sixth')], taskDone),
+      segment('four', [], taskDone),
+    ])).toEqual([
+      ['first', 'second', 'compaction', 'third', 'notice', 'fourth', 'compaction', 'fifth'], 'Answered.', ['sixth', 'notice'],
+    ])
+  })
+
+  it('breaks the work at whatever stands alone', () => {
+    expect(drawn([segment('one', [step('a'), file('picture', true), step('b'), conversationRestored('restored'), step('c')])]))
+      .toEqual([['a'], 'picture', ['b'], 'restored', ['c']])
+  })
+
+  it('takes a status line into the work around it, but never one with an error', () => {
+    const failed: RenderItem = { ...assistant('e', 'Waiting.'), errors: [{ id: 'x' } as Entry] } as RenderItem
+    const segments = [segment('one', [step('a'), assistant('b', ' Waiting on the tests. ')]), segment('two', [failed], taskDone), segment('three', [assistant('c', 'Done.')])]
+    expect(drawn(segments, (_item, last) => !last)).toEqual([['a', 'Waiting on the tests.', 'notice'], 'Waiting.', 'Done.'])
+  })
+
+  it('says who wrote the newest step, which is the box still being written', () => {
+    const last = assistant('b', '', [narration('two')])
+    expect(replyBlocks([segment('one', [step('a'), last])], () => false)).toMatchObject([{ kind: 'work', lastWriter: last }])
+    expect(replyBlocks([segment('one', [marker('m')], taskDone)], () => false)).toMatchObject([{ kind: 'work', lastWriter: null }])
+  })
+
+  it('draws images shared back to back as one grid, within one turn', () => {
+    expect(drawn([segment('one', [file('a', true), file('b', true), file('c', true), step('d'), file('e', true)]), segment('two', [file('f', true)])]))
+      .toEqual(['3 images', ['d'], 'e', 'f'])
+  })
+
+  it('keeps an answer’s key while the work around it is regrouped, and no two blocks share one', () => {
+    const segments = [segment('one', [step('a'), assistant('b', 'Waiting.')]), segment('two', [assistant('b', 'Again.', [narration('x')])], taskDone)]
+    const answers = (fold: boolean) => replyBlocks(segments, (_item, last) => fold && !last).filter((block) => block.kind === 'answer').map((block) => block.key)
+    expect(answers(false)).toEqual(['one:0:b', 'two:1:b'])
+    expect(answers(true)).toEqual(['two:1:b'])
+    const lineKeys = replyBlocks(segments, () => true).flatMap((block) => (block.kind === 'work' ? block.lines.map((line) => line.key) : [block.key]))
+    expect(new Set(lineKeys).size).toBe(lineKeys.length)
+  })
 })
 
 describe('user attachments', () => {
@@ -272,11 +311,11 @@ describe('transcriptRows', () => {
     expect(after[1]?.key).toBe('span:turn_1')
   })
 
-  it('continues one agent row through a turn a notification opened', () => {
+  it('continues one agent row through a turn a notice opened', () => {
     const rows = transcriptRows(
       [
         { turnId: 'turn_1', items: [user('e_1'), assistant('msg:a')] },
-        { turnId: 'turn_2', items: [notification('e_2'), assistant('msg:b')] },
+        { turnId: 'turn_2', items: [notice('e_2'), assistant('msg:b')] },
         { turnId: 'turn_3', items: [user('e_3'), assistant('msg:c')] },
       ],
       false,
@@ -284,7 +323,7 @@ describe('transcriptRows', () => {
     expect(keysOf(rows)).toEqual(['e_1', 'span:turn_1', 'e_3', 'span:turn_3'])
     expect(spanItemKeys(rows[1])).toEqual([['msg:a'], ['msg:b']])
     const continued = rows[1]
-    expect(continued?.kind === 'span' && continued.segments[1]?.notification).toBe('<task-notification>done</task-notification>')
+    expect(continued?.kind === 'span' && continued.segments[1]?.notice).toBe(taskDone)
   })
 
   it('keys a row begun mid-turn apart from the row that turn continued', () => {
@@ -292,7 +331,7 @@ describe('transcriptRows', () => {
     const rows = transcriptRows(
       [
         { turnId: 'turn_1', items: [user('e_1'), assistant('msg:a')] },
-        { turnId: 'turn_2', items: [notification('e_2'), assistant('msg:b'), file('e_3', false), assistant('msg:c')] },
+        { turnId: 'turn_2', items: [notice('e_2'), assistant('msg:b'), file('e_3', false), assistant('msg:c')] },
       ],
       false,
     )
@@ -332,7 +371,7 @@ describe('a change of what the session runs on', () => {
     const rows = transcriptRows(
       [
         { turnId: 'turn_1', items: [user('e_1'), assistant('msg:a'), runChange('e_9', 'session_handed_off')] },
-        { turnId: 'turn_2', items: [notification('e_10'), assistant('msg:b')] },
+        { turnId: 'turn_2', items: [notice('e_10'), assistant('msg:b')] },
       ],
       false,
     )

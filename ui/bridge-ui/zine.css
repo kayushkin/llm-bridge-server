@@ -193,7 +193,17 @@
   transform: rotate(-0.4deg);
   transform-origin: top left;
 }
-[data-theme="zine"] .bc-turns-aside { font-family: 'Nunito', sans-serif; }
+/* The work ahead of an answer is a slip of the same paper, pencilled in rather than inked. */
+[data-theme="zine"] .bc-turns-aside {
+  border: 1.5px solid color-mix(in srgb, var(--zine-ink) 28%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--zine-ink) 4%, transparent);
+}
+[data-theme="zine"] .bc-turns-error-line { border-width: 1.5px; border-radius: 3px; }
+[data-theme="zine"] .bc-turns-aside,
+[data-theme="zine"] .bc-turns-notice { font-family: 'Nunito', sans-serif; }
+[data-theme="zine"] .bc-turns-aside > summary:focus-visible,
+[data-theme="zine"] .bc-turns-notice > summary:focus-visible { outline: 2px solid var(--zine-pink); outline-offset: 1px; }
 [data-theme="zine"] .bc-turns-actor { font-family: 'Space Mono', monospace; }
 [data-theme="zine"] .bc-turns-user .bc-turns-actor { color: var(--zine-pink-dark); }
 [data-theme="zine"] .bc-composer-input {
