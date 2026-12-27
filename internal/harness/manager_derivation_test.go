@@ -383,28 +383,28 @@ func TestManager_DerivationStateTornDownOnProcessExit(t *testing.T) {
 
 	proc.ch <- msg.Event{Type: msg.EventUserMessage, BridgeSessionID: bridgeID, Harness: msg.HarnessClaudeCode}
 
-	// Drain the subscriber-less fan-out by waiting briefly for
-	// readEvents to process the event, then close.
-	time.Sleep(50 * time.Millisecond)
-
-	m.mu.RLock()
-	_, hadEntry := m.derivation[bridgeID]
-	m.mu.RUnlock()
-	if !hadEntry {
-		t.Fatalf("derivation entry not created after first event")
+	// readEvents makes the entry once it has stored the event, which takes as
+	// long as the database does.
+	hasEntry := func() bool {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		_, found := m.derivation[bridgeID]
+		return found
+	}
+	for deadline := time.Now().Add(10 * time.Second); !hasEntry(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("derivation entry not created after first event")
+		}
 	}
 
 	close(proc.ch)
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("readEvents did not return within timeout")
 	}
 
-	m.mu.RLock()
-	_, leaked := m.derivation[bridgeID]
-	m.mu.RUnlock()
-	if leaked {
+	if hasEntry() {
 		t.Fatalf("derivation entry leaked after process exit")
 	}
 }
