@@ -322,9 +322,9 @@ install_instance() {
   # in ports.env keeps its value, so an instance installed before a store was
   # added gets that store's port without the others moving.
   local base
-  base="$(sed -n 's/^BRIDGE_PORT=//p' "$ROOT/env/ports.env" 2>/dev/null)"
-  base="${base:-${BRIDGE_TEST_PORT_BASE:-18160}}"
   touch "$ROOT/env/ports.env"
+  base="$(sed -n 's/^BRIDGE_PORT=//p' "$ROOT/env/ports.env")"
+  base="${base:-${BRIDGE_TEST_PORT_BASE:-18160}}"
   add_port() { # <key> <port>
     grep -q "^$1=" "$ROOT/env/ports.env" || echo "$1=$2" >> "$ROOT/env/ports.env"
   }
