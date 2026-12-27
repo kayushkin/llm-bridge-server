@@ -32,7 +32,9 @@ type fakeBridge struct {
 	// failReadsBody is the body sent with failReads; empty means
 	// "bridge is restarting".
 	failReadsBody string
-	next          int
+	// failFolder answers every PUT /sessions/{id}/folder with a 500 when set.
+	failFolder bool
+	next       int
 }
 
 type fakeSession struct {
@@ -44,6 +46,7 @@ type fakeSession struct {
 	Model      string
 	Effort     string
 	Directory  string
+	Folder     string
 }
 
 func (f *fakeBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +88,15 @@ func (f *fakeBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&body)
 		f.renamed = append(f.renamed, parts[1]+"="+body.DisplayName)
 		w.Write([]byte(`{}`))
+	case r.Method == http.MethodPut && len(parts) == 3 && parts[2] == "folder":
+		if f.failFolder {
+			http.Error(w, "database is down", http.StatusInternalServerError)
+			return
+		}
+		var body msg.SetSessionFolderRequest
+		json.NewDecoder(r.Body).Decode(&body)
+		f.sessions[parts[1]].Folder = body.Folder
+		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 3 && parts[2] == "config":
 		var body struct {
 			MaxBudget *float64 `json:"max_budget"`
@@ -281,8 +293,10 @@ func TestEnsureReplacesAHomeSessionThatRunsInAnotherDirectory(t *testing.T) {
 	if got := fake.created[1]["working_dir"]; got != moved.Directory() {
 		t.Errorf("new session working_dir = %v, want %s", got, moved.Directory())
 	}
-	if _, stillThere := fake.sessions[first.SessionID]; !stillThere {
+	if old, stillThere := fake.sessions[first.SessionID]; !stillThere {
 		t.Errorf("the old session was removed from the bridge; it should stay as history")
+	} else if old.Folder != "Archive" {
+		t.Errorf("the old session is in folder %q, want Archive", old.Folder)
 	}
 	record, _ := homeSessionOf(t, stateStore)
 	if record.SessionID != second.SessionID || record.ReplacedSessionID != first.SessionID {
@@ -314,6 +328,11 @@ func TestSwitchToCodexKeepsHistoryAndLatestSpend(t *testing.T) {
 	if old := fake.sessions[first.SessionID]; old == nil || old.Model != first.HarnessConfig.Model {
 		t.Fatalf("lost or changed the previous chat: %+v", old)
 	}
+	// Any other route on the old chat, such as mark-done, which dismisses its
+	// open signals, is a 418 from the fake and would have failed Ensure.
+	if old, home := fake.sessions[first.SessionID].Folder, fake.sessions[second.SessionID].Folder; old != "Archive" || home != "" {
+		t.Fatalf("the replaced chat is in folder %q and the new one in %q, want only the replaced one in Archive", old, home)
+	}
 	if weekOf(t, stateStore).SpentUSD != 12 || fake.sessions[second.SessionID].MaxBudget != 38 {
 		t.Fatal("the new home did not inherit the remaining weekly budget")
 	}
@@ -324,6 +343,34 @@ func TestSwitchToCodexKeepsHistoryAndLatestSpend(t *testing.T) {
 	again, err := manager.Ensure(t.Context())
 	if err != nil || again.SessionID != second.SessionID || len(fake.created) != 2 {
 		t.Fatalf("expected to reuse the new home, got %s, %v", again.SessionID, err)
+	}
+}
+
+func TestAFailedArchiveKeepsTheOldHomeSessionOnRecordUntilTheNextCall(t *testing.T) {
+	manager, fake, stateStore := newManager(t, 50)
+	first, err := manager.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := optionsOf(t, manager)
+	options.InstanceID, options.Harness = "codex-test", msg.HarnessCodex
+	manager.options = fixedOptions(options)
+
+	fake.failFolder = true
+	if _, err := manager.Ensure(t.Context()); err == nil || !strings.Contains(err.Error(), first.SessionID) {
+		t.Fatalf("Ensure with a failed archive gave %v, want an error naming %s", err, first.SessionID)
+	}
+	if record, _ := homeSessionOf(t, stateStore); record.SessionID != first.SessionID || len(fake.created) != 1 {
+		t.Fatalf("after a failed archive the home is %s with %d creates, want %s kept", record.SessionID, len(fake.created), first.SessionID)
+	}
+
+	fake.failFolder = false
+	second, err := manager.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.SessionID == first.SessionID || fake.sessions[first.SessionID].Folder != "Archive" {
+		t.Fatalf("the next call gave %s and left the old chat in %q, want a new chat and the old one in Archive", second.SessionID, fake.sessions[first.SessionID].Folder)
 	}
 }
 

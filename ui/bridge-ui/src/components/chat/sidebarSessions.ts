@@ -18,12 +18,23 @@ export function showSessionInSidebar(session: SessionSummary, options: SidebarOp
     && !(options.hideArchived && isArchivedFolder(session.folderName))
 }
 
-/** Keep named folders even when empty. The unfiled group needs at least one row. */
-export function sidebarSessionGroups(groups: readonly FolderGroup[], options: SidebarOptions): FolderGroup[] {
+/** Keep named folders even when empty. The unfiled group needs at least one row.
+ *
+ *  `sessionDrawnAsPinnedRow` is the id of the session the sidebar already draws as
+ *  its pinned row, the orchestrator's home session: the list leaves it out, so one
+ *  chat is one row. Matched by id, since a chat it replaced has the same name. Null
+ *  leaves none out. */
+export function sidebarSessionGroups(
+  groups: readonly FolderGroup[],
+  options: SidebarOptions,
+  sessionDrawnAsPinnedRow: string | null,
+): FolderGroup[] {
   const shown: FolderGroup[] = []
   for (const group of groups) {
     if (options.hideArchived && isArchivedFolder(group.folder)) continue
-    const sessions = group.sessions.filter(session => showSessionInSidebar(session, options))
+    const sessions = group.sessions.filter(
+      session => session.sessionId !== sessionDrawnAsPinnedRow && showSessionInSidebar(session, options),
+    )
     if (!group.folder && !sessions.length) continue
     shown.push(sessions.length === group.sessions.length ? group : { ...group, sessions })
   }

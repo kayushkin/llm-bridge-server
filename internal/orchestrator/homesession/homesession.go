@@ -28,6 +28,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/bridgeclient"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/orchestratorstore"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/persona"
+	bridgestore "github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -208,7 +209,13 @@ func (m *Manager) Ensure(ctx context.Context) (bridgeclient.Session, error) {
 			if err := m.store.RecordHomeSessionSpend(ctx, session.SessionID, session.SpendUSD, time.Now()); err != nil {
 				return bridgeclient.Session{}, err
 			}
-			log.Printf("[orchestrator] keeping %s on %s in %s as history, moving to %s in %s", record.SessionID, session.InstanceID, session.WorkingDir, options.InstanceID, options.Directory())
+			// The old chat has the new one's name, so it leaves the list of
+			// active chats. This comes before the new chat is made: a failure
+			// leaves the old one on record, and the next call tries both again.
+			if err := m.bridge.SetFolder(ctx, session.SessionID, bridgestore.ArchiveFolder); err != nil {
+				return bridgeclient.Session{}, fmt.Errorf("archive the replaced home session %s: %w", session.SessionID, err)
+			}
+			log.Printf("[orchestrator] archived %s on %s in %s, which stays readable, moving to %s in %s", record.SessionID, session.InstanceID, session.WorkingDir, options.InstanceID, options.Directory())
 			return m.create(ctx, options)
 		}
 		if !errors.Is(err, bridgeclient.ErrSessionNotFound) {

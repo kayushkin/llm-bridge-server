@@ -2022,6 +2022,16 @@
   border-radius: 3px;
 }
 
+/* The orchestrator's sub-agents, under its pinned row. The row is outside the
+   list's scroller, so this carries its own, and gives space back when the column is
+   tight, or many sub-agents would push the session list off the bottom. */
+.pinnedRowSubagents {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
 /* A surfaced harness task-notification (TurnList NotificationChip): the seam a
    background task made, formatted and auto-collapsed; expands to the raw text. */
 .notificationChip {

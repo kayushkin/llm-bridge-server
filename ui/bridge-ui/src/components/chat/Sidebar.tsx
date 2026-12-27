@@ -33,6 +33,7 @@ import {
   subagentCaret,
   subagentCaretLabel,
   subagentListing,
+  type SubagentListing,
 } from './sidebarSubagents'
 import { showSessionInSidebar, sidebarSessionGroups } from './sidebarSessions'
 import { isArchivedFolder } from './bridgeAdapters'
@@ -394,9 +395,14 @@ export default function Sidebar({
     saveHideSubagents(next)
     setHideSubagentsState(next)
   }, [hideSubagents])
+  // The home session is the pinned row, so the list leaves it out. A search lists it
+  // again: what was searched for has to be among the results. Null while no pinned
+  // row stands for a session, and nothing is left out then.
+  const searchActive = filter.search.trim() !== ''
+  const sessionDrawnOnlyAsPinnedRow = searchActive ? null : homeSession.sessionId
   const groups = useMemo(
-    () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }),
-    [hideArchived, hideSubagents, allGroups],
+    () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }, sessionDrawnOnlyAsPinnedRow),
+    [hideArchived, hideSubagents, sessionDrawnOnlyAsPinnedRow, allGroups],
   )
 
   // Grouping by project. The toggle and each project group's collapse are read back
@@ -698,7 +704,6 @@ export default function Sidebar({
   // rows like a chip does. `activeFilterCount` stays chips only: "show all" clears
   // exactly those.
   const filterBadgeCount = activeFilterCount + (hideArchived ? 1 : 0) + (hideSubagents ? 1 : 0)
-  const searchActive = filter.search.trim() !== ''
   // Count only the rows the sidebar shows.
   const visibleSessionCount = useMemo(
     () => groups.reduce((n, g) => n + g.sessions.length, 0),
@@ -777,11 +782,12 @@ export default function Sidebar({
   // "what this session spawned" that silently drops three of eight is worse than none.
   // What does leave a child out is said on the caret: it is archived and put away, or
   // "hide archived" or "hide sub-agents" is on (`sidebarSubagents.ts`).
-  const visibleSessionIds = useMemo(
-    () => groups.flatMap((g) => g.sessions.map((s) => s.sessionId)),
-    [groups],
-  )
-  const subagentsOf = useSubagentSessions(visibleSessionIds)
+  // The pinned row's session is asked about too: its children are drawn under it.
+  const sessionIdsOnScreen = useMemo(() => {
+    const listed = groups.flatMap((g) => g.sessions.map((s) => s.sessionId))
+    return sessionDrawnOnlyAsPinnedRow === null ? listed : [...listed, sessionDrawnOnlyAsPinnedRow]
+  }, [groups, sessionDrawnOnlyAsPinnedRow])
+  const subagentsOf = useSubagentSessions(sessionIdsOnScreen)
 
   // Which parents are showing their children. In memory, not persisted: unlike a
   // collapsed folder — which is how the user has arranged their workspace — this is
@@ -845,6 +851,132 @@ export default function Sidebar({
       groupsStillShowingOnlyWaiting(filteredGroupKeys, (groupKey) => waitingSessionsByGroup.get(groupKey)?.length ?? 0),
     )
   }, [waitingSessionsByGroup])
+
+  // The sessions a session spawned, drawn under its row: a row of the list, or the
+  // pinned row.
+  //
+  // ⚠️ These come from `subagentsOf`, NOT from `groups`, and that is the whole
+  // point rather than a shortcut. `groups` is chat-core's FILTERED set, so a
+  // child excluded by a chip, by the search box or by the hidden-type default
+  // would silently vanish from its parent's list — and a list of "what this
+  // session spawned" that quietly drops three of eight is worse than none. Being
+  // a separate read is what makes them immune to all of it.
+  //
+  // They are full `SessionRow`s: the same component, the same click-to-open, the
+  // same status dot. A child that ALSO appears in the flat list therefore appears
+  // twice, which is intended — the nested one is a copy, and pulling it out of the
+  // main list would mean expanding a caret changed what the list above showed.
+  //
+  // One level, not a recursion, and that is measured rather than assumed: on this
+  // host every one of the 1,325 subagent sessions is a direct child of a top-level
+  // session — 8,388 roots, 1,325 children, zero grandchildren. The store does
+  // support deeper trees (`internal/store/subagent_test.go` pins an L2), so if
+  // that histogram ever grows a third bucket this is the place that needs to
+  // learn recursion.
+  const subagentRowsUnder = useCallback(
+    (parentId: string, parentName: string, listing: SubagentListing, keyPrefix: string): React.ReactNode[] => {
+      const rows: React.ReactNode[] = []
+      const pushSubagentRow = (child: SessionSummary): void => {
+        rows.push(
+          <SessionRow
+            // Prefixed with the parent, because the same session can be BOTH a row
+            // in the flat list and a row under its parent — and these go into ONE
+            // flat array of siblings, so the bare session id would appear twice as a
+            // key.
+            //
+            // ⚠️ Measured, not assumed: swapping this for the bare id does NOT drop
+            // a row, and the spec beside this stays green with it. React's
+            // production build renders both and only warns in development, so a
+            // duplicate key here is undefined reconciliation behavior rather than a
+            // visible break — the kind that surfaces later as row state attaching to
+            // the wrong row. Scoped because it is right, not because a test caught
+            // it; do not read the green spec as proof this line is load-bearing.
+            key={`${keyPrefix}sub:${parentId}:${child.sessionId}`}
+            session={child}
+            harnessInfo={harnessMap.get(child.harness)}
+            basePath={basePath}
+            // The child's own state. `useSubagents` already hands back the
+            // store's copy of a child where the store holds one, so this is the
+            // row the list stream keeps current, not the point-in-time fetch.
+            displayState={child.state}
+            hasOpenOperatorQuestion={sessionsWithOpenOperatorQuestion.has(child.sessionId)}
+            active={!workGraphOpen && !projectsOpen && !openConnectedServerSession && child.sessionId === activeId}
+            // A child's own children are not drawn — see the note above on depth.
+            subagentCount={0}
+            subagentsOnlyArchived={false}
+            subagentCaretLabel=""
+            runningSubagentCount={0}
+            subagentsExpanded={false}
+            onToggleSubagents={toggleSubagents}
+            nested
+            questionOpen={child.sessionId === openQuestionSessionId}
+            onSelect={select}
+            onPrefetch={prefetch}
+            onArchive={archive}
+            onUnarchive={unarchive}
+            onRename={rename}
+            onContextMenu={openSessionMenu}
+            onToggleQuestion={toggleQuestionPanel}
+            onDismissQuestion={closeQuestionPanel}
+          />,
+        )
+      }
+      // A parent whose every sub-agent is archived lists them straight under its
+      // caret, which says they are archived ones.
+      if (subagentCaret(listing).onlyArchived) {
+        for (const child of listing.archived) pushSubagentRow(child)
+        return rows
+      }
+      for (const child of listing.listed) pushSubagentRow(child)
+      // The sub-agents put away: one line saying how many, which opens them in place.
+      if (!showsArchivedSubagentsLine(listing)) return rows
+      const archivedShown = parentsShowingArchivedSubagents.has(parentId)
+      const archivedCount = listing.archived.length
+      rows.push(
+        <button
+          key={`${keyPrefix}sub-archived:${parentId}`}
+          type="button"
+          className={styles.subagentArchivedLine}
+          aria-expanded={archivedShown}
+          aria-label={`${archivedShown ? 'Hide' : 'Show'} the ${archivedCount} archived ${archivedCount === 1 ? 'sub-agent' : 'sub-agents'} of ${parentName}`}
+          onClick={() => toggleArchivedSubagents(parentId)}
+        >
+          <span aria-hidden>{archivedShown ? '▾' : '▸'}</span>
+          {archivedCount} archived
+        </button>,
+      )
+      if (archivedShown) for (const child of listing.archived) pushSubagentRow(child)
+      return rows
+    },
+    [
+      activeId,
+      archive,
+      basePath,
+      closeQuestionPanel,
+      harnessMap,
+      openConnectedServerSession,
+      openQuestionSessionId,
+      openSessionMenu,
+      parentsShowingArchivedSubagents,
+      prefetch,
+      projectsOpen,
+      rename,
+      select,
+      sessionsWithOpenOperatorQuestion,
+      toggleArchivedSubagents,
+      toggleQuestionPanel,
+      toggleSubagents,
+      unarchive,
+      workGraphOpen,
+    ],
+  )
+
+  // What the pinned row's session spawned. The list has no row to hang these on, so
+  // they open under the pinned row, by the caret state every parent shares.
+  const pinnedRowSubagents =
+    sessionDrawnOnlyAsPinnedRow === null
+      ? null
+      : subagentListing(subagentsOf(sessionDrawnOnlyAsPinnedRow), { hideArchived, hideSubagents })
 
   // Rows: folder headers (collapsible) + session rows. All filtering (incl. the
   // machine axis) is chat-core's now — `groups` already reflect it. Flattened into
@@ -927,97 +1059,9 @@ export default function Sidebar({
           />,
         )
       }
-      // The sessions this one spawned, drawn under it.
-      //
-      // ⚠️ These come from `subagentsOf`, NOT from `groups`, and that is the whole
-      // point rather than a shortcut. `groups` is chat-core's FILTERED set, so a
-      // child excluded by a chip, by the search box or by the hidden-type default
-      // would silently vanish from its parent's list — and a list of "what this
-      // session spawned" that quietly drops three of eight is worse than none. Being
-      // a separate read is what makes them immune to all of it.
-      //
-      // They are full `SessionRow`s: the same component, the same click-to-open, the
-      // same status dot. A child that ALSO appears in the flat list therefore appears
-      // twice, which is intended — the nested one is a copy, and pulling it out of the
-      // main list would mean expanding a caret changed what the list above showed.
-      //
-      // One level, not a recursion, and that is measured rather than assumed: on this
-      // host every one of the 1,325 subagent sessions is a direct child of a top-level
-      // session — 8,388 roots, 1,325 children, zero grandchildren. The store does
-      // support deeper trees (`internal/store/subagent_test.go` pins an L2), so if
-      // that histogram ever grows a third bucket this is the place that needs to
-      // learn recursion.
-      if (!expandedSubagentParents.has(s.sessionId) || caret.count === 0) return
-      const pushSubagentRow = (child: SessionSummary): void => {
-        out.push(
-          <SessionRow
-            // Prefixed with the parent, because the same session can be BOTH a row
-            // in the flat list and a row under its parent — and these go into ONE
-            // flat array of siblings, so the bare session id would appear twice as a
-            // key.
-            //
-            // ⚠️ Measured, not assumed: swapping this for the bare id does NOT drop
-            // a row, and the spec beside this stays green with it. React's
-            // production build renders both and only warns in development, so a
-            // duplicate key here is undefined reconciliation behavior rather than a
-            // visible break — the kind that surfaces later as row state attaching to
-            // the wrong row. Scoped because it is right, not because a test caught
-            // it; do not read the green spec as proof this line is load-bearing.
-            key={`${keyPrefix}sub:${s.sessionId}:${child.sessionId}`}
-            session={child}
-            harnessInfo={harnessMap.get(child.harness)}
-            basePath={basePath}
-            // The child's own state. `useSubagents` already hands back the
-            // store's copy of a child where the store holds one, so this is the
-            // row the list stream keeps current, not the point-in-time fetch.
-            displayState={child.state}
-            hasOpenOperatorQuestion={sessionsWithOpenOperatorQuestion.has(child.sessionId)}
-            active={!workGraphOpen && !projectsOpen && !openConnectedServerSession && child.sessionId === activeId}
-            // A child's own children are not drawn — see the note above on depth.
-            subagentCount={0}
-            subagentsOnlyArchived={false}
-            subagentCaretLabel=""
-            runningSubagentCount={0}
-            subagentsExpanded={false}
-            onToggleSubagents={toggleSubagents}
-            nested
-            questionOpen={child.sessionId === openQuestionSessionId}
-            onSelect={select}
-            onPrefetch={prefetch}
-            onArchive={archive}
-            onUnarchive={unarchive}
-            onRename={rename}
-            onContextMenu={openSessionMenu}
-            onToggleQuestion={toggleQuestionPanel}
-            onDismissQuestion={closeQuestionPanel}
-          />,
-        )
+      if (expandedSubagentParents.has(s.sessionId) && caret.count > 0) {
+        out.push(...subagentRowsUnder(s.sessionId, s.displayName || s.sessionId, listing, keyPrefix))
       }
-      // A parent whose every sub-agent is archived lists them straight under its
-      // caret, which says they are archived ones.
-      if (caret.onlyArchived) {
-        for (const child of listing.archived) pushSubagentRow(child)
-        return
-      }
-      for (const child of listing.listed) pushSubagentRow(child)
-      // The sub-agents put away: one line saying how many, which opens them in place.
-      if (!showsArchivedSubagentsLine(listing)) return
-      const archivedShown = parentsShowingArchivedSubagents.has(s.sessionId)
-      const archivedCount = listing.archived.length
-      out.push(
-        <button
-          key={`${keyPrefix}sub-archived:${s.sessionId}`}
-          type="button"
-          className={styles.subagentArchivedLine}
-          aria-expanded={archivedShown}
-          aria-label={`${archivedShown ? 'Hide' : 'Show'} the ${archivedCount} archived ${archivedCount === 1 ? 'sub-agent' : 'sub-agents'} of ${s.displayName || s.sessionId}`}
-          onClick={() => toggleArchivedSubagents(s.sessionId)}
-        >
-          <span aria-hidden>{archivedShown ? '▾' : '▸'}</span>
-          {archivedCount} archived
-        </button>,
-      )
-      if (archivedShown) for (const child of listing.archived) pushSubagentRow(child)
     }
 
     // The one list of every server: a heading per local day, this server's rows as
@@ -1177,8 +1221,7 @@ export default function Sidebar({
     toggleSubagents,
     hideArchived,
     hideSubagents,
-    parentsShowingArchivedSubagents,
-    toggleArchivedSubagents,
+    subagentRowsUnder,
     projectGroups,
     mergedEntries,
     openConnectedServerSession,
@@ -1327,6 +1370,23 @@ export default function Sidebar({
           onSelectSession={select}
           selected={!workGraphOpen && !projectsOpen && !openConversationRoomID && !openConnectedServerSession && homeSession.sessionId !== null && homeSession.sessionId === activeId}
         />
+      )}
+
+      {sessionDrawnOnlyAsPinnedRow !== null && pinnedRowSubagents && subagentCaret(pinnedRowSubagents).count > 0 && (
+        <div className={styles.pinnedRowSubagents}>
+          <button
+            type="button"
+            className={styles.subagentArchivedLine}
+            aria-expanded={expandedSubagentParents.has(sessionDrawnOnlyAsPinnedRow)}
+            aria-label={`${expandedSubagentParents.has(sessionDrawnOnlyAsPinnedRow) ? 'Hide' : 'Show'} the orchestrator’s ${subagentCaretLabel(pinnedRowSubagents)}`}
+            onClick={() => toggleSubagents(sessionDrawnOnlyAsPinnedRow)}
+          >
+            <span aria-hidden>{expandedSubagentParents.has(sessionDrawnOnlyAsPinnedRow) ? '▾' : '▸'}</span>
+            {subagentCaretLabel(pinnedRowSubagents)}
+          </button>
+          {expandedSubagentParents.has(sessionDrawnOnlyAsPinnedRow)
+            && subagentRowsUnder(sessionDrawnOnlyAsPinnedRow, 'the orchestrator', pinnedRowSubagents, 'pinned:')}
+        </div>
       )}
 
       {/* Conversations where someone tagged wrote after your last word, from

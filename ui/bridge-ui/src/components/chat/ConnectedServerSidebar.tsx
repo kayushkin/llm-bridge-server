@@ -143,7 +143,7 @@ function ReadableServerTabBody({ server, open, onOpen, hideArchived, hideSubagen
   const { filter } = useFilters()
   const connState = useConnState()
   const groups = useMemo(
-    () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }),
+    () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }, null),
     [hideArchived, hideSubagents, allGroups],
   )
   const count = useMemo(() => groups.reduce((n, g) => n + g.sessions.length, 0), [groups])

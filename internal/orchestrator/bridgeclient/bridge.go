@@ -187,6 +187,13 @@ func (c *Client) Rename(ctx context.Context, sessionID, displayName string) erro
 	return err
 }
 
+// SetFolder files a session in a folder. Filing leaves the session's open
+// signals and loose ends as they are, in the Archive folder too, unlike
+// POST /sessions/{id}/mark-done, which dismisses the signals.
+func (c *Client) SetFolder(ctx context.Context, sessionID, folder string) error {
+	return c.do(ctx, http.MethodPut, "/sessions/"+sessionID+"/folder", msg.SetSessionFolderRequest{Folder: folder}, nil)
+}
+
 // The bodies of POST /sessions/{id}/config this client sends, one setting
 // each.
 type (
