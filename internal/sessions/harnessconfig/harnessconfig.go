@@ -12,6 +12,9 @@ import (
 // The harness_config keys the server writes or reads.
 const (
 	KeyDeniedReadPaths = "denied_read_paths"
+	// KeyMissedMessages is what a resumed harness conversation reads before
+	// anything else, without a turn. It is set for one start and never stored.
+	KeyMissedMessages = "missed_messages"
 	// KeySettings is Claude Code's --settings, which carries the
 	// Read deny rules and the hooks; a caller that sets it replaces both.
 	KeySettings             = "settings"

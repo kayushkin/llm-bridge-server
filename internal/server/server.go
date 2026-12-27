@@ -367,6 +367,7 @@ func New(st *store.Store, as *agents.Store, hs *machines.Store, hks *hooks.Store
 		log.Printf("[chat-links] off: %v", chatlinks.ErrOff)
 	}
 	srv.harness.SetSessionInfoObserver(srv.sessions.OnSessionInfo)
+	srv.harness.SetMissedMessagesToldObserver(srv.sessions.OnMissedMessagesTold)
 	// The classifier runs its call through the server's one-shot router, so
 	// it is wired here, after the server that owns the router exists.
 	srv.oneShotRouter = srv.oneShot.NewOneShotRouter()

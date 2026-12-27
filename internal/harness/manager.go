@@ -91,6 +91,7 @@ type Manager struct {
 	turnEnd             TurnEndObserver             // optional; notified after each turn-end event is derived and fanned out
 	unpromptedTurnStart UnpromptedTurnStartObserver // optional; notified when the harness opens a turn nobody sent
 	sessionInfo         SessionInfoObserver         // optional; notified when a harness reports its session info
+	missedMessagesTold  MissedMessagesToldObserver  // optional; notified when a resumed conversation has read what it missed
 	sessionStatus       SessionStatusObserver       // optional; notified after each session status is written
 	memory              sessionMemory               // each local harness process's own cgroup; see SetSessionCgroups
 
@@ -184,6 +185,21 @@ func (m *Manager) SetSessionInfoObserver(fn SessionInfoObserver) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sessionInfo = fn
+}
+
+// MissedMessagesToldObserver is called when a harness reports that the
+// conversation it resumed has read the messages it missed
+// (msg.SystemSubtypeMissedMessagesTold). It runs on the session's event
+// stream, so it has returned before the process's cleanup ends and a handoff
+// can follow.
+type MissedMessagesToldObserver func(bridgeID string)
+
+// SetMissedMessagesToldObserver registers the observer. Called once at wiring
+// time, before any session starts.
+func (m *Manager) SetMissedMessagesToldObserver(fn MissedMessagesToldObserver) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.missedMessagesTold = fn
 }
 
 // SessionStatusObserver is called after each session status is written, with
@@ -964,7 +980,7 @@ func (m *Manager) readEventsRoutingSubagentsWith(proc HarnessProcess, subagents 
 			}
 		}
 
-		m.recordSessionInfoAndPendingHooks(routeID, &event)
+		m.recordWhatEventSaysOfItsSession(routeID, &event)
 
 		m.sendToSubscribersEvictingSlowOnes(routeID, StoredEvent{Event: event, RowID: rowID})
 
@@ -989,16 +1005,26 @@ func (m *Manager) readEventsRoutingSubagentsWith(proc HarnessProcess, subagents 
 	m.tearDownSessionsOfExitedProcess(proc, subagents)
 }
 
-// recordSessionInfoAndPendingHooks keeps what an event says about its
-// session outside the stream: the session info a harness reports, and which
-// hooks wait on a resolution. SessionState row updates are owned by the
-// derivation path (deriveAndBroadcast → WriteSessionStatus), never by this.
-func (m *Manager) recordSessionInfoAndPendingHooks(sessionID string, event *msg.Event) {
+// recordWhatEventSaysOfItsSession keeps what an event says about its
+// session outside the stream: the session info a harness reports, which
+// hooks wait on a resolution, and that the messages a resumed conversation
+// missed were read. SessionState row updates are owned by the derivation path
+// (deriveAndBroadcast → WriteSessionStatus), never by this.
+func (m *Manager) recordWhatEventSaysOfItsSession(sessionID string, event *msg.Event) {
 	if event.Type == msg.EventHook {
 		// Track awaiting_resolution → completed transitions so a freshly
 		// connected client can recover the pending set without a full
 		// event-stream replay (see /sessions/:id/hooks/pending).
 		m.pending.record(sessionID, event)
+		return
+	}
+	if event.Type == msg.EventSystem && event.System != nil && event.System.Subtype == msg.SystemSubtypeMissedMessagesTold {
+		m.mu.RLock()
+		observer := m.missedMessagesTold
+		m.mu.RUnlock()
+		if observer != nil {
+			observer(sessionID)
+		}
 		return
 	}
 	if event.Type != msg.EventSessionInfo || event.Info == nil {

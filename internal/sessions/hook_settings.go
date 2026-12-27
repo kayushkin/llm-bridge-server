@@ -120,7 +120,7 @@ func (s *Service) spawnOnInstance(ctx context.Context, sess *store.Session, inst
 		return nil, fmt.Errorf("inject hook settings: %w", err)
 	}
 	s.InjectPromptContext(ctx, sess, inst)
-	if err := s.appendHandoffContext(sess); err != nil {
+	if err := s.addHandoffContext(sess); err != nil {
 		return nil, err
 	}
 	if err := appendAccountInstructions(sess); err != nil {

@@ -126,7 +126,7 @@ func (s *Service) handoffOptionOn(ctx context.Context, session *store.Session, i
 	if option.UnavailableBecause != "" || isCurrent {
 		return option, nil
 	}
-	_, option.CarriesOnEarlierConversation, err = s.earlierConversationOn(session.SessionID, instance)
+	_, option.CarriesOnEarlierConversation, err = s.earlierConversationOn(session, instance)
 	return option, err
 }
 

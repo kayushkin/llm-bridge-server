@@ -9,6 +9,7 @@
 //	MOCK_HARNESS_DELAY_MS    - delay before emitting events in ms (default: "0")
 //	MOCK_HARNESS_FAIL_START  - if "true", exit with error on start
 //	MOCK_HARNESS_EMIT_ERROR  - if "true", emit an error event instead of result
+//	MOCK_HARNESS_READS_NO_MISSED_MESSAGES - if "true", never say that missed_messages were read
 //
 // Invoked with -discover it does not read stdin at all: it writes its on-disk
 // sessions to stdout as a JSON array and exits. See runDiscover.
@@ -59,6 +60,10 @@ type startParams struct {
 	// under: Codex reads the first and Claude Code the second.
 	SystemPrompt       string `json:"system_prompt"`
 	AppendSystemPrompt string `json:"append_system_prompt"`
+	// MissedMessages is what a resumed conversation reads first, without a
+	// turn. The mock says so as llm-bridge-claudecode does, with the text in
+	// the event for a test to read.
+	MissedMessages string `json:"missed_messages"`
 }
 
 // reportedSystemPrompt is what session_info says the prompt is: the mock's
@@ -200,6 +205,16 @@ func main() {
 					},
 				},
 			})
+
+			if sp.MissedMessages != "" && !envBool("MOCK_HARNESS_READS_NO_MISSED_MESSAGES") {
+				emit(msg.Event{
+					Type:            msg.EventSystem,
+					Harness:         msg.Harness(harnessName),
+					BridgeSessionID: sessionID,
+					Timestamp:       time.Now(),
+					System:          &msg.SystemEvent{Subtype: msg.SystemSubtypeMissedMessagesTold, Message: sp.MissedMessages},
+				})
+			}
 
 			// If there was an initial prompt, process it
 			if sp.Prompt != "" {

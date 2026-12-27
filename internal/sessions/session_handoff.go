@@ -23,9 +23,10 @@ import (
 // /sessions/{id}/handoff moves it to another instance (another harness,
 // another machine, or both) or changes its model where it is. The session
 // keeps its id, its events, its spend and everything that points at it. The
-// harness conversation underneath is a new one, started at the next message
-// and told what the chat said (session_handoff_context.go), with the settings
-// that carry over (session_handoff_settings.go).
+// harness conversation underneath starts at the next message, a new one or one
+// the chat left earlier. It is told what the chat said
+// (session_handoff_context.go) and has the settings that carry over
+// (session_handoff_settings.go).
 
 // handoffRefusal is why a session cannot be handed off: the route's answer,
 // and what the options list shows beside an instance.
@@ -245,7 +246,7 @@ func (s *Service) planConversationAndFolder(session *store.Session, instance *ms
 	next := plan.next
 	next.HarnessSessionID, next.Info = "", nil
 	next.ParentID = "" //nolint:staticcheck // a fork's first start passes ParentID to --fork, and that conversation stays behind
-	earlier, found, err := s.earlierConversationOn(session.SessionID, instance)
+	earlier, found, err := s.earlierConversationOn(session, instance)
 	if err != nil {
 		return err
 	}
@@ -270,12 +271,13 @@ func (s *Service) planConversationAndFolder(session *store.Session, instance *ms
 
 // earlierConversationOn is the newest handoff that took the session off this
 // instance, when the instance's harness can carry on the conversation it left
-// there.
-func (s *Service) earlierConversationOn(sessionID string, instance *msg.Instance) (store.SessionHandoffRecord, bool, error) {
-	if !harnessesThatReadTheInjectedPromptAgainOnResume[instance.HarnessType] {
+// there. In a terminal nothing can tell that conversation what it missed, so
+// a new one starts.
+func (s *Service) earlierConversationOn(session *store.Session, instance *msg.Instance) (store.SessionHandoffRecord, bool, error) {
+	if !harnessesThatTakeMissedMessages[instance.HarnessType] || session.Mode == msg.SessionModePTY {
 		return store.SessionHandoffRecord{}, false, nil
 	}
-	handoffs, err := s.Store.SessionHandoffs(sessionID)
+	handoffs, err := s.Store.SessionHandoffs(session.SessionID)
 	if err != nil {
 		return store.SessionHandoffRecord{}, false, err
 	}

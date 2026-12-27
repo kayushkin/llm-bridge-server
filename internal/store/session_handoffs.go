@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge/msg"
@@ -23,6 +25,15 @@ var ErrSessionChangedBeforeHandoff = errors.New("the session changed while its h
 type SessionHandoffRecord struct {
 	msg.SessionHandoff
 	CarriedContext string
+	// ToldAt is when the conversation the handoff went back to read
+	// CarriedContext, by session: the one handed off, and any fork made
+	// before that one had. Empty for a handoff that started a conversation,
+	// whose prompt carries the text.
+	ToldAt map[string]time.Time
+}
+
+func sessionHandoffID(number int64) string {
+	return fmt.Sprintf("%s%06d", SessionHandoffIDPrefix, number)
 }
 
 const sessionHandoffColumns = `number, session_id, from_runs_on, to_runs_on, cause, from_harness_session_id, from_working_dir,
@@ -40,7 +51,7 @@ func scanSessionHandoff(row interface{ Scan(...any) error }) (SessionHandoffReco
 		&record.RequestedByPrincipalID, &record.CreatedAt); err != nil {
 		return SessionHandoffRecord{}, err
 	}
-	record.ID = fmt.Sprintf("%s%06d", SessionHandoffIDPrefix, number)
+	record.ID = sessionHandoffID(number)
 	record.Cause = msg.SessionHandoffCause(cause)
 	record.CreatedAt = record.CreatedAt.UTC()
 	if err := json.Unmarshal(from, &record.From); err != nil {
@@ -138,7 +149,62 @@ func (s *Store) SessionHandoffs(sessionID string) ([]SessionHandoffRecord, error
 		}
 		handoffs = append(handoffs, record)
 	}
-	return handoffs, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the handoffs of session %s: %w", sessionID, err)
+	}
+	if len(handoffs) == 0 {
+		return nil, nil
+	}
+	if err := s.readHandoffTellings(sessionID, handoffs); err != nil {
+		return nil, fmt.Errorf("read who was told of the handoffs of session %s: %w", sessionID, err)
+	}
+	return handoffs, nil
+}
+
+func (s *Store) readHandoffTellings(sessionID string, handoffs []SessionHandoffRecord) error {
+	byID := map[string]*SessionHandoffRecord{}
+	for index := range handoffs {
+		byID[handoffs[index].ID] = &handoffs[index]
+	}
+	rows, err := s.db.Query(`SELECT told.handoff_number, told.session_id, told.told_at FROM session_handoff_tellings told
+		JOIN session_handoffs handoff ON handoff.number = told.handoff_number WHERE handoff.session_id = $1`, sessionID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			number        int64
+			toldSessionID string
+			toldAt        time.Time
+		)
+		if err := rows.Scan(&number, &toldSessionID, &toldAt); err != nil {
+			return err
+		}
+		handoff, listed := byID[sessionHandoffID(number)]
+		if !listed {
+			continue // Handed off after the list was read.
+		}
+		if handoff.ToldAt == nil {
+			handoff.ToldAt = map[string]time.Time{}
+		}
+		handoff.ToldAt[toldSessionID] = toldAt.UTC()
+	}
+	return rows.Err()
+}
+
+// RecordHandoffTold records that the session's harness conversation has read
+// the text of a handoff. Read twice, the first time stands.
+func (s *Store) RecordHandoffTold(handoffID, sessionID string, toldAt time.Time) error {
+	number, err := strconv.ParseInt(strings.TrimPrefix(handoffID, SessionHandoffIDPrefix), 10, 64)
+	if err != nil {
+		return fmt.Errorf("record that session %s was told of a handoff: %q is no handoff id: %w", sessionID, handoffID, err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO session_handoff_tellings (handoff_number, session_id, told_at) VALUES ($1, $2, $3)
+		ON CONFLICT (handoff_number, session_id) DO NOTHING`, number, sessionID, toldAt.UTC()); err != nil {
+		return fmt.Errorf("record that session %s was told of %s: %w", sessionID, handoffID, err)
+	}
+	return nil
 }
 
 // SessionThatLeftHarnessSession is the session a handoff moved off this

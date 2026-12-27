@@ -31,7 +31,11 @@ func newHandoffTest(t *testing.T, harnessConfig string) *handoffTest {
 	t.Helper()
 	mock := buildMockHarnessOnPath(t)
 	for _, played := range []msg.Harness{msg.HarnessClaudeCode, msg.HarnessCodex} {
-		script := fmt.Sprintf("#!/bin/sh\nMOCK_HARNESS_NAME=%s exec %s \"$@\"\n", played, mock)
+		// A start that resumes asks first whether the conversation is on disk.
+		script := fmt.Sprintf(`#!/bin/sh
+case "$1" in -conversation-status) printf '{"harness_session_id":"%%s","saved":true}' "$2"; exit ;; esac
+MOCK_HARNESS_NAME=%s exec %s "$@"
+`, played, mock)
 		if err := os.WriteFile(filepath.Join(filepath.Dir(mock), msg.HarnessBinaryName(played)), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -133,6 +137,47 @@ func (h *handoffTest) lastPrompt() string {
 	return infos[len(infos)-1].Info.SystemPrompt
 }
 
+// missedMessagesRead are the texts the session's resumed conversations read.
+func (h *handoffTest) missedMessagesRead() []string {
+	h.Helper()
+	var texts []string
+	for _, event := range h.eventsOf(msg.EventSystem) {
+		if event.System.Subtype == msg.SystemSubtypeMissedMessagesTold {
+			texts = append(texts, event.System.Message)
+		}
+	}
+	return texts
+}
+
+func (h *handoffTest) endProcess() {
+	h.Helper()
+	if err := h.server.harness.KillAndWaitForCleanup(h.sessionID, 10*time.Second); err != nil {
+		h.Fatal(err)
+	}
+}
+
+// inConversation says which harness conversation the session runs in, which
+// the mock harness does not.
+func (h *handoffTest) inConversation(harnessSessionID string) {
+	h.Helper()
+	if err := h.store.SetHarnessSessionID(h.sessionID, harnessSessionID); err != nil {
+		h.Fatal(err)
+	}
+}
+
+// fork forks the session and returns the fork.
+func (h *handoffTest) fork() *handoffTest {
+	h.Helper()
+	response := doJSON(h.T, h.server, "POST", "/sessions/"+h.sessionID+"/fork", msg.ForkSessionRequest{DisplayName: "fork", Type: msg.SessionTypeInteractive})
+	defer response.Body.Close()
+	var forked store.Session
+	if err := json.NewDecoder(response.Body).Decode(&forked); err != nil {
+		h.Fatalf("fork: %d %v", response.StatusCode, err)
+	}
+	h.Cleanup(func() { _ = h.server.harness.KillAndWaitForCleanup(forked.SessionID, 10*time.Second) })
+	return &handoffTest{T: h.T, server: h.server, store: h.store, claudeCodeID: h.claudeCodeID, sessionID: forked.SessionID}
+}
+
 func (h *handoffTest) handOff(request msg.HandoffSessionRequest) msg.HandoffSessionResponse {
 	h.Helper()
 	response := doJSON(h.T, h.server, "POST", "/sessions/"+h.sessionID+"/handoff", request)
@@ -195,9 +240,7 @@ func (h *handoffTest) refuseMessageForUsageLimit(text, limitType string) {
 func TestHandoffToAnotherHarnessKeepsTheChatAndTellsItWhatWasSaid(t *testing.T) {
 	h := newHandoffTest(t, `{"model":"test-claude","permission_mode":"default"}`)
 	h.send("The launch code word is heron.")
-	if err := h.store.SetHarnessSessionID(h.sessionID, "claude-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	h.inConversation("claude-conversation")
 
 	answer := h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
 	session, handoff := answer.Session, answer.Handoff
@@ -239,9 +282,7 @@ func TestHandoffToAnotherHarnessKeepsTheChatAndTellsItWhatWasSaid(t *testing.T) 
 func TestHandoffBackToClaudeCodeResumesTheConversationItLeft(t *testing.T) {
 	h := newHandoffTest(t, `{"model":"test-claude"}`)
 	h.send("First, on Claude Code.")
-	if err := h.store.SetHarnessSessionID(h.sessionID, "claude-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	h.inConversation("claude-conversation")
 	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
 	h.send("Second, on Codex.")
 	for _, option := range h.options().Options {
@@ -265,6 +306,113 @@ func TestHandoffBackToClaudeCodeResumesTheConversationItLeft(t *testing.T) {
 	}
 	if !strings.Contains(handoffs[0].CarriedContext, "First, on Claude Code.") {
 		t.Fatalf("Codex was told:\n%s", handoffs[0].CarriedContext)
+	}
+}
+
+// A harness reads no new prompt when it resumes a conversation, so what the
+// conversation missed goes into it, once.
+func TestAConversationTheChatReturnsToReadsWhatItMissedOnce(t *testing.T) {
+	h := newHandoffTest(t, `{"model":"test-claude"}`)
+	h.send("First, on Claude Code.")
+	h.inConversation("claude-conversation")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
+	h.send("Second, on Codex.")
+	h.inConversation("codex-thread")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: h.claudeCodeID})
+
+	h.send("Third, on Claude Code again.")
+	read := h.missedMessagesRead()
+	if len(read) != 1 || !strings.HasPrefix(read[0], `<bridge-report kind="handoff">`) || !strings.Contains(read[0], "Second, on Codex.") ||
+		strings.Contains(read[0], "First, on Claude Code.") || strings.Contains(read[0], "Third, on Claude Code again.") {
+		t.Fatalf("the conversation read %q", read)
+	}
+	if prompt := h.lastPrompt(); strings.Contains(prompt, "Second, on Codex.") {
+		t.Errorf("what it missed is in the prompt as well, where no harness reads it:\n%s", prompt)
+	}
+	h.endProcess()
+	h.send("Fourth, in a new process.")
+	if read := h.missedMessagesRead(); len(read) != 1 {
+		t.Fatalf("a new process told it again: %q", read)
+	}
+
+	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
+	h.send("Fifth, on Codex.")
+	h.inConversation("another-codex-thread")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: h.claudeCodeID})
+	h.send("Sixth, on Claude Code.")
+	read = h.missedMessagesRead()
+	if len(read) != 2 || !strings.Contains(read[1], "Fifth, on Codex.") || strings.Contains(read[1], "Second, on Codex.") || strings.Contains(read[1], "Fourth, in") {
+		t.Fatalf("back a second time, the conversation read %q", read)
+	}
+}
+
+// A process that ended before it read the text leaves it to the next one.
+func TestWhatAConversationMissedIsSentUntilItWasRead(t *testing.T) {
+	h := newHandoffTest(t, `{"model":"test-claude"}`)
+	h.send("First, on Claude Code.")
+	h.inConversation("claude-conversation")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
+	h.send("Second, on Codex.")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: h.claudeCodeID})
+	t.Setenv("MOCK_HARNESS_READS_NO_MISSED_MESSAGES", "true")
+	h.send("Third, unheard of Codex.")
+	h.endProcess()
+	t.Setenv("MOCK_HARNESS_READS_NO_MISSED_MESSAGES", "")
+	h.send("Fourth.")
+	if read := h.missedMessagesRead(); len(read) != 1 || !strings.Contains(read[0], "Second, on Codex.") {
+		t.Fatalf("the next process read %q", read)
+	}
+}
+
+// A conversation that began at a handoff has the text of that one in its
+// prompt, and keeps it when the chat goes away and comes back.
+func TestAConversationBegunAtAHandoffKeepsItsPromptWhenTheChatReturns(t *testing.T) {
+	h := newHandoffTest(t, `{"model":"test-claude"}`)
+	const otherClaudeCodeID = "claude-elsewhere"
+	if err := h.server.harnessStore.CreateInstance(&msg.Instance{ID: otherClaudeCodeID, MachineID: "m_test", Name: "other claude", HarnessType: msg.HarnessClaudeCode, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.send("First, on Claude Code.")
+	h.inConversation("claude-conversation")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: otherClaudeCodeID})
+	h.send("Second, on the other Claude Code.")
+	h.inConversation("other-claude-conversation")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
+	h.send("Third, on Codex.")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: otherClaudeCodeID})
+	h.send("Fourth, on the other Claude Code.")
+	if prompt := h.lastPrompt(); !strings.Contains(prompt, "First, on Claude Code.") || strings.Contains(prompt, "Third, on Codex.") {
+		t.Errorf("its prompt is not the one it began with:\n%s", prompt)
+	}
+	read := h.missedMessagesRead()
+	if len(read) != 1 || !strings.Contains(read[0], "Third, on Codex.") || strings.Contains(read[0], "First, on Claude Code.") {
+		t.Fatalf("it read %q, and it has the first message in its prompt", read)
+	}
+}
+
+// A fork made before the conversation read what it missed copies a
+// conversation that does not know, and so is told on its own.
+func TestForkOfAConversationThatHasNotReadWhatItMissedReadsItToo(t *testing.T) {
+	h := newHandoffTest(t, `{"model":"test-claude"}`)
+	h.send("First, on Claude Code.")
+	h.inConversation("claude-conversation")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
+	h.send("Second, on Codex.")
+	h.handOff(msg.HandoffSessionRequest{InstanceID: h.claudeCodeID})
+
+	early := h.fork()
+	early.send("Go on from here.")
+	if read := early.missedMessagesRead(); len(read) != 1 || !strings.Contains(read[0], "Second, on Codex.") {
+		t.Fatalf("the fork read %q", read)
+	}
+	h.send("Third, on Claude Code again.")
+	if read := h.missedMessagesRead(); len(read) != 1 {
+		t.Fatalf("after its fork, the chat read %q", read)
+	}
+	late := h.fork()
+	late.send("Go on from there.")
+	if read := late.missedMessagesRead(); len(read) != 0 {
+		t.Fatalf("a fork of a conversation that knows read %q", read)
 	}
 }
 
@@ -388,18 +536,10 @@ func TestHandoffRefusals(t *testing.T) {
 func TestForkIsNotedInTheChatItLeft(t *testing.T) {
 	h := newHandoffTest(t, `{"model":"test-claude"}`)
 	h.send("Hello.")
-	if err := h.store.SetHarnessSessionID(h.sessionID, "claude-conversation"); err != nil {
-		t.Fatal(err)
-	}
-	response := doJSON(t, h.server, "POST", "/sessions/"+h.sessionID+"/fork", msg.ForkSessionRequest{DisplayName: "fork", Type: msg.SessionTypeInteractive})
-	defer response.Body.Close()
-	var forked store.Session
-	if err := json.NewDecoder(response.Body).Decode(&forked); err != nil {
-		t.Fatalf("fork: %d %v", response.StatusCode, err)
-	}
-	t.Cleanup(func() { _ = h.server.harness.KillAndWaitForCleanup(forked.SessionID, 10*time.Second) })
+	h.inConversation("claude-conversation")
+	fork := h.fork()
 	changes := h.runChanges()
-	if len(changes) != 1 || changes[0].Subtype != msg.SystemSubtypeSessionForked || changes[0].RunChange.ForkedSessionID != forked.SessionID ||
+	if len(changes) != 1 || changes[0].Subtype != msg.SystemSubtypeSessionForked || changes[0].RunChange.ForkedSessionID != fork.sessionID ||
 		changes[0].RunChange.To.Model != "test-claude" {
 		t.Fatalf("the chat's lines: %+v", changes)
 	}
@@ -412,20 +552,12 @@ func TestForkOfAHandedOffChatIsToldWhatWasSaidBeforeTheHandoff(t *testing.T) {
 	h.send("The launch code word is heron.")
 	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
 	h.send("Say the code word.")
-	if err := h.store.SetHarnessSessionID(h.sessionID, "codex-thread"); err != nil {
-		t.Fatal(err)
+	h.inConversation("codex-thread")
+	fork := h.fork()
+	forked, err := h.store.GetSession(fork.sessionID)
+	if err != nil || forked.Harness != msg.HarnessCodex || forked.InstanceID != codexInstanceID {
+		t.Fatalf("the fork: %+v %v", forked, err)
 	}
-	response := doJSON(t, h.server, "POST", "/sessions/"+h.sessionID+"/fork", msg.ForkSessionRequest{DisplayName: "fork", Type: msg.SessionTypeInteractive})
-	defer response.Body.Close()
-	var forked store.Session
-	if err := json.NewDecoder(response.Body).Decode(&forked); err != nil {
-		t.Fatalf("fork: %d %v", response.StatusCode, err)
-	}
-	t.Cleanup(func() { _ = h.server.harness.KillAndWaitForCleanup(forked.SessionID, 10*time.Second) })
-	if forked.Harness != msg.HarnessCodex || forked.InstanceID != codexInstanceID {
-		t.Fatalf("the fork runs on %s %s", forked.Harness, forked.InstanceID)
-	}
-	fork := &handoffTest{T: t, server: h.server, store: h.store, claudeCodeID: h.claudeCodeID, sessionID: forked.SessionID}
 	fork.send("Go on from here.")
 	if prompt := fork.lastPrompt(); !strings.Contains(prompt, "The launch code word is heron.") {
 		t.Fatalf("the fork was not told what was said before the handoff:\n%s", prompt)
@@ -437,9 +569,7 @@ func TestForkOfAHandedOffChatIsToldWhatWasSaidBeforeTheHandoff(t *testing.T) {
 func TestAConversationLeftAtAHandoffRepairsNothing(t *testing.T) {
 	h := newHandoffTest(t, `{"model":"test-claude"}`)
 	h.send("Hello.")
-	if err := h.store.SetHarnessSessionID(h.sessionID, "claude-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	h.inConversation("claude-conversation")
 	h.handOff(msg.HandoffSessionRequest{InstanceID: codexInstanceID})
 	before, err := h.store.GetSession(h.sessionID)
 	if err != nil {

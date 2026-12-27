@@ -2,8 +2,10 @@ package sessions
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -15,17 +17,19 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
-// What the harness that takes a chat over is told about it. Its own
-// conversation starts empty, so the handoff writes down what the chat said
-// (the messages both ways, without tool calls and their output), and every
-// start of that conversation carries the text in its prompt, beside the host
-// prompt. It is kept on the handoff's row (store.SessionHandoffRecord), so
-// each start says the same.
+// What the harness that takes a chat over is told about it: the messages both
+// ways, without tool calls and their output, written down at the handoff and
+// kept on its row (store.SessionHandoffRecord). A conversation that starts
+// empty has the text in its prompt, beside the host prompt, and every later
+// start says the same. A conversation the chat goes back to keeps the prompt
+// it began with, so what it missed goes into the conversation itself, once
+// (harnessconfig.KeyMissedMessages).
 
 const (
 	// maximumCarriedConversationBytes bounds the messages in the text, the
-	// newest kept. Claude Code takes the text as one command-line argument,
-	// which Linux cuts off at 128 KiB, the rest of the added prompt included.
+	// newest kept. Claude Code takes a new conversation's text as one
+	// command-line argument, which Linux cuts off at 128 KiB, the rest of the
+	// added prompt included.
 	maximumCarriedConversationBytes = 48 << 10
 	// maximumCarriedMessageBytes bounds one message, cut in the middle: its
 	// start says what it is about and its end how it came out.
@@ -34,11 +38,11 @@ const (
 	carriedMessagesReadAtOnce = 20
 )
 
-// harnessesThatReadTheInjectedPromptAgainOnResume can go back to a
-// conversation they left: the text about what happened since reaches them
-// with the prompt of the resumed one. Codex keeps the prompt a thread was
-// started with, so it starts a new thread instead.
-var harnessesThatReadTheInjectedPromptAgainOnResume = map[msg.Harness]bool{msg.HarnessClaudeCode: true}
+// harnessesThatTakeMissedMessages can go back to a conversation they left,
+// since their bridge puts harnessconfig.KeyMissedMessages into it and says so
+// (msg.SystemSubtypeMissedMessagesTold). No harness reads a new prompt when it
+// resumes a conversation, so any other starts a new one.
+var harnessesThatTakeMissedMessages = map[msg.Harness]bool{msg.HarnessClaudeCode: true}
 
 // conversationStretch is a part of a chat's events that ran in one harness
 // conversation. A chat has one more than it has handoffs.
@@ -48,6 +52,27 @@ type conversationStretch struct {
 	// second is, and 0 means it runs to the end.
 	afterEventID, throughEventID int64
 	harnessSessionID             string
+	// toldWhatCameBefore says that the conversation knows what the chat said
+	// before this stretch: it began here with that in its prompt, or came
+	// back here and has read what it missed.
+	toldWhatCameBefore bool
+}
+
+// conversationSharers are the sessions whose harness conversation goes back to
+// one: a session, those it was forked from, each with the time the fork
+// copied its conversation, zero for the session itself. What one of them was
+// told before that time, the conversation knows.
+type conversationSharers map[string]time.Time
+
+// wereTold reports whether the conversation a handoff went back to has read
+// what it missed.
+func (sharing conversationSharers) wereTold(handoff store.SessionHandoffRecord) bool {
+	for sessionID, sharedUntil := range sharing {
+		if toldAt, told := handoff.ToldAt[sessionID]; told && (sharedUntil.IsZero() || toldAt.Before(sharedUntil)) {
+			return true
+		}
+	}
+	return false
 }
 
 // stretchesOfChat lists the chat's stretches, oldest first. A fork begins
@@ -55,13 +80,16 @@ type conversationStretch struct {
 // copied the conversation that session was in then, so that stretch is in the
 // fork's own first conversation, and earlier ones are not.
 func (s *Service) stretchesOfChat(session *store.Session) ([]conversationStretch, error) {
-	stretches, err := s.stretchesOfSession(session)
+	sharing := conversationSharers{session.SessionID: {}}
+	stretches, err := s.stretchesOfSession(session, sharing)
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{session.SessionID: true}
-	for fork := session; fork.ForkedFromSessionID != "" && !seen[fork.ForkedFromSessionID]; {
-		seen[fork.ForkedFromSessionID] = true
+	for fork := session; fork.ForkedFromSessionID != ""; {
+		if _, seen := sharing[fork.ForkedFromSessionID]; seen {
+			break
+		}
+		sharing[fork.ForkedFromSessionID] = fork.CreatedAt
 		parent, err := s.Store.GetSession(fork.ForkedFromSessionID)
 		if errors.Is(err, sql.ErrNoRows) {
 			break // The session it came from was deleted, its events with it.
@@ -73,7 +101,7 @@ func (s *Service) stretchesOfChat(session *store.Session) ([]conversationStretch
 		if err != nil {
 			return nil, err
 		}
-		ofParent, err := s.stretchesOfSession(parent)
+		ofParent, err := s.stretchesOfSession(parent, sharing)
 		if err != nil {
 			return nil, err
 		}
@@ -87,19 +115,42 @@ func (s *Service) stretchesOfChat(session *store.Session) ([]conversationStretch
 	return stretches, nil
 }
 
-func (s *Service) stretchesOfSession(session *store.Session) ([]conversationStretch, error) {
+func (s *Service) stretchesOfSession(session *store.Session, sharing conversationSharers) ([]conversationStretch, error) {
 	handoffs, err := s.Store.SessionHandoffs(session.SessionID)
 	if err != nil {
 		return nil, err
 	}
 	var stretches []conversationStretch
-	var afterEventID int64
+	next := conversationStretch{sessionID: session.SessionID}
 	for _, handoff := range handoffs {
-		stretches = append(stretches, conversationStretch{sessionID: session.SessionID, afterEventID: afterEventID,
-			throughEventID: handoff.ThroughEventID, harnessSessionID: handoff.FromHarnessSessionID})
-		afterEventID = handoff.ThroughEventID
+		next.throughEventID, next.harnessSessionID = handoff.ThroughEventID, handoff.FromHarnessSessionID
+		stretches = append(stretches, next)
+		next = conversationStretch{sessionID: session.SessionID, afterEventID: handoff.ThroughEventID,
+			toldWhatCameBefore: handoff.ResumedHarnessSessionID == "" || sharing.wereTold(handoff)}
 	}
-	return append(stretches, conversationStretch{sessionID: session.SessionID, afterEventID: afterEventID, harnessSessionID: session.HarnessSessionID}), nil
+	next.harnessSessionID = session.HarnessSessionID
+	return append(stretches, next), nil
+}
+
+// stretchesUnknownTo leaves out what a harness conversation knows already:
+// the stretches that ran in it, and all that came before one of them it was
+// told about. It answers whether the chat's beginning is among them.
+func stretchesUnknownTo(harnessSessionID string, stretches []conversationStretch) (unknown []conversationStretch, knowsBeginning bool) {
+	if harnessSessionID == "" {
+		return stretches, false
+	}
+	for index, stretch := range slices.Backward(stretches) {
+		if stretch.harnessSessionID != harnessSessionID {
+			unknown = append(unknown, stretch)
+			continue
+		}
+		if stretch.toldWhatCameBefore || index == 0 {
+			knowsBeginning = true
+			break
+		}
+	}
+	slices.Reverse(unknown)
+	return unknown, knowsBeginning
 }
 
 // stretchesThrough cuts stretches off after an event.
@@ -129,11 +180,11 @@ type carriedMessage struct {
 }
 
 // carriedConversation is the chat's messages for the text, oldest first: the
-// newest that fit, and the chat's first, which says what it is about.
-// Stretches in the harness conversation leaveOutHarnessSessionID are left
-// out: whoever reads the text has them. So is the message leaveOutEventID,
-// which follows by itself.
-func (s *Service) carriedConversation(stretches []conversationStretch, leaveOutHarnessSessionID string, leaveOutEventID int64) ([]carriedMessage, error) {
+// newest that fit, and the chat's first, which says what it is about. What
+// the harness conversation resumedHarnessSessionID knows is left out, and so
+// is the message leaveOutEventID, which follows by itself.
+func (s *Service) carriedConversation(stretches []conversationStretch, resumedHarnessSessionID string, leaveOutEventID int64) ([]carriedMessage, error) {
+	unknown, knowsBeginning := stretchesUnknownTo(resumedHarnessSessionID, stretches)
 	var newestFirst []carriedMessage
 	room := maximumCarriedConversationBytes
 	// takeTurn adds a message and the replies to it, unless they no longer
@@ -153,13 +204,9 @@ func (s *Service) carriedConversation(stretches []conversationStretch, leaveOutH
 		return true
 	}
 	leftOutEarlier := false
-	for index := len(stretches) - 1; index >= 0 && !leftOutEarlier; index-- {
-		stretch := stretches[index]
-		if leaveOutHarnessSessionID != "" && stretch.harnessSessionID == leaveOutHarnessSessionID {
-			continue
-		}
+	for index := len(unknown) - 1; index >= 0 && !leftOutEarlier; index-- {
 		var err error
-		leftOutEarlier, err = s.takeTurnsOfStretch(stretch, leaveOutEventID, takeTurn)
+		leftOutEarlier, err = s.takeTurnsOfStretch(unknown[index], leaveOutEventID, takeTurn)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +217,7 @@ func (s *Service) carriedConversation(stretches []conversationStretch, leaveOutH
 		return messages, nil
 	}
 	messages[0].messagesLeftOutBefore = true
-	if leaveOutHarnessSessionID != "" && stretches[0].harnessSessionID == leaveOutHarnessSessionID {
+	if knowsBeginning {
 		return messages, nil
 	}
 	first, err := s.Harness.SessionEvents().FirstUserMessage(stretches[0].sessionID)
@@ -333,7 +380,11 @@ func (s *Service) carriedContext(handoff contextOfHandoff) (string, error) {
 
 func writeCarriedContext(handoff contextOfHandoff, brief *msg.SessionBrief, messages []carriedMessage) string {
 	var text strings.Builder
-	fmt.Fprintf(&text, "# This chat before you took it over\n\nThis chat ran on %s", describeRunsOn(handoff.from))
+	title := "This chat before you took it over"
+	if handoff.resumedHarnessSessionID != "" {
+		title = "This chat while you were away"
+	}
+	fmt.Fprintf(&text, "# %s\n\nThis chat ran on %s", title, describeRunsOn(handoff.from))
 	if handoff.fromWorkingDir != "" {
 		fmt.Fprintf(&text, ", in the folder %s,", handoff.fromWorkingDir)
 	}
@@ -350,7 +401,7 @@ func writeCarriedContext(handoff contextOfHandoff, brief *msg.SessionBrief, mess
 			handoff.to.MachineName, handoff.from.MachineName)
 	}
 	if handoff.resumedHarnessSessionID != "" {
-		text.WriteString("You ran this chat before, and your own transcript holds that part. What follows is what was said while you did not.\n\n")
+		text.WriteString("You ran this chat before, and your own transcript holds that part. What follows is what was said while you did not. It asks for no answer: the next message does.\n\n")
 	}
 	if brief != nil && brief.OverallGoal != "" {
 		fmt.Fprintf(&text, "What the chat is for: %s\n\n", brief.OverallGoal)
@@ -387,56 +438,131 @@ func describeRunsOn(runsOn msg.SessionRunsOn) string {
 	return text
 }
 
-// appendHandoffContext adds to the session's prompt what its chat said before
-// its newest handoff. Unlike the host prompt, a text that cannot be read
-// stops the start: an agent that knows nothing of the chat it answers in
-// would do the wrong work and look right.
-func (s *Service) appendHandoffContext(session *store.Session) error {
-	text, err := s.handoffContextFor(session)
+// addHandoffContext gives a start what the session's harness conversation is
+// to know of the chat: the text in its prompt, and the messages it missed.
+// Unlike the host prompt, a text that cannot be read stops the start: an
+// agent that knows nothing of the chat it answers in would do the wrong work
+// and look right.
+func (s *Service) addHandoffContext(session *store.Session) error {
+	handoffContext, err := s.handoffContextFor(session)
 	if err != nil {
 		return fmt.Errorf("read what the chat of session %s said before its handoff: %w", session.SessionID, err)
 	}
-	if text == "" {
+	if handoffContext == (contextAtStart{}) {
 		return nil
 	}
 	config, err := harnessconfig.Parse(session)
 	if err != nil {
 		return err
 	}
-	if err := addToInjectedPrompt(config, session.Harness, text); err != nil {
-		return fmt.Errorf("session %s: %w", session.SessionID, err)
+	if handoffContext.inPrompt != "" {
+		if err := addToInjectedPrompt(config, session.Harness, handoffContext.inPrompt); err != nil {
+			return fmt.Errorf("session %s: %w", session.SessionID, err)
+		}
+	}
+	if handoffContext.missedMessages != "" {
+		if session.Mode == msg.SessionModePTY {
+			return fmt.Errorf("session %s went back to a conversation that has not heard what was said since, and a terminal cannot tell it; send the chat a message first", session.SessionID)
+		}
+		missedMessages, err := json.Marshal(msg.WrapBridgeReport(msg.BridgeReportKindHandoff, handoffContext.missedMessages))
+		if err != nil {
+			return err
+		}
+		config[harnessconfig.KeyMissedMessages] = missedMessages
 	}
 	return harnessconfig.Replace(session, config)
 }
 
-// handoffContextFor is the text of the session's newest handoff. A fork that
-// was never handed off copies its parent's conversation, whose prompt the
-// harness does not copy with it, so it takes the text the parent had then.
-func (s *Service) handoffContextFor(session *store.Session) (string, error) {
-	seen := map[string]bool{}
-	var before time.Time
-	for !seen[session.SessionID] {
-		seen[session.SessionID] = true
-		handoffs, err := s.Store.SessionHandoffs(session.SessionID)
-		if err != nil {
-			return "", err
-		}
-		for _, handoff := range slices.Backward(handoffs) {
-			if before.IsZero() || handoff.CreatedAt.Before(before) {
-				return handoff.CarriedContext, nil
-			}
-		}
-		if session.ForkedFromSessionID == "" {
-			return "", nil
-		}
-		parent, err := s.Store.GetSession(session.ForkedFromSessionID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		before, session = session.CreatedAt, parent
+// contextAtStart is what a start tells a harness conversation of its chat.
+type contextAtStart struct {
+	// inPrompt is the text the conversation began with. A harness keeps the
+	// first start's, and one that never got to save its conversation is
+	// started again with it.
+	inPrompt string
+	// missedMessages is what was said while the conversation was away, until
+	// it has read it, and missedAtHandoffID the handoff it came back at.
+	missedMessages, missedAtHandoffID string
+}
+
+// handoffContextFor is what the session's harness conversation is to know. A
+// fork that was never handed off copies its parent's conversation, so it
+// takes what that one was to know then.
+func (s *Service) handoffContextFor(session *store.Session) (contextAtStart, error) {
+	return s.handoffContextAt(session, conversationSharers{session.SessionID: {}})
+}
+
+// handoffContextAt is the context of a session among sharing, as of the time
+// it has there.
+func (s *Service) handoffContextAt(session *store.Session, sharing conversationSharers) (contextAtStart, error) {
+	handoffs, err := s.Store.SessionHandoffs(session.SessionID)
+	if err != nil {
+		return contextAtStart{}, err
 	}
-	return "", nil
+	if asOf := sharing[session.SessionID]; !asOf.IsZero() {
+		handoffs = slices.DeleteFunc(handoffs, func(handoff store.SessionHandoffRecord) bool { return !handoff.CreatedAt.Before(asOf) })
+	}
+	if len(handoffs) == 0 {
+		return s.handoffContextOfForkedFrom(session, sharing)
+	}
+	newest := handoffs[len(handoffs)-1]
+	if newest.ResumedHarnessSessionID == "" {
+		return contextAtStart{inPrompt: newest.CarriedContext}, nil
+	}
+	var known contextAtStart
+	leftFirst := slices.IndexFunc(handoffs, func(handoff store.SessionHandoffRecord) bool {
+		return handoff.FromHarnessSessionID == newest.ResumedHarnessSessionID
+	})
+	if leftFirst > 0 {
+		known.inPrompt = handoffs[leftFirst-1].CarriedContext
+	} else {
+		// The chat began in this conversation, or a fork copied it.
+		ofParent, err := s.handoffContextOfForkedFrom(session, sharing)
+		if err != nil {
+			return contextAtStart{}, err
+		}
+		known.inPrompt = ofParent.inPrompt
+	}
+	if !sharing.wereTold(newest) {
+		known.missedMessages, known.missedAtHandoffID = newest.CarriedContext, newest.ID
+	}
+	return known, nil
+}
+
+func (s *Service) handoffContextOfForkedFrom(session *store.Session, sharing conversationSharers) (contextAtStart, error) {
+	if _, seen := sharing[session.ForkedFromSessionID]; seen || session.ForkedFromSessionID == "" {
+		return contextAtStart{}, nil
+	}
+	parent, err := s.Store.GetSession(session.ForkedFromSessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return contextAtStart{}, nil
+	}
+	if err != nil {
+		return contextAtStart{}, err
+	}
+	sharing[parent.SessionID] = session.CreatedAt
+	return s.handoffContextAt(parent, sharing)
+}
+
+// OnMissedMessagesTold records that the session's harness conversation has
+// read what it missed, so no later start sends it. The harness manager calls
+// it when the harness says so.
+func (s *Service) OnMissedMessagesTold(sessionID string) {
+	if err := s.recordMissedMessagesTold(sessionID); err != nil {
+		log.Printf("[handoff] ERROR %s has read what it missed, and its next start will send it again: %v", sessionID, err)
+	}
+}
+
+func (s *Service) recordMissedMessagesTold(sessionID string) error {
+	session, err := s.Store.GetSession(sessionID)
+	if err != nil {
+		return err
+	}
+	known, err := s.handoffContextFor(session)
+	if err != nil {
+		return err
+	}
+	if known.missedMessages == "" {
+		return errors.New("no handoff has a text it was still to read")
+	}
+	return s.Store.RecordHandoffTold(known.missedAtHandoffID, sessionID, time.Now())
 }

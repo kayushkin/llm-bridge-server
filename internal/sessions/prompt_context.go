@@ -62,7 +62,8 @@ func (s *Service) SyncPromptHarnessDeliveries() {
 // A caller that set system_prompt chose the whole prompt, and a caller that
 // set the key this would write chose that key's text; either wins. Mutation
 // is in-memory only (not persisted) so an edit to a section, or to the card's
-// tags, takes effect on the next spawn.
+// tags, reaches the next conversation. A resumed one keeps the prompt it was
+// first started with.
 func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, inst *msg.Instance) {
 	if sess == nil || s.AgentStore() == nil {
 		return
@@ -161,7 +162,7 @@ func harnessConfigKeyForInjectedPrompt(delivery string) string {
 
 // sessionContextTags reads the tags of the session's card from kanban-store,
 // or nil for a session with no card. It reads them at every spawn rather than
-// keeping a copy, so a tag added to the card reaches the next spawn.
+// keeping a copy, so a tag added to the card reaches the next conversation.
 func (s *Service) sessionContextTags(ctx context.Context, sess *store.Session) ([]string, error) {
 	if sess.CardID == "" {
 		return nil, nil
