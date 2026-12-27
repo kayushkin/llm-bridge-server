@@ -30,3 +30,11 @@ export const RUNNING_STATES: ReadonlySet<string> = new Set([
 export function isRunningState(state: string | undefined | null): boolean {
   return !!state && RUNNING_STATES.has(state);
 }
+
+/** Whether a session is a subagent that runs inside its parent's harness process
+ *  (llm-bridge `msg.ControlledByHarness`). It has no process of its own, so the server
+ *  refuses to message, resume or reconfigure it (409 `not_bridge_controlled`): the
+ *  session that started it is the one to talk to. A row that does not say reads false. */
+export function isHarnessSubagent(session: { controlledBy?: string } | undefined | null): boolean {
+  return session?.controlledBy === 'harness';
+}

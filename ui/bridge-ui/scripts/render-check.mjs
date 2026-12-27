@@ -71,6 +71,7 @@ import { machineStatsOverviewPoll, peerConnectionsPoll, serverDescriptionPoll } 
 import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
 import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
 import { SessionUsage, ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
+import { SubagentNotice } from '../src/components/chat/SubagentComposerNotice.tsx'
 import { machineStatsFixtureFetch, machineStatsFixtureHistory, machineStatsFixtureOverview } from '../test/fixtures/machineStatsFixture.ts'
 import { BackgroundWorkTaskCard, HarnessPart } from '../src/components/BridgeBackgroundWork.tsx'
 import {
@@ -2142,6 +2143,14 @@ console.log('\nSession header: the context ring and short spend')
   check('the session header shows the API equivalent and session share', weeklyText.includes('API $12.34') && weeklyText.includes('≈0.62%'), weeklyText)
   check('the ceiling still uses gated spend', weeklyText.includes('$13/$20'), weeklyText)
   check('the account total stays out of the session share', !weeklyText.includes('43%'), weeklyText)
+
+  let openedParent = 0
+  const notice = SubagentNotice({ parentName: 'Port the parser', onOpenParent: () => { openedParent++ } })
+  const noticeText = renderToStaticMarkup(notice).replace(/<[^>]+>/g, ' ')
+  check('a sub-agent says who can message it and names that session', noticeText.includes('only from the session that started it') && noticeText.includes('Open Port the parser'), noticeText)
+  notice.props.children[1].props.onClick()
+  check('its button opens that session', openedParent === 1, openedParent)
+  check('a sub-agent with no recorded parent offers no button', !renderToStaticMarkup(h(SubagentNotice, { parentName: '' })).includes('<button'))
 
   const acuPriced = renderToStaticMarkup(h(SessionUsage, {
     tokens: 0, limit: 0, pct: 0,

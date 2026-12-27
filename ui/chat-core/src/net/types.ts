@@ -32,6 +32,11 @@ export interface SessionSummary {
   /** The managing session in the team tree (bridge session id); empty = top-level.
    *  A promoted subagent session carries its parent here. */
   managerSessionId: string;
+  /** Who runs the session: `harness` for a subagent that runs inside its parent's
+   *  process, which the server takes no message, resume or setting for; read it with
+   *  `isHarnessSubagent`. Absent when the row came from somewhere that did not carry
+   *  it, such as one cached before 2026-12-26. */
+  controlledBy?: string;
   /** What the session has spent so far, in US dollars (llm-bridge-server's
    *  `spendUsd` on a summary row, `spend_usd` on a list-stream upsert). Absent
    *  when the row came from somewhere that did not carry it — a row cached

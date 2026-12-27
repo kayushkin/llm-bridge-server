@@ -207,6 +207,9 @@ export interface ManagedSessionWire {
   /** The managing session in the team tree (bridge session id); empty = top-level.
    *  Projected onto `SessionSummary` — see `harness_session_id` above. */
   manager_session_id?: string;
+  /** Who runs the session: `bridge`, or `harness` for a subagent that runs inside its
+   *  parent's process. Projected onto `SessionSummary`. */
+  controlled_by?: string;
   /** The directory the harness runs in. Empty inherits the instance's, then the
    *  machine's — an empty string is "inherit", never "unknown". */
   working_dir?: string;

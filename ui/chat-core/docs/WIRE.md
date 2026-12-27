@@ -22,7 +22,9 @@ Projected sidebar list, newest first, paginated. Omits `info` / `harness_config`
 carries `spendUsd`, the session's spend so far in US dollars (`SessionSummary.spendUsd`); the
 list stream's upsert carries the same as `spend_usd`. Each row also carries `workingDir`, the
 directory the session was started in (`''` when none was recorded); the upsert carries it as
-`working_dir`.
+`working_dir`. Each row carries `controlledBy`, who drives the session (`bridge`,
+`harness`, `none`; `''` when none was recorded), and the upsert `controlled_by`: the server
+refuses to message, resume or reconfigure a `harness` one (409 `not_bridge_controlled`).
 → `SummaryResponse` `{ sessions: SessionSummary[], next: string|null, revision: string }`.
 Also sets `ETag: <revision>`; honors `If-None-Match` → `304`.
 `revision` = max(updatedAt) across the table (or a monotonic change counter).

@@ -640,7 +640,7 @@ func TestListSessionSummariesByManagerSessionIDs(t *testing.T) {
 	for id, parent := range children {
 		if err := s.CreateSession(&Session{
 			SessionID: id, Harness: "claude_code", State: "idle",
-			DisplayName: "name " + id, ManagerSessionID: parent,
+			DisplayName: "name " + id, ManagerSessionID: parent, ControlledBy: msg.ControlledByHarness,
 		}); err != nil {
 			t.Fatalf("create %s: %v", id, err)
 		}
@@ -658,6 +658,9 @@ func TestListSessionSummariesByManagerSessionIDs(t *testing.T) {
 	for _, row := range got {
 		if row.ManagerSessionID != "br_parent" {
 			t.Errorf("row %s has manager %q, want br_parent", row.SessionID, row.ManagerSessionID)
+		}
+		if row.ControlledBy != msg.ControlledByHarness {
+			t.Errorf("row %s is controlled by %q, want %q", row.SessionID, row.ControlledBy, msg.ControlledByHarness)
 		}
 	}
 

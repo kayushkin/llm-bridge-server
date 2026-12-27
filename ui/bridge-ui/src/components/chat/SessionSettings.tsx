@@ -9,6 +9,7 @@ import {
   useManagedSession,
   useSessionInfo,
   type useSessionControls,
+  isHarnessSubagent,
 } from '@kayushkin/chat-core'
 import type { NewSessionTarget } from './useNewSessionTarget'
 import { shownSettingValue, type PendingSettingPick } from './sessionSettingPick'
@@ -96,7 +97,9 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   const model = shownSettingValue(modelPick, id, configuredModel)
   const effort = shownSettingValue(effortPick, id, configuredEffort)
 
-  const hasLiveSession = !!id && !!summary
+  // A subagent that runs inside its parent's process has settings of its own on record and
+  // nothing that reads them, so none is offered.
+  const acceptsChanges = !!id && !!summary && !isHarnessSubagent(summary)
 
   // On a pending pane the store IS the value: `patchPending` is synchronous, so there is
   // nothing to reconcile against and no local copy that could disagree with it.
@@ -160,7 +163,7 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
     chooseModel,
     chooseEffort,
     isPending,
-    hasLiveSession,
+    acceptsChanges,
     /** What the harness reports it is actually RUNNING, which is not the same question as
      *  what override is set. See the note in `ModelPicker`. */
     runningModel: info?.model ?? '',
@@ -171,7 +174,7 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
     sessionMode: summary?.mode ?? '',
     /** True when either half of the gate is open, so a caller can skip rendering a
      *  container that would otherwise be empty. */
-    anySettings: hasLiveSession || isPending,
+    anySettings: acceptsChanges || isPending,
   }
 }
 
@@ -291,7 +294,7 @@ export function SessionSettingsInline({
   settings: Settings
   controls: SessionControls
 }) {
-  const { capabilities, models, hasLiveSession, anySettings } = settings
+  const { capabilities, models, acceptsChanges, anySettings } = settings
   const { compact, compacting } = controls
 
   if (!anySettings) return null
@@ -302,7 +305,7 @@ export function SessionSettingsInline({
 
       {/* Compact stays behind the LIVE half of the gate. There is nothing to compact
           before a session exists. */}
-      {hasLiveSession && capabilities.has('compact') && (
+      {acceptsChanges && capabilities.has('compact') && (
         <button
           className={styles.iconButton}
           onClick={() => void compact().catch(() => {})}
@@ -444,7 +447,7 @@ export function SessionSettingsPanel({
     effortValue,
     reportedEffort,
     chooseEffort,
-    hasLiveSession,
+    acceptsChanges,
     anySettings,
     supportsPty,
     sessionMode,
@@ -454,8 +457,8 @@ export function SessionSettingsPanel({
 
   if (!anySettings) return null
   const showEffort = capabilities.has('effort')
-  const showFork = hasLiveSession && capabilities.has('fork')
-  const showMode = hasLiveSession && supportsPty
+  const showFork = acceptsChanges && capabilities.has('fork')
+  const showMode = acceptsChanges && supportsPty
   if (!showEffort && !showFork && !showMode) return null
 
   const isPty = sessionMode === 'pty'

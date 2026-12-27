@@ -529,6 +529,9 @@ export interface TimelineOptions {
 }
 export function isSubagentSession(s: SessionSummary): boolean;   // purpose === 'subagent'
 export function useIsSubagentSession(sessionId: string | null): boolean;
+// A subagent that runs inside its parent's harness process (`controlledBy: 'harness'`).
+// The server refuses to message, resume or reconfigure it, so offer none of those.
+export function isHarnessSubagent(session: { controlledBy?: string } | undefined | null): boolean;
 // Every session the store has loaded, by id, whatever the filter shows: for following
 // a session to the session that started it. A session on a page not read yet is absent.
 export function useLoadedSessionsById(): ReadonlyMap<string, SessionSummary>;

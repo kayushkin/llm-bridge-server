@@ -26,6 +26,7 @@ import { pendingSessionConfig } from '../store/pendingConfig.js';
 import { changeSessionPermissionState } from '../store/permissionState.js';
 import { changeSessionConfig } from '../store/sessionConfig.js';
 import { setSessionDone } from '../store/markDone.js';
+import { isHarnessSubagent } from '../store/sessionStates.js';
 import {
   createFolder as createFolderMutation,
   deleteFolder as deleteFolderMutation,
@@ -406,7 +407,8 @@ export function useTurns(
 const RESUMABLE_STATES = new Set<string>(['aborted', 'disconnected', 'completed']);
 
 /** Whether `useComposer` offers Resume for a session in this state. Exported for its
- *  test; the composer's `resumable` is this plus "there is a session". */
+ *  test; the composer's `resumable` is this plus "there is a session, and it is not a
+ *  subagent that runs inside its parent's process". */
 export function isResumableState(state: string): boolean {
   return RESUMABLE_STATES.has(state);
 }
@@ -462,7 +464,8 @@ export function useComposer(sessionId: string | null): {
   const sending = useStore(store, (s) => (sessionId ? s.sending.has(sessionId) : false));
   const state = useStore(store, (s) => (sessionId ? s.sessions.get(sessionId)?.state : undefined));
   const paused = state === 'paused';
-  const resumable = !!sessionId && !!state && isResumableState(state);
+  const runsInsideItsParent = useStore(store, (s) => (sessionId ? isHarnessSubagent(s.sessions.get(sessionId)) : false));
+  const resumable = !!sessionId && !!state && isResumableState(state) && !runsInsideItsParent;
   const [interrupting, setInterrupting] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<string | null>(null);

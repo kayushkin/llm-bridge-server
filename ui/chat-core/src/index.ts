@@ -280,7 +280,7 @@ export {
   withNewestStatus,
 } from './store/sessionStatus.js';
 export { inProgressTodoFromModel, type InProgressTodo } from './store/inProgressTodo.js';
-export { RUNNING_STATES, isRunningState } from './store/sessionStates.js';
+export { RUNNING_STATES, isHarnessSubagent, isRunningState } from './store/sessionStates.js';
 // The sessions a session spawned, joined on the server's own parent pointer
 // (`managerSessionId`). Reads the store AND the server: the store so a subagent
 // spawned a moment ago is there at once, the server because a child is ordered by

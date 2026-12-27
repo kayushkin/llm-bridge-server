@@ -11,6 +11,7 @@ import {
   useComposer,
   useSessionActions,
   useSessionControls,
+  isHarnessSubagent,
 } from '@kayushkin/chat-core'
 import { createPortal } from 'react-dom'
 import { readSessionDeeplink, writeSessionParam, initialSessionDeeplinkState, type SessionDeeplinkState } from '../../sessionDeeplink'
@@ -41,6 +42,7 @@ import MinimalPaneSwitch from './MinimalPaneSwitch'
 import TurnList from './TurnList'
 import Timeline from './Timeline'
 import Composer from './Composer'
+import SubagentComposerNotice from './SubagentComposerNotice'
 import {
   SessionSettingsInline,
   SessionSettingsPanel,
@@ -1044,14 +1046,20 @@ export function ThreadPane({
           <button type="button" onClick={() => select(settings.forkedFromSessionId!)}>↖ Back to parent</button>
         </div>
       )}
-      <Composer
-        sessionId={id}
-        turnRunning={streaming}
-        canFork={settings.capabilities.has('fork')}
-        composer={composer}
-        onFailedAction={setComposerFailedAction}
-        answering={id ? composerAnswering : null}
-      />
+      {/* A question asked on the subagent is still answered here: its tray needs the
+          composer for its text box and its button. */}
+      {summary && isHarnessSubagent(summary) && !composerAnswering ? (
+        <SubagentComposerNotice parentSessionId={summary.managerSessionId} onOpenSession={select} />
+      ) : (
+        <Composer
+          sessionId={id}
+          turnRunning={streaming}
+          canFork={settings.capabilities.has('fork')}
+          composer={composer}
+          onFailedAction={setComposerFailedAction}
+          answering={id ? composerAnswering : null}
+        />
+      )}
     </div>
   )
 }

@@ -855,7 +855,7 @@ export default function TurnList({
              the moment they are most likely to be wondering why nothing is happening.
           2. COMPACTING specifically cannot arise in the two empty branches above: Compact
              is gated on a live session with turns (`useSessionSettings`'s
-             `hasLiveSession`), and chat-core drops the flag when the active session
+             `acceptsChanges`), and chat-core drops the flag when the active session
              changes, so there is no path to a compacting empty pane. That reasoning was
              once used to keep the whole SLOT out of those branches, which was wrong —
              the slot also carries stopped, paused, disconnected and a failed send, and

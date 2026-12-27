@@ -99,6 +99,7 @@ function summaryFromManaged(m: ManagedSessionWire): SessionSummary {
     createdAt: m.created_at ?? '',
     harnessSessionId: m.harness_session_id ?? '',
     managerSessionId: m.manager_session_id ?? '',
+    ...(m.controlled_by !== undefined ? { controlledBy: m.controlled_by } : {}),
     ...(m.spend_usd !== undefined ? { spendUsd: m.spend_usd } : {}),
     ...(m.working_dir !== undefined ? { workingDir: m.working_dir } : {}),
     ...(m.status ? { status: m.status } : {}),

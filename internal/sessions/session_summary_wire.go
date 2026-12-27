@@ -55,6 +55,10 @@ type SessionSummary struct {
 	// "" for a session started as no principal. The sidebar's starter marker
 	// and its principal filter read it.
 	PrincipalID string `json:"principalId"`
+	// ControlledBy is msg.ManagedSession.ControlledBy. "harness" is a subagent
+	// that runs inside its parent's process, which every direct action is
+	// refused on (not_bridge_controlled), so a client offers none.
+	ControlledBy string `json:"controlledBy"`
 }
 
 // SummaryLookupRequest is the POST /sessions/summary body: the same query the
@@ -149,6 +153,7 @@ func summaryFromRow(r store.SessionSummaryRow) SessionSummary {
 		Status:           r.Status,
 		WorkingDir:       r.WorkingDir,
 		PrincipalID:      r.PrincipalID,
+		ControlledBy:     r.ControlledBy,
 	}
 }
 

@@ -459,12 +459,12 @@ export default function SessionHeader({
           usdPerAcu={usdPerAcu}
           showCost={totalUsd > 0 || totalAcu > 0 || spendCeiling !== undefined || managed !== null}
           ceiling={spendCeiling}
-          ceilingEditor={managed ? {
+          ceilingEditor={managed && settings.acceptsChanges ? {
             spendUSD: managed.spendUsd ?? 0,
             maxBudgetUSD: maxBudgetUsd,
             setCeiling,
           } : undefined}
-          compact={settings.hasLiveSession && settings.capabilities.has('compact')
+          compact={settings.acceptsChanges && settings.capabilities.has('compact')
             ? { run: () => void controls.compact().catch(() => {}), running: controls.compacting }
             : undefined}
         />

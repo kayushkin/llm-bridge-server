@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { isHarnessSubagent } from '../src/store/sessionStates.js';
 import { summaryFromManaged } from '../src/sync/sse.js';
 import type { ManagedSessionWire } from '../src/net/wireEvents.js';
 
@@ -14,5 +15,19 @@ describe('summaryFromManaged — spend', () => {
   it('leaves spend absent when the upsert has none, rather than writing zero', () => {
     const summary = summaryFromManaged({ session_id: 'br_1234567890123456' } as ManagedSessionWire);
     expect('spendUsd' in summary).toBe(false);
+  });
+});
+
+describe('summaryFromManaged — who runs the session', () => {
+  it('knows a subagent that runs inside its parent from the upsert alone', () => {
+    const wire = { session_id: 'br_1234567890123456', controlled_by: 'harness' } as ManagedSessionWire;
+    expect(isHarnessSubagent(summaryFromManaged(wire))).toBe(true);
+  });
+
+  it('takes no other session for one, nor a row that does not say', () => {
+    for (const wire of [{ session_id: 'br_1' }, { session_id: 'br_1', controlled_by: 'bridge' }]) {
+      expect(isHarnessSubagent(summaryFromManaged(wire as ManagedSessionWire))).toBe(false);
+    }
+    expect(isHarnessSubagent(undefined)).toBe(false);
   });
 });

@@ -1281,6 +1281,15 @@
    virtualized away). Height is FIXED — content swaps, the box never moves — that
    is the whole point of unifying the four strips this replaces. Accent-toned;
    violet stays reserved for compaction. */
+.subagentNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  color: var(--text-muted);
+}
 .statusSlot {
   position: relative; /* anchors the subagents popover */
   display: flex;
