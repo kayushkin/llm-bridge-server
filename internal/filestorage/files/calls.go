@@ -174,6 +174,12 @@ func (s *Server) OpenLiveContent(id string) (*File, *os.File, error) {
 	return file, blob, nil
 }
 
+// LinkContent gives a live file's bytes a read-only name at destination, at no
+// cost in space on the same disk (Store.LinkContent).
+func (s *Server) LinkContent(file *File, destination string) error {
+	return s.store.LinkContent(file, destination)
+}
+
 // ListFiles is the files filter names, as GET /files lists them. A limit
 // outside 1 to the most a page holds is a *Refusal.
 func (s *Server) ListFiles(filter Filter) ([]*File, error) {

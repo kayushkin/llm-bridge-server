@@ -74,7 +74,7 @@ func ConversationArchiveDirectory() string {
 	return filepath.Join(homeDirectory(), ".llm-bridge", "conversation-archive")
 }
 
-// SessionFilesDirectory is where files shared into sessions are copied for
+// SessionFilesDirectory is where files shared into sessions are linked for
 // their agents to read.
 func SessionFilesDirectory() string {
 	return filepath.Join(homeDirectory(), ".llm-bridge", "session-files")

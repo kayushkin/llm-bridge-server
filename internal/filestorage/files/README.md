@@ -17,6 +17,13 @@ service for this thing of its own (`owner_service`, `owner_ref`). Ids are
 `file_000001`. The bytes are on disk under `blobs/`, named by their SHA-256, so
 identical uploads share one blob; the row is what has an owner and a lifetime.
 
+**A program that reads files by path gets a hard link, never a copy**
+(`Store.LinkContent`): session files use it, so a file shared into a chat takes
+its space once. Linking makes the blob read-only, because writing through the
+other name would change the bytes under their hash. A purge removes the blob's
+own name; the bytes stay until the last link goes. When the two folders are on
+different disks the caller gets a read-only copy instead.
+
 **An id is given out once.** Ids come from a counter, not from the highest row:
 a purge removes the row, and the next upload would otherwise be handed the
 purged file's id — so a reference to the old file, left in any other store,

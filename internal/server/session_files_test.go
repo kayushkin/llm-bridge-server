@@ -47,12 +47,21 @@ func (fake *fakeFileStore) CurrentLimits() files.Limits {
 func (fake *fakeFileStore) Accept(content io.Reader, _ int64, contentType string, file files.NewFile) (*files.File, error) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	body, _ := io.ReadAll(content)
+	body, err := io.ReadAll(content)
+	if err != nil {
+		return nil, err
+	}
 	id := "file_00000" + string(rune('1'+len(fake.uploads)))
 	fake.uploads[id] = body
 	fake.contentTypes[id] = contentType
 	fake.ownerRefs[id] = file.OwnerRef
 	return &files.File{ID: id, Filename: file.Filename, SizeBytes: int64(len(body)), ContentType: contentType}, nil
+}
+
+func (fake *fakeFileStore) LinkContent(file *files.File, destination string) error {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	return os.WriteFile(destination, fake.uploads[file.ID], 0o400)
 }
 
 func (fake *fakeFileStore) ServeContentOf(w http.ResponseWriter, _ *http.Request, id, inline string) {
@@ -128,8 +137,8 @@ func TestTheUserSharesAFileIntoASession(t *testing.T) {
 	if onDisk, err := os.ReadFile(shared.Path); err != nil || string(onDisk) != "PNGBYTES" {
 		t.Errorf("agent copy = %q, %v", onDisk, err)
 	}
-	if leftovers, _ := filepath.Glob(filepath.Join(sessionFilesDir, "br_files", ".incoming-*")); len(leftovers) != 0 {
-		t.Errorf("spool files left behind: %v", leftovers)
+	if inSession, _ := os.ReadDir(filepath.Join(sessionFilesDir, "br_files")); len(inSession) != 1 {
+		t.Errorf("the session's directory holds %v, want the file's folder alone", inSession)
 	}
 
 	listed, err := st.ListSessionFiles("br_files")

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
@@ -245,6 +246,46 @@ func (s *Store) OpenContent(file *File) (*os.File, error) {
 		return nil, fmt.Errorf("file %s names blob %s, which cannot be opened: %w", file.ID, file.SHA256, err)
 	}
 	return content, nil
+}
+
+// LinkContent gives a live file's bytes a second name at destination, for a
+// program that reads files by path: a hard link, so the bytes take no more
+// space. Both names are made read-only, since writing through either would
+// change the stored bytes under their hash. On another disk, where no link can
+// reach, destination is a read-only copy.
+func (s *Store) LinkContent(file *File, destination string) error {
+	blob := s.blobPath(file.SHA256)
+	if err := os.Chmod(blob, readOnlyFileMode); err != nil {
+		return fmt.Errorf("make the bytes of %s read-only: %w", file.ID, err)
+	}
+	err := os.Link(blob, destination)
+	if errors.Is(err, syscall.EXDEV) {
+		return s.copyContent(file, destination)
+	}
+	if err != nil {
+		return fmt.Errorf("link the bytes of %s: %w", file.ID, err)
+	}
+	return nil
+}
+
+// readOnlyFileMode is the mode of bytes reachable under more than one name.
+const readOnlyFileMode = 0o400
+
+func (s *Store) copyContent(file *File, destination string) error {
+	content, err := s.OpenContent(file)
+	if err != nil {
+		return err
+	}
+	defer content.Close()
+	copied, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, readOnlyFileMode)
+	if err != nil {
+		return fmt.Errorf("copy the bytes of %s: %w", file.ID, err)
+	}
+	_, err = io.Copy(copied, content)
+	if err := errors.Join(err, copied.Close()); err != nil {
+		return errors.Join(fmt.Errorf("copy the bytes of %s: %w", file.ID, err), os.Remove(destination))
+	}
+	return nil
 }
 
 // Filter narrows a listing. Empty fields keep everything.

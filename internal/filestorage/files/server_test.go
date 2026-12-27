@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -323,6 +324,61 @@ func TestTheValidatorsRefuseWhatTheAPIRefused(t *testing.T) {
 
 // A purged file's id must never be given to another file: a reference to the
 // old one, left in any other store, would then open somebody else's upload.
+func TestALinkedFileIsTheStoredBytesUnderAnotherNameAndCannotBeWritten(t *testing.T) {
+	f := newFixture(t, nil)
+	stored := f.upload(t, "shared.txt", "text/plain", []byte("one copy of these bytes"))
+	linked := filepath.Join(t.TempDir(), "shared.txt")
+	if err := f.store.LinkContent(&stored, linked); err != nil {
+		t.Fatal(err)
+	}
+	blobInfo, err := os.Stat(f.store.blobPath(stored.SHA256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedInfo, err := os.Stat(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(blobInfo, linkedInfo) {
+		t.Error("the linked file holds a copy of the bytes, not the stored bytes")
+	}
+	if mode := linkedInfo.Mode().Perm(); mode != readOnlyFileMode {
+		t.Errorf("the linked file's mode is %o, want %o", mode, readOnlyFileMode)
+	}
+	if err := f.store.LinkContent(&stored, linked); err == nil {
+		t.Error("linking over a file that exists succeeded")
+	}
+
+	// The same bytes sent again keep the one blob, so the link stays a link.
+	f.upload(t, "again.txt", "text/plain", []byte("one copy of these bytes"))
+	if afterSecond, err := os.Stat(f.store.blobPath(stored.SHA256)); err != nil || !os.SameFile(afterSecond, linkedInfo) {
+		t.Errorf("a second upload of the same bytes replaced the blob (%v)", err)
+	}
+	// Purging the file takes its row and its blob, and leaves the agent's name.
+	if err := f.store.Purge(stored.ID); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(linked); err != nil || string(body) != "one copy of these bytes" {
+		t.Errorf("after a purge the linked file reads %q, %v", body, err)
+	}
+}
+
+func TestACopiedFileIsReadOnlyAndWhole(t *testing.T) {
+	f := newFixture(t, nil)
+	stored := f.upload(t, "shared.txt", "text/plain", []byte("bytes on another disk"))
+	copied := filepath.Join(t.TempDir(), "shared.txt")
+	if err := f.store.copyContent(&stored, copied); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(copied)
+	if err != nil || info.Mode().Perm() != readOnlyFileMode {
+		t.Fatalf("the copy's mode is %v, %v", info, err)
+	}
+	if body, err := os.ReadFile(copied); err != nil || string(body) != "bytes on another disk" {
+		t.Errorf("the copy reads %q, %v", body, err)
+	}
+}
+
 func TestAPurgedFilesIdIsNeverGivenOutAgain(t *testing.T) {
 	f := newFixture(t, nil)
 	first := f.upload(t, "theirs.txt", "text/plain", []byte("the first person's file"))

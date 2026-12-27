@@ -3,7 +3,7 @@ package sessionfiles
 // Files shared into a session, by the user or by the session's own agent.
 //
 // file-store keeps the bytes. This server keeps which session a file belongs to
-// (the session_files table), copies the bytes to a directory the agent can read
+// (the session_files table), links the bytes into a directory the agent can read
 // them from, and records the share as a session_file event, so every client
 // draws it at the point in the conversation it happened.
 
@@ -90,8 +90,8 @@ func (s *Service) HandleShareSessionFile(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	// Refused before the bytes are spooled, not after: file-store would refuse
-	// an oversized file anyway, but only once it had been written to disk here.
+	// The body is held to file-store's limit as it is read, so an oversized
+	// upload is cut off rather than read to its end.
 	limits := s.FileStore().CurrentLimits()
 
 	record, failure := s.ShareFileIntoSession(session, http.MaxBytesReader(w, r.Body, limits.MaximumFileBytes), limits.MaximumFileBytes, mediaType, filename, sharedBy, sender, origin)
@@ -158,7 +158,7 @@ func sourcePathProblem(sourcePath string) string {
 	return ""
 }
 
-// ShareFileIntoSession stores content in file-store, copies it to the
+// ShareFileIntoSession stores content in file-store, links it into the
 // session's directory for the agent, records it and its origin in
 // session_files and writes the session_file event that puts it in the
 // conversation. content must already be held to maximumFileBytes, which is
@@ -172,37 +172,16 @@ func (s *Service) ShareFileIntoSession(session *store.Session, content io.Reader
 		return failed(http.StatusBadRequest, "invalid_session_id", err.Error())
 	}
 
-	// Spooled to the session's directory first, because the same bytes go to
-	// two places — file-store and the agent's copy — and a request body can be
-	// read once.
-	if err := os.MkdirAll(sessionDirectory, 0o700); err != nil {
-		return failed(http.StatusInternalServerError, "session_files_directory", err.Error())
-	}
-	spool, err := os.CreateTemp(sessionDirectory, ".incoming-*")
-	if err != nil {
-		return failed(http.StatusInternalServerError, "session_files_directory", err.Error())
-	}
-	spoolPath := spool.Name()
-	keepSpool := false
-	defer func() {
-		spool.Close()
-		if !keepSpool {
-			os.Remove(spoolPath)
-		}
-	}()
-	sizeBytes, err := io.Copy(spool, content)
-	if err != nil {
+	upload := &readErrorKeeper{reader: content}
+	stored, err := s.FileStore().Accept(upload, -1, mediaType, files.NewFile{Filename: filename, OwnerService: SessionFileOwnerService, OwnerRef: session.SessionID})
+	if upload.err != nil {
 		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if errors.As(upload.err, &tooLarge) {
 			return failed(http.StatusRequestEntityTooLarge, "file_too_large",
 				fmt.Sprintf("a session file may be at most %d bytes (file-store's maximum_file_bytes)", maximumFileBytes))
 		}
-		return failed(http.StatusBadRequest, "upload_interrupted", err.Error())
+		return failed(http.StatusBadRequest, "upload_interrupted", upload.err.Error())
 	}
-	if _, err := spool.Seek(0, io.SeekStart); err != nil {
-		return failed(http.StatusInternalServerError, "session_files_directory", err.Error())
-	}
-	stored, err := s.FileStore().Accept(spool, sizeBytes, mediaType, files.NewFile{Filename: filename, OwnerService: SessionFileOwnerService, OwnerRef: session.SessionID})
 	if err != nil {
 		return store.SessionFile{}, &SessionFileShareFailure{FileStoreError: err}
 	}
@@ -214,10 +193,9 @@ func (s *Service) ShareFileIntoSession(session *store.Session, content io.Reader
 		return failed(http.StatusInternalServerError, "session_files_directory", err.Error())
 	}
 	agentPath := filepath.Join(fileDirectory, filename)
-	if err := os.Rename(spoolPath, agentPath); err != nil {
+	if err := s.FileStore().LinkContent(stored, agentPath); err != nil {
 		return failed(http.StatusInternalServerError, "session_files_directory", err.Error())
 	}
-	keepSpool = true
 
 	record := store.SessionFile{
 		FileID:     stored.ID,
@@ -248,6 +226,21 @@ func (s *Service) ShareFileIntoSession(session *store.Session, content io.Reader
 			"%s is stored and listed at GET /sessions/%s/files, but its session_file event was not written: %v", record.FileID, session.SessionID, err))
 	}
 	return record, nil
+}
+
+// readErrorKeeper reads from reader and keeps the error that ended it early,
+// which tells an upload that broke off from file-store failing to keep it.
+type readErrorKeeper struct {
+	reader io.Reader
+	err    error
+}
+
+func (keeper *readErrorKeeper) Read(buffer []byte) (int, error) {
+	n, err := keeper.reader.Read(buffer)
+	if err != nil && !errors.Is(err, io.EOF) {
+		keeper.err = err
+	}
+	return n, err
 }
 
 // HandleListSessionFiles is GET /sessions/{id}/files: every file shared into
@@ -305,7 +298,7 @@ func (s *Service) HandleSessionFileContent(w http.ResponseWriter, r *http.Reques
 	s.FileStore().ServeContentOf(w, served, file.FileID, inline)
 }
 
-// sessionFilesDirectoryOf is where one session's files are copied. A session
+// sessionFilesDirectoryOf is where one session's files are linked. A session
 // id is escaped to one path segment, and one that escapes to "." or ".." is
 // refused rather than allowed to name the parent directory.
 func (s *Service) sessionFilesDirectoryOf(sessionID string) (string, error) {
@@ -353,11 +346,13 @@ const SessionFileOwnerService = "llm-bridge-server"
 // process (*files.Server), or a fake in a test. file-store owns the bytes;
 // this server owns which session a file belongs to and who may reach it.
 type SessionFileStore interface {
-	// CurrentLimits is the largest file file-store takes, so an upload is
-	// refused before its bytes are spooled to disk rather than after.
+	// CurrentLimits is the largest file file-store takes, which an upload is
+	// held to as it is read.
 	CurrentLimits() files.Limits
 	// Accept keeps a file, or refuses it with a *files.Refusal.
 	Accept(content io.Reader, declaredLength int64, contentType string, file files.NewFile) (*files.File, error)
+	// LinkContent gives a kept file's bytes a read-only name at destination.
+	LinkContent(file *files.File, destination string) error
 	// ServeContentOf answers r with a file's bytes and file-store's headers,
 	// or its refusal.
 	ServeContentOf(w http.ResponseWriter, r *http.Request, id, inline string)
