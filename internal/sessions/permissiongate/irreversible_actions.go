@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/irreversibleactions"
+	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/prehookanswers"
@@ -173,6 +174,7 @@ func gitWorktrees(directory string) ([]string, error) {
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	command := exec.CommandContext(ctx, "git", "-C", directory, "worktree", "list", "--porcelain")
+	command.Env = childprocessenv.EnvironmentWithoutServerSecrets()
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
 		if strings.Contains(stderr.String(), "not a git repository") {
