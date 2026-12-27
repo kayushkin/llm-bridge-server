@@ -1,16 +1,19 @@
-// llm-bridge-memory-guard keeps a Windows machine usable while agents in WSL
+// llm-bridge-desktop-guard keeps a Windows machine usable while agents in WSL
 // start Windows programs on it. .wslconfig limits what Linux may use, but a
 // Windows program started from WSL runs outside that limit: one test program
 // reserved 41 GB on a 32 GB machine and the owner's own programs crashed.
 //
-//	llm-bridge-memory-guard [-maximum-percent 90]
-//	llm-bridge-memory-guard -version
+//	llm-bridge-desktop-guard [-maximum-percent 90]
+//	llm-bridge-desktop-guard -version
 //
 // When more than that share of the machine's memory is in use, or of what
 // Windows can give out (memory plus page file), it stops the largest program
 // that was started from WSL's background services, and prints which and why.
 // The program ends with exit code 137. It never stops anything else: not what
 // the owner started from the desktop or from a WSL terminal, and not WSL.
+//
+// The same programs run below normal priority, so whatever the owner is using
+// gets the processor first. When nothing else wants it they lose nothing.
 //
 // Every such program is a descendant of a wslhost.exe, so the guard puts each
 // wslhost.exe in a job object, which Windows then extends to all it starts from
@@ -69,7 +72,8 @@ func main() {
 
 // guard runs until something fails, and returns what did.
 func guard(limit *limiter) error {
-	// It has to run when nothing else gets a turn.
+	// It has to run when nothing else gets a turn, and was itself started from
+	// WSL, so without this it would run below normal too.
 	if err := windows.SetPriorityClass(windows.CurrentProcess(), windows.HIGH_PRIORITY_CLASS); err != nil {
 		return fmt.Errorf("raise the guard's priority: %w", err)
 	}
@@ -153,7 +157,8 @@ func (jobs wslHostJobs) follow() error {
 }
 
 func (jobs wslHostJobs) followHost(processID uint32) error {
-	host, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, processID)
+	host, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|
+		windows.PROCESS_SET_INFORMATION|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, processID)
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return nil // it has ended since the list was made
 	}
@@ -164,6 +169,11 @@ func (jobs wslHostJobs) followHost(processID uint32) error {
 	followed, err := jobs.contain(host)
 	if err != nil || followed {
 		return err
+	}
+	// Windows gives a program the priority of the one that starts it when that
+	// is below normal, so this reaches all the host starts from now on.
+	if err := windows.SetPriorityClass(host, windows.BELOW_NORMAL_PRIORITY_CLASS); err != nil {
+		return fmt.Errorf("lower its priority: %w", err)
 	}
 	job, err := newJob()
 	if err != nil {

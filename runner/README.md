@@ -49,16 +49,21 @@ The runner keeps itself current. Before each connection it asks the bridge for i
 
 On WSL the runner installs `llm-bridge-computer-use.exe`, the Windows build, under `%LOCALAPPDATA%\llm-bridge`, keeps it current, and reports it to the bridge. The bridge hands it to a Claude Code session that asks (`harness_config.computer_use: true`) only when the machine's owner has switched computer use on (`PUT /machines/{id}/computer-use {"allowed": true}`). Claude Code in WSL starts it through interop, and it drives the desktop of the Windows session WSL runs in; it cannot act on a locked screen or on administrator prompts.
 
-## Memory guard on a Windows machine
+## Desktop guard on a Windows machine
 
-`.wslconfig` limits what Linux may use, but a Windows program that an agent starts from WSL runs outside that limit, and the two together can use up the machine: a test program once reserved 41 GB on a 32 GB PC, and the owner's own programs crashed. `cmd/llm-bridge-memory-guard` watches Windows' memory. When over 90% of it is in use for 10 seconds, or programs have reserved over 90% of what Windows can give out, it stops the largest program started from WSL's background services, which ends with exit code 137. It never stops what the owner started, and it does not follow a program that was already running when the guard started. Install it from WSL, from a clone of this repo:
+`.wslconfig` limits what Linux may use, but a Windows program that an agent starts from WSL runs outside that limit, and the two together can use up the machine: a test program once reserved 41 GB on a 32 GB PC, and the owner's own programs crashed. `cmd/llm-bridge-desktop-guard` keeps the machine usable for its owner:
+
+- **Memory:** when over 90% of it is in use for 10 seconds, or programs have reserved over 90% of what Windows can give out, it stops the largest program started from WSL's background services, which ends with exit code 137.
+- **Processor:** programs started from there run below normal priority, so the owner's get their turn first.
+
+It never touches what the owner started, and it does not follow a program that was already running when the guard started. Install it from WSL, from a clone of this repo:
 
 ```bash
-runner/cmd/llm-bridge-memory-guard/install.sh      # or: install.sh 85
-journalctl --user -u llm-bridge-memory-guard       # what it stopped, and why
+runner/cmd/llm-bridge-desktop-guard/install.sh      # or: install.sh 85
+journalctl --user -u llm-bridge-desktop-guard       # what it stopped, and why
 ```
 
-It only helps beside a `memory=` in `.wslconfig` that leaves Windows and the owner's programs their share: it cannot stop anything inside Linux.
+It can do nothing about programs inside Linux. Leave Windows its share there with `memory=` and `processors=` in `.wslconfig`, or, without restarting WSL, with `CPUAffinity=` in a drop-in for `llm-bridge-runner.service` and a `MemoryMax=` on the user's `app.slice`.
 
 ## Mint a passphrase (server side)
 

@@ -102,7 +102,7 @@ At start `syncPromptHarnessDeliveries` (`internal/sessions/prompt_context.go`) r
 
 Every runner sends a reading of its machine once a minute (`machine_stats` frame; llm-bridge's `machinestats` reads it, and in WSL reads Windows through one PowerShell call), and the server reads its own machine on the same beat for every machine whose transport is `local` (`internal/machines/machineroutes/machine_stats.go`). Readings go to table `machine_stats_samples` (`internal/store/machine_stats_samples.go`), filed under the machine the runner's token belongs to, kept 30 days and pruned hourly. `GET /machines/stats` answers each machine with its newest reading and, for a runner, whether it is connected; `GET /machines/{id}/stats/history?since=&until=&step_seconds=` groups readings into steps (at least 60 s, at most 5000 points) with the CPU mean and peak per step. Both are operator routes and answer errors as JSON, because bridge-ui's Machines page reads a plain-text 404 as a server built before these routes. healthcheck alerts on them.
 
-**Limiting memory on a Windows runner machine**: `runner/cmd/llm-bridge-memory-guard` stops the largest Windows program started from WSL when the machine passes 90% memory. It is installed by hand, with its own `install.sh`, not by the runner; `runner/README.md` says when to use it.
+**Keeping a Windows runner machine usable for its owner**: `runner/cmd/llm-bridge-desktop-guard` stops the largest Windows program started from WSL when the machine passes 90% memory, and runs all such programs below normal priority. It is installed by hand, with its own `install.sh`, not by the runner; `runner/README.md` says when to use it.
 
 ## Repository copies on each machine
 
