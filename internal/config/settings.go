@@ -487,7 +487,7 @@ func (c *Config) StoredSettingSeeds() map[string]string {
 	if patterns := strings.Join(c.IrreversibleActionsSecretPaths, ","); patterns != "" {
 		seeds[SettingIrreversibleActionsSecretPaths] = patterns
 	}
-	if directories := strings.Join(c.IrreversibleActionsDisposable, ","); directories != DefaultIrreversibleActionsDisposable {
+	if directories := strings.Join(c.IrreversibleActionsDisposable, ","); directories != "" && directories != DefaultIrreversibleActionsDisposable {
 		seeds[SettingIrreversibleActionsDisposable] = directories
 	}
 	if tools := strings.Join(c.IrreversibleActionsMessageTools, ","); tools != "" {

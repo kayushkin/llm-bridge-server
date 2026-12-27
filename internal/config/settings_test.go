@@ -198,3 +198,19 @@ func TestEveryEnvironmentVariableTheServerReadsIsDeclared(t *testing.T) {
 		}
 	}
 }
+
+// A Config that names no disposable folders leaves the setting at its declared
+// default. Storing an empty list instead would count /tmp as outside every
+// working tree once record mode is on.
+func TestIrreversibleActionsDisposableIsSeededOnlyWhenNamed(t *testing.T) {
+	if value, seeded := (&Config{}).StoredSettingSeeds()[SettingIrreversibleActionsDisposable]; seeded {
+		t.Errorf("a Config naming no disposable folders seeds %q", value)
+	}
+	defaults := strings.Split(DefaultIrreversibleActionsDisposable, ",")
+	if value, seeded := (&Config{IrreversibleActionsDisposable: defaults}).StoredSettingSeeds()[SettingIrreversibleActionsDisposable]; seeded {
+		t.Errorf("the declared default is seeded as %q, so a later change to the default would not reach this server", value)
+	}
+	if value := (&Config{IrreversibleActionsDisposable: []string{"/scratch"}}).StoredSettingSeeds()[SettingIrreversibleActionsDisposable]; value != "/scratch" {
+		t.Errorf("seed = %q, want /scratch", value)
+	}
+}
