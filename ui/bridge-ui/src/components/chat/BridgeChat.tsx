@@ -51,6 +51,7 @@ import {
 import QuestionTray, { type ComposerAnswering } from './QuestionTray'
 import SessionStatusLine, { useStatusSlotContent } from './SessionStatusLine'
 import BudgetBanner from './BudgetBanner'
+import { UsageLimitCard } from './SessionHandoff'
 import SessionHeader from './SessionHeader'
 import { useNewSessionTarget, type NewSessionTarget } from './useNewSessionTarget'
 import { useGitRepos } from './useGitRepos'
@@ -1020,6 +1021,7 @@ export function ThreadPane({
         <div className="bc-terminal-unavailable" role="note">Terminal: {terminalUnavailableBecause}</div>
       )}
       <BudgetBanner sessionId={id} />
+      <UsageLimitCard controls={controls} />
       <GoalRunStrip sessionId={id} />
       {/* Portaled into the sheet on a phone, and rendered NOWHERE else — on a desktop these
           same controls are on the top bar, which is the whole point of the merge. Rendering

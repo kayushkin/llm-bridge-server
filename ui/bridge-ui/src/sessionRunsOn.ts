@@ -5,12 +5,11 @@
 // `instance_id`, so the card already knows where each agent ran. This is the
 // lookup that puts it on screen.
 //
-// The answer is cached for the life of the page, per base path and session id,
-// and that is safe for one reason: the server binds a session to its instance
-// when it creates the session (`resolveInstance` in llm-bridge-server's
-// sessions.go) and never moves it. The session's state and activity change, and
-// are not cached here — `CardTiming` reads those live. A failed lookup is
-// dropped from the cache so the next render asks again.
+// The answer is kept for a minute, per base path and session id, so a board
+// that draws the same session on several cards asks once. No longer than that,
+// because a session can be handed off to another instance at any time. The
+// session's state and activity are not cached here: `CardTiming` reads those
+// live. A failed lookup is dropped at once, so the next render asks again.
 
 import { useEffect, useState } from 'react'
 import { useBridgeConfig } from './context'
@@ -24,12 +23,14 @@ export interface SessionRunsOn {
   harness: string
 }
 
-const runsOnBySession = new Map<string, Promise<SessionRunsOn>>()
+const KEPT_FOR_MILLISECONDS = 60_000
+
+const runsOnBySession = new Map<string, { lookup: Promise<SessionRunsOn>; askedAt: number }>()
 
 export function fetchSessionRunsOn(fetchFn: FetchFn, basePath: string, sessionID: string): Promise<SessionRunsOn> {
   const key = `${basePath}\n${sessionID}`
   const cached = runsOnBySession.get(key)
-  if (cached) return cached
+  if (cached && Date.now() - cached.askedAt < KEPT_FOR_MILLISECONDS) return cached.lookup
   const lookup = fetchFn(`${basePath}/sessions/${encodeURIComponent(sessionID)}`).then(async res => {
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const session = await res.json() as { instance_id?: unknown; harness?: unknown }
@@ -42,8 +43,9 @@ export function fetchSessionRunsOn(fetchFn: FetchFn, basePath: string, sessionID
       harness: typeof session.harness === 'string' ? session.harness : '',
     }
   })
-  runsOnBySession.set(key, lookup)
-  lookup.catch(() => { runsOnBySession.delete(key) })
+  const asked = { lookup, askedAt: Date.now() }
+  runsOnBySession.set(key, asked)
+  lookup.catch(() => { if (runsOnBySession.get(key) === asked) runsOnBySession.delete(key) })
   return lookup
 }
 

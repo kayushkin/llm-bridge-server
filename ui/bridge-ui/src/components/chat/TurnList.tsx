@@ -47,7 +47,10 @@ import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { SessionActionEntry, SessionActionsContext } from './SessionActions'
 import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
-import { adjacentNarrationGroups, placeUserAttachments, transcriptRows, type RenderItem, type SpanSegment } from '../../transcriptRows'
+import { adjacentNarrationGroups, harnessOfSpans, placeUserAttachments, transcriptRows, type RenderItem, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
+import { isRunChangeSubtype, runChangeNotice } from '../../sessionHandoff'
+import { useRunsOnNames } from '../../useRunsOnNames'
+import { tooltip } from '../../tooltip'
 
 // react-markdown types `components` over intrinsic elements only; `ref-chip` is the
 // custom hast element remarkRefChips emits, so we cast the map like bridge-ui does.
@@ -336,10 +339,11 @@ export default function TurnList({
   // reads — falling through to the raw harness id, then a generic "assistant" only when
   // the session reports no harness at all.
   const { harnessMap } = useBridgeHarnesses()
-  const agentName =
-    (summary?.harness ? harnessMap.get(summary.harness)?.label : undefined) ||
-    summary?.harness ||
-    'assistant'
+  const agentNameOf = useCallback(
+    (harness: string | undefined) => (harness ? harnessMap.get(harness)?.label : undefined) || harness || 'assistant',
+    [harnessMap],
+  )
+  const agentName = agentNameOf(summary?.harness)
 
   // SOURCES BADGE (Turns view). Raw asks chat-core's `sourcesFor` per entry, which
   // re-annotates the whole model on every call — affordable there because Raw is the
@@ -598,6 +602,8 @@ export default function TurnList({
       //
       // Which items are rows, and each row's key, is `transcriptRows`' rule
       // (src/transcriptRows.ts), where it has a test: no two rows may share a key.
+      // Another harness may have written the replies before a handoff.
+      const harnesses = harnessOfSpans(rows)
       const out: React.ReactNode[] = rows.map((row) => {
         if (row.kind === 'user') {
           return (
@@ -611,12 +617,13 @@ export default function TurnList({
           )
         }
         if (row.kind === 'file') return <UserFileRow key={row.key} item={row.item} />
+        if (row.kind === 'runChange') return <RunChangeRow key={row.key} item={row.item} onActivateSessionRef={onActivateSessionRef} />
         return (
           <SpanRow
             key={row.key}
             rowKey={row.key}
             segments={row.segments}
-            agentName={agentName}
+            agentName={harnesses.has(row.key) ? agentNameOf(harnesses.get(row.key)) : agentName}
             streaming={row.streaming}
             markdown={markdown}
             sourceNamesForEntries={sourceNamesForEntries}
@@ -637,6 +644,7 @@ export default function TurnList({
       view,
       markdown,
       agentName,
+      agentNameOf,
       visibleEntryIds,
       sourcesFor,
       sourceNamesForEntries,
@@ -1040,6 +1048,10 @@ export function buildTurnItems(
       out.push({ kind: 'conversationRestored', key: id, ts: e.ts, text: e.text ?? '' })
       continue
     }
+    if (e.kind === 'system' && isRunChangeSubtype(e.subtype)) {
+      out.push({ kind: 'runChange', key: id, ts: e.ts, subtype: e.subtype, change: e.runChange, text: e.text ?? '' })
+      continue
+    }
     // A message the server held while it waited to restart: it stands where
     // the person sent it until it is sent (then its own user_message is the
     // row), or with the reason it was not.
@@ -1246,6 +1258,15 @@ const TurnItem = memo(function TurnItem({
         if (entry.kind === 'system' && entry.subtype === CONVERSATION_RESTORED_SUBTYPE) {
           return <ConversationRestoredNotice key={id} ts={entry.ts} text={entry.text ?? ''} />
         }
+        if (entry.kind === 'system' && isRunChangeSubtype(entry.subtype)) {
+          return (
+            <RunChangeLine
+              key={id}
+              item={{ kind: 'runChange', key: id, ts: entry.ts, subtype: entry.subtype, change: entry.runChange, text: entry.text ?? '' }}
+              onActivateSessionRef={onActivateSessionRef}
+            />
+          )
+        }
         // Raw is the full audit surface: every entry, its source+eventId meta, its usage,
         // and (for multi-source entries) a reveal of each source copy.
         const sources = sourcesFor(id)
@@ -1330,6 +1351,41 @@ function ConversationRestoredNotice({ ts, text }: { ts: string; text: string }) 
         <span className="bc-turns-marker-line" aria-hidden />
       </div>
       <p className="bc-turns-restored-text">{text}</p>
+    </div>
+  )
+}
+
+/** What the chat runs on changed, or it was forked: `Handoff → CC@opus-4.6 on laptop`,
+ *  `Model → CC@opus-4.6`, `Forked to CC@opus-4.6` with the new session's chip. What it
+ *  ran on before, and why it changed, is on the line's tooltip. */
+function RunChangeLine({ item, onActivateSessionRef }: { item: RunChangeItem; onActivateSessionRef: (kind: string, refId: string) => void }) {
+  const notice = runChangeNotice(item, useRunsOnNames())
+  return (
+    <div className="bc-turns-run-change" role="note" data-subtype={item.subtype}>
+      <div className={`bc-turns-marker bc-turns-marker-run-change${notice.failed ? ' bc-turns-marker-run-change-failed' : ''}`}>
+        <span className="bc-turns-marker-line" aria-hidden />
+        <span className="bc-turns-run-change-what">
+          <span className="bc-turns-marker-text" {...tooltip(notice.detail)}>{notice.text}</span>
+          {notice.forkedSessionId && <RefChip kind="session" refId={notice.forkedSessionId} onActivate={onActivateSessionRef} />}
+        </span>
+        <span className="bc-turns-marker-ts">{formatHMS(item.ts)}</span>
+        <span className="bc-turns-marker-line" aria-hidden />
+      </div>
+      {notice.failed && <p className="bc-turns-restored-text">{notice.detail}</p>}
+    </div>
+  )
+}
+
+/** A run change between two replies, as a row of the transcript. */
+function RunChangeRow({ item, onActivateSessionRef, latest = false }: {
+  item: RunChangeItem
+  onActivateSessionRef: (kind: string, refId: string) => void
+  latest?: boolean
+}) {
+  const arriving = useArrivingRow(item.key, latest)
+  return (
+    <div className={styles.vrow} {...rowMarks(latest, arriving)}>
+      <RunChangeLine item={item} onActivateSessionRef={onActivateSessionRef} />
     </div>
   )
 }
@@ -1699,6 +1755,7 @@ function SegmentContent({
       {groupSharedImages(segment.items).map((it) => {
         if (it.kind === 'marker') return <CompactBoundary key={it.key} ts={it.ts} />
         if (it.kind === 'conversationRestored') return <ConversationRestoredNotice key={it.key} ts={it.ts} text={it.text} />
+        if (it.kind === 'runChange') return <RunChangeLine key={it.key} item={it} onActivateSessionRef={onActivateSessionRef} />
         if (it.kind === 'imageGroup') return <SharedImageGrid key={it.key} files={it.files} />
         if (it.kind === 'file') return <SharedFileCard key={it.key} file={it.file} />
         if (it.kind === 'action') return <SessionActionEntry key={it.key} action={it.action} />

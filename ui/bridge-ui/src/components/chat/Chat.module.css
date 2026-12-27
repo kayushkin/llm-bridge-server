@@ -466,6 +466,25 @@
   background: none;
   gap: 5px;
 }
+.handoffWrap { flex: none; }
+.handoffButton {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.handoffButton:hover .headerIdentity { border-color: var(--bc-harness, var(--accent)); }
+.handoffButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The sticker is at the header's left end, so its pop-up opens to the right. */
+.detailsPanel.handoffPopup {
+  left: 0;
+  right: auto;
+  min-width: min(340px, calc(100vw - 16px));
+}
 .headerIdentityRule {
   width: 1px;
   height: 12px;

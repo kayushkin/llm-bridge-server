@@ -1,11 +1,11 @@
 // Where a session runs and why: its placement record, read from
 // `GET /sessions/{id}/placement`.
 //
-// The server writes the record when it creates the session and changes it once
-// at most, for a session placed by its first message, before its harness first
-// starts. So the hook reads it again when the session's instance changes, and,
-// while the record still waits for the first message, when the session's state
-// changes: the move may keep the instance and still rewrite the reason.
+// The server writes the record when it creates the session, and changes it when
+// the session's first message places it and at each handoff. So the hook reads it
+// again when the session's instance changes, and, while the record still waits
+// for the first message, when the session's state changes: that move may keep the
+// instance and still rewrite the reason.
 
 import { useEffect, useState } from 'react'
 import type { SessionPlacement } from '@kayushkin/llm-bridge-types'

@@ -10,7 +10,7 @@
 // `transcriptRows` returns is different from every other, whatever order the entries
 // arrive in.
 
-import type { Entry, SessionAction, SessionFile } from '@kayushkin/chat-core'
+import { SESSION_HANDED_OFF_SUBTYPE, type Entry, type SessionAction, type SessionFile, type SessionRunChange } from '@kayushkin/chat-core'
 import type { BridgeBrief } from './bridgeBrief'
 import { attachmentFooter } from './sessionFileAttachments'
 
@@ -41,6 +41,9 @@ export type RenderItem =
   /** The server put back a conversation the harness no longer had on disk, from its
    *  archive or rebuilt from the session log; `text` says which, and what was lost. */
   | { kind: 'conversationRestored'; key: string; ts: string; text: string }
+  /** What the session runs on changed (a handoff, another model), a handoff failed, or
+   *  the session was forked. `text` is the server's own sentence. */
+  | RunChangeItem
   /** A HIDDEN harness task-notification that opened this turn. Not a user row —
    *  the reader never wrote it — but the span renderer surfaces it as a
    *  formatted, auto-collapsed chip at the seam it explains. */
@@ -67,6 +70,15 @@ export type RenderItem =
        *  sources reported the content actually on screen. */
       entryIds: string[]
     }
+
+export interface RunChangeItem {
+  kind: 'runChange'
+  key: string
+  ts: string
+  subtype: string
+  change?: SessionRunChange
+  text: string
+}
 
 /** One TURN's worth of a span: the hidden notification that opened it (when one
  *  did), and its assistant/marker items in order. */
@@ -123,6 +135,8 @@ export type TranscriptRow =
   | { kind: 'user'; key: string; item: Extract<RenderItem, { kind: 'user' }> }
   /** A file a person shared. */
   | { kind: 'file'; key: string; item: Extract<RenderItem, { kind: 'file' }> }
+  /** What the session runs on changed, or it was forked, between two replies. */
+  | { kind: 'runChange'; key: string; item: RunChangeItem }
   /** The agent's reply, across every turn it ran before a person next wrote. */
   | { kind: 'span'; key: string; segments: SpanSegment[]; streaming: boolean }
 
@@ -185,6 +199,12 @@ export function placeUserAttachments(rows: TranscriptRow[], sessionId: string | 
  *  works does exactly that. The second span a turn begins is keyed
  *  `span:<turn id>:2`, the third `:3`.
  *
+ *  A run change is a row of its own and ends the span, so the replies on its two
+ *  sides are two rows, each under the harness that wrote it (`harnessOfSpans`). One
+ *  that lands while the agent still writes the turn — another model picked mid-turn,
+ *  a fork — stays inside the reply instead. A handoff never does: the server hands a
+ *  session off only between turns.
+ *
  *  A person's message or file is keyed by its entry's id. Every key goes through
  *  `unusedKey`, so an entry listed twice is two rows with two keys, never two rows
  *  with one. */
@@ -219,7 +239,13 @@ export function transcriptRows(turns: readonly TurnItems[], streaming: boolean):
     if (turnIndex === 0 || (opener && opener.kind === 'user')) flushSpan()
 
     let segment: SpanSegment | null = null
-    for (const item of items) {
+    for (const [index, item] of items.entries()) {
+      if (item.kind === 'runChange' && (item.subtype === SESSION_HANDED_OFF_SUBTYPE || !agentWritesOn(items, index))) {
+        flushSpan()
+        segment = null
+        rows.push({ kind: 'runChange', key: unusedKey(item.key), item })
+        continue
+      }
       if (item.kind === 'user') {
         flushSpan()
         segment = null
@@ -249,4 +275,35 @@ export function transcriptRows(turns: readonly TurnItems[], streaming: boolean):
   })
   flushSpan()
   return rows
+}
+
+/** Whether the agent wrote more of this turn after the item at `index`, before a person
+ *  or a notification came next. */
+function agentWritesOn(items: readonly RenderItem[], index: number): boolean {
+  for (const item of items.slice(index + 1)) {
+    if (item.kind === 'assistant') return true
+    if (item.kind === 'user' || item.kind === 'notification') return false
+  }
+  return false
+}
+
+/** The harness that wrote each reply, by the span's key, where a handoff among the rows
+ *  says which: what the session ran on before the next one, and after the last. A span is
+ *  missing when no handoff is loaded, and the session's own harness then wrote it all. */
+export function harnessOfSpans(rows: readonly TranscriptRow[]): Map<string, string> {
+  const harnesses = new Map<string, string>()
+  let spansSinceHandoff: string[] = []
+  let harness: string | undefined
+  for (const row of rows) {
+    if (row.kind === 'span') {
+      spansSinceHandoff.push(row.key)
+      if (harness !== undefined) harnesses.set(row.key, harness)
+      continue
+    }
+    if (row.kind !== 'runChange' || row.item.subtype !== SESSION_HANDED_OFF_SUBTYPE || !row.item.change) continue
+    for (const key of spansSinceHandoff) harnesses.set(key, row.item.change.from.harness)
+    spansSinceHandoff = []
+    harness = row.item.change.to.harness
+  }
+  return harnesses
 }

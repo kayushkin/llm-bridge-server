@@ -50,13 +50,14 @@ import {
 import { SessionUsage } from './SessionUsage'
 import { useSessionWeeklyShare } from '../../sessionWeeklyShare'
 import { HeaderIcon } from './HeaderIcon'
-import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
+import { useCloseOnOutsideOrEscape, useHeightLeftInWindow, usePopupKeptInsideHeader } from './useHeaderPopup'
+import { SessionHandoffPanel } from './SessionHandoff'
 import styles from './Chat.module.css'
 import LensChip from './LensChip'
 import VibeLegendSection from './VibeLegend'
 import { SessionProjectControl } from './SessionProjectControl'
 import { PANE_KEYS, type PaneDrawable, type PaneKey, type PanesHidden } from './panePersistence'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { tooltip } from '../../tooltip'
 import { HERALD_MARK, HERALD_MARK_LABEL, isHeraldSession } from '../../heraldSessions'
 import type { SessionPlacement } from '@kayushkin/llm-bridge-types'
@@ -125,7 +126,9 @@ interface SessionHeaderProps {
  *  The machine keeps its emoji and its reachability dot without its name: the dot is
  *  the only thing on screen that says the host a session is pinned to has gone away.
  *  On a narrow header the emoji goes and the dot stays. The harness keeps its logo,
- *  which is how two otherwise identical sessions are told apart at a glance.
+ *  which is how two otherwise identical sessions are told apart at a glance. The
+ *  sticker is a button: it opens the picker that hands the chat off to another
+ *  machine, harness or model.
  *
  *  ## The phone
  *
@@ -421,10 +424,12 @@ export default function SessionHeader({
       <div className={`bc-header-row ${styles.headerRow} ${styles.sessionHeaderRow}`}>
         <StatusDot state={state} title={stateTitle} />
 
-        <HeaderIdentity
-          harness={summary.harness ? { name: summary.harness, info: harnessInfo, basePath } : undefined}
-          machine={machine ? { machine, reachable: machineReachable, placement } : undefined}
-        />
+        <HandoffControl key={id} controls={controls} offered={settings.acceptsChanges}>
+          <HeaderIdentity
+            harness={summary.harness ? { name: summary.harness, info: harnessInfo, basePath } : undefined}
+            machine={machine ? { machine, reachable: machineReachable, placement } : undefined}
+          />
+        </HandoffControl>
 
         <SessionProjectControl session={summary} placement="row" />
 
@@ -619,6 +624,40 @@ export default function SessionHeader({
         <SystemPromptModal info={toBridgeSessionInfo(info)} onClose={() => setPromptOpen(false)} />
       )}
     </div>
+  )
+}
+
+/** The harness and machine sticker as the button that hands the chat off: it says what the
+ *  chat runs on, so it is where that is changed. The sticker alone where the session
+ *  takes no changes. Keyed by session, so the pop-up never follows the reader into
+ *  another chat. */
+function HandoffControl({ controls, offered, children }: { controls: SessionControls; offered: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  useCloseOnOutsideOrEscape(wrapRef, open, () => setOpen(false))
+  const heightLeft = useHeightLeftInWindow(panelRef, open)
+  const shiftLeft = usePopupKeptInsideHeader(panelRef, open)
+  if (!offered) return <>{children}</>
+  const label = 'Hand off to another machine, harness or model'
+  return (
+    <span className={`bc-details-wrap ${styles.handoffWrap}`} ref={wrapRef}>
+      <button type="button" className={`bc-header-handoff ${styles.handoffButton}`} onClick={() => setOpen(shown => !shown)}
+        aria-expanded={open} aria-haspopup="dialog" aria-label={label}>
+        {children}
+      </button>
+      {open && (
+        <div
+          className={`bc-header-popup ${styles.detailsPanel} ${styles.handoffPopup}`}
+          role="dialog"
+          aria-label={label}
+          ref={panelRef}
+          style={{ maxHeight: heightLeft, transform: shiftLeft !== 0 ? `translateX(${shiftLeft}px)` : undefined }}
+        >
+          <SessionHandoffPanel controls={controls} onDone={() => setOpen(false)} />
+        </div>
+      )}
+    </span>
   )
 }
 

@@ -755,6 +755,15 @@
 .bc-turns-marker-compact .bc-turns-marker-line { background: color-mix(in srgb, #a78bfa 30%, var(--border)); }
 .bc-turns-marker-restored .bc-turns-marker-text { color: oklch(from #38bdf8 min(l, var(--colored-text-lightness, 1)) c h); }
 .bc-turns-marker-restored .bc-turns-marker-line { background: color-mix(in srgb, #38bdf8 30%, var(--border)); }
+/* What the chat runs on changed, or it was forked. Its names are written as they are
+   (`CC@opus-4.6`), not in capitals, and the line wraps on a phone rather than run off it. */
+.bc-turns-marker-run-change { text-transform: none; letter-spacing: normal; font-size: 0.8em; padding: 6px 4px; }
+.bc-turns-marker-run-change .bc-turns-marker-line { min-width: 12px; background: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.bc-turns-marker-run-change .bc-turns-marker-text { white-space: normal; overflow-wrap: anywhere; text-align: center; color: var(--text); }
+.bc-turns-marker-run-change-failed .bc-turns-marker-text { color: var(--error); }
+/* What happened and, for a fork, the chip of its chat, which on a phone goes on a line of
+   its own rather than break where the text ends. */
+.bc-turns-run-change-what { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 8px; min-width: 0; }
 .bc-turns-restored-text { margin: 0 4px 6px; font-size: 0.8em; color: var(--text-muted); text-align: center; }
 /* Live indicator pinned at the bottom of the turns list while a compaction is
    in flight. Reuses the violet squishing-bar motif from the status dot. */
@@ -5362,6 +5371,47 @@
 .bc-cost-ceiling-editor-prefix { color: var(--text-muted); }
 .bc-cost-ceiling-editor .bc-budget-banner-input { width: 90px; }
 .bc-cost-ceiling-editor .bc-budget-banner-hint { padding-bottom: 0; }
+
+/* The handoff picker (SessionHandoffPanel): one line per machine with how loaded it is,
+   and a button for each harness the chat could run on there. */
+.bc-handoff { display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; font-size: 0.8rem; }
+.bc-handoff-title { font-weight: 600; }
+.bc-handoff-note, .bc-handoff-consequence { margin: 0; color: var(--text-muted); font-size: 0.92em; }
+.bc-handoff-error { color: var(--error); font-size: 0.92em; overflow-wrap: anywhere; }
+.bc-handoff-machines { display: flex; flex-direction: column; gap: 8px; }
+.bc-handoff-machine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.bc-handoff-machine-name { font-weight: 600; overflow-wrap: anywhere; }
+.bc-handoff-machine-load { color: var(--text-muted); font-size: 0.88em; }
+.bc-handoff-busy { color: var(--warning); }
+.bc-handoff-harnesses { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.bc-handoff-harness, .bc-handoff-choice, .bc-handoff-submit {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 9px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--bg-surface); color: var(--text); font: inherit; cursor: pointer;
+}
+.bc-handoff-harness:hover, .bc-handoff-choice:hover:not(:disabled), .bc-handoff-submit:hover:not(:disabled) { border-color: var(--accent); }
+.bc-handoff-harness img { width: 14px; height: 14px; }
+.bc-handoff-harness[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface)); }
+.bc-handoff-tail { color: var(--text-muted); font-size: 0.85em; }
+.bc-handoff-tail-limit { color: var(--error); }
+.bc-handoff-model, .bc-handoff-resend { display: flex; align-items: center; gap: 8px; }
+.bc-handoff-submit { justify-content: center; font-weight: 600; border-color: var(--accent); }
+.bc-handoff-submit:disabled, .bc-handoff-choice:disabled { opacity: 0.55; cursor: default; }
+.bc-handoff-unavailable { color: var(--text-muted); font-size: 0.92em; }
+.bc-handoff-unavailable ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* The offer over the composer when a usage limit stopped the last turn. */
+.bc-usage-limit {
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 0 12px 8px; padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: 8px;
+  background: color-mix(in srgb, var(--warning) 7%, var(--bg-surface));
+  font-size: 0.85rem;
+  /* The picker inside it can be taller than a phone leaves room for. */
+  max-height: 55vh; overflow-y: auto;
+}
+.bc-usage-limit-text { margin: 0; }
+.bc-usage-limit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .bc-budget-banner {
   display: flex; flex-direction: column; gap: 8px;

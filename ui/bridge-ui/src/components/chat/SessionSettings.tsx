@@ -16,6 +16,7 @@ import { shownSettingValue, type PendingSettingPick } from './sessionSettingPick
 import { EFFORT_LEVELS, chipModelSetting, effortBarsFilled, effortLabel } from '../../sessionHeader'
 import { HeaderIcon } from './HeaderIcon'
 import styles from './Chat.module.css'
+import { SessionHandoffPanel } from './SessionHandoff'
 
 /** The session controls, as the parent resolved them. See the note on `useSessionSettings`. */
 type SessionControls = ReturnType<typeof useSessionControls>
@@ -36,8 +37,8 @@ type SessionControls = ReturnType<typeof useSessionControls>
  *    `SessionUsage`, and a refused setting is stated by `SessionControlError`.
  *  - `SessionSettingsInline` is the same three as plain controls, for the phone's
  *    chrome sheet, where the header is not drawn.
- *  - `SessionSettingsPanel` is what sits inside the header's details dropdown: effort
- *    and Fork. Both are set once and then left alone, so they cost a click of one.
+ *  - `SessionSettingsPanel` is what sits inside the header's details dropdown: effort,
+ *    Fork and the handoff picker. Each is used once in a while, so it costs one click.
  *
  *  Everything is still gated on the harness's own capability set (`GET /harnesses`),
  *  never a per-harness list written here — a harness that does not advertise `model`
@@ -454,12 +455,13 @@ export function SessionSettingsPanel({
   } = settings
   const { fork, forking, switchMode } = controls
   const [switchingMode, setSwitchingMode] = useState(false)
+  const [handoffOpen, setHandoffOpen] = useState(false)
 
   if (!anySettings) return null
   const showEffort = capabilities.has('effort')
   const showFork = acceptsChanges && capabilities.has('fork')
   const showMode = acceptsChanges && supportsPty
-  if (!showEffort && !showFork && !showMode) return null
+  if (!showEffort && !showFork && !showMode && !acceptsChanges) return null
 
   const isPty = sessionMode === 'pty'
   const nextMode: 'events' | 'pty' = isPty ? 'events' : 'pty'
@@ -496,6 +498,13 @@ export function SessionSettingsPanel({
           {forking ? 'Forking…' : 'Fork'}
         </button>
       )}
+      {/* The header's sticker opens the same picker. It is here too because a phone draws
+          no header, only this panel. */}
+      {acceptsChanges && (
+        <button className="bc-ctrl-btn" onClick={() => setHandoffOpen(shown => !shown)} aria-expanded={handoffOpen}>
+          Hand off…
+        </button>
+      )}
       {/* The events ↔ pty switch, and the only way to reach a terminal from chat.
           Behind the `⋯` panel rather than on the header row: 23 of 9,629 sessions on this
           host are pty, so it is a control almost nobody wants on screen, and the row it
@@ -528,6 +537,7 @@ export function SessionSettingsPanel({
           {switchingMode ? 'Switching…' : `Mode: ${isPty ? 'pty' : 'events'}`}
         </button>
       )}
+      {acceptsChanges && handoffOpen && <SessionHandoffPanel controls={controls} onDone={() => setHandoffOpen(false)} />}
     </div>
   )
 }

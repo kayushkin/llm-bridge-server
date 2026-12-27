@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from '@kayushkin/chat-core'
 import { buildTurnItems } from '../src/components/chat/TurnList'
-import { adjacentNarrationGroups, placeUserAttachments, transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
+import { adjacentNarrationGroups, harnessOfSpans, placeUserAttachments, transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
 import { messageWithAttachedFiles } from '../src/sessionFileAttachments'
 
 const user = (key: string): RenderItem => ({
@@ -276,5 +276,55 @@ describe('transcriptRows', () => {
     const streaming = (rows: TranscriptRow[]) => rows.map((row) => (row.kind === 'span' ? row.streaming : null))
     expect(streaming(transcriptRows(turns, true))).toEqual([null, false, null, false, null, true])
     expect(streaming(transcriptRows(turns, false))).toEqual([null, false, null, false, null, false])
+  })
+})
+
+describe('a change of what the session runs on', () => {
+  it('is an item of its own, with the change the entry carries', () => {
+    const change = { from: { harness: 'codex' }, to: { harness: 'claude_code' } }
+    const entry: Entry = {
+      id: 'e_1', eventId: 1, turnId: 'turn_1', ts: '2026-12-26T10:00:00Z', kind: 'system', role: 'system', source: 'harness',
+      subtype: 'session_handed_off', runChange: change, text: 'Handed off.', primary: true, duplicate: false,
+    }
+    expect(buildTurnItems({ e_1: entry }, ['e_1'])).toEqual([
+      { kind: 'runChange', key: 'e_1', ts: entry.ts, subtype: 'session_handed_off', change, text: 'Handed off.' },
+    ])
+  })
+
+  const runsOn = (harness: string) => ({ harness, instance_id: `inst_${harness}` })
+  const runChange = (key: string, subtype: string, from = 'codex', to = 'claude_code'): RenderItem => ({
+    kind: 'runChange', key, ts: '2026-12-26T10:00:00Z', subtype, text: '', change: { from: runsOn(from), to: runsOn(to) },
+  })
+
+  it('stands between the reply before it and the reply after it', () => {
+    const rows = transcriptRows(
+      [
+        { turnId: 'turn_1', items: [user('e_1'), assistant('msg:a'), runChange('e_9', 'session_handed_off')] },
+        { turnId: 'turn_2', items: [notification('e_10'), assistant('msg:b')] },
+      ],
+      false,
+    )
+    expect(rows.map(row => row.kind)).toEqual(['user', 'span', 'runChange', 'span'])
+    expect(new Set(rows.map(row => row.key)).size).toBe(rows.length)
+  })
+
+  it('stays inside the reply when the agent writes on after it', () => {
+    const rows = transcriptRows([{ turnId: 'turn_1', items: [user('e_1'), assistant('msg:a'), runChange('e_5', 'session_model_changed'), assistant('msg:b')] }], false)
+    expect(rows.map(row => row.kind)).toEqual(['user', 'span'])
+    const afterwards = transcriptRows([{ turnId: 'turn_1', items: [user('e_1'), assistant('msg:a'), runChange('e_5', 'session_forked')] }], false)
+    expect(afterwards.map(row => row.kind)).toEqual(['user', 'span', 'runChange'])
+  })
+
+  it('leaves each reply under the harness that wrote it', () => {
+    const rows = transcriptRows(
+      [
+        { turnId: 'turn_1', items: [user('e_1'), assistant('msg:a'), runChange('e_9', 'session_handed_off', 'codex', 'claude_code')] },
+        { turnId: 'turn_2', items: [user('e_10'), assistant('msg:b'), runChange('e_19', 'session_handed_off', 'claude_code', 'devin')] },
+        { turnId: 'turn_3', items: [user('e_20'), assistant('msg:c')] },
+      ],
+      false,
+    )
+    expect([...harnessOfSpans(rows).values()]).toEqual(['codex', 'claude_code', 'devin'])
+    expect(harnessOfSpans(transcriptRows([{ turnId: 'turn_1', items: [user('e_1'), assistant('msg:a')] }], false)).size).toBe(0)
   })
 })
