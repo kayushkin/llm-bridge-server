@@ -110,6 +110,9 @@ type EventToAppend struct {
 	// module that the event describes. A write the key finds already stored
 	// runs none of them; they committed with it.
 	AlsoWrite func(id int64) ([]Statement, error)
+
+	// stored is Data as it is stored, which AppendEvent sets (kept_files.go).
+	stored bodyWithoutFiles
 }
 
 // Statement is one statement and its arguments.
@@ -130,6 +133,10 @@ type AppendedEvent struct {
 	Data []byte
 	// AlreadyStored says the idempotency key named a row that was there.
 	AlreadyStored bool
+
+	// alreadyStoredBody is, for such a row, its body as the database answered
+	// it, which AppendEvent makes Data from.
+	alreadyStoredBody storedBody
 }
 
 // ErrEventBodyMissing is an EventToAppend with neither or both bodies.
@@ -217,16 +224,21 @@ type StoredEventBody struct {
 	Data json.RawMessage
 }
 
-func scanEventRows(rows *sql.Rows) ([]StoredEventBody, error) {
+// scanEventRows reads rows of an event's id, body and keptFilesColumn.
+func (s *Store) scanEventRows(rows *sql.Rows) ([]StoredEventBody, error) {
 	defer rows.Close()
 	var events []StoredEventBody
 	for rows.Next() {
 		var event StoredEventBody
-		var data string
-		if err := rows.Scan(&event.ID, &data); err != nil {
+		var stored storedBody
+		if err := rows.Scan(&event.ID, &stored.data, &stored.keptFiles); err != nil {
 			return nil, err
 		}
-		event.Data = json.RawMessage(data)
+		body, err := s.wholeBody(event.ID, stored)
+		if err != nil {
+			return nil, err
+		}
+		event.Data = body
 		events = append(events, event)
 	}
 	return events, rows.Err()
@@ -269,25 +281,25 @@ func (s *Store) LatestEventIDs(sessionIDs []string) (map[string]int64, error) {
 // EventRowsAfter is a session's events after afterID, oldest first, each as
 // it was sent.
 func (s *Store) EventRowsAfter(sessionID string, afterID int64) ([]StoredEventBody, error) {
-	rows, err := s.reader.Query(`SELECT id, data FROM events WHERE session_id = $1 AND id > $2 ORDER BY id`, sessionID, afterID)
+	rows, err := s.reader.Query(`SELECT id, data, `+keptFilesColumn+` FROM events WHERE session_id = $1 AND id > $2 ORDER BY id`, sessionID, afterID)
 	if err != nil {
 		return nil, err
 	}
-	return scanEventRows(rows)
+	return s.scanEventRows(rows)
 }
 
 // CurrentTurnEventRows is every event after the session's last user_message
 // except user messages, oldest first: what a stream replays on connect.
 func (s *Store) CurrentTurnEventRows(sessionID string) ([]StoredEventBody, error) {
 	rows, err := s.reader.Query(`
-		SELECT id, data FROM events
+		SELECT id, data, `+keptFilesColumn+` FROM events
 		WHERE session_id = $1 AND type <> 'user_message'
 		  AND id > (SELECT COALESCE(MAX(id), 0) FROM events WHERE session_id = $1 AND type = 'user_message')
 		ORDER BY id`, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	return scanEventRows(rows)
+	return s.scanEventRows(rows)
 }
 
 // LatestEventCreatedAt is when the session's newest event was stored, to the
@@ -530,19 +542,20 @@ func (s *Store) FirstUserMessageText(sessionID string) (string, error) {
 // LatestSystemEventOfSubtype is the body of the session's newest system event
 // of a subtype, or nil for none.
 func (s *Store) LatestSystemEventOfSubtype(sessionID, subtype string) (json.RawMessage, error) {
-	var data string
+	var eventID int64
+	var stored storedBody
 	err := s.reader.QueryRow(`
-		SELECT data FROM events
+		SELECT id, data, `+keptFilesColumn+` FROM events
 		WHERE session_id = $1 AND type = 'system' AND data->'system'->>'subtype' = $2
 		ORDER BY id DESC LIMIT 1`, sessionID, subtype,
-	).Scan(&data)
+	).Scan(&eventID, &stored.data, &stored.keptFiles)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(data), nil
+	return s.wholeBody(eventID, stored)
 }
 
 // ToolCallAndResult is a tool call and the newest tool result after it that
@@ -620,7 +633,7 @@ type SessionStatusEvent struct {
 // status whose row write a crash cut off is among the last events written.
 func (s *Store) LatestSessionStatusesAmongNewestEvents(window int64) ([]SessionStatusEvent, error) {
 	rows, err := s.reader.Query(`
-		SELECT DISTINCT ON (session_id) session_id, id, data FROM events
+		SELECT DISTINCT ON (session_id) session_id, id, data, `+keptFilesColumn+` FROM events
 		WHERE id > (SELECT COALESCE(MAX(id), 0) FROM events) - $1 AND type = 'session_status'
 		ORDER BY session_id, id DESC`, window)
 	if err != nil {
@@ -630,11 +643,15 @@ func (s *Store) LatestSessionStatusesAmongNewestEvents(window int64) ([]SessionS
 	var statuses []SessionStatusEvent
 	for rows.Next() {
 		var status SessionStatusEvent
-		var data string
-		if err := rows.Scan(&status.SessionID, &status.ID, &data); err != nil {
+		var stored storedBody
+		if err := rows.Scan(&status.SessionID, &status.ID, &stored.data, &stored.keptFiles); err != nil {
 			return nil, err
 		}
-		status.Data = json.RawMessage(data)
+		body, err := s.wholeBody(status.ID, stored)
+		if err != nil {
+			return nil, err
+		}
+		status.Data = body
 		statuses = append(statuses, status)
 	}
 	return statuses, rows.Err()

@@ -10,6 +10,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
@@ -63,6 +64,9 @@ type Store struct {
 	// SetDedupCandidates. See turn_index.go.
 	dedupCandidateOf DedupCandidateFunc
 	turnIndexVersion int
+
+	// fileKeeper is where events' files are kept. See kept_files.go.
+	fileKeeper atomic.Pointer[FileKeeper]
 }
 
 // New builds the store over the module's pools: writer, provisioned and
@@ -339,7 +343,7 @@ func (s *Store) updateSessionProjection(db statementWriter, sessionID, eventType
 // its row id, so a client can track the high-water mark and dedupe against a
 // stream replay. If types is non-empty, only events of those types are returned.
 func (s *Store) ListEventsSinceID(sessionID string, afterID int64, types []string) ([]json.RawMessage, error) {
-	q := `SELECT id, data FROM events WHERE session_id = $1 AND id > $2`
+	q := `SELECT id, data, ` + keptFilesColumn + ` FROM events WHERE session_id = $1 AND id > $2`
 	args := []any{sessionID, afterID}
 	if len(types) > 0 {
 		q += ` AND type = ANY($3)`
@@ -354,11 +358,15 @@ func (s *Store) ListEventsSinceID(sessionID string, afterID int64, types []strin
 	var events []json.RawMessage
 	for rows.Next() {
 		var rowID int64
-		var data string
-		if err := rows.Scan(&rowID, &data); err != nil {
+		var stored storedBody
+		if err := rows.Scan(&rowID, &stored.data, &stored.keptFiles); err != nil {
 			return nil, err
 		}
-		events = append(events, injectEventID([]byte(data), rowID))
+		body, err := s.wholeBody(rowID, stored)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, injectEventID(body, rowID))
 	}
 	return events, rows.Err()
 }

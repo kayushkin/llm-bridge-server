@@ -118,6 +118,17 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 			SettingKeys: []string{config.SettingSessionIdleTimeout, config.SettingSessionPTYIdleTimeout},
 		},
 		{
+			Key:   "session_log_stored_files",
+			Title: "Take images out of old session events",
+			Description: "From the server's start, reads the session events stored with an image or PDF inside them and keeps each such file once, in file-store, at 10 MB a second at most until it has read them all; " +
+				"switched off, those events keep their files inside them, up to three times each. New events are stored without them either way.",
+			Group:             backgroundwork.GroupUpkeep,
+			Kind:              backgroundwork.KindContinuous,
+			SwitchedBy:        backgroundwork.SwitchedBySetting,
+			EnabledSettingKey: config.SettingSessionLogStoredFilesPassEnabled,
+			SettingKeys:       []string{config.SettingSessionLogStoredFilesPassEnabled},
+		},
+		{
 			Key:   "keep_awake",
 			Title: "Keep this machine awake",
 			Description: "Holds a sleep block while any session here is working, and for keep_awake.grace_minutes after, " +

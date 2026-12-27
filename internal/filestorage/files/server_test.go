@@ -2,6 +2,8 @@ package files
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -376,6 +378,44 @@ func TestACopiedFileIsReadOnlyAndWhole(t *testing.T) {
 	}
 	if body, err := os.ReadFile(copied); err != nil || string(body) != "bytes on another disk" {
 		t.Errorf("the copy reads %q, %v", body, err)
+	}
+}
+
+func TestBytesPutOnceAreOneFileForEachOwnerAndReadBackByTheirHash(t *testing.T) {
+	f := newFixture(t, nil)
+	content := []byte("bytes a module of this server holds")
+	sum := sha256.Sum256(content)
+	sha256Hex := hex.EncodeToString(sum[:])
+	for _, owner := range []string{"session-a", "session-a", "session-b"} {
+		if err := f.store.PutOnce(content, sha256Hex, NewFile{Filename: "kept", ContentType: "image/png", OwnerService: "session-log", OwnerRef: owner}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for owner, want := range map[string]int{"session-a": 1, "session-b": 1} {
+		if kept, err := f.store.List(Filter{OwnerService: "session-log", OwnerRef: owner, Limit: 10}); err != nil || len(kept) != want {
+			t.Errorf("%s has %d files, %v; want %d", owner, len(kept), err, want)
+		}
+	}
+	if kept, incoming := f.blobsOnDisk(t); kept != 1 || incoming != 0 {
+		t.Errorf("%d blobs and %d incoming files on disk, want 1 and 0", kept, incoming)
+	}
+	if got, err := f.store.ContentOfSHA256(sha256Hex); err != nil || !bytes.Equal(got, content) {
+		t.Errorf("the bytes read back as %q, %v", got, err)
+	}
+	if err := f.store.PutOnce([]byte("other bytes"), sha256Hex, NewFile{Filename: "kept", ContentType: "image/png", OwnerService: "session-log", OwnerRef: "session-c"}); err == nil {
+		t.Error("bytes were kept under a hash that is not theirs")
+	}
+
+	if err := os.WriteFile(f.store.blobPath(sha256Hex), []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.ContentOfSHA256(sha256Hex); err == nil {
+		t.Error("bytes that no longer have their hash were answered")
+	}
+	for _, notAHash := range []string{"", "../../etc/passwd", strings.Repeat("z", 64), strings.Repeat("0", 64)} {
+		if _, err := f.store.ContentOfSHA256(notAHash); err == nil {
+			t.Errorf("%q answered bytes", notAHash)
+		}
 	}
 }
 

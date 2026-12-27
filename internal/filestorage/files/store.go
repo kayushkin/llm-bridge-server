@@ -1,6 +1,7 @@
 package files
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"embed"
@@ -244,6 +245,45 @@ func (s *Store) OpenContent(file *File) (*os.File, error) {
 		// A row whose blob is gone is this store's own corruption, not a
 		// missing file, and is reported as what it is.
 		return nil, fmt.Errorf("file %s names blob %s, which cannot be opened: %w", file.ID, file.SHA256, err)
+	}
+	return content, nil
+}
+
+// PutOnce keeps content, whose SHA-256 is sha256Hex, for file's owner, unless
+// the owner has a live file of the same bytes. It sets no limit on the size:
+// the caller holds the bytes already.
+func (s *Store) PutOnce(content []byte, sha256Hex string, file NewFile) error {
+	var alreadyKept bool
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM files
+		WHERE owner_service = $1 AND owner_ref = $2 AND sha256 = $3 AND deleted_at = 0)`,
+		file.OwnerService, file.OwnerRef, sha256Hex).Scan(&alreadyKept); err != nil {
+		return fmt.Errorf("look for the owner's file: %w", err)
+	}
+	if alreadyKept {
+		return nil
+	}
+	stored, err := s.Put(bytes.NewReader(content), int64(len(content)), file)
+	if err != nil {
+		return err
+	}
+	if stored.SHA256 != sha256Hex {
+		return fmt.Errorf("file %s has SHA-256 %s, and its caller said %s", stored.ID, stored.SHA256, sha256Hex)
+	}
+	return nil
+}
+
+// ContentOfSHA256 is the bytes stored under a SHA-256, whichever files name
+// them. Bytes that no longer have that hash are an error.
+func (s *Store) ContentOfSHA256(sha256Hex string) ([]byte, error) {
+	if decoded, err := hex.DecodeString(sha256Hex); err != nil || len(decoded) != sha256.Size {
+		return nil, fmt.Errorf("%q is not a SHA-256", sha256Hex)
+	}
+	content, err := os.ReadFile(s.blobPath(sha256Hex))
+	if err != nil {
+		return nil, fmt.Errorf("read the stored bytes: %w", err)
+	}
+	if sum := sha256.Sum256(content); hex.EncodeToString(sum[:]) != sha256Hex {
+		return nil, fmt.Errorf("the bytes stored at %s have changed: their SHA-256 is now %s", s.blobPath(sha256Hex), hex.EncodeToString(sum[:]))
 	}
 	return content, nil
 }

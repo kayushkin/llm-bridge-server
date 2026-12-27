@@ -218,7 +218,7 @@ func (s *Store) BuildTurnIndex(sessionID string) error {
 	st := sessionTurnState{nextTurnSeq: 1}
 	var through int64
 	for {
-		batch, err := readEventTurnFields(s.reader, sessionID, through, turnIndexChunk)
+		batch, err := s.readEventTurnFields(s.reader, sessionID, through, turnIndexChunk)
 		if err != nil {
 			return err
 		}
@@ -247,7 +247,7 @@ func (s *Store) BuildTurnIndex(sessionID string) error {
 	}
 	defer tx.Rollback()
 	for {
-		batch, err := readEventTurnFields(tx, sessionID, through, turnIndexChunk)
+		batch, err := s.readEventTurnFields(tx, sessionID, through, turnIndexChunk)
 		if err != nil {
 			return err
 		}
@@ -306,11 +306,11 @@ type querier interface {
 // inside Postgres rather than copying 14 KB stream frames into Go to read one
 // string. A turn_id that is not a JSON string is not a turn id the builder
 // would read either (msg.Event.TurnID is a string), so it counts as absent.
-func readEventTurnFields(db querier, sessionID string, afterID int64, limit int) ([]eventTurnRow, error) {
+func (s *Store) readEventTurnFields(db querier, sessionID string, afterID int64, limit int) ([]eventTurnRow, error) {
 	rows, err := db.Query(
 		`SELECT id, type,
 		        CASE WHEN json_typeof(data->'turn_id') = 'string' THEN data->>'turn_id' ELSE '' END,
-		        CASE WHEN type IN ('user_message', 'result') THEN data::text END
+		        CASE WHEN type IN ('user_message', 'result') THEN data::text END, `+keptFilesColumn+`
 		 FROM events WHERE session_id = $1 AND id > $2 ORDER BY id LIMIT $3`,
 		sessionID, afterID, limit,
 	)
@@ -322,11 +322,16 @@ func readEventTurnFields(db querier, sessionID string, afterID int64, limit int)
 	for rows.Next() {
 		var r eventTurnRow
 		var data sql.NullString
-		if err := rows.Scan(&r.id, &r.eventType, &r.turnID, &data); err != nil {
+		var keptFiles string
+		if err := rows.Scan(&r.id, &r.eventType, &r.turnID, &data, &keptFiles); err != nil {
 			return nil, err
 		}
 		if data.Valid {
-			r.data = []byte(data.String)
+			body, err := s.wholeBody(r.id, storedBody{data: data.String, keptFiles: keptFiles})
+			if err != nil {
+				return nil, err
+			}
+			r.data = body
 		}
 		out = append(out, r)
 	}
@@ -544,7 +549,7 @@ func (s *Store) DedupCandidates(sessionID string) ([]DedupCandidate, error) {
 // turn id the index assigned, so the builder groups them exactly as indexed.
 func (s *Store) TurnEvents(sessionID string, turn StoredTurn) ([]EventRow, error) {
 	rows, err := s.reader.Query(
-		`SELECT e.id, e.type, e.data FROM event_turns t JOIN events e ON e.id = t.event_id
+		`SELECT e.id, e.type, e.data, `+keptFilesColumn+` FROM event_turns t JOIN events e ON e.id = t.event_id
 		 WHERE t.session_id = $1 AND t.turn_seq = $2 ORDER BY t.event_id`,
 		sessionID, turn.Seq,
 	)
@@ -555,11 +560,13 @@ func (s *Store) TurnEvents(sessionID string, turn StoredTurn) ([]EventRow, error
 	var out []EventRow
 	for rows.Next() {
 		r := EventRow{TurnID: turn.TurnID}
-		var data string
-		if err := rows.Scan(&r.ID, &r.Type, &data); err != nil {
+		var stored storedBody
+		if err := rows.Scan(&r.ID, &r.Type, &stored.data, &stored.keptFiles); err != nil {
 			return nil, err
 		}
-		r.Data = []byte(data)
+		if r.Data, err = s.wholeBody(r.ID, stored); err != nil {
+			return nil, err
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -570,8 +577,8 @@ func (s *Store) TurnEvents(sessionID string, turn StoredTurn) ([]EventRow, error
 // more events than a page may carry.
 func (s *Store) TurnEventsTail(sessionID string, turn StoredTurn, max int) ([]EventRow, error) {
 	rows, err := s.reader.Query(
-		`SELECT id, type, data FROM (
-			SELECT e.id, e.type, e.data FROM event_turns t JOIN events e ON e.id = t.event_id
+		`SELECT id, type, data, `+keptFilesColumn+` FROM (
+			SELECT e.id, e.type, e.data, e.kept_file_sha256s FROM event_turns t JOIN events e ON e.id = t.event_id
 			WHERE t.session_id = $1 AND t.turn_seq = $2 ORDER BY t.event_id DESC LIMIT $3
 		) tail ORDER BY id`,
 		sessionID, turn.Seq, max,
@@ -583,11 +590,13 @@ func (s *Store) TurnEventsTail(sessionID string, turn StoredTurn, max int) ([]Ev
 	var out []EventRow
 	for rows.Next() {
 		r := EventRow{TurnID: turn.TurnID}
-		var data string
-		if err := rows.Scan(&r.ID, &r.Type, &data); err != nil {
+		var stored storedBody
+		if err := rows.Scan(&r.ID, &r.Type, &stored.data, &stored.keptFiles); err != nil {
 			return nil, err
 		}
-		r.Data = []byte(data)
+		if r.Data, err = s.wholeBody(r.ID, stored); err != nil {
+			return nil, err
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -675,7 +684,7 @@ func (s *Store) EventsByID(sessionID string, ids []int64) (map[int64][]byte, err
 		return out, nil
 	}
 	rows, err := s.reader.Query(
-		`SELECT id, data FROM events WHERE session_id = $1 AND id = ANY($2)`, sessionID, ids,
+		`SELECT id, data, `+keptFilesColumn+` FROM events WHERE session_id = $1 AND id = ANY($2)`, sessionID, ids,
 	)
 	if err != nil {
 		return nil, err
@@ -683,11 +692,13 @@ func (s *Store) EventsByID(sessionID string, ids []int64) (map[int64][]byte, err
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var data string
-		if err := rows.Scan(&id, &data); err != nil {
+		var stored storedBody
+		if err := rows.Scan(&id, &stored.data, &stored.keptFiles); err != nil {
 			return nil, err
 		}
-		out[id] = []byte(data)
+		if out[id], err = s.wholeBody(id, stored); err != nil {
+			return nil, err
+		}
 	}
 	return out, rows.Err()
 }

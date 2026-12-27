@@ -91,6 +91,37 @@ UTF-8 is refused with 400, since Postgres keeps no other text). It is indexed by
 by bytes (`COLLATE "C"`), as in SQLite. The other tables are derived from it — see
 [Stored turns](#stored-turns).
 
+### Files are kept outside the events
+
+A tool result that holds a screenshot carries it as base64 up to three times: in the
+result, and twice in the harness's own frame. On 2026-12-26 images were seven tenths
+of the table, and a day of browser work added more than 3 GB. So `store/kept_files.go`
+keeps each image or PDF in a body once, in file-store (`owner_service` `session-log`,
+`owner_ref` the session), and stores the body with `session-log-file:sha256:<hash>` where
+the file stood. `events.kept_file_sha256s` lists the files taken out; `NULL` is a body
+stored whole.
+
+- **Every method that answers a body puts the files back**, so no caller sees a marker and
+  a body reads byte for byte as it was sent. A new query that answers `data` must select
+  `keptFilesColumn` beside it and pass both through `wholeBody`; one that only reads fields
+  in SQL need not, since a file is never the value such a query reads. Only a file the
+  column lists is put back, so an event that mentions a marker reads as it was sent.
+- **What counts as a file**: a JSON string of 8,192 characters or more that is nothing but
+  the base64 of an image or PDF, alone or as a `data:` URL, and not under a `text` key.
+- **A body is stored without its files only after putting them back has given the same
+  bytes.** One that fails that, or that file-store refuses or does not keep within two
+  seconds, is stored whole and logged as an ERROR.
+- **Older events** are read by a pass that starts with the server
+  (`KeepFilesOfStoredEvents`, 10 MB a second at most, `kept_files_pass` holds how far it
+  is), which also takes up any event stored whole since. Switch:
+  `session_log.stored_files_pass.enabled`.
+- **Search** reads the stored body, so it no longer matches inside an image's base64.
+- ⚠️ **A backup of the database alone no longer holds the images**: copy file-store's
+  `blobs/` folder with it. A read of an event whose file is missing or changed fails and
+  names the event.
+- An `UPDATE` frees the old body's space for new events, not for the disk: Postgres keeps
+  the file's size until the table is rewritten.
+
 ## Client library
 
 The `client` package is the HTTP client of the standalone service's routes and the

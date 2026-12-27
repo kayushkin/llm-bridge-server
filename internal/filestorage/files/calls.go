@@ -174,6 +174,17 @@ func (s *Server) OpenLiveContent(id string) (*File, *os.File, error) {
 	return file, blob, nil
 }
 
+// PutOnce keeps bytes a module of this server holds, once for each owner
+// (Store.PutOnce). The upload limit is for uploads and does not apply.
+func (s *Server) PutOnce(content []byte, sha256Hex string, file NewFile) error {
+	return s.store.PutOnce(content, sha256Hex, file)
+}
+
+// ContentOfSHA256 is the bytes stored under a SHA-256 (Store.ContentOfSHA256).
+func (s *Server) ContentOfSHA256(sha256Hex string) ([]byte, error) {
+	return s.store.ContentOfSHA256(sha256Hex)
+}
+
 // LinkContent gives a live file's bytes a read-only name at destination, at no
 // cost in space on the same disk (Store.LinkContent).
 func (s *Server) LinkContent(file *File, destination string) error {

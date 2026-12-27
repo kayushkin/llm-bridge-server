@@ -275,7 +275,7 @@ func (s *Store) appendTogetherOnConnection(ctx context.Context, connection *pgx.
 		switch {
 		case state.existingID.Valid:
 			// The id step 1 drew is left unused; ids may have gaps.
-			results[index].appended = AppendedEvent{ID: state.existingID.Int64, Data: []byte(state.existingData.String), AlreadyStored: true}
+			results[index].appended = state.alreadyStored()
 		case event.RequiredRow != nil && !rowFound[index]:
 			results[index].err = ErrRequiredRowMissing
 		default:

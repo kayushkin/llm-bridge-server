@@ -246,10 +246,11 @@ func main() {
 
 	// log-store: every session event. Nothing below may start or resume a
 	// session before it is the harness manager's session event log.
-	sessionLogStore, err := enableSessionLog(context.Background(), cfg, srv, st)
+	sessionLog, err := enableSessionLog(context.Background(), cfg, srv, st)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
+	sessionLogStore := sessionLog.Store()
 	defer func() {
 		if err := sessionLogStore.Close(); err != nil {
 			log.Printf("postgres: closing log-store: %v", err)
@@ -290,6 +291,11 @@ func main() {
 			log.Fatalf("%v", err)
 		}
 		defer closeRepositoriesAndReferences()
+		stopSessionLogPasses, err := startSessionLogPasses(cfg.Settings, srv, sessionLog)
+		if err != nil {
+			log.Fatalf("%v", err)
+		}
+		defer stopSessionLogPasses()
 		closeConnectedRecords, err := enableConnectedRecords(context.Background(), cfg, srv)
 		if err != nil {
 			log.Fatalf("%v", err)

@@ -24,6 +24,11 @@ other name would change the bytes under their hash. A purge removes the blob's
 own name; the bytes stay until the last link goes. When the two folders are on
 different disks the caller gets a read-only copy instead.
 
+**The session log keeps its events' images and PDFs here** (`owner_service`
+`session-log`, `owner_ref` the session; `Store.PutOnce` and `ContentOfSHA256`), and
+its events read back through them. Purging one makes those events unreadable, and
+a backup of the database needs `blobs/` beside it.
+
 **An id is given out once.** Ids come from a counter, not from the highest row:
 a purge removes the row, and the next upload would otherwise be handed the
 purged file's id — so a reference to the old file, left in any other store,

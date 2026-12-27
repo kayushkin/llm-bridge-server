@@ -41,15 +41,25 @@ func (s *Store) AppendEvent(ctx context.Context, event EventToAppend) (AppendedE
 	if (event.Data == nil) == (event.DataForID == nil) {
 		return AppendedEvent{}, ErrEventBodyMissing
 	}
-	return s.submitAppend(ctx, event)
+	event.stored = s.bodyToStore(event)
+	appended, err := s.submitAppend(ctx, event)
+	if err != nil || !appended.AlreadyStored {
+		return appended, err
+	}
+	// The files are put back here, not by the writer every session waits for.
+	if appended.Data, err = s.wholeBody(appended.ID, appended.alreadyStoredBody); err != nil {
+		return AppendedEvent{}, err
+	}
+	return appended, nil
 }
 
 // appendState is what step 1 reads.
 type appendState struct {
-	existingID   sql.NullInt64
-	existingData sql.NullString
-	id           int64
-	createdAt    time.Time
+	existingID        sql.NullInt64
+	existingData      sql.NullString
+	existingKeptFiles string
+	id                int64
+	createdAt         time.Time
 	// The session's turn index row, when it has one.
 	indexVersion        sql.NullInt64
 	lastTurnID          sql.NullString
@@ -59,7 +69,7 @@ type appendState struct {
 
 // appendStateQuery is step 1's read.
 const appendStateQuery = `
-		SELECT existing.id, existing.data::text,
+		SELECT existing.id, existing.data::text, ` + keptFilesColumn + `,
 		       nextval(pg_get_serial_sequence('events', 'id')), now(),
 		       turn_index.index_version, turn_index.last_turn_id, turn_index.next_turn_seq,
 		       EXISTS (SELECT 1 FROM events WHERE session_id = $2)
@@ -68,11 +78,17 @@ const appendStateQuery = `
 		LEFT JOIN turn_index_sessions AS turn_index ON turn_index.session_id = $2`
 
 func (state *appendState) scan(row pgx.Row) error {
-	if err := row.Scan(&state.existingID, &state.existingData, &state.id, &state.createdAt,
+	if err := row.Scan(&state.existingID, &state.existingData, &state.existingKeptFiles, &state.id, &state.createdAt,
 		&state.indexVersion, &state.lastTurnID, &state.nextTurnSeq, &state.sessionHasAnyEvents); err != nil {
 		return fmt.Errorf("read the turn index state: %w", err)
 	}
 	return nil
+}
+
+// alreadyStored is the answer to a write whose key named a stored row.
+func (state *appendState) alreadyStored() AppendedEvent {
+	return AppendedEvent{ID: state.existingID.Int64, AlreadyStored: true,
+		alreadyStoredBody: storedBody{data: state.existingData.String, keptFiles: state.existingKeptFiles}}
 }
 
 func (s *Store) appendEventOnConnection(ctx context.Context, connection *pgx.Conn, event EventToAppend) (appended AppendedEvent, err error) {
@@ -114,7 +130,7 @@ func (s *Store) appendEventOnConnection(ctx context.Context, connection *pgx.Con
 	}
 	if state.existingID.Valid {
 		// The id step 1 drew is left unused; ids may have gaps.
-		return AppendedEvent{ID: state.existingID.Int64, Data: []byte(state.existingData.String), AlreadyStored: true}, nil
+		return state.alreadyStored(), nil
 	}
 
 	batch := &statementBatch{}
@@ -144,11 +160,14 @@ func (s *Store) queueEventWrites(batch *statementBatch, state appendState, event
 		if appended.Data, err = event.DataForID(state.id); err != nil {
 			return AppendedEvent{}, err
 		}
+		event.stored = bodyWithoutFiles{data: appended.Data}
 	}
-	batch.Exec(`INSERT INTO events (id, session_id, type, data, created_at, message_id, harness_message_id, tool_use_id, tool_name, idempotency_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		appended.ID, event.SessionID, event.Type, string(appended.Data), state.createdAt,
-		event.Fields.MessageID, event.Fields.HarnessMessageID, event.Fields.ToolUseID, event.Fields.ToolName, key)
+	if _, err := batch.Exec(`INSERT INTO events (id, session_id, type, data, created_at, message_id, harness_message_id, tool_use_id, tool_name, idempotency_key, kept_file_sha256s)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		appended.ID, event.SessionID, event.Type, string(event.stored.data), state.createdAt,
+		event.Fields.MessageID, event.Fields.HarnessMessageID, event.Fields.ToolUseID, event.Fields.ToolName, key, event.stored.keptFileSHA256s); err != nil {
+		return AppendedEvent{}, err
+	}
 	if err := s.indexLiveEvent(batch, state, event.SessionID, appended.ID, event.Type, event.Fields.TurnID, appended.Data); err != nil {
 		return AppendedEvent{}, fmt.Errorf("index event in its turn: %w", err)
 	}
