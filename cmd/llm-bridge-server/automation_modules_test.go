@@ -512,16 +512,19 @@ func TestAnIncomingMessageStartsATriggeredJobThroughTheBoot(t *testing.T) {
 		}
 		if len(runs) == 1 {
 			delivered, err := store.EventTriggerDelivered(job.ID, "$discord-1")
-			if err != nil || !delivered {
-				t.Fatalf("the run is not recorded against $discord-1: %v, %v", delivered, err)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return
+			if delivered {
+				return
+			}
+			// The run is written just before the delivery it answers.
 		}
 		if len(runs) > 1 {
 			t.Fatalf("runs = %+v; want one, for the discord message only", runs)
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("no run started in 30s after a matching message was accepted")
+			t.Fatal("no run was recorded against $discord-1 in 30s after it was accepted")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
