@@ -54,7 +54,12 @@ import {
   THIS_SERVER_TAB_KEY,
 } from './sidebarPersistence'
 import { useProjectStore } from '../../useProjectStore'
-import { groupSessionsByProject } from '../../projects'
+import {
+  BACKGROUND_DESCRIPTION,
+  BACKGROUND_GROUP_KEY,
+  NOT_FILED_DESCRIPTION,
+  groupSessionsByProject,
+} from '../../projects'
 import { SessionQuestionMarker } from './QuestionMarkers'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 import {
@@ -1025,8 +1030,14 @@ export default function Sidebar({
           <SidebarGroupHeader
             key={groupKey}
             label={pg.label}
-            icon={pg.project ? '▦' : '·'}
-            hoverLabel={pg.project ? `${pg.label} (${pg.project.id})` : 'Sessions not filed under any project'}
+            icon={pg.project ? '▦' : pg.key === BACKGROUND_GROUP_KEY ? '◦' : '·'}
+            hoverLabel={
+              pg.project
+                ? `${pg.label} (${pg.project.id})`
+                : pg.key === BACKGROUND_GROUP_KEY
+                  ? BACKGROUND_DESCRIPTION
+                  : NOT_FILED_DESCRIPTION
+            }
             projectId={pg.project?.id}
             collapsed={collapsed}
             sessionCount={pg.sessions.length}

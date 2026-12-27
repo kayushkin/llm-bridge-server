@@ -304,16 +304,46 @@ export function sessionsFiledByProject(links: readonly Link[]): Map<string, stri
 
 /** One group of the sidebar when it is grouped by project. */
 export interface SessionProjectGroup {
-  /** The collapse key: the project id, or '' for the sessions filed nowhere. */
+  /** The collapse key: the project id, `NOT_FILED_GROUP_KEY` or
+   *  `BACKGROUND_GROUP_KEY`. */
   key: string
-  /** The project, or null for the "Not filed" group. */
+  /** The project, or null for the "Not filed" and "Background" groups. */
   project: Project | null
-  /** "Parent › Child", or "Not filed". */
+  /** "Parent › Child", "Not filed" or "Background". */
   label: string
   sessions: SessionSummary[]
 }
 
 export const NOT_FILED_LABEL = 'Not filed'
+export const NOT_FILED_GROUP_KEY = ''
+/** What the "Not filed" header says on hover. */
+export const NOT_FILED_DESCRIPTION =
+  'Chats the project filer has not filed yet: it is still waiting for a brief, or it left a proposal for you to decide'
+
+export const BACKGROUND_LABEL = 'Background'
+/** No project id is this: project-store's are `project_` and six digits. */
+export const BACKGROUND_GROUP_KEY = 'background'
+/** What the "Background" header says on hover. */
+export const BACKGROUND_DESCRIPTION =
+  'Sessions the project filer leaves alone: scheduled jobs, workers, heralds, voice and anything else that is not a chat. File one by hand from its header'
+
+/** What a session carries that decides its place under the projects. */
+export type SessionProjectSubject = Pick<SessionSummary, 'sessionId' | 'managerSessionId' | 'type' | 'purpose'>
+
+/**
+ * Whether project-store's session filer files this session by itself: a chat
+ * a person has through a frontend, and nothing a scheduler, a worker, another
+ * session or a herald started.
+ *
+ * This restates `sessionFilerSkipReason` in llm-bridge-server's
+ * `internal/tasktracking/projects/session_filer.go`, which is the rule; change
+ * the two together. The filer also leaves out a session found on disk (origin
+ * `discovery`), which a summary does not carry: the server gives those a type
+ * other than `interactive`, so they fail the first test here.
+ */
+export function projectFilerFilesSession(session: Pick<SessionSummary, 'managerSessionId' | 'type' | 'purpose'>): boolean {
+  return session.type === 'interactive' && session.purpose === 'chat' && !session.managerSessionId
+}
 
 /** Where a session sits when the sidebar is grouped by project. */
 export type SessionProjectPlace =
@@ -325,7 +355,11 @@ export type SessionProjectPlace =
        *  one that started it, or started that one) that is filed. */
       filedSessionId: string
     }
+  /** A chat the filer files, which it has not filed yet; or a session started
+   *  under such a chat, which waits with it. */
   | { kind: 'not_filed' }
+  /** A session the filer never files, with nothing above it filed. */
+  | { kind: 'background' }
 
 /**
  * The projects a session belongs under, read from project-store's links.
@@ -344,12 +378,19 @@ export type SessionProjectPlace =
  * row between (`sessionById`); where that row is not loaded the walk stops.
  * A project the list of projects does not hold, such as an archived one, does
  * not count as a filing.
+ *
+ * With nothing filed on the way up, the session at the top decides between
+ * the two groups that hold no project: a chat the filer files is "not filed",
+ * and so is everything started under it, since they wait on the same filing;
+ * anything else is "background" (`projectFilerFilesSession`). A walk that
+ * stopped short of the top is background too: the session is one the filer
+ * never files, and what started it cannot be read.
  */
 export function sessionProjectPlace(
-  session: Pick<SessionSummary, 'sessionId' | 'managerSessionId'>,
+  session: SessionProjectSubject,
   filings: ReadonlyMap<string, readonly Link[]>,
   projectsById: ReadonlyMap<string, Project>,
-  sessionById: (sessionId: string) => Pick<SessionSummary, 'sessionId' | 'managerSessionId'> | undefined,
+  sessionById: (sessionId: string) => SessionProjectSubject | undefined,
 ): SessionProjectPlace {
   const projectIdsOf = (sessionId: string): string[] =>
     [...new Set((filings.get(sessionId) ?? []).map((l) => l.project_id))].filter((id) => projectsById.has(id))
@@ -368,7 +409,7 @@ export function sessionProjectPlace(
     if (!startedBy) break
     current = startedBy
   }
-  return { kind: 'not_filed' }
+  return projectFilerFilesSession(current) ? { kind: 'not_filed' } : { kind: 'background' }
 }
 
 /**
@@ -379,9 +420,11 @@ export function sessionProjectPlace(
  * group. A session filed under two projects appears in both. A session another
  * session started sits under the project of the session that started it
  * (`sessionProjectPlace`; `sessionById` is every loaded session, filtered out
- * of the list or not). Sessions filed nowhere — or only under a project the
- * list of projects does not hold, such as an archived one — go to "Not filed",
- * last.
+ * of the list or not). After the projects come the two groups that hold no
+ * project (`sessionProjectPlace`): "Not filed", the chats the session filer
+ * files that are filed nowhere — or only under a project the list of projects
+ * does not hold, such as an archived one — and last "Background", the sessions
+ * the filer never files, so that "Not filed" holds only what waits on a filing.
  *
  * The project that was worked in most recently comes first: groups are ordered
  * by the newest `orderStampOf` among their sessions on screen, so the order
@@ -403,6 +446,7 @@ export function groupSessionsByProject(
   const filings = sessionFilings(links)
   const byProject = new Map<string, SessionSummary[]>()
   const notFiled: SessionSummary[] = []
+  const background: SessionSummary[] = []
   const seen = new Set<string>()
   for (const session of sessions) {
     // The flat list can hold a row twice only by mistake; one group row each.
@@ -410,7 +454,7 @@ export function groupSessionsByProject(
     seen.add(session.sessionId)
     const place = sessionProjectPlace(session, filings, projectsById, sessionById)
     if (place.kind !== 'projects') {
-      notFiled.push(session)
+      ;(place.kind === 'background' ? background : notFiled).push(session)
       continue
     }
     for (const id of place.projectIds) {
@@ -436,7 +480,10 @@ export function groupSessionsByProject(
   groups.sort((a, b) => (a.newestOrderStamp < b.newestOrderStamp ? 1 : a.newestOrderStamp > b.newestOrderStamp ? -1 : 0))
   const ordered: SessionProjectGroup[] = groups.map(({ key, project, label, sessions: list }) => ({ key, project, label, sessions: list }))
   if (notFiled.length > 0) {
-    ordered.push({ key: '', project: null, label: NOT_FILED_LABEL, sessions: notFiled })
+    ordered.push({ key: NOT_FILED_GROUP_KEY, project: null, label: NOT_FILED_LABEL, sessions: notFiled })
+  }
+  if (background.length > 0) {
+    ordered.push({ key: BACKGROUND_GROUP_KEY, project: null, label: BACKGROUND_LABEL, sessions: background })
   }
   return ordered
 }

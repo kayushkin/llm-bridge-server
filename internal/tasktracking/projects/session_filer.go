@@ -180,6 +180,10 @@ func (owners *Owners) sessionReposSince(ctx context.Context, since time.Time) (m
 // when it does. It files the chats a person has through a frontend, and
 // nothing a scheduler, an orchestrator sweep, another session or a harness run
 // outside the bridge started.
+//
+// bridge-ui restates this rule as projectFilerFilesSession
+// (ui/bridge-ui/src/projects.ts), to tell the chats that wait on a filing from
+// the sessions that never get one. Change the two together.
 func sessionFilerSkipReason(session BridgeSession) string {
 	switch {
 	case session.Type != bridgeSessionTypeInteractive:
