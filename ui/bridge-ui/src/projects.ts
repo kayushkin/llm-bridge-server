@@ -387,18 +387,24 @@ export type SessionProjectSubject = Pick<SessionSummary, 'sessionId' | 'managerS
 
 /**
  * Whether project-store's session filer files this session by itself: a chat
- * a person has through a frontend, and nothing a scheduler, a worker, another
- * session or a herald started.
+ * a person has through a frontend or by voice, and nothing a scheduler, a
+ * worker, another session or a herald started.
  *
  * This restates `sessionFilerSkipReason` in llm-bridge-server's
  * `internal/tasktracking/projects/session_filer.go`, which is the rule; change
- * the two together. The filer also leaves out a session found on disk (origin
- * `discovery`), which a summary does not carry: the server gives those a type
- * other than `interactive`, so they fail the first test here.
+ * the two together. The server takes the purposes llm-bridge's registry marks
+ * as carrying a person's own words (`chat`, and `voice` from voice-intake);
+ * a summary carries no origin, so a voice session another service started
+ * would read here as one the filer files. The filer also leaves out a session
+ * found on disk (origin `discovery`): the server gives those a type other than
+ * `interactive`, so they fail the first test here.
  */
 export function projectFilerFilesSession(session: Pick<SessionSummary, 'managerSessionId' | 'type' | 'purpose'>): boolean {
-  return session.type === 'interactive' && session.purpose === 'chat' && !session.managerSessionId
+  return session.type === 'interactive' && PURPOSES_THE_FILER_FILES.has(session.purpose) && !session.managerSessionId
 }
+
+/** The purposes of the sessions the session filer files; see `projectFilerFilesSession`. */
+const PURPOSES_THE_FILER_FILES: ReadonlySet<string> = new Set(['chat', 'voice'])
 
 /** Where a session sits when the sidebar is grouped by project. */
 export type SessionProjectPlace =

@@ -237,7 +237,7 @@ describe('groupSessionsByProject — the sidebar', () => {
     const sessions = [
       session('br_job', { type: 'autonomous', purpose: 'scheduled-task', updatedAt: '2026-09-28T23:00:00Z' }),
       session('br_herald', { type: 'herald', purpose: 'herald' }),
-      session('br_voice', { purpose: 'voice' }),
+      session('br_voice', { purpose: 'voice' }), // a spoken chat nobody has filed
       session('br_job_subagent', { type: 'system', purpose: 'subagent', managerSessionId: 'br_job' }),
       session('br_4'), // a chat nobody has filed
       session('br_1'), // filed under Access and gating
@@ -246,8 +246,8 @@ describe('groupSessionsByProject — the sidebar', () => {
     const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
     expect(groups.map((g) => [g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
       ['LLM bridge platform › Access and gating', ['br_1']],
-      ['Not filed', ['br_4', 'br_5']],
-      ['Background', ['br_job', 'br_herald', 'br_voice', 'br_job_subagent']],
+      ['Not filed', ['br_voice', 'br_4', 'br_5']],
+      ['Background', ['br_job', 'br_herald', 'br_job_subagent']],
     ])
   })
 
@@ -257,10 +257,11 @@ describe('groupSessionsByProject — the sidebar', () => {
     expect(groups.map((g) => g.key)).toEqual(['project_000002'])
   })
 
-  it('says the filer files a chat and nothing else', () => {
+  it('says the filer files a chat, typed or spoken, and nothing else', () => {
     expect(projectFilerFilesSession(session('br_1'))).toBe(true)
+    expect(projectFilerFilesSession(session('br_1', { purpose: 'voice' }))).toBe(true)
     expect(projectFilerFilesSession(session('br_1', { managerSessionId: 'br_0' }))).toBe(false)
-    expect(projectFilerFilesSession(session('br_1', { purpose: 'voice' }))).toBe(false)
+    expect(projectFilerFilesSession(session('br_1', { purpose: 'session-action' }))).toBe(false)
     expect(projectFilerFilesSession(session('br_1', { type: 'autonomous' }))).toBe(false)
     expect(projectFilerFilesSession(session('br_1', { type: 'external', purpose: 'discovered' }))).toBe(false)
   })
