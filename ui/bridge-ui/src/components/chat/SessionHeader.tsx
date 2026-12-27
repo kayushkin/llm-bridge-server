@@ -420,7 +420,7 @@ export default function SessionHeader({
           machine={machine ? { machine, reachable: machineReachable, placement } : undefined}
         />
 
-        <SessionProjectControl sessionId={summary.sessionId} placement="row" />
+        <SessionProjectControl sessionId={summary.sessionId} managerSessionId={summary.managerSessionId ?? ''} placement="row" />
 
         {/* The sidebar row's mark, so the open session says what it is too. */}
         {isHeraldSession(summary) && (
@@ -498,7 +498,7 @@ export default function SessionHeader({
 
                 {/* The row's folder is the usual way to this; it folds away on a narrow
                     header, and this line is there at every width. */}
-                <SessionProjectControl sessionId={summary.sessionId} placement="menu" />
+                <SessionProjectControl sessionId={summary.sessionId} managerSessionId={summary.managerSessionId ?? ''} placement="menu" />
 
                 {/* Navigation left the row because the sidebar is already a better way to
                     reach another session on a desktop — but it is kept rather than

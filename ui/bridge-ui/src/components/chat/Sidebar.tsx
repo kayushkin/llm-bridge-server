@@ -9,6 +9,7 @@ import {
   useFolders,
   useConnState,
   useSubagentSessions,
+  useLoadedSessionsById,
   isRunningState,
   ARCHIVE_FOLDER,
   useSessionPrincipals,
@@ -393,6 +394,10 @@ export default function Sidebar({
   // `GET /links?entity_type=session`), which the header's filing control refreshes,
   // so a filed session moves groups as soon as project-store has it.
   const projectStore = useProjectStore()
+  // Every loaded session, filtered out of the list or not: a session another
+  // session started is placed by the session that started it, which a chip may
+  // have taken out of `groups`.
+  const loadedSessionsById = useLoadedSessionsById()
   const [groupByProject, setGroupByProjectState] = useState(loadGroupByProject)
   const toggleGroupByProject = useCallback(() => {
     const next = !groupByProject
@@ -421,8 +426,9 @@ export default function Sidebar({
       projectStore.sessionLinks,
       projectStore.projects,
       orderStampOf,
+      (sessionId) => loadedSessionsById.get(sessionId),
     )
-  }, [groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf])
+  }, [groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf, loadedSessionsById])
 
   // Write on change rather than from inside the toggles. The collapse toggle is a
   // functional `setState` updater, and React may call one of those twice — a save in

@@ -2530,6 +2530,8 @@
 .projectPickerToggleOpen { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 /* Filed nowhere: the folder is there to file it, and says so quietly. */
 .projectPickerToggle:not([data-filed]) { color: var(--text-dim); font-weight: 400; }
+/* Under its starter's project, with no filing of its own: the name, set apart. */
+.projectPickerToggle[data-filed-through-starter] { font-style: italic; font-weight: 400; }
 .projectPickerToggleName {
   max-width: 150px;
   overflow: hidden;

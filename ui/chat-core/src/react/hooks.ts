@@ -1406,6 +1406,20 @@ export function useIsSubagentSession(sessionId: string | null): boolean {
 }
 
 /**
+ * Every session the store has loaded, by id, whatever the filter shows.
+ *
+ * For a caller that follows one session to another by id: a session to the session
+ * that started it (`managerSessionId`), which the filtered list cannot answer when
+ * a chip or the search box has taken the starter out. It holds the loaded pages
+ * only, so a session on a page not read yet is absent, and absent means unknown.
+ * The Map is replaced whenever a row changes, so a memo keyed on it stays right.
+ */
+export function useLoadedSessionsById(): ReadonlyMap<string, SessionSummary> {
+  const { store } = useChatContext();
+  return useStore(store, (s) => s.sessions);
+}
+
+/**
  * The harness's own in-progress todo item ("Refactoring the parser"), read from the
  * newest todo list in the session's transcript. Undefined when the transcript is
  * not loaded or its latest list has nothing in progress.
