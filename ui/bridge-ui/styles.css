@@ -885,8 +885,17 @@
   font-size: 0.65rem;
   letter-spacing: 0.4px;
 }
-.bc-turns-aside-tag.bc-turns-aside-reasoning { color: oklch(from #a78bfa min(l, var(--colored-text-lightness, 1)) c h); }
-.bc-turns-aside-tag.bc-turns-aside-narration { color: oklch(from #34d399 min(l, var(--colored-text-lightness, 1)) c h); }
+/* The two kinds of step a box holds. The word that names a kind and the tint behind
+   its steps share a hue, so an open box's label tells which is which. */
+.bc-turns-step-word-reasoning { color: oklch(from #a78bfa min(l, var(--colored-text-lightness, 1)) c h); }
+.bc-turns-step-word-narration { color: oklch(from #34d399 min(l, var(--colored-text-lightness, 1)) c h); }
+.bc-turns-step-reasoning { --step-accent: #a78bfa; }
+.bc-turns-step-narration { --step-accent: #34d399; }
+.bc-turns-step {
+  padding: 5px 8px;
+  border-left: 3px solid color-mix(in srgb, var(--step-accent) 70%, var(--border));
+  background: color-mix(in srgb, var(--step-accent) 13%, transparent);
+}
 
 .bc-turns-aside {
   --aside-accent: var(--text-dim);
@@ -898,8 +907,6 @@
   background: color-mix(in srgb, var(--aside-accent) 4%, transparent);
   border-radius: 0 4px 4px 0;
 }
-.bc-turns-aside-reasoning { --aside-accent: #a78bfa; }
-.bc-turns-aside-narration { --aside-accent: #34d399; }
 
 .bc-turns-aside summary {
   cursor: pointer;
@@ -937,16 +944,7 @@
 }
 .bc-turns-aside[open] summary::before { content: '▾'; }
 
-.bc-turns-aside-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-style: normal;
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  color: var(--aside-accent);
-  letter-spacing: 0.5px;
-}
+.bc-turns-aside-label { flex: 0 0 auto; }
 .bc-turns-aside-dots {
   animation: bc-aside-pulse 1.2s ease-in-out infinite;
 }

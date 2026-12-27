@@ -47,7 +47,7 @@ import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { SessionActionEntry, SessionActionsContext } from './SessionActions'
 import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
-import { adjacentNarrationGroups, harnessOfSpans, itemsSinceLastAnswer, placeUserAttachments, transcriptRows, type RenderItem, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
+import { adjacentWorkStepGroups, harnessOfSpans, placeUserAttachments, transcriptRows, type RenderItem, type RunChangeItem, type SpanSegment, type WorkStep, type WorkStepGroup } from '../../transcriptRows'
 import { isRunChangeSubtype, runChangeNotice } from '../../sessionHandoff'
 import { useRunsOnNames } from '../../useRunsOnNames'
 import { tooltip } from '../../tooltip'
@@ -975,7 +975,7 @@ function userActorLabelOfTurn(turnEntries: (Entry | undefined)[]): string {
  *   - text on a message with NO tool call → the answer (prose). The terminating
  *     `result` shares that message's id (measured: all 40 sampled turns), so the
  *     result folds into the answer's own row rather than duplicating it;
- *   - thinking attaches to its own message's row.
+ *   - thinking is a reasoning step of its own message, ahead of its narration.
  *
  * This replaced a per-TURN pool that decided prose-vs-narration from turn-wide state
  * (`hasTool` over the whole turn, last-text-wins) and re-decided it as the turn grew —
@@ -1003,6 +1003,7 @@ export function buildTurnItems(
     texts: string[]
     results: string[]
     thinkings: string[]
+    narration: string
     hasTool: boolean
     phase?: string
   }
@@ -1019,13 +1020,12 @@ export function buildTurnItems(
         kind: 'assistant',
         key,
         ts: e.ts,
+        steps: [],
         prose: '',
-        narration: '',
-        thinking: '',
         errors: [],
         entryIds: [],
       }
-      g = { item, texts: [], results: [], thinkings: [], hasTool: false }
+      g = { item, texts: [], results: [], thinkings: [], narration: '', hasTool: false }
       groups.set(key, g)
       out.push(item)
     }
@@ -1123,15 +1123,13 @@ export function buildTurnItems(
       // Narration, from birth. A result on a tooled message does not occur on the
       // measured wire (the result rides the ANSWER message), but if one arrives it
       // is still the authoritative prose.
-      g.item.narration = text
+      g.narration = text
       g.item.prose = resultText
     } else {
       // The answer. On the live path this is the streamed text; on a cold load the
       // answer block stays superseded and the result's own text is the prose.
       g.item.prose = text || resultText
     }
-    // Devin stores one fragment per event. Only separate distinct messages below.
-    g.item.thinking = g.thinkings.join('')
   }
 
   // The still-OPEN last message of a streaming turn: text has arrived, but neither
@@ -1151,32 +1149,32 @@ export function buildTurnItems(
       const g = groups.get(it.key)
       if (!g) break
       if (!g.phase && !g.hasTool && g.results.length === 0 && g.texts.length > 0) {
-        it.narration = it.prose
+        g.narration = it.prose
         it.prose = ''
       }
       break // only the LAST assistant message can be open
     }
   }
 
-  // Claude Code ends each reasoning text with a blank line of its own. The joins below
-  // add the blank line between steps, so keeping it would show three.
-  for (const it of out) {
-    if (it.kind !== 'assistant') continue
-    it.thinking = it.thinking.trim()
-    it.narration = it.narration.trim()
+  for (const g of groups.values()) {
+    // Devin stores one fragment of reasoning per event, so the fragments of one message
+    // are joined with nothing between them. Claude Code ends each reasoning text with a
+    // blank line, which `trim` drops: the box spaces its steps itself.
+    const reasoning = g.thinkings.join('').trim()
+    const narration = g.narration.trim()
+    if (reasoning) g.item.steps.push({ kind: 'reasoning', text: reasoning })
+    if (narration) g.item.steps.push({ kind: 'narration', text: narration })
   }
 
   // A message with only tool calls (63 of the measured turn's 96) renders nothing here.
   const perMessage = out.filter(
     (it) =>
-      it.kind !== 'assistant' || it.prose || it.narration || it.thinking || it.errors.length > 0,
+      it.kind !== 'assistant' || it.steps.length > 0 || it.prose || it.errors.length > 0,
   )
 
-  // Group messages in display order. A block draws its reasoning, then its
-  // narration, then its answer and errors, so a step joins the block only when
-  // nothing drawn below that step is already there. Otherwise it starts a new
-  // block, and a box above never grows after the reader has moved past it.
-  // SpanRow joins narration across gaps left by files and buttons placed in the reply.
+  // Group messages in display order. A new step after an answer or error
+  // starts a new block so it cannot move above that answer. SpanRow joins
+  // steps across gaps left by files and buttons placed in the reply.
   const merged: RenderItem[] = []
   let block: Extract<RenderItem, { kind: 'assistant' }> | null = null
   for (const it of perMessage) {
@@ -1185,19 +1183,13 @@ export function buildTurnItems(
       merged.push(it)
       continue
     }
-    const answered = !!block && (!!block.prose || block.errors.length > 0)
-    if (!block || (it.thinking && (block.narration || answered)) || (it.narration && answered)) {
-      block = { ...it, narrationCount: it.narration ? 1 : 0 }
+    if (!block || (it.steps.length > 0 && (block.prose || block.errors.length > 0))) {
+      block = { ...it }
       merged.push(block)
       continue
     }
-    if (it.narration) {
-      block.narration = block.narration ? `${block.narration}\n\n${it.narration}` : it.narration
-      block.narrationCount = (block.narrationCount ?? 0) + 1
-    }
+    block.steps = [...block.steps, ...it.steps]
     if (it.prose) block.prose = block.prose ? `${block.prose}\n\n${it.prose}` : it.prose
-    if (it.thinking)
-      block.thinking = block.thinking ? `${block.thinking}\n\n${it.thinking}` : it.thinking
     if (it.errors.length > 0) block.errors = [...block.errors, ...it.errors]
     if (it.usage) block.usage = it.usage
     block.entryIds = [...block.entryIds, ...it.entryIds]
@@ -1416,13 +1408,10 @@ function CompactBoundary({ ts }: { ts: string }) {
  *  else is informational — retryable → amber, otherwise red. */
 const TERMINAL_ERROR_CODES = new Set(['TURN_IDLE_TIMEOUT', 'PROCESS_DIED'])
 
-/** A reasoning/narration aside, in bridge-ui's bc-turns-aside DOM. Thinking and narration
- *  are secondary to the answer: once the turn is done they render as a COLLAPSED <details>
- *  disclosure; while the turn is still streaming (`live`) they render open with a live
- *  "…" affordance, mirroring bridge-ui's TurnsAside so the reader sees reasoning/narration
- *  as it arrives and it folds away when the answer lands. */
 /**
- * A collapsed reasoning or narration box.
+ * A box for what is secondary to the answer: the steps of the work (`WorkStepsAside`),
+ * or a status line. It stands open while the reply is being written (`live`), with a
+ * "…", and folds away when the answer lands.
  *
  * ⚠️ ONE element type, always `<details>`. This used to render a `<div>` while live and
  * a `<details>` once settled, and swapping the element is what made an opened box snap
@@ -1440,31 +1429,20 @@ const TERMINAL_ERROR_CODES = new Set(['TURN_IDLE_TIMEOUT', 'PROCESS_DIED'])
  */
 function Aside({
   variant,
-  text,
+  icon,
+  label,
+  preview,
   live = false,
-  growing = false,
-  count,
+  children,
 }: {
-  variant: 'reasoning' | 'narration' | 'status'
-  text: string
-  /** The reply is still being written and this box came after its last finished
-   *  answer: the box stands open. */
+  variant: 'steps' | 'status'
+  icon: string
+  label: ReactNode
+  /** The one line a shut box shows beside its label. */
+  preview: string
   live?: boolean
-  /** The newest box of a live reply, the one the next step may join: it shows the dots. */
-  growing?: boolean
-  /** For narration: how many messages fed this dropdown. Two or more earns the
-   *  "· N steps" suffix; one step is just narration and says nothing extra. */
-  count?: number
+  children: ReactNode
 }) {
-  const icon = variant === 'reasoning' ? '💭' : variant === 'status' ? '⏳' : '💬'
-  const label =
-    variant === 'reasoning'
-      ? 'Reasoning'
-      : variant === 'status'
-        ? 'Status'
-        : count && count >= 2
-        ? `Narration · ${count} steps`
-        : 'Narration'
   const cls = `bc-turns-aside bc-turns-aside-${variant}${live ? ' bc-turns-aside-live' : ''}`
   const ref = useRef<HTMLDetailsElement>(null)
   const wasLive = useRef(false)
@@ -1509,18 +1487,46 @@ function Aside({
     >
       <summary>
         <span className="bc-turns-aside-icon" aria-hidden>{icon}</span>
-        <span>{label}</span>
-        {growing && <span className="bc-turns-aside-dots" aria-hidden>…</span>}
-        <span className="bc-turns-aside-preview">{latestStep(text)}</span>
+        <span className="bc-turns-aside-label">{label}</span>
+        {live && <span className="bc-turns-aside-dots" aria-hidden>…</span>}
+        <span className="bc-turns-aside-preview">{preview}</span>
       </summary>
-      <div className="bc-turns-aside-text">{text}</div>
+      <div className="bc-turns-aside-text">{children}</div>
     </details>
   )
 }
 
-/** The last non-empty line of an aside's text: what the agent said most recently, for
- *  the one-line preview a shut box shows beside its label. */
-function latestStep(text: string): string {
+/** The agent's work ahead of an answer: its reasoning and narration in one box, in the
+ *  order they came. Open, each step is tinted by its kind, and the words of the label
+ *  carry the same two colors, so the label says which is which. */
+function WorkStepsAside({ steps, live }: { steps: readonly WorkStep[]; live?: boolean }) {
+  const reasoned = steps.some((step) => step.kind === 'reasoning')
+  const narrated = steps.some((step) => step.kind === 'narration')
+  return (
+    <Aside
+      variant="steps"
+      icon={reasoned ? '💭' : '💬'}
+      label={
+        <>
+          {reasoned && <span className="bc-turns-step-word-reasoning">Reasoning</span>}
+          {reasoned && narrated && ' + '}
+          {narrated && <span className="bc-turns-step-word-narration">{reasoned ? 'narration' : 'Narration'}</span>}
+          {steps.length >= 2 && ` · ${steps.length} steps`}
+        </>
+      }
+      preview={lastLineOf(steps[steps.length - 1]?.text ?? '')}
+      live={live}
+    >
+      {steps.map((step, index) => (
+        <div key={index} className={`bc-turns-step bc-turns-step-${step.kind}`}>{step.text}</div>
+      ))}
+    </Aside>
+  )
+}
+
+/** The last non-empty line of a step: what the agent said most recently, for the
+ *  one-line preview a shut box shows beside its label. */
+function lastLineOf(text: string): string {
   const lines = text.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim()
@@ -1745,23 +1751,20 @@ function groupSharedImages(items: RenderItem[]): SegmentItem[] {
   return out
 }
 
-/** One segment's content: its notification chip, then per item — reasoning and
- *  narration as collapsed asides, prose through ProseBody, errors as chips.
+/** One segment's content: its notification chip, then per item — the steps of the
+ *  work as one collapsed aside, prose through ProseBody, errors as chips.
  *  A group can start in an earlier segment than its live step. */
 function SegmentContent({
   segment,
   liveAssistant,
-  unansweredItems,
-  narrationGroups,
+  workStepGroups,
   foldStatusLines,
   markdown,
   onActivateSessionRef,
 }: {
   segment: SpanSegment
   liveAssistant: Extract<RenderItem, { kind: 'assistant' }> | null
-  /** The live reply's items since its last answer, whose boxes stand open. */
-  unansweredItems: ReadonlySet<RenderItem>
-  narrationGroups: ReturnType<typeof adjacentNarrationGroups>
+  workStepGroups: ReadonlyMap<RenderItem, WorkStepGroup>
   /** Fold a short answer into a Status aside: true for every segment but the span's
    *  last, so the newest status line stays readable until the next one arrives. */
   foldStatusLines: boolean
@@ -1779,28 +1782,12 @@ function SegmentContent({
         if (it.kind === 'file') return <SharedFileCard key={it.key} file={it.file} />
         if (it.kind === 'action') return <SessionActionEntry key={it.key} action={it.action} />
         if (it.kind !== 'assistant') return null
-        const narration = narrationGroups.get(it)
+        const work = workStepGroups.get(it)
         return (
           <Fragment key={it.key}>
-            {it.thinking && (
-              <Aside
-                variant="reasoning"
-                text={it.thinking}
-                live={unansweredItems.has(it)}
-                growing={it === liveAssistant && !it.narration}
-              />
-            )}
-            {narration && (
-              <Aside
-                variant="narration"
-                text={narration.text}
-                live={unansweredItems.has(narration.last)}
-                growing={narration.last === liveAssistant}
-                count={narration.count}
-              />
-            )}
+            {work && <WorkStepsAside steps={work.steps} live={work.last === liveAssistant} />}
             {it.prose && foldStatusLines && it.errors.length === 0 && isStatusLine(it.prose) ? (
-              <Aside variant="status" text={it.prose.trim()} />
+              <Aside variant="status" icon="⏳" label="Status" preview={it.prose.trim()}>{it.prose.trim()}</Aside>
             ) : it.prose && (
               <ProseBody
                 text={it.prose}
@@ -1839,7 +1826,7 @@ function isStatusLine(prose: string): boolean {
 
 /** ONE message row for a whole response span (owner-designed, 2026-08-25): one
  *  header, and each segment in order — its notification chip at the seam it
- *  explains, its reasoning and narration folded, its answer at full prose weight,
+ *  explains, the steps of its work folded, its answer at full prose weight,
  *  or, ahead of the last segment, folded into a Status aside when it is a short
  *  status line (isStatusLine).
  *  Keyed by the span's FIRST turn id, which growing never changes.
@@ -1883,12 +1870,11 @@ export function SpanRow({
       return mentions.uploads.get(item.file.file_id) === item && !mentions.first.has(item.file.file_id)
     }),
   }))
-  const narrationGroups = adjacentNarrationGroups(visibleSegments)
+  const workStepGroups = adjacentWorkStepGroups(visibleSegments)
   const final = visibleSegments[visibleSegments.length - 1]!
   const finalLast = [...final.items].reverse().find((it) => it.kind === 'assistant')
   const lastAssistant = finalLast && finalLast.kind === 'assistant' ? finalLast : null
-  const asideLive = streaming && !!(lastAssistant?.thinking || lastAssistant?.narration)
-  const unansweredItems = streaming ? itemsSinceLastAnswer(final.items) : new Set<RenderItem>()
+  const stepBeingWritten = streaming ? lastAssistant?.steps[lastAssistant.steps.length - 1] : undefined
   // Only the final segment decides whether the row reads as failed. An earlier
   // segment's error shows in that segment, as a chip. Coloring the whole row for one
   // made a successful answer read as a failure when an interrupt left a 138 ms errored
@@ -1907,13 +1893,10 @@ export function SpanRow({
         <span className="bc-turns-ts">{formatHMS(headerTs)}</span>
         {lastAssistant?.usage && <UsageLine usage={toBridgeUsage(lastAssistant.usage)} />}
         <SourcesTag names={sourceNamesForEntries(lastAssistant?.entryIds ?? [])} />
-        {asideLive && lastAssistant?.thinking && !lastAssistant.narration && (
-          <span className="bc-turns-aside-tag bc-turns-aside-reasoning">reasoning…</span>
+        {stepBeingWritten && (
+          <span className={`bc-turns-aside-tag bc-turns-step-word-${stepBeingWritten.kind}`}>{stepBeingWritten.kind}…</span>
         )}
-        {asideLive && lastAssistant?.narration && (
-          <span className="bc-turns-aside-tag bc-turns-aside-narration">narration…</span>
-        )}
-        {streaming && !asideLive && <span className="bc-turns-streaming-tag">streaming…</span>}
+        {streaming && !stepBeingWritten && <span className="bc-turns-streaming-tag">streaming…</span>}
       </div>
       <ReplyFileMentions.Provider value={mentions}>
         {visibleSegments.map((seg, i) => (
@@ -1921,8 +1904,7 @@ export function SpanRow({
             key={`${seg.turnId}:${i}`}
             segment={seg}
             liveAssistant={streaming ? lastAssistant : null}
-            unansweredItems={unansweredItems}
-            narrationGroups={narrationGroups}
+            workStepGroups={workStepGroups}
             foldStatusLines={seg !== final}
             markdown={markdown}
             onActivateSessionRef={onActivateSessionRef}
@@ -2057,7 +2039,7 @@ function EntryBody({
       )
     }
     case 'thinking':
-      return <Aside variant="reasoning" text={entry.text ?? ''} />
+      return <WorkStepsAside steps={[{ kind: 'reasoning', text: entry.text ?? '' }]} />
     case 'tool_call':
       // bridge-ui's own tool renderers — Bash, Grep, Web, File and
       // Edit/Write/MultiEdit/NotebookEdit — reached through `toToolEvent`, which had
@@ -2113,7 +2095,7 @@ function EntryBody({
       // A narration system entry renders as a collapsed aside; any other subtype is
       // informational text. Never raw JSON.
       if (entry.subtype && entry.subtype.includes('narration')) {
-        return <Aside variant="narration" text={entry.text ?? ''} />
+        return <WorkStepsAside steps={[{ kind: 'narration', text: entry.text ?? '' }]} />
       }
       if (entry.text) return <div className="bc-turns-text">{entry.text}</div>
       return null

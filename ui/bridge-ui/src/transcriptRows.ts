@@ -14,6 +14,13 @@ import { SESSION_HANDED_OFF_SUBTYPE, type Entry, type SessionAction, type Sessio
 import type { BridgeBrief } from './bridgeBrief'
 import { attachmentFooter } from './sessionFileAttachments'
 
+/** One message's worth of the work ahead of an answer: what the agent reasoned, or what
+ *  it said before it used a tool. */
+export interface WorkStep {
+  kind: 'reasoning' | 'narration'
+  text: string
+}
+
 /** One rendered row derived from a turn's CONTENT (not from turn.role). A chat-core turn
  *  is opened by the user prompt (turn.role === 'user') but carries the assistant's whole
  *  reply, so a single turn yields a user item, a separate assistant item, and any compact
@@ -58,14 +65,11 @@ export type RenderItem =
       kind: 'assistant'
       key: string
       ts: string
+      /** The work written before `prose`, in the order it came. */
+      steps: WorkStep[]
       prose: string
-      narration: string
-      thinking: string
       errors: Entry[]
       usage?: Entry['usage']
-      /** How many narration MESSAGES fed the narration dropdown — its "N steps"
-       *  label. Presentation metadata only; the classification stays per message. */
-      narrationCount?: number
       /** Every entry that fed this item, so the sources badge can state which
        *  sources reported the content actually on screen. */
       entryIds: string[]
@@ -91,13 +95,20 @@ export interface SpanSegment {
 
 type AssistantItem = Extract<RenderItem, { kind: 'assistant' }>
 
+/** The steps that share one box, and the item that wrote the newest of them. */
+export interface WorkStepGroup {
+  steps: WorkStep[]
+  last: AssistantItem
+}
+
 /** Group after placing file cards and action buttons. Draw each group at its
- *  first step and follow the last step for live updates. Leave prose in its
- *  original item so grouping never remounts the file mentions inside it. */
-export function adjacentNarrationGroups(visibleSegments: readonly SpanSegment[]) {
-  type Group = { text: string; count: number; last: AssistantItem }
-  const groups = new Map<AssistantItem, Group>()
-  let current: Group | undefined
+ *  first step and follow the last step for live updates. Reasoning and narration
+ *  share a group: they alternate at nearly every step, so a box for each kind
+ *  made one reply sixteen rows. Leave prose in its original item so grouping
+ *  never remounts the file mentions inside it. */
+export function adjacentWorkStepGroups(visibleSegments: readonly SpanSegment[]): Map<RenderItem, WorkStepGroup> {
+  const groups = new Map<RenderItem, WorkStepGroup>()
+  let current: WorkStepGroup | undefined
   for (const segment of visibleSegments) {
     if (segment.notification) current = undefined
     for (const item of segment.items) {
@@ -105,37 +116,19 @@ export function adjacentNarrationGroups(visibleSegments: readonly SpanSegment[])
         current = undefined
         continue
       }
-      // Thinking appears before narration, prose and errors after it.
-      if (item.thinking) current = undefined
-      if (item.narration) {
+      if (item.steps.length > 0) {
         if (!current) {
-          current = { text: '', count: 0, last: item }
+          current = { steps: [], last: item }
           groups.set(item, current)
         }
-        if (current.text) current.text += '\n\n'
-        current.text += item.narration
-        current.count += item.narrationCount ?? 1
+        current.steps.push(...item.steps)
         current.last = item
       }
+      // An answer and errors are drawn below the steps of their own item.
       if (item.prose || item.errors.length) current = undefined
     }
   }
   return groups
-}
-
-/** The assistant items written since the reply last gave an answer or an error, the
- *  newest item always among them. While the reply streams, their reasoning and
- *  narration boxes stand open together, so a box the reader is in does not shut
- *  when a box of the other kind begins below it. */
-export function itemsSinceLastAnswer(items: readonly RenderItem[]): ReadonlySet<RenderItem> {
-  const unanswered = new Set<RenderItem>()
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]!
-    if (item.kind !== 'assistant') continue
-    if (unanswered.size > 0 && (item.prose || item.errors.length > 0)) break
-    unanswered.add(item)
-  }
-  return unanswered
 }
 
 /** One turn's items, in the order its entries arrived. */

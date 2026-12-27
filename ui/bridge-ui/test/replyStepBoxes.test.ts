@@ -4,12 +4,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { parseHTML } from 'linkedom'
 import { ChatContext } from '@kayushkin/chat-core'
 import { SpanRow } from '../src/components/chat/TurnList'
-import type { RenderItem } from '../src/transcriptRows'
+import type { RenderItem, WorkStep } from '../src/transcriptRows'
 
 const ts = '2026-01-01T10:00:00Z'
 const chat = { api: {} } as ContextType<typeof ChatContext>
-const step = (key: string, content: { thinking?: string; narration?: string; prose?: string }): RenderItem => ({
-  kind: 'assistant', key, ts, prose: '', narration: '', thinking: '', errors: [], entryIds: [key], ...content,
+const item = (key: string, steps: WorkStep[], prose = ''): RenderItem => ({
+  kind: 'assistant', key, ts, steps, prose, errors: [], entryIds: [key],
 })
 
 let root: Root
@@ -25,33 +25,38 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** Every reasoning and narration box drawn, top to bottom: its text, whether it
- *  stands open, and whether it shows the dots of a box still being written. */
-function boxesOf(items: RenderItem[], streaming: boolean) {
+function draw(items: RenderItem[], streaming: boolean) {
   act(() => root.render(h(ChatContext.Provider, { value: chat }, h(SpanRow, {
     rowKey: 'reply', segments: [{ turnId: 'turn', ts, notification: null, items }],
     agentName: 'assistant', streaming, markdown: false, sourceNamesForEntries: () => [], onActivateSessionRef: () => {},
   }))))
   return [...document.querySelectorAll('details.bc-turns-aside')].map(box => ({
-    text: box.querySelector('.bc-turns-aside-text')!.textContent,
+    label: box.querySelector('.bc-turns-aside-label')!.textContent,
+    preview: box.querySelector('.bc-turns-aside-preview')!.textContent,
+    steps: [...box.querySelectorAll('.bc-turns-step')].map(el => [el.className.replace('bc-turns-step bc-turns-step-', ''), el.textContent]),
     open: !!(box as HTMLDetailsElement).open,
     dots: box.querySelector('.bc-turns-aside-dots') !== null,
   }))
 }
 
-it('keeps every box since the last answer open while the reply is written, with dots on the newest alone', () => {
-  const items = [
-    step('a', { thinking: 'Look first.', narration: 'Looking.' }),
-    step('b', { thinking: 'Now I know.' }),
+it('draws reasoning and narration as one box, each step under its own kind, and shuts it when the reply is done', () => {
+  const steps: WorkStep[] = [
+    { kind: 'reasoning', text: 'Look first.' },
+    { kind: 'narration', text: 'Looking.' },
+    { kind: 'reasoning', text: 'Now I know.\nIt was the log.' },
   ]
-  expect(boxesOf(items.slice(0, 1), true)).toEqual([
-    { text: 'Look first.', open: true, dots: false },
-    { text: 'Looking.', open: true, dots: true },
-  ])
-  expect(boxesOf(items, true)).toEqual([
-    { text: 'Look first.', open: true, dots: false },
-    { text: 'Looking.', open: true, dots: false },
-    { text: 'Now I know.', open: true, dots: true },
-  ])
-  expect(boxesOf([...items, step('c', { prose: 'The answer.' })], false).map(box => box.open)).toEqual([false, false, false])
+  const box = {
+    label: 'Reasoning + narration · 3 steps', preview: 'It was the log.',
+    steps: steps.map(({ kind, text }) => [kind, text]),
+  }
+  expect(draw([item('a', steps.slice(0, 2)), item('b', steps.slice(2))], true)).toEqual([{ ...box, open: true, dots: true }])
+  expect(document.querySelector('.bc-turns-aside-tag')!.textContent).toBe('reasoning…')
+  expect(draw([item('a', steps.slice(0, 2)), item('b', steps.slice(2), 'The answer.')], false)).toEqual([{ ...box, open: false, dots: false }])
+})
+
+it('names the one kind a box holds, and counts from two steps', () => {
+  const steps: WorkStep[] = [{ kind: 'narration', text: 'Looking.' }, { kind: 'narration', text: 'Testing.' }]
+  expect(draw([item('a', steps.slice(0, 1), 'Done.')], false)[0]!.label).toBe('Narration')
+  expect(draw([item('a', steps, 'Done.')], false)[0]!.label).toBe('Narration · 2 steps')
+  expect(draw([item('a', [{ kind: 'reasoning', text: 'Hm.' }], 'Done.')], false)[0]!.label).toBe('Reasoning')
 })

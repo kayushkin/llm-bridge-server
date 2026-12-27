@@ -38,8 +38,9 @@ function render(files: SessionFile[], prose: string, markdown = true) {
   const items: RenderItem[] = files.map((file, index) => ({
     kind: 'file', key: String(index), ts, file, sharedByAgent: true, actor: 'assistant',
   }))
-  items.push({ kind: 'assistant', key: 'answer', ts, prose, narration: image.file_id,
-    thinking: video.file_id, errors: [], entryIds: ['answer'] })
+  items.push({ kind: 'assistant', key: 'answer', ts, prose,
+    steps: [{ kind: 'reasoning', text: video.file_id }, { kind: 'narration', text: image.file_id }],
+    errors: [], entryIds: ['answer'] })
   renderItems(items, markdown)
 }
 
@@ -74,29 +75,29 @@ it.each(['**plain prompt**', ''])('shows a clickable chip and preview inside the
   expect(document.querySelectorAll('.bc-turns-user .bc-image-thumb')).toHaveLength(1)
 })
 
-it('joins narration across files and actions placed in the answer and splits it again for visible cards', () => {
-  const update = (narration: string, narrationCount: number, prose = ''): RenderItem => ({
-    kind: 'assistant', key: narration, ts, narration, narrationCount, prose, thinking: '', errors: [], entryIds: [narration],
+it('joins steps across files and actions placed in the answer and splits it again for visible cards', () => {
+  const update = (text: string, prose = ''): RenderItem => ({
+    kind: 'assistant', key: text, ts, steps: [{ kind: 'narration', text }], prose, errors: [], entryIds: [text],
   })
   const action: SessionAction = { action_id: 'session_action_000001', session_id: 'br_1',
     offer: { type: 'deploy', label: 'Deploy', repo_id: 12 }, state: 'offered', command: 'deploy', offered_at: ts }
   const items = (prose: string): RenderItem[] => [
-    update('First', 6),
+    update('First'),
     { kind: 'action', key: 'offer', ts, action },
-    update('Second', 2),
+    update('Second'),
     { kind: 'file', key: 'image', ts, file: image, sharedByAgent: true, actor: 'assistant' },
-    update('Third', 1),
+    update('Third'),
     { kind: 'action', key: 'run', ts, action: { ...action, state: 'running' } },
-    update('Fourth', 1, prose),
+    update('Fourth', prose),
   ]
-  const groups = () => Array.from(document.querySelectorAll('.bc-turns-aside-narration .bc-turns-aside-text'), el => el.textContent)
+  const groups = () => Array.from(document.querySelectorAll('.bc-turns-aside-steps'), box => Array.from(box.querySelectorAll('.bc-turns-step'), el => el.textContent))
   renderItems(items('See file_000002'), true, new Set([action.action_id]))
-  expect(groups()).toEqual(['First\n\nSecond\n\nThird\n\nFourth'])
-  expect(document.querySelector('summary')?.textContent).toContain('Narration · 10 steps')
+  expect(groups()).toEqual([['First', 'Second', 'Third', 'Fourth']])
+  expect(document.querySelector('summary')?.textContent).toContain('Narration · 4 steps')
   expect(chips(image)).toHaveLength(1)
   expect(document.querySelector('.bc-turns-md .bc-image-thumb')).toBeTruthy()
   renderItems(items('Finished.'))
-  expect(groups()).toEqual(['First', 'Second', 'Third\n\nFourth'])
+  expect(groups()).toEqual([['First'], ['Second'], ['Third', 'Fourth']])
   expect(document.querySelectorAll('.bc-session-action-button')).toHaveLength(1)
   expect(chips(image)).toHaveLength(1)
 })
