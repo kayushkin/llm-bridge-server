@@ -175,6 +175,7 @@ var routeDescriptions = map[string]routeDescription{
 	"POST /signals/{id}/resolve":                              {routeGroupSignals, "Acknowledge or dismiss"},
 	"GET /sessions/{id}/brief":                                {routeGroupSignals, "One chat's brief: overall goal, current step, each turn's revision, and its loose ends"},
 	"GET /session-briefs":                                     {routeGroupSignals, "Briefs across chats (`?session_id=&loose_end_state=open&updated_since=&limit=`; `session_id` repeatable)"},
+	"GET /loose-ends":                                         {routeGroupSignals, "Loose ends across chats, without their briefs (`?state=open`)"},
 	"POST /sessions/{id}/loose-ends/{loose_end_id}/answer":    {routeGroupSignals, "Answer a loose end (`{\"text\"}`): sent to the session as a message quoting it"},
 	"POST /sessions/{id}/loose-ends/{loose_end_id}/dismiss":   {routeGroupSignals, "Close a loose end without an answer"},
 	"POST /sessions/{id}/goal-runs":                           {routeGroupSignals, "Start a goal run (`msg.StartGoalRunRequest`: objective, persistence `careful`/`steady`/`push`, `maximum_cost_usd`, optional continuation and time limits and `project_goal_id`); the objective is sent as the session's next message"},

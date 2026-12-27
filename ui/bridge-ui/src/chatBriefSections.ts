@@ -1,5 +1,6 @@
 import { openLooseEnds, type SessionBrief, type SignalRequest } from '@kayushkin/chat-core'
-import { notificationPartOf, questionPartOf, requestsNewestFirst } from './signalAttentionSections'
+import { chatsNeedingYou, type ChatNeedingYou } from './chatsNeedingYou'
+import { notificationPartOf, requestsNewestFirst } from './signalAttentionSections'
 
 // How the signals page joins each chat's brief (llm-bridge-server), the
 // orchestrator's remarks on it and its open signals into one
@@ -39,9 +40,9 @@ export interface ChatBriefSections {
   /** Chats with none of those open, most recently updated first. A quiet chat
    *  can still have notifications, under To acknowledge. */
   quiet: ChatBriefCard[]
-  /** The operator's question groups no card drew: raised by a session with no
-   *  brief. Same order as given. */
-  questionRequestsOutsideCards: SignalRequest[]
+  /** Chats with something open that no card drew, because no turn has briefed
+   *  them. With `waiting`, every chat that needs the person, each once. */
+  waitingWithoutBrief: ChatNeedingYou[]
   /** Every notification of the operator's chats, a group per request, newest
    *  first, whether or not its chat has a card. */
   notificationsToAcknowledge: SignalRequest[]
@@ -60,8 +61,8 @@ function bySession<T>(items: readonly T[], sessionIdOf: (item: T) => string): Ma
 /**
  * Splits the briefs into chats waiting on the person and quiet ones, takes each
  * chat's questions into its card, and lists every notification once, newest
- * first. A group that holds both is split: its questions go to the card (or the
- * page's Questions when the chat has no brief), its notifications to To
+ * first. A group that holds both is split: its questions go to the card (or to
+ * `waitingWithoutBrief` when the chat has no brief), its notifications to To
  * acknowledge. Briefs come most recently updated first and keep that order.
  */
 export function chatBriefSections(
@@ -69,35 +70,31 @@ export function chatBriefSections(
   operatorRequests: readonly SignalRequest[],
   remarks: readonly OrchestratorRemark[],
 ): ChatBriefSections {
-  const questionParts = operatorRequests.flatMap(request => questionPartOf(request) ?? [])
   const notificationParts = operatorRequests.flatMap(request => notificationPartOf(request) ?? [])
-  const questionsBySession = bySession(questionParts, request => request.sessionId)
   const notificationsBySession = bySession(notificationParts, request => request.sessionId)
-  const remarksBySession = bySession(remarks, remark => remark.session_id)
+  const needingYou = chatsNeedingYou({ looseEnds: briefs.flatMap(openLooseEnds), operatorRequests, remarks })
+  const needingYouBySession = new Map(needingYou.map(chat => [chat.sessionId, chat]))
 
   const waiting: ChatBriefCard[] = []
   const quiet: ChatBriefCard[] = []
   const drawnInCards = new Set<string>()
   for (const brief of briefs) {
-    const questionRequests = questionsBySession.get(brief.sessionId) ?? []
-    const cardRemarks = remarksBySession.get(brief.sessionId) ?? []
-    const questionCount = questionRequests.reduce((sum, request) => sum + request.signals.length, 0)
-    const waitingCount = openLooseEnds(brief).length + cardRemarks.length + questionCount
+    const open = needingYouBySession.get(brief.sessionId)
     const card: ChatBriefCard = {
       brief,
-      questionRequests,
+      questionRequests: open?.questionRequests ?? [],
       notificationRequests: notificationsBySession.get(brief.sessionId) ?? [],
-      remarks: cardRemarks,
-      waitingCount,
+      remarks: open?.remarks ?? [],
+      waitingCount: open?.itemCount ?? 0,
     }
     drawnInCards.add(brief.sessionId)
-    if (waitingCount > 0) waiting.push(card)
+    if (open) waiting.push(card)
     else quiet.push(card)
   }
   return {
     waiting,
     quiet,
-    questionRequestsOutsideCards: questionParts.filter(request => !drawnInCards.has(request.sessionId)),
+    waitingWithoutBrief: needingYou.filter(chat => !drawnInCards.has(chat.sessionId)),
     notificationsToAcknowledge: requestsNewestFirst(notificationParts),
   }
 }

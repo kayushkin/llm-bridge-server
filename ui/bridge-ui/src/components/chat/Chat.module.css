@@ -1844,6 +1844,34 @@
   border-top: 1px solid var(--border);
 }
 
+/* One chat that needs you: its name, then what in it waits. A rule between
+   chats, not between the items of one. */
+.needsYouChat {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.needsYouChat + .needsYouChat {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.needsYouChatHead {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+/* The sidebar has no width for an answer box beside its two buttons. */
+.needsYouChat .chatBriefLooseEndActions { flex-wrap: wrap; }
+.needsYouChat .chatBriefLooseEndInput { flex-basis: 100%; }
+.needsYouNotices {
+  flex: none;
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+
 /* The card header — the session a signal belongs to, and the way into it. This
    is the whole reason the inbox is not just a count: a marker tells you which
    ROW, and these signals have no row, so the card has to say which session

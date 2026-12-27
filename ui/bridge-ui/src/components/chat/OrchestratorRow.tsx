@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useOpenSignalsByAttention, useSessionNames, useSessionStatus } from '@kayushkin/chat-core'
+import { useSessionNames, useSessionStatus } from '@kayushkin/chat-core'
 import { useBridgeConfig } from '../../context'
 import {
   conductorState,
@@ -8,11 +8,10 @@ import {
   signalsRaisedSince,
   type ConductorFacts,
 } from '../../conductorState'
-import { signalSection } from '../../signalAttentionSections'
-import { withoutPeerMessageSignals } from '../../peerMessages'
-import { useWaitingPeerMessages } from '../PeerMessageCards'
+import { needsYouInWords } from '../../chatsNeedingYou'
 import { chatKey } from './storageKeys'
 import { NeedsYouDropdown } from './SignalsInbox'
+import { useNeedsYou } from './useNeedsYou'
 import { ConnectedServersPeerMessages, useConnectedServerWaitingCounts } from './ConnectedServersPeerMessages'
 import { useOpenConnectedServerSession } from './refChipServer'
 
@@ -52,14 +51,14 @@ export interface OrchestratorRowProps {
   onOpenHomeSession: () => void
   /** Opens every open signal on the thread pane's full width. */
   onOpenSignalsPage: () => void
-  /** Opens the session a Needs you card belongs to, the way a session row does. */
+  /** Opens the chat a Needs you block belongs to, the way a session row does. */
   onSelectSession: (sessionId: string) => void
   /** Whether the home session is the session on screen. */
   selected: boolean
 }
 
 // OrchestratorRow is the orchestrator's one place in the sidebar, pinned under "+ New":
-// its name (the home session's own), what it is doing, and how many signals need you.
+// its name (the home session's own), what it is doing, and how many chats need you.
 // A click on the row opens the home session; the count and ▸ drop Needs you down
 // under it, with a way to the signals page;
 // the gear opens its settings, fetched from the orchestrator service (proxied at
@@ -78,24 +77,24 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
   const [limitDraft, setLimitDraft] = useState('')
   const [busy, setBusy] = useState(false)
 
-  // Needs you: the operator's questions, the messages from connected servers that
-  // wait on a person here, and those waiting on a connected server this one
-  // administers — counted the way the signals page counts them. A message's own
-  // signal is taken out of the questions so it is counted once.
-  const { operator, error: signalsError } = useOpenSignalsByAttention()
-  const operatorQuestions = useMemo(() => withoutPeerMessageSignals(operator), [operator])
-  const needsYouSection = useMemo(() => signalSection(operatorQuestions), [operatorQuestions])
-  const peerMessages = useWaitingPeerMessages()
+  // Needs you: the chats that wait on the person, by the rule the signals page counts
+  // by, the messages from connected servers that wait on a person here, and those
+  // waiting on a connected server this one administers.
+  const needsYou = useNeedsYou()
+  const { chats: chatsWaiting, peerMessages } = needsYou
   const connectedServerWaiting = useConnectedServerWaitingCounts()
   const openConnectedServerSession = useOpenConnectedServerSession()
   const selectConnectedServerSession = useCallback(
     (connectionId: string, sessionId: string) => openConnectedServerSession?.({ connectionId, sessionId }),
     [openConnectedServerSession],
   )
-  const needsYou = needsYouSection.signalCount + peerMessages.waiting.length + connectedServerWaiting.total
+  const serverMessageCount = peerMessages.waiting.length + connectedServerWaiting.total
+  const needsYouCount = chatsWaiting.length + serverMessageCount
+  const needsYouWords = needsYouInWords(chatsWaiting.length, serverMessageCount)
+  // When each chat last raised something, so an alert counts chats too.
   const raisedAt = useMemo(
-    () => [...operatorQuestions.signals.map((signal) => signal.createdAt), ...peerMessages.waiting.map((message) => message.created_at)],
-    [operatorQuestions, peerMessages.waiting],
+    () => [...chatsWaiting.map((chat) => chat.newestItemAt), ...peerMessages.waiting.map((message) => message.created_at)],
+    [chatsWaiting, peerMessages.waiting],
   )
   const [seenUpTo, setSeenUpTo] = useState<string | null>(readSeenUpTo)
 
@@ -189,7 +188,7 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
     reachable: unreachableBecause ? false : cfg ? true : null,
     enabled: cfg ? cfg.enabled : null,
     homeSessionState: homeSessionStatus?.state ?? null,
-    needsYou,
+    needsYou: needsYouCount,
     newNeedsYou: signalsRaisedSince(raisedAt, seenUpTo),
   }
   const state = conductorState(facts)
@@ -222,14 +221,14 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
         </button>
         <button
           type="button"
-          className={`bc-orchestrator-signals ${needsYou > 0 ? 'bc-orchestrator-signals-waiting' : ''}`}
+          className={`bc-orchestrator-signals ${needsYouCount > 0 ? 'bc-orchestrator-signals-waiting' : ''}`}
           onClick={toggleSignals}
           aria-expanded={signalsOpen}
-          title={needsYou > 0 ? `${needsYou} need${needsYou === 1 ? 's' : ''} you` : 'Nothing needs you'}
-          aria-label={needsYou > 0 ? `Signals: ${needsYou} need you` : 'Signals'}
+          title={needsYouWords}
+          aria-label={needsYouCount > 0 ? `Signals: ${needsYouWords}` : 'Signals'}
         >
           <span className="bc-orchestrator-signals-pill">
-            {needsYou > 0 && <span className="bc-orchestrator-needs-count">{needsYou}</span>}
+            {needsYouCount > 0 && <span className="bc-orchestrator-needs-count">{needsYouCount}</span>}
             <span aria-hidden>{signalsOpen ? '▾' : '▸'}</span>
           </span>
         </button>
@@ -252,6 +251,7 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
 
       {signalsOpen && (
         <NeedsYouDropdown
+          needsYou={needsYou}
           onSelectSession={onSelectSession}
           onSelectConnectedServerSession={selectConnectedServerSession}
           onOpenSignalsPage={() => {
@@ -268,14 +268,9 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
       )}
       {/* A failed read is why the count might be short; saying so only on the
           signals page would hide the reason from the row that shows the number. */}
-      {signalsError && (
-        <div className="bc-orchestrator-error" role="alert">Could not read the signals: {signalsError}</div>
-      )}
-      {peerMessages.error && (
-        <div className="bc-orchestrator-error" role="alert">
-          Could not read the messages from connected servers: {peerMessages.error}
-        </div>
-      )}
+      {needsYou.errors.map((readError) => (
+        <div key={readError} className="bc-orchestrator-error" role="alert">{readError}</div>
+      ))}
 
       {expanded && (
         <div className="bc-orchestrator-panel">

@@ -9,7 +9,8 @@ import {
   stepsAcknowledgingNotifications,
   type CloseStep,
 } from '../../closeOpenItems'
-import { ChatBriefCardView, useOrchestratorRemarks } from './ChatBriefCards'
+import type { ChatNeedingYou } from '../../chatsNeedingYou'
+import { ChatBriefCardView, RemarkRow, useOrchestratorRemarks } from './ChatBriefCards'
 import { SignalRequestCard } from './SignalCard'
 import { RefChip } from './RefChip'
 import { backgroundSessionTypeLabel, sessionTypeOfRequest, signalSection } from '../../signalAttentionSections'
@@ -58,13 +59,11 @@ export default function SignalsPage({
     [sessionBriefs.briefs, operatorQuestions.requests, orchestratorRemarks.remarks],
   )
   const [quietChatsOpen, setQuietChatsOpen] = useState(false)
-  const questionsOutsideCards = chats.questionRequestsOutsideCards
+  const chatsWithoutBrief = chats.waitingWithoutBrief
   const toAcknowledge = chats.notificationsToAcknowledge
   const toAcknowledgeSteps = useMemo(() => stepsAcknowledgingNotifications(toAcknowledge), [toAcknowledge])
   const acknowledgeAll = useCloseInOrder('on the signals page')
   const [toAcknowledgeShown, setToAcknowledgeShown] = useState(CARDS_DRAWN_AT_A_TIME)
-  const chatsWaitingCount = chats.waiting.reduce((sum, card) => sum + card.waitingCount, 0)
-  const questionsOutsideCardsCount = questionsOutsideCards.reduce((sum, request) => sum + request.signals.length, 0)
   const peerMessages = useWaitingPeerMessages()
   // What waits on each connected server this one administers, by connection id.
   const { total: connectedServerWaitingCount, report: reportConnectedServerWaiting } = useConnectedServerWaitingCounts()
@@ -79,12 +78,12 @@ export default function SignalsPage({
   const acknowledgeAllBackground = useCloseInOrder('on the signals page')
   const sessionIds = useMemo(
     () => [
-      ...questionsOutsideCards.map(request => request.sessionId),
+      ...chatsWithoutBrief.map(chat => chat.sessionId),
       ...toAcknowledge.map(request => request.sessionId),
       ...backgroundSection.requests.map(request => request.sessionId),
       ...sessionBriefs.briefs.map(brief => brief.sessionId),
     ],
-    [questionsOutsideCards, toAcknowledge, backgroundSection, sessionBriefs.briefs],
+    [chatsWithoutBrief, toAcknowledge, backgroundSection, sessionBriefs.briefs],
   )
   const sessionName = useSessionNames(sessionIds)
 
@@ -162,8 +161,26 @@ export default function SignalsPage({
     }
   }
 
+  const chatWithoutBriefEntry = (chat: ChatNeedingYou): SignalEntry => ({
+    id: chat.sessionId,
+    title: sessionName(chat.sessionId),
+    preview: chat.questionRequests[0]?.signals[0]?.title ?? chat.remarks[0]?.text ?? '',
+    count: chat.itemCount,
+    updatedAt: chat.newestItemAt,
+    content: (
+      <>
+        {chat.remarks.map(remark => (
+          <RemarkRow key={remark.id} remark={remark} closeRemark={orchestratorRemarks.close} />
+        ))}
+        {chat.questionRequests.map(request => renderRequest(request, false))}
+      </>
+    ),
+  })
+
   const counts = {
-    'Needs you': chatsWaitingCount + questionsOutsideCardsCount + peerMessages.waiting.length + connectedServerWaitingCount,
+    // Chats, not the items in them, as in the sidebar. A message from a connected
+    // server belongs to no chat, so each counts as one.
+    'Needs you': chats.waiting.length + chatsWithoutBrief.length + peerMessages.waiting.length + connectedServerWaitingCount,
     'To acknowledge': toAcknowledgeSteps.length,
     Background: backgroundSection.signalCount,
   }
@@ -223,8 +240,8 @@ export default function SignalsPage({
         {chats.waiting.length > 0 && (
           <SignalStack label="Chats" initialOpen entries={chats.waiting.map(chatEntry)} />
         )}
-        {questionsOutsideCards.length > 0 && (
-          <SignalStack label="Questions" initialOpen={!chats.waiting.length} entries={questionsOutsideCards.map(requestEntry)} />
+        {chatsWithoutBrief.length > 0 && (
+          <SignalStack label="Questions" initialOpen={!chats.waiting.length} entries={chatsWithoutBrief.map(chatWithoutBriefEntry)} />
         )}
         {chats.quiet.length > 0 && (
           <details className={styles.signalsPageBackground} open={quietChatsOpen}

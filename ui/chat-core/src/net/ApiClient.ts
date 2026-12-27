@@ -25,7 +25,15 @@ import type { FileNamedByTools, FileNamedByToolsContent } from '../reduce/fileMe
 import { SUMMARY_FILTER_AXES } from './types.js';
 import type { Signal, SignalResolveState, SignalWire } from './signals.js';
 import { SIGNAL_STATE_OPEN, signalFromWire } from './signals.js';
-import { sessionBriefFromWire, type LooseEndState, type SessionBrief, type SessionBriefViewWire } from './sessionBriefs.js';
+import {
+  looseEndFromWire,
+  sessionBriefFromWire,
+  type LooseEnd,
+  type LooseEndState,
+  type LooseEndWire,
+  type SessionBrief,
+  type SessionBriefViewWire,
+} from './sessionBriefs.js';
 import type {
   HarnessConfigWire,
   HarnessInfoWire,
@@ -1144,6 +1152,34 @@ export class ApiClient {
     return (wire as SessionBriefViewWire[])
       .map(sessionBriefFromWire)
       .filter((brief): brief is SessionBrief => brief !== null);
+  }
+
+  /**
+   * Every chat's open loose ends, oldest first, without their briefs.
+   * GET /loose-ends?state=open.
+   *
+   * Returns `null` on a 404, like `getSessionBriefs`: a bridge-server that
+   * predates the route is not a failure. Any other non-2xx throws.
+   */
+  async getOpenLooseEnds(): Promise<LooseEnd[] | null> {
+    const path = '/loose-ends?state=open';
+    const res = await this.doFetch(`${this.basePath}${path}`);
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new ApiError({
+        message: `GET ${path} failed: ${res.status} ${res.statusText}`,
+        status: res.status,
+        body,
+        method: 'GET',
+        path,
+      });
+    }
+    const wire: unknown = await res.json();
+    if (!Array.isArray(wire)) {
+      throw new Error(`GET ${path} returned ${typeof wire}, expected an array of loose ends`);
+    }
+    return (wire as LooseEndWire[]).map(looseEndFromWire);
   }
 
   /** Answer a loose end: the server sends `text` to the session as a message

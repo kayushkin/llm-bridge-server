@@ -102,17 +102,21 @@ export function sessionBriefFromWire(wire: SessionBriefViewWire): SessionBrief |
       turnChange: revision.turn_change ?? '',
       createdAt: revision.created_at,
     })),
-    looseEnds: (wire.loose_ends ?? []).map((looseEnd) => ({
-      id: looseEnd.id,
-      sessionId: looseEnd.session_id,
-      kind: looseEnd.kind,
-      text: looseEnd.text,
-      context: looseEnd.context ?? '',
-      state: looseEnd.state,
-      resolution: looseEnd.resolution ?? '',
-      createdAt: looseEnd.created_at,
-      resolvedAt: looseEnd.resolved_at ?? null,
-    })),
+    looseEnds: (wire.loose_ends ?? []).map(looseEndFromWire),
+  };
+}
+
+export function looseEndFromWire(wire: LooseEndWire): LooseEnd {
+  return {
+    id: wire.id,
+    sessionId: wire.session_id,
+    kind: wire.kind,
+    text: wire.text,
+    context: wire.context ?? '',
+    state: wire.state,
+    resolution: wire.resolution ?? '',
+    createdAt: wire.created_at,
+    resolvedAt: wire.resolved_at ?? null,
   };
 }
 

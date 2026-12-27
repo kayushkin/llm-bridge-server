@@ -357,6 +357,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 |---|---|---|---|
 | `GET` | `/goal-runs` | Goal runs across the caller's sessions (`?state=&session_id=&limit=`) | principal, own sessions only |
 | `GET` | `/goal-runs/{goal_run_id}` | One goal run with its checks | principal, own sessions only |
+| `GET` | `/loose-ends` | Loose ends across chats, without their briefs (`?state=open`) | principal, own sessions only |
 | `GET` | `/session-briefs` | Briefs across chats (`?session_id=&loose_end_state=open&updated_since=&limit=`; `session_id` repeatable) | principal, own sessions only |
 | `GET` | `/sessions/{id}/brief` | One chat's brief: overall goal, current step, each turn's revision, and its loose ends | owner |
 | `GET` | `/sessions/{id}/goal-runs` | One session's goal runs with their checks, newest first | owner |

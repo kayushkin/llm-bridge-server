@@ -743,6 +743,16 @@ export interface SessionBriefsState {
   dismissLooseEnd: (looseEnd: LooseEnd) => Promise<void>;
 }
 export function openLooseEnds(brief: SessionBrief): LooseEnd[];
+// Every chat's open loose ends without the briefs (GET /loose-ends?state=open): 23 KB on
+// 2026-12-26, against 2 MB for the briefs. For a surface that is always on screen, such as
+// the sidebar's count. Re-reads when useSessionBriefs does.
+export function useOpenLooseEnds(): OpenLooseEndsState;
+export interface OpenLooseEndsState {
+  looseEnds: LooseEnd[];   // oldest first
+  available: boolean; loading: boolean; error: string | null; reload: () => void;
+  answerLooseEnd: (looseEnd: LooseEnd, text: string) => Promise<void>;
+  dismissLooseEnd: (looseEnd: LooseEnd) => Promise<void>;
+}
 export function subscribeToSessionBriefChanges(listener: () => void): () => void;
 export function announceSessionBriefsChanged(): void;   // once after a bulk dismissal through `api.dismissLooseEnd`
 

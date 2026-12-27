@@ -72,6 +72,7 @@ export { ChatContext, useChatContext, type ChatContextValue } from './react/cont
 
 // ---- Session briefs (each chat's goal, step, changes and loose ends) ----
 export { useSessionBriefs, type SessionBriefsState } from './react/sessionBriefs.js';
+export { useOpenLooseEnds, type OpenLooseEndsState } from './react/openLooseEnds.js';
 export {
   sessionBriefFromWire,
   sessionBriefChanges,

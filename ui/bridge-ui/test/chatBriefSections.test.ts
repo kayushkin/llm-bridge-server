@@ -56,7 +56,7 @@ describe('chatBriefSections', () => {
       ['br_remark', 1],
     ])
     expect(sections.quiet.map(card => card.brief.sessionId)).toEqual(['br_quiet'])
-    expect(ids(sections.questionRequestsOutsideCards)).toEqual([['q-no-brief']])
+    expect(sections.waitingWithoutBrief.map(chat => [chat.sessionId, chat.itemCount])).toEqual([['br_no_brief', 1]])
     expect(sections.notificationsToAcknowledge).toEqual([])
   })
 
@@ -89,6 +89,6 @@ describe('chatBriefSections', () => {
     expect(sections.quiet.map(card => [card.brief.sessionId, ids(card.notificationRequests)])).toEqual([
       ['br_notices_only', [['n-only-old'], ['n-only-new']]],
     ])
-    expect(sections.questionRequestsOutsideCards).toEqual([])
+    expect(sections.waitingWithoutBrief).toEqual([])
   })
 })

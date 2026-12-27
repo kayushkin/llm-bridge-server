@@ -89,6 +89,17 @@ describe('session briefs', () => {
     await expect(client(() => respond(500, 'boom')).api.getSessionBriefs()).rejects.toThrow(/500/);
   });
 
+  it('reads every chat\'s open loose ends without the briefs, and answers null on a server with no such route', async () => {
+    const { api, calls } = client(() => respond(200, [view.loose_ends[0]]));
+    const looseEnds = await api.getOpenLooseEnds();
+    expect(calls[0]!.url).toBe(`${BASE}/loose-ends?state=open`);
+    expect(looseEnds).toEqual([
+      { id: 'loose_1', sessionId: 'br_a', kind: 'offer', text: 'look at the disk?', context: '', state: 'open', resolution: '', createdAt: '2026-11-02T18:00:00Z', resolvedAt: null },
+    ]);
+    await expect(client(() => respond(404, 'not found')).api.getOpenLooseEnds()).resolves.toBeNull();
+    await expect(client(() => respond(500, 'boom')).api.getOpenLooseEnds()).rejects.toThrow(/500/);
+  });
+
   it('answers and dismisses a loose end through its session', async () => {
     const { api, calls } = client(() => respond(200, {}));
     await api.answerLooseEnd('br_a', 'loose_1', 'yes, look');

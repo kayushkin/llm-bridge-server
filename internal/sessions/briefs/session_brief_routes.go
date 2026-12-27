@@ -50,14 +50,11 @@ func (s *Service) HandleGetSessionBrief(w http.ResponseWriter, r *http.Request) 
 func (s *Service) HandleListSessionBriefs(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	filter := store.SessionBriefFilter{SessionIDs: query["session_id"]}
-	if state := query.Get("loose_end_state"); state != "" {
-		if !slices.Contains(msg.LooseEndStates, msg.LooseEndState(state)) {
-			httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_loose_end_state",
-				fmt.Sprintf("loose_end_state %q is not one of %v", state, msg.LooseEndStates))
-			return
-		}
-		filter.LooseEndState = msg.LooseEndState(state)
+	looseEndState, ok := looseEndStateFromQuery(w, r, "loose_end_state")
+	if !ok {
+		return
 	}
+	filter.LooseEndState = looseEndState
 	if since := query.Get("updated_since"); since != "" {
 		parsed, err := time.Parse(time.RFC3339, since)
 		if err != nil {
@@ -81,6 +78,40 @@ func (s *Service) HandleListSessionBriefs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httpjson.WriteJSON(w, views)
+}
+
+// looseEndStateFromQuery reads a loose end state from the named query
+// parameter: empty when it is not given. Writes the error and returns false
+// when the value is not a state.
+func looseEndStateFromQuery(w http.ResponseWriter, r *http.Request, parameter string) (msg.LooseEndState, bool) {
+	state := msg.LooseEndState(r.URL.Query().Get(parameter))
+	if state != "" && !slices.Contains(msg.LooseEndStates, state) {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_loose_end_state",
+			fmt.Sprintf("%s %q is not one of %v", parameter, state, msg.LooseEndStates))
+		return "", false
+	}
+	return state, true
+}
+
+// HandleListLooseEnds serves GET /loose-ends: the loose ends of the caller's
+// sessions, oldest first, without the briefs they hang on. A surface that
+// only counts or lists what waits on the person reads this: the briefs carry
+// every turn's revision, 2 MB for 400 chats on 2026-12-26 against 23 KB here.
+//
+//	state only loose ends in this state
+func (s *Service) HandleListLooseEnds(w http.ResponseWriter, r *http.Request) {
+	state, ok := looseEndStateFromQuery(w, r, "state")
+	if !ok {
+		return
+	}
+	filter := store.LooseEndFilter{State: state}
+	filter.OwnedByPrincipalID, filter.OwnedThroughPeerPrincipalID = requestcaller.SessionScopeFilterOfRequest(r)
+	looseEnds, err := s.Store.ListLooseEnds(filter)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	httpjson.WriteJSON(w, looseEnds)
 }
 
 // looseEndOfSession reads the loose end a path names and checks it belongs to

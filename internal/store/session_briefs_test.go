@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/kayushkin/llm-bridge/msg"
@@ -34,6 +35,54 @@ func TestSessionBriefsAreNarrowedToTheOwnersSessions(t *testing.T) {
 	all, _ := s.ListSessionBriefs(SessionBriefFilter{})
 	if len(all) != 2 {
 		t.Errorf("unnarrowed = %d briefs, want 2", len(all))
+	}
+}
+
+func TestListLooseEndsNarrowsToTheStateAndTheOwnersSessions(t *testing.T) {
+	s := testStore(t)
+	for _, session := range []*Session{
+		{SessionID: "br_mine", Harness: "claude_code", State: "idle", PrincipalID: "principal_000001"},
+		{SessionID: "br_theirs", Harness: "claude_code", State: "idle", PrincipalID: "principal_000002"},
+	} {
+		if err := s.CreateSession(session); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ApplySessionBriefUpdate(SessionBriefUpdate{
+			SessionID: session.SessionID,
+			Revision:  msg.SessionBriefRevision{ID: "sbrev_" + session.SessionID, OverallGoal: "g"},
+			Raised: []msg.LooseEnd{
+				{ID: "loose_open_" + session.SessionID, Kind: msg.LooseEndQuestion, Text: "q"},
+				{ID: "loose_dismissed_" + session.SessionID, Kind: msg.LooseEndOffer, Text: "o"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CloseLooseEnd("loose_dismissed_"+session.SessionID, msg.LooseEndDismissed, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name   string
+		filter LooseEndFilter
+		want   []string
+	}{
+		{"every loose end", LooseEndFilter{}, []string{"loose_dismissed_br_mine", "loose_dismissed_br_theirs", "loose_open_br_mine", "loose_open_br_theirs"}},
+		{"open", LooseEndFilter{State: msg.LooseEndOpen}, []string{"loose_open_br_mine", "loose_open_br_theirs"}},
+		{"open, one owner", LooseEndFilter{State: msg.LooseEndOpen, OwnedByPrincipalID: "principal_000001"}, []string{"loose_open_br_mine"}},
+		{"none", LooseEndFilter{State: msg.LooseEndSettled}, []string{}},
+	} {
+		looseEnds, err := s.ListLooseEnds(test.filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, looseEnd := range looseEnds {
+			got = append(got, looseEnd.ID)
+		}
+		slices.Sort(got)
+		if looseEnds == nil || !slices.Equal(got, test.want) {
+			t.Errorf("%s: %v, want %v", test.name, got, test.want)
+		}
 	}
 }
 

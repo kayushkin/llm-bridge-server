@@ -140,6 +140,46 @@ func (s *Store) GetLooseEnd(id string) (*msg.LooseEnd, error) {
 	return scanLooseEnd(s.dbRO.QueryRow(`SELECT `+looseEndColumns+` FROM loose_ends WHERE id=$1`, id))
 }
 
+// LooseEndFilter narrows ListLooseEnds.
+type LooseEndFilter struct {
+	// State narrows to the loose ends in this state. Empty means every state.
+	State msg.LooseEndState
+	// OwnedByPrincipalID and OwnedThroughPeerPrincipalID narrow to the
+	// sessions a restricted caller may see, as on SignalFilter.
+	OwnedByPrincipalID          string
+	OwnedThroughPeerPrincipalID string
+}
+
+// ListLooseEnds returns the matching loose ends of every session, oldest
+// first, without the briefs they hang on.
+func (s *Store) ListLooseEnds(filter LooseEndFilter) ([]msg.LooseEnd, error) {
+	query := `SELECT ` + looseEndColumns + ` FROM loose_ends WHERE 1=1`
+	var args queryArguments
+	if filter.State != "" {
+		query += ` AND state = ` + args.add(string(filter.State))
+	}
+	if filter.OwnedByPrincipalID != "" {
+		query += ` AND session_id IN (SELECT bridge_id FROM sessions WHERE principal_id=` + args.add(filter.OwnedByPrincipalID) + `)`
+	}
+	if filter.OwnedThroughPeerPrincipalID != "" {
+		query += ` AND session_id IN (SELECT session_id FROM session_peer_origins WHERE peer_principal_id=` + args.add(filter.OwnedThroughPeerPrincipalID) + `)`
+	}
+	rows, err := s.dbRO.Query(query+` ORDER BY created_at, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	looseEnds := []msg.LooseEnd{}
+	for rows.Next() {
+		looseEnd, err := scanLooseEnd(rows)
+		if err != nil {
+			return nil, err
+		}
+		looseEnds = append(looseEnds, *looseEnd)
+	}
+	return looseEnds, rows.Err()
+}
+
 // SessionBriefFilter narrows ListSessionBriefs.
 type SessionBriefFilter struct {
 	// SessionIDs narrows to these sessions. Empty means every briefed session.

@@ -388,6 +388,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /session-events":                 ownSessionsOnlyRoute("session list stream; frames about other principals' sessions are not written"),
 	"GET /signals":                        ownSessionsOnlyRoute("cross-session signal inbox, narrowed in the store"),
 	"GET /session-briefs":                 ownSessionsOnlyRoute("cross-session brief list, narrowed in the store"),
+	"GET /loose-ends":                     ownSessionsOnlyRoute("cross-session loose end list, narrowed in the store"),
 	"GET /sessions/search":                sessionReadRoute(cannotBeFilteredRoute("full-text search answered by log-store across every session")),
 	"GET /sessions/aggregates":            cannotBeFilteredRoute("aggregates computed by log-store across every session"),
 	"GET /sessions/discover":              operatorRoute("imports sessions found on this host's disk"),
