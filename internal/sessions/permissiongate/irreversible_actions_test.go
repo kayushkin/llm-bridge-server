@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -12,7 +13,11 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/irreversibleactions"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/machines"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/machinestest"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/prehookanswers"
+	"github.com/kayushkin/llm-bridge-server/internal/store"
+	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -216,5 +221,49 @@ func TestDisposableDirectoriesPutTheHomeInOrLeaveItsFoldersOut(t *testing.T) {
 	}
 	if got, want := disposableDirectories(configured, ""), []string{"/tmp"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("with no home: %v, want %v", got, want)
+	}
+}
+
+// The place of a session comes from its instance's machine as harness-store
+// holds it: a session on a machine whose transport is local runs where this
+// server does and has its home, and one on a runner has neither.
+func TestPlaceOfSessionReadsTheMachineOfItsInstance(t *testing.T) {
+	machineStore := machinestest.NewStore(t)
+	for _, machine := range []msg.Machine{
+		{ID: "m_server", Name: "server", Transport: msg.TransportLocal},
+		{ID: "m_laptop", Name: "laptop", Transport: msg.TransportRunner},
+	} {
+		if err := machineStore.CreateMachine(&machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, instance := range []msg.Instance{
+		{ID: "inst-server", Name: "server/claude", MachineID: "m_server", HarnessType: msg.HarnessClaudeCode, Enabled: true},
+		{ID: "inst-laptop", Name: "laptop/claude", MachineID: "m_laptop", HarnessType: msg.HarnessClaudeCode, Enabled: true},
+	} {
+		if err := machineStore.CreateInstance(&instance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := &Service{Dependencies: Dependencies{HarnessStore: func() *machines.Store { return machineStore }}}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	place, err := service.placeOfSession(&store.Session{SessionID: "br_here", InstanceID: "inst-server", WorkingDir: "/srv/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (sessionPlace{workingDirectory: "/srv/app", home: home, onThisMachine: true}); place != want {
+		t.Errorf("session on this machine: place = %+v, want %+v", place, want)
+	}
+
+	place, err = service.placeOfSession(&store.Session{SessionID: "br_away", InstanceID: "inst-laptop", WorkingDir: "/srv/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (sessionPlace{workingDirectory: "/srv/app"}); place != want {
+		t.Errorf("session on a runner: place = %+v, want %+v", place, want)
 	}
 }

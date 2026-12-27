@@ -121,7 +121,9 @@ func (s *Service) placeOfSession(sess *store.Session) (sessionPlace, error) {
 	}
 	var instance *msg.Instance
 	if sess.InstanceID != "" && s.HarnessStore != nil && s.HarnessStore() != nil {
-		found, err := s.HarnessStore().GetInstance(sess.InstanceID)
+		// GetInstance leaves Machine empty, and without the machine no
+		// session would count as on this machine.
+		found, err := s.HarnessStore().GetInstanceWithMachine(sess.InstanceID)
 		if err != nil {
 			return sessionPlace{}, fmt.Errorf("instance %s: %w", sess.InstanceID, err)
 		}
