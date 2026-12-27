@@ -11,6 +11,8 @@
 /bridge-sessions
 /bridge-peer
 /bridge-mcp
+/ask
+/reminder-coordinator
 
 # Host-local config (machine-specific systemd drop-ins, dev secrets, etc.).
 # Put anything that should never leave this machine under ./.local/
