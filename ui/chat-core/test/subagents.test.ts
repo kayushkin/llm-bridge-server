@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiClient } from '../src/net/ApiClient.js';
-import { compareSubagents } from '../src/react/subagents.js';
-import type { SessionSummary } from '../src/net/types.js';
+import { compareSubagents, readAllSubagentSummaries } from '../src/react/subagents.js';
+import type { SessionSummary, SummaryResponse } from '../src/net/types.js';
 
 // The parent→child join behind the sidebar's subagent tree.
 //
@@ -115,6 +115,46 @@ describe('asking what a session spawned', () => {
     await ctx.api.getSummary({ managerSessionIds: [] });
     expect(ctx.requests[0]!.init?.method ?? 'GET').toBe('GET');
     expect(ctx.urls[0]!).not.toContain('manager_session_id');
+  });
+});
+
+describe('reading every child', () => {
+  /** Serves `pages` in order, the cursor of each being its index. */
+  function pagedApi(pages: SessionSummary[][]) {
+    const asked: (string | undefined)[] = [];
+    const getSummary = async (opts?: { before?: string }): Promise<SummaryResponse> => {
+      asked.push(opts?.before);
+      const index = opts?.before ? Number(opts.before) : 0;
+      return { sessions: pages[index]!, next: index + 1 < pages.length ? String(index + 1) : null, revision: 'r' };
+    };
+    return { asked, api: { getSummary } };
+  }
+
+  it('follows the cursor to the last page, so the oldest children are not left out', async () => {
+    const { api, asked } = pagedApi([
+      [summary({ sessionId: 'br_newest' })],
+      [summary({ sessionId: 'br_middle' })],
+      [summary({ sessionId: 'br_oldest', managerSessionId: 'br_quiet_parent' })],
+    ]);
+    const children = await readAllSubagentSummaries(api, ['br_parent', 'br_quiet_parent']);
+    expect(children.map((c) => c.sessionId)).toEqual(['br_newest', 'br_middle', 'br_oldest']);
+    expect(asked).toEqual([undefined, '1', '2']);
+  });
+
+  it('asks once when one page holds them all', async () => {
+    const { api, asked } = pagedApi([[summary({ sessionId: 'br_only' })]]);
+    await readAllSubagentSummaries(api, ['br_parent']);
+    expect(asked).toEqual([undefined]);
+  });
+
+  it('stops when the server repeats a cursor', async () => {
+    let calls = 0;
+    const getSummary = async (): Promise<SummaryResponse> => {
+      calls++;
+      return { sessions: [], next: 'same', revision: 'r' };
+    };
+    await readAllSubagentSummaries({ getSummary }, ['br_parent']);
+    expect(calls).toBe(2);
   });
 });
 

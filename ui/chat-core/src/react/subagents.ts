@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import { useChatContext } from './context.js';
 import { isRunningState } from '../store/sessionStates.js';
+import type { ApiClient } from '../net/ApiClient.js';
 import type { SessionSummary } from '../net/types.js';
 
 // The sessions a session spawned, for a surface that lists sessions and wants to
@@ -59,6 +60,27 @@ const inFlight = new Set<string>();
  *  growing by every subagent anyone ever expanded. */
 const fetchedChildren = new Map<string, SessionSummary>();
 
+const CHILDREN_PAGE_SIZE = 500;
+
+/** Every child of the given sessions, page by page until the server names no next
+ *  one. A page of sidebar rows can have more children than one answer holds, and
+ *  the children left out are the oldest: a parent whose subagents all ran weeks
+ *  ago then reads as having spawned nothing. */
+export async function readAllSubagentSummaries(
+  api: Pick<ApiClient, 'getSummary'>,
+  parentIds: readonly string[],
+): Promise<SessionSummary[]> {
+  const children: SessionSummary[] = [];
+  let before: string | undefined;
+  for (;;) {
+    const page = await api.getSummary({ managerSessionIds: parentIds, limit: CHILDREN_PAGE_SIZE, before });
+    children.push(...(page.sessions ?? []));
+    // A cursor that does not move would be asked for again without end.
+    if (!page.next || page.next === before) return children;
+    before = page.next;
+  }
+}
+
 /** Drop every cached child list. Tests call this between cases. */
 export function clearSubagentCache(): void {
   childrenCache.clear();
@@ -103,11 +125,10 @@ export function useSubagentSessions(
     if (missing.length === 0) return;
 
     for (const id of missing) inFlight.add(id);
-    void api
-      .getSummary({ managerSessionIds: missing, limit: 500 })
-      .then((res) => {
+    void readAllSubagentSummaries(api, missing)
+      .then((children) => {
         const byParent = new Map<string, string[]>();
-        for (const summary of res.sessions ?? []) {
+        for (const summary of children) {
           const parent = summary.managerSessionId ?? '';
           if (!parent) continue;
           fetchedChildren.set(summary.sessionId, summary);
