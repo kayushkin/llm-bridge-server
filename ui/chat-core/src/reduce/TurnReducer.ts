@@ -821,6 +821,7 @@ function indexReplayCandidates(state: TailState) {
   const messages = new Map<string, string[]>();
   const files = new Map<string, string[]>();
   const userPromptsByTurnAndText = new Map<string, string[]>();
+  const pageEvents = new Map<string, string[]>();
   function add(index: Map<string, string[]>, key: string, id: string) {
     const ids = index.get(key);
     if (ids) ids.push(id);
@@ -828,6 +829,7 @@ function indexReplayCandidates(state: TailState) {
   }
   for (const entry of Object.values(state.model.entries)) {
     if (state.entryEventIds.get(entry.id)?.size) continue;
+    if (!isLiveEntry(entry) && entry.eventId) add(pageEvents, pageEventKey(entry.eventId, entry.kind, entry.subtype), entry.id);
     if (entry.messageId) add(messages, entry.messageId, entry.id);
     if (entry.role === 'user' && entry.kind === 'text' && entry.turnId && entry.text) {
       add(userPromptsByTurnAndText, userPromptKey(entry.turnId, entry.text), entry.id);
@@ -838,7 +840,14 @@ function indexReplayCandidates(state: TailState) {
       if (toolId) add(tools, toolId, entry.id);
     }
   }
-  return { tools, messages, files, userPromptsByTurnAndText };
+  return { tools, messages, files, userPromptsByTurnAndText, pageEvents };
+}
+
+/** One event as the page reports it. The kind and subtype are in the key because a
+ *  server older than the single session log numbered its stream and its page apart, so
+ *  there one number can name two events. */
+function pageEventKey(eventId: number, kind: EntryKind, subtype: string | undefined): string {
+  return `${eventId}|${kind}|${subtype ?? ''}`;
 }
 
 type ReplayCandidates = ReturnType<typeof indexReplayCandidates>;
@@ -854,8 +863,10 @@ type ReplayCandidates = ReturnType<typeof indexReplayCandidates>;
  *  live entry this tail built itself is reachable by its own key and is never
  *  matched here: same messageId+role+kind, with the text CONTAINED for blocks (a
  *  fresh second block of the same message legitimately folds), same tool_id for tools.
- *  Bookkeeping frames (no message id, no tool id) always fold — their
- *  materialized twins are hidden, so nothing doubles on screen. */
+ *  A frame of no message (a compaction, a run change, an error, a button, a held
+ *  message) matches on its own event id, kind and subtype. Until 2026-12-27 those
+ *  always folded, on the belief that the page's copies are never drawn; they are,
+ *  so one compaction was drawn as two lines. */
 function heldCopyExists(
   state: TailState,
   ev: WireEvent,
@@ -895,8 +906,14 @@ function heldCopyExists(
     }
   }
 
+  const isEventOnPage = () => {
+    const eventId = eventIdOf(ev);
+    return !!eventId && !!candidates().pageEvents.get(pageEventKey(eventId, kind, data.system?.subtype))?.some(stillHeld);
+  };
+  // A delta is only part of the entry a page may number after it.
+  if (ev.type === 'stream') return false;
   const msgId = data.message_id;
-  if (!msgId) return false;
+  if (!msgId) return isEventOnPage();
   let text: string | undefined;
   if (ev.type === 'user_message') text = data.result?.text ?? '';
   else if (ev.type === 'result') text = undefined; // presence of the unit suffices
@@ -904,7 +921,7 @@ function heldCopyExists(
     const b = data.block?.block;
     text = b?.text_block?.text ?? b?.thinking_block?.text ?? '';
   } else if (ev.type === 'thinking') text = data.thinking?.text ?? '';
-  else return false; // stream deltas and the rest always fold
+  else return isEventOnPage();
 
   for (const id of candidates().messages.get(msgId) ?? []) {
     const e = state.model.entries[id];
