@@ -78,7 +78,9 @@ stored, and two background passes added the older events (`projection_backfills`
 Postgres they exist from the module's first migration, so there is no such pass; the
 import copies them from a file whose passes finished. A sessions row whose seed failed
 is rebuilt from its events by `RebuildMissingSessionRows`, which the bridge runs at
-start beside its work.
+start beside its work. It looks for such sessions on the read pool. Until 2026-12-26 it
+looked on the writer connection, and every live event waited up to 40 seconds for it
+after each start.
 
 ## Storage
 

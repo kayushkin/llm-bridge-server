@@ -125,9 +125,57 @@ func (s *Store) Close() error {
 // RebuildMissingSessionRows adds the sessions row of every session that has
 // events and no row, from its events. StoreEvent seeds the row of a new
 // session after the event commits, so a failed seed leaves a session without
-// one; this repairs it. It reads every session id in the events index, so the
-// server runs it beside its work at start, not before it.
+// one; this repairs it. The server runs it beside its work at start, not
+// before it. Finding the sessions is a read of every session id, so it goes to
+// the reader; the writer, which every live event waits for, is taken only when
+// there is a row to add, and reads only that session's events.
 func (s *Store) RebuildMissingSessionRows() (int64, error) {
+	missing, err := s.sessionsWithEventsAndNoRow()
+	if err != nil {
+		return 0, fmt.Errorf("find sessions with events and no sessions row: %w", err)
+	}
+	var rebuilt int64
+	for _, sessionID := range missing {
+		added, err := s.rebuildSessionRow(sessionID)
+		if err != nil {
+			return rebuilt, fmt.Errorf("rebuild the sessions row of %s: %w", sessionID, err)
+		}
+		rebuilt += added
+	}
+	return rebuilt, nil
+}
+
+// sessionsWithEventsAndNoRow steps through the events index from one session
+// id to the next, one lookup each, rather than reading every event's entry.
+func (s *Store) sessionsWithEventsAndNoRow() ([]string, error) {
+	rows, err := s.reader.Query(`
+		WITH RECURSIVE logged(session_id) AS (
+			(SELECT session_id FROM events ORDER BY session_id LIMIT 1)
+			UNION ALL
+			SELECT (SELECT e.session_id FROM events e WHERE e.session_id > logged.session_id ORDER BY e.session_id LIMIT 1)
+			FROM logged WHERE logged.session_id IS NOT NULL
+		)
+		SELECT session_id FROM logged
+		WHERE session_id IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = logged.session_id)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var missing []string
+	for rows.Next() {
+		var sessionID string
+		if err := rows.Scan(&sessionID); err != nil {
+			return nil, err
+		}
+		missing = append(missing, sessionID)
+	}
+	return missing, rows.Err()
+}
+
+// rebuildSessionRow adds one session's row from its events, and says whether
+// it did: a row written since the session was found missing is left alone.
+func (s *Store) rebuildSessionRow(sessionID string) (int64, error) {
 	result, err := s.writer.Exec(`
 		INSERT INTO sessions (
 			session_id, turn_count, input_tokens, output_tokens,
@@ -160,11 +208,11 @@ func (s *Store) RebuildMissingSessionRows() (int64, error) {
 			MAX(e.created_at),
 			MAX(e.created_at) FILTER (WHERE e.type IN ('result', 'error'))
 		FROM events e
-		WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = e.session_id)
+		WHERE e.session_id = $1
 		GROUP BY e.session_id
-		ON CONFLICT (session_id) DO NOTHING`)
+		ON CONFLICT (session_id) DO NOTHING`, sessionID)
 	if err != nil {
-		return 0, fmt.Errorf("rebuild missing sessions rows: %w", err)
+		return 0, err
 	}
 	return result.RowsAffected()
 }

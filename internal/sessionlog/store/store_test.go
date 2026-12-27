@@ -382,6 +382,40 @@ func TestRebuildMissingSessionRowsRebuildsFromEvents(t *testing.T) {
 	}
 }
 
+// Live events wait for the one writer connection, and the search for missing
+// rows runs at every start, so with no row to add it must not need the writer.
+func TestRebuildMissingSessionRowsLeavesTheWriterAloneWhenNoRowIsMissing(t *testing.T) {
+	s := newTestStore(t)
+	for _, sessionID := range []string{"first", "second", "third"} {
+		if _, err := s.StoreEvent(context.Background(), sessionID, "user_message", []byte(`{}`)); err != nil {
+			t.Fatalf("StoreEvent: %v", err)
+		}
+	}
+	held, err := s.writer.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("take the writer connection: %v", err)
+	}
+	defer held.Close()
+
+	type outcome struct {
+		rebuilt int64
+		err     error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		rebuilt, err := s.RebuildMissingSessionRows()
+		done <- outcome{rebuilt, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil || got.rebuilt != 0 {
+			t.Fatalf("rebuilt %d rows, %v; want 0 and no error", got.rebuilt, got.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the search for missing rows waits for the writer connection")
+	}
+}
+
 func TestInjectEventID(t *testing.T) {
 	// Normal object.
 	out := injectEventID([]byte(`{"a":1}`), 42)
