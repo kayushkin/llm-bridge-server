@@ -97,6 +97,14 @@ func (sessionEventsNotEnabled) CountToolCallsAfter(string, int64) (int, error) {
 	return 0, ErrSessionEventLogNotEnabled
 }
 
+func (sessionEventsNotEnabled) SessionsActiveSince(time.Time) ([]sessionlogstore.ActiveSession, error) {
+	return nil, ErrSessionEventLogNotEnabled
+}
+
+func (sessionEventsNotEnabled) TimingEvents(string) ([]sessionlogstore.TimingEvent, error) {
+	return nil, ErrSessionEventLogNotEnabled
+}
+
 func (sessionEventsNotEnabled) FirstUserMessage(string) (string, error) {
 	return "", ErrSessionEventLogNotEnabled
 }

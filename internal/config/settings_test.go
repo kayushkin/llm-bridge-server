@@ -105,6 +105,7 @@ func TestStoredSettingSeedsNameOnlyEditableSettings(t *testing.T) {
 		SettingMessagingBackgroundWorkEnabled: "false", SettingBudgetBankSyncEnabled: "false", SettingBudgetRecurringBillDetectionEnabled: "false",
 		SettingBudgetInterestMatchingEnabled: "false", SettingBudgetTripMatchingEnabled: "false", SettingSessionsArchiveInactiveDays: "2",
 		SettingPostgresDumpsMinimumFreeGigabytes: "10", SettingPostgresRestoreCheckExcludeSchemas: "session_log", SettingSessionLogStoredFilesPassEnabled: "true",
+		SettingSessionReviewTimeProfilesEnabled:               "true",
 		SettingExternalActivityEnabled(msg.HarnessClaudeCode): "true",
 		SettingExternalActivityEnabled(msg.HarnessCodex):      "true", SettingExternalActivityEnabled(msg.HarnessDevin): "true",
 		SettingOrchestratorEnabled: "true", SettingOrchestratorHomeSessionPrincipalID: "principal_000001",

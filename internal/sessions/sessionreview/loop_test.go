@@ -2,6 +2,7 @@ package sessionreview
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
+	sessionlogstore "github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -29,7 +31,7 @@ type fakeChats struct {
 func (chats *fakeChats) GetSession(sessionID string) (*store.Session, error) {
 	session, found := chats.sessions[sessionID]
 	if !found {
-		return nil, fmt.Errorf("no session %s", sessionID)
+		return nil, fmt.Errorf("no session %s: %w", sessionID, sql.ErrNoRows)
 	}
 	return session, nil
 }
@@ -112,12 +114,15 @@ type fakeSettings struct{ turnRole, proposalRole, organizationID string }
 func (settings fakeSettings) TurnModelRole() string     { return settings.turnRole }
 func (settings fakeSettings) ProposalModelRole() string { return settings.proposalRole }
 func (settings fakeSettings) OrganizationID() string    { return settings.organizationID }
+func (settings fakeSettings) TimeProfilesEnabled() bool { return true }
 
 type loopFixture struct {
 	service    *Service
 	chats      *fakeChats
 	turns      fakeTurns
 	operations *fakeOperations
+	timings    *fakeTimings
+	sources    *fakeSources
 }
 
 func newLoopFixture(t *testing.T) loopFixture {
@@ -131,12 +136,16 @@ func newLoopFixture(t *testing.T) loopFixture {
 		chats:      &fakeChats{sessions: map[string]*store.Session{}, looseEnds: map[string][]msg.LooseEnd{}, chatsInWindow: 40},
 		turns:      fakeTurns{},
 		operations: &fakeOperations{receipts: map[string]msg.OperationReceipt{}},
+		timings:    &fakeTimings{events: map[string][]sessionlogstore.TimingEvent{}},
+		sources:    newFakeSources(),
 	}
 	fixture.service = &Service{
 		Store:    NewStore(database.Open(module)),
 		Chats:    fixture.chats,
 		Turns:    func() FinishedTurns { return fixture.turns },
 		Models:   fixture.operations,
+		Timings:  func() SessionTimings { return fixture.timings },
+		Sources:  fixture.sources,
 		People:   fakePeople{testOperator: {IsHuman: true}, "principal_000002": {IsHuman: false}, "principal_000003": {IsHuman: true, Disabled: true}},
 		Settings: fakeSettings{turnRole: "turn-end-signal", proposalRole: "balanced", organizationID: "principal_000100"},
 		Now:      time.Now,

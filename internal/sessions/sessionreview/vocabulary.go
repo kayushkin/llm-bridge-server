@@ -65,11 +65,12 @@ func describeFailureKind(kind FailureKind) (FailureKindDescription, bool) {
 type FixKind string
 
 const (
-	FixCodeCheck     FixKind = "code_check"
-	FixSkill         FixKind = "skill"
-	FixPromptEdit    FixKind = "prompt_edit"
-	FixPromptRemoval FixKind = "prompt_removal"
-	FixTodo          FixKind = "todo"
+	FixCodeCheck      FixKind = "code_check"
+	FixSkill          FixKind = "skill"
+	FixPromptEdit     FixKind = "prompt_edit"
+	FixPromptRemoval  FixKind = "prompt_removal"
+	FixPipelineChange FixKind = "pipeline_change"
+	FixTodo           FixKind = "todo"
 )
 
 // FixKindDescription is one fix kind as the drafting model and a reader see it.
@@ -84,6 +85,7 @@ var FixKinds = []FixKindDescription{
 	{Kind: FixSkill, Description: "A skill in skill-store that the assistant reads when the task comes up."},
 	{Kind: FixPromptEdit, Description: "An edit to the text of one prompt section."},
 	{Kind: FixPromptRemoval, Description: "Removing prompt text that is not followed or no longer applies. Every line costs every session its reading, so a removal is a result."},
+	{Kind: FixPipelineChange, Description: "A change to how a repository's tests, builds, deploys or renders run: a faster or cached command, a split so a change runs only what it touches, a script that waits for a result instead of polling, a time limit that fits the step."},
 	{Kind: FixTodo, Description: "A fix a person should make to the system itself, such as a broken service or a missing setting."},
 }
 
@@ -136,4 +138,27 @@ const (
 type Vocabulary struct {
 	FailureKinds []FailureKindDescription `json:"failure_kinds"`
 	FixKinds     []FixKindDescription     `json:"fix_kinds"`
+	// The time lens's lists: what a step spent its time on, the rules that
+	// sort a call into one, the calls that count as a change between two
+	// runs, the tools' time limits, the kinds of wasted time a run groups,
+	// and why a session's profile can hold no time.
+	StepKinds         []StepKindDescription         `json:"step_kinds"`
+	StepRules         []StepRule                    `json:"step_rules"`
+	EditRules         []EditRule                    `json:"edit_rules"`
+	TimeLimitRules    []TimeLimitRule               `json:"time_limit_rules"`
+	WasteKinds        []WasteKindDescription        `json:"waste_kinds"`
+	ProfileExclusions []ProfileExclusionDescription `json:"profile_exclusions"`
+}
+
+// ProfileExclusionDescription is one reason a profile holds no time.
+type ProfileExclusionDescription struct {
+	Reason      ProfileExclusion `json:"reason"`
+	Description string           `json:"description"`
+}
+
+// ProfileExclusions is every reason a session's profile holds no time.
+var ProfileExclusions = []ProfileExclusionDescription{
+	{ProfileExcludedHarnessSubagent, "A harness subagent runs inside its parent's process; the parent's profile counts the wait for it as one subagent step."},
+	{ProfileExcludedNoStatusEvents, "The session's events carry no status, so nothing times its steps or states."},
+	{ProfileExcludedSessionUnknown, "The bridge keeps no row for the session, so its machine and harness are not known."},
 }

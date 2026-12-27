@@ -77,9 +77,31 @@ type RecordAppliedRequest struct {
 	AppliedAt *time.Time `json:"applied_at"`
 }
 
-// Vocabulary answers the failure kinds and fix kinds.
+// Vocabulary answers the failure kinds, the fix kinds and the time lens's
+// lists.
 func (h *Handlers) Vocabulary(w http.ResponseWriter, _ *http.Request) {
-	httpjson.WriteJSON(w, Vocabulary{FailureKinds: FailureKinds, FixKinds: FixKinds})
+	httpjson.WriteJSON(w, Vocabulary{FailureKinds: FailureKinds, FixKinds: FixKinds, StepKinds: StepKinds, StepRules: StepRules,
+		EditRules: EditRules, TimeLimitRules: TimeLimitRules, WasteKinds: WasteKinds, ProfileExclusions: ProfileExclusions})
+}
+
+// Time answers where the profiled sessions' time went in the last
+// window_days whole UTC days.
+func (h *Handlers) Time(w http.ResponseWriter, r *http.Request) {
+	windowDays := DefaultTimeTableDays
+	if raw := r.URL.Query().Get("window_days"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > MaximumTimeTableDays {
+			httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_window_days", fmt.Sprintf("window_days is a whole number from 1 to %d", MaximumTimeTableDays))
+			return
+		}
+		windowDays = parsed
+	}
+	table, err := h.service.TimeTable(windowDays)
+	if err != nil {
+		httpjson.WriteJSONError(w, http.StatusBadGateway, "time_table_unreadable", err.Error())
+		return
+	}
+	httpjson.WriteJSON(w, table)
 }
 
 // ListTurnReviews settles the reviews still waiting, then answers the
@@ -152,7 +174,7 @@ func (h *Handlers) ListRuns(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	runs, err := h.service.Store.ListReviewRuns(limit)
+	runs, err := h.service.ListReviewRuns(limit)
 	if err != nil {
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "store_failed", err.Error())
 		return
@@ -160,9 +182,10 @@ func (h *Handlers) ListRuns(w http.ResponseWriter, r *http.Request) {
 	httpjson.WriteJSON(w, ReviewRunList{Runs: runs})
 }
 
-// GetRun answers one run with each group's findings.
+// GetRun answers one run with each group's findings and each time waste
+// group's evidence.
 func (h *Handlers) GetRun(w http.ResponseWriter, r *http.Request) {
-	run, err := h.service.Store.GetReviewRun(r.PathValue("id"))
+	run, err := h.service.ReadReviewRun(r.PathValue("id"))
 	if err != nil {
 		writeStoreError(w, "review run "+r.PathValue("id"), err)
 		return
@@ -178,13 +201,18 @@ func (h *Handlers) ListProposals(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := ProposalFilter{State: ProposalState(r.URL.Query().Get("state")), FailureKind: FailureKind(r.URL.Query().Get("failure_kind")), Limit: limit}
+	filter := ProposalFilter{State: ProposalState(r.URL.Query().Get("state")), FailureKind: FailureKind(r.URL.Query().Get("failure_kind")),
+		WasteKind: WasteKind(r.URL.Query().Get("waste_kind")), Limit: limit}
 	if filter.State != "" && !slices.Contains(proposalStates, filter.State) {
 		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_state", fmt.Sprintf("state %q is not one of %v", filter.State, proposalStates))
 		return
 	}
 	if _, known := describeFailureKind(filter.FailureKind); filter.FailureKind != "" && !known {
 		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_failure_kind", fmt.Sprintf("failure_kind %q is not on GET /session-review/vocabulary", filter.FailureKind))
+		return
+	}
+	if _, known := describeWasteKind(filter.WasteKind); filter.WasteKind != "" && !known {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_waste_kind", fmt.Sprintf("waste_kind %q is not on GET /session-review/vocabulary", filter.WasteKind))
 		return
 	}
 	proposals, err := h.service.ListProposals(r.Context(), filter)

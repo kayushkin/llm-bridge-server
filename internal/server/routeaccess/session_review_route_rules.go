@@ -11,6 +11,7 @@ var sessionReviewRouteRule = operatorRoute("the session review judges every chat
 
 var SessionReviewRouteAccessRules = map[string]RouteAccessRule{
 	"GET /session-review/vocabulary":              sessionReviewRouteRule,
+	"GET /session-review/time":                    sessionReviewRouteRule,
 	"GET /session-review/turn-reviews":            sessionReviewRouteRule,
 	"GET /session-review/turn-reviews/{id}":       sessionReviewRouteRule,
 	"POST /session-review/runs":                   sessionReviewRouteRule,
@@ -26,13 +27,14 @@ var SessionReviewRouteAccessRules = map[string]RouteAccessRule{
 const routeGroupSessionReview routeGroup = "session review, mounted in this process"
 
 var sessionReviewRouteDescriptions = map[string]routeDescription{
-	"GET /session-review/vocabulary":              {routeGroupSessionReview, "The failure kinds a turn review judges by and the fix kinds a proposal may make"},
+	"GET /session-review/vocabulary":              {routeGroupSessionReview, "The failure kinds a turn review judges by, the fix kinds a proposal may make, and the time lens's step kinds, sorting rules and kinds of waste"},
+	"GET /session-review/time":                    {routeGroupSessionReview, "Where the profiled sessions' time went in the last `window_days` (default 7) whole UTC days, by repository and machine, with the longest steps"},
 	"GET /session-review/turn-reviews":            {routeGroupSessionReview, "Turn reviews with their findings, newest first, after settling those whose operation ended: `session_id`, `state`, `limit`"},
 	"GET /session-review/turn-reviews/{id}":       {routeGroupSessionReview, "One turn review with its findings, settled first"},
-	"POST /session-review/runs":                   {routeGroupSessionReview, "Group the findings of the last `window_days` (default 28) by failure kind and draft a proposal for each kind in enough chats. 201"},
-	"GET /session-review/runs":                    {routeGroupSessionReview, "The newest review runs with their groups: `limit`"},
-	"GET /session-review/runs/{id}":               {routeGroupSessionReview, "One review run with each group's findings"},
-	"GET /session-review/proposals":               {routeGroupSessionReview, "Change proposals, newest first, drafts settled and applied ones with their later check: `state`, `failure_kind`, `limit`"},
+	"POST /session-review/runs":                   {routeGroupSessionReview, "Group the findings of the last `window_days` (default 28) by failure kind and the wasted time by kind and key, and draft a proposal for each group that earns one. 201"},
+	"GET /session-review/runs":                    {routeGroupSessionReview, "The newest review runs with their failure and time waste groups: `limit`"},
+	"GET /session-review/runs/{id}":               {routeGroupSessionReview, "One review run with each failure group's findings and each time waste group's evidence"},
+	"GET /session-review/proposals":               {routeGroupSessionReview, "Change proposals, newest first, drafts settled and applied ones with their later check: `state`, `failure_kind`, `waste_kind`, `limit`"},
 	"GET /session-review/proposals/{id}":          {routeGroupSessionReview, "One change proposal, with its later check once applied"},
 	"POST /session-review/proposals/{id}/accept":  {routeGroupSessionReview, "A person accepts a proposed change: `{\"note\"}`. 403 `person_required` for anyone else"},
 	"POST /session-review/proposals/{id}/dismiss": {routeGroupSessionReview, "A person dismisses a proposal: `{\"reason\"}`, required. 403 `person_required` for anyone else"},

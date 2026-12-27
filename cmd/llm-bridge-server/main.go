@@ -437,6 +437,8 @@ func main() {
 	}()
 	// Read this machine's repos every 10 minutes, and keep runners' reports of theirs.
 	srv.Machines().StartRepositoryCopiesReader(context.Background(), cfg.Settings.String(config.SettingRepositoryCopiesDirectory))
+	// Time each quiet session's states, tool calls and silences, while session_review.time_profiles.enabled is on.
+	srv.StartSessionTimeProfiles(context.Background())
 	go srv.Peers().RunPeerMessageOutbox(context.Background()) // Deliver queued messages to connected servers, and report finished updates
 	stopKeepAwake := srv.StartKeepAwake()                     // Hold this machine awake while sessions run, when keep_awake.enabled is on
 	defer stopKeepAwake()

@@ -14,8 +14,11 @@ import (
 
 // A review run groups every finding of a failure in a window by failure kind
 // and, for each kind that recurred across enough chats, drafts one change
-// proposal, unless a proposal for that kind still stands. The grouping is a
-// count, not a model's judgement; only the drafts call a model.
+// proposal, unless a proposal for that kind still stands. It groups the time
+// the window's sessions wasted the same way, by kind of waste and the
+// repository, machine or harness it is counted for, and drafts a proposal for
+// each group that passes its kind's bar. The grouping is a count, not a
+// model's judgement; only the drafts call a model.
 
 const (
 	// DefaultRunWindowDays and MaximumRunWindowDays bound a run's window.
@@ -69,15 +72,77 @@ func (s *Service) RunReview(ctx context.Context, startedBy string, windowDays in
 	if err != nil {
 		return ReviewRun{}, err
 	}
+	timeWindowStart, timeWindowEnd := timeWindowOf(windowStart, windowEnd)
+	window, err := s.readWasteWindow(timeWindowStart, timeWindowEnd)
+	if err != nil {
+		return ReviewRun{}, err
+	}
 	run, err := s.Store.CreateReviewRun(NewReviewRun{WindowStart: windowStart, WindowEnd: windowEnd, ChatsInWindow: chats,
-		Reviews: counts, StartedBy: startedBy}, groupFindings(findings))
+		Reviews: counts, StartedBy: startedBy}, groupFindings(findings), timeWasteGroups(measureWaste(window)))
 	if err != nil {
 		return ReviewRun{}, err
 	}
 	if err := s.startDrafts(ctx, run); err != nil {
 		return ReviewRun{}, err
 	}
-	return s.Store.GetReviewRun(run.ID)
+	if err := s.startTimeDrafts(ctx, run); err != nil {
+		return ReviewRun{}, err
+	}
+	return s.ReadReviewRun(run.ID)
+}
+
+// ReadReviewRun answers one run with each group's findings and each time
+// waste group's evidence, the time groups' keys named.
+func (s *Service) ReadReviewRun(id string) (ReviewRun, error) {
+	run, err := s.Store.GetReviewRun(id)
+	if err != nil {
+		return ReviewRun{}, err
+	}
+	names, err := s.readDisplayNames()
+	if err != nil {
+		return ReviewRun{}, err
+	}
+	names.nameTimeWasteGroups(run.TimeWasteGroups)
+	return run, nil
+}
+
+// ListReviewRuns answers the newest runs, the time groups' keys named.
+func (s *Service) ListReviewRuns(limit int) ([]ReviewRun, error) {
+	runs, err := s.Store.ListReviewRuns(limit)
+	if err != nil {
+		return nil, err
+	}
+	names, err := s.readDisplayNames()
+	if err != nil {
+		return nil, err
+	}
+	for _, run := range runs {
+		names.nameTimeWasteGroups(run.TimeWasteGroups)
+	}
+	return runs, nil
+}
+
+// timeWindowOf is the whole UTC days a run's time groups cover: from the day
+// its window starts through the day it ends.
+func timeWindowOf(windowStart, windowEnd time.Time) (time.Time, time.Time) {
+	return windowStart.UTC().Truncate(day), windowEnd.UTC().Truncate(day).Add(day)
+}
+
+// readWasteWindow reads the stored slices of the UTC days from firstDay up to
+// endDay, and the steps and silences that started in them.
+func (s *Service) readWasteWindow(firstDay, endDay time.Time) (wasteWindow, error) {
+	var window wasteWindow
+	var err error
+	if window.slices, err = s.Store.TimeSlicesOfDays(firstDay, endDay); err != nil {
+		return wasteWindow{}, fmt.Errorf("read the time slices: %w", err)
+	}
+	if window.steps, err = s.Store.TimeStepsStartedBetween(firstDay, endDay); err != nil {
+		return wasteWindow{}, fmt.Errorf("read the time steps: %w", err)
+	}
+	if window.silences, err = s.Store.TimeSilencesStartedBetween(firstDay, endDay); err != nil {
+		return wasteWindow{}, fmt.Errorf("read the silences: %w", err)
+	}
+	return window, nil
 }
 
 // groupFindings groups findings by failure kind, the most chats first.
@@ -155,7 +220,7 @@ func (s *Service) startDrafts(ctx context.Context, run ReviewRun) error {
 		if err != nil {
 			return err
 		}
-		s.submitDraft(ctx, proposal, proposalPrompt(run, group, dismissed), role, organizationID)
+		s.submitDraft(ctx, proposal, proposalSystemPromptText(), proposalPrompt(run, group, dismissed), role, organizationID)
 	}
 	return nil
 }
@@ -240,13 +305,13 @@ func proposalPrompt(run ReviewRun, group FailureGroup, dismissed []ChangeProposa
 
 // submitDraft submits a proposal's draft operation and records it, or records
 // why it could not be submitted.
-func (s *Service) submitDraft(ctx context.Context, proposal ChangeProposal, prompt, role, organizationID string) {
+func (s *Service) submitDraft(ctx context.Context, proposal ChangeProposal, systemPrompt, prompt, role, organizationID string) {
 	schema, err := json.Marshal(proposalSchema())
 	if err != nil {
 		s.failDraft(proposal, Failure{Code: "schema_unencodable", Message: err.Error()})
 		return
 	}
-	input, err := json.Marshal(msg.LLMCompletionInput{SystemPrompt: proposalSystemPromptText(), Prompt: prompt,
+	input, err := json.Marshal(msg.LLMCompletionInput{SystemPrompt: systemPrompt, Prompt: prompt,
 		Model: role, Schema: schema, MaxTokens: proposalMaximumTokens})
 	if err != nil {
 		s.failDraft(proposal, Failure{Code: "input_unencodable", Message: err.Error()})

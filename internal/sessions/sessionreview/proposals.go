@@ -13,7 +13,11 @@ func (s *Service) ReadProposal(ctx context.Context, id string) (ChangeProposal, 
 	if err != nil {
 		return ChangeProposal{}, err
 	}
-	return s.settleAndCheck(ctx, proposal)
+	names, err := s.readDisplayNames()
+	if err != nil {
+		return ChangeProposal{}, err
+	}
+	return s.settleAndCheck(ctx, proposal, names)
 }
 
 // ListProposals answers the matching proposals, each read as ReadProposal
@@ -23,20 +27,33 @@ func (s *Service) ListProposals(ctx context.Context, filter ProposalFilter) ([]C
 	if err != nil {
 		return nil, err
 	}
+	names, err := s.readDisplayNames()
+	if err != nil {
+		return nil, err
+	}
 	for index, proposal := range proposals {
-		if proposals[index], err = s.settleAndCheck(ctx, proposal); err != nil {
+		if proposals[index], err = s.settleAndCheck(ctx, proposal, names); err != nil {
 			return nil, err
 		}
 	}
 	return proposals, nil
 }
 
-func (s *Service) settleAndCheck(ctx context.Context, proposal ChangeProposal) (ChangeProposal, error) {
+func (s *Service) settleAndCheck(ctx context.Context, proposal ChangeProposal, names displayNames) (ChangeProposal, error) {
 	proposal, err := s.settleDraft(ctx, proposal)
 	if err != nil {
 		return ChangeProposal{}, fmt.Errorf("settle the draft of %s: %w", proposal.ID, err)
 	}
+	names.nameProposal(&proposal)
 	if proposal.State != ProposalApplied || proposal.Applied == nil || proposal.Draft == nil {
+		return proposal, nil
+	}
+	if proposal.TimeWaste != nil {
+		check, err := s.timeLaterCheck(proposal.TimeWaste.TimeWasteKey, proposal.Draft.FixKind, proposal.Applied.At)
+		if err != nil {
+			return ChangeProposal{}, fmt.Errorf("the later check of %s: %w", proposal.ID, err)
+		}
+		proposal.TimeLaterCheck = &check
 		return proposal, nil
 	}
 	check, err := s.laterCheck(proposal.FailureKind, proposal.Draft.FixKind, proposal.Applied.At)

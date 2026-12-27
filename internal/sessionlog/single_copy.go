@@ -393,6 +393,14 @@ func (c *SingleCopy) CountToolCallsAfter(sessionID string, afterEventID int64) (
 	return c.events.CountToolCallsAfter(sessionID, afterEventID)
 }
 
+func (c *SingleCopy) SessionsActiveSince(since time.Time) ([]sessionlogstore.ActiveSession, error) {
+	return c.events.SessionsActiveSince(since)
+}
+
+func (c *SingleCopy) TimingEvents(sessionID string) ([]sessionlogstore.TimingEvent, error) {
+	return c.events.TimingEvents(sessionID)
+}
+
 func (c *SingleCopy) FirstUserMessage(sessionID string) (string, error) {
 	return c.events.FirstUserMessageText(sessionID)
 }

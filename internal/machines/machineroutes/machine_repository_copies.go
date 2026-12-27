@@ -129,10 +129,10 @@ func (s *Service) HandleMachineRepositoryCopies(w http.ResponseWriter, r *http.R
 	httpjson.WriteJSON(w, answer)
 }
 
-// MachinesWithCopyOf is the machines whose latest report holds a copy of the
-// repository, by machine id. A machine whose folder could not be read when it
-// last reported counts as holding none.
-func (s *Service) MachinesWithCopyOf(repoID int64) (map[string]bool, error) {
+// MatchedRepositoryCopies is every machine's latest report by machine id,
+// each copy's RepoID matched to repo-store by its remote as GET
+// /machines/repository-copies matches it.
+func (s *Service) MatchedRepositoryCopies() (map[string]msg.RepositoryCopiesReport, error) {
 	reports, err := s.Store.LatestMachineRepositoryCopies()
 	if err != nil {
 		return nil, err
@@ -142,9 +142,24 @@ func (s *Service) MachinesWithCopyOf(repoID int64) (map[string]bool, error) {
 		return nil, err
 	}
 	repoIDsOfRemote := repoIDsByRemote(repositories)
+	for machineID, report := range reports {
+		report.Copies = matchRepositoryCopiesToRepoStore(report.Copies, repoIDsOfRemote)
+		reports[machineID] = report
+	}
+	return reports, nil
+}
+
+// MachinesWithCopyOf is the machines whose latest report holds a copy of the
+// repository, by machine id. A machine whose folder could not be read when it
+// last reported counts as holding none.
+func (s *Service) MachinesWithCopyOf(repoID int64) (map[string]bool, error) {
+	reports, err := s.MatchedRepositoryCopies()
+	if err != nil {
+		return nil, err
+	}
 	machinesWithCopy := map[string]bool{}
 	for machineID, report := range reports {
-		for _, repositoryCopy := range matchRepositoryCopiesToRepoStore(report.Copies, repoIDsOfRemote) {
+		for _, repositoryCopy := range report.Copies {
 			if repositoryCopy.RepoID == repoID {
 				machinesWithCopy[machineID] = true
 				break

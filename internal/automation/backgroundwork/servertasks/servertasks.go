@@ -219,8 +219,9 @@ func scheduledTasks(dependencies Dependencies) []backgroundwork.Task {
 		{
 			Key:   "session_review",
 			Title: "Review recent chats",
-			Description: "Counts the failures the turn judge found in the last 28 days' chats by kind, and drafts a change proposal for each kind found in three or more chats, " +
-				"at most three a run, which only a person accepts or dismisses; nothing it writes changes a prompt, a skill or code.",
+			Description: "Counts the failures the turn judge found in the last 28 days' chats by kind, and drafts a change proposal for each kind found in three or more chats; " +
+				"groups the time the profiler found wasted in those days by kind of waste, and drafts one for each group that cost two hours or more across three or more sessions. " +
+				"At most three of each a run, which only a person accepts or dismisses; nothing it writes changes a prompt, a skill or code.",
 			Group:             backgroundwork.GroupSessions,
 			Kind:              backgroundwork.KindScheduled,
 			DefaultSchedule:   "0 9 * * 1",

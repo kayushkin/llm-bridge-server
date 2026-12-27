@@ -108,6 +108,17 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 			},
 		},
 		{
+			Key:   "session_review_time_profiles",
+			Title: "Profile where sessions' time went",
+			Description: "Once a minute, reads the events of each session that changed and has been quiet five minutes, and times its states, tool calls and silences from those events alone, never their output, " +
+				"for GET /session-review/time to add up and a review run to group into wasted time; it calls no model. Switched off, nothing new is profiled and the profiles already kept still read.",
+			Group:             backgroundwork.GroupSessions,
+			Kind:              backgroundwork.KindContinuous,
+			SwitchedBy:        backgroundwork.SwitchedBySetting,
+			EnabledSettingKey: config.SettingSessionReviewTimeProfilesEnabled,
+			SettingKeys:       []string{config.SettingSessionReviewTimeProfilesEnabled},
+		},
+		{
 			Key:   "idle_reaper",
 			Title: "Stop idle harness processes",
 			Description: "Stops the harness process of a session that has sent no event for session.idle_timeout (session.pty_idle_timeout in terminal mode) and that its harness does not report busy, " +

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/operations/operationroutes"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionreview"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -39,10 +41,23 @@ func (s *Server) EnableSessionReview(reviewStore *sessionreview.Store) {
 		Turns:    func() sessionreview.FinishedTurns { return s.harness.SessionEvents() },
 		Models:   sessionReviewOperations{server: s},
 		People:   sessionReviewPeople{server: s},
+		Timings:  func() sessionreview.SessionTimings { return s.harness.SessionEvents() },
+		Sources:  sessionReviewSources{server: s},
 		Settings: sessionReviewSettings{server: s},
 		Now:      time.Now,
 	}
 	s.sessionReview.Store(&sessionReviewModule{service: service, handlers: sessionreview.NewHandlers(service)})
+}
+
+// StartSessionTimeProfiles runs the session review's time profiler until ctx
+// ends, a pass a minute while session_review.time_profiles.enabled is on. With
+// no session review module it does nothing.
+func (s *Server) StartSessionTimeProfiles(ctx context.Context) {
+	module := s.sessionReview.Load()
+	if module == nil {
+		return
+	}
+	go module.service.RunTimeProfiles(ctx)
 }
 
 // turnReviewer is the session review's turn-end pass as the session core
@@ -72,6 +87,7 @@ func (s *Server) sessionReviewRoute(route func(*sessionreview.Handlers, http.Res
 // out, because the route classification test reads them from string literals.
 func (s *Server) registerSessionReviewRoutes() {
 	s.mux.HandleFunc("GET /session-review/vocabulary", s.sessionReviewRoute((*sessionreview.Handlers).Vocabulary))
+	s.mux.HandleFunc("GET /session-review/time", s.sessionReviewRoute((*sessionreview.Handlers).Time))
 	s.mux.HandleFunc("GET /session-review/turn-reviews", s.sessionReviewRoute((*sessionreview.Handlers).ListTurnReviews))
 	s.mux.HandleFunc("GET /session-review/turn-reviews/{id}", s.sessionReviewRoute((*sessionreview.Handlers).GetTurnReview))
 	s.mux.HandleFunc("POST /session-review/runs", s.sessionReviewRoute((*sessionreview.Handlers).StartRun))
@@ -154,4 +170,83 @@ func (settings sessionReviewSettings) ProposalModelRole() string {
 
 func (settings sessionReviewSettings) OrganizationID() string {
 	return settings.server.settings.String(config.SettingSessionReviewOrganizationID)
+}
+
+func (settings sessionReviewSettings) TimeProfilesEnabled() bool {
+	return settings.server.settings.Boolean(config.SettingSessionReviewTimeProfilesEnabled)
+}
+
+// sessionReviewSources is harness-store, the machines' reports of their
+// repository copies and repo-store as the time profiler reads them.
+type sessionReviewSources struct {
+	server *Server
+}
+
+func (sources sessionReviewSources) harnessStore() (*machines.Store, error) {
+	if sources.server.harnessStore == nil {
+		return nil, errors.New("harness-store is not open in this server")
+	}
+	return sources.server.harnessStore, nil
+}
+
+func (sources sessionReviewSources) MachineOfInstance(instanceID string) (string, error) {
+	if instanceID == "" {
+		return "", nil
+	}
+	harnessStore, err := sources.harnessStore()
+	if err != nil {
+		return "", err
+	}
+	instance, err := harnessStore.GetInstance(instanceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return instance.MachineID, nil
+}
+
+func (sources sessionReviewSources) RepositoryCopies() ([]sessionreview.RepositoryFolder, map[string]string, error) {
+	reports, err := sources.server.Machines().MatchedRepositoryCopies()
+	if err != nil {
+		return nil, nil, err
+	}
+	folders := []sessionreview.RepositoryFolder{}
+	repositoriesFolders := map[string]string{}
+	for machineID, report := range reports {
+		repositoriesFolders[machineID] = report.RepositoriesFolder
+		for _, repositoryCopy := range report.Copies {
+			folders = append(folders, sessionreview.RepositoryFolder{MachineID: machineID, Path: repositoryCopy.Path, RepositoryID: repositoryCopy.RepoID})
+		}
+	}
+	return folders, repositoriesFolders, nil
+}
+
+func (sources sessionReviewSources) RepositoryNames() (map[int64]string, error) {
+	repositories, err := sources.server.repoStoreRepositoriesIncludingRetired()
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int64]string, len(repositories))
+	for _, repository := range repositories {
+		names[repository.ID] = repository.Name
+	}
+	return names, nil
+}
+
+func (sources sessionReviewSources) MachineNames() (map[string]string, error) {
+	harnessStore, err := sources.harnessStore()
+	if err != nil {
+		return nil, err
+	}
+	listed, err := harnessStore.ListMachines()
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(listed))
+	for _, machine := range listed {
+		names[machine.ID] = machine.Name
+	}
+	return names, nil
 }

@@ -13,11 +13,14 @@ import (
 // decisions. Each part reaches the rest of the server through an interface it
 // owns.
 type Service struct {
-	Store    *Store
-	Chats    ChatRecords
-	Turns    func() FinishedTurns
-	Models   Operations
-	People   People
+	Store  *Store
+	Chats  ChatRecords
+	Turns  func() FinishedTurns
+	Models Operations
+	People People
+	// Timings and Sources are what the time profiler and the time table read.
+	Timings  func() SessionTimings
+	Sources  ProfileSources
 	Settings Settings
 	Now      func() time.Time
 }
@@ -89,6 +92,8 @@ type Settings interface {
 	// OrganizationID is the principal-store group the review's operations
 	// are charged to; empty switches the model calls off.
 	OrganizationID() string
+	// TimeProfilesEnabled is whether the time profiler runs.
+	TimeProfilesEnabled() bool
 }
 
 func (s *Service) now() time.Time {

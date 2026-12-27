@@ -88,6 +88,12 @@ type Reads interface {
 	// CountToolCallsAfter is how many tool calls the session made after an
 	// event.
 	CountToolCallsAfter(sessionID string, afterEventID int64) (int, error)
+	// SessionsActiveSince is every session with an event stored at or after
+	// since, newest first.
+	SessionsActiveSince(since time.Time) ([]sessionlogstore.ActiveSession, error)
+	// TimingEvents is every event of the session, oldest first, with only
+	// the fields that time its steps and never a tool's output.
+	TimingEvents(sessionID string) ([]sessionlogstore.TimingEvent, error)
 }
 
 // Store is both.

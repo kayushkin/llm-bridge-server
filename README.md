@@ -1688,17 +1688,18 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
-| `GET` | `/session-review/proposals` | Change proposals, newest first, drafts settled and applied ones with their later check: `state`, `failure_kind`, `limit` | operator |
+| `GET` | `/session-review/proposals` | Change proposals, newest first, drafts settled and applied ones with their later check: `state`, `failure_kind`, `waste_kind`, `limit` | operator |
 | `GET` | `/session-review/proposals/{id}` | One change proposal, with its later check once applied | operator |
 | `POST` | `/session-review/proposals/{id}/accept` | A person accepts a proposed change: `{"note"}`. 403 `person_required` for anyone else | operator |
 | `POST` | `/session-review/proposals/{id}/applied` | Record the change made for an accepted proposal: `{"change_ref","applied_at"}`; it starts the later check | operator |
 | `POST` | `/session-review/proposals/{id}/dismiss` | A person dismisses a proposal: `{"reason"}`, required. 403 `person_required` for anyone else | operator |
-| `GET` | `/session-review/runs` | The newest review runs with their groups: `limit` | operator |
-| `POST` | `/session-review/runs` | Group the findings of the last `window_days` (default 28) by failure kind and draft a proposal for each kind in enough chats. 201 | operator |
-| `GET` | `/session-review/runs/{id}` | One review run with each group's findings | operator |
+| `GET` | `/session-review/runs` | The newest review runs with their failure and time waste groups: `limit` | operator |
+| `POST` | `/session-review/runs` | Group the findings of the last `window_days` (default 28) by failure kind and the wasted time by kind and key, and draft a proposal for each group that earns one. 201 | operator |
+| `GET` | `/session-review/runs/{id}` | One review run with each failure group's findings and each time waste group's evidence | operator |
+| `GET` | `/session-review/time` | Where the profiled sessions' time went in the last `window_days` (default 7) whole UTC days, by repository and machine, with the longest steps | operator |
 | `GET` | `/session-review/turn-reviews` | Turn reviews with their findings, newest first, after settling those whose operation ended: `session_id`, `state`, `limit` | operator |
 | `GET` | `/session-review/turn-reviews/{id}` | One turn review with its findings, settled first | operator |
-| `GET` | `/session-review/vocabulary` | The failure kinds a turn review judges by and the fix kinds a proposal may make | operator |
+| `GET` | `/session-review/vocabulary` | The failure kinds a turn review judges by, the fix kinds a proposal may make, and the time lens's step kinds, sorting rules and kinds of waste | operator |
 
 ### The support learning store, mounted in this process
 

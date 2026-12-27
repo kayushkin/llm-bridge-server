@@ -3,12 +3,14 @@ package sessionreview
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
 
-// ReviewRun is one grouping of every finding in a window by failure kind.
+// ReviewRun is one grouping of every finding in a window by failure kind,
+// and of the time the window's sessions wasted by kind of waste.
 type ReviewRun struct {
 	ID          string    `json:"id"`
 	WindowStart time.Time `json:"window_start"`
@@ -22,6 +24,14 @@ type ReviewRun struct {
 	StartedBy        string         `json:"started_by"`
 	CreatedAt        time.Time      `json:"created_at"`
 	Groups           []FailureGroup `json:"groups"`
+	// TimeWindowStart and TimeWindowEnd are the whole UTC days the time
+	// waste groups cover: from the day the window starts through the day it
+	// ends.
+	TimeWindowStart time.Time `json:"time_window_start"`
+	TimeWindowEnd   time.Time `json:"time_window_end"`
+	// TimeWasteGroups is the window's wasted time by kind and key, the most
+	// seconds first.
+	TimeWasteGroups []TimeWasteGroup `json:"time_waste_groups"`
 
 	seq int64
 }
@@ -57,8 +67,9 @@ type NewFailureGroup struct {
 	Members     []Finding
 }
 
-// CreateReviewRun records a run and its groups in one transaction.
-func (s *Store) CreateReviewRun(run NewReviewRun, groups []NewFailureGroup) (ReviewRun, error) {
+// CreateReviewRun records a run, its failure groups and its time waste groups
+// in one transaction.
+func (s *Store) CreateReviewRun(run NewReviewRun, groups []NewFailureGroup, timeGroups []NewTimeWasteGroup) (ReviewRun, error) {
 	transaction, err := s.db.Begin()
 	if err != nil {
 		return ReviewRun{}, err
@@ -66,7 +77,7 @@ func (s *Store) CreateReviewRun(run NewReviewRun, groups []NewFailureGroup) (Rev
 	defer transaction.Rollback()
 	created := ReviewRun{WindowStart: run.WindowStart.UTC(), WindowEnd: run.WindowEnd.UTC(), ChatsInWindow: run.ChatsInWindow,
 		ReviewsReviewed: run.Reviews.Reviewed, ReviewsReviewing: run.Reviews.Reviewing, ReviewsFailed: run.Reviews.Failed,
-		StartedBy: run.StartedBy, Groups: []FailureGroup{}}
+		StartedBy: run.StartedBy, Groups: []FailureGroup{}, TimeWasteGroups: []TimeWasteGroup{}}
 	err = transaction.QueryRow(`
 		INSERT INTO review_runs (window_start, window_end, chats_in_window, reviews_reviewed, reviews_reviewing, reviews_failed, started_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING seq, created_at`,
@@ -77,6 +88,7 @@ func (s *Store) CreateReviewRun(run NewReviewRun, groups []NewFailureGroup) (Rev
 		return ReviewRun{}, err
 	}
 	created.ID = postgresstorage.FormatRecordID(ReviewRunIDPrefix, created.seq)
+	created.TimeWindowStart, created.TimeWindowEnd = timeWindowOf(created.WindowStart, created.WindowEnd)
 	for _, group := range groups {
 		createdGroup := FailureGroup{ReviewRunID: created.ID, FailureKind: group.FailureKind, ChatCount: group.ChatCount,
 			FindingCount: len(group.Members), Members: group.Members}
@@ -96,6 +108,13 @@ func (s *Store) CreateReviewRun(run NewReviewRun, groups []NewFailureGroup) (Rev
 		}
 		created.Groups = append(created.Groups, createdGroup)
 	}
+	for _, group := range timeGroups {
+		createdGroup, err := insertTimeWasteGroup(transaction, created.seq, created.ID, group)
+		if err != nil {
+			return ReviewRun{}, fmt.Errorf("time waste group %s: %w", group.WasteKind, err)
+		}
+		created.TimeWasteGroups = append(created.TimeWasteGroups, createdGroup)
+	}
 	return created, transaction.Commit()
 }
 
@@ -112,7 +131,9 @@ func scanReviewRun(row rowScanner) (ReviewRun, error) {
 	err := row.Scan(&run.seq, &run.WindowStart, &run.WindowEnd, &run.ChatsInWindow, &run.ReviewsReviewed,
 		&run.ReviewsReviewing, &run.ReviewsFailed, &run.StartedBy, &run.CreatedAt)
 	run.ID = postgresstorage.FormatRecordID(ReviewRunIDPrefix, run.seq)
+	run.TimeWindowStart, run.TimeWindowEnd = timeWindowOf(run.WindowStart, run.WindowEnd)
 	run.Groups = []FailureGroup{}
+	run.TimeWasteGroups = []TimeWasteGroup{}
 	return run, err
 }
 
@@ -131,6 +152,9 @@ func (s *Store) GetReviewRun(id string) (ReviewRun, error) {
 	}
 	runs := []ReviewRun{run}
 	if err := s.attachGroups(runs); err != nil {
+		return ReviewRun{}, err
+	}
+	if err := s.attachTimeWasteGroups(runs, true); err != nil {
 		return ReviewRun{}, err
 	}
 	for index := range runs[0].Groups {
@@ -152,7 +176,8 @@ func (s *Store) GetReviewRun(id string) (ReviewRun, error) {
 const prefixedFindingColumns = `finding.seq, finding.turn_review_seq, finding.session_id, finding.evidence_kind, finding.evidence_ref,
 	finding.failure_kind, finding.reason, finding.turn_ended_at`
 
-// ListReviewRuns answers the newest runs with their groups, without members.
+// ListReviewRuns answers the newest runs with their groups, without members
+// or evidence.
 func (s *Store) ListReviewRuns(limit int) ([]ReviewRun, error) {
 	rows, err := s.db.Query(`SELECT `+reviewRunColumns+` FROM review_runs ORDER BY seq DESC LIMIT $1`, limit)
 	if err != nil {
@@ -170,7 +195,10 @@ func (s *Store) ListReviewRuns(limit int) ([]ReviewRun, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return runs, s.attachGroups(runs)
+	if err := s.attachGroups(runs); err != nil {
+		return nil, err
+	}
+	return runs, s.attachTimeWasteGroups(runs, false)
 }
 
 // attachGroups fills in each run's groups, the most chats first.

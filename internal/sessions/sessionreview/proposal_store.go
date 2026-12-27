@@ -8,15 +8,20 @@ import (
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
 
-// ChangeProposal is a change proposed for one failure kind. Nothing here
-// changes a prompt, a skill or code: a person reads it, decides, and records
-// the change they made.
+// ChangeProposal is a change proposed for one failure kind, or for one kind
+// of wasted time in one repository, machine or harness. Nothing here changes
+// a prompt, a skill or code: a person reads it, decides, and records the
+// change they made.
 type ChangeProposal struct {
-	ID             string        `json:"id"`
-	FailureKind    FailureKind   `json:"failure_kind"`
-	FailureGroupID string        `json:"failure_group_id"`
-	State          ProposalState `json:"state"`
-	OperationID    string        `json:"operation_id,omitempty"`
+	ID string `json:"id"`
+	// FailureKind and FailureGroupID are a failure proposal's aim, absent on
+	// a time proposal.
+	FailureKind    FailureKind `json:"failure_kind,omitempty"`
+	FailureGroupID string      `json:"failure_group_id,omitempty"`
+	// TimeWaste is a time proposal's aim, absent on a failure proposal.
+	TimeWaste   *ProposalTimeWaste `json:"time_waste,omitempty"`
+	State       ProposalState      `json:"state"`
+	OperationID string             `json:"operation_id,omitempty"`
 	// Draft is the proposed change, present from proposed on.
 	Draft *ProposalDraft `json:"draft,omitempty"`
 	// Failure is why the draft failed, present on draft_failed.
@@ -26,12 +31,26 @@ type ChangeProposal struct {
 	// Applied is the change made, present on applied.
 	Applied *AppliedChange `json:"applied,omitempty"`
 	// LaterCheck is whether the failure fell after the change, worked out at
-	// each read of an applied proposal.
+	// each read of an applied failure proposal.
 	LaterCheck *LaterCheck `json:"later_check,omitempty"`
-	CreatedAt  time.Time   `json:"created_at"`
-	UpdatedAt  time.Time   `json:"updated_at"`
+	// TimeLaterCheck is whether the wasted time fell after the change,
+	// worked out at each read of an applied time proposal.
+	TimeLaterCheck *TimeLaterCheck `json:"time_later_check,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 
 	seq int64
+}
+
+// ProposalTimeWaste is the time waste group a time proposal aims at, and the
+// key it stands for.
+type ProposalTimeWaste struct {
+	GroupID string `json:"group_id"`
+	TimeWasteKey
+	// RepositoryName and MachineName name the key for display, read when the
+	// proposal is answered.
+	RepositoryName string `json:"repository_name,omitempty"`
+	MachineName    string `json:"machine_name,omitempty"`
 }
 
 // ProposalDraft is the change as the drafting model wrote it.
@@ -60,28 +79,42 @@ type AppliedChange struct {
 	RecordedBy string    `json:"recorded_by"`
 }
 
-const proposalColumns = `seq, failure_kind, failure_group_seq, state, operation_id, fix_kind, title, target, body,
-	failure_code, failure_message, decided_by, decided_at, decision_note, applied_change_ref, applied_at, applied_recorded_by,
-	created_at, updated_at`
+// proposalSelect reads proposals with the key of the time waste group each
+// time proposal aims at.
+const proposalSelect = `SELECT proposal.seq, proposal.failure_kind, proposal.failure_group_seq, proposal.time_waste_group_seq, proposal.state,
+	proposal.operation_id, proposal.fix_kind, proposal.title, proposal.target, proposal.body, proposal.failure_code, proposal.failure_message,
+	proposal.decided_by, proposal.decided_at, proposal.decision_note, proposal.applied_change_ref, proposal.applied_at, proposal.applied_recorded_by,
+	proposal.created_at, proposal.updated_at,
+	waste.waste_kind, waste.repository_id, waste.step_kind, waste.machine_id, waste.harness
+	FROM change_proposals proposal LEFT JOIN time_waste_groups waste ON waste.seq = proposal.time_waste_group_seq`
 
 func scanProposal(row rowScanner) (ChangeProposal, error) {
 	var proposal ChangeProposal
-	var groupSeq int64
+	var failureGroupSeq, timeWasteGroupSeq sql.NullInt64
+	var wasteKind, stepKind, machineID, harness sql.NullString
+	var repositoryID sql.NullInt64
 	var draft ProposalDraft
 	var failureCode, failureMessage string
 	var decision ProposalDecision
 	var decidedAt sql.NullTime
 	var applied AppliedChange
 	var appliedAt sql.NullTime
-	err := row.Scan(&proposal.seq, &proposal.FailureKind, &groupSeq, &proposal.State, &proposal.OperationID,
+	err := row.Scan(&proposal.seq, &proposal.FailureKind, &failureGroupSeq, &timeWasteGroupSeq, &proposal.State, &proposal.OperationID,
 		&draft.FixKind, &draft.Title, &draft.Target, &draft.Body, &failureCode, &failureMessage,
 		&decision.By, &decidedAt, &decision.Note, &applied.ChangeRef, &appliedAt, &applied.RecordedBy,
-		&proposal.CreatedAt, &proposal.UpdatedAt)
+		&proposal.CreatedAt, &proposal.UpdatedAt, &wasteKind, &repositoryID, &stepKind, &machineID, &harness)
 	if err != nil {
 		return ChangeProposal{}, err
 	}
 	proposal.ID = postgresstorage.FormatRecordID(ChangeProposalIDPrefix, proposal.seq)
-	proposal.FailureGroupID = postgresstorage.FormatRecordID(FailureGroupIDPrefix, groupSeq)
+	if failureGroupSeq.Valid {
+		proposal.FailureGroupID = postgresstorage.FormatRecordID(FailureGroupIDPrefix, failureGroupSeq.Int64)
+	}
+	if timeWasteGroupSeq.Valid {
+		proposal.TimeWaste = &ProposalTimeWaste{GroupID: postgresstorage.FormatRecordID(TimeWasteGroupIDPrefix, timeWasteGroupSeq.Int64),
+			TimeWasteKey: TimeWasteKey{WasteKind: WasteKind(wasteKind.String), RepositoryID: repositoryID.Int64, StepKind: StepKind(stepKind.String),
+				MachineID: machineID.String, Harness: harness.String}}
+	}
 	proposal.Failure = failureOf(failureCode, failureMessage)
 	if draft.FixKind != "" {
 		proposal.Draft = &draft
@@ -100,9 +133,23 @@ func scanProposal(row rowScanner) (ChangeProposal, error) {
 // CreateDraftingProposal records a proposal for kind, started by group, whose
 // draft is still to be written.
 func (s *Store) CreateDraftingProposal(kind FailureKind, group FailureGroup) (ChangeProposal, error) {
-	return scanProposal(s.db.QueryRow(`
-		INSERT INTO change_proposals (failure_kind, failure_group_seq, state) VALUES ($1, $2, 'drafting')
-		RETURNING `+proposalColumns, string(kind), group.seq))
+	var seq int64
+	if err := s.db.QueryRow(`INSERT INTO change_proposals (failure_kind, failure_group_seq, state) VALUES ($1, $2, 'drafting') RETURNING seq`,
+		string(kind), group.seq).Scan(&seq); err != nil {
+		return ChangeProposal{}, err
+	}
+	return s.getProposalBySeq(seq)
+}
+
+// CreateDraftingTimeProposal records a proposal for a time waste group's key,
+// started by that group, whose draft is still to be written.
+func (s *Store) CreateDraftingTimeProposal(group TimeWasteGroup) (ChangeProposal, error) {
+	var seq int64
+	if err := s.db.QueryRow(`INSERT INTO change_proposals (failure_kind, time_waste_group_seq, state) VALUES ('', $1, 'drafting') RETURNING seq`,
+		group.seq).Scan(&seq); err != nil {
+		return ChangeProposal{}, err
+	}
+	return s.getProposalBySeq(seq)
 }
 
 // SetProposalOperation records the operation that drafts a proposal.
@@ -154,7 +201,11 @@ func (s *Store) GetProposal(id string) (ChangeProposal, error) {
 	if err != nil {
 		return ChangeProposal{}, ErrNotFound
 	}
-	proposal, err := scanProposal(s.db.QueryRow(`SELECT `+proposalColumns+` FROM change_proposals WHERE seq = $1`, seq))
+	return s.getProposalBySeq(seq)
+}
+
+func (s *Store) getProposalBySeq(seq int64) (ChangeProposal, error) {
+	proposal, err := scanProposal(s.db.QueryRow(proposalSelect+` WHERE proposal.seq = $1`, seq))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChangeProposal{}, ErrNotFound
 	}
@@ -165,19 +216,38 @@ func (s *Store) GetProposal(id string) (ChangeProposal, error) {
 type ProposalFilter struct {
 	State       ProposalState
 	FailureKind FailureKind
+	WasteKind   WasteKind
 	// Limit caps the proposals, newest first.
 	Limit int
 }
 
 // ListProposals answers the matching proposals, newest first.
 func (s *Store) ListProposals(filter ProposalFilter) ([]ChangeProposal, error) {
-	rows, err := s.db.Query(`
-		SELECT `+proposalColumns+` FROM change_proposals
-		WHERE ($1 = '' OR state = $1) AND ($2 = '' OR failure_kind = $2) ORDER BY seq DESC LIMIT $3`,
-		string(filter.State), string(filter.FailureKind), filter.Limit)
+	rows, err := s.db.Query(proposalSelect+`
+		WHERE ($1 = '' OR proposal.state = $1) AND ($2 = '' OR proposal.failure_kind = $2) AND ($3 = '' OR waste.waste_kind = $3)
+		ORDER BY proposal.seq DESC LIMIT $4`,
+		string(filter.State), string(filter.FailureKind), string(filter.WasteKind), filter.Limit)
 	if err != nil {
 		return nil, err
 	}
+	return collectProposals(rows)
+}
+
+// TimeProposalsForKey answers the newest time proposals in state whose
+// group has key.
+func (s *Store) TimeProposalsForKey(key TimeWasteKey, state ProposalState, limit int) ([]ChangeProposal, error) {
+	rows, err := s.db.Query(proposalSelect+`
+		WHERE waste.waste_kind = $1 AND waste.repository_id = $2 AND waste.step_kind = $3 AND waste.machine_id = $4 AND waste.harness = $5
+		  AND proposal.state = $6
+		ORDER BY proposal.seq DESC LIMIT $7`,
+		string(key.WasteKind), key.RepositoryID, string(key.StepKind), key.MachineID, key.Harness, string(state), limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectProposals(rows)
+}
+
+func collectProposals(rows *sql.Rows) ([]ChangeProposal, error) {
 	defer rows.Close()
 	proposals := []ChangeProposal{}
 	for rows.Next() {
@@ -196,11 +266,32 @@ func (s *Store) ListProposals(filter ProposalFilter) ([]ChangeProposal, error) {
 // whole window), or dismissed after dismissedAfter (a person said no, and the
 // kind rests). found is false when there is none.
 func (s *Store) StandingProposalForKind(kind FailureKind, appliedAfter, dismissedAfter time.Time) (ChangeProposal, bool, error) {
-	proposal, err := scanProposal(s.db.QueryRow(`
-		SELECT `+proposalColumns+` FROM change_proposals
-		WHERE failure_kind = $1 AND (state IN ('drafting', 'proposed', 'accepted')
-		   OR (state = 'applied' AND applied_at > $2) OR (state = 'dismissed' AND decided_at > $3))
-		ORDER BY seq DESC LIMIT 1`, string(kind), appliedAfter.UTC(), dismissedAfter.UTC()))
+	return s.standingProposal(s.db.QueryRow(proposalSelect+`
+		WHERE proposal.failure_kind = $1 AND `+proposalStands("$2", "$3")+`
+		ORDER BY proposal.seq DESC LIMIT 1`, string(kind), appliedAfter.UTC(), dismissedAfter.UTC()))
+}
+
+// StandingProposalForTimeWaste finds the newest time proposal for key that
+// stands in the way of a new one, by the same rules as
+// StandingProposalForKind.
+func (s *Store) StandingProposalForTimeWaste(key TimeWasteKey, appliedAfter, dismissedAfter time.Time) (ChangeProposal, bool, error) {
+	return s.standingProposal(s.db.QueryRow(proposalSelect+`
+		WHERE waste.waste_kind = $1 AND waste.repository_id = $2 AND waste.step_kind = $3 AND waste.machine_id = $4 AND waste.harness = $5
+		  AND `+proposalStands("$6", "$7")+`
+		ORDER BY proposal.seq DESC LIMIT 1`, string(key.WasteKind), key.RepositoryID, string(key.StepKind), key.MachineID, key.Harness,
+		appliedAfter.UTC(), dismissedAfter.UTC()))
+}
+
+// proposalStands is the condition on a proposal that stands: being drafted,
+// waiting on a person, accepted and not applied, applied after the time in
+// parameter appliedAfter, or dismissed after the one in dismissedAfter.
+func proposalStands(appliedAfter, dismissedAfter string) string {
+	return `(proposal.state IN ('drafting', 'proposed', 'accepted')
+	OR (proposal.state = 'applied' AND proposal.applied_at > ` + appliedAfter + `) OR (proposal.state = 'dismissed' AND proposal.decided_at > ` + dismissedAfter + `))`
+}
+
+func (s *Store) standingProposal(row *sql.Row) (ChangeProposal, bool, error) {
+	proposal, err := scanProposal(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChangeProposal{}, false, nil
 	}

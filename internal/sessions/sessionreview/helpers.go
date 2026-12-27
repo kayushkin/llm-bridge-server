@@ -1,6 +1,11 @@
 package sessionreview
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+)
 
 // jsonSchema is the part of JSON Schema the review's model calls use.
 type jsonSchema struct {
@@ -39,4 +44,19 @@ func keepHeadAndTail(text string, limit int) string {
 	head := limit / 4
 	tail := limit - head
 	return string(runes[:head]) + "\n\n[… middle left out …]\n\n" + string(runes[len(runes)-tail:])
+}
+
+func itoa(value int) string { return strconv.Itoa(value) }
+
+// formatSeconds writes a length of time as a person reads it: "1 h 20 min",
+// "4 min", "35 s".
+func formatSeconds(seconds float64) string {
+	whole := int(math.Round(seconds))
+	switch {
+	case whole >= 3600:
+		return fmt.Sprintf("%d h %d min", whole/3600, (whole%3600)/60)
+	case whole >= 60:
+		return fmt.Sprintf("%d min", whole/60)
+	}
+	return fmt.Sprintf("%d s", whole)
 }
