@@ -144,10 +144,21 @@ export function suggestionDecisionPath(base: string, suggestionId: string, decis
   return `${base}/suggestions/${encodeURIComponent(suggestionId)}/${decision}`
 }
 
+/** project-store's status for a filing that waits on a person. */
+export const PROPOSED_SESSION_FILING_STATUS = 'proposed'
+
+/** project-store's evidence kind for a chat judged from its name alone. */
+export const NAME_SESSION_FILING_EVIDENCE = 'name'
+
 /** The filings of the session filer that wait for a person: chats it was not
- *  sure enough of to file by itself. `proposed` is project-store's status. */
+ *  sure enough of to file by itself. */
 export function proposedSessionFilingsPath(base: string): string {
-  return `${base}/session-filings?status=proposed`
+  return `${base}/session-filings?status=${PROPOSED_SESSION_FILING_STATUS}`
+}
+
+/** The body of a dismissal: who decided to leave the chat unfiled. */
+export function dismissSessionFilingBody(decidedBy: string): string {
+  return JSON.stringify({ decided_by: decidedBy })
 }
 
 export function sessionFilingDecisionPath(base: string, filingId: string, decision: 'accept' | 'dismiss'): string {
@@ -178,6 +189,50 @@ export function sessionFilingsToDecide(filings: readonly SessionFiling[]): Sessi
       b.created_at - a.created_at ||
       b.id.localeCompare(a.id),
   )
+}
+
+/** Session id → the filing that waits on a person for it. project-store keeps
+ *  one waiting filing a session; were an answer to hold two, the newest
+ *  judgment is the one that stands. */
+export function proposedFilingBySession(filings: readonly SessionFiling[]): Map<string, SessionFiling> {
+  const out = new Map<string, SessionFiling>()
+  for (const filing of filings) {
+    if (filing.status !== PROPOSED_SESSION_FILING_STATUS) continue
+    const held = out.get(filing.session_id)
+    if (!held || filing.created_at > held.created_at || (filing.created_at === held.created_at && filing.id > held.id)) {
+      out.set(filing.session_id, filing)
+    }
+  }
+  return out
+}
+
+/** A waiting filing as the chat's row and header show it. */
+export interface SessionFilingProposal {
+  filing: SessionFiling
+  /** The project the filer proposes; null when it proposes none, or one the
+   *  list of projects does not hold (archived since), which cannot be filed
+   *  under with one click. */
+  project: Project | null
+  /** "Parent › Child"; '' with no project. */
+  projectName: string
+  /** The filer's odds, "70%"; null with no project. */
+  odds: string | null
+  /** One sentence for a hover label: what the filer proposes and why. */
+  summary: string
+}
+
+export function sessionFilingProposal(filing: SessionFiling, projectsById: ReadonlyMap<string, Project>): SessionFilingProposal {
+  const project = projectsById.get(filing.project_id) ?? null
+  const projectName = project ? projectPathName(project, projectsById) : ''
+  const odds = project ? sessionFilingOdds(filing) : null
+  const read = filing.evidence === NAME_SESSION_FILING_EVIDENCE ? ' It had only the chat’s name to go on: no brief was written.' : ''
+  const why = filing.why ? ` ${filing.why}` : ''
+  const summary = project
+    ? `The session filer suggests ${projectName}, at ${odds} odds.${why}${read}`
+    : filing.project_id
+      ? `The session filer suggested ${filing.project_id}, which is no longer among the projects.${why}${read}`
+      : `The session filer found no project that fits.${why}${read}`
+  return { filing, project, projectName, odds, summary }
 }
 
 /** The route for one linked note or issue: a todo is an issue, under the

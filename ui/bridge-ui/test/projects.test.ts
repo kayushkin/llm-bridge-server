@@ -15,6 +15,9 @@ import {
   projectFilerFilesSession,
   sessionFilings,
   sessionProjectPlace,
+  proposedFilingBySession,
+  sessionFilingProposal,
+  dismissSessionFilingBody,
   lastActivitySeconds,
   openCardCounts,
   ownedThingsByType,
@@ -512,6 +515,43 @@ describe('session filings — what the filer left for a person', () => {
       decided_by: 'bridge-ui projects page',
       project_id: 'project_000002',
     })
+  })
+
+  it('names who left a chat unfiled in a dismissal', () => {
+    expect(JSON.parse(dismissSessionFilingBody('bridge-ui chat sidebar'))).toEqual({ decided_by: 'bridge-ui chat sidebar' })
+  })
+
+  it('finds the filing that waits for each chat, the newest judgment when an answer holds two', () => {
+    const older = { ...filing('older', 'project_000002', 0.6, 10), session_id: 'br_1' }
+    const newer = { ...filing('newer', 'project_000003', 0.7, 20), session_id: 'br_1' }
+    const other = { ...filing('other', '', 0, 5), session_id: 'br_2' }
+    const decided = { ...filing('decided', 'project_000002', 0.9, 30), session_id: 'br_3', status: 'accepted' }
+    const waiting = proposedFilingBySession([older, newer, other, decided])
+    expect([...waiting].map(([sessionId, f]) => [sessionId, f.id])).toEqual([['br_1', 'newer'], ['br_2', 'other']])
+  })
+
+  it('says what the filer proposes for a chat, and why, in one sentence', () => {
+    const byId = new Map(ALL.map((p) => [p.id, p]))
+    const named = sessionFilingProposal({ ...filing('a', 'project_000004', 0.78, 1), why: 'It changes the grant gate.' }, byId)
+    expect(named.project?.id).toBe('project_000004')
+    expect(named.projectName).toBe('LLM bridge platform › Access and gating')
+    expect(named.odds).toBe('78%')
+    expect(named.summary).toBe(
+      'The session filer suggests LLM bridge platform › Access and gating, at 78% odds. It changes the grant gate.',
+    )
+
+    const fromName = sessionFilingProposal({ ...filing('b', '', 0, 1), evidence: 'name', why: 'The name says nothing.' }, byId)
+    expect(fromName.project).toBeNull()
+    expect(fromName.odds).toBeNull()
+    expect(fromName.summary).toBe(
+      'The session filer found no project that fits. The name says nothing. It had only the chat’s name to go on: no brief was written.',
+    )
+
+    // A project archived since the filer judged cannot be filed under with one click.
+    const archived = sessionFilingProposal(filing('c', 'project_000099', 0.8, 1), byId)
+    expect(archived.project).toBeNull()
+    expect(archived.odds).toBeNull()
+    expect(archived.summary).toBe('The session filer suggested project_000099, which is no longer among the projects.')
   })
 
   it('shows odds only for a filing that proposes a project', () => {

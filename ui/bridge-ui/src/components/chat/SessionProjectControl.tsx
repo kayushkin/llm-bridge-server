@@ -2,14 +2,18 @@ import { useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { useLoadedSessionsById } from '@kayushkin/chat-core'
 import { useProjectStore } from '../../useProjectStore'
+import { FILED_BY } from '../../useProjectStore'
 import {
   projectPathName,
   projectTree,
+  proposedFilingBySession,
+  sessionFilingProposal,
   sessionFilings,
   sessionProjectPlace,
   sessionsFiledByProject,
   type SessionProjectSubject,
 } from '../../projects'
+import { SessionFilingProposalNote } from './SessionFilingProposal'
 import { projectPickerRows } from '../../sessionHeader'
 import { HeaderIcon } from './HeaderIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow } from './useHeaderPopup'
@@ -29,6 +33,13 @@ import styles from './Chat.module.css'
 // project of the session that started it (`sessionProjectPlace`), and the
 // control says so: that project's name, marked as taken from the starter, with
 // nothing ticked in the list, since picking one there files this session itself.
+//
+// A chat the session filer left a proposal for shows it: the proposed project
+// with a question mark on the row, and at the top of the list what the filer
+// suggests and why, with File under it and Leave unfiled. While the proposal
+// waits, picking a project in the list accepts the filing with that project,
+// so project-store records the decision rather than a bare link beside an
+// undecided filing.
 
 /** The picker's value for "filed nowhere". No project id is empty. */
 const NOT_FILED = ''
@@ -45,7 +56,7 @@ export function SessionProjectControl({
   placement: 'row' | 'menu'
 }): JSX.Element | null {
   const { sessionId } = session
-  const { enabled, loaded, projects, sessionLinks, moveSession } = useProjectStore()
+  const { enabled, loaded, projects, sessionLinks, proposedFilings, moveSession, decideSessionFiling } = useProjectStore()
   const loadedSessionsById = useLoadedSessionsById()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -73,6 +84,7 @@ export function SessionProjectControl({
     () => projectPickerRows(tree, sessionsFiledByProject(sessionLinks), search),
     [tree, sessionLinks, search],
   )
+  const waitingFiling = useMemo(() => proposedFilingBySession(proposedFilings).get(sessionId), [proposedFilings, sessionId])
 
   if (!enabled || !loaded) return null
 
@@ -85,12 +97,16 @@ export function SessionProjectControl({
       ? place.projectIds.map((id) => projectsById.get(id)).filter((p) => p !== undefined)
       : []
   const shownUnder = filedUnder.length ? filedUnder : takenFromStarter
+  // The filer's waiting proposal, for a session nothing files yet.
+  const proposal = waitingFiling && shownUnder.length === 0 ? sessionFilingProposal(waitingFiling, projectsById) : null
   const namesOf = (list: typeof shownUnder) => list.map((p) => `${projectPathName(p, projectsById)} (${p.id})`).join(', ')
   const title = filedUnder.length
     ? `Filed under ${namesOf(filedUnder)}. Pick another project to move it.`
     : takenFromStarter.length && place.kind === 'projects'
       ? `Under ${namesOf(takenFromStarter)}, the project of the session that started it (${place.filedSessionId}). Pick a project to file this session itself.`
-      : 'File this session under a project'
+      : proposal
+        ? `${proposal.summary} Open this to file it, pick another project, or leave it unfiled.`
+        : 'File this session under a project'
 
   const choose = (next: string) => {
     if (next === current) {
@@ -99,7 +115,11 @@ export function SessionProjectControl({
     }
     setSaving(true)
     setError(null)
-    moveSession(sessionId, next === NOT_FILED ? null : next)
+    const written =
+      proposal && next !== NOT_FILED
+        ? decideSessionFiling(proposal.filing.id, 'accept', next, FILED_BY)
+        : moveSession(sessionId, next === NOT_FILED ? null : next)
+    written
       .then(close)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setSaving(false))
@@ -113,6 +133,9 @@ export function SessionProjectControl({
       aria-label="File this session under a project"
       style={placement === 'row' && heightLeft !== undefined ? { maxHeight: heightLeft } : undefined}
     >
+      {proposal && (
+        <SessionFilingProposalNote proposal={proposal} decide={decideSessionFiling} decidedBy={FILED_BY} onDecided={close} />
+      )}
       <input
         className={styles.projectPickerSearch}
         type="search"
@@ -161,13 +184,14 @@ export function SessionProjectControl({
     </div>
   )
 
-  const name = shownUnder[0]?.name ?? 'No project'
+  const name = shownUnder[0]?.name ?? (proposal?.project ? `${proposal.project.name}?` : 'No project')
   const toggle = (
     <button
       type="button"
       className={`${styles.projectPickerToggle}${open ? ` ${styles.projectPickerToggleOpen}` : ''}`}
       data-filed={shownUnder.length > 0 || undefined}
       data-filed-through-starter={(filedUnder.length === 0 && takenFromStarter.length > 0) || undefined}
+      data-filing-proposed={proposal ? (proposal.project ? 'project' : 'none') : undefined}
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={`Project this session is filed under: ${name}`}
