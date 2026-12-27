@@ -399,6 +399,9 @@ type itemStores interface {
 	PatchTodo(id string, fields map[string]any) error
 	ArchiveTodo(id string) error
 	PatchNote(id string, fields map[string]any) error
+	// SetNoteLinks replaces a note's links, which is where the coordinator
+	// keeps its markers.
+	SetNoteLinks(id string, links []string) error
 	SetSchedule(id string, schedule *model.Schedule, dryRun bool) error
 }
 
@@ -1511,7 +1514,7 @@ func (c *Coordinator) recordRelayMarkers(sessionID string, digestSent bool) erro
 		}
 		links = append(links, link)
 	}
-	return c.items.PatchNote(note.ID, map[string]any{"links": links})
+	return c.items.SetNoteLinks(note.ID, links)
 }
 
 // recordStandingSessionFailing notes on the digest note when sends into the
@@ -1523,7 +1526,7 @@ func (c *Coordinator) recordStandingSessionFailing() error {
 		return err
 	}
 	links := append([]string{heraldFailingSinceMarkerPrefix + c.Now.UTC().Format(time.RFC3339)}, note.Links...)
-	return c.items.PatchNote(note.ID, map[string]any{"links": links})
+	return c.items.SetNoteLinks(note.ID, links)
 }
 
 func digestSentMarker(day time.Time) string {
@@ -1952,6 +1955,15 @@ type todoStatusPatch struct {
 // PatchNote changes fields of a note — the digest note — in notes.
 func (n *ItemsClient) PatchNote(id string, fields map[string]any) error {
 	return n.do("PATCH", n.NotesURL, itemPath(id), fields, nil)
+}
+
+// SetNoteLinks replaces the links of a note — the digest note — in notes.
+func (n *ItemsClient) SetNoteLinks(id string, links []string) error {
+	return n.do("PATCH", n.NotesURL, itemPath(id), noteLinksPatch{Links: links}, nil)
+}
+
+type noteLinksPatch struct {
+	Links []string `json:"links"`
 }
 
 // SetSchedule writes back the coordinator's bookkeeping (last_materialized_at,

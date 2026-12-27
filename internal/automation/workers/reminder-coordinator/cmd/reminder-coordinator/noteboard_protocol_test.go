@@ -399,6 +399,7 @@ func TestEachCallReachesTheStoreThatHoldsItsType(t *testing.T) {
 			return client.SetSchedule("the-item", &model.Schedule{RRule: "FREQ=DAILY", TZID: "UTC"}, false)
 		}, "PATCH /issues"},
 		{"PatchNote", func() error { return client.PatchNote("the-item", map[string]any{"body": "today"}) }, "PATCH /notes"},
+		{"SetNoteLinks", func() error { return client.SetNoteLinks("the-item", []string{"herald-session:2026-08-31:herald-1"}) }, "PATCH /notes"},
 	}
 	for _, c := range calls {
 		stub.stores = nil

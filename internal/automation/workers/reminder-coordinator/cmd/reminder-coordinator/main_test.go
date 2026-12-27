@@ -102,6 +102,9 @@ func (f *fakeItemStores) ArchiveTodo(id string) error {
 func (f *fakeItemStores) PatchNote(id string, fields map[string]any) error {
 	return f.patch(model.TypeNote, id, fields)
 }
+func (f *fakeItemStores) SetNoteLinks(id string, links []string) error {
+	return f.PatchNote(id, map[string]any{"links": links})
+}
 func (f *fakeItemStores) patch(itemType, id string, fields map[string]any) error {
 	for _, item := range f.items {
 		if item.ID == id && item.Type != itemType {
