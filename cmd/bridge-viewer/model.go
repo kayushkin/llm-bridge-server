@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -145,23 +146,14 @@ func (read *model) parts() []modelPart {
 			if primitive.Material != nil && *primitive.Material < len(document.Materials) {
 				material = document.Materials[*primitive.Material].Name
 			}
-			name := node.Name
-			if name == "" {
-				name = mesh.Name
-			}
-			if len(mesh.Primitives) == 1 {
-				if name == "" {
-					name = fmt.Sprintf("Part %d", len(parts)+1)
-				}
-			} else {
-				if name == "" {
-					name = "Part"
-				}
-				if material == "" {
-					name = fmt.Sprintf("%s · %d", name, index+1)
-				} else {
-					name += " · " + material
-				}
+			name := cmp.Or(node.Name, mesh.Name)
+			switch {
+			case len(mesh.Primitives) == 1:
+				name = cmp.Or(name, fmt.Sprintf("Part %d", len(parts)+1))
+			case material == "":
+				name = fmt.Sprintf("%s · %d", cmp.Or(name, "Part"), index+1)
+			default:
+				name = cmp.Or(name, "Part") + " · " + material
 			}
 			corners := 0
 			if primitive.Indices != nil && *primitive.Indices < len(document.Accessors) {

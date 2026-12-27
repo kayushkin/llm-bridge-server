@@ -151,6 +151,18 @@ type pictureRequest struct {
 
 const mostSheetCells = 40
 
+// pageSubject is one subject an open page offers, with its views.
+type pageSubject struct {
+	Subject string   `json:"subject"`
+	Views   []string `json:"views"`
+}
+
+// sheetCell is one picture to take, and the words above it on the sheet.
+type sheetCell struct {
+	Label string      `json:"label"`
+	Show  showRequest `json:"show"`
+}
+
 // takePictures writes one sheet with every asked subject at every asked view, and,
 // when asked, each cell as a picture of its own.
 func takePictures(ctx context.Context, path string, asked pictureRequest) ([]string, error) {
@@ -160,64 +172,24 @@ func takePictures(ctx context.Context, path string, asked pictureRequest) ([]str
 		return nil, err
 	}
 	defer page.close()
-	var choices []struct {
-		Subject string   `json:"subject"`
-		Views   []string `json:"views"`
-	}
-	if err := page.evaluate(ctx, `viewerKit.subjects()`, &choices); err != nil {
+	var there []pageSubject
+	if err := page.evaluate(ctx, `viewerKit.subjects()`, &there); err != nil {
 		return nil, err
 	}
-	type cell struct {
-		Label string      `json:"label"`
-		Show  showRequest `json:"show"`
-	}
-	// A name nothing answers to is a mistake to hear about, not one to skip.
-	var everySubject, everyView []string
-	for _, choice := range choices {
-		everySubject = append(everySubject, choice.Subject)
-		everyView = append(everyView, choice.Views...)
-	}
-	for _, list := range []struct {
-		kind         string
-		asked, there []string
-	}{{"subject", asked.subjects, everySubject}, {"view", asked.views, everyView}} {
-		for _, name := range list.asked {
-			if !containsFold(list.there, name) {
-				return nil, fmt.Errorf("no %s is named %q; the page has: %s", list.kind, name, describeChoices(choices))
-			}
-		}
-	}
-	var cells []cell
-	for _, choice := range choices {
-		if len(asked.subjects) > 0 && !containsFold(asked.subjects, choice.Subject) {
-			continue
-		}
-		for _, view := range choice.Views {
-			if len(asked.views) > 0 && !containsFold(asked.views, view) {
-				continue
-			}
-			show := showRequest{Subject: choice.Subject, View: view, Versions: asked.versions, Look: asked.look, Layout: asked.layout, MeshLines: &asked.meshLines}
-			if asked.clip != "" {
-				show.Clip, show.Phase = &asked.clip, &asked.phase
-			}
-			label := view
-			if len(choices) > 1 {
-				label = choice.Subject + " · " + view
-			}
-			cells = append(cells, cell{label, show})
-		}
-	}
-	if len(cells) == 0 {
-		return nil, fmt.Errorf("nothing matches; the page has: %s", describeChoices(choices))
-	}
-	if len(cells) > mostSheetCells {
-		return nil, fmt.Errorf("that is %d pictures and a sheet holds %d; narrow it with -subjects or -views", len(cells), mostSheetCells)
+	cells, err := asked.cells(there)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(asked.folder, 0o755); err != nil {
 		return nil, err
 	}
 	var written []string
-	save := func(name, address string) error {
+	// take saves the picture an expression answers as a data address.
+	take := func(name, expression string) error {
+		var address string
+		if err := page.evaluate(ctx, expression, &address); err != nil {
+			return err
+		}
 		contents, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(address, "data:image/png;base64,"))
 		if err != nil {
 			return err
@@ -232,11 +204,7 @@ func takePictures(ctx context.Context, path string, asked pictureRequest) ([]str
 			if err != nil {
 				return nil, err
 			}
-			var address string
-			if err := page.evaluate(ctx, fmt.Sprintf(`viewerKit.picture(%s)`, show), &address); err != nil {
-				return nil, err
-			}
-			if err := save(fileName(cell.Label)+".png", address); err != nil {
+			if err := take(fileName(cell.Label)+".png", fmt.Sprintf(`viewerKit.picture(%s)`, show)); err != nil {
 				return nil, err
 			}
 		}
@@ -245,22 +213,68 @@ func takePictures(ctx context.Context, path string, asked pictureRequest) ([]str
 	if err != nil {
 		return nil, err
 	}
-	columns := min(len(cells), max(1, 2000/asked.width))
-	cellWidth := asked.width
+	columns, cellWidth := min(len(cells), max(1, 2000/asked.width)), asked.width
 	if columns == 1 && len(cells) > 3 {
 		columns, cellWidth = 2, asked.width/2
 	}
-	var address string
-	if err := page.evaluate(ctx, fmt.Sprintf(`viewerKit.contactSheet(%s, %d, %d)`, listed, cellWidth, columns), &address); err != nil {
-		return nil, err
-	}
-	if err := save("sheet.png", address); err != nil {
+	if err := take("sheet.png", fmt.Sprintf(`viewerKit.contactSheet(%s, %d, %d)`, listed, cellWidth, columns)); err != nil {
 		return nil, err
 	}
 	if faults := page.faultLines(); faults != "" {
 		return written, fmt.Errorf("the pictures were taken, and the page had faults:%s", faults)
 	}
 	return written, nil
+}
+
+// cells lists the pictures to take of what a page offers. A name nothing answers
+// to is a mistake to hear about, not one to skip.
+func (asked pictureRequest) cells(there []pageSubject) ([]sheetCell, error) {
+	var subjects, views []string
+	for _, subject := range there {
+		subjects = append(subjects, subject.Subject)
+		views = append(views, subject.Views...)
+	}
+	for _, name := range asked.subjects {
+		if !containsFold(subjects, name) {
+			return nil, fmt.Errorf("no subject is named %q; the page has: %s", name, describeSubjects(there))
+		}
+	}
+	for _, name := range asked.views {
+		if !containsFold(views, name) {
+			return nil, fmt.Errorf("no view is named %q; the page has: %s", name, describeSubjects(there))
+		}
+	}
+	var cells []sheetCell
+	for _, subject := range there {
+		if len(asked.subjects) > 0 && !containsFold(asked.subjects, subject.Subject) {
+			continue
+		}
+		for _, view := range subject.Views {
+			if len(asked.views) > 0 && !containsFold(asked.views, view) {
+				continue
+			}
+			label := view
+			if len(there) > 1 {
+				label = subject.Subject + " · " + view
+			}
+			cells = append(cells, sheetCell{Label: label, Show: asked.show(subject.Subject, view)})
+		}
+	}
+	if len(cells) == 0 {
+		return nil, fmt.Errorf("nothing matches; the page has: %s", describeSubjects(there))
+	}
+	if len(cells) > mostSheetCells {
+		return nil, fmt.Errorf("that is %d pictures and a sheet holds %d; narrow it with -subjects or -views", len(cells), mostSheetCells)
+	}
+	return cells, nil
+}
+
+func (asked pictureRequest) show(subject, view string) showRequest {
+	show := showRequest{Subject: subject, View: view, Versions: asked.versions, Look: asked.look, Layout: asked.layout, MeshLines: &asked.meshLines}
+	if asked.clip != "" {
+		show.Clip, show.Phase = &asked.clip, &asked.phase
+	}
+	return show
 }
 
 func containsFold(list []string, value string) bool {
@@ -272,13 +286,10 @@ func containsFold(list []string, value string) bool {
 	return false
 }
 
-func describeChoices(choices []struct {
-	Subject string   `json:"subject"`
-	Views   []string `json:"views"`
-}) string {
-	described := make([]string, len(choices))
-	for index, choice := range choices {
-		described[index] = fmt.Sprintf("%s (%s)", choice.Subject, strings.Join(choice.Views, ", "))
+func describeSubjects(there []pageSubject) string {
+	described := make([]string, len(there))
+	for index, subject := range there {
+		described[index] = fmt.Sprintf("%s (%s)", subject.Subject, strings.Join(subject.Views, ", "))
 	}
 	return strings.Join(described, "; ")
 }

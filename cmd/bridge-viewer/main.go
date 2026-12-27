@@ -270,8 +270,7 @@ func runPictures(arguments []string, out io.Writer) error {
 		return err
 	}
 	asked.subjects, asked.views, asked.versions = commaList(*subjects), commaList(*views), commaList(*versions)
-	page := ""
-	most := len(asked.versions)
+	page, most := "", len(asked.versions)
 	if len(paths) == 1 && strings.EqualFold(filepath.Ext(paths[0]), ".html") {
 		page = paths[0]
 		most = max(most, 2)
@@ -280,27 +279,13 @@ func runPictures(arguments []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		built, err := buildPage(source)
-		if err != nil {
+		if page, err = writeTemporaryPage(source); err != nil {
 			return err
 		}
+		defer os.Remove(page)
 		if most == 0 {
-			for _, subject := range source.description.Subjects {
-				most = max(most, len(subject.Versions))
-			}
+			most = source.description.mostVersions()
 		}
-		file, err := os.CreateTemp("", "bridge-viewer-*.html")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(file.Name())
-		if _, err := file.Write(built); err != nil {
-			return errors.Join(err, file.Close())
-		}
-		if err := file.Close(); err != nil {
-			return err
-		}
-		page = file.Name()
 	}
 	if asked.width == 0 {
 		if asked.layout != "" && asked.layout != "side-by-side" {
@@ -315,6 +300,32 @@ func runPictures(arguments []string, out io.Writer) error {
 		fmt.Fprintln(out, path)
 	}
 	return err
+}
+
+func writeTemporaryPage(source *viewerSource) (string, error) {
+	built, err := buildPage(source)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp("", "bridge-viewer-*.html")
+	if err != nil {
+		return "", err
+	}
+	_, err = file.Write(built)
+	if err = errors.Join(err, file.Close()); err != nil {
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
+}
+
+// mostVersions is how many versions the fullest subject has.
+func (description viewerDescription) mostVersions() int {
+	most := 0
+	for _, subject := range description.Subjects {
+		most = max(most, len(subject.Versions))
+	}
+	return most
 }
 
 func runCheck(arguments []string, out io.Writer) error {

@@ -234,131 +234,169 @@ func repeatedNames(names []string) []string {
 	return repeated
 }
 
-// check returns every fault at once, so one edit can fix them all.
-func (source *viewerSource) check() (problems []string) {
-	say := func(format string, values ...any) { problems = append(problems, fmt.Sprintf(format, values...)) }
-	vocabulary := readVocabulary()
+// descriptionCheck collects every fault in a description at once, so one edit
+// can fix them all, and the names a later part of it may point at.
+type descriptionCheck struct {
+	source     *viewerSource
+	vocabulary viewerVocabulary
+	problems   []string
+
+	sharedViews                                   []string
+	subjectNames, viewNames, partNames, clipNames []string
+}
+
+func (source *viewerSource) check() []string {
+	check := &descriptionCheck{source: source, vocabulary: readVocabulary()}
 	description := source.description
 	if strings.TrimSpace(description.Title) == "" {
-		say("title is missing")
+		check.say("title is missing")
 	}
 	if len(description.Subjects) == 0 {
-		say("subjects is empty; one subject is one character or object, with its versions")
+		check.say("subjects is empty; one subject is one character or object, with its versions")
 	}
 	for _, name := range sortedKeys(description.Features) {
-		if _, known := vocabulary.Features[name]; !known {
-			say("no feature is named %q; there are: %s", name, strings.Join(sortedKeys(vocabulary.Features), ", "))
+		if _, known := check.vocabulary.Features[name]; !known {
+			check.say("no feature is named %q; there are: %s", name, strings.Join(sortedKeys(check.vocabulary.Features), ", "))
 		}
 	}
-	viewNames := func(where string, views []viewDescription) []string {
-		names := make([]string, 0, len(views))
-		for index, view := range views {
-			if view.Name == "" {
-				say("%s view %d has no name", where, index+1)
-			}
-			if strings.Contains(view.Name, ",") {
-				say("%s view %q: leave the comma out, since `bridge-viewer pictures -views` puts commas between names", where, view.Name)
-			}
-			if view.Target != nil && len(view.Target) != 3 {
-				say("%s view %q: target is x, y, z", where, view.Name)
-			}
-			if view.Size != nil && *view.Size <= 0 {
-				say("%s view %q: size must be above 0", where, view.Name)
-			}
-			names = append(names, view.Name)
-		}
-		for _, name := range repeatedNames(names) {
-			say("%s has two views named %q", where, name)
-		}
-		return names
-	}
-	shared := viewNames("the description", description.Views)
+	check.sharedViews = check.views("the description", description.Views)
 	if len(description.Views) == 0 {
-		shared = viewNames("vocabulary", append(slices.Clone(vocabulary.Views), vocabulary.HeadViews...))
+		check.sharedViews = check.views("vocabulary", append(slices.Clone(check.vocabulary.Views), check.vocabulary.HeadViews...))
 	}
-	var subjectNames, partNames, everyView, clipNames []string
 	for _, subject := range description.Subjects {
-		subjectNames = append(subjectNames, subject.Name)
-		if subject.Name == "" {
-			say("a subject has no name")
+		check.subject(subject)
+	}
+	for _, name := range repeatedNames(check.subjectNames) {
+		check.say("two subjects are named %q", name)
+	}
+	check.partGroups(description.Parts)
+	if description.Start != nil {
+		check.start(*description.Start)
+	}
+	return check.problems
+}
+
+func (check *descriptionCheck) say(format string, values ...any) {
+	check.problems = append(check.problems, fmt.Sprintf(format, values...))
+}
+
+// views checks one list of views and answers their names.
+func (check *descriptionCheck) views(where string, views []viewDescription) []string {
+	names := make([]string, 0, len(views))
+	for index, view := range views {
+		if view.Name == "" {
+			check.say("%s view %d has no name", where, index+1)
 		}
-		if len(subject.Versions) == 0 {
-			say("%s has no versions", subject.Name)
+		if strings.Contains(view.Name, ",") {
+			check.say("%s view %q: leave the comma out, since `bridge-viewer pictures -views` puts commas between names", where, view.Name)
 		}
-		views := shared
-		if len(subject.Views) > 0 {
-			views = viewNames(subject.Name, subject.Views)
+		if view.Target != nil && len(view.Target) != 3 {
+			check.say("%s view %q: target is x, y, z", where, view.Name)
 		}
-		everyView = append(everyView, views...)
-		var versionNames []string
-		for _, version := range subject.Versions {
-			where := subject.Name + " / " + version.Name
-			versionNames = append(versionNames, version.Name)
-			if version.Name == "" {
-				say("a version of %s has no name", subject.Name)
-			}
-			if version.Model == "" && version.Picture == "" && len(version.Pictures) == 0 {
-				say("%s names no model and no picture", where)
-			}
-			if len(version.Crops) > 0 && version.Picture == "" {
-				say("%s has crops and no picture to crop", where)
-			}
-			for _, view := range sortedKeys(version.Crops) {
-				if !slices.Contains(views, view) {
-					say("%s crops for view %q, which it does not have; it has: %s", where, view, strings.Join(views, ", "))
-				}
-				if crop := version.Crops[view]; len(crop) != 4 || crop[2] <= 0 || crop[3] <= 0 {
-					say("%s: a crop is x, y, width, height in the picture's pixels", where)
-				}
-			}
-			for _, view := range sortedKeys(version.Pictures) {
-				if !slices.Contains(views, view) {
-					say("%s has a picture for view %q, which it does not have; it has: %s", where, view, strings.Join(views, ", "))
-				}
-			}
-			if model, err := readModel(source.files[version.Model]); version.Model != "" && err == nil {
-				for _, part := range model.parts() {
-					partNames = append(partNames, part.name)
-				}
-				clipNames = append(clipNames, model.clipNames()...)
-			}
+		if view.Size != nil && *view.Size <= 0 {
+			check.say("%s view %q: size must be above 0", where, view.Name)
 		}
-		for _, name := range repeatedNames(versionNames) {
-			say("%s has two versions named %q", subject.Name, name)
+		names = append(names, view.Name)
+	}
+	for _, name := range repeatedNames(names) {
+		check.say("%s has two views named %q", where, name)
+	}
+	return names
+}
+
+func (check *descriptionCheck) subject(subject subjectDescription) {
+	check.subjectNames = append(check.subjectNames, subject.Name)
+	if subject.Name == "" {
+		check.say("a subject has no name")
+	}
+	if len(subject.Versions) == 0 {
+		check.say("%s has no versions", subject.Name)
+	}
+	views := check.sharedViews
+	if len(subject.Views) > 0 {
+		views = check.views(subject.Name, subject.Views)
+	}
+	for _, view := range views {
+		if !slices.Contains(check.viewNames, view) {
+			check.viewNames = append(check.viewNames, view)
 		}
 	}
-	for _, name := range repeatedNames(subjectNames) {
-		say("two subjects are named %q", name)
+	versionNames := make([]string, 0, len(subject.Versions))
+	for _, version := range subject.Versions {
+		versionNames = append(versionNames, version.Name)
+		if version.Name == "" {
+			check.say("a version of %s has no name", subject.Name)
+		}
+		check.version(subject.Name+" / "+version.Name, version, views)
 	}
-	for _, group := range sortedKeys(description.Parts) {
-		for _, pattern := range description.Parts[group] {
-			if !slices.ContainsFunc(partNames, func(name string) bool { return matchesPartName(pattern, name) }) {
-				say("parts %q: no part is named %q; run `bridge-viewer describe` on the model to list them", group, pattern)
+	for _, name := range repeatedNames(versionNames) {
+		check.say("%s has two versions named %q", subject.Name, name)
+	}
+}
+
+func (check *descriptionCheck) version(where string, version versionDescription, views []string) {
+	if version.Model == "" && version.Picture == "" && len(version.Pictures) == 0 {
+		check.say("%s names no model and no picture", where)
+	}
+	if len(version.Crops) > 0 && version.Picture == "" {
+		check.say("%s has crops and no picture to crop", where)
+	}
+	for _, view := range sortedKeys(version.Crops) {
+		if !slices.Contains(views, view) {
+			check.say("%s crops for view %q, which it does not have; it has: %s", where, view, strings.Join(views, ", "))
+		}
+		if crop := version.Crops[view]; len(crop) != 4 || crop[2] <= 0 || crop[3] <= 0 {
+			check.say("%s: a crop is x, y, width, height in the picture's pixels", where)
+		}
+	}
+	for _, view := range sortedKeys(version.Pictures) {
+		if !slices.Contains(views, view) {
+			check.say("%s has a picture for view %q, which it does not have; it has: %s", where, view, strings.Join(views, ", "))
+		}
+	}
+	if version.Model == "" {
+		return
+	}
+	model, err := readModel(check.source.files[version.Model])
+	if err != nil {
+		return // readFiles has already said so
+	}
+	for _, part := range model.parts() {
+		check.partNames = append(check.partNames, part.name)
+	}
+	check.clipNames = append(check.clipNames, model.clipNames()...)
+}
+
+func (check *descriptionCheck) partGroups(groups map[string][]string) {
+	for _, group := range sortedKeys(groups) {
+		for _, pattern := range groups[group] {
+			if !slices.ContainsFunc(check.partNames, func(name string) bool { return matchesPartName(pattern, name) }) {
+				check.say("parts %q: no part is named %q; run `bridge-viewer describe` on the model to list them", group, pattern)
 			}
 		}
 	}
-	if start := description.Start; start != nil {
-		oneOf := func(field, value string, choices []labeledChoice) {
-			if value == "" || slices.ContainsFunc(choices, func(choice labeledChoice) bool { return choice.Value == value }) {
-				return
-			}
-			say("start.%s is %q; it can be: %s", field, value, joinValues(choices))
+}
+
+func (check *descriptionCheck) start(start startDescription) {
+	oneOf := func(field, value string, choices []labeledChoice) {
+		if value == "" || slices.ContainsFunc(choices, func(choice labeledChoice) bool { return choice.Value == value }) {
+			return
 		}
-		oneOf("look", start.Look, vocabulary.Looks)
-		oneOf("layout", start.Layout, vocabulary.Layouts)
-		oneOf("lighting", start.Lighting, vocabulary.Lightings)
-		oneOf("lens", start.Lens, vocabulary.Lenses)
-		if start.Subject != "" && !slices.Contains(subjectNames, start.Subject) {
-			say("start.subject is %q; the subjects are: %s", start.Subject, strings.Join(subjectNames, ", "))
-		}
-		if start.View != "" && !slices.Contains(everyView, start.View) {
-			say("start.view is %q; the views are: %s", start.View, strings.Join(shared, ", "))
-		}
-		if start.Clip != "" && !slices.Contains(clipNames, start.Clip) {
-			say("start.clip is %q; the clips are: %s", start.Clip, strings.Join(clipNames, ", "))
-		}
+		check.say("start.%s is %q; it can be: %s", field, value, joinValues(choices))
 	}
-	return problems
+	oneOf("look", start.Look, check.vocabulary.Looks)
+	oneOf("layout", start.Layout, check.vocabulary.Layouts)
+	oneOf("lighting", start.Lighting, check.vocabulary.Lightings)
+	oneOf("lens", start.Lens, check.vocabulary.Lenses)
+	if start.Subject != "" && !slices.Contains(check.subjectNames, start.Subject) {
+		check.say("start.subject is %q; the subjects are: %s", start.Subject, strings.Join(check.subjectNames, ", "))
+	}
+	if start.View != "" && !slices.Contains(check.viewNames, start.View) {
+		check.say("start.view is %q; the views are: %s", start.View, strings.Join(check.viewNames, ", "))
+	}
+	if start.Clip != "" && !slices.Contains(check.clipNames, start.Clip) {
+		check.say("start.clip is %q; the clips are: %s", start.Clip, strings.Join(check.clipNames, ", "))
+	}
 }
 
 func joinValues(choices []labeledChoice) string {

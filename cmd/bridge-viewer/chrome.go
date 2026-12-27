@@ -17,17 +17,11 @@ import (
 	"time"
 )
 
-var errNoChrome = errors.New("no Chrome or Chromium was found on this machine; set CHROME_BIN to one")
+var errNoChrome = errors.New("no Chrome or Chromium was found on this machine; put one on PATH, or pass -no-check to build without looking at the page")
 
-// findChrome answers the Chrome to check a page in: CHROME_BIN, one on PATH, the
-// usual macOS places, or the newest a Playwright install left behind.
+// findChrome answers the Chrome to check a page in: one on PATH, the usual macOS
+// places, or the newest a Playwright install left behind.
 func findChrome() (string, error) {
-	if chosen := os.Getenv("CHROME_BIN"); chosen != "" {
-		if _, err := exec.LookPath(chosen); err != nil {
-			return "", fmt.Errorf("CHROME_BIN: %w", err)
-		}
-		return chosen, nil
-	}
 	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"} {
 		if path, err := exec.LookPath(name); err == nil {
 			return path, nil
@@ -132,7 +126,7 @@ func openBrowserPage(ctx context.Context) (*browserPage, error) {
 	go page.listen(answers)
 	if err := page.attach(ctx); err != nil {
 		page.close()
-		return nil, fmt.Errorf("Chrome did not start: %w\n%s", err, lastLines(page.stderr.String(), 6))
+		return nil, fmt.Errorf("starting Chrome: %w\n%s", err, lastLines(page.stderr.String(), 6))
 	}
 	return page, nil
 }
@@ -244,6 +238,42 @@ func (details exceptionDetails) String() string {
 	return details.Text
 }
 
+type devToolsCommand struct {
+	ID        int    `json:"id"`
+	Method    string `json:"method"`
+	Params    any    `json:"params"`
+	SessionID string `json:"sessionId,omitempty"`
+}
+
+// The parameters of the DevTools commands used here, by Chrome's own names.
+type (
+	noParameters   struct{}
+	attachToTarget struct {
+		TargetID string `json:"targetId"`
+		Flatten  bool   `json:"flatten"`
+	}
+	setTouchEmulation struct {
+		Enabled bool `json:"enabled"`
+	}
+	setDeviceMetrics struct {
+		Width             int  `json:"width"`
+		Height            int  `json:"height"`
+		DeviceScaleFactor int  `json:"deviceScaleFactor"`
+		Mobile            bool `json:"mobile"`
+	}
+	navigate struct {
+		URL string `json:"url"`
+	}
+	evaluateExpression struct {
+		Expression    string `json:"expression"`
+		AwaitPromise  bool   `json:"awaitPromise"`
+		ReturnByValue bool   `json:"returnByValue"`
+	}
+	captureScreenshot struct {
+		Format string `json:"format"`
+	}
+)
+
 // call sends one DevTools command and reads its answer into result, when given.
 func (page *browserPage) call(ctx context.Context, method string, params any, result any) error {
 	page.lock.Lock()
@@ -251,11 +281,7 @@ func (page *browserPage) call(ctx context.Context, method string, params any, re
 	id := page.next
 	answer := make(chan devToolsMessage, 1)
 	page.waiting[id] = answer
-	command := map[string]any{"id": id, "method": method, "params": params}
-	if page.sessionID != "" {
-		command["sessionId"] = page.sessionID
-	}
-	written, err := json.Marshal(command)
+	written, err := json.Marshal(devToolsCommand{ID: id, Method: method, Params: params, SessionID: page.sessionID})
 	if err == nil {
 		_, err = page.commands.Write(append(written, 0))
 	}
@@ -288,7 +314,7 @@ func (page *browserPage) attach(ctx context.Context) error {
 	}
 	target := ""
 	for target == "" {
-		if err := page.call(ctx, "Target.getTargets", map[string]any{}, &targets); err != nil {
+		if err := page.call(ctx, "Target.getTargets", noParameters{}, &targets); err != nil {
 			return err
 		}
 		for _, info := range targets.TargetInfos {
@@ -307,12 +333,12 @@ func (page *browserPage) attach(ctx context.Context) error {
 	var attached struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := page.call(ctx, "Target.attachToTarget", map[string]any{"targetId": target, "flatten": true}, &attached); err != nil {
+	if err := page.call(ctx, "Target.attachToTarget", attachToTarget{TargetID: target, Flatten: true}, &attached); err != nil {
 		return err
 	}
 	page.sessionID = attached.SessionID
 	for _, domain := range []string{"Page.enable", "Runtime.enable", "Log.enable"} {
-		if err := page.call(ctx, domain, map[string]any{}, nil); err != nil {
+		if err := page.call(ctx, domain, noParameters{}, nil); err != nil {
 			return err
 		}
 	}
@@ -320,17 +346,17 @@ func (page *browserPage) attach(ctx context.Context) error {
 }
 
 func (page *browserPage) resize(ctx context.Context, width, height int, phone bool) error {
-	if err := page.call(ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": phone}, nil); err != nil {
+	if err := page.call(ctx, "Emulation.setTouchEmulationEnabled", setTouchEmulation{Enabled: phone}, nil); err != nil {
 		return err
 	}
-	return page.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": 1, "mobile": phone}, nil)
+	return page.call(ctx, "Emulation.setDeviceMetricsOverride", setDeviceMetrics{Width: width, Height: height, DeviceScaleFactor: 1, Mobile: phone}, nil)
 }
 
 func (page *browserPage) open(ctx context.Context, address string) error {
 	var opened struct {
 		ErrorText string `json:"errorText"`
 	}
-	if err := page.call(ctx, "Page.navigate", map[string]any{"url": address}, &opened); err != nil {
+	if err := page.call(ctx, "Page.navigate", navigate{URL: address}, &opened); err != nil {
 		return err
 	}
 	if opened.ErrorText != "" {
@@ -352,7 +378,7 @@ func (page *browserPage) evaluate(ctx context.Context, expression string, result
 		} `json:"result"`
 		ExceptionDetails *exceptionDetails `json:"exceptionDetails"`
 	}
-	err := page.call(ctx, "Runtime.evaluate", map[string]any{"expression": expression, "awaitPromise": true, "returnByValue": true}, &evaluated)
+	err := page.call(ctx, "Runtime.evaluate", evaluateExpression{Expression: expression, AwaitPromise: true, ReturnByValue: true}, &evaluated)
 	if err != nil {
 		return err
 	}
@@ -369,16 +395,17 @@ func (page *browserPage) screenshot(ctx context.Context) ([]byte, error) {
 	var taken struct {
 		Data []byte `json:"data"`
 	}
-	err := page.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png"}, &taken)
+	err := page.call(ctx, "Page.captureScreenshot", captureScreenshot{Format: "png"}, &taken)
 	return taken.Data, err
 }
 
 func (page *browserPage) close() {
 	page.commands.Close()
+	// It may have ended by itself, and is killed on purpose if not, so neither
+	// answer says anything.
 	if page.command.Process != nil {
-		page.command.Process.Kill()
+		_ = page.command.Process.Kill() //nolint:errcheck // see above
 	}
-	// Killed on purpose, so how it ended says nothing.
-	_ = page.command.Wait()
+	_ = page.command.Wait() //nolint:errcheck // see above
 	os.RemoveAll(page.profile)
 }
