@@ -523,7 +523,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		until = t
 	}
-	hits, err := s.store.SearchSessionsInWindow(q, limit, since, until)
+	hits, err := s.store.SearchSessionsInWindow(r.Context(), q, limit, since, until)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

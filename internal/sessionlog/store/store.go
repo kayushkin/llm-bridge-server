@@ -402,8 +402,8 @@ func injectEventID(data []byte, rowID int64) json.RawMessage {
 // harness_session_id is the harness-native id from the session's events, and
 // it is what the gateway keys its own unique index on. A consumer that 404s
 // on the first should retry on the second before calling a hit unrenderable.
-func (s *Store) SearchSessions(query string, limit int) ([]SearchHit, error) {
-	return s.SearchSessionsInWindow(query, limit, time.Time{}, time.Time{})
+func (s *Store) SearchSessions(ctx context.Context, query string, limit int) ([]SearchHit, error) {
+	return s.SearchSessionsInWindow(ctx, query, limit, time.Time{}, time.Time{})
 }
 
 // SearchSessionsInWindow is SearchSessions bounded to events created inside
@@ -422,7 +422,11 @@ func (s *Store) SearchSessions(query string, limit int) ([]SearchHit, error) {
 // INSERT and created_at is stamped by the same INSERT's CURRENT_TIMESTAMP, so
 // a later row can never carry an earlier created_at beyond same-second ties —
 // and the binary search treats ties conservatively (>= on the left bound).
-func (s *Store) SearchSessionsInWindow(query string, limit int, since, until time.Time) ([]SearchHit, error) {
+//
+// The search ends when ctx does. An unbounded one reads the whole table for
+// minutes, so one whose caller has gone would hold a connection of the read
+// pool, and the disk, for nobody.
+func (s *Store) SearchSessionsInWindow(ctx context.Context, query string, limit int, since, until time.Time) ([]SearchHit, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -433,7 +437,7 @@ func (s *Store) SearchSessionsInWindow(query string, limit int, since, until tim
 		return "$" + strconv.Itoa(len(args))
 	}
 	if !since.IsZero() {
-		lo, ok, err := s.firstEventIDAtOrAfter(since)
+		lo, ok, err := s.firstEventIDAtOrAfter(ctx, since)
 		if err != nil {
 			return nil, err
 		}
@@ -443,7 +447,7 @@ func (s *Store) SearchSessionsInWindow(query string, limit int, since, until tim
 		idConditions += " AND id >= " + nextArgument(lo)
 	}
 	if !until.IsZero() {
-		hi, ok, err := s.firstEventIDAtOrAfter(until)
+		hi, ok, err := s.firstEventIDAtOrAfter(ctx, until)
 		if err != nil {
 			return nil, err
 		}
@@ -465,7 +469,7 @@ func (s *Store) SearchSessionsInWindow(query string, limit int, since, until tim
 	// LEFT JOIN, not JOIN: a session with events but no projection row must
 	// still appear as a hit with an empty harness id, exactly as it did
 	// before this column existed. An inner join would silently drop it.
-	rows, err := s.reader.Query(
+	rows, err := s.reader.QueryContext(ctx,
 		`SELECT hit.session_id, hit.match_count, COALESCE(s.harness_session_id, '')
 		 FROM (
 			SELECT session_id, COUNT(*) AS match_count, MAX(id) AS last_event_id
@@ -522,13 +526,13 @@ func injectedUserMessageExclusion(nextArgument func(any) string) string {
 // after t, by binary search over the id space — ~21 point reads against the
 // primary key instead of a full scan against the unindexed created_at column.
 // ok=false means no event is that late (t is past the end of the table).
-func (s *Store) firstEventIDAtOrAfter(t time.Time) (int64, bool, error) {
+func (s *Store) firstEventIDAtOrAfter(ctx context.Context, t time.Time) (int64, bool, error) {
 	// SQLite kept created_at to the second and compared it to t written to the
 	// second. Truncating t keeps that: an event in the same second as t is at
 	// or after it.
 	want := t.UTC().Truncate(time.Second)
 	var loID, hiID int64
-	err := s.reader.QueryRow(`SELECT COALESCE(MIN(id),0), COALESCE(MAX(id),0) FROM events`).Scan(&loID, &hiID)
+	err := s.reader.QueryRowContext(ctx, `SELECT COALESCE(MIN(id),0), COALESCE(MAX(id),0) FROM events`).Scan(&loID, &hiID)
 	if err != nil {
 		return 0, false, err
 	}
@@ -538,7 +542,7 @@ func (s *Store) firstEventIDAtOrAfter(t time.Time) (int64, bool, error) {
 	at := func(id int64) (int64, time.Time, error) {
 		var gotID int64
 		var created time.Time
-		err := s.reader.QueryRow(
+		err := s.reader.QueryRowContext(ctx,
 			`SELECT id, created_at FROM events WHERE id >= $1 ORDER BY id LIMIT 1`, id,
 		).Scan(&gotID, &created)
 		return gotID, created, err

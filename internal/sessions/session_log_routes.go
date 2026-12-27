@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -31,13 +32,18 @@ type SessionLogModule struct {
 var errSessionLogOff = errors.New("the session event log is not enabled in this server")
 
 // getFromLogStore asks log-store, in this process, for target, written
-// against inprocesshttp.BaseURL.
-func (s *Service) getFromLogStore(target string) (*http.Response, error) {
+// against inprocesshttp.BaseURL. ctx is the caller's request: when the caller
+// goes away, a search made for it stops.
+func (s *Service) getFromLogStore(ctx context.Context, target string) (*http.Response, error) {
 	module := s.SessionLog()
 	if module == nil {
 		return nil, errSessionLogOff
 	}
-	return module.Client.Get(target)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	return module.Client.Do(request)
 }
 
 // logStoreBaseURL is where requests to log-store in this process are
@@ -61,7 +67,7 @@ func (s *Service) HandleSearchSessions(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
-	resp, err := s.getFromLogStore(target)
+	resp, err := s.getFromLogStore(r.Context(), target)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("log-store unreachable: %v", err), http.StatusBadGateway)
 		return
@@ -84,7 +90,7 @@ func (s *Service) HandleSessionAggregates(w http.ResponseWriter, r *http.Request
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
-	resp, err := s.getFromLogStore(target)
+	resp, err := s.getFromLogStore(r.Context(), target)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("log-store unreachable: %v", err), http.StatusBadGateway)
 		return
@@ -127,7 +133,7 @@ func (s *Service) ProxyToLogStore(w http.ResponseWriter, r *http.Request) {
 		target += "?" + r.URL.RawQuery
 	}
 
-	resp, err := s.getFromLogStore(target)
+	resp, err := s.getFromLogStore(r.Context(), target)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("log-store unreachable: %v", err), http.StatusBadGateway)
 		return

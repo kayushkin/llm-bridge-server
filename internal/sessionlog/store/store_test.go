@@ -369,7 +369,7 @@ func TestSearchSessions(t *testing.T) {
 	s.StoreEvent(context.Background(), "s1", "assistant", []byte(`{"text":"needle again"}`))
 	s.StoreEvent(context.Background(), "s2", "user_message", []byte(`{"text":"unrelated"}`))
 
-	hits, err := s.SearchSessions("needle", 10)
+	hits, err := s.SearchSessions(context.Background(), "needle", 10)
 	if err != nil {
 		t.Fatalf("SearchSessions: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestSearchSessions(t *testing.T) {
 	}
 
 	// No match → empty.
-	none, err := s.SearchSessions("haystack", 10)
+	none, err := s.SearchSessions(context.Background(), "haystack", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,7 +634,7 @@ func TestSearchSessionsReportsHarnessSessionID(t *testing.T) {
 	// host's 11,640. It must still come back as a hit, just without the id.
 	s.StoreEvent(context.Background(), "no_harness_id", "user_message", []byte(`{"text":"needle too"}`))
 
-	hits, err := s.SearchSessions("needle", 10)
+	hits, err := s.SearchSessions(context.Background(), "needle", 10)
 	if err != nil {
 		t.Fatalf("SearchSessions: %v", err)
 	}
@@ -672,7 +672,7 @@ func TestHarnessSessionIDTracksLatest(t *testing.T) {
 	s.StoreEvent(context.Background(), "br_1", "user_message", harnessEvent("cc-uuid-first", "needle"))
 	s.StoreEvent(context.Background(), "br_1", "result", harnessEvent("cc-uuid-second", "needle"))
 
-	hits, err := s.SearchSessions("needle", 10)
+	hits, err := s.SearchSessions(context.Background(), "needle", 10)
 	if err != nil {
 		t.Fatalf("SearchSessions: %v", err)
 	}
@@ -684,7 +684,7 @@ func TestHarnessSessionIDTracksLatest(t *testing.T) {
 	}
 	// An event that names no id must not blank out the one already recorded.
 	s.StoreEvent(context.Background(), "br_1", "assistant", []byte(`{"text":"needle, no harness id"}`))
-	hits, err = s.SearchSessions("needle", 10)
+	hits, err = s.SearchSessions(context.Background(), "needle", 10)
 	if err != nil {
 		t.Fatalf("SearchSessions: %v", err)
 	}
@@ -810,7 +810,7 @@ func TestSearchSessionsSkipsUserMessagesCodexInjected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hits, err := s.SearchSessions("acmewidgets", 10)
+	hits, err := s.SearchSessions(context.Background(), "acmewidgets", 10)
 	if err != nil {
 		t.Fatalf("SearchSessions: %v", err)
 	}

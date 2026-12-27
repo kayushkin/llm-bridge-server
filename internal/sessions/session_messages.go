@@ -131,7 +131,7 @@ func (s *Service) fetchFromLogStore(r *http.Request) ([]byte, int, error) {
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
-	resp, err := s.getFromLogStore(target)
+	resp, err := s.getFromLogStore(r.Context(), target)
 	if err != nil {
 		return nil, 0, err
 	}

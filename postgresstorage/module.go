@@ -113,11 +113,23 @@ func (module Module) check() error {
 // module's schema and nowhere else, so a query cannot land in another module's
 // tables by leaving the schema off. The schema must exist: Provision makes it.
 //
+// Every connection also has Postgres look, while a query runs, for whether this
+// process still holds the other end (clientConnectionCheckInterval), so a
+// query ends soon after the server that asked for it has gone.
+//
 // options go to the pool as it is made, for a module that needs its
 // connections set up beyond this (ScanTimestampsInUTC).
 func Open(ctx context.Context, url string, module Module, options ...stdlib.OptionOpenDB) (*sql.DB, error) {
 	return OpenWithSessionSettings(ctx, url, module, nil, options...)
 }
+
+// clientConnectionCheckInterval is how often Postgres checks, during a query,
+// that the client is still connected. Its own default is never: it then learns
+// that a client has gone only when it has an answer to send, so a long read
+// outlives the server that asked for it and holds its table's lock. On
+// 2026-12-27 such a read held up a deploy for three minutes, since the next
+// migration waited for its lock and every later query waited for the migration.
+const clientConnectionCheckInterval = "5s"
 
 // ScanTimestampsInUTC makes every connection of a pool read a timestamptz as a
 // time in UTC. pgx otherwise reads it in the process's local zone, so the same
@@ -154,6 +166,7 @@ func OpenWithSessionSettings(ctx context.Context, url string, module Module, set
 		config.RuntimeParams[name] = value
 	}
 	config.RuntimeParams["search_path"] = module.Schema
+	config.RuntimeParams["client_connection_check_interval"] = clientConnectionCheckInterval
 	if module.Role != "" {
 		config.RuntimeParams["role"] = module.Role
 	}

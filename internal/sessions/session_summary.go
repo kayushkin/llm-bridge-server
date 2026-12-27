@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -252,7 +253,7 @@ func (s *Service) serveSessionsValidators(w http.ResponseWriter, r *http.Request
 	// log-store reads this back with r.URL.Query().Get("ids") and splits on ",",
 	// so an escaped comma round-trips.
 	target := logStoreBaseURL + "/api/v1/sessions/validators?" + url.Values{"ids": {ids}}.Encode()
-	resp, err := s.getFromLogStore(target)
+	resp, err := s.getFromLogStore(r.Context(), target)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("log-store unreachable: %v", err), http.StatusBadGateway)
 		return
@@ -346,7 +347,7 @@ func (s *Service) HandleRecentBundle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch materialized tails from log-store, decoding the response streaming.
-	models, err := s.fetchBundleModels(ids, turns)
+	models, err := s.fetchBundleModels(r.Context(), ids, turns)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("log-store bundle: %v", err), http.StatusBadGateway)
 		return
@@ -373,7 +374,7 @@ func (s *Service) HandleRecentBundle(w http.ResponseWriter, r *http.Request) {
 // fetchBundleModels calls log-store's bundle endpoint and returns each session's
 // raw TurnModel JSON, decoded streaming from the response body (no full-body
 // buffer + re-marshal). A missing id maps to a null model.
-func (s *Service) fetchBundleModels(ids []string, turns int) (map[string]json.RawMessage, error) {
+func (s *Service) fetchBundleModels(ctx context.Context, ids []string, turns int) (map[string]json.RawMessage, error) {
 	// The ids here come off the store, not off the inbound request — but that
 	// is not a reason to concatenate them. HandleCreateSession honors a
 	// caller-minted `session_id` without constraining its characters, so an id
@@ -389,7 +390,7 @@ func (s *Service) fetchBundleModels(ids []string, turns int) (map[string]json.Ra
 		"payload": {"preview"},
 	}
 	target := logStoreBaseURL + "/api/v1/sessions/bundle?" + q.Encode()
-	resp, err := s.getFromLogStore(target)
+	resp, err := s.getFromLogStore(ctx, target)
 	if err != nil {
 		return nil, err
 	}

@@ -8,9 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"regexp"
 	"sort"
 	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Migration is one step that changes a module's schema. Versions count up from
@@ -103,6 +107,12 @@ var ErrMigrationEdited = errors.New("postgresstorage: a migration was edited aft
 // the record that it ran, so one that fails leaves no trace and the next start
 // tries it again. Servers that start together take turns: one migrates and the
 // others find nothing left to do.
+//
+// A migration that changes a table waits for every query reading it, and while
+// it waits Postgres makes every later query on that table wait behind it. So a
+// migration waits for a lock only migrationLockTimeout at a time, then steps
+// out of the queue, lets the others through and tries again, for at most
+// migrationLockPatience.
 func Migrate(ctx context.Context, db *sql.DB, module Module) (MigrationReport, error) {
 	var report MigrationReport
 	if err := module.check(); err != nil {
@@ -175,22 +185,73 @@ func Migrate(ctx context.Context, db *sql.DB, module Module) (MigrationReport, e
 			}
 			continue
 		}
-		tx, err := connection.BeginTx(ctx, nil)
-		if err != nil {
-			return report, fmt.Errorf("postgresstorage: %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
-		}
-		if _, err := tx.ExecContext(ctx, migration.SQL); err != nil {
-			tx.Rollback()
-			return report, fmt.Errorf("postgresstorage: %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
-		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO "+recordTable+" (version, name, checksum) VALUES ($1, $2, $3)", migration.Version, migration.Name, migration.checksum()); err != nil {
-			tx.Rollback()
-			return report, fmt.Errorf("postgresstorage: recording %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return report, fmt.Errorf("postgresstorage: committing %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
+		if err := applyMigrationOnceItsLocksAreFree(ctx, connection, module, recordTable, migration); err != nil {
+			return report, err
 		}
 		report.Applied = append(report.Applied, migration)
 	}
 	return report, nil
+}
+
+// migrationLockTimeout is how long one try of a migration waits for a lock,
+// and so the longest it can hold up the queries behind it. migrationLockPause
+// is the time between two tries, when those queries run.
+const (
+	migrationLockTimeout = 2 * time.Second
+	migrationLockPause   = time.Second
+)
+
+// migrationLockPatience is how long a migration keeps trying before Migrate
+// fails. A read whose server has gone ends within
+// clientConnectionCheckInterval, so a lock held longer than this belongs to
+// something still running, which a person should look at. A variable so a test
+// need not wait it out.
+var migrationLockPatience = 2 * time.Minute
+
+// lockNotAvailable is Postgres's SQLSTATE for a statement that gave up waiting
+// for a lock.
+const lockNotAvailable = "55P03"
+
+func applyMigrationOnceItsLocksAreFree(ctx context.Context, connection *sql.Conn, module Module, recordTable string, migration Migration) error {
+	started := time.Now()
+	for try := 1; ; try++ {
+		err := applyMigration(ctx, connection, module, recordTable, migration)
+		var postgresError *pgconn.PgError
+		if err == nil || !errors.As(err, &postgresError) || postgresError.Code != lockNotAvailable {
+			return err
+		}
+		waited := time.Since(started).Round(time.Second)
+		if waited >= migrationLockPatience {
+			return fmt.Errorf("%w (another connection held the lock through %d tries over %s; pg_stat_activity names it)", err, try, waited)
+		}
+		log.Printf("[postgresstorage] %s migration %d (%s) waits for a table another query is using (try %d, %s so far)", module.Schema, migration.Version, migration.Name, try, waited)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (%w)", err, ctx.Err())
+		case <-time.After(migrationLockPause):
+		}
+	}
+}
+
+// applyMigration runs one migration and the record that it ran in one
+// transaction, waiting for no lock longer than migrationLockTimeout.
+func applyMigration(ctx context.Context, connection *sql.Conn, module Module, recordTable string, migration Migration) error {
+	tx, err := connection.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("postgresstorage: %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SET LOCAL lock_timeout = "+strconv.FormatInt(migrationLockTimeout.Milliseconds(), 10)); err != nil {
+		return fmt.Errorf("postgresstorage: %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
+	}
+	if _, err := tx.ExecContext(ctx, migration.SQL); err != nil {
+		return fmt.Errorf("postgresstorage: %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO "+recordTable+" (version, name, checksum) VALUES ($1, $2, $3)", migration.Version, migration.Name, migration.checksum()); err != nil {
+		return fmt.Errorf("postgresstorage: recording %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("postgresstorage: committing %s migration %d (%s): %w", module.Schema, migration.Version, migration.Name, err)
+	}
+	return nil
 }

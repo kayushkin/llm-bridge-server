@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -44,7 +45,7 @@ func hitIDs(hits []SearchHit) []string {
 
 func TestWindowedSearchBoundsBothSides(t *testing.T) {
 	s := windowFixture(t)
-	hits, err := s.SearchSessionsInWindow("needle", 10,
+	hits, err := s.SearchSessionsInWindow(context.Background(), "needle", 10,
 		time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -57,7 +58,7 @@ func TestWindowedSearchBoundsBothSides(t *testing.T) {
 
 func TestZeroTimesLeaveTheSearchUnbounded(t *testing.T) {
 	s := windowFixture(t)
-	hits, err := s.SearchSessionsInWindow("needle", 10, time.Time{}, time.Time{})
+	hits, err := s.SearchSessionsInWindow(context.Background(), "needle", 10, time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("unbounded search: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestZeroTimesLeaveTheSearchUnbounded(t *testing.T) {
 		t.Fatalf("want all 3 sessions, got %v", hitIDs(hits))
 	}
 	// And the one-argument form still answers identically.
-	same, err := s.SearchSessions("needle", 10)
+	same, err := s.SearchSessions(context.Background(), "needle", 10)
 	if err != nil || len(same) != 3 {
 		t.Fatalf("SearchSessions changed behavior: %v %v", hitIDs(same), err)
 	}
@@ -75,7 +76,7 @@ func TestSinceExactlyOnAnEventIncludesIt(t *testing.T) {
 	// [since, until) — the left bound is inclusive, and an event stamped at
 	// the boundary second must land inside, not fall out through a > vs >=.
 	s := windowFixture(t)
-	hits, err := s.SearchSessionsInWindow("needle", 10,
+	hits, err := s.SearchSessionsInWindow(context.Background(), "needle", 10,
 		time.Date(2026, 8, 15, 10, 0, 0, 0, time.UTC),
 		time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -90,7 +91,7 @@ func TestWindowEntirelyPastTheTableIsEmptyNotUnbounded(t *testing.T) {
 	// A since later than every event must answer nothing — falling back to an
 	// unbounded scan here would silently hand back the whole corpus.
 	s := windowFixture(t)
-	hits, err := s.SearchSessionsInWindow("needle", 10,
+	hits, err := s.SearchSessionsInWindow(context.Background(), "needle", 10,
 		time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), time.Time{})
 	if err != nil {
 		t.Fatalf("future window: %v", err)
@@ -102,7 +103,7 @@ func TestWindowEntirelyPastTheTableIsEmptyNotUnbounded(t *testing.T) {
 
 func TestUntilPastTheTableLeavesTheRightEdgeOpen(t *testing.T) {
 	s := windowFixture(t)
-	hits, err := s.SearchSessionsInWindow("needle", 10,
+	hits, err := s.SearchSessionsInWindow(context.Background(), "needle", 10,
 		time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC),
 		time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -124,7 +125,7 @@ func TestAWindowIsFoundAcrossGapsInTheEventIDs(t *testing.T) {
 	until := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
 	done := make(chan []SearchHit, 1)
 	go func() {
-		hits, err := s.SearchSessionsInWindow("needle", 100, since, until)
+		hits, err := s.SearchSessionsInWindow(context.Background(), "needle", 100, since, until)
 		if err != nil {
 			t.Errorf("SearchSessionsInWindow: %v", err)
 		}
@@ -137,5 +138,16 @@ func TestAWindowIsFoundAcrossGapsInTheEventIDs(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the windowed search did not end on ids with gaps")
+	}
+}
+
+func TestASearchStopsWhenItsCallerHasGone(t *testing.T) {
+	s := newTestStore(t)
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	for name, since := range map[string]time.Time{"every event": {}, "a window": time.Now().Add(-time.Hour)} {
+		if _, err := s.SearchSessionsInWindow(gone, "needle", 10, since, time.Time{}); !errors.Is(err, context.Canceled) {
+			t.Errorf("searching %s for a caller that has gone: error %v, want context.Canceled", name, err)
+		}
 	}
 }
