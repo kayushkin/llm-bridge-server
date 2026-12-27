@@ -712,6 +712,66 @@ func TestRunAsk_ReuseReportsARefusedSend(t *testing.T) {
 	}
 }
 
+// reminder-coordinator keeps one session for every reminder, so it has to tell
+// "this session is gone for good" from "the bridge is restarting". ask says
+// which through its exit status, and 3 is the contract: the coordinator opens
+// a new session on 3 and retries the same one on anything else. Getting it
+// wrong one way stops every reminder for good; the other way opens a second
+// "Personal todos" session each time the bridge restarts.
+func TestRunAsk_ReuseExitStatusSeparatesASessionThatIsGoneFromAFailureThatMayPass(t *testing.T) {
+	srv := newInstanceServer(t, 200, oneLocalCodex)
+	sendAddress := "http://bridge/sessions/herald-1754654400000000000/send"
+
+	cases := []struct {
+		name       string
+		failWith   error
+		wantStatus int
+	}{
+		{"the bridge has no such session", &sessionstarts.RefusedError{Address: sendAddress, StatusCode: 404, Answer: "session not found"}, 3},
+		{"the session is over its spend ceiling", &sessionstarts.RefusedError{Address: sendAddress, StatusCode: 402, Answer: `{"error":{"code":"over_budget"}}`}, 3},
+		{"the bridge failed to start the harness", &sessionstarts.RefusedError{Address: sendAddress, StatusCode: 500, Answer: "failed to start harness"}, 1},
+		{"the bridge is restarting", &sessionstarts.RefusedError{Address: sendAddress, StatusCode: 503, Answer: "starting"}, 1},
+		{"the bridge did not answer", fmt.Errorf("POST %s: connection refused", sendAddress), 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			refused := newStarter()
+			refused.failWith = c.failWith
+			id, err := runAsk(reuseConfig(srv.URL), refused.start, io.Discard)
+			if err == nil {
+				t.Fatal("a failed send returned no error")
+			}
+			if id != "" {
+				t.Errorf("a failed send returned session id %q", id)
+			}
+			if got := exitStatusOf(err); got != c.wantStatus {
+				t.Errorf("exit status = %d, want %d (err: %v)", got, c.wantStatus, err)
+			}
+			if !strings.Contains(err.Error(), "herald-1754654400000000000") {
+				t.Errorf("err = %v, want it to name the session", err)
+			}
+		})
+	}
+}
+
+// Exit status 3 means "the session you named is gone". A NEW session that the
+// bridge refuses names no earlier session, so however the bridge answers, the
+// run exits 1: a caller that read 3 here would open yet another session.
+func TestRunAsk_ARefusedNewSessionNeverExitsWithTheGoneStatus(t *testing.T) {
+	srv := newInstanceServer(t, 200, oneLocalCodex)
+	for _, status := range []int{402, 404} {
+		refused := newStarter()
+		refused.failWith = &sessionstarts.RefusedError{Address: "http://bridge/sessions", StatusCode: status, Answer: "refused"}
+		_, err := runAsk(baseConfig(srv.URL), refused.start, io.Discard)
+		if err == nil {
+			t.Fatalf("a refused create (%d) returned no error", status)
+		}
+		if got := exitStatusOf(err); got != 1 {
+			t.Errorf("a refused create (%d) exits %d, want 1", status, got)
+		}
+	}
+}
+
 // ------------------------------------------------------------ model role
 
 // A new herald session names the herald_model_role role as its own model, so

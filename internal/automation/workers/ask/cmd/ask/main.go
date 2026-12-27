@@ -40,8 +40,13 @@
 //   - Session reuse: --session <herald-...> delivers the message as a new turn
 //     in an existing herald session instead of opening another one. The caller
 //     keeps the id ask printed and passes it back; reminder-coordinator uses
-//     this so a nag firing after the morning digest lands in the digest's
-//     session rather than a second "Needs you" entry with the same title.
+//     this to keep one standing "Personal todos" session, so every digest and
+//     nag lands there rather than in a new "Needs you" entry each day. A send
+//     reopens a session that was marked done and archived, and starts one whose
+//     process was reaped. When the bridge says the session will take no
+//     further turn (it has no such session, or the session is over its spend
+//     ceiling), ask exits with askexitcodes.SessionCannotBeContinued, so the
+//     caller opens a new session rather than retrying into that one for good.
 //
 // Usage:
 //
@@ -53,6 +58,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -65,6 +71,7 @@ import (
 
 	schedulerconfig "github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/config"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/askexitcodes"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionstarts"
@@ -181,7 +188,8 @@ func main() {
 
 	sessionID, err := runAsk(cfg, start, os.Stdout)
 	if err != nil {
-		log.Fatalf("ask: %v", err)
+		log.Printf("ask: %v", err)
+		os.Exit(exitStatusOf(err))
 	}
 	if sessionID != "" {
 		fmt.Println(sessionID)
@@ -255,6 +263,9 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 			return "", nil
 		}
 		if err := start(sessionstarts.Turn{SessionID: cfg.reuseSession, Send: msg.SendMessageRequest{Message: prompt}}); err != nil {
+			if sessionTakesNoFurtherTurn(err) {
+				return "", fmt.Errorf("send to session %s: %w: %w", cfg.reuseSession, errSessionCannotBeContinued, err)
+			}
 			return "", fmt.Errorf("send to session %s: %w", cfg.reuseSession, err)
 		}
 		return cfg.reuseSession, nil
@@ -311,6 +322,34 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 		return "", fmt.Errorf("start session %s: %w", sessionID, err)
 	}
 	return sessionID, nil
+}
+
+// errSessionCannotBeContinued marks a send into the session -session names
+// that the bridge would refuse again on every retry. main exits with
+// askexitcodes.SessionCannotBeContinued on it, so a caller that keeps one
+// session for many turns, as reminder-coordinator does, knows to open a new
+// one rather than retry into a session that is gone.
+var errSessionCannotBeContinued = errors.New("the session cannot be continued")
+
+// sessionTakesNoFurtherTurn reports whether a failed send was the bridge
+// saying this session will take no turn from this caller: it has no such
+// session (404: deleted, or no longer the caller's to drive), or the session
+// is over its spend ceiling (402). A call the bridge did not answer, or
+// answered with any other status, may pass and is not one of these.
+func sessionTakesNoFurtherTurn(err error) bool {
+	var refused *sessionstarts.RefusedError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	return refused.StatusCode == http.StatusNotFound || refused.StatusCode == http.StatusPaymentRequired
+}
+
+// exitStatusOf is the status main exits with on a failed run.
+func exitStatusOf(err error) int {
+	if errors.Is(err, errSessionCannotBeContinued) {
+		return askexitcodes.SessionCannotBeContinued
+	}
+	return 1
 }
 
 // readHeraldModelRole reads the herald_model_role setting from the scheduler

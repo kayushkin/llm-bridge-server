@@ -100,8 +100,22 @@ func sendMessage(bridgeURL, sessionID string, send msg.SendMessageRequest) error
 	return nil
 }
 
+// RefusedError is an answer from the bridge other than the one a call needed:
+// the address called, the status and the answer's text. A caller reads the
+// status with errors.As to tell a refusal that would repeat on every retry (the
+// session does not exist) from a failure that may pass.
+type RefusedError struct {
+	Address    string
+	StatusCode int
+	Answer     string
+}
+
+func (refused *RefusedError) Error() string {
+	return fmt.Sprintf("POST %s answered %d: %s", refused.Address, refused.StatusCode, refused.Answer)
+}
+
 // postJSON posts body and insists on wantStatus, or any 2xx when it is zero,
-// carrying the bridge's answer on failure.
+// carrying the bridge's answer on failure as a *RefusedError.
 func postJSON(address string, wantStatus int, body any, out any) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -127,7 +141,7 @@ func postJSON(address string, wantStatus int, body any, out any) error {
 	}
 	accepted := response.StatusCode == wantStatus || (wantStatus == 0 && response.StatusCode >= 200 && response.StatusCode <= 299)
 	if !accepted {
-		return fmt.Errorf("POST %s answered %d: %s", address, response.StatusCode, strings.TrimSpace(string(raw)))
+		return &RefusedError{Address: address, StatusCode: response.StatusCode, Answer: strings.TrimSpace(string(raw))}
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {

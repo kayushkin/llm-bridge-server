@@ -2,6 +2,7 @@ package sessionstarts
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -117,11 +118,40 @@ func TestARefusedCreateSendsNothing(t *testing.T) {
 	}
 }
 
-// A refused send is an error carrying the bridge's answer.
+// A refused send is an error carrying the bridge's answer, and a caller can
+// read the status from it: ask opens a new session when the one it was told
+// to continue answers 404, and retries on anything that may pass.
 func TestARefusedSendIsAnError(t *testing.T) {
 	bridge := &bridgeRecording{sendAnswer: http.StatusNotFound}
 	server := bridge.serve(t)
-	if err := Start(server.URL, Turn{SessionID: "gone", Send: msg.SendMessageRequest{Message: "m"}}); err == nil || !strings.Contains(err.Error(), "404") {
+	err := Start(server.URL, Turn{SessionID: "gone", Send: msg.SendMessageRequest{Message: "m"}})
+	if err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("err = %v, want the 404", err)
+	}
+	var refused *RefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v, want a *RefusedError a caller can read the status from", err)
+	}
+	if refused.StatusCode != http.StatusNotFound {
+		t.Errorf("refused.StatusCode = %d, want %d", refused.StatusCode, http.StatusNotFound)
+	}
+	if !strings.HasSuffix(refused.Address, "/sessions/gone/send") {
+		t.Errorf("refused.Address = %q, want the send route of the session", refused.Address)
+	}
+}
+
+// A call the bridge never answered is not a refusal: nothing says the session
+// is gone, so a caller must not treat it as one.
+func TestAnUnansweredSendIsNotARefusal(t *testing.T) {
+	server := (&bridgeRecording{}).serve(t)
+	address := server.URL
+	server.Close()
+	err := Start(address, Turn{SessionID: "s-1", Send: msg.SendMessageRequest{Message: "m"}})
+	if err == nil {
+		t.Fatal("a send to a closed server succeeded")
+	}
+	var refused *RefusedError
+	if errors.As(err, &refused) {
+		t.Fatalf("err = %v reads as a refusal with status %d, but the bridge answered nothing", err, refused.StatusCode)
 	}
 }
