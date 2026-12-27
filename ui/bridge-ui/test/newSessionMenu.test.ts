@@ -11,7 +11,7 @@ import {
   newSessionHarnessRows,
   newSessionMachineRows,
   newSessionMenuServers,
-  nextMenuItemIndex,
+  nextRunTargetRowIndex,
   recentNewSessionInstances,
   sameMenuScope,
   whyInstanceCannotStart,
@@ -251,18 +251,18 @@ describe("a server whose machines the caller may not read", () => {
     expect(claudeCode).toContain('src="/api/held/images/harnesses/claude_code.png"')
     expect(codex).not.toContain('disabled')
     // No image in the registry: the first letter on the harness's tint.
-    expect(codex).toMatch(/bc-new-session-logo-initial[^>]*background:#10a37f[^>]*>C</)
+    expect(codex).toMatch(/bc-run-target-logo-initial[^>]*background:#10a37f[^>]*>C</)
   })
 })
 
 describe('arrow keys', () => {
   it('move through the items, wrapping, and jump with Home and End', () => {
-    expect(nextMenuItemIndex(-1, 3, 'ArrowDown')).toBe(0)
-    expect(nextMenuItemIndex(2, 3, 'ArrowDown')).toBe(0)
-    expect(nextMenuItemIndex(0, 3, 'ArrowUp')).toBe(2)
-    expect(nextMenuItemIndex(-1, 3, 'ArrowUp')).toBe(2)
-    expect(nextMenuItemIndex(1, 3, 'Home')).toBe(0)
-    expect(nextMenuItemIndex(1, 3, 'End')).toBe(2)
-    expect(nextMenuItemIndex(-1, 0, 'ArrowDown')).toBe(-1)
+    expect(nextRunTargetRowIndex(-1, 3, 'ArrowDown')).toBe(0)
+    expect(nextRunTargetRowIndex(2, 3, 'ArrowDown')).toBe(0)
+    expect(nextRunTargetRowIndex(0, 3, 'ArrowUp')).toBe(2)
+    expect(nextRunTargetRowIndex(-1, 3, 'ArrowUp')).toBe(2)
+    expect(nextRunTargetRowIndex(1, 3, 'Home')).toBe(0)
+    expect(nextRunTargetRowIndex(1, 3, 'End')).toBe(2)
+    expect(nextRunTargetRowIndex(-1, 0, 'ArrowDown')).toBe(-1)
   })
 })

@@ -2848,8 +2848,10 @@
 
 /* Recent targets, then two panes: machines under their server's name on the
    left, harnesses on the right. Every row is the same button: a picture, a
-   name, and a short word at the far end. */
-.bc-new-session-section {
+   name, and a short word at the far end. The `.bc-run-target-*` parts are
+   shared with the handoff picker (RunTargetRows.tsx), whose rows can hold a
+   second line under the name. */
+.bc-run-target-section {
   padding: 3px 6px 2px;
   color: var(--text-dim);
   font-size: 0.7em;
@@ -2860,16 +2862,16 @@
 .bc-new-session-recent,
 .bc-new-session-instances { display: flex; flex-direction: column; }
 .bc-new-session-recent { border-bottom: 1px dashed var(--border); padding-bottom: 4px; }
-.bc-new-session-panes { display: flex; }
+.bc-run-target-panes { display: flex; }
 /* the harness pane is a little wider: harness names run longer than machine names */
-.bc-new-session-pane { flex: 9; min-width: 0; display: flex; flex-direction: column; }
-.bc-new-session-pane[data-pane="harnesses"] { flex: 11; }
-.bc-new-session-pane[data-pane="machines"] { border-right: 1px dashed var(--border); padding-right: 5px; }
-.bc-new-session-pane[data-pane="harnesses"] { padding-left: 5px; }
+.bc-run-target-pane { flex: 9; min-width: 0; display: flex; flex-direction: column; }
+.bc-run-target-pane[data-pane="harnesses"] { flex: 11; }
+.bc-run-target-pane[data-pane="machines"] { border-right: 1px dashed var(--border); padding-right: 5px; }
+.bc-run-target-pane[data-pane="harnesses"] { padding-left: 5px; }
 .bc-new-session-server { display: flex; flex-direction: column; }
 .bc-new-session-server + .bc-new-session-server { margin-top: 3px; }
 .bc-new-session-server-blocked { opacity: 0.6; }
-.bc-new-session-row {
+.bc-run-target-row {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2889,42 +2891,49 @@
   line-height: 1.3;
 }
 .bc-new-session-first-message { flex-wrap: wrap; row-gap: 0; }
-.bc-new-session-first-message .bc-new-session-row-tail { max-width: 100%; }
-.bc-new-session-row:hover:not(:disabled):not([data-dimmed]),
-.bc-new-session-row:focus-visible:not([data-dimmed]) { background: rgba(99, 102, 241, 0.14); outline: none; }
-.bc-new-session-row:disabled { cursor: default; }
+.bc-new-session-first-message .bc-run-target-row-tail { max-width: 100%; }
+.bc-run-target-row:hover:not(:disabled):not([data-dimmed]),
+.bc-run-target-row:focus-visible:not([data-dimmed]) { background: rgba(99, 102, 241, 0.14); outline: none; }
+.bc-run-target-row:disabled { cursor: default; }
 /* A dimmed row is not a disabled button, so that resting on it still says why
-   nothing starts there; a press on it does nothing. */
-.bc-new-session-row[data-dimmed] { opacity: 0.4; font-weight: 400; cursor: default; outline: none; }
-.bc-new-session-machine[aria-checked="true"],
-.bc-new-session-machine[aria-checked="true"]:hover:not(:disabled),
-.bc-new-session-machine[aria-checked="true"]:focus-visible { background: var(--accent); color: var(--accent-on); }
-.bc-new-session-machine[aria-checked="true"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-on); }
-.bc-new-session-row-on { color: var(--text-dim); font-weight: 400; }
-.bc-new-session-row-machine { color: var(--text-muted); font-weight: 400; }
-.bc-new-session-row-tail { flex: none; margin-left: auto; padding-left: 4px; color: var(--text-dim); font-size: 0.8em; font-weight: 400; }
-.bc-new-session-machine[aria-checked="true"] .bc-new-session-row-tail { color: inherit; }
+   nothing starts there; a press on it does nothing. Its second line says why,
+   so that one is not faded. */
+.bc-run-target-row[data-dimmed] { font-weight: 400; cursor: default; outline: none; }
+.bc-run-target-row[data-dimmed] > :not(.bc-run-target-row-lines),
+.bc-run-target-row[data-dimmed] .bc-run-target-row-first-line { opacity: 0.4; }
+.bc-run-target-row[aria-checked="true"],
+.bc-run-target-row[aria-checked="true"]:hover:not(:disabled),
+.bc-run-target-row[aria-checked="true"]:focus-visible { background: var(--accent); color: var(--accent-on); }
+.bc-run-target-row[aria-checked="true"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-on); }
+.bc-run-target-row-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bc-run-target-row-first-line { display: flex; align-items: baseline; gap: 6px; }
+.bc-run-target-row-detail { color: var(--text-muted); font-size: 0.8em; font-weight: 400; }
+.bc-run-target-row-on { color: var(--text-dim); font-weight: 400; }
+.bc-run-target-row-machine { color: var(--text-muted); font-weight: 400; }
+.bc-run-target-row-tail { flex: none; margin-left: auto; padding-left: 4px; color: var(--text-dim); font-size: 0.8em; font-weight: 400; }
+.bc-run-target-row-tail + .bc-run-target-row-tail { margin-left: 0; }
+.bc-run-target-row[aria-checked="true"] .bc-run-target-row-detail { color: inherit; }
 /* "start" shows on the harness the pointer or the keyboard is on */
-.bc-new-session-row-tail-start { visibility: hidden; }
-.bc-new-session-harness:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-tail-start,
-.bc-new-session-harness:focus-visible:not([data-dimmed]) .bc-new-session-row-tail-start,
-.bc-new-session-harness[data-getting-instance] .bc-new-session-row-tail-start { visibility: visible; }
+.bc-run-target-row-tail-start { visibility: hidden; }
+.bc-new-session-harness:hover:not(:disabled):not([data-dimmed]) .bc-run-target-row-tail-start,
+.bc-new-session-harness:focus-visible:not([data-dimmed]) .bc-run-target-row-tail-start,
+.bc-new-session-harness[data-getting-instance] .bc-run-target-row-tail-start { visibility: visible; }
 /* How much of the harness's subscription is used, in its fullest window. */
-.bc-new-session-row-usage { flex: none; font-variant-numeric: tabular-nums; }
-.bc-new-session-row-usage + .bc-new-session-row-tail-start { margin-left: 0; }
+.bc-run-target-row-usage { flex: none; font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
-  .bc-new-session-harness:not([data-getting-instance]) .bc-new-session-row-tail-start { display: none; }
+  .bc-new-session-harness:not([data-getting-instance]) .bc-run-target-row-tail-start { display: none; }
 }
-.bc-new-session-row-usage[data-level="low"] { color: var(--success); }
-.bc-new-session-row-usage[data-level="medium"] { color: var(--warning); }
-.bc-new-session-row-usage[data-level="high"],
-.bc-new-session-row-usage[data-level="used-up"] { color: var(--error); font-weight: 700; }
-.bc-new-session-row-usage[data-level="stale"] { color: var(--text-dim); }
+.bc-run-target-row-usage[data-level="low"] { color: var(--success); }
+.bc-run-target-row-usage[data-level="medium"] { color: var(--warning); }
+.bc-run-target-row-usage[data-level="high"],
+.bc-run-target-row-usage[data-level="used-up"] { color: var(--error); font-weight: 700; }
+.bc-run-target-row-usage[data-level="stale"] { color: var(--text-dim); }
+.bc-run-target-row[aria-checked="true"] .bc-run-target-row-tail { color: inherit; }
 /* A used-up harness is dimmed like any row that cannot start; its share stays
    readable, since it is the reason. */
-.bc-new-session-row[data-dimmed] .bc-new-session-row-usage[data-level="used-up"] { text-decoration: line-through; }
-.bc-new-session-logo { width: 18px; height: 18px; flex: none; border-radius: 3px; object-fit: contain; }
-.bc-new-session-logo-initial {
+.bc-run-target-row[data-dimmed] .bc-run-target-row-usage[data-level="used-up"] { text-decoration: line-through; }
+.bc-run-target-logo { width: 18px; height: 18px; flex: none; border-radius: 3px; object-fit: contain; }
+.bc-run-target-logo-initial {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2934,10 +2943,10 @@
   font-weight: 700;
   line-height: 1;
 }
-.bc-new-session-machine-picture { width: 18px; flex: none; text-align: center; font-size: 13px; line-height: 1; }
-.bc-new-session-note { padding: 3px 6px; color: var(--text-dim); font-size: 0.78em; white-space: normal; }
-.bc-new-session-problem { margin-top: 3px; padding: 4px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.12); color: var(--text); font-size: 0.78em; white-space: normal; }
-.bc-new-session-menu:focus { outline: none; }
+.bc-run-target-machine-picture { width: 18px; flex: none; text-align: center; font-size: 13px; line-height: 1; }
+.bc-run-target-note { padding: 3px 6px; color: var(--text-dim); font-size: 0.78em; white-space: normal; }
+.bc-run-target-problem { margin-top: 3px; padding: 4px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.12); color: var(--text); font-size: 0.78em; white-space: normal; }
+.bc-new-session-menu:focus, .bc-run-target-panes:focus { outline: none; }
 
 /* The filters: a pop-up under the search box, opened by its funnel. */
 .bc-inst-filter-body {
@@ -5372,33 +5381,27 @@
 .bc-cost-ceiling-editor .bc-budget-banner-input { width: 90px; }
 .bc-cost-ceiling-editor .bc-budget-banner-hint { padding-bottom: 0; }
 
-/* The handoff picker (SessionHandoffPanel): one line per machine with how loaded it is,
-   and a button for each harness the chat could run on there. */
+/* The handoff picker (SessionHandoffPanel): the New session menu's two panes, on
+   `.bc-run-target-*`, then the model, what the handoff does and the button that does it.
+   Everything outside the panes is set in by a row's own padding, so it lines up with
+   the names. */
 .bc-handoff { display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; font-size: 0.8rem; }
-.bc-handoff-title { font-weight: 600; }
+.bc-handoff-title { padding: 0 6px; font-weight: 600; }
+.bc-handoff > .bc-handoff-note, .bc-handoff > .bc-handoff-error { padding: 0 6px; }
 .bc-handoff-note, .bc-handoff-consequence { margin: 0; color: var(--text-muted); font-size: 0.92em; }
 .bc-handoff-error { color: var(--error); font-size: 0.92em; overflow-wrap: anywhere; }
-.bc-handoff-machines { display: flex; flex-direction: column; gap: 8px; }
-.bc-handoff-machine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.bc-handoff-machine-name { font-weight: 600; overflow-wrap: anywhere; }
-.bc-handoff-machine-load { color: var(--text-muted); font-size: 0.88em; }
 .bc-handoff-busy { color: var(--warning); }
-.bc-handoff-harnesses { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
-.bc-handoff-harness, .bc-handoff-choice, .bc-handoff-submit {
+[aria-checked="true"] .bc-handoff-busy { color: inherit; font-weight: 700; }
+.bc-handoff-foot { display: flex; flex-direction: column; gap: 8px; padding: 8px 6px 4px; border-top: 1px dashed var(--border); }
+.bc-handoff-choice, .bc-handoff-submit {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 9px; border: 1px solid var(--border); border-radius: 7px;
   background: var(--bg-surface); color: var(--text); font: inherit; cursor: pointer;
 }
-.bc-handoff-harness:hover, .bc-handoff-choice:hover:not(:disabled), .bc-handoff-submit:hover:not(:disabled) { border-color: var(--accent); }
-.bc-handoff-harness img { width: 14px; height: 14px; }
-.bc-handoff-harness[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface)); }
-.bc-handoff-tail { color: var(--text-muted); font-size: 0.85em; }
-.bc-handoff-tail-limit { color: var(--error); }
+.bc-handoff-choice:hover:not(:disabled), .bc-handoff-submit:hover:not(:disabled) { border-color: var(--accent); }
 .bc-handoff-model, .bc-handoff-resend { display: flex; align-items: center; gap: 8px; }
 .bc-handoff-submit { justify-content: center; font-weight: 600; border-color: var(--accent); }
 .bc-handoff-submit:disabled, .bc-handoff-choice:disabled { opacity: 0.55; cursor: default; }
-.bc-handoff-unavailable { color: var(--text-muted); font-size: 0.92em; }
-.bc-handoff-unavailable ul { margin: 4px 0 0; padding-left: 18px; }
 
 /* The offer over the composer when a usage limit stopped the last turn. */
 .bc-usage-limit {

@@ -654,7 +654,7 @@ function HandoffControl({ controls, offered, children }: { controls: SessionCont
           ref={panelRef}
           style={{ maxHeight: heightLeft, transform: shiftLeft !== 0 ? `translateX(${shiftLeft}px)` : undefined }}
         >
-          <SessionHandoffPanel controls={controls} onDone={() => setOpen(false)} />
+          <SessionHandoffPanel controls={controls} takesFocus onDone={() => setOpen(false)} />
         </div>
       )}
     </span>

@@ -105,7 +105,7 @@ function causeText(cause: string | undefined): string {
 
 // ── What the picker lists ───────────────────────────────────────────────────
 
-/** One machine in the picker, with each harness the session could run on there. */
+/** One machine in the picker, with each harness the server lists there. */
 export interface HandoffMachine {
   machineId: string
   name: string
@@ -113,20 +113,23 @@ export interface HandoffMachine {
   /** `14 GB free · 2 sessions`, and why it is busy when it is. */
   load: string
   busyBecause: string | null
+  /** Why no harness there can take the chat, in the server's words; null when one can. */
+  unavailableBecause: string | null
   options: SessionHandoffOption[]
 }
 
+/** Whether the chat can run on it: the server names nothing against it, or the chat runs
+ *  on it now, where its model can still change. */
+export function optionTakesChat(option: SessionHandoffOption): boolean {
+  return !!option.is_current_instance || !option.unavailable_because
+}
+
 /** The machines a session could go to: the one it runs on first, then those that are
- *  not busy, then the rest, each by free memory. An option the server says cannot take
- *  the session is listed apart, in `unavailable`. */
-export function handoffMachines(answer: SessionHandoffOptions): { machines: HandoffMachine[]; unavailable: SessionHandoffOption[] } {
+ *  not busy, then the busy ones, each by free memory, and last those where nothing can
+ *  take it. */
+export function handoffMachines(answer: SessionHandoffOptions): HandoffMachine[] {
   const byMachine = new Map<string, SessionHandoffOption[]>()
-  const unavailable: SessionHandoffOption[] = []
   for (const option of answer.options) {
-    if (option.unavailable_because && !option.is_current_instance) {
-      unavailable.push(option)
-      continue
-    }
     const machineId = option.runs_on.machine_id ?? ''
     byMachine.set(machineId, [...(byMachine.get(machineId) ?? []), option])
   }
@@ -138,15 +141,46 @@ export function handoffMachines(answer: SessionHandoffOptions): { machines: Hand
       isCurrent: machineId === (answer.current.machine_id ?? ''),
       load: machineLoadText(first),
       busyBecause: first.busy_because ?? null,
+      unavailableBecause: options.some(optionTakesChat)
+        ? null
+        : [...new Set(options.map(option => option.unavailable_because))].join('; '),
       options,
     }
   })
   const freeMemory = (machine: HandoffMachine) => machine.options[0]!.available_memory_bytes ?? 0
-  machines.sort((a, b) =>
+  return machines.sort((a, b) =>
     Number(b.isCurrent) - Number(a.isCurrent)
+    || Number(a.unavailableBecause !== null) - Number(b.unavailableBecause !== null)
     || Number(a.busyBecause !== null) - Number(b.busyBecause !== null)
     || freeMemory(b) - freeMemory(a))
-  return { machines, unavailable }
+}
+
+/** A machine's options as the New session menu orders harnesses: as the registry lists
+ *  them, then any it does not list, by id. */
+export function optionsInHarnessOrder(options: readonly SessionHandoffOption[], registryOrder: readonly string[]): SessionHandoffOption[] {
+  const place = (option: SessionHandoffOption) => {
+    const index = registryOrder.indexOf(option.runs_on.harness)
+    return index < 0 ? registryOrder.length : index
+  }
+  return [...options].sort((a, b) => place(a) - place(b) || a.runs_on.harness.localeCompare(b.runs_on.harness))
+}
+
+/** What a press on a machine picks there: the harness picked until then, on the chat's
+ *  own instance where it has one, since the machine alone is what changed. Null when the
+ *  machine cannot run the chat on that harness: the reader picks one there. */
+export function optionOnPickedMachine(machine: HandoffMachine, harness: string | undefined): SessionHandoffOption | null {
+  const takers = machine.options.filter(option => option.runs_on.harness === harness && optionTakesChat(option))
+  return takers.find(option => option.is_current_instance) ?? takers[0] ?? null
+}
+
+/** What a harness row says under its name: what stands in its way, which limit is used
+ *  up there, or that the chat ran on it before. */
+export function handoffOptionDetail(option: SessionHandoffOption): string {
+  return [
+    option.unavailable_because,
+    option.usage_limit_reached,
+    option.carries_on_earlier_conversation ? 'ran this chat before' : '',
+  ].filter(Boolean).join(' · ')
 }
 
 /** `14 GB free · 2 sessions`. Memory nobody measured is left out. */
@@ -226,11 +260,10 @@ function limitWindowWords(limit: StatusRateLimit): string {
  *  it has one there, since its folder and unpushed changes are there; else the machine
  *  that is not busy and has the most free memory. */
 export function handoffSuggestions(answer: SessionHandoffOptions): SessionHandoffOption[] {
-  const { machines } = handoffMachines(answer)
   const byHarness = new Map<string, SessionHandoffOption>()
-  for (const machine of machines) {
+  for (const machine of handoffMachines(answer)) {
     for (const option of machine.options) {
-      if (option.is_current_instance || option.usage_limit_reached) continue
+      if (option.is_current_instance || option.unavailable_because || option.usage_limit_reached) continue
       if (!byHarness.has(option.runs_on.harness)) byHarness.set(option.runs_on.harness, option)
     }
   }

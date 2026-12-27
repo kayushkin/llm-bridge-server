@@ -256,9 +256,10 @@ export function whyInstanceCannotStart(
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
-/** The item the arrow keys move to: the next or previous one, wrapping, or
- *  the first or last for Home and End. -1 when there is none. */
-export function nextMenuItemIndex(current: number, count: number, key: string): number {
+/** The row the arrow keys move to, here and in the handoff picker: the next or
+ *  previous one, wrapping, or the first or last for Home and End. -1 when
+ *  there is none. */
+export function nextRunTargetRowIndex(current: number, count: number, key: string): number {
   if (count === 0) return -1
   switch (key) {
     case 'ArrowDown': return current < 0 ? 0 : (current + 1) % count

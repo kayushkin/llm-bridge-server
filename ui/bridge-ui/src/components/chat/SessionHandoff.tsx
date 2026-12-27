@@ -1,13 +1,18 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isHarnessSubagent, useActiveSession, useModels, useSessionStatus, type useSessionControls } from '@kayushkin/chat-core'
 import type { SessionHandoffOption, SessionHandoffOptions } from '@kayushkin/llm-bridge-types'
+import { harnessSubscriptionUse } from '../../subscriptionLimits'
 import { tooltip } from '../../tooltip'
 import {
   handoffButtonText,
   handoffConsequence,
   handoffMachines,
+  handoffOptionDetail,
   handoffRequest,
   handoffSuggestions,
+  optionOnPickedMachine,
+  optionTakesChat,
+  optionsInHarnessOrder,
   runsOnLabel,
   turnRefusedForUsageLimit,
   usageLimitText,
@@ -15,7 +20,20 @@ import {
   type HandoffMachine,
 } from '../../sessionHandoff'
 import { useBridgeHarnesses } from '../../useBridgeHarnesses'
+import { useBridgeMachines } from '../../useBridgeMachines'
 import { useRunsOnNames } from '../../useRunsOnNames'
+import { useMarkSubscriptionLimitsWatched, useSubscriptionLimits } from '../../useSubscriptionLimits'
+import {
+  HARNESS_PANE,
+  HarnessLogo,
+  MACHINE_PANE,
+  MachinePicture,
+  SubscriptionUseTail,
+  dimmed,
+  moveFocusBetweenRunTargetRows,
+  useKindOfMachine,
+  withSubscriptionUse,
+} from './RunTargetRows'
 
 type SessionControls = ReturnType<typeof useSessionControls>
 
@@ -26,8 +44,10 @@ const NOT_SUPPORTED_TEXT = 'This server cannot hand a chat off yet.'
  *  usage-limit card draws it for every choice beyond its own. `onDone` is called when
  *  the chat was handed off and nothing is left to say; a message that was then not sent
  *  again goes to `onResendError`, and is stated here when there is none. */
-export function SessionHandoffPanel({ controls, onDone, onResendError }: {
+export function SessionHandoffPanel({ controls, takesFocus = false, onDone, onResendError }: {
   controls: SessionControls
+  /** It opened in a pop-up of its own, so the arrow keys belong to it. */
+  takesFocus?: boolean
   onDone?: () => void
   onResendError?: (message: string) => void
 }) {
@@ -47,7 +67,7 @@ export function SessionHandoffPanel({ controls, onDone, onResendError }: {
       {lookup.state === 'failed' && <div className="bc-handoff-error" role="alert">Could not read where it can go: {lookup.error}</div>}
       {lookup.state === 'found' && (
         // Keyed by what the chat runs on: after a handoff the picker starts over from there.
-        <HandoffPicker key={`${id} ${lookup.options.current.instance_id} ${lookup.options.current.model}`} answer={lookup.options} controls={controls} onHandedOff={handedOff} />
+        <HandoffPicker key={`${id} ${lookup.options.current.instance_id} ${lookup.options.current.model}`} answer={lookup.options} controls={controls} takesFocus={takesFocus} onHandedOff={handedOff} />
       )}
       {notSentAgain && <div className="bc-handoff-error" role="alert">{notSentAgainText(notSentAgain)}</div>}
     </div>
@@ -58,32 +78,51 @@ function notSentAgainText(resendError: string): string {
   return `The chat was handed off, but your last message was not sent again: ${resendError}`
 }
 
-function HandoffPicker({ answer, controls, onHandedOff }: {
+/** The two panes of the New session menu, on this chat: the machines, then what the chat
+ *  can run on at the picked one. The picker opens on what the chat runs on now. A press
+ *  picks and starts nothing, because the model is chosen here too: the button under the
+ *  panes says what will happen, and does it. */
+function HandoffPicker({ answer, controls, takesFocus, onHandedOff }: {
   answer: SessionHandoffOptions
   controls: SessionControls
+  takesFocus: boolean
   onHandedOff: (resendError: string | null) => void
 }) {
   const names = useRunsOnNames()
-  const { machines, unavailable } = useMemo(() => handoffMachines(answer), [answer])
-  const options = machines.flatMap(machine => machine.options)
-  const [pickedInstanceId, setPickedInstanceId] = useState(answer.current.instance_id)
+  const panesRef = useRef<HTMLDivElement>(null)
+  const machines = useMemo(() => handoffMachines(answer), [answer])
+  const [pickedMachineId, setPickedMachineId] = useState(answer.current.machine_id ?? '')
+  const [pickedInstanceId, setPickedInstanceId] = useState<string | null>(answer.current.instance_id ?? null)
   const [pickedModel, setPickedModel] = useState<string | null>(null)
   const [resend, setResend] = useState(answer.has_unanswered_message === true)
   const [failure, setFailure] = useState<string | null>(null)
+  // The harness rows show how much of each subscription is used; ask
+  // usage-store for a fresh reading while they are on screen.
+  useMarkSubscriptionLimitsWatched()
 
-  const picked = options.find(option => option.runs_on.instance_id === pickedInstanceId) ?? options[0]
+  // Focus the panes when the picker opens in a pop-up, so the arrow keys reach them.
+  useEffect(() => {
+    if (takesFocus) panesRef.current?.focus()
+  }, [takesFocus])
+
+  const pickedMachine = machines.find(machine => machine.machineId === pickedMachineId)
+  const picked = pickedMachine?.options.find(option => option.runs_on.instance_id === pickedInstanceId && optionTakesChat(option)) ?? null
   const models = useModels(picked?.runs_on.harness ?? null)
-  if (!picked) return <div className="bc-handoff-note">No machine can take this chat now.</div>
 
   // The model the chat runs on now, or the one the server would give it over there,
   // until another is picked.
-  const model = pickedModel ?? (picked.is_current_instance ? answer.current.model : picked.runs_on.model) ?? ''
-  const request = handoffRequest(answer.current, picked, model, resend)
+  const model = pickedModel ?? (picked?.is_current_instance ? answer.current.model : picked?.runs_on.model) ?? ''
+  const request = picked && handoffRequest(answer.current, picked, model, resend)
   const busy = controls.handingOff
-  const pick = (option: SessionHandoffOption) => {
-    setPickedInstanceId(option.runs_on.instance_id)
-    setPickedModel(null)
+  const pick = (option: SessionHandoffOption | null) => {
+    // Another harness has other models; the same one on another machine has these.
+    if (option?.runs_on.harness !== picked?.runs_on.harness) setPickedModel(null)
+    setPickedInstanceId(option?.runs_on.instance_id ?? null)
     setFailure(null)
+  }
+  const pickMachine = (machine: HandoffMachine) => {
+    setPickedMachineId(machine.machineId)
+    pick(optionOnPickedMachine(machine, picked?.runs_on.harness ?? answer.current.harness))
   }
   const submit = () => {
     if (!request) return
@@ -97,89 +136,137 @@ function HandoffPicker({ answer, controls, onHandedOff }: {
   return (
     <>
       {answer.refused_because && <div className="bc-handoff-note" role="status">Not now: {answer.refused_because}.</div>}
-      <div role="radiogroup" aria-label="Machine and harness" className="bc-handoff-machines">
-        {machines.map(machine => (
-          <HandoffMachineRow key={machine.machineId} machine={machine} pickedInstanceId={picked.runs_on.instance_id} onPick={pick} />
-        ))}
+      <div className="bc-run-target-panes" ref={panesRef} tabIndex={-1} onKeyDown={event => moveFocusBetweenRunTargetRows(event, panesRef.current)}>
+        <div className="bc-run-target-pane" data-pane={MACHINE_PANE} role="radiogroup" aria-label="Machine">
+          <div className="bc-run-target-section" aria-hidden>Machine</div>
+          <HandoffMachineRows machines={machines} pickedMachineId={pickedMachineId} onPick={pickMachine} />
+        </div>
+        <div className="bc-run-target-pane" data-pane={HARNESS_PANE} role="radiogroup" aria-label="Harness">
+          <div className="bc-run-target-section" aria-hidden>Harness</div>
+          {pickedMachine
+            ? <HandoffHarnessRows machine={pickedMachine} pickedInstanceId={picked?.runs_on.instance_id ?? null} onPick={pick} />
+            : <div className="bc-run-target-note">Pick a machine.</div>}
+        </div>
       </div>
-      {unavailable.length > 0 && (
-        <details className="bc-handoff-unavailable">
-          <summary>Cannot take it now ({unavailable.length})</summary>
-          <ul>
-            {unavailable.map(option => (
-              <li key={option.runs_on.instance_id}>
-                {names.harnessLabel(option.runs_on.harness)} on {option.runs_on.machine_name}: {option.unavailable_because}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {(models.length > 0 || model) && (
-        <label className="bc-handoff-model">
-          <span>Model</span>
-          <select className="bc-ctrl-select" value={model} disabled={busy} onChange={event => setPickedModel(event.target.value)} aria-label="Model to hand off to">
-            {!model && <option value="">The harness's own default</option>}
-            {model && !models.some(listed => listed.value === model) && <option value={model}>{names.modelName(model)}</option>}
-            {models.map(listed => (
-              <option key={listed.value} value={listed.value} title={listed.label}>{listed.shortName || listed.value}</option>
-            ))}
-          </select>
-        </label>
-      )}
-      {answer.has_unanswered_message && <ResendChoice checked={resend} onChange={setResend} disabled={busy} />}
-      {request && <p className="bc-handoff-consequence">{handoffConsequence(answer.current, picked)}</p>}
-      <button type="button" className="bc-handoff-submit" onClick={submit} disabled={!request || busy || !!answer.refused_because}>
-        {busy ? 'Handing off…' : request ? handoffButtonText(answer.current, picked, model, names) : 'Pick another machine, harness or model'}
-      </button>
-      {failure && <div className="bc-handoff-error" role="alert">Not handed off: {failure}</div>}
+      <div className="bc-handoff-foot">
+        {picked && (models.length > 0 || model) && (
+          <label className="bc-handoff-model">
+            <span>Model</span>
+            <select className="bc-ctrl-select" value={model} disabled={busy} onChange={event => setPickedModel(event.target.value)} aria-label="Model to hand off to">
+              {!model && <option value="">The harness's own default</option>}
+              {model && !models.some(listed => listed.value === model) && <option value={model}>{names.modelName(model)}</option>}
+              {models.map(listed => (
+                <option key={listed.value} value={listed.value} title={listed.label}>{listed.shortName || listed.value}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {answer.has_unanswered_message && <ResendChoice checked={resend} onChange={setResend} disabled={busy} />}
+        {picked && request && <p className="bc-handoff-consequence">{handoffConsequence(answer.current, picked)}</p>}
+        <button type="button" className="bc-handoff-submit" onClick={submit} disabled={!request || busy || !!answer.refused_because}>
+          {busy ? 'Handing off…'
+            : !picked ? 'Pick a harness'
+            : request ? handoffButtonText(answer.current, picked, model, names)
+            : 'Pick another machine, harness or model'}
+        </button>
+        {failure && <div className="bc-handoff-error" role="alert">Not handed off: {failure}</div>}
+      </div>
     </>
   )
 }
 
-/** A machine, how loaded it is, and a button for each harness the chat could run on
- *  there. */
-function HandoffMachineRow({ machine, pickedInstanceId, onPick }: {
+/** A row per machine: its picture and name, with how loaded it is under the name, or why
+ *  nothing there can take the chat. */
+function HandoffMachineRows({ machines, pickedMachineId, onPick }: {
+  machines: readonly HandoffMachine[]
+  pickedMachineId: string
+  onPick: (machine: HandoffMachine) => void
+}) {
+  const { machines: registered } = useBridgeMachines()
+  const kindOfMachine = useKindOfMachine()
+  return (
+    <>
+      {machines.map(machine => {
+        const unavailable = machine.unavailableBecause !== null
+        return (
+          <button
+            key={machine.machineId}
+            type="button"
+            role="radio"
+            aria-checked={machine.machineId === pickedMachineId}
+            className="bc-run-target-row"
+            data-machine={machine.machineId}
+            {...dimmed(unavailable)}
+            {...tooltip(machine.busyBecause ? `Busy: ${machine.busyBecause}` : null)}
+            onClick={() => { if (!unavailable) onPick(machine) }}
+          >
+            <MachinePicture
+              kind={kindOfMachine.get(machine.machineId) ?? null}
+              emoji={registered.find(candidate => candidate.id === machine.machineId)?.emoji || null}
+            />
+            <span className="bc-run-target-row-lines">
+              <span className="bc-run-target-row-first-line">
+                <span className="bc-run-target-row-name">{machine.name}</span>
+                {machine.isCurrent && <span className="bc-run-target-row-tail">now</span>}
+              </span>
+              <span className="bc-run-target-row-detail">
+                {machine.unavailableBecause ?? machine.load}
+                {machine.busyBecause && !unavailable && <> · <span className="bc-handoff-busy">busy</span></>}
+              </span>
+            </span>
+          </button>
+        )
+      })}
+    </>
+  )
+}
+
+/** What the chat could run on at one machine, in the New session menu's order: the
+ *  harness's logo and name with how much of its subscription is used, and under the name
+ *  what stands in its way or what the reader should know of it. */
+function HandoffHarnessRows({ machine, pickedInstanceId, onPick }: {
   machine: HandoffMachine
-  pickedInstanceId: string | undefined
+  pickedInstanceId: string | null
   onPick: (option: SessionHandoffOption) => void
 }) {
-  const { harnessMap, basePath } = useBridgeHarnesses()
+  const { harnesses, harnessMap, basePath } = useBridgeHarnesses()
+  const { limits, error: limitsError } = useSubscriptionLimits()
+  const nowSeconds = Date.now() / 1000
+  const options = useMemo(() => optionsInHarnessOrder(machine.options, harnesses.map(info => info.name)), [machine.options, harnesses])
   return (
-    <div className="bc-handoff-machine" data-current={machine.isCurrent || undefined} data-machine={machine.machineId}>
-      <span className="bc-handoff-machine-name">{machine.name}</span>
-      <span className="bc-handoff-machine-load">
-        {machine.load}
-        {machine.busyBecause && <span className="bc-handoff-busy" {...tooltip(machine.busyBecause)}> · busy</span>}
-      </span>
-      <span className="bc-handoff-harnesses">
-        {machine.options.map(option => {
-          const info = harnessMap.get(option.runs_on.harness)
-          const label = info?.label || option.runs_on.harness
-          const notes = [
-            option.is_current_instance ? 'runs this chat now' : null,
-            option.usage_limit_reached ?? null,
-            option.carries_on_earlier_conversation ? 'ran this chat before' : null,
-          ].filter(Boolean)
-          return (
-            <button
-              key={option.runs_on.instance_id}
-              type="button"
-              role="radio"
-              aria-checked={option.runs_on.instance_id === pickedInstanceId}
-              aria-label={`${label} on ${machine.name}${notes.length > 0 ? `, ${notes.join(', ')}` : ''}`}
-              className="bc-handoff-harness"
-              onClick={() => onPick(option)}
-              {...tooltip(notes.join('\n') || null)}
-            >
-              {info?.image ? <img src={`${basePath}${info.image}`} alt="" /> : info?.emoji ? <span aria-hidden>{info.emoji}</span> : null}
-              <span>{label}</span>
-              {option.is_current_instance && <span className="bc-handoff-tail">now</span>}
-              {option.usage_limit_reached && <span className="bc-handoff-tail bc-handoff-tail-limit">limit reached</span>}
-            </button>
-          )
-        })}
-      </span>
-    </div>
+    <>
+      {options.map(option => {
+        const harness = option.runs_on.harness
+        const info = harnessMap.get(harness)
+        const label = info?.label || harness
+        const use = harnessSubscriptionUse(info, limits, nowSeconds)
+        const takesChat = optionTakesChat(option)
+        const detail = handoffOptionDetail(option)
+        return (
+          <button
+            key={option.runs_on.instance_id}
+            type="button"
+            role="radio"
+            aria-checked={option.runs_on.instance_id === pickedInstanceId}
+            className="bc-run-target-row"
+            {...dimmed(!takesChat)}
+            {...tooltip(withSubscriptionUse(`${label} on ${machine.name}`, use, nowSeconds))}
+            onClick={() => { if (takesChat) onPick(option) }}
+          >
+            <HarnessLogo harness={harness} info={info} basePath={basePath} />
+            <span className="bc-run-target-row-lines">
+              <span className="bc-run-target-row-first-line">
+                <span className="bc-run-target-row-name">{label}</span>
+                <SubscriptionUseTail use={use} />
+                {option.is_current_instance && <span className="bc-run-target-row-tail">now</span>}
+              </span>
+              {detail && <span className="bc-run-target-row-detail">{detail}</span>}
+            </span>
+          </button>
+        )
+      })}
+      {limitsError && <div className="bc-run-target-note">Could not read subscription limits: {limitsError}</div>}
+    </>
   )
 }
 

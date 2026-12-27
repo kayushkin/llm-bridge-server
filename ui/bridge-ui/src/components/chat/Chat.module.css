@@ -479,11 +479,16 @@
 }
 .handoffButton:hover .headerIdentity { border-color: var(--bc-harness, var(--accent)); }
 .handoffButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* The sticker is at the header's left end, so its pop-up opens to the right. */
+/* The sticker is at the header's left end, so its pop-up opens to the right. As wide
+   and as closely padded as the New session menu, whose panes it holds. */
 .detailsPanel.handoffPopup {
   left: 0;
   right: auto;
-  min-width: min(340px, calc(100vw - 16px));
+  box-sizing: border-box;
+  width: min(500px, calc(100vw - 16px));
+  min-width: 0;
+  max-width: none;
+  padding: 6px;
 }
 .headerIdentityRule {
   width: 1px;

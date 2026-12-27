@@ -1,23 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useSessionActions } from '@kayushkin/chat-core'
-import type { HarnessInfo, Instance } from '@kayushkin/llm-bridge-types'
+import type { Instance } from '@kayushkin/llm-bridge-types'
 import { useBridgeConfig } from '../../context'
-import { machineKind, type MachineKind } from '../../machineStats'
 import { useBridgeHarnesses } from '../../useBridgeHarnesses'
 import { useBridgeInstances } from '../../useBridgeInstances'
 import { useBridgeMachines } from '../../useBridgeMachines'
 import { useBridgePrefs } from '../../useBridgePrefs'
 import { useMachineHarnesses } from '../../useMachineHarnesses'
-import { useMachineStatsOverview } from '../../useMachineStats'
 import { useMarkSubscriptionLimitsWatched, useSubscriptionLimits } from '../../useSubscriptionLimits'
-import {
-  harnessSubscriptionUse,
-  subscriptionUseDescription,
-  subscriptionUseLevel,
-  subscriptionUseShortText,
-  whySubscriptionIsUsedUp,
-  type HarnessSubscriptionUse,
-} from '../../subscriptionLimits'
+import { harnessSubscriptionUse, whySubscriptionIsUsedUp } from '../../subscriptionLimits'
 import { tooltip } from '../../tooltip'
 import {
   NEW_SESSION_MENU_TOGGLE_ATTRIBUTE,
@@ -27,7 +18,6 @@ import {
   newSessionHarnessRows,
   newSessionMachineRows,
   newSessionMenuServers,
-  nextMenuItemIndex,
   recentNewSessionInstances,
   whyInstanceCannotStart,
   type NewSessionHarnessRow,
@@ -35,6 +25,17 @@ import {
   type NewSessionMenuServer,
 } from '../../newSessionMenu'
 import { OnConnectedServer, useOptionalConnectedServers } from './ConnectedServers'
+import {
+  HARNESS_PANE,
+  HarnessLogo,
+  MACHINE_PANE,
+  MachinePicture,
+  SubscriptionUseTail,
+  dimmed,
+  moveFocusBetweenRunTargetRows,
+  useKindOfMachine,
+  withSubscriptionUse,
+} from './RunTargetRows'
 import { useNewSessionTarget } from './useNewSessionTarget'
 
 /** A pick of an instance: the session starts there, on its harness. */
@@ -53,19 +54,6 @@ interface NewSessionMenuProps {
   onStartedOnConnectedServer?: (connectionId: string) => void
   onClose: () => void
 }
-
-/** A machine is a radio item (one is picked), a harness or a recent target a
- *  plain item (a press starts the session). A dimmed row is `aria-disabled`,
- *  not `disabled`: the arrow keys pass it and a press does nothing, but
- *  resting the pointer on it still says why (`dimmed`). */
-const MENU_ITEM_SELECTOR = 'button[role^="menuitem"]:not(:disabled):not([aria-disabled="true"])'
-/** The props of a row nothing can start from now. */
-function dimmed(isDimmed: boolean) {
-  return isDimmed ? { 'aria-disabled': true, 'data-dimmed': '' } : {}
-}
-
-const MACHINE_PANE = 'machines'
-const HARNESS_PANE = 'harnesses'
 
 /** Which machine is picked: the server it belongs to, and its id there. Machine
  *  ids are each server's own, so the id alone does not name a machine. Or, on
@@ -130,29 +118,10 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
     menuRef.current?.focus()
   }, [])
 
-  const onKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    const menu = menuRef.current
-    if (!menu) return
-    const focused = document.activeElement as HTMLElement | null
-    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-      const from = event.key === 'ArrowRight' ? MACHINE_PANE : HARNESS_PANE
-      const to = event.key === 'ArrowRight' ? HARNESS_PANE : MACHINE_PANE
-      if (!focused?.closest(`[data-pane="${from}"]`)) return
-      const pane = menu.querySelector(`[data-pane="${to}"]`)
-      const next = pane?.querySelector<HTMLButtonElement>('button[aria-checked="true"]')
-        ?? pane?.querySelector<HTMLButtonElement>(MENU_ITEM_SELECTOR)
-      if (!next) return
-      event.preventDefault()
-      next.focus()
-      return
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>(MENU_ITEM_SELECTOR))
-    const next = nextMenuItemIndex(items.findIndex(item => item === focused), items.length, event.key)
-    if (next < 0) return
-    event.preventDefault()
-    items[next].focus()
-  }, [])
+  const onKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => moveFocusBetweenRunTargetRows(event, menuRef.current),
+    [],
+  )
 
   const servers = useMemo(
     () => newSessionMenuServers(connected?.thisServerName ?? null, connected?.servers ?? [], scope),
@@ -189,14 +158,14 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
       {thisServerListed && <RecentTargets onPick={pickOnThisServer} />}
       {thisServerHasNoMachineList && <InstancesWithoutMachines onPick={pickOnThisServer} />}
       {paneServers.length > 0 && (
-        <div className="bc-new-session-panes">
-          <div className="bc-new-session-pane" data-pane={MACHINE_PANE}>
+        <div className="bc-run-target-panes">
+          <div className="bc-run-target-pane" data-pane={MACHINE_PANE}>
             {paneServers.map(server => {
               const blocked = blockedReasonOf(server)
               return (
                 <div key={server.key} className={`bc-new-session-server${blocked ? ' bc-new-session-server-blocked' : ''}`} data-server={server.key}>
-                  <div className="bc-new-session-section" {...tooltip(blocked)}>{server.label}</div>
-                  {blocked ? <div className="bc-new-session-note">{blocked}</div> : (
+                  <div className="bc-run-target-section" {...tooltip(blocked)}>{server.label}</div>
+                  {blocked ? <div className="bc-run-target-note">{blocked}</div> : (
                     <OnServer server={server}>
                       {server.connectionId === null && (
                         <FirstMessagePlacementRow
@@ -214,9 +183,9 @@ export default function NewSessionMenu({ scope = { kind: 'all' }, onPick, onStar
               )
             })}
           </div>
-          <div className="bc-new-session-pane" data-pane={HARNESS_PANE}>
-            <div className="bc-new-session-section">Harness</div>
-            {selectedServer === null ? <div className="bc-new-session-note">No server to start on.</div> : (
+          <div className="bc-run-target-pane" data-pane={HARNESS_PANE}>
+            <div className="bc-run-target-section">Harness</div>
+            {selectedServer === null ? <div className="bc-run-target-note">No server to start on.</div> : (
               <OnServer server={selectedServer}>
                 {firstMessagePicked ? (
                   <FirstMessagePlacementHarnessRows onPick={pickOnThisServer} />
@@ -250,23 +219,13 @@ function OnServer({ server, children }: { server: NewSessionMenuServer; children
  *  machine the menu opens on; every read behind it is a shared poll, so two
  *  callers cost one request each. */
 function useNewSessionServerChoices() {
-  const config = useBridgeConfig()
   const { instances, instanceMap, loading: instancesLoading, error: instancesError } = useBridgeInstances()
   const { machines, loading: machinesLoading, error: machinesError } = useBridgeMachines()
   const { harnesses, harnessMap, basePath } = useBridgeHarnesses()
   const { machineHarnesses, findOrCreateInstance } = useMachineHarnesses()
-  const stats = useMachineStatsOverview(config)
   const target = useNewSessionTarget()
 
-  const kindOfMachine = useMemo(() => {
-    const kinds = new Map<string, MachineKind>()
-    if (stats.data?.state !== 'reported') return kinds
-    for (const overview of stats.data.value) {
-      const kind = machineKind(overview.latest)
-      if (kind) kinds.set(overview.machine.id, kind)
-    }
-    return kinds
-  }, [stats.data])
+  const kindOfMachine = useKindOfMachine()
   const machineRows = useMemo(
     () => newSessionMachineRows(machines, machineHarnesses, kindOfMachine),
     [machines, machineHarnesses, kindOfMachine],
@@ -293,8 +252,8 @@ function MachineRows({ selectedMachineId, onSelect }: {
 }) {
   const { machineRows, machinesLoading, machinesError, defaultMachineId } = useNewSessionServerChoices()
   if (machineRows.length === 0) {
-    if (machinesError) return <div className="bc-new-session-note">Could not read its machines: {machinesError}</div>
-    return <div className="bc-new-session-note">{machinesLoading ? 'Reading its machines…' : 'No machines.'}</div>
+    if (machinesError) return <div className="bc-run-target-note">Could not read its machines: {machinesError}</div>
+    return <div className="bc-run-target-note">{machinesLoading ? 'Reading its machines…' : 'No machines.'}</div>
   }
   const shownAsSelected = selectedMachineId === undefined ? null : selectedMachineId ?? defaultMachineId
   return (
@@ -305,14 +264,14 @@ function MachineRows({ selectedMachineId, onSelect }: {
           type="button"
           role="menuitemradio"
           aria-checked={row.machineId === shownAsSelected}
-          className="bc-new-session-row bc-new-session-machine"
+          className="bc-run-target-row"
           {...dimmed(row.off)}
           {...tooltip(row.off ? `${row.name} is not connected` : null)}
           onClick={() => { if (!row.off) onSelect(row.machineId) }}
         >
           <MachinePicture kind={row.kind} emoji={row.emoji} />
-          <span className="bc-new-session-row-name">{row.name}</span>
-          {row.off && <span className="bc-new-session-row-tail">off</span>}
+          <span className="bc-run-target-row-name">{row.name}</span>
+          {row.off && <span className="bc-run-target-row-tail">off</span>}
         </button>
       ))}
     </>
@@ -329,13 +288,13 @@ function FirstMessagePlacementRow({ checked, onSelect }: { checked: boolean; onS
       type="button"
       role="menuitemradio"
       aria-checked={checked}
-      className="bc-new-session-row bc-new-session-machine bc-new-session-first-message"
+      className="bc-run-target-row bc-new-session-first-message"
       {...tooltip(FIRST_MESSAGE_PLACEMENT_EXPLANATION)}
       onClick={onSelect}
     >
       <MachinePicture kind={null} emoji="⇄" />
-      <span className="bc-new-session-row-name">Auto</span>
-      <span className="bc-new-session-row-tail">by first message</span>
+      <span className="bc-run-target-row-name">Auto</span>
+      <span className="bc-run-target-row-tail">by first message</span>
     </button>
   )
 }
@@ -348,8 +307,8 @@ function FirstMessagePlacementHarnessRows({ onPick }: { onPick: (pick: NewSessio
   const names = useMemo(() => harnessesInUse(instances, harnesses), [instances, harnesses])
   const nowSeconds = Date.now() / 1000
   if (names.length === 0) {
-    if (instancesError) return <div className="bc-new-session-note">Could not read its instances: {instancesError}</div>
-    return <div className="bc-new-session-note">{instancesLoading ? 'Reading…' : 'No harness is set up on this server.'}</div>
+    if (instancesError) return <div className="bc-run-target-note">Could not read its instances: {instancesError}</div>
+    return <div className="bc-run-target-note">{instancesLoading ? 'Reading…' : 'No harness is set up on this server.'}</div>
   }
   return (
     <>
@@ -363,15 +322,15 @@ function FirstMessagePlacementHarnessRows({ onPick }: { onPick: (pick: NewSessio
             key={harness}
             type="button"
             role="menuitem"
-            className="bc-new-session-row bc-new-session-harness"
+            className="bc-run-target-row bc-new-session-harness"
             {...dimmed(whyNot !== null)}
             {...tooltip(withSubscriptionUse(whyNot ?? `Start ${label} on the machine its first message needs`, use, nowSeconds))}
             onClick={() => { if (whyNot === null) onPick({ placeByFirstMessage: true, harness }) }}
           >
             <HarnessLogo harness={harness} info={info} basePath={basePath} />
-            <span className="bc-new-session-row-name">{label}</span>
+            <span className="bc-run-target-row-name">{label}</span>
             <SubscriptionUseTail use={use} />
-            {whyNot === null && <span className="bc-new-session-row-tail bc-new-session-row-tail-start">start</span>}
+            {whyNot === null && <span className="bc-run-target-row-tail bc-run-target-row-tail-start">start</span>}
           </button>
         )
       })}
@@ -418,12 +377,12 @@ function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: 
   )
 
   if (!machine) {
-    if (choices.machinesLoading) return <div className="bc-new-session-note">Reading…</div>
-    return <div className="bc-new-session-note">No machine here can start a session now.</div>
+    if (choices.machinesLoading) return <div className="bc-run-target-note">Reading…</div>
+    return <div className="bc-run-target-note">No machine here can start a session now.</div>
   }
   if (rows.length === 0) {
-    if (choices.instancesError) return <div className="bc-new-session-note">Could not read its instances: {choices.instancesError}</div>
-    return <div className="bc-new-session-note">{choices.instancesLoading ? 'Reading…' : 'No harness is set up on this server.'}</div>
+    if (choices.instancesError) return <div className="bc-run-target-note">Could not read its instances: {choices.instancesError}</div>
+    return <div className="bc-run-target-note">{choices.instancesLoading ? 'Reading…' : 'No harness is set up on this server.'}</div>
   }
 
   const press = async (row: NewSessionHarnessRow) => {
@@ -454,7 +413,7 @@ function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: 
             key={row.harness}
             type="button"
             role="menuitem"
-            className="bc-new-session-row bc-new-session-harness"
+            className="bc-run-target-row bc-new-session-harness"
             disabled={gettingInstanceFor !== null}
             {...dimmed(row.start === null)}
             data-getting-instance={getting ? '' : undefined}
@@ -462,14 +421,14 @@ function HarnessRows({ machineId, onPick }: { machineId: string | null; onPick: 
             onClick={() => { void press(row) }}
           >
             <HarnessLogo harness={row.harness} info={info} basePath={basePath} />
-            <span className="bc-new-session-row-name">{label}</span>
+            <span className="bc-run-target-row-name">{label}</span>
             <SubscriptionUseTail use={row.use} />
-            {row.start !== null && <span className="bc-new-session-row-tail bc-new-session-row-tail-start">{getting ? '…' : 'start'}</span>}
+            {row.start !== null && <span className="bc-run-target-row-tail bc-run-target-row-tail-start">{getting ? '…' : 'start'}</span>}
           </button>
         )
       })}
-      {problem && <div className="bc-new-session-problem" role="alert">{problem}</div>}
-      {limitsError && <div className="bc-new-session-note">Could not read subscription limits: {limitsError}</div>}
+      {problem && <div className="bc-run-target-problem" role="alert">{problem}</div>}
+      {limitsError && <div className="bc-run-target-note">Could not read subscription limits: {limitsError}</div>}
     </>
   )
 }
@@ -489,7 +448,7 @@ function RecentTargets({ onPick }: { onPick: (pick: InstancePick) => void }) {
   if (recent.length === 0) return null
   return (
     <div className="bc-new-session-recent">
-      <div className="bc-new-session-section">Recent</div>
+      <div className="bc-run-target-section">Recent</div>
       {recent.map(instance => {
         const info = harnessMap.get(instance.harness_type)
         const label = info?.label || instance.harness_type
@@ -503,18 +462,18 @@ function RecentTargets({ onPick }: { onPick: (pick: InstancePick) => void }) {
             key={instance.id}
             type="button"
             role="menuitem"
-            className="bc-new-session-row bc-new-session-recent-target"
+            className="bc-run-target-row bc-new-session-recent-target"
             {...dimmed(whyNot !== null)}
             {...tooltip(withSubscriptionUse(whyNot ?? `New chat in ${instance.name}`, use, nowSeconds))}
             onClick={() => { if (whyNot === null) onPick({ instanceId: instance.id, harness: instance.harness_type }) }}
           >
             <HarnessLogo harness={instance.harness_type} info={info} basePath={basePath} />
-            <span className="bc-new-session-row-name">{label}</span>
+            <span className="bc-run-target-row-name">{label}</span>
             {machine && (
               <>
-                <span className="bc-new-session-row-on" aria-hidden>·</span>
+                <span className="bc-run-target-row-on" aria-hidden>·</span>
                 <MachinePicture kind={kindOfMachine.get(machine.id) ?? null} emoji={machine.emoji || null} />
-                <span className="bc-new-session-row-machine">{machine.name}</span>
+                <span className="bc-run-target-row-machine">{machine.name}</span>
               </>
             )}
             <SubscriptionUseTail use={use} />
@@ -539,63 +498,21 @@ export function InstancesWithoutMachines({ onPick }: { onPick: (pick: InstancePi
   }
   return (
     <div className="bc-new-session-instances">
-      {harnessError && <div className="bc-new-session-note">Could not read its harnesses, so none is shown as available: {harnessError}</div>}
+      {harnessError && <div className="bc-run-target-note">Could not read its harnesses, so none is shown as available: {harnessError}</div>}
       {groups.flatMap(group => group.instances.map((instance: Instance) => (
         <button
           key={instance.id}
           type="button"
           role="menuitem"
-          className="bc-new-session-row bc-new-session-instance"
+          className="bc-run-target-row bc-new-session-instance"
           {...dimmed(!group.available)}
           {...tooltip(group.available ? `New chat in ${instance.name}` : `${group.harness} harness unavailable`)}
           onClick={() => { if (group.available) onPick({ instanceId: instance.id, harness: instance.harness_type }) }}
         >
           <HarnessLogo harness={group.harness} info={harnessMap.get(group.harness)} basePath={basePath} />
-          <span className="bc-new-session-row-name">{instance.name}</span>
+          <span className="bc-run-target-row-name">{instance.name}</span>
         </button>
       )))}
     </div>
   )
-}
-
-/** A harness's logo: its image from the server's registry, or, when it has
- *  none or the image will not load, the first letter of its name on its own
- *  tint. */
-function HarnessLogo({ harness, info, basePath }: { harness: string; info: HarnessInfo | undefined; basePath: string }) {
-  const [imageFailed, setImageFailed] = useState(false)
-  if (info?.image && !imageFailed) {
-    return <img className="bc-new-session-logo" src={`${basePath}${info.image}`} alt="" onError={() => setImageFailed(true)} />
-  }
-  const label = info?.label || harness
-  return (
-    <span className="bc-new-session-logo bc-new-session-logo-initial" style={info?.tint ? { background: info.tint } : undefined} aria-hidden>
-      {label.slice(0, 1).toUpperCase()}
-    </span>
-  )
-}
-
-/** The share of the harness's subscription used, in its fullest window, at
- *  the row's end: `60%`, colored by how full it is (`data-level`), and `60%?`
- *  when the snapshot is stale. Nothing for a harness that bills none. */
-function SubscriptionUseTail({ use }: { use: HarnessSubscriptionUse | null }) {
-  if (!use) return null
-  const text = subscriptionUseShortText(use)
-  if (text === null) return null
-  return (
-    <span className="bc-new-session-row-tail bc-new-session-row-usage" data-level={subscriptionUseLevel(use) ?? undefined}>
-      {text}
-    </span>
-  )
-}
-
-/** A row's hover label, with every window of its subscription after it. */
-function withSubscriptionUse(label: string, use: HarnessSubscriptionUse | null, nowSeconds: number): string {
-  return use ? `${label}. ${subscriptionUseDescription(use, nowSeconds)}` : label
-}
-
-/** A machine's picture. The zine skin paints its kind (`data-picture`, as on
- *  the Machines page); the other themes show the machine's own emoji, and a
- *  machine with neither keeps the empty slot so the names line up. */
-function MachinePicture({ kind, emoji }: { kind: MachineKind | null; emoji: string | null }) {
-  return <span className="bc-new-session-machine-picture" data-picture={kind ?? undefined} aria-hidden>{emoji}</span>
 }

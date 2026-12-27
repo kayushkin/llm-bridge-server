@@ -583,7 +583,7 @@
   background: var(--zine-cream);
 }
 [data-theme="zine"] .bc-header .bc-header-popup [aria-selected="true"],
-[data-theme="zine"] .bc-header .bc-header-popup [aria-checked="true"] { background: var(--zine-pink-light); }
+[data-theme="zine"] .bc-header .bc-header-popup [aria-checked="true"]:not(.bc-run-target-row) { background: var(--zine-pink-light); }
 
 /* ---------- sidebar ----------
    Folder headers are masking-tape labels; rows are ruled like a ledger; the open
@@ -933,7 +933,9 @@
 [data-theme="zine"] .bc-new-session-caret-btn { border-radius: 0 4px 4px 0; border-left: 1px dashed var(--zine-cream); background: var(--zine-orange-dark); }
 @media (hover: hover) { [data-theme="zine"] .bc-new-session-btn:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--zine-ink); } }
 /* the menu under New: a cream card; the picked machine is inked in, the harness
-   under the pointer is the orange stamp a press on it will be */
+   under the pointer is the orange stamp a press on it will be. The handoff
+   picker draws the same rows and inks in the picked harness too: a press on
+   one starts nothing there, so the orange is its button's. */
 [data-theme="zine"] .bc-new-session-menu {
   gap: 0;
   border: 2px solid var(--zine-ink);
@@ -941,44 +943,55 @@
   background: var(--zine-cream);
   box-shadow: 4px 4px 0 var(--zine-ink);
 }
-[data-theme="zine"] .bc-new-session-section { font-family: 'Space Mono', ui-monospace, monospace; font-size: 9.5px; font-weight: 700; color: var(--zine-dim); }
+[data-theme="zine"] .bc-run-target-section { font-family: 'Space Mono', ui-monospace, monospace; font-size: 9.5px; font-weight: 700; color: var(--zine-dim); }
 [data-theme="zine"] .bc-new-session-recent { border-bottom: 2px dashed color-mix(in srgb, var(--zine-ink) 20%, var(--zine-cream)); margin-bottom: 4px; }
-[data-theme="zine"] .bc-new-session-pane[data-pane="machines"] { border-right: 2px dashed color-mix(in srgb, var(--zine-ink) 20%, var(--zine-cream)); }
-[data-theme="zine"] .bc-new-session-row { color: var(--zine-ink-dark); font-size: 13px; font-weight: 700; }
-[data-theme="zine"] .bc-new-session-row[data-dimmed] { font-weight: 400; }
-[data-theme="zine"] .bc-new-session-row-usage { font-family: var(--mono); }
-[data-theme="zine"] .bc-new-session-harness:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-usage,
-[data-theme="zine"] .bc-new-session-harness:focus-visible:not([data-dimmed]) .bc-new-session-row-usage,
-[data-theme="zine"] .bc-new-session-recent-target:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-usage,
-[data-theme="zine"] .bc-new-session-recent-target:focus-visible:not([data-dimmed]) .bc-new-session-row-usage { color: inherit; }
-[data-theme="zine"] .bc-new-session-row:hover:not(:disabled):not([data-dimmed]),
-[data-theme="zine"] .bc-new-session-row:focus-visible:not([data-dimmed]) { background: color-mix(in srgb, var(--zine-pink) 26%, var(--zine-cream)); }
-[data-theme="zine"] .bc-new-session-machine[aria-checked="true"],
-[data-theme="zine"] .bc-new-session-machine[aria-checked="true"]:hover:not(:disabled),
-[data-theme="zine"] .bc-new-session-machine[aria-checked="true"]:focus-visible { background: var(--zine-ink); color: var(--zine-cream); }
-[data-theme="zine"] .bc-new-session-machine[aria-checked="true"]:focus-visible { box-shadow: inset 0 0 0 2px var(--zine-pink); }
+[data-theme="zine"] .bc-run-target-pane[data-pane="machines"] { border-right: 2px dashed color-mix(in srgb, var(--zine-ink) 20%, var(--zine-cream)); }
+[data-theme="zine"] .bc-run-target-row { color: var(--zine-ink-dark); font-size: 13px; font-weight: 700; }
+[data-theme="zine"] .bc-run-target-row[data-dimmed] { font-weight: 400; }
+[data-theme="zine"] .bc-run-target-row-usage { font-family: var(--mono); }
+[data-theme="zine"] .bc-new-session-harness:hover:not(:disabled):not([data-dimmed]) .bc-run-target-row-usage,
+[data-theme="zine"] .bc-new-session-harness:focus-visible:not([data-dimmed]) .bc-run-target-row-usage,
+[data-theme="zine"] .bc-new-session-recent-target:hover:not(:disabled):not([data-dimmed]) .bc-run-target-row-usage,
+[data-theme="zine"] .bc-new-session-recent-target:focus-visible:not([data-dimmed]) .bc-run-target-row-usage { color: inherit; }
+[data-theme="zine"] .bc-run-target-row:hover:not(:disabled):not([data-dimmed]),
+[data-theme="zine"] .bc-run-target-row:focus-visible:not([data-dimmed]) { background: color-mix(in srgb, var(--zine-pink) 26%, var(--zine-cream)); }
+[data-theme="zine"] .bc-run-target-row[aria-checked="true"],
+[data-theme="zine"] .bc-run-target-row[aria-checked="true"]:hover:not(:disabled),
+[data-theme="zine"] .bc-run-target-row[aria-checked="true"]:focus-visible { background: var(--zine-ink); color: var(--zine-cream); }
+[data-theme="zine"] .bc-run-target-row[aria-checked="true"]:focus-visible { box-shadow: inset 0 0 0 2px var(--zine-pink); }
 [data-theme="zine"] .bc-new-session-harness:hover:not(:disabled):not([data-dimmed]),
 [data-theme="zine"] .bc-new-session-harness:focus-visible:not([data-dimmed]),
 [data-theme="zine"] .bc-new-session-recent-target:hover:not(:disabled):not([data-dimmed]),
 [data-theme="zine"] .bc-new-session-recent-target:focus-visible:not([data-dimmed]),
 [data-theme="zine"] .bc-new-session-instance:hover:not(:disabled):not([data-dimmed]),
 [data-theme="zine"] .bc-new-session-instance:focus-visible:not([data-dimmed]) { background: var(--zine-orange); color: var(--zine-cream); box-shadow: 2px 2px 0 var(--zine-ink); }
-[data-theme="zine"] .bc-new-session-row-on { color: var(--zine-faint); }
-[data-theme="zine"] .bc-new-session-row-machine { color: var(--zine-muted); }
-[data-theme="zine"] .bc-new-session-row:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-machine,
-[data-theme="zine"] .bc-new-session-row:focus-visible:not([data-dimmed]) .bc-new-session-row-machine { color: inherit; }
-[data-theme="zine"] .bc-new-session-row-tail { font-family: 'Space Mono', ui-monospace, monospace; font-size: 9.5px; color: var(--zine-dim); }
-[data-theme="zine"] .bc-new-session-row:hover:not(:disabled):not([data-dimmed]) .bc-new-session-row-tail,
-[data-theme="zine"] .bc-new-session-row:focus-visible:not([data-dimmed]) .bc-new-session-row-tail,
-[data-theme="zine"] .bc-new-session-machine[aria-checked="true"] .bc-new-session-row-tail { color: var(--zine-cream); }
-[data-theme="zine"] .bc-new-session-logo-initial { font-family: 'Archivo Black', sans-serif; font-weight: 400; }
+[data-theme="zine"] .bc-run-target-row-on { color: var(--zine-faint); }
+[data-theme="zine"] .bc-run-target-row-machine { color: var(--zine-muted); }
+[data-theme="zine"] .bc-run-target-row:hover:not(:disabled):not([data-dimmed]) .bc-run-target-row-machine,
+[data-theme="zine"] .bc-run-target-row:focus-visible:not([data-dimmed]) .bc-run-target-row-machine { color: inherit; }
+[data-theme="zine"] .bc-run-target-row-tail { font-family: 'Space Mono', ui-monospace, monospace; font-size: 9.5px; color: var(--zine-dim); }
+[data-theme="zine"] .bc-run-target-row:hover:not(:disabled):not([data-dimmed]) .bc-run-target-row-tail,
+[data-theme="zine"] .bc-run-target-row:focus-visible:not([data-dimmed]) .bc-run-target-row-tail,
+[data-theme="zine"] .bc-run-target-row[aria-checked="true"] .bc-run-target-row-tail { color: var(--zine-cream); }
+[data-theme="zine"] .bc-run-target-row-detail { color: var(--zine-muted); font-size: 11px; }
+[data-theme="zine"] .bc-run-target-row[aria-checked="true"] .bc-run-target-row-detail,
+[data-theme="zine"] .bc-run-target-row:hover:not(:disabled):not([data-dimmed]) .bc-run-target-row-detail,
+[data-theme="zine"] .bc-run-target-row:focus-visible:not([data-dimmed]) .bc-run-target-row-detail { color: inherit; }
+[data-theme="zine"] .bc-handoff-title { font-family: 'Archivo Black', sans-serif; font-weight: 400; color: var(--zine-ink); }
+[data-theme="zine"] .bc-handoff-submit { border: 2px solid var(--zine-ink); border-radius: 4px; background: var(--zine-orange); color: var(--zine-cream); font-weight: 700; box-shadow: 2px 2px 0 var(--zine-ink); }
+[data-theme="zine"] .bc-handoff-submit:hover:not(:disabled) { border-color: var(--zine-ink); }
+[data-theme="zine"] .bc-handoff-submit:disabled { border-style: dashed; background: none; color: var(--zine-ink); box-shadow: none; }
+[data-theme="zine"] .bc-handoff-foot { border-top: 2px dashed color-mix(in srgb, var(--zine-ink) 20%, var(--zine-cream)); }
+/* a logo drawn in black or in the ink's own blue would vanish on an inked row */
+[data-theme="zine"] .bc-run-target-row[aria-checked="true"] img.bc-run-target-logo { background: var(--zine-cream); }
+[data-theme="zine"] .bc-run-target-logo-initial { font-family: 'Archivo Black', sans-serif; font-weight: 400; }
 /* a machine's kind is painted, as on the Machines page, in place of its emoji */
-[data-theme="zine"] .bc-new-session-machine-picture[data-picture] { height: 18px; font-size: 0; background: center / contain no-repeat; }
-[data-theme="zine"] .bc-new-session-machine-picture[data-picture="server"] { background-image: url('./zine/machine-server.png'); }
-[data-theme="zine"] .bc-new-session-machine-picture[data-picture="desktop"] { background-image: url('./zine/machine-desktop.png'); }
-[data-theme="zine"] .bc-new-session-machine-picture[data-picture="laptop"] { background-image: url('./zine/machine-laptop.png'); }
-[data-theme="zine"] .bc-new-session-note { color: var(--zine-dim); }
-[data-theme="zine"] .bc-new-session-problem { border: 1.5px solid var(--zine-ink); background: var(--zine-pink-light); color: var(--zine-ink-dark); }
+[data-theme="zine"] .bc-run-target-machine-picture[data-picture] { height: 18px; font-size: 0; background: center / contain no-repeat; }
+[data-theme="zine"] .bc-run-target-machine-picture[data-picture="server"] { background-image: url('./zine/machine-server.png'); }
+[data-theme="zine"] .bc-run-target-machine-picture[data-picture="desktop"] { background-image: url('./zine/machine-desktop.png'); }
+[data-theme="zine"] .bc-run-target-machine-picture[data-picture="laptop"] { background-image: url('./zine/machine-laptop.png'); }
+[data-theme="zine"] .bc-run-target-note { color: var(--zine-dim); }
+[data-theme="zine"] .bc-run-target-problem { border: 1.5px solid var(--zine-ink); background: var(--zine-pink-light); color: var(--zine-ink-dark); }
 [data-theme="zine"] .bc-sidebar-collapse-btn,
 [data-theme="zine"] .bc-sidebar-page-btn {
   border: 2px solid var(--zine-ink);

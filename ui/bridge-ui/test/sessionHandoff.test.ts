@@ -4,10 +4,13 @@ import {
   handoffButtonText,
   handoffConsequence,
   handoffMachines,
+  handoffOptionDetail,
   handoffRequest,
   handoffSuggestions,
   harnessShortLabel,
   machineLoadText,
+  optionOnPickedMachine,
+  optionsInHarnessOrder,
   readHandoffOptionsAnswer,
   runChangeNotice,
   runsOnLabel,
@@ -75,8 +78,11 @@ describe('the line a change leaves in the chat', () => {
 })
 
 describe('what the picker lists', () => {
-  it('puts the chat\'s own machine first, then the ones that are not busy by free memory', () => {
-    const { machines, unavailable } = handoffMachines(answer([
+  it('puts the chat\'s own machine first, then the ones that are not busy by free memory, then those nothing can go to', () => {
+    const away: SessionRunsOn = { ...laptopClaude, instance_id: 'inst_6', machine_id: 'm_away', machine_name: 'away' }
+    const machines = handoffMachines(answer([
+      option(away, { unavailable_because: 'its runner is not connected' }),
+      option({ ...away, instance_id: 'inst_7', harness: 'codex' }, { unavailable_because: 'its runner is not connected' }),
       option(desktopCodex, { available_memory_bytes: 40 * GIGABYTE, busy_because: 'it averaged 93% CPU over the last 5 minutes' }),
       option(laptopClaude, { available_memory_bytes: 9 * GIGABYTE }),
       option({ ...laptopCodex, machine_id: 'm_tower', machine_name: 'tower' }, { available_memory_bytes: 20 * GIGABYTE }),
@@ -84,15 +90,48 @@ describe('what the picker lists', () => {
       option(serverCodex, { available_memory_bytes: 2 * GIGABYTE, sessions: 7 }),
       option(laptopCodex, { unavailable_because: 'codex is signed out there' }),
     ]))
-    expect(machines.map(machine => machine.name)).toEqual(['server', 'tower', 'laptop', 'desktop'])
+    expect(machines.map(machine => machine.name)).toEqual(['server', 'tower', 'laptop', 'desktop', 'away'])
     expect(machines[0]!.options.map(o => o.runs_on.harness)).toEqual(['claude_code', 'codex'])
+    // One harness there can take the chat, so the machine can; the other says why it cannot.
+    expect(machines[2]!.unavailableBecause).toBeNull()
+    expect(handoffOptionDetail(machines[2]!.options[1]!)).toBe('codex is signed out there')
     expect(machines[3]!.busyBecause).toContain('93% CPU')
-    expect(unavailable.map(o => o.runs_on.instance_id)).toEqual(['inst_4'])
+    expect(machines[4]!.unavailableBecause).toBe('its runner is not connected')
   })
 
-  it('keeps the instance the chat runs on even when it is gone, so its model can still be seen', () => {
-    const { machines } = handoffMachines(answer([option(serverClaude, { is_current_instance: true, unavailable_because: 'not connected' })]))
+  it('keeps the instance the chat runs on open even when it is gone, so its model can still be changed', () => {
+    const machines = handoffMachines(answer([option(serverClaude, { is_current_instance: true, unavailable_because: 'not connected' })]))
     expect(machines).toHaveLength(1)
+    expect(machines[0]!.unavailableBecause).toBeNull()
+  })
+
+  it('orders a machine\'s harnesses as the registry does, then the ones it does not list', () => {
+    const listed = optionsInHarnessOrder([
+      option({ ...serverCodex, harness: 'devin' }),
+      option(serverCodex),
+      option({ ...serverCodex, harness: 'cline' }),
+      option(serverClaude),
+    ], ['claude_code', 'codex'])
+    expect(listed.map(o => o.runs_on.harness)).toEqual(['claude_code', 'codex', 'cline', 'devin'])
+  })
+
+  it('keeps the harness when another machine is picked, and picks none where it cannot run', () => {
+    const [server, laptop, desktop] = handoffMachines(answer([
+      option({ ...serverClaude, instance_id: 'inst_0' }),
+      option(serverClaude, { is_current_instance: true }),
+      option(laptopClaude, { unavailable_because: 'signed out' }),
+      option(laptopCodex, { available_memory_bytes: 9 * GIGABYTE }),
+      option(desktopCodex),
+    ]))
+    expect(optionOnPickedMachine(server!, 'claude_code')?.runs_on.instance_id).toBe('inst_1')
+    expect(optionOnPickedMachine(laptop!, 'claude_code')).toBeNull()
+    expect(optionOnPickedMachine(desktop!, 'codex')?.runs_on.instance_id).toBe('inst_5')
+  })
+
+  it('says under a harness which limit is used up and that the chat ran there before', () => {
+    expect(handoffOptionDetail(option(serverCodex, { usage_limit_reached: 'weekly limit at 100%', carries_on_earlier_conversation: true })))
+      .toBe('weekly limit at 100% · ran this chat before')
+    expect(handoffOptionDetail(option(serverCodex))).toBe('')
   })
 
   it('says how loaded a machine is, leaving out memory nobody measured', () => {
