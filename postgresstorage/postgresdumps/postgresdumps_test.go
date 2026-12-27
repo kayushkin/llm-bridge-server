@@ -134,7 +134,11 @@ func TestDumpKeepsTheNewestAndClearsUnfinishedOnes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := prune(Settings{Directory: directory, Keep: 2}, "20260103T000000Z"); err != nil {
+	settings := Settings{Directory: directory, Keep: 2}
+	if _, err := settings.removeUnfinishedAndMeasureLast(); err != nil {
+		t.Fatal(err)
+	}
+	if err := prune(settings); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(directory)
@@ -210,9 +214,9 @@ func TestADumpOfRowSecuredTablesNeedsALoginThatBypassesIt(t *testing.T) {
 	if _, err := administrator.Exec(`ALTER ROLE ` + login + ` BYPASSRLS`); err != nil {
 		t.Fatal(err)
 	}
-	// A folder of its own: the refused dump's .partial may carry this
-	// second's name.
-	settings.Directory = t.TempDir()
+	if left, _ := os.ReadDir(settings.Directory); len(left) != 0 {
+		t.Errorf("the refused dump left %v behind", left)
+	}
 	dump, err := Dump(context.Background(), settings)
 	if err != nil {
 		t.Fatalf("dump with BYPASSRLS: %v\n%s", err, log.String())
@@ -227,6 +231,12 @@ func TestADumpOfRowSecuredTablesNeedsALoginThatBypassesIt(t *testing.T) {
 	}
 	if manifest.RowCounts["owned_records.things"] != 7 {
 		t.Errorf("the manifest counts %d rows of the row-secured table, want 7", manifest.RowCounts["owned_records.things"])
+	}
+	if _, err := RestoreCheck(context.Background(), settings, nil); err == nil || !strings.Contains(err.Error(), "GRANT pg_read_all_settings") {
+		t.Fatalf("a restore check by a login that cannot find Postgres's disk: want an error naming the grant, got %v", err)
+	}
+	if _, err := administrator.Exec(`GRANT pg_read_all_settings TO ` + login); err != nil {
+		t.Fatal(err)
 	}
 	result, err := RestoreCheck(context.Background(), settings, nil)
 	if err != nil {

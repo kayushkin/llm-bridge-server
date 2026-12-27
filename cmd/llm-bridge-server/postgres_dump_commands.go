@@ -16,10 +16,11 @@ import (
 func postgresDumpSettings() postgresdumps.Settings {
 	cfg := config.Load()
 	settings := postgresdumps.Settings{
-		PostgresURL: cfg.PostgresURL,
-		Directory:   cfg.Settings.String(config.SettingPostgresDumpsDirectory),
-		Keep:        cfg.Settings.Integer(config.SettingPostgresDumpsKeep),
-		Log:         os.Stdout,
+		PostgresURL:      cfg.PostgresURL,
+		Directory:        cfg.Settings.String(config.SettingPostgresDumpsDirectory),
+		Keep:             cfg.Settings.Integer(config.SettingPostgresDumpsKeep),
+		MinimumFreeBytes: int64(cfg.Settings.Integer(config.SettingPostgresDumpsMinimumFreeGigabytes)) * 1e9,
+		Log:              os.Stdout,
 	}
 	if settings.PostgresURL == "" {
 		importFailed(fmt.Errorf("%s is not set, so there is no database to dump", config.PostgresURLEnvironmentVariable))

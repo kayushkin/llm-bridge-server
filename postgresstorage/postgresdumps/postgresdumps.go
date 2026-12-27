@@ -13,12 +13,18 @@
 //
 // A dump is written into a folder ending in .partial and renamed only once
 // pg_dump, pg_dumpall and the manifest have all finished, so a dump that
-// failed half way is never taken for the newest.
+// failed half way is never taken for the newest. A dump that fails removes its
+// own folder, and one the server died under is removed when the next starts.
 //
 // RestoreCheck restores the newest dump into a scratch database on the same
 // server, counts every table again and compares, then drops the scratch
 // database whatever happened. It needs the login to have CREATEDB, and free
 // space for a second copy of the schemas it restores.
+//
+// Neither takes the last of a disk: each refuses to start without room for what
+// it will write beside MinimumFreeBytes, and stops when the disk falls below
+// that while it runs (disk_room.go). To find Postgres's disk the restore
+// check's login must hold pg_read_all_settings, or be a superuser.
 //
 // The restore check's login should also hold pg_signal_autovacuum_worker,
 // to end the autovacuum workers that hold a fresh scratch database.
@@ -43,6 +49,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -80,8 +87,18 @@ type Settings struct {
 	Directory string
 	// Keep is how many finished dumps to keep, at least 1.
 	Keep int
+	// MinimumFreeBytes must stay free on the disk a dump or a restore check
+	// writes to.
+	MinimumFreeBytes int64
 	// Log receives one line per step.
 	Log io.Writer
+
+	// These stand in for the disk, the clock and Postgres's answer in tests.
+	// Left empty they are diskFreeBytes, diskWatchInterval and
+	// postgresDataFolder.
+	measureFreeBytes func(folder string) (int64, error)
+	watchInterval    time.Duration
+	dataFolder       string
 }
 
 func (settings Settings) check() error {
@@ -97,6 +114,9 @@ func (settings Settings) check() error {
 	if settings.Keep < 1 {
 		return fmt.Errorf("keep is %d; at least one dump must be kept", settings.Keep)
 	}
+	if settings.MinimumFreeBytes < 0 {
+		return fmt.Errorf("the space to keep free is %d bytes, below 0", settings.MinimumFreeBytes)
+	}
 	return nil
 }
 
@@ -108,7 +128,7 @@ func (settings Settings) logf(format string, arguments ...any) {
 
 // Dump takes a new dump and removes the oldest beyond Keep. It answers the
 // folder of the new dump.
-func Dump(ctx context.Context, settings Settings) (string, error) {
+func Dump(ctx context.Context, settings Settings) (folder string, dumpError error) {
 	if err := settings.check(); err != nil {
 		return "", err
 	}
@@ -119,12 +139,26 @@ func Dump(ctx context.Context, settings Settings) (string, error) {
 	if err := os.MkdirAll(settings.Directory, 0o700); err != nil {
 		return "", fmt.Errorf("making the dumps folder: %w", err)
 	}
+	lastDumpBytes, err := settings.removeUnfinishedAndMeasureLast()
+	if err != nil {
+		return "", err
+	}
+	if err := settings.requireRoom(settings.Directory, lastDumpBytes); err != nil {
+		return "", err
+	}
 	takenAt := time.Now().UTC()
 	name := takenAt.Format(dumpNameLayout)
 	partial := filepath.Join(settings.Directory, name+partialSuffix)
 	if err := os.Mkdir(partial, 0o700); err != nil {
 		return "", fmt.Errorf("making the dump's folder: %w", err)
 	}
+	// Renamed when the dump finishes, so this finds a folder only after a
+	// failure.
+	defer func() {
+		if err := os.RemoveAll(partial); err != nil {
+			dumpError = errors.Join(dumpError, fmt.Errorf("removing the unfinished dump: %w", err))
+		}
+	}()
 
 	database, err := sql.Open("pgx", settings.PostgresURL)
 	if err != nil {
@@ -160,8 +194,10 @@ func Dump(ctx context.Context, settings Settings) (string, error) {
 		return "", err
 	}
 	settings.logf("%d tables counted; pg_dump reads the same snapshot", len(counts))
-	if err := run(ctx, connection, settings.Log, "pg_dump", "--format=directory", "--jobs=2", "--snapshot="+snapshot,
-		"--file="+filepath.Join(partial, databaseFolderName), "--dbname="+connection.withoutPassword); err != nil {
+	if err := settings.whileThereIsRoom(ctx, settings.Directory, func(ctx context.Context) error {
+		return run(ctx, connection, settings.Log, "pg_dump", "--format=directory", "--jobs=2", "--snapshot="+snapshot,
+			"--file="+filepath.Join(partial, databaseFolderName), "--dbname="+connection.withoutPassword)
+	}); err != nil {
 		return "", err
 	}
 	if err := transaction.Commit(); err != nil {
@@ -184,27 +220,38 @@ func Dump(ctx context.Context, settings Settings) (string, error) {
 		return "", fmt.Errorf("marking the dump finished: %w", err)
 	}
 	settings.logf("dump finished: %s", finished)
-	if err := prune(settings, name); err != nil {
+	if err := prune(settings); err != nil {
 		return finished, err
 	}
 	return finished, nil
 }
 
-// prune removes the finished dumps beyond Keep, oldest first, and every
-// .partial folder but the one named current, which is a failed run's.
-func prune(settings Settings, current string) error {
+// removeUnfinishedAndMeasureLast removes the folders of dumps that never
+// finished, which only a server that died mid-dump leaves, and answers the
+// size of the newest finished dump: about what the next will take. It is 0
+// when there is none.
+func (settings Settings) removeUnfinishedAndMeasureLast() (int64, error) {
 	finished, partials, err := listDumps(settings.Directory)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, name := range partials {
-		if name == current {
-			continue
-		}
 		settings.logf("removing a dump that never finished: %s", name+partialSuffix)
 		if err := os.RemoveAll(filepath.Join(settings.Directory, name+partialSuffix)); err != nil {
-			return fmt.Errorf("removing %s: %w", name+partialSuffix, err)
+			return 0, fmt.Errorf("removing %s: %w", name+partialSuffix, err)
 		}
+	}
+	if len(finished) == 0 {
+		return 0, nil
+	}
+	return folderBytes(filepath.Join(settings.Directory, finished[len(finished)-1]))
+}
+
+// prune removes the finished dumps beyond Keep, oldest first.
+func prune(settings Settings) error {
+	finished, _, err := listDumps(settings.Directory)
+	if err != nil {
+		return err
 	}
 	for len(finished) > settings.Keep {
 		oldest := finished[0]
@@ -305,6 +352,23 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 	if err := dropScratchDatabase(ctx, administrator, quotedScratch); err != nil {
 		return result, fmt.Errorf("dropping the scratch database an earlier check left: %w", err)
 	}
+	dataFolder := settings.dataFolder
+	if dataFolder == "" {
+		if dataFolder, err = postgresDataFolder(ctx, administrator); err != nil {
+			return result, err
+		}
+	}
+	if dataFolder == "" {
+		settings.logf("room: Postgres's data is not on this machine, so its disk is not checked")
+	} else {
+		needed, err := restoredSchemasBytes(ctx, administrator, excludeSchemas)
+		if err != nil {
+			return result, err
+		}
+		if err := settings.requireRoom(dataFolder, needed); err != nil {
+			return result, err
+		}
+	}
 	if _, err := administrator.ExecContext(ctx, `CREATE DATABASE `+quotedScratch); err != nil {
 		return result, fmt.Errorf("creating the scratch database %s (the login needs CREATEDB): %w", scratchName, err)
 	}
@@ -328,7 +392,15 @@ func RestoreCheck(ctx context.Context, settings Settings, excludeSchemas []strin
 		arguments = append(arguments, "--exclude-schema="+schema)
 	}
 	arguments = append(arguments, filepath.Join(newest, databaseFolderName))
-	if err := run(ctx, connection, settings.Log, "pg_restore", arguments...); err != nil {
+	restore := func(ctx context.Context) error {
+		return run(ctx, connection, settings.Log, "pg_restore", arguments...)
+	}
+	if dataFolder == "" {
+		err = restore(ctx)
+	} else {
+		err = settings.whileThereIsRoom(ctx, dataFolder, restore)
+	}
+	if err != nil {
 		return result, err
 	}
 
@@ -519,10 +591,17 @@ func (c connection) forDatabase(database string) (connection, error) {
 	return parseConnection(parsed.String())
 }
 
+// toolEndPatience is how long a tool asked to end may take.
+const toolEndPatience = 30 * time.Second
+
 // run runs one Postgres tool, with the password in PGPASSWORD, its output
 // going to the log. A failure names the tool and its exit.
 func run(ctx context.Context, connection connection, log io.Writer, tool string, arguments ...string) error {
 	command := exec.CommandContext(ctx, tool, arguments...)
+	// Asked to end rather than killed, a tool cancels its queries and stops the
+	// workers it started; one that does not within toolEndPatience is killed.
+	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
+	command.WaitDelay = toolEndPatience
 	// pg_dump and pg_restore need none of the server's secrets; the password
 	// they need goes in PGPASSWORD below.
 	command.Env = childprocessenv.EnvironmentWithoutServerSecrets()

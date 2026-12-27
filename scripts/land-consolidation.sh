@@ -717,10 +717,10 @@ check_postgres() {
   esac
   check_postgres_settings
   if [ "$(setting POSTGRES_GRANT_DUMP_RIGHTS)" = yes ]; then
-    if [ "$(postgres_query "SELECT (rolcreatedb AND (rolbypassrls OR rolsuper) AND pg_has_role(current_user, 'pg_signal_autovacuum_worker', 'member'))::text FROM pg_roles WHERE rolname = current_user")" = true ]; then
-      ok "the login may create databases, read past row-level security and end autovacuum workers, which postgres-dump and postgres-restore-check need"
+    if [ "$(postgres_query "SELECT (rolcreatedb AND (rolbypassrls OR rolsuper) AND pg_has_role(current_user, 'pg_signal_autovacuum_worker', 'member') AND pg_has_role(current_user, 'pg_read_all_settings', 'member'))::text FROM pg_roles WHERE rolname = current_user")" = true ]; then
+      ok "the login may create databases, read past row-level security, end autovacuum workers and find where Postgres keeps its data, which postgres-dump and postgres-restore-check need"
     else
-      warn "the login lacks CREATEDB, BYPASSRLS or pg_signal_autovacuum_worker, which postgres-dump and postgres-restore-check need; configure-postgres grants them"
+      warn "the login lacks CREATEDB, BYPASSRLS, pg_signal_autovacuum_worker or pg_read_all_settings, which postgres-dump and postgres-restore-check need; configure-postgres grants them"
     fi
   fi
 }
@@ -1313,9 +1313,10 @@ write_postgres_configuration() {
 # grant_dump_rights lets the login the bridge uses create databases (the
 # restore check's scratch database) and read past row-level security (the
 # connected-records stores force it, and pg_dump refuses such a table
-# without it), and end the autovacuum workers that hold a freshly restored
-# scratch database (pg_signal_autovacuum_worker, Postgres 18), which only a
-# superuser may grant: as the superuser
+# without it), end the autovacuum workers that hold a freshly restored
+# scratch database (pg_signal_autovacuum_worker, Postgres 18), and find the disk
+# Postgres is on, whose room the restore check looks at first
+# (pg_read_all_settings), which only a superuser may grant: as the superuser
 # POSTGRES_SUPERUSER_URL_FILE names (a cluster this user runs), or else as
 # the cluster's postgres account.
 grant_dump_rights() {
@@ -1325,9 +1326,9 @@ grant_dump_rights() {
   superuser_url_file="$(setting POSTGRES_SUPERUSER_URL_FILE)"
   if [ -n "$superuser_url_file" ]; then
     [ -r "$superuser_url_file" ] || { say "cannot read POSTGRES_SUPERUSER_URL_FILE $superuser_url_file"; return 1; }
-    psql -X -q -v ON_ERROR_STOP=1 -d "$(head -n 1 "$superuser_url_file")" -c "ALTER ROLE $login CREATEDB BYPASSRLS" -c "GRANT pg_signal_autovacuum_worker TO $login"
+    psql -X -q -v ON_ERROR_STOP=1 -d "$(head -n 1 "$superuser_url_file")" -c "ALTER ROLE $login CREATEDB BYPASSRLS" -c "GRANT pg_signal_autovacuum_worker, pg_read_all_settings TO $login"
   else
-    sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB BYPASSRLS" -c "GRANT pg_signal_autovacuum_worker TO $login"
+    sudo -n -u postgres psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE $login CREATEDB BYPASSRLS" -c "GRANT pg_signal_autovacuum_worker, pg_read_all_settings TO $login"
   fi
 }
 

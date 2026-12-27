@@ -183,7 +183,7 @@ func scheduledTasks(dependencies Dependencies) []backgroundwork.Task {
 				}
 				return fmt.Sprintf("%sdump: %s\n", log.String(), folder), nil
 			},
-			SettingKeys: []string{config.SettingPostgresDumpsDirectory, config.SettingPostgresDumpsKeep},
+			SettingKeys: []string{config.SettingPostgresDumpsDirectory, config.SettingPostgresDumpsKeep, config.SettingPostgresDumpsMinimumFreeGigabytes},
 			Problem:     dumpsDirectoryProblem,
 		},
 		{
@@ -213,7 +213,7 @@ func scheduledTasks(dependencies Dependencies) []backgroundwork.Task {
 				return fmt.Sprintf("%srestore check of %s: %d tables, every count the same (left out: %s)\n",
 					log.String(), result.Dump, result.TablesCompared, strings.Join(result.SchemasLeftOut, ", ")), nil
 			},
-			SettingKeys: []string{config.SettingPostgresDumpsDirectory, config.SettingPostgresRestoreCheckExcludeSchemas},
+			SettingKeys: []string{config.SettingPostgresDumpsDirectory, config.SettingPostgresRestoreCheckExcludeSchemas, config.SettingPostgresDumpsMinimumFreeGigabytes},
 			Problem:     dumpsDirectoryProblem,
 		},
 		{
@@ -256,10 +256,11 @@ func postgresDumpSettings(dependencies Dependencies, log io.Writer) (postgresdum
 		return postgresdumps.Settings{}, fmt.Errorf("%s is not set, so there is no database to dump", config.PostgresURLEnvironmentVariable)
 	}
 	return postgresdumps.Settings{
-		PostgresURL: dependencies.PostgresURL,
-		Directory:   directory,
-		Keep:        dependencies.Settings.Integer(config.SettingPostgresDumpsKeep),
-		Log:         log,
+		PostgresURL:      dependencies.PostgresURL,
+		Directory:        directory,
+		Keep:             dependencies.Settings.Integer(config.SettingPostgresDumpsKeep),
+		MinimumFreeBytes: int64(dependencies.Settings.Integer(config.SettingPostgresDumpsMinimumFreeGigabytes)) * 1e9,
+		Log:              log,
 	}, nil
 }
 
