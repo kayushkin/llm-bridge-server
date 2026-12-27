@@ -310,6 +310,13 @@ export interface ChatActions {
   setOlderSessionsCursor(olderSessionsCursor: string | null): void;
   setOlderSessionsLoading(loading: boolean): void;
   upsertSession(summary: SessionSummary): void;
+  /** Store a changed summary wherever this store already holds the session: its list
+   *  row, its cached detail, or both. This is the write a local change makes
+   *  (archive, rename, folder), because a session opened by id is drawn from its
+   *  detail and may have no row (`sessionSummaryFor`). It never adds a row: which
+   *  sessions the list holds is the server's answer. A no-op for a session held in
+   *  neither. */
+  replaceHeldSummary(summary: SessionSummary): void;
   /** Apply a status that arrived on its own — a `session_status` event on the open
    *  session's stream. Kept only if it is newer (`as_of`) than the one the session
    *  already carries; `state` follows it. Reaches a session the list does not hold
@@ -808,6 +815,19 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           listOrderStampBySession.set(summary.sessionId, stamp);
         }
         set({ sessions, listOrderStampBySession });
+      },
+
+      replaceHeldSummary(summary) {
+        const { sessions, sessionDetail, actions } = get();
+        if (sessions.has(summary.sessionId)) actions.upsertSession(summary);
+        const detail = sessionDetail.get(summary.sessionId);
+        if (!detail) return;
+        const nextSessionDetail = new Map(sessionDetail);
+        nextSessionDetail.set(summary.sessionId, {
+          ...detail,
+          summary: withNewestStatus(detail.summary, summary),
+        });
+        set({ sessionDetail: nextSessionDetail });
       },
 
       applySessionInfo(sessionId, info) {

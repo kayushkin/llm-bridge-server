@@ -200,6 +200,7 @@ export function useFilters(): {
 };
 
 // Optimistic mutations. Each updates the store first, POSTs in the background, reverts on error.
+// The session need not be in the loaded list: one opened by id is changed through its cached detail.
 // `newSession` opens the pending pane (0 network). `instanceId`/`harness` say WHERE; the other
 // four are PRE-START settings that ride on the pending pane and are applied by ONE
 // POST /sessions/{id}/config right after the real session is lazily created on first send —
@@ -229,6 +230,9 @@ export function useSessionActions(): {
   archive: (id: string) => void;
   unarchive: (id: string) => void;
   rename: (id: string, name: string) => void;
+  // The last refused mutation and the session it was for; both null when none was.
+  error: string | null;
+  errorSessionId: string | null;
 }
 
 // The config body a lazily-created session owes its pending pane, or null when it owes none

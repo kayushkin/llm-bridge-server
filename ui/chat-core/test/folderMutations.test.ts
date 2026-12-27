@@ -292,12 +292,14 @@ describe('moveSessionToFolder', () => {
     expect(store.getState().folders).toEqual(['Work']);
   });
 
-  it('is a no-op for a session the store does not hold', async () => {
+  it('sends the request for a session the store does not hold, and adds no row for it', async () => {
     const seen: Recorded[] = [];
     const store = createChatStore();
-    await moveSessionToFolder({ store, api: fakeApi(OK, seen) }, 'nope', 'Work');
-    expect(seen).toHaveLength(0);
-    expect(store.getState().folders).toEqual([]);
+    await moveSessionToFolder({ store, api: fakeApi(OK, seen) }, 'elsewhere', 'Work');
+    expect(seen).toHaveLength(1);
+    expect(store.getState().sessions.size).toBe(0);
+    // The server creates the folder with the move, whichever session it was for.
+    expect(store.getState().folders).toEqual(['Work']);
   });
 
   it('does not re-list a folder the list already holds', async () => {

@@ -1,5 +1,6 @@
 import type { ApiClient } from '../net/ApiClient.js';
 import type { ChatStoreApi } from './ChatStore.js';
+import { sessionSummaryFor } from './selectors.js';
 
 /**
  * The canonical folder a session moves into when marked done.
@@ -35,6 +36,12 @@ export const ARCHIVE_FOLDER = 'Archive';
  * and `visibleSessions` draws it as a trailing session-derived group instead of in the
  * server's own order. Un-marking does NOT delete the folder server-side, so the list
  * keeps it.
+ *
+ * The session need not be in the loaded list. One opened by id is drawn from its cached
+ * detail (`sessionSummaryFor`), with the same button, so that copy is patched too. A
+ * session held in neither has nothing to patch, but the request is sent all the same:
+ * returning early here is what made unarchiving an old session do nothing and say
+ * nothing.
  */
 export async function setSessionDone(
   deps: { store: ChatStoreApi; api: ApiClient },
@@ -42,25 +49,26 @@ export async function setSessionDone(
   done: boolean,
 ): Promise<void> {
   const { store, api } = deps;
-  const prior = store.getState().sessions.get(sessionId);
-  if (!prior) return;
+  const prior = sessionSummaryFor(store.getState(), sessionId);
   const priorFolders = store.getState().folders;
 
   const { actions } = store.getState();
   if (done && !priorFolders.includes(ARCHIVE_FOLDER)) {
     actions.setFolders([...priorFolders, ARCHIVE_FOLDER]);
   }
-  actions.upsertSession({
-    ...prior,
-    state: done ? 'completed' : 'idle',
-    folderName: done ? ARCHIVE_FOLDER : '',
-  });
+  if (prior) {
+    actions.replaceHeldSummary({
+      ...prior,
+      state: done ? 'completed' : 'idle',
+      folderName: done ? ARCHIVE_FOLDER : '',
+    });
+  }
 
   try {
     await api.markSessionDone(sessionId, done);
   } catch (e) {
     store.getState().actions.setFolders(priorFolders);
-    store.getState().actions.upsertSession(prior);
+    if (prior) store.getState().actions.replaceHeldSummary(prior);
     throw e;
   }
 }

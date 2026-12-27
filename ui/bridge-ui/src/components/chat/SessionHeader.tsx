@@ -43,7 +43,7 @@ import { useSelectSession } from './useSelectSession'
 import { isVoicePlaceholder } from './sidebarSessions'
 import {
   ModelChip,
-  SessionSettingsError,
+  SessionControlError,
   SessionSettingsPanel,
   type useSessionSettings,
 } from './SessionSettings'
@@ -152,7 +152,13 @@ export default function SessionHeader({
   // two draw identically and a freshly opened chat looks like an empty pane.
   const pending = usePendingSession()
   const { groups } = useSessionList()
-  const { rename, archive, unarchive } = useSessionActions()
+  const {
+    rename,
+    archive,
+    unarchive,
+    error: actionError,
+    errorSessionId: actionErrorSessionId,
+  } = useSessionActions()
   const { instanceMap } = useBridgeInstances()
   const { machineMap } = useBridgeMachines()
   const { harnessMap, basePath } = useBridgeHarnesses()
@@ -347,7 +353,7 @@ export default function SessionHeader({
           ) : (
             <span className={`bc-session-name bc-session-name-empty ${styles.headerName}`}>—</span>
           )}
-          <SessionSettingsError controls={controls} />
+          <SessionControlError error={controls.error} />
           <div className={`bc-header-right ${styles.headerCluster}`}>
             {/* Model is a PRE-START setting — the whole point of resolving it before a
                 session exists is that picking it after the first send is already too
@@ -469,7 +475,8 @@ export default function SessionHeader({
             : undefined}
         />
 
-        <SessionSettingsError controls={controls} />
+        <SessionControlError error={controls.error} />
+        <SessionControlError error={actionErrorSessionId === id ? actionError : null} />
 
         <div className={`bc-header-right ${styles.headerCluster}`}>
           <ModelChip settings={settings} />

@@ -142,11 +142,12 @@ describe('setSessionDone — the optimistic row must match what the server does'
     expect(after?.folderName).toBe('');
   });
 
-  it('is a no-op for a session the store does not hold', async () => {
+  it('sends the request for a session the store does not hold, and adds no row for it', async () => {
     const seen: Recorded[] = [];
     const store = createChatStore();
-    await setSessionDone({ store, api: fakeApi({ ok: true, status: 204 }, seen) }, 'nope', true);
-    expect(seen).toHaveLength(0);
+    await setSessionDone({ store, api: fakeApi({ ok: true, status: 204 }, seen) }, 'elsewhere', true);
+    expect(seen).toHaveLength(1);
+    expect(store.getState().sessions.size).toBe(0);
   });
 });
 

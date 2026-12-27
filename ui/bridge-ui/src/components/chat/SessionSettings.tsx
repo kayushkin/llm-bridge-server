@@ -33,7 +33,7 @@ type SessionControls = ReturnType<typeof useSessionControls>
  *
  *  - `ModelChip` is what sits on the desktop top bar: the model picker, with the effort
  *    level drawn on it as bars. Compact sits beside the context ring there, in
- *    `SessionUsage`, and a refused setting is stated by `SessionSettingsError`.
+ *    `SessionUsage`, and a refused setting is stated by `SessionControlError`.
  *  - `SessionSettingsInline` is the same three as plain controls, for the phone's
  *    chrome sheet, where the header is not drawn.
  *  - `SessionSettingsPanel` is what sits inside the header's details dropdown: effort
@@ -283,7 +283,7 @@ function ModelPicker({ settings }: { settings: Settings }) {
 /** The model picker, Compact, and — only when something has just been refused — the
  *  error chip, as plain controls. The phone's chrome sheet draws these (`BridgeChat`);
  *  the desktop header draws `ModelChip`, `SessionUsage`'s Compact and
- *  `SessionSettingsError` instead.
+ *  `SessionControlError` instead.
  *
  *  A refused setting is stated beside the control, not behind a menu: without it the
  *  select silently snaps back to its old value and the user is told nothing. */
@@ -327,14 +327,14 @@ export function SessionSettingsInline({
           unbounded sentence here would shove the rest of the cluster off the edge, but a
           bounded one reads as "something was refused, and roughly what" — and the full text
           is still on `title` and `aria-label` for the rest. */}
-      <SessionSettingsError controls={controls} />
+      <SessionControlError error={controls.error} />
     </>
   )
 }
 
-/** A setting the server refused, stated on the row. Draws nothing while there is none. */
-export function SessionSettingsError({ controls }: { controls: SessionControls }) {
-  const { error } = controls
+/** A setting or an action (archive, rename) the server refused, stated on the row.
+ *  Draws nothing while there is none. */
+export function SessionControlError({ error }: { error: string | null }) {
   if (!error) return null
   return (
     <span

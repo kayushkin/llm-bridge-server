@@ -26,6 +26,7 @@ import { pendingSessionConfig } from '../store/pendingConfig.js';
 import { changeSessionPermissionState } from '../store/permissionState.js';
 import { changeSessionConfig } from '../store/sessionConfig.js';
 import { setSessionDone } from '../store/markDone.js';
+import { renameSession } from '../store/renameSession.js';
 import { isHarnessSubagent } from '../store/sessionStates.js';
 import {
   createFolder as createFolderMutation,
@@ -771,10 +772,13 @@ export function useSessionActions(): {
   unarchive: (id: string) => void;
   rename: (id: string, name: string) => void;
   error: string | null;
+  /** The session `error` is about, so a surface that shows one session at a time does
+   *  not carry another's failure over. Null exactly when `error` is. */
+  errorSessionId: string | null;
 } {
   const { store, api } = useChatContext();
   const actions = useActions();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ sessionId: string; message: string } | null>(null);
 
   // `model` / `effort` / `maxBudget` / `disabledTools` are pre-start settings: they ride
   // on the pending pane and are applied via POST /config right after the real session is
@@ -800,7 +804,7 @@ export function useSessionActions(): {
     (id: string) => {
       setError(null);
       void setSessionDone({ store, api }, id, true).catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : String(e));
+        setError({ sessionId: id, message: e instanceof Error ? e.message : String(e) });
       });
     },
     [api, store],
@@ -810,7 +814,7 @@ export function useSessionActions(): {
     (id: string) => {
       setError(null);
       void setSessionDone({ store, api }, id, false).catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : String(e));
+        setError({ sessionId: id, message: e instanceof Error ? e.message : String(e) });
       });
     },
     [api, store],
@@ -818,19 +822,23 @@ export function useSessionActions(): {
 
   const rename = useCallback(
     (id: string, name: string) => {
-      const prev = store.getState().sessions.get(id);
-      if (!prev) return;
-      actions.upsertSession({ ...prev, displayName: name });
       setError(null);
-      void api.rename(id, name).catch((e: unknown) => {
-        actions.upsertSession(prev);
-        setError(e instanceof Error ? e.message : String(e));
+      void renameSession({ store, api }, id, name).catch((e: unknown) => {
+        setError({ sessionId: id, message: e instanceof Error ? e.message : String(e) });
       });
     },
-    [actions, api, store],
+    [api, store],
   );
 
-  return { newSession, patchPending, archive, unarchive, rename, error };
+  return {
+    newSession,
+    patchPending,
+    archive,
+    unarchive,
+    rename,
+    error: error?.message ?? null,
+    errorSessionId: error?.sessionId ?? null,
+  };
 }
 
 /** The folder list plus the four mutations that change it — what a sidebar needs to

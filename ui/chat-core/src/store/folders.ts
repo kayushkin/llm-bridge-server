@@ -1,6 +1,7 @@
 import type { ApiClient } from '../net/ApiClient.js';
 import type { SessionSummary } from '../net/types.js';
 import type { ChatStoreApi } from './ChatStore.js';
+import { sessionSummaryFor } from './selectors.js';
 
 /**
  * Folder mutations: create, delete, rename, and file a session into one.
@@ -157,9 +158,8 @@ export async function renameFolder(
  * transaction on the server, and splitting them client-side would open a window in
  * which a create succeeded and the move did not.
  *
- * A session the store does not hold is a no-op — same as `setSessionDone`. There is
- * no row to patch, so an optimistic move would have nothing to revert and the request
- * would be aimed at an id this client cannot show the result of.
+ * As in `setSessionDone`, the session need not be in the loaded list: a cached detail is
+ * patched too, and the request is sent even when the store holds neither.
  */
 export async function moveSessionToFolder(
   deps: FolderMutationDeps,
@@ -167,18 +167,18 @@ export async function moveSessionToFolder(
   folder: string,
 ): Promise<void> {
   const { store, api } = deps;
-  const priorSession = store.getState().sessions.get(sessionId);
-  if (!priorSession) return;
+  const priorSession = sessionSummaryFor(store.getState(), sessionId);
   const priorFolders = store.getState().folders;
 
   const { actions } = store.getState();
   if (folder && !priorFolders.includes(folder)) actions.setFolders([...priorFolders, folder]);
-  actions.upsertSession({ ...priorSession, folderName: folder });
+  if (priorSession) actions.replaceHeldSummary({ ...priorSession, folderName: folder });
 
   try {
     await api.setSessionFolder(sessionId, folder);
   } catch (e) {
-    revert(store, priorFolders, [priorSession]);
+    actions.setFolders(priorFolders);
+    if (priorSession) actions.replaceHeldSummary(priorSession);
     throw e;
   }
 }
