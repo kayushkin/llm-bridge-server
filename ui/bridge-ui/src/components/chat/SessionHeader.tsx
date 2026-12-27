@@ -160,7 +160,7 @@ export default function SessionHeader({
 
   // Cost + context are PURE selectors (no network); info is lazily fetched once per
   // session and cached by the store.
-  const { totalUsd, totalAcu, byModel, byQuerySource } = useSessionCost(id)
+  const { totalUsd, totalAcu, totalIncludedInSessionId, byModel, byQuerySource } = useSessionCost(id)
   const subscriptionProvider = summary ? harnessMap.get(summary.harness)?.usage_provider : undefined
   const weeklyShare = useSessionWeeklyShare(id, subscriptionProvider)
   const { tokens, limit, pct, autoCompactThresholdTokens } = useContextUsage(id)
@@ -453,7 +453,7 @@ export default function SessionHeader({
           limit={limit}
           pct={pct}
           autoCompactThresholdTokens={autoCompactThresholdTokens}
-          cost={{ totalUsd, totalAcu, byModel, bySource: byQuerySource }}
+          cost={{ totalUsd, totalAcu, includedInSessionId: totalIncludedInSessionId, byModel, bySource: byQuerySource }}
           subscriptionProvider={subscriptionProvider}
           weeklyShare={weeklyShare}
           usdPerAcu={usdPerAcu}

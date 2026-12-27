@@ -131,6 +131,7 @@ type openTask struct {
 	taskType                 string
 	description              string
 	subagentHarnessSessionID string
+	parentTaskID             string
 	// everyToolUseID is each call id the task was announced under since it
 	// last opened, oldest first. A sub-agent's frames name the call that
 	// started it, and under Codex that can be any of them.
@@ -178,6 +179,7 @@ func tasksLeftOpen(events []json.RawMessage) ([]openTask, error) {
 				taskType:                 sys.TaskType,
 				description:              sys.Description,
 				subagentHarnessSessionID: sys.SubagentHarnessSessionID,
+				parentTaskID:             sys.ParentTaskID,
 				everyToolUseID:           everyToolUseID,
 			}
 			continue

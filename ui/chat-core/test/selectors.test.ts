@@ -125,13 +125,18 @@ describe('sessionCost — cost roll-up from TurnModel.aggregates', () => {
   it('zeros every field when aggregates are absent (events outside the page)', () => {
     const store = seedModel('a'); // no aggregates
     const cost = sessionCost(store.getState(), 'a');
-    expect(cost).toEqual({ totalUsd: 0, totalAcu: 0, byModel: {}, byQuerySource: {} });
+    expect(cost).toEqual({ totalUsd: 0, totalAcu: 0, totalIncludedInSessionId: '', byModel: {}, byQuerySource: {} });
   });
 
   it('zeros an omitted member while keeping the present ones', () => {
     const store = seedModel('a', { totalUsd: 0.5 }); // totalAcu / byModel / byQuerySource omitted
     const cost = sessionCost(store.getState(), 'a');
-    expect(cost).toEqual({ totalUsd: 0.5, totalAcu: 0, byModel: {}, byQuerySource: {} });
+    expect(cost).toEqual({ totalUsd: 0.5, totalAcu: 0, totalIncludedInSessionId: '', byModel: {}, byQuerySource: {} });
+  });
+
+  it("names the session whose total already holds a subagent's", () => {
+    const store = seedModel('a', { totalUsd: 0.5, totalIncludedInSessionId: 'br_parent' });
+    expect(sessionCost(store.getState(), 'a').totalIncludedInSessionId).toBe('br_parent');
   });
 
   it('zeros for a cold session with no loaded model', () => {
@@ -139,6 +144,7 @@ describe('sessionCost — cost roll-up from TurnModel.aggregates', () => {
     expect(sessionCost(store.getState(), 'nope')).toEqual({
       totalUsd: 0,
       totalAcu: 0,
+      totalIncludedInSessionId: '',
       byModel: {},
       byQuerySource: {},
     });

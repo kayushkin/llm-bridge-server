@@ -471,6 +471,9 @@ export interface Turn {
 export interface TurnAggregates {
   totalUsd?: number;
   totalAcu?: number;
+  /** The session whose own total already holds this one. Set for a subagent, which runs
+   *  inside its parent's process: never add its total to that session's. */
+  totalIncludedInSessionId?: string;
   byModel?: Record<string, number>;
   byQuerySource?: Record<string, number>;
   contextTokens?: number;

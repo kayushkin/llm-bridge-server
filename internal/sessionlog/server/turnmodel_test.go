@@ -511,6 +511,19 @@ func TestBuildTurnModel_Aggregates_Populated(t *testing.T) {
 	}
 }
 
+func TestBuildTurnModel_Aggregates_SubagentCostNamesTheSessionThatHoldsIt(t *testing.T) {
+	base := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	rows := []store.EventRow{
+		mkRow(t, 1, msg.Event{Type: msg.EventUserMessage, TurnID: "t", Timestamp: base, Result: &msg.ResultEvent{Text: "q"}}),
+		// The server writes a subagent's cost with no turn of its own.
+		mkRow(t, 2, msg.Event{Type: msg.EventSessionCost, Timestamp: base.Add(time.Second), SessionCost: &msg.SessionCostEvent{TotalUSD: 0.25, IncludedInSessionID: "br_parent"}}),
+	}
+	m := buildTurnModel("s", rows, false)
+	if m.Aggregates == nil || m.Aggregates.TotalUSD != 0.25 || m.Aggregates.TotalIncludedInSessionID != "br_parent" {
+		t.Fatalf("aggregates = %+v; want totalUsd 0.25 included in br_parent", m.Aggregates)
+	}
+}
+
 func TestBuildTurnModel_Aggregates_TotalACU(t *testing.T) {
 	base := time.Date(2026, 7, 27, 12, 0, 0, 0, time.UTC)
 	rows := []store.EventRow{

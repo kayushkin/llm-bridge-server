@@ -151,6 +151,11 @@ func (s *Store) addEventToUsageByHour(db statementWriter, hourStartUnix int64, s
 		if ev.SessionCost == nil {
 			return errors.New("session_cost event carries no session_cost body")
 		}
+		// A subagent's share of its parent's cost. The parent's own session_cost
+		// holds the same dollars, and these rows are summed over sessions.
+		if ev.SessionCost.IncludedInSessionID != "" {
+			return nil
+		}
 		_, err := db.Exec(addToUsageByHourSQL,
 			usageByHourArguments(sessionID, hourStartUnix, hourlyUsage{
 				SessionCostTotalUSD: sql.NullFloat64{Float64: ev.SessionCost.TotalUSD, Valid: true},

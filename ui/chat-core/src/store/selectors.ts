@@ -543,6 +543,8 @@ export function turnsFor(state: ChatState, sessionId: string | null): TurnModel 
 export interface SessionCost {
   totalUsd: number;
   totalAcu: number;
+  /** The session whose own total already holds this one, for a subagent; else ''. */
+  totalIncludedInSessionId: string;
   byModel: Record<string, number>;
   byQuerySource: Record<string, number>;
 }
@@ -557,7 +559,7 @@ export interface ContextUsage {
   autoCompactThresholdTokens: number;
 }
 
-const EMPTY_COST: SessionCost = { totalUsd: 0, totalAcu: 0, byModel: {}, byQuerySource: {} };
+const EMPTY_COST: SessionCost = { totalUsd: 0, totalAcu: 0, totalIncludedInSessionId: '', byModel: {}, byQuerySource: {} };
 const EMPTY_CONTEXT: ContextUsage = { tokens: 0, limit: 0, pct: 0, autoCompactThresholdTokens: 0 };
 
 const costByModel = new WeakMap<TurnModel, SessionCost>();
@@ -576,6 +578,7 @@ export function sessionCost(state: ChatState, sessionId: string | null): Session
     ? {
         totalUsd: agg.totalUsd ?? 0,
         totalAcu: agg.totalAcu ?? 0,
+        totalIncludedInSessionId: agg.totalIncludedInSessionId ?? '',
         byModel: agg.byModel ?? {},
         byQuerySource: agg.byQuerySource ?? {},
       }

@@ -203,6 +203,9 @@ export function SessionUsage({
                       : formatCost(0)}
                 </span>
               </div>
+              {cost.includedInSessionId && (
+                <div className={styles.weeklyNote}>Part of the cost of the session that started this sub-agent.</div>
+              )}
               {weeklyShare && (
                 <div className="bc-cost-panel-group">
                   <div className="bc-cost-panel-group-label">Weekly subscription</div>

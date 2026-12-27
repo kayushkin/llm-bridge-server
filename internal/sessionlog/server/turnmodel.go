@@ -211,12 +211,15 @@ type EntryUsage struct {
 // corresponding fields stay zero (omitted) and the whole struct may be nil —
 // the client falls back to its live-tail values.
 type TurnAggregates struct {
-	TotalUSD      float64            `json:"totalUsd,omitempty"`
-	TotalACU      float64            `json:"totalAcu,omitempty"`
-	ByModel       map[string]float64 `json:"byModel,omitempty"`
-	ByQuerySource map[string]float64 `json:"byQuerySource,omitempty"`
-	ContextTokens int                `json:"contextTokens,omitempty"`
-	ContextLimit  int                `json:"contextLimit,omitempty"`
+	TotalUSD float64 `json:"totalUsd,omitempty"`
+	TotalACU float64 `json:"totalAcu,omitempty"`
+	// TotalIncludedInSessionID is the session whose own total already holds
+	// this one, set for a harness subagent (SessionCostEvent.IncludedInSessionID).
+	TotalIncludedInSessionID string             `json:"totalIncludedInSessionId,omitempty"`
+	ByModel                  map[string]float64 `json:"byModel,omitempty"`
+	ByQuerySource            map[string]float64 `json:"byQuerySource,omitempty"`
+	ContextTokens            int                `json:"contextTokens,omitempty"`
+	ContextLimit             int                `json:"contextLimit,omitempty"`
 	// AutoCompactThresholdTokens is the context size at which the harness
 	// compacts by itself, when the harness reports one.
 	AutoCompactThresholdTokens int `json:"autoCompactThresholdTokens,omitempty"`
@@ -829,6 +832,7 @@ func buildAggregates(spend *msg.APISpendTotalEvent, cost *msg.SessionCostEvent, 
 	if cost != nil {
 		agg.TotalUSD = cost.TotalUSD
 		agg.TotalACU = cost.TotalACU
+		agg.TotalIncludedInSessionID = cost.IncludedInSessionID
 	}
 	if haveContext {
 		agg.ContextTokens = latestContext.tokens

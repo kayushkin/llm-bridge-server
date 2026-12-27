@@ -972,6 +972,7 @@ func (m *Manager) readEventsRoutingSubagentsWith(proc HarnessProcess, subagents 
 		// been fanned out so subscribers see cause before effect on
 		// Last-Event-ID replay. See msg/CONVENIENCE-EVENTS.md.
 		m.deriveAndBroadcast(routeID, &event)
+		subagents.addCallCost(&event)
 
 		if event.Type == msg.EventUserMessage && !isRolloutReplay(&event) {
 			m.mu.RLock()
@@ -1143,7 +1144,6 @@ func (m *Manager) tearDownSessionsOfExitedProcess(proc HarnessProcess, subagents
 	m.mu.Unlock()
 	m.pending.drop(bridgeID)
 	subagents.settleUnfinished()
-
 	// The process reported its subagents' work as well as its own, so the
 	// watcher reads their transcripts from here on, as it does this session's
 	// (runProcessCleanupTracked).
@@ -1152,6 +1152,7 @@ func (m *Manager) tearDownSessionsOfExitedProcess(proc HarnessProcess, subagents
 			log.Printf("[harness] ERROR session %s: record where its parent's process stopped writing: %v; a later run of it outside the bridge may be imported twice in part", id, err)
 		}
 	}
+
 	if err := m.store.UpdateSessionPID(bridgeID, 0); err != nil {
 		log.Printf("[harness] ERROR: clear the process id of %s after its process exited: %v", bridgeID, err)
 	}

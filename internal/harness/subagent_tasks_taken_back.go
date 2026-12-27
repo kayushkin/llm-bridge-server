@@ -104,7 +104,8 @@ func (r *subagentRouter) takeBackTaskLeftOpen(task openTask) {
 		harnessSessionID: subagentHarnessSessionID(task.taskID, task.subagentHarnessSessionID),
 		// Empty when the mint failed at the announcement; route retries it
 		// through ensureSession, as it does for a task this router saw start.
-		bridgeID: task.subagentSessionID,
+		bridgeID:     task.subagentSessionID,
+		parentTaskID: task.parentTaskID,
 	}
 	r.byTaskID[task.taskID] = takenBack
 	for _, toolUseID := range task.everyToolUseID {

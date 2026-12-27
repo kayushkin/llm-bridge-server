@@ -231,6 +231,7 @@ absent; absence reads as zero, never a fabricated figure.
   aggregates?: {
     totalUsd?;                          // SessionCostEvent.TotalUSD (or APISpendTotalEvent.TotalUSD)
     totalAcu?;                          // SessionCostEvent.TotalACU
+    totalIncludedInSessionId?;          // SessionCostEvent.IncludedInSessionID: a subagent's total is part of this session's
     byModel?: Record<string, number>;   // APISpendTotalEvent.ByModel
     byQuerySource?: Record<string, number>; // APISpendTotalEvent.ByQuerySource
     contextTokens?; contextLimit?;      // context-window figures; pct = tokens/limit*100

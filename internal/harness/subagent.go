@@ -21,7 +21,16 @@ type subagentTask struct {
 	// harnessSessionID is the harness's own session id for the subagent, when
 	// the harness gives it one (msg.SystemEvent.SubagentHarnessSessionID).
 	harnessSessionID string
-	bridgeID         string // the subagent's own session, once minted
+	// parentTaskID is the task of the subagent that started this one, empty
+	// when the session itself did. The subagent's session is still linked to
+	// the parent session, whose process it runs in: what tells whether a
+	// subagent can still be working is that process (WatchdogTick,
+	// Store.ResetStaleSessions), and an outer subagent has none.
+	parentTaskID string
+	bridgeID     string // the subagent's own session, once minted
+	// spend is what the subagent's model calls have cost, nil until the first
+	// one is priced. See subagent_cost.go.
+	spend *derivationState
 	// settled is true from a terminal task_updated/task_notification until the
 	// parent starts the task again. A subagent can run more than once: the
 	// parent sends a finished one a message, the harness announces the same
@@ -171,6 +180,7 @@ func (r *subagentRouter) observe(ev *msg.Event) {
 			taskID:           ev.System.TaskID,
 			description:      ev.System.Description,
 			harnessSessionID: ev.System.SubagentHarnessSessionID,
+			parentTaskID:     ev.System.ParentTaskID,
 		}
 		r.byToolUse[ev.System.ToolUseID] = task
 		r.byTaskID[ev.System.TaskID] = task
@@ -373,13 +383,17 @@ func subagentEndState(taskStatus string) (msg.SessionState, msg.SessionStateReas
 // route returns the bridge session id an event belongs to: the subagent's own
 // session when the frame carries a parent_tool_use_id, the parent otherwise.
 //
+// A priced model call is the exception. It names its subagent the same way and
+// stays with the parent, whose process made it and whose ceiling it counts
+// toward; addCallCost tells the subagent its share.
+//
 // It falls back to the parent — today's behavior — whenever the subagent
 // cannot be identified, so an unrecognized frame is still recorded somewhere
 // rather than dropped. Each distinct unknown id is logged once; a steady
 // stream of those means CC changed the ordering guarantee that task_started
 // precedes the subagent's frames.
 func (r *subagentRouter) route(ev *msg.Event) string {
-	if ev.HarnessParentID == "" {
+	if ev.HarnessParentID == "" || ev.Type == msg.EventAPICall {
 		return r.parentID
 	}
 	task := r.byToolUse[ev.HarnessParentID]

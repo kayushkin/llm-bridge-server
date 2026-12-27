@@ -749,24 +749,7 @@ func (d *derivationState) derive(ev *msg.Event) []msg.Event {
 
 	if ev.Type == msg.EventAPICall {
 		d.applyAPICall(ev.APICall)
-		out = append(out, msg.Event{
-			Type:             msg.EventAPISpendTotal,
-			Harness:          ev.Harness,
-			BridgeSessionID:  ev.BridgeSessionID,
-			HarnessSessionID: ev.HarnessSessionID,
-			ClientRequestID:  ev.ClientRequestID,
-			TurnID:           ev.TurnID,
-			Timestamp:        time.Now(),
-			DerivedFrom:      derivedFromIDs(ev),
-			APISpendTotal: &msg.APISpendTotalEvent{
-				TotalUSD:      d.apiSpendUSD,
-				Usage:         d.apiSpendUsage,
-				Calls:         d.apiSpendCalls,
-				ByModel:       copyFloatMap(d.apiSpendByModel),
-				ByQuerySource: copyFloatMap(d.apiSpendBySource),
-			},
-		})
-		out = append(out, d.sessionCostDerived(ev))
+		out = append(out, d.apiSpendTotalDerived(ev), d.sessionCostDerived(ev))
 	}
 
 	if ev.Type == msg.EventResult || ev.Type == msg.EventError {
@@ -1187,6 +1170,28 @@ func (d *derivationState) applyAPICall(a *msg.APICallEvent) {
 	}
 	if a.QuerySource != "" {
 		d.apiSpendBySource[a.QuerySource] += a.CostUSD
+	}
+}
+
+// apiSpendTotalDerived builds the api_spend_total event that follows a priced
+// model call.
+func (d *derivationState) apiSpendTotalDerived(src *msg.Event) msg.Event {
+	return msg.Event{
+		Type:             msg.EventAPISpendTotal,
+		Harness:          src.Harness,
+		BridgeSessionID:  src.BridgeSessionID,
+		HarnessSessionID: src.HarnessSessionID,
+		ClientRequestID:  src.ClientRequestID,
+		TurnID:           src.TurnID,
+		Timestamp:        time.Now(),
+		DerivedFrom:      derivedFromIDs(src),
+		APISpendTotal: &msg.APISpendTotalEvent{
+			TotalUSD:      d.apiSpendUSD,
+			Usage:         d.apiSpendUsage,
+			Calls:         d.apiSpendCalls,
+			ByModel:       copyFloatMap(d.apiSpendByModel),
+			ByQuerySource: copyFloatMap(d.apiSpendBySource),
+		},
 	}
 }
 

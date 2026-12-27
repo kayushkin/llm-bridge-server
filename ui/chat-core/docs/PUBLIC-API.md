@@ -305,6 +305,7 @@ export function useSessionInfo(sessionId: string | null): {
 export function useSessionCost(sessionId: string | null): {
   totalUsd: number;
   totalAcu: number;
+  totalIncludedInSessionId: string; // a subagent's total is part of this session's; '' otherwise
   byModel: Record<string, number>;
   byQuerySource: Record<string, number>;
 };

@@ -21,6 +21,8 @@ import { formatCost } from '../../utils'
 export interface CostAggregate {
   totalUsd: number
   totalAcu?: number
+  /** Set for a subagent: the session whose own total already holds this one. */
+  includedInSessionId?: string
   byModel?: Record<string, number>
   bySource?: Record<string, number>
 }

@@ -69,6 +69,21 @@ func TestANewEventIsCountedInTheHourItWasStored(t *testing.T) {
 	}
 }
 
+// A subagent's dollars are in its parent's total already, and the report adds
+// sessions up.
+func TestACostIncludedInAnotherSessionsIsNotCountedAgain(t *testing.T) {
+	s := newTestStore(t)
+	mustStore(t, s, "parent", "session_cost", sessionCostEvent(1.00))
+	mustStore(t, s, "subagent", "session_cost",
+		[]byte(`{"type":"session_cost","session_cost":{"total_usd":0.40,"included_in_session_id":"parent"}}`))
+	if a, found := aggregateSince(t, s, time.Now(), "parent"); !found || a.SessionCostUSD != 1.00 {
+		t.Errorf("parent = %+v (found %v), want a cost of 1.00", a, found)
+	}
+	if a, found := aggregateSince(t, s, time.Now(), "subagent"); found && a.SessionCostUSD != 0 {
+		t.Errorf("subagent counted for %v, want nothing: its parent's total holds it", a.SessionCostUSD)
+	}
+}
+
 func TestAWindowLeavesOutSessionsThatUsedNothingInIt(t *testing.T) {
 	s := newTestStore(t)
 	past := time.Now().UTC().Add(-48 * time.Hour)
