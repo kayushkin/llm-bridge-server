@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from '@kayushkin/chat-core'
 import { buildTurnItems } from '../src/components/chat/TurnList'
-import { adjacentNarrationGroups, harnessOfSpans, placeUserAttachments, transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
+import { adjacentNarrationGroups, harnessOfSpans, itemsSinceLastAnswer, placeUserAttachments, transcriptRows, type RenderItem, type TranscriptRow } from '../src/transcriptRows'
 import { messageWithAttachedFiles } from '../src/sessionFileAttachments'
 
 const user = (key: string): RenderItem => ({
@@ -102,6 +102,49 @@ describe('buildTurnItems', () => {
       { thinking: 'Check the output.\nNext line.\n\nDone.', prose: '', narration: '' },
     ])
   })
+
+  /** One message per step, each with a tool call, as Claude Code sends them: reasoning
+   *  text ends with a blank line of its own, narration does not. */
+  const workingSteps = (steps: ['thinking' | 'text' | 'result', string][]) => {
+    const entries: Record<string, Entry> = {}
+    for (const [index, [kind, text]] of steps.entries()) {
+      const id = `step_${index}`
+      entries[id] = { ...streamedText(id, text), kind, eventType: kind === 'result' ? 'result' : 'block' }
+      if (kind !== 'result') {
+        entries[`${id}_tool`] = { ...streamedText(`${id}_tool`, ''), messageId: `msg_${id}`, kind: 'tool_call', eventType: 'tool_call' }
+      }
+    }
+    return buildTurnItems(entries, Object.keys(entries))
+  }
+
+  it('puts one blank line between steps whose text ends in blank lines', () => {
+    expect(workingSteps([['thinking', 'Read the log.\n\n'], ['thinking', '\n\n'], ['thinking', 'Found it.\n\n']])).toMatchObject([
+      { thinking: 'Read the log.\n\nFound it.', narration: '', prose: '' },
+    ])
+    expect(workingSteps([['text', 'Checking.\n\n'], ['text', 'Testing.\n']])).toMatchObject([
+      { narration: 'Checking.\n\nTesting.', narrationCount: 2 },
+    ])
+    expect(workingSteps([['thinking', '\n\n']])).toEqual([])
+  })
+
+  it('starts a new block for reasoning that comes after narration or an answer', () => {
+    expect(workingSteps([
+      ['thinking', 'One.\n\n'], ['thinking', 'Two.\n\n'], ['text', 'Three.'], ['text', 'Four.'],
+      ['thinking', 'Five.\n\n'], ['result', 'Six.'], ['thinking', 'Seven.\n\n'],
+    ])).toMatchObject([
+      { key: 'msg:msg_step_0', thinking: 'One.\n\nTwo.', narration: 'Three.\n\nFour.', prose: '' },
+      { key: 'msg:msg_step_4', thinking: 'Five.', narration: '', prose: 'Six.' },
+      { key: 'msg:msg_step_6', thinking: 'Seven.', narration: '', prose: '' },
+    ])
+  })
+})
+
+it('counts the items since the last answer, and always the newest', () => {
+  const step = (key: string) => assistant(key, '')
+  const [before, answer, first, second, newestAnswer] = [step('before'), assistant('answer'), step('first'), step('second'), assistant('newest')]
+  expect([...itemsSinceLastAnswer([before, answer, first, file('shared', true), second])]).toEqual([second, first])
+  expect([...itemsSinceLastAnswer([before, answer, first, newestAnswer])]).toEqual([newestAnswer, first])
+  expect([...itemsSinceLastAnswer([])]).toEqual([])
 })
 
 it('joins adjacent steps across turns until a notification, marker or reasoning appears', () => {

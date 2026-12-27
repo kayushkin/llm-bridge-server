@@ -47,7 +47,7 @@ import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { SessionActionEntry, SessionActionsContext } from './SessionActions'
 import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
-import { adjacentNarrationGroups, harnessOfSpans, placeUserAttachments, transcriptRows, type RenderItem, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
+import { adjacentNarrationGroups, harnessOfSpans, itemsSinceLastAnswer, placeUserAttachments, transcriptRows, type RenderItem, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
 import { isRunChangeSubtype, runChangeNotice } from '../../sessionHandoff'
 import { useRunsOnNames } from '../../useRunsOnNames'
 import { tooltip } from '../../tooltip'
@@ -1158,15 +1158,25 @@ export function buildTurnItems(
     }
   }
 
+  // Claude Code ends each reasoning text with a blank line of its own. The joins below
+  // add the blank line between steps, so keeping it would show three.
+  for (const it of out) {
+    if (it.kind !== 'assistant') continue
+    it.thinking = it.thinking.trim()
+    it.narration = it.narration.trim()
+  }
+
   // A message with only tool calls (63 of the measured turn's 96) renders nothing here.
   const perMessage = out.filter(
     (it) =>
       it.kind !== 'assistant' || it.prose || it.narration || it.thinking || it.errors.length > 0,
   )
 
-  // Group messages in display order. A new step after an answer or error
-  // starts a new block so it cannot move above that answer. SpanRow joins
-  // narration across gaps left by files and buttons placed in the reply.
+  // Group messages in display order. A block draws its reasoning, then its
+  // narration, then its answer and errors, so a step joins the block only when
+  // nothing drawn below that step is already there. Otherwise it starts a new
+  // block, and a box above never grows after the reader has moved past it.
+  // SpanRow joins narration across gaps left by files and buttons placed in the reply.
   const merged: RenderItem[] = []
   let block: Extract<RenderItem, { kind: 'assistant' }> | null = null
   for (const it of perMessage) {
@@ -1175,7 +1185,8 @@ export function buildTurnItems(
       merged.push(it)
       continue
     }
-    if (!block || (it.narration && (block.prose || block.errors.length))) {
+    const answered = !!block && (!!block.prose || block.errors.length > 0)
+    if (!block || (it.thinking && (block.narration || answered)) || (it.narration && answered)) {
       block = { ...it, narrationCount: it.narration ? 1 : 0 }
       merged.push(block)
       continue
@@ -1431,11 +1442,16 @@ function Aside({
   variant,
   text,
   live = false,
+  growing = false,
   count,
 }: {
   variant: 'reasoning' | 'narration' | 'status'
   text: string
+  /** The reply is still being written and this box came after its last finished
+   *  answer: the box stands open. */
   live?: boolean
+  /** The newest box of a live reply, the one the next step may join: it shows the dots. */
+  growing?: boolean
   /** For narration: how many messages fed this dropdown. Two or more earns the
    *  "· N steps" suffix; one step is just narration and says nothing extra. */
   count?: number
@@ -1494,7 +1510,7 @@ function Aside({
       <summary>
         <span className="bc-turns-aside-icon" aria-hidden>{icon}</span>
         <span>{label}</span>
-        {live && <span className="bc-turns-aside-dots" aria-hidden>…</span>}
+        {growing && <span className="bc-turns-aside-dots" aria-hidden>…</span>}
         <span className="bc-turns-aside-preview">{latestStep(text)}</span>
       </summary>
       <div className="bc-turns-aside-text">{text}</div>
@@ -1735,6 +1751,7 @@ function groupSharedImages(items: RenderItem[]): SegmentItem[] {
 function SegmentContent({
   segment,
   liveAssistant,
+  unansweredItems,
   narrationGroups,
   foldStatusLines,
   markdown,
@@ -1742,6 +1759,8 @@ function SegmentContent({
 }: {
   segment: SpanSegment
   liveAssistant: Extract<RenderItem, { kind: 'assistant' }> | null
+  /** The live reply's items since its last answer, whose boxes stand open. */
+  unansweredItems: ReadonlySet<RenderItem>
   narrationGroups: ReturnType<typeof adjacentNarrationGroups>
   /** Fold a short answer into a Status aside: true for every segment but the span's
    *  last, so the newest status line stays readable until the next one arrives. */
@@ -1763,12 +1782,20 @@ function SegmentContent({
         const narration = narrationGroups.get(it)
         return (
           <Fragment key={it.key}>
-            {it.thinking && <Aside variant="reasoning" text={it.thinking} live={it === liveAssistant} />}
+            {it.thinking && (
+              <Aside
+                variant="reasoning"
+                text={it.thinking}
+                live={unansweredItems.has(it)}
+                growing={it === liveAssistant && !it.narration}
+              />
+            )}
             {narration && (
               <Aside
                 variant="narration"
                 text={narration.text}
-                live={narration.last === liveAssistant}
+                live={unansweredItems.has(narration.last)}
+                growing={narration.last === liveAssistant}
                 count={narration.count}
               />
             )}
@@ -1861,6 +1888,7 @@ export function SpanRow({
   const finalLast = [...final.items].reverse().find((it) => it.kind === 'assistant')
   const lastAssistant = finalLast && finalLast.kind === 'assistant' ? finalLast : null
   const asideLive = streaming && !!(lastAssistant?.thinking || lastAssistant?.narration)
+  const unansweredItems = streaming ? itemsSinceLastAnswer(final.items) : new Set<RenderItem>()
   // Only the final segment decides whether the row reads as failed. An earlier
   // segment's error shows in that segment, as a chip. Coloring the whole row for one
   // made a successful answer read as a failure when an interrupt left a 138 ms errored
@@ -1879,7 +1907,7 @@ export function SpanRow({
         <span className="bc-turns-ts">{formatHMS(headerTs)}</span>
         {lastAssistant?.usage && <UsageLine usage={toBridgeUsage(lastAssistant.usage)} />}
         <SourcesTag names={sourceNamesForEntries(lastAssistant?.entryIds ?? [])} />
-        {asideLive && lastAssistant?.thinking && (
+        {asideLive && lastAssistant?.thinking && !lastAssistant.narration && (
           <span className="bc-turns-aside-tag bc-turns-aside-reasoning">reasoning…</span>
         )}
         {asideLive && lastAssistant?.narration && (
@@ -1893,6 +1921,7 @@ export function SpanRow({
             key={`${seg.turnId}:${i}`}
             segment={seg}
             liveAssistant={streaming ? lastAssistant : null}
+            unansweredItems={unansweredItems}
             narrationGroups={narrationGroups}
             foldStatusLines={seg !== final}
             markdown={markdown}

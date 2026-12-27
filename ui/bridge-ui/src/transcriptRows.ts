@@ -123,6 +123,21 @@ export function adjacentNarrationGroups(visibleSegments: readonly SpanSegment[])
   return groups
 }
 
+/** The assistant items written since the reply last gave an answer or an error, the
+ *  newest item always among them. While the reply streams, their reasoning and
+ *  narration boxes stand open together, so a box the reader is in does not shut
+ *  when a box of the other kind begins below it. */
+export function itemsSinceLastAnswer(items: readonly RenderItem[]): ReadonlySet<RenderItem> {
+  const unanswered = new Set<RenderItem>()
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!
+    if (item.kind !== 'assistant') continue
+    if (unanswered.size > 0 && (item.prose || item.errors.length > 0)) break
+    unanswered.add(item)
+  }
+  return unanswered
+}
+
 /** One turn's items, in the order its entries arrived. */
 export interface TurnItems {
   turnId: string
