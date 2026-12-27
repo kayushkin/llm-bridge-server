@@ -548,10 +548,10 @@ func (s *Service) placementFromFirstMessage(ctx context.Context, sess *store.Ses
 // readForStandIn reads what only a busy home needs: which machines hold a
 // copy of its repository, and, when the home is this server's machine, that
 // machine's build tools, which it sets on its option. It reads nothing and
-// answers nil when the target is no repository's home or is not busy.
+// answers no machine when the target is no repository's home or is not busy.
 func (s *Service) readForStandIn(ctx context.Context, target *placementTarget, options []placementOption) (map[string]bool, error) {
 	if target == nil || target.repositoryID == 0 {
-		return nil, nil
+		return map[string]bool{}, nil
 	}
 	for index := range options {
 		if options[index].instance.MachineID != target.machineID || options[index].whyBusy() == "" {
@@ -566,7 +566,7 @@ func (s *Service) readForStandIn(ctx context.Context, target *placementTarget, o
 		}
 		return s.MachineRoutes.MachinesWithCopyOf(target.repositoryID)
 	}
-	return nil, nil
+	return map[string]bool{}, nil
 }
 
 // noMachineCanTakeIt says why no machine took a session.
