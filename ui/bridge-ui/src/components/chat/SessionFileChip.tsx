@@ -162,7 +162,7 @@ export function SessionFileChip({
   const { api } = useChatContext()
   const { open, toggle, close, wrapRef, panelRef, panelStyle } = useAnchoredPanel()
   const viewKind = sessionFileViewKind(file.media_type, file.filename)
-  const interactive = viewKind === 'page' || viewKind === 'archive'
+  const interactive = viewKind === 'page' || viewKind === 'archive' || viewKind === 'model'
   const kind = sessionFileKind(file.media_type)
   const text = label ?? file.filename
   const inlineSrc = api.sessionFileContentUrl(file.session_id, file.file_id, { inline: true })

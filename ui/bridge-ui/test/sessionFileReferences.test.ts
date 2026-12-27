@@ -248,6 +248,12 @@ describe('sessionFileViewKind', () => {
     expect(sessionFileViewKind('application/zip', 'models.zip')).toBeNull()
   })
 
+  it('opens a .glb in the 3D viewer, whatever type its machine gave it', () => {
+    expect(sessionFileViewKind('model/gltf-binary', 'lamp')).toBe('model')
+    expect(sessionFileViewKind('application/octet-stream', 'Lamp.GLB')).toBe('model')
+    expect(sessionFileViewKind('application/octet-stream', 'lamp.gltf')).toBeNull()
+  })
+
   it('offers only the download for anything else', () => {
     expect(sessionFileViewKind('application/zip', 'sample')).toBeNull()
     expect(sessionFileViewKind('image/svg+xml', 'sample')).toBeNull()

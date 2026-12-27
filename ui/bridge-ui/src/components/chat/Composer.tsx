@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
+  type RefObject,
 } from 'react'
 import { useChatContext, useConnState, type SessionFile, type useComposer } from '@kayushkin/chat-core'
 import { SendOptions, sideCommand, useMessageQueue, useSideQuestions, type SendAction } from './SendOptions'
@@ -16,6 +17,7 @@ import { formatBytes } from '../../toolPayloadPreview'
 import { sentBubblePlacement, sentBubbleText } from '../../composerSentBubble'
 import { useMinimalChrome } from '../minimal/MinimalChromeContext'
 import type { ComposerAnswering } from './QuestionTray'
+import type { AttachToComposer } from './composerInbox'
 import { useComposerReferencePicker } from './ComposerReferencePicker'
 
 /** True when the main pointer is a finger, so focusing a text box raises an
@@ -57,6 +59,8 @@ interface ComposerProps {
    *  together ("Answer"), or moves to the next question ("Next →"). Null, the
    *  composer sends an ordinary message. */
   answering?: ComposerAnswering | null
+  /** Filled with the way to put files and words in this box from outside it. */
+  attachRef?: RefObject<AttachToComposer | null>
 }
 
 /** Draft + optimistic send for the active (or pending/new) session. Enter sends,
@@ -109,7 +113,7 @@ interface ComposerProps {
  *  else sees the key. A pick puts the record's id in the text, so the agent
  *  reads exactly what the chip names, and the record's chip shows above the box
  *  while its id is still there. */
-export default function Composer({ sessionId, canFork = false, turnRunning, composer, onFailedAction, answering = null }: ComposerProps) {
+export default function Composer({ sessionId, canFork = false, turnRunning, composer, onFailedAction, answering = null, attachRef }: ComposerProps) {
   const { send, draft, setDraft, sending, stop, interrupting, resume, resuming, resumable } =
     composer
   const connState = useConnState()
@@ -218,6 +222,18 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
   // just opened to read. A phone is the minimal layout, or a touch screen as the main
   // pointer when the person forced the full layout; there the box waits for a tap.
   const { minimal } = useMinimalChrome()
+
+  // The picture and file viewers hand over a picture and its notes here. The words go
+  // after whatever is already in the box, and nothing is sent.
+  useLayoutEffect(() => {
+    if (!attachRef) return
+    attachRef.current = (files, text) => {
+      addFiles(files, false)
+      if (text) setDraft(draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text)
+      if (!minimal && !touchIsMainPointer()) ref.current?.focus()
+    }
+    return () => { attachRef.current = null }
+  })
 
   // `#` and a few words offer records to name; a pick puts the record's id in
   // the box (ComposerReferencePicker.tsx).

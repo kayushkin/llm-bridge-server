@@ -7993,7 +7993,7 @@ dialog.bc-image-viewer {
 .bc-gallery-tile-focused { opacity: 1; border-color: var(--gallery-accent); box-shadow: 0 0 0 2px #acd4ff44; }
 .bc-gallery-tile-focused::after { content: ""; position: absolute; inset: auto 30% 1px; height: 3px; background: white; border-radius: 4px; box-shadow: 0 0 3px black; }
 
-@media (min-width: 1000px) {
+@media (min-width: 1100px) {
   .bc-gallery-controls { padding: 0; }
   .bc-gallery-group {
     position: absolute; top: calc(4px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
@@ -8001,12 +8001,18 @@ dialog.bc-image-viewer {
   }
   .bc-gallery-info { max-width: calc(50% - 172px); margin-right: auto; }
 }
+/* The zoom controls sit in the middle of the bar here, so the buttons beside them have
+   room for their words only on a wide screen. */
+@media (min-width: 1100px) and (max-width: 1499px), (max-width: 560px) {
+  .bc-image-viewer .bc-gallery-bar .bc-gallery-btn span { display: none; }
+}
 @media (max-width: 700px) {
   .bc-file-viewer .bc-gallery-bar { flex-wrap: wrap; }
   .bc-file-viewer .bc-gallery-name { flex-basis: calc(100% - 60px); order: -1; }
   .bc-gallery-spacer { display: none; }
   .bc-gallery-stage-split { flex-direction: column; }
   .bc-image-viewer .bc-gallery-bar { padding: 6px 8px; gap: 0; }
+  .bc-image-viewer .bc-gallery-original { display: none; }
   .bc-gallery-meta span { display: none; }
   .bc-gallery-pane-label { left: 3px; top: 3px; font-size: 12px; padding-inline: 8px; }
   .bc-gallery-controls { gap: 4px; }
@@ -8020,7 +8026,6 @@ dialog.bc-image-viewer {
 @media (max-width: 410px) {
   .bc-gallery-controls { padding-inline: 2px; gap: 0; }
   .bc-gallery-group { padding: 1px; }
-  .bc-image-viewer .bc-gallery-bar .bc-gallery-btn span { display: none; }
 }
 @media (max-width: 375px) {
   .bc-gallery-controls { flex-wrap: wrap; }
@@ -8078,6 +8083,83 @@ dialog.bc-image-viewer {
   padding: 1px 6px; border: 1px solid rgb(255 255 255 / 18%); border-radius: 4px;
   color: #aaa; font-size: 0.8em; white-space: nowrap; cursor: help;
 }
+
+/* The 3D viewer (src/viewerKit), which carries its own styles. */
+.bc-model-viewer { flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; display: flex; flex-direction: column; }
+.bc-model-viewer-body { flex: 1; min-height: 0; }
+.bc-gallery-problem { margin: 0; padding: 8px 16px; background: #57211c; color: #ffe1dc; }
+
+/* ===== The picture editor ===== */
+/* components/chat/ImageMarkupEditor.tsx: crop, draw, number notes. It fills the image
+   viewer, or lies over the file viewer when a 3D viewer sent the picture. */
+.bc-markup-overlay { position: fixed; inset: 0; z-index: 2; display: flex; background: #101114; }
+.bc-gallery.bc-markup-overlay { z-index: 1000; }
+.bc-markup {
+  --gallery-accent: #acd4ff;
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; outline: none;
+  color: #f4f5f7; color-scheme: dark; font: 14px/1.4 system-ui, sans-serif; user-select: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.bc-image-viewer .bc-markup { padding: 0; }
+/* It holds the keys for the tools; a ring round the whole editor says nothing. */
+.bc-image-viewer .bc-markup:focus-visible, .bc-markup-overlay .bc-markup:focus-visible { outline: none; }
+.bc-markup-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 6px 12px; background: #191a1e; }
+.bc-markup-tools, .bc-markup-inks { display: flex; align-items: center; gap: 2px; }
+.bc-markup .bc-gallery-btn {
+  min-width: 40px; height: 40px; padding: 0 9px; border: none; border-radius: 9px; gap: 6px;
+  background: transparent; color: inherit; font: inherit; font-weight: 500;
+}
+.bc-markup .bc-gallery-btn:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
+.bc-markup .bc-gallery-btn[aria-pressed=true] { background: #303e51; color: var(--gallery-accent); }
+.bc-markup :focus-visible { outline: 3px solid var(--gallery-accent); outline-offset: -3px; }
+/* The swatch is small and the button round it is not, so a finger can hit it. */
+.bc-markup-color, .bc-markup-weight {
+  width: 34px; height: 40px; padding: 0; border: none; border-radius: 9px; background: transparent; cursor: pointer;
+  display: inline-grid; place-items: center;
+}
+.bc-markup-color span { width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / 35%); }
+.bc-markup-color[aria-pressed=true] span { width: 22px; height: 22px; box-shadow: 0 0 0 2px #191a1e, 0 0 0 4px var(--gallery-accent); }
+.bc-markup-weight span { width: 20px; border-radius: 6px; background: currentColor; color: #f4f5f7; }
+.bc-markup-weight[aria-pressed=true] { background: #303e51; }
+.bc-markup-weight[aria-pressed=true] span { color: var(--gallery-accent); }
+.bc-markup-body { flex: 1; min-height: 0; display: flex; }
+.bc-markup-stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; display: grid; place-items: center; }
+.bc-markup-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bc-markup-text {
+  position: absolute; margin: 0; padding: 0; border: none; outline: 2px dashed #acd4ff !important; outline-offset: 4px !important;
+  background: rgb(0 0 0 / 25%); font-family: system-ui, sans-serif; font-weight: 700; line-height: 1.25; resize: none; overflow: hidden; white-space: pre;
+}
+.bc-markup-notes { flex: none; width: 310px; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: #191a1e; box-sizing: border-box; }
+.bc-markup-notes-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: -4px; padding: 4px; }
+.bc-markup-notes ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bc-markup-notes li { display: grid; grid-template-columns: 26px 1fr 34px; gap: 6px; align-items: start; }
+.bc-markup-notes li .bc-gallery-btn { min-width: 34px; height: 34px; padding: 0; }
+.bc-markup-number { display: grid; place-items: center; width: 25px; height: 25px; margin-top: 4px; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 700; }
+.bc-markup-number[data-light=true] { color: #111; }
+.bc-markup-notes textarea {
+  width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #3d4048; border-radius: 8px;
+  background: #25272d; color: inherit; font: inherit; resize: vertical; user-select: text;
+}
+.bc-markup-hint { margin: 0; color: #bec1cb; }
+.bc-markup-problem { margin: 0; color: #ffb4a8; overflow-wrap: anywhere; }
+.bc-markup-actions { display: flex; gap: 6px; }
+.bc-markup-actions .bc-gallery-btn { background: #2c2f36; }
+.bc-markup .bc-markup-attach { flex: 1; background: var(--gallery-accent); color: #10202f; font-weight: 650; }
+.bc-markup .bc-markup-attach:hover:not(:disabled) { background: #cbe4ff; }
+@media (max-width: 700px) {
+  .bc-markup-bar { gap: 0 8px; padding: 4px 6px; }
+  .bc-markup-bar > .bc-gallery-btn:first-child span { display: none; }
+  /* Back and the tools fill the first row; colors, widths and undo take the second. */
+  .bc-markup-tools { flex: 1 0 calc(100% - 50px); min-width: 0; justify-content: space-between; gap: 0; overflow-x: auto; scrollbar-width: none; }
+  .bc-markup .bc-gallery-btn { min-width: 36px; padding: 0 7px; }
+  .bc-markup-tools .bc-gallery-btn { flex: none; }
+  .bc-markup-color, .bc-markup-weight { width: 29px; }
+  .bc-markup-body { flex-direction: column; }
+  .bc-markup-notes { width: auto; max-height: 42%; padding: 8px; gap: 7px; }
+  .bc-markup-notes textarea { font-size: 16px; }
+  .bc-markup-message { height: 44px; }
+}
+@media (max-height: 520px) { .bc-markup-notes-scroll { min-height: 60px; } }
 
 /* ===== Composer buttons: icon and word ===== */
 /* Each composer action carries an icon and a word (Composer.tsx). A wide screen

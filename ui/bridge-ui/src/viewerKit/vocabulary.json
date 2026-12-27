@@ -1,0 +1,63 @@
+{
+  "features": {
+    "views": "Buttons for named camera angles. Without views in the description: front, three-quarter, both sides, back, high three-quarter, above, and the head when the rig has one.",
+    "layouts": "How versions are compared: side by side, slide, overlay, outline of one over the other, flicker, difference.",
+    "looks": "Painted, clay, flat color, normals, texture checker, see-through.",
+    "meshLines": "The triangle edges drawn over any look.",
+    "lighting": "The light's angle and strength, and soft or studio light.",
+    "background": "The color behind the model.",
+    "lens": "A flat lens or a perspective one.",
+    "motion": "Animation clips: play, speed, scrub. Shown when a model has clips.",
+    "shapes": "Sliders for blend shapes such as a blink. Shown when a model has them.",
+    "parts": "The list of parts: press the model to find one, hide it, or show it alone.",
+    "bones": "The skeleton drawn over the model. Shown when a model has one.",
+    "cut": "A plane that slices the model open.",
+    "measure": "The distance between two points on the model.",
+    "notes": "Numbered notes pinned to the model, sent with the picture.",
+    "heightRail": "A slider at the edge that moves the view from the feet to the top.",
+    "pad": "On-screen buttons to turn, move and zoom.",
+    "compass": "The small axis ball: press an end to look from there.",
+    "autoTurn": "A slow turntable.",
+    "blindReview": "Shuffles the versions and hides their names until revealed. Shown with two or more versions.",
+    "info": "Triangle, material and texture counts, and the model's size.",
+    "savePicture": "Saves what is on screen as a picture.",
+    "saveModel": "Saves the original GLB."
+  },
+  "looks": [
+    {"value": "painted", "label": "Painted"},
+    {"value": "clay", "label": "Clay"},
+    {"value": "flat", "label": "Flat color"},
+    {"value": "normals", "label": "Normals"},
+    {"value": "checker", "label": "Texture checker"},
+    {"value": "see-through", "label": "See-through"}
+  ],
+  "layouts": [
+    {"value": "side-by-side", "label": "Side by side"},
+    {"value": "slide", "label": "Slide to compare"},
+    {"value": "overlay", "label": "Overlay"},
+    {"value": "outline", "label": "Outline over"},
+    {"value": "flicker", "label": "Flicker"},
+    {"value": "difference", "label": "Differences"}
+  ],
+  "lightings": [
+    {"value": "soft", "label": "Soft"},
+    {"value": "studio", "label": "Studio"}
+  ],
+  "lenses": [
+    {"value": "perspective", "label": "Perspective"},
+    {"value": "flat", "label": "Flat"}
+  ],
+  "views": [
+    {"name": "Front", "yaw": 0, "pitch": 0},
+    {"name": "¾", "yaw": 35, "pitch": 8},
+    {"name": "Left", "yaw": 90, "pitch": 0},
+    {"name": "Right", "yaw": -90, "pitch": 0},
+    {"name": "Back", "yaw": 180, "pitch": 0},
+    {"name": "High ¾", "yaw": 35, "pitch": 42},
+    {"name": "Above", "yaw": 0, "pitch": 75}
+  ],
+  "headViews": [
+    {"name": "Head", "yaw": 0, "pitch": 0},
+    {"name": "Head side", "yaw": 90, "pitch": 0}
+  ]
+}

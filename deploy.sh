@@ -279,6 +279,9 @@ go build -o "$BUILD_DIR/bridge-sessions" ./cmd/bridge-sessions
 # bridge-peer: how an agent sends a connected server a request or a notice,
 # and reads this server's messages to and from connected servers.
 go build -o "$BUILD_DIR/bridge-peer" ./cmd/bridge-peer
+# bridge-viewer: how an agent makes an interactive viewer page from models and
+# drawings. It embeds the page build-ui.sh built above.
+go build -o "$BUILD_DIR/bridge-viewer" ./cmd/bridge-viewer
 # The same commands for sessions on runner machines, one bundle per system
 # (scripts/runner-session-tools.txt), published beside the runner binaries
 # once the service is back, below.
@@ -438,6 +441,9 @@ install -m 755 "$BUILD_DIR/bridge-sessions" "$HOME/bin/bridge-sessions"
 
 echo "==> Installing bridge-peer..."
 install -m 755 "$BUILD_DIR/bridge-peer" "$HOME/bin/bridge-peer"
+
+echo "==> Installing bridge-viewer..."
+install -m 755 "$BUILD_DIR/bridge-viewer" "$HOME/bin/bridge-viewer"
 
 echo "==> Installing the job programs into $PROGRAMS_DIR..."
 # Kept first, so a rollback can put each back. install writes a new file, so a

@@ -8,7 +8,8 @@
 # llm-bridge-session-tools-<os>-<arch>, the name GET /api/runner/binary serves
 # for ?name=session-tools. scripts/runner-session-tools.txt lists what goes in.
 # Every Go command must carry the commit it was built from: once a runner has
-# it, the stamp is the only record of its source.
+# it, the stamp is the only record of its source. Run scripts/build-ui.sh first:
+# bridge-viewer embeds the viewer page that script writes.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
@@ -19,6 +20,11 @@ OUT_DIR="$1"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 LIST="$REPO_DIR/scripts/runner-session-tools.txt"
 TARGETS=("linux amd64" "linux arm64" "darwin amd64" "darwin arm64")
+
+test -s "$REPO_DIR/ui/built/viewer/viewer.html" || {
+  echo "ERROR: ui/built/viewer/viewer.html is missing; run scripts/build-ui.sh first" >&2
+  exit 1
+}
 
 mkdir -p "$OUT_DIR"
 STAGING="$(mktemp -d)"

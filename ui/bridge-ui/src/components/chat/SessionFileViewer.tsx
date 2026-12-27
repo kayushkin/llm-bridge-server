@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useChatContext, type SessionFile, readErrorBody } from '@kayushkin/chat-core'
@@ -9,6 +9,12 @@ import { ImageGalleryViewer } from './ImageGallery'
 import { CopySessionFileLink } from './SessionFileLink'
 import { galleryImageOfSharedFile, TextFileBody } from './SharedFiles'
 import { useRefChipServer } from './refChipServer'
+import { EMPTY_MARKUP } from '../../imageMarkup'
+import { hostMessage, readPageMessage } from '../../viewerKit/hostMessages'
+import type { ViewerHost } from '../../viewerKit'
+import { ModelViewer } from '../ModelViewer'
+import { ImageMarkupEditor } from './ImageMarkupEditor'
+import { useSnapshotToMarkUp } from './useSnapshotToMarkUp'
 
 /** A bookmark must work before the message that shared the file has loaded. */
 export function LinkedSessionFile({ sessionId }: { sessionId: string }) {
@@ -37,13 +43,21 @@ export function LinkedSessionFile({ sessionId }: { sessionId: string }) {
  * **A web page never runs as this site.** The server serves a shared page only as a
  * download, because a page shown from the site's own address would act with the
  * reader's sign-in. So the viewer fetches the bytes itself and hands them to a frame
- * as `srcdoc` with `sandbox="allow-scripts"` and nothing else: the page's scripts run,
+ * as `srcdoc` with `sandbox="allow-scripts allow-downloads"`: the page's scripts run,
  * which is what makes an agent's interactive comparison work, but in an origin of
  * their own. They cannot read this site’s cookies or storage, open a window, submit a form
- * or move the tab. The sandbox does not block all network requests.
+ * or move the tab. They can offer a download, for a viewer's Save buttons. The sandbox
+ * does not block all network requests.
  * `srcdoc` rather than an address, so the page has no address to open outside the
  * frame. A page built from several files shows without the ones beside it; the
  * download has them all only when the agent shared an archive.
+ *
+ * **A page can ask for two things**, by posting a message (`viewerKit/hostMessages.ts`):
+ * to close, and to open the picture editor on a picture of itself. Only the frame's own
+ * messages are read, anything else in them is dropped, and nothing reaches the chat
+ * before the person presses Attach and then Send. Pages made with `bridge-viewer` use this.
+ *
+ * A .glb is data, so it opens in the same 3D viewer right here, with no frame.
  *
  * A PDF holds nothing a browser runs as the site, so it opens in the browser's own
  * reader from the bytes fetched here. A browser with no reader in a frame — most
@@ -82,9 +96,37 @@ type Loaded =
   | { status: 'page'; markup: string }
   | { status: 'text'; text: string }
   | { status: 'pdf'; address: string }
+  | { status: 'model'; bytes: Uint8Array }
   | { status: 'failed'; message: string }
 
-function FileContent({ file, viewKind, downloadHref }: { file: SessionFile; viewKind: SessionFileViewKind | null; downloadHref: string }) {
+function InteractivePage({ name, markup, host }: { name: string; markup: string; host: ViewerHost }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const latestHost = useRef(host)
+  latestHost.current = host
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const page = frame.current?.contentWindow
+      if (!page || event.source !== page) return
+      const message = readPageMessage(event.data)
+      if (!message) return
+      if (message.type === 'close') latestHost.current.close?.()
+      else if (message.type === 'mark-up') latestHost.current.markUp(message.picture, message.name, message.showing)
+      // The frame's origin is opaque, so there is no origin to name.
+      else page.postMessage(hostMessage(), '*')
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
+  return <iframe ref={frame} className="bc-file-viewer-frame" title={name} sandbox="allow-scripts allow-downloads"
+    referrerPolicy="no-referrer" srcDoc={markup} onLoad={() => frame.current?.focus()} />
+}
+
+function FileContent({ file, viewKind, downloadHref, host }: {
+  file: SessionFile
+  viewKind: SessionFileViewKind | null
+  downloadHref: string
+  host: ViewerHost
+}) {
   const { api } = useChatContext()
   const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
   const preview = textPreviewKind(file)
@@ -106,6 +148,11 @@ function FileContent({ file, viewKind, downloadHref }: { file: SessionFile; view
         if (!viewKind) {
           const text = await response.text()
           if (current) setLoaded({ status: 'text', text })
+          return
+        }
+        if (viewKind === 'model') {
+          const bytes = new Uint8Array(await response.arrayBuffer())
+          if (current) setLoaded({ status: 'model', bytes })
           return
         }
         if (viewKind !== 'pdf') {
@@ -142,8 +189,8 @@ function FileContent({ file, viewKind, downloadHref }: { file: SessionFile; view
     case 'loading': return <div className="bc-file-viewer-message bc-delayed-loading-message">Loading {file.filename}…</div>
     case 'failed': return <div className="bc-file-viewer-message bc-file-viewer-error" role="alert">Could not load {file.filename}: {loaded.message}</div>
     case 'text': return <TextFileBody kind={preview!} text={loaded.text} />
-    case 'page': return <iframe className="bc-file-viewer-frame" title={file.filename} sandbox="allow-scripts"
-      referrerPolicy="no-referrer" srcDoc={loaded.markup} />
+    case 'page': return <InteractivePage name={file.filename} markup={loaded.markup} host={host} />
+    case 'model': return <ModelViewer filename={file.filename} bytes={loaded.bytes} host={host} />
     case 'pdf': return <iframe className="bc-file-viewer-frame" title={file.filename} src={loaded.address} />
   }
 }
@@ -157,10 +204,14 @@ function FileDialog({ lookup, fileId, downloadHref, onClose }: {
   const file = lookup.status === 'found' ? lookup.file : null
   const name = file ? file.filename : fileId
   const viewKind = file && sessionFileViewKind(file.media_type, file.filename)
+  const { snapshot, markUp, closeSnapshot } = useSnapshotToMarkUp()
 
   // Escape closes while the keys reach this window. Once the reader clicks into the
-  // frame its keys are the frame's own, and the Close button is the way out.
+  // frame its keys are the frame's own: a bridge-viewer page passes Escape on, and for any
+  // other the Close button is the way out. The 3D viewer uses Escape first to put down a
+  // tool, and the picture editor to go back.
   useEffect(() => {
+    if (snapshot || viewKind === 'model') return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -170,7 +221,7 @@ function FileDialog({ lookup, fileId, downloadHref, onClose }: {
     // Capture, so the chat's own shortcuts underneath never see a key meant here.
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [onClose])
+  }, [onClose, snapshot, viewKind])
 
   // The page under the viewer must not scroll while it is open.
   useEffect(() => {
@@ -205,8 +256,14 @@ function FileDialog({ lookup, fileId, downloadHref, onClose }: {
           Could not open {fileId}: {lookup.message}
         </div>}
         {lookup.status === 'loading' && <div className="bc-file-viewer-message bc-delayed-loading-message">Opening {fileId}…</div>}
-        {file && <FileContent file={file} viewKind={viewKind} downloadHref={downloadHref} />}
+        {file && <FileContent file={file} viewKind={viewKind} downloadHref={downloadHref} host={{ markUp, close: onClose }} />}
       </div>
+      {file && snapshot && (
+        <div className="bc-markup-overlay">
+          <ImageMarkupEditor src={snapshot.src} name={snapshot.name} mediaType="image/png" source={file.file_id} showing={snapshot.showing}
+            initialMarkup={EMPTY_MARKUP} onClose={closeSnapshot} onAttached={onClose} />
+        </div>
+      )}
     </div>,
     document.body,
   )

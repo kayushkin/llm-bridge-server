@@ -10,6 +10,7 @@
 /bridge-agent
 /bridge-sessions
 /bridge-peer
+/bridge-viewer
 /bridge-mcp
 /ask
 /reminder-coordinator
@@ -39,3 +40,4 @@ __pycache__/
 
 # The front end build that scripts/build-ui.sh writes and the ui package embeds.
 /ui/built/app/
+/ui/built/viewer/viewer.html

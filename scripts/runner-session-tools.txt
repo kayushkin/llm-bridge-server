@@ -11,6 +11,7 @@ cmd/bridge-mcp
 cmd/bridge-agent
 cmd/bridge-sessions
 cmd/bridge-peer
+cmd/bridge-viewer
 scripts/bridge-share-file
 scripts/bridge-button
 scripts/bridge-subscribe

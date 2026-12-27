@@ -1,5 +1,6 @@
 import { Outputs } from './Outputs'
 import { LinkedSessionFile } from './SessionFileViewer'
+import { AttachToComposerContext, type AttachToComposer } from './composerInbox'
 import { ChatConversationPane } from '../messages/ChatConversationPane'
 import { OPEN_CONVERSATION_IN_CHAT_EVENT, type OpenConversationInChatDetail } from '../../chatConversationEvents'
 import { Fragment, useCallback, useEffect, useRef, useState, useMemo } from 'react'
@@ -703,6 +704,12 @@ export function ThreadPane({
   // or resume() threw. The Composer calls those; the turns pane's status slot renders
   // the result. Both must read the SAME instance, so it lives here and is passed down.
   const composer = useComposer(id)
+  // The composer fills this in; the viewers inside the panes call it through the context.
+  const attachRef = useRef<AttachToComposer | null>(null)
+  const attachToComposer = useCallback<AttachToComposer>((files, text) => {
+    if (!attachRef.current) throw new Error('This chat has no message box to attach to.')
+    attachRef.current(files, text)
+  }, [])
   // Which failed action `composer.error` describes, for the status slot's phrasing
   // ("couldn't stop — still running: …" vs a bare message). Set by the Composer's
   // handlers — the error string alone cannot say which button it belongs to.
@@ -807,6 +814,10 @@ export function ThreadPane({
     </div>
   )
 
+  // A question asked on the subagent is still answered here: its tray needs the composer
+  // for its text box and its button.
+  const replacedByNotice = summary && isHarnessSubagent(summary) && !composerAnswering ? summary : null
+
   return (
     // `bc-workspace-minimal` is what hides the header, whose job bridge-ui's own top bar
     // has taken over at this width.
@@ -821,6 +832,7 @@ export function ThreadPane({
     // question rather than a defect — nothing is unreachable, because the sheet's "Show
     // full layout" restores the desktop layout in one tap and the re-engage pill brings
     // the user back. Recorded on noteboard `96afb01c`.
+    <AttachToComposerContext.Provider value={replacedByNotice ? null : attachToComposer}>
     <div className={`bc-workspace bc-workspace-focused ${minimal ? 'bc-workspace-minimal' : ''}`}>
       {id && <LinkedSessionFile sessionId={id} />}
       {minimal ? (
@@ -1048,10 +1060,8 @@ export function ThreadPane({
           <button type="button" onClick={() => select(settings.forkedFromSessionId!)}>↖ Back to parent</button>
         </div>
       )}
-      {/* A question asked on the subagent is still answered here: its tray needs the
-          composer for its text box and its button. */}
-      {summary && isHarnessSubagent(summary) && !composerAnswering ? (
-        <SubagentComposerNotice parentSessionId={summary.managerSessionId} onOpenSession={select} />
+      {replacedByNotice ? (
+        <SubagentComposerNotice parentSessionId={replacedByNotice.managerSessionId} onOpenSession={select} />
       ) : (
         <Composer
           sessionId={id}
@@ -1060,9 +1070,11 @@ export function ThreadPane({
           composer={composer}
           onFailedAction={setComposerFailedAction}
           answering={id ? composerAnswering : null}
+          attachRef={attachRef}
         />
       )}
     </div>
+    </AttachToComposerContext.Provider>
   )
 }
 
