@@ -435,6 +435,8 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"POST /sessions/{id}/mode":                                sessionOwnedRoute("id"),
 	"POST /sessions/{id}/compact":                             sessionOwnedRoute("id"),
 	"POST /sessions/{id}/fork":                                sessionOwnedRoute("id"),
+	"GET /sessions/{id}/handoff-options":                      sessionOwnedRoute("id"),
+	"POST /sessions/{id}/handoff":                             sessionOwnedRoute("id"),
 	"POST /sessions/{id}/rename":                              sessionOwnedRoute("id"),
 	"POST /sessions/{id}/config":                              sessionOwnedRoute("id"),
 	"POST /sessions/{id}/mark-done":                           sessionOwnedRoute("id"),

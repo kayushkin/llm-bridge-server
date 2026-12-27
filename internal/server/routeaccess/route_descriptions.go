@@ -139,6 +139,8 @@ var routeDescriptions = map[string]routeDescription{
 	"POST /sessions/{id}/mode":                                {routeGroupOneSession, "Switch between events mode and pty mode"},
 	"POST /sessions/{id}/compact":                             {routeGroupOneSession, "Compact the context"},
 	"POST /sessions/{id}/fork":                                {routeGroupOneSession, "Branch a new session from this one"},
+	"GET /sessions/{id}/handoff-options":                      {routeGroupOneSession, "Every instance this session could be handed off to: why not, load, usage limits"},
+	"POST /sessions/{id}/handoff":                             {routeGroupOneSession, "Move this session to another harness, machine or model, keeping its chat"},
 	"POST /sessions/{id}/rename":                              {routeGroupOneSession, "Set the title"},
 	"POST /sessions/{id}/config":                              {routeGroupOneSession, "Change model, effort, budget or disabled tools"},
 	"POST /sessions/{id}/mark-done":                           {routeGroupOneSession, "Mark done, archive and dismiss open signals, or reopen"},

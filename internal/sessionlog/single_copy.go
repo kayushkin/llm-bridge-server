@@ -385,6 +385,14 @@ func (c *SingleCopy) PreviousUserMessageEventID(sessionID string, beforeEventID 
 	return c.events.PreviousUserMessageEventID(sessionID, beforeEventID)
 }
 
+func (c *SingleCopy) NewestUserMessagesOfSession(sessionID string, beforeEventID int64, limit int) ([]sessionlogstore.SessionUserMessage, error) {
+	return c.events.NewestUserMessagesOfSession(sessionID, beforeEventID, limit)
+}
+
+func (c *SingleCopy) CountToolCallsAfter(sessionID string, afterEventID int64) (int, error) {
+	return c.events.CountToolCallsAfter(sessionID, afterEventID)
+}
+
 func (c *SingleCopy) FirstUserMessage(sessionID string) (string, error) {
 	return c.events.FirstUserMessageText(sessionID)
 }

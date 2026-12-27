@@ -153,19 +153,11 @@ func (s *Service) InjectComputerUse(sess *store.Session, inst *msg.Instance, run
 	if err != nil || !asks {
 		return err
 	}
+	tool, err := computerUseToolFor(sess, inst, runnerComputerUse)
+	if err != nil {
+		return err
+	}
 	machine := inst.Machine
-	switch {
-	case sess.Harness != msg.HarnessClaudeCode:
-		return fmt.Errorf("computer use is offered to Claude Code sessions only; this one runs %s", sess.Harness)
-	case machine == nil || machine.Transport != msg.TransportRunner:
-		return fmt.Errorf("computer use needs a runner machine with a screen; instance %s is not on one", inst.ID)
-	case !machine.ComputerUseAllowed:
-		return fmt.Errorf("computer use is switched off on machine %s (%s); its owner can switch it on with PUT /machines/%s/computer-use", machine.Name, machine.ID, machine.ID)
-	}
-	tool := runnerComputerUse(machine.Name)
-	if tool == nil {
-		return fmt.Errorf("the runner on %s has no computer-use tool to offer (not connected, or it could not install one; its log says why)", machine.Name)
-	}
 	servers, err := mcpServersOfConfig(cfg)
 	if err != nil {
 		return err
@@ -180,6 +172,38 @@ func (s *Service) InjectComputerUse(sess *store.Session, inst *msg.Instance, run
 	}
 	log.Printf("[computer-use] session %s on %s gets %s (%s, version %s)", sess.SessionID, machine.Name, runnerprotocol.ComputerUseMCPServerName, tool.Command, tool.Version)
 	return harnessconfig.Replace(sess, cfg)
+}
+
+// CheckComputerUse says why a session that asks for computer use would not
+// start with it on this instance, and nil when it would or does not ask.
+func (s *Service) CheckComputerUse(sess *store.Session, inst *msg.Instance, runnerComputerUse func(machineName string) *runnerprotocol.ComputerUseTool) error {
+	cfg, err := HarnessConfigMap(sess)
+	if err != nil {
+		return err
+	}
+	asks, err := sessionAsksForComputerUse(cfg)
+	if err != nil || !asks {
+		return err
+	}
+	_, err = computerUseToolFor(sess, inst, runnerComputerUse)
+	return err
+}
+
+func computerUseToolFor(sess *store.Session, inst *msg.Instance, runnerComputerUse func(machineName string) *runnerprotocol.ComputerUseTool) (*runnerprotocol.ComputerUseTool, error) {
+	machine := inst.Machine
+	switch {
+	case sess.Harness != msg.HarnessClaudeCode:
+		return nil, fmt.Errorf("computer use is offered to Claude Code sessions only; this one runs %s", sess.Harness)
+	case machine == nil || machine.Transport != msg.TransportRunner:
+		return nil, fmt.Errorf("computer use needs a runner machine with a screen; instance %s is not on one", inst.ID)
+	case !machine.ComputerUseAllowed:
+		return nil, fmt.Errorf("computer use is switched off on machine %s (%s); its owner can switch it on with PUT /machines/%s/computer-use", machine.Name, machine.ID, machine.ID)
+	}
+	tool := runnerComputerUse(machine.Name)
+	if tool == nil {
+		return nil, fmt.Errorf("the runner on %s has no computer-use tool to offer (not connected, or it could not install one; its log says why)", machine.Name)
+	}
+	return tool, nil
 }
 
 // HandleSetMachineComputerUse is PUT /machines/{id}/computer-use with

@@ -22,6 +22,10 @@
 // unreachable in tests. A message whose content contains "hang" parks the
 // mock in tool_running until it receives SIGINT (the interrupt path), so a
 // test can deterministically catch the session mid-tool.
+//
+// A message "refuse for usage limit <type>" is refused as Claude Code refuses
+// one when a usage limit is reached: a rate_limit event naming the limit (such
+// as seven_day, or seven_day_opus for one model's), then an error.
 package main
 
 import (
@@ -51,6 +55,22 @@ type startParams struct {
 	Resume      bool   `json:"resume"`
 	Fork        string `json:"fork"`
 	Model       string `json:"model"`
+	// SystemPrompt and AppendSystemPrompt are the two keys a prompt is given
+	// under: Codex reads the first and Claude Code the second.
+	SystemPrompt       string `json:"system_prompt"`
+	AppendSystemPrompt string `json:"append_system_prompt"`
+}
+
+// reportedSystemPrompt is what session_info says the prompt is: the mock's
+// own, then whatever it was given, so a test can read what a session was told.
+func (params startParams) reportedSystemPrompt() string {
+	prompt := "mock-harness reference system prompt"
+	for _, given := range []string{params.SystemPrompt, params.AppendSystemPrompt} {
+		if given != "" {
+			prompt += "\n\n" + given
+		}
+	}
+	return prompt
 }
 
 type messageParams struct {
@@ -172,7 +192,7 @@ func main() {
 				BridgeSessionID: sessionID,
 				Timestamp:       time.Now(),
 				Info: &msg.SessionInfo{
-					SystemPrompt: "mock-harness reference system prompt",
+					SystemPrompt: sp.reportedSystemPrompt(),
 					WorkingDir:   "/tmp",
 					Model:        sp.Model, // echoed verbatim: an empty model is reported empty, never invented
 					Tools: []msg.ToolInfo{
@@ -267,6 +287,25 @@ func emitResult(emit func(msg.Event), harnessName, sessionID, userMessage string
 			BridgeSessionID: sessionID,
 			Timestamp:       time.Now(),
 			Error:           &msg.ErrorEvent{Message: "simulated error"},
+		})
+		return
+	}
+
+	if limitType, refused := strings.CutPrefix(userMessage, "refuse for usage limit "); refused {
+		emit(msg.Event{
+			Type:            msg.EventSystem,
+			Harness:         msg.Harness(harnessName),
+			BridgeSessionID: sessionID,
+			Timestamp:       time.Now(),
+			System: &msg.SystemEvent{Subtype: "rate_limit", RateLimitStatus: msg.RateLimitRejected,
+				RateLimitType: strings.TrimSpace(limitType), RateLimitResetsAt: time.Now().Add(3 * time.Hour).Unix()},
+		})
+		emit(msg.Event{
+			Type:            msg.EventError,
+			Harness:         msg.Harness(harnessName),
+			BridgeSessionID: sessionID,
+			Timestamp:       time.Now(),
+			Error:           &msg.ErrorEvent{Code: "EXECUTION_ERROR", Message: "You've hit your limit"},
 		})
 		return
 	}

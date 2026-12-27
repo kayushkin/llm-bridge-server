@@ -36,6 +36,15 @@ func (m *Manager) SyncCodexHistory(ctx context.Context, bridgeID string) (int, e
 	if sess.Harness != msg.HarnessCodex || sess.Origin != msg.OriginDiscovery || sess.HarnessSessionID == "" {
 		return 0, nil
 	}
+	// Its chat also holds what other harnesses said, and its first event here is
+	// not this transcript's.
+	handoffs, err := m.store.SessionHandoffs(bridgeID)
+	if err != nil {
+		return 0, err
+	}
+	if len(handoffs) > 0 {
+		return 0, nil
+	}
 	m.mu.RLock()
 	_, running := m.processes[bridgeID]
 	m.mu.RUnlock()

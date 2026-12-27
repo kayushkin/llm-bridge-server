@@ -92,6 +92,10 @@ func (publisher *Publisher) Observe(sessionID string, status msg.SessionStatus) 
 	if status.State.IsActive() {
 		return
 	}
+	if status.Reason == msg.ReasonHandedOff {
+		// The chat moved to another harness; nothing in it ended just now.
+		return
+	}
 	if seen && previous.Equal(status.ChangedAt) {
 		return
 	}

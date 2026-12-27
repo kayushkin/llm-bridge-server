@@ -45,6 +45,8 @@ func (s *Service) Mount(mux httproutes.Mux, touchingKeepAwake func(http.HandlerF
 	mux.HandleFunc("POST /sessions/{id}/mode", s.HandleSwitchMode)
 	mux.HandleFunc("POST /sessions/{id}/compact", s.HandleCompactSession)
 	mux.HandleFunc("POST /sessions/{id}/fork", s.HandleForkSession)
+	mux.HandleFunc("GET /sessions/{id}/handoff-options", s.HandleSessionHandoffOptions)
+	mux.HandleFunc("POST /sessions/{id}/handoff", touchingKeepAwake(s.HandleHandoffSession))
 	mux.HandleFunc("POST /sessions/{id}/rename", s.HandleRenameSession)
 	mux.HandleFunc("POST /sessions/{id}/config", s.HandleConfigSession)
 	mux.HandleFunc("PUT /sessions/{id}/folder", s.HandleSetSessionFolder)

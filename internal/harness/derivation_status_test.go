@@ -283,3 +283,27 @@ func TestStatus_BackgroundedShellIsARunningTask(t *testing.T) {
 		t.Fatalf("status = %+v; want the backgrounded shell as the one running task", status)
 	}
 }
+
+// Codex reports a used-up subscription only in the turn's error, and Claude
+// Code reports want of credits the same way. Both must read as a rejected
+// limit, or the chat could not offer to carry on elsewhere.
+func TestStatusShowsAUsageRefusalToldOnlyByTheError(t *testing.T) {
+	d := newDerivationState()
+	codexRefusal := &msg.Event{Type: msg.EventError, Harness: msg.HarnessCodex, Error: &msg.ErrorEvent{Code: "SERVER_ERROR"},
+		Raw: []byte(`{"error":{"codexErrorInfo":"usageLimitExceeded"}}`)}
+	got := statusAfter(d, codexRefusal)
+	if got == nil || got.State != msg.SessionError || got.RateLimit == nil || got.RateLimit.Status != msg.RateLimitRejected || got.RateLimit.LimitType != "" {
+		t.Fatalf("after Codex refused the turn: %+v", got)
+	}
+	got = statusAfter(d, &msg.Event{Type: msg.EventResult, Harness: msg.HarnessCodex, Result: &msg.ResultEvent{Text: "done"}})
+	if got == nil || got.RateLimit != nil {
+		t.Fatalf("an answered turn must clear the refusal: %+v", got)
+	}
+
+	d = newDerivationState()
+	statusAfter(d, systemEvent(msg.SystemEvent{Subtype: "rate_limit", RateLimitStatus: msg.RateLimitRejected, RateLimitType: "seven_day_opus", RateLimitResetsAt: 1789686000}))
+	got = statusAfter(d, &msg.Event{Type: msg.EventError, Harness: msg.HarnessClaudeCode, Error: &msg.ErrorEvent{Code: "EXECUTION_ERROR", Message: "You've hit your usage limit"}})
+	if got == nil || got.RateLimit == nil || got.RateLimit.LimitType != "seven_day_opus" || got.RateLimit.ResetsAt != 1789686000 {
+		t.Fatalf("the window the harness named must be kept: %+v", got)
+	}
+}

@@ -201,32 +201,46 @@ func appendAccountInstructions(session *store.Session) error {
 	if err := json.Unmarshal(session.HarnessConfig, &config); err != nil {
 		return err
 	}
-	var instructions, base string
+	var instructions string
 	if err := json.Unmarshal(config["account_instructions"], &instructions); err != nil {
 		return err
 	}
 	if instructions == "" {
 		return fmt.Errorf("empty account instructions")
 	}
-	key := "system_prompt"
-	if session.Harness == msg.HarnessClaudeCode {
-		key = "append_system_prompt"
-	}
-	if raw, ok := config[key]; ok {
-		if err := json.Unmarshal(raw, &base); err != nil {
-			return err
-		}
-	}
-	encoded, err := json.Marshal(base + "\n\n" + instructions)
-	if err != nil {
+	if err := addToInjectedPrompt(config, session.Harness, instructions); err != nil {
 		return err
 	}
 	delete(config, "account_instructions")
-	config[key] = encoded
 	merged, err := json.Marshal(config)
 	if err != nil {
 		return err
 	}
 	session.HarnessConfig = merged
+	return nil
+}
+
+// addToInjectedPrompt puts text after whatever prompt the bridge gives the
+// harness: Claude Code has a prompt of its own and takes an addition to it,
+// every other harness takes the whole of it from the bridge.
+func addToInjectedPrompt(config map[string]json.RawMessage, sessionHarness msg.Harness, text string) error {
+	key := "system_prompt"
+	if sessionHarness == msg.HarnessClaudeCode {
+		key = "append_system_prompt"
+	}
+	var prompt string
+	if raw, set := config[key]; set {
+		if err := json.Unmarshal(raw, &prompt); err != nil {
+			return fmt.Errorf("harness_config.%s is not a string: %w", key, err)
+		}
+	}
+	if prompt != "" {
+		prompt += "\n\n"
+	}
+	encoded, err := json.Marshal(prompt + text)
+	if err != nil {
+		return err
+	}
+	config[key] = encoded
 	return nil
 }

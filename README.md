@@ -110,9 +110,23 @@ A session runs on an enabled *instance* of its harness, so a machine and an inst
 
 The orchestrator places approved patches on local Codex. Each new patch session takes the Codex model from `bridge-prefs.defaults.codex.model`. If the selected machine has no enabled Codex instance, the patch stays approved for another placement. Administrators can still place a patch directly on a different local harness. For other requests the bridge redirects automatic Claude Code placements to Codex on the selected machine.
 
-If Claude Code refuses a new chat's first text message for lack of credits, the bridge retries it once on an eligible Codex instance on the same machine. The chat keeps its ID, principal, directory, permissions and spend ceiling. The new process uses the Codex defaults and its own thread ID. The placement and a system event record the change.
+If Claude Code refuses a new chat's first text message for lack of credits, the bridge hands the chat off to an eligible Codex instance on the same machine, once, and sends the message there. This is the only handoff the server makes by itself.
 
-The bridge checks the provider's credit error and the recorded turn before retrying. A generic rate limit, a tool call or an answer prevents replay. Forks, sessions with agents or bundles, and custom tool restrictions stay on the original harness. A failed retry records the reason and stops.
+The bridge checks the provider's credit error and the recorded turn first. A generic rate limit, a tool call or an answer prevents it. Forks, sessions with agents or bundles, and custom tool restrictions stay on the original harness. A failed handoff records the reason in the chat and stops.
+
+### Hand a session off
+
+A session is one chat, and what runs it can change. `POST /sessions/{id}/handoff` with `instance_id`, `model` or both moves it to another harness or machine, or changes its model where it is. The session keeps its ID, events, spend and links. A new process starts at the next message, told what the chat said before.
+
+```bash
+curl -s localhost:8160/sessions/<id>/handoff-options -H "$H"   # each instance: its model, load, usage limit, and why not
+curl -s -X POST localhost:8160/sessions/<id>/handoff -H "$H" -H 'Content-Type: application/json' \
+  -d '{"instance_id":"<instance>","resend_unanswered_message":true}'
+```
+
+`resend_unanswered_message` sends the last message again when a usage limit held back its answer; without such a message the call is 409 `no_unanswered_message`. A session that is working, waits on a permission, or runs inside its parent's harness is refused with 409, and so is one with a setting the other harness cannot keep, such as an agent, tools switched off by name or an MCP configuration.
+
+Each handoff, model change and fork writes a line in the chat: a `system` event with `run_change`, which says what the session ran on before and after.
 
 ```bash
 H="X-LLM-Bridge-Service-Token: $LLMBRIDGE_SERVICE_TOKEN"
@@ -329,6 +343,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/fork` | Branch a new session from this one | owner |
 | `GET` | `/sessions/{id}/git` | Status and diff of one of them (`?repo=`) | owner |
 | `GET` | `/sessions/{id}/git/repos` | Git repos in the session's directory | owner |
+| `POST` | `/sessions/{id}/handoff` | Move this session to another harness, machine or model, keeping its chat | owner |
+| `GET` | `/sessions/{id}/handoff-options` | Every instance this session could be handed off to: why not, load, usage limits | owner |
 | `GET` | `/sessions/{id}/hooks/pending` | Hooks waiting on a human decision | owner |
 | `POST` | `/sessions/{id}/hooks/{request_id}/resolve` | Allow or deny one | owner |
 | `POST` | `/sessions/{id}/images` | Make images from a prompt and reference images and share them into the session (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |

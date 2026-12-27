@@ -214,3 +214,16 @@ func TestAStopWhoseRootCannotBeReadIsNotHandedOver(t *testing.T) {
 		t.Errorf("publish = %v, handed over %d; want an error and nothing", err, len(feed.handedOver()))
 	}
 }
+
+// Moving a chat to another harness ends no work, so nobody waiting for it is
+// told; the next turn's end is a stop as always.
+func TestAHandoffIsNotAStop(t *testing.T) {
+	feed := &recordingFeed{}
+	publisher := newTestPublisher(t, feed, "chat")
+	publisher.Observe("br_1", status(msg.SessionIdle, msg.ReasonHandedOff, now.Add(-time.Minute)))
+	publisher.Observe("br_1", status(msg.SessionRunning, msg.ReasonTurnStarted, now.Add(-30*time.Second)))
+	publisher.Observe("br_1", status(msg.SessionIdle, msg.ReasonTurnComplete, now))
+	if messages := waitForMessages(t, feed, 1); len(messages) != 1 || messages[0].Reason != "turn_complete" {
+		t.Fatalf("handed over %+v; want only the turn's end", messages)
+	}
+}

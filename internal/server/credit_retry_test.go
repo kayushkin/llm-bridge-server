@@ -67,6 +67,13 @@ func TestCreditRefusalRetriesOnceOnCodexInTheSameChat(t *testing.T) {
 	publish(msg.Event{Type: msg.EventBlock, Raw: json.RawMessage(`{"message":{"model":"<synthetic>"}}`)})
 	refusal := msg.Event{Type: msg.EventError, Harness: msg.HarnessClaudeCode, Error: &msg.ErrorEvent{Code: "EXECUTION_ERROR", Message: "Claude Code error"}, Raw: json.RawMessage(`{"api_error_status":429,"api_error_code":"credits_required","num_turns":1}`)}
 	publish(refusal)
+	deadline := time.Now().Add(10 * time.Second)
+	for !answered(t, srv, id) {
+		if time.Now().After(deadline) {
+			t.Fatal("Codex never answered")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	waitForSessionState(t, st, id, "idle", 10*time.Second)
 	// Late telemetry must not retry the same refusal a second time.
 	srv.sessions.OnTurnEnd(id, &msg.Event{Harness: msg.HarnessClaudeCode, Type: msg.EventError,
@@ -88,6 +95,7 @@ func TestCreditRefusalRetriesOnceOnCodexInTheSameChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	var messages, answers int
+	var report string
 	for _, entry := range events {
 		var ev msg.Event
 		if err := json.Unmarshal(entry.Data, &ev); err != nil {
@@ -95,13 +103,17 @@ func TestCreditRefusalRetriesOnceOnCodexInTheSameChat(t *testing.T) {
 		}
 		if ev.Type == msg.EventUserMessage {
 			messages++
+			report = ev.Result.Text
 		}
-		if ev.Type == msg.EventResult && ev.Result.Text == "Mock response to: "+prompt {
+		if ev.Type == msg.EventResult && ev.Result.Text == "Mock response to: "+report {
 			answers++
 		}
 	}
-	if messages != 1 || answers != 1 {
+	if messages != 2 || answers != 1 {
 		t.Fatalf("messages %d, exact replies %d", messages, answers)
+	}
+	if !strings.HasPrefix(report, `<bridge-report kind="handoff">`) || !strings.Contains(report, prompt) || !strings.Contains(report, "limit without usage credits") {
+		t.Fatalf("the message was sent again as %q", report)
 	}
 }
 
@@ -131,7 +143,7 @@ func TestCreditRefusalWithoutCodexKeepsTheOriginalChat(t *testing.T) {
 				t.Fatal("event stream closed")
 			}
 			ev := stored.Event
-			if ev.System == nil || ev.System.Subtype != "credit_retry_failed" {
+			if ev.System == nil || ev.System.Subtype != msg.SystemSubtypeSessionHandoffFailed {
 				continue
 			}
 			if !strings.Contains(ev.System.Message, "no enabled Codex") {
@@ -146,4 +158,23 @@ func TestCreditRefusalWithoutCodexKeepsTheOriginalChat(t *testing.T) {
 			t.Fatal("no retry failure notice")
 		}
 	}
+}
+
+// answered says whether the session's log holds a result that is no error.
+func answered(t *testing.T, srv *Server, id string) bool {
+	t.Helper()
+	events, err := srv.harness.SessionEvents().ListEventsSinceID(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range events {
+		var event msg.Event
+		if err := json.Unmarshal(entry.Data, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == msg.EventResult && !event.Result.IsError {
+			return true
+		}
+	}
+	return false
 }

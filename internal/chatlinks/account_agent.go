@@ -13,6 +13,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
+	"github.com/kayushkin/llm-bridge-server/internal/usagerefusals"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -141,8 +142,10 @@ func (m *agentMeter) observe(e msg.Event) error {
 	return nil
 }
 
-// Codex can put usageLimitExceeded in a nested RPC error without
-// an HTTP status. Only inspect provider errors, never a tool or chat body.
+// providerRefusedForUsage counts a short rate limit too, unlike
+// usagerefusals.InError: a chat's person waits for the reply, so another
+// provider answers sooner than a second try. Only provider errors are
+// inspected, never a tool or chat body.
 func providerRefusedForUsage(e msg.Event) bool {
 	if e.System != nil && e.System.RateLimitStatus == msg.RateLimitRejected {
 		return true
@@ -150,24 +153,12 @@ func providerRefusedForUsage(e msg.Event) bool {
 	if e.Error == nil {
 		return false
 	}
-	if e.Error.StatusCode == http.StatusTooManyRequests {
+	if e.Error.StatusCode == http.StatusTooManyRequests || strings.Contains(usagerefusals.ErrorWords(&e), "rate limit exceeded") {
 		return true
 	}
-	var detail struct {
-		Error struct {
-			Info    string `json:"codexErrorInfo"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	message := e.Error.Message
-	if len(e.Raw) > 0 && json.Unmarshal(e.Raw, &detail) == nil {
-		if detail.Error.Info == "usageLimitExceeded" {
-			return true
-		}
-		message += " " + detail.Error.Message
-	}
-	description := strings.ToLower(message)
-	return strings.Contains(description, "hit your usage limit") || strings.Contains(description, "usage limit exceeded") || strings.Contains(description, "rate limit exceeded")
+	e.Type = msg.EventError
+	_, refused := usagerefusals.InError(&e)
+	return refused
 }
 
 func (m *agentMeter) wait(ctx context.Context, events <-chan harness.StoredEvent) (msg.OneShotResponse, error) {

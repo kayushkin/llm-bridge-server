@@ -183,7 +183,18 @@ func DisplayNameForDiscoveredSession(prompt, project string) string {
 // under logPrefix. Every path that sees a session on disk calls it — startup
 // discovery, GET /sessions/discover and the external activity watcher — so a
 // row written before the wrapper reported these converges on the next pass.
+//
+// A conversation the session left at a handoff says nothing about the session
+// now: its folder may be on another machine.
 func (s *Service) FillOrRepairDiscoveredSessionMetadata(logPrefix, bridgeID string, ds msg.StoredSession) bool {
+	left, err := s.sessionLeftConversation(bridgeID, ds.HarnessSessionID)
+	if err != nil {
+		log.Printf("%s ERROR fill %s (%s %s): %v", logPrefix, bridgeID, ds.Harness, ds.HarnessSessionID, err)
+		return false
+	}
+	if left {
+		return false
+	}
 	changed, err := s.Store.FillOrRepairDiscoveredSessionMetadata(bridgeID, DisplayNameForDiscoveredSession(ds.Prompt, ds.Project), ds.Project)
 	if err != nil {
 		log.Printf("%s ERROR fill %s (%s %s): %v", logPrefix, bridgeID, ds.Harness, ds.HarnessSessionID, err)
@@ -1488,7 +1499,10 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 		Harness:     parent.Harness,
 		InstanceID:  parent.InstanceID,
 		State:       string(msg.SessionIdle),
-		AgentID:     parent.AgentID,
+		// The fork copies the parent's harness conversation, which Claude Code
+		// finds by the folder it ran in.
+		WorkingDir: parent.WorkingDir,
+		AgentID:    parent.AgentID,
 		// A fork runs as whoever the parent runs as, with the parent's bundle
 		// and card: otherwise forking would be how a principal's session sheds
 		// its owner (becoming invisible to them and ungated by their grants),
@@ -1525,6 +1539,12 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.CreateSession(forked); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+
+	if err := s.noteFork(parent, forked); err != nil {
+		// The fork exists and answers the request; only the parent's line
+		// that points at it is missing.
+		log.Printf("[session] ERROR %v", err)
 	}
 
 	if _, err := s.StartOnInstance(context.Background(), forked, inst); err != nil {
@@ -1624,6 +1644,11 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 	// A model named here is resolved THROUGH the registry before anything
 	// else happens — a role name becomes its id, an unknown id is a 400 — so
 	// neither branch below can forward or persist a model nothing can run.
+	previousModel, err := modelOfSession(sess)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	var selection *msg.ModelSelection
 	if req.Model != "" {
 		resolved, err := s.selectionFromRequested(req.Model, msg.ModelSelectedBySession)
@@ -1661,14 +1686,17 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.Harness.Get(bridgeID) != nil {
-		params, _ := json.Marshal(req)
-		if err := s.Harness.SendCommand(bridgeID, "config:"+string(params)); err != nil {
+		if err := s.sendConfigToHarness(bridgeID, req); err != nil {
 			// A CONFLICT, not a server fault: the caller asked a session to change
 			// something it is not in a state to change. 500 said the server broke, which
 			// sent every reader of this endpoint looking in the wrong place.
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
+	}
+	if err := s.noteModelChange(sess, previousModel); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	httpjson.WriteJSON(w, sess)

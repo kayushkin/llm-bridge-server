@@ -90,3 +90,29 @@ func TestCodexHistorySyncRestartAndLiveFanout(t *testing.T) {
 		t.Fatalf("durable records: %d %v", len(rows), err)
 	}
 }
+
+// The chat holds what other harnesses said too, so a transcript replayed into
+// it would say things twice. The stand-in wrapper has nothing to answer with,
+// so a sync that asked it would fail.
+func TestCodexHistorySyncSkipsAChatThatWasHandedOff(t *testing.T) {
+	m := newTestManager(t)
+	previous := &store.Session{SessionID: "br_moved", Harness: msg.HarnessClaudeCode, InstanceID: "inst_a", HarnessSessionID: "left", Origin: msg.OriginDiscovery}
+	if err := m.store.CreateSession(previous); err != nil {
+		t.Fatal(err)
+	}
+	next := *previous
+	next.Harness, next.InstanceID, next.HarnessSessionID = msg.HarnessCodex, "inst_b", ""
+	if _, err := m.store.HandOffSession(previous, &next,
+		msg.SessionPlacement{SessionID: "br_moved", InstanceID: "inst_b", Needs: []msg.PlacementNeed{}, Candidates: []msg.PlacementCandidate{}, DecidedBy: msg.PlacementDecidedByCaller},
+		store.SessionHandoffRecord{SessionHandoff: msg.SessionHandoff{SessionID: "br_moved", Cause: msg.SessionHandoffRequested,
+			From: msg.SessionRunsOn{Harness: msg.HarnessClaudeCode, InstanceID: "inst_a"}, To: msg.SessionRunsOn{Harness: msg.HarnessCodex, InstanceID: "inst_b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.SetHarnessSessionID("br_moved", "native"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if n, err := m.SyncCodexHistory(context.Background(), "br_moved"); err != nil || n != 0 {
+		t.Fatalf("synced %d: %v", n, err)
+	}
+}

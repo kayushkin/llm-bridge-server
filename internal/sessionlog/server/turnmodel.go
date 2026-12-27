@@ -123,6 +123,11 @@ type Entry struct {
 	SubagentSessionID string `json:"subagentSessionId,omitempty"`
 	LastToolName      string `json:"lastToolName,omitempty"`
 
+	// RunChange is SystemEvent.RunChange: what the session ran on before and
+	// after, on the subtypes that say it was handed off, that its model changed
+	// or that it was forked.
+	RunChange *msg.SessionRunChange `json:"runChange,omitempty"`
+
 	// HarnessParentID says this entry is a subagent's own work rather than this
 	// session's — Event.HarnessParentID, present on any event type. A view of
 	// what THIS session did must leave those out.
@@ -290,10 +295,13 @@ func eventSource(ev *msg.Event) string {
 // to bookkeeping. Kept consistent with the live tail: the settled path surfaces the
 // same known progress subtypes the tail does. subagent_completed is progress, never
 // an error. conversation_restored is the server's note that it put back a
-// conversation the harness had lost from disk.
+// conversation the harness had lost from disk. The session_… ones say that what
+// the session runs on changed, or that a fork split off (msg.SessionRunChange).
 func isVisibleSystemSubtype(subtype string) bool {
 	switch subtype {
-	case "compact_boundary", "subagent_completed", msg.SystemSubtypeConversationRestored:
+	case "compact_boundary", "subagent_completed", msg.SystemSubtypeConversationRestored,
+		msg.SystemSubtypeSessionHandedOff, msg.SystemSubtypeSessionModelChanged,
+		msg.SystemSubtypeSessionForked, msg.SystemSubtypeSessionHandoffFailed:
 		return true
 	default:
 		return false
@@ -618,6 +626,7 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 			e.SubagentType = ev.System.SubagentType
 			e.SubagentSessionID = ev.System.SubagentSessionID
 			e.LastToolName = ev.System.LastToolName
+			e.RunChange = ev.System.RunChange
 		}
 		if ev.Type == msg.EventBlock && ev.Block != nil && ev.Block.Block != nil && ev.Block.Block.Text != nil {
 			textBlockIDs[id] = true

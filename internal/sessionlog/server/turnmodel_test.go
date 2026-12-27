@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1042,5 +1043,30 @@ func TestBuildTurnModel_ConversationRestored_Visible(t *testing.T) {
 	}
 	if restored.Text != "Restored from its archive." {
 		t.Errorf("system message text = %q", restored.Text)
+	}
+}
+
+// What the session runs on, and what it ran on before, stay in the chat after a
+// reload, with the records the line is drawn from.
+func TestBuildTurnModel_RunChanges_Visible(t *testing.T) {
+	base := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	claude := msg.SessionRunsOn{Harness: msg.HarnessClaudeCode, InstanceID: "inst_a", MachineID: "m_a", MachineName: "laptop", Model: "model-a"}
+	codex := msg.SessionRunsOn{Harness: msg.HarnessCodex, InstanceID: "inst_b", MachineID: "m_b", MachineName: "desktop", Model: "model-b"}
+	changes := map[string]*msg.SessionRunChange{
+		msg.SystemSubtypeSessionHandedOff:     {From: claude, To: codex, HandoffID: "session_handoff_000001", Cause: msg.SessionHandoffUsageLimit},
+		msg.SystemSubtypeSessionModelChanged:  {From: claude, To: claude},
+		msg.SystemSubtypeSessionForked:        {From: claude, To: claude, ForkedSessionID: "br_2"},
+		msg.SystemSubtypeSessionHandoffFailed: nil,
+	}
+	for subtype, change := range changes {
+		m := buildTurnModel("s", []store.EventRow{mkRow(t, 1, msg.Event{Type: msg.EventSystem, Timestamp: base,
+			System: &msg.SystemEvent{Subtype: subtype, Message: "It moved.", RunChange: change}})}, false)
+		entry := m.Entries["e_1"]
+		if entry.Kind != "system" || entry.Duplicate || !entry.Primary || entry.Subtype != subtype || entry.Text != "It moved." {
+			t.Errorf("%s should be visible with its message, got %+v", subtype, entry)
+		}
+		if !reflect.DeepEqual(entry.RunChange, change) {
+			t.Errorf("%s carries %+v, want %+v", subtype, entry.RunChange, change)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -1334,6 +1335,16 @@ func (s *Store) LinkDiscoveredSessionParent(bridgeID, parentHarnessSessionID str
 	}
 
 	parent, err := s.GetSessionByHarnessSessionID(parentHarnessSessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A chat that was handed off since still started this subagent.
+		leftBy, left, leftErr := s.SessionThatLeftHarnessSession(parentHarnessSessionID)
+		if leftErr != nil {
+			return false, leftErr
+		}
+		if left {
+			parent, err = s.GetSession(leftBy)
+		}
+	}
 	if err == sql.ErrNoRows || (err == nil && parent == nil) {
 		// The parent is not (yet) known. Not an error: cold import has no
 		// ordering guarantee, and the next pass will find it.
@@ -1484,6 +1495,17 @@ func (s *Store) UpsertDiscoveredSessionOwnedBy(harnessSessionID, bridgeSessionID
 	}
 	if err != sql.ErrNoRows {
 		return "", false, err
+	}
+
+	// A harness conversation a handoff left behind is still that chat's, and
+	// the chat already shows what was said in it. Its row holds the harness
+	// session it runs on now, so the lookup above cannot find it.
+	leftBy, left, err := s.SessionThatLeftHarnessSession(harnessSessionID)
+	if err != nil {
+		return "", false, err
+	}
+	if left {
+		return leftBy, false, nil
 	}
 
 	// Insert new discovered session with state "idle". session_id mirrors

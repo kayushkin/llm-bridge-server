@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
+
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // The reads project-store's recorder of a person's responses makes: every
@@ -117,4 +120,108 @@ func (s *Store) PreviousUserMessageEventID(sessionID string, beforeEventID int64
 		}
 	}
 	return 0, rows.Err()
+}
+
+// SessionUserMessage is one message a session was sent.
+type SessionUserMessage struct {
+	EventID    int64
+	RecordedAt time.Time
+	// SenderPrincipalID is the principal the server stamped as the sender; ""
+	// when it stamped none.
+	SenderPrincipalID string
+	ClientRequestID   string
+	// Text and Blocks are the message as it was sent: one of the two.
+	Text   string
+	Blocks []msg.ContentBlock
+}
+
+type sentUserMessageBody struct {
+	SenderPrincipalID string `json:"sender_principal_id"`
+	ClientRequestID   string `json:"client_request_id"`
+	Extensions        struct {
+		Source string `json:"source"`
+	} `json:"extensions"`
+	Result struct {
+		Text   string             `json:"text"`
+		Blocks []msg.ContentBlock `json:"blocks"`
+	} `json:"result"`
+}
+
+// NewestUserMessagesOfSession is the session's last user messages before the
+// event beforeEventID (0 for no end), at most limit of them, oldest first. A
+// harness's own copy of a message the bridge recorded is left out; one with no
+// such message beside it, as in a conversation run in a terminal, is kept.
+//
+// Each body is decoded here, not by Postgres, whose JSON operators refuse a
+// body holding \u0000.
+func (s *Store) NewestUserMessagesOfSession(sessionID string, beforeEventID int64, limit int) ([]SessionUserMessage, error) {
+	query := `SELECT id, created_at, data::text FROM events WHERE session_id = $1 AND type = 'user_message'`
+	arguments := []any{sessionID}
+	if beforeEventID > 0 {
+		query += ` AND id < $2`
+		arguments = append(arguments, beforeEventID)
+	}
+	rows, err := s.reader.Query(query+` ORDER BY id DESC`, arguments...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type candidate struct {
+		message   SessionUserMessage
+		isCopy    bool
+		leftOut   bool
+		wasPaired bool
+	}
+	var newestFirst []*candidate
+	kept := 0
+	// One message can have a copy, so twice the limit holds limit messages.
+	for rows.Next() && len(newestFirst) < 2*limit {
+		found := &candidate{}
+		var body string
+		if err := rows.Scan(&found.message.EventID, &found.message.RecordedAt, &body); err != nil {
+			return nil, err
+		}
+		var decoded sentUserMessageBody
+		if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+			return nil, fmt.Errorf("user_message event %d of session %s: %w", found.message.EventID, sessionID, err)
+		}
+		found.message.SenderPrincipalID = decoded.SenderPrincipalID
+		found.message.ClientRequestID = decoded.ClientRequestID
+		found.message.Text = decoded.Result.Text
+		found.message.Blocks = decoded.Result.Blocks
+		found.isCopy = decoded.Extensions.Source != ""
+		newestFirst = append(newestFirst, found)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, copied := range newestFirst {
+		if !copied.isCopy {
+			continue
+		}
+		for _, original := range newestFirst {
+			if !original.isCopy && !original.wasPaired && original.message.Text == copied.message.Text {
+				original.wasPaired, copied.leftOut = true, true
+				break
+			}
+		}
+	}
+	var messages []SessionUserMessage
+	for _, found := range newestFirst {
+		if found.leftOut || kept == limit {
+			continue
+		}
+		messages = append(messages, found.message)
+		kept++
+	}
+	slices.Reverse(messages)
+	return messages, nil
+}
+
+// CountToolCallsAfter is how many tool calls the session recorded after the
+// event afterEventID.
+func (s *Store) CountToolCallsAfter(sessionID string, afterEventID int64) (int, error) {
+	var count int
+	err := s.reader.QueryRow(`SELECT COUNT(*) FROM events WHERE session_id = $1 AND type = 'tool_call' AND id > $2`, sessionID, afterEventID).Scan(&count)
+	return count, err
 }

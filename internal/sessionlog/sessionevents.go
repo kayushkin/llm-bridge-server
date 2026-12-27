@@ -81,6 +81,13 @@ type Reads interface {
 	// PreviousUserMessageEventID is the session's last user message before
 	// an event that is not a harness's echo, 0 for none.
 	PreviousUserMessageEventID(sessionID string, beforeEventID int64) (int64, error)
+	// NewestUserMessagesOfSession is the session's last user messages before
+	// an event (0 for no end), at most limit, oldest first, without a
+	// harness's copies of them.
+	NewestUserMessagesOfSession(sessionID string, beforeEventID int64, limit int) ([]sessionlogstore.SessionUserMessage, error)
+	// CountToolCallsAfter is how many tool calls the session made after an
+	// event.
+	CountToolCallsAfter(sessionID string, afterEventID int64) (int, error)
 }
 
 // Store is both.

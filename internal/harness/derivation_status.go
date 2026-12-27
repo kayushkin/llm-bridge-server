@@ -3,6 +3,7 @@ package harness
 import (
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/usagerefusals"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -122,6 +123,27 @@ func (d *derivationState) foldStatus(ev *msg.Event) {
 		if ev.System != nil {
 			d.foldSystemStatus(ev)
 		}
+
+	case msg.EventError, msg.EventResult:
+		d.foldUsageRefusal(ev)
+	}
+}
+
+// foldUsageRefusal records a usage limit that only the turn's error tells of:
+// Codex sends no rate_limit event, and Claude Code sends none for want of
+// credits. A limit a rate_limit event already named is kept, since it says
+// which window it is and when it resets. A turn that ends without an error was
+// answered, so the refusal no longer holds. Caller holds d.mu.
+func (d *derivationState) foldUsageRefusal(ev *msg.Event) {
+	alreadyRejected := d.rateLimit != nil && d.rateLimit.Status == msg.RateLimitRejected
+	if limit, refused := usagerefusals.InError(ev); refused {
+		if !alreadyRejected {
+			d.rateLimit = &limit
+		}
+		return
+	}
+	if alreadyRejected && ev.Type == msg.EventResult && ev.Result != nil && !ev.Result.IsError {
+		d.rateLimit = nil
 	}
 }
 

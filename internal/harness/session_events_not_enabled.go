@@ -89,6 +89,14 @@ func (sessionEventsNotEnabled) PreviousUserMessageEventID(string, int64) (int64,
 	return 0, ErrSessionEventLogNotEnabled
 }
 
+func (sessionEventsNotEnabled) NewestUserMessagesOfSession(string, int64, int) ([]sessionlogstore.SessionUserMessage, error) {
+	return nil, ErrSessionEventLogNotEnabled
+}
+
+func (sessionEventsNotEnabled) CountToolCallsAfter(string, int64) (int, error) {
+	return 0, ErrSessionEventLogNotEnabled
+}
+
 func (sessionEventsNotEnabled) FirstUserMessage(string) (string, error) {
 	return "", ErrSessionEventLogNotEnabled
 }
