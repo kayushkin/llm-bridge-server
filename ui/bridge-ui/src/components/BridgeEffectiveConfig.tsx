@@ -1,3 +1,4 @@
+import { readableErrorBody } from '@kayushkin/chat-core'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { EffectiveConfig, EffectiveSetting } from '@kayushkin/llm-bridge-types'
@@ -46,7 +47,7 @@ export function BridgeEffectiveConfig() {
       if (canceled) return
       if (!res.ok) {
         // The server's refusal, verbatim: it names what is missing.
-        setError(`HTTP ${res.status}: ${text}`)
+        setError(`HTTP ${res.status}: ${readableErrorBody(text)}`)
         setResult(null)
         return
       }

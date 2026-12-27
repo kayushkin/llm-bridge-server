@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useState } from 'react'
 import { useBridgeConfig } from '../../context'
 import type { GitRepo } from '../GitPanel'
@@ -62,7 +63,7 @@ export function useGitRepos(
     setError(null)
     bridgeFetch(`${basePath}/sessions/${sessionId}/git/repos`)
       .then(async response => {
-        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+        if (!response.ok) throw new Error(`${response.status} ${await readErrorBody(response)}`)
         return (await response.json()) as { repos?: GitRepo[] }
       })
       .then(body => {

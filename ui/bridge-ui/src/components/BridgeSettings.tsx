@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useBridgeConfig } from '../context'
 import { useBridgePrefs } from '../useBridgePrefs'
@@ -289,7 +290,7 @@ function PermissionsModeSection({ apiFetch, basePath, prefs, loaded, refreshPref
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: next }),
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`)
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await readErrorBody(res)}`)
       // This endpoint writes the same record `useBridgePrefs` holds, so the
       // shared copy is stale until it is read again.
       await refreshPrefs()

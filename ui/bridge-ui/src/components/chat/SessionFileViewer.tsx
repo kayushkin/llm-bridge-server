@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { useChatContext, type SessionFile } from '@kayushkin/chat-core'
+import { useChatContext, type SessionFile, readErrorBody } from '@kayushkin/chat-core'
 import { formatBytes } from '../../toolPayloadPreview'
 import { linkedFileId, sessionFileViewKind, sessionFileKind, type SessionFileViewKind } from '../../sessionFileReferences'
 import { textPreviewKind } from '../../sessionFileAttachments'
@@ -99,7 +99,7 @@ function FileContent({ file, viewKind, downloadHref }: { file: SessionFile; view
       try {
         const response = await api.fetchFor()(downloadHref, { signal: controller.signal })
         if (!response.ok) {
-          const detail = await response.text()
+          const detail = await readErrorBody(response)
           if (current) setLoaded({ status: 'failed', message: `${response.status} ${response.statusText} ${detail}`.trim() })
           return
         }

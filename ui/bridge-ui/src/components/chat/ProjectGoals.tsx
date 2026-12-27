@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent, JSX } from 'react'
 import type { GoalRun, GoalRunPersistence, GoalRunView } from '@kayushkin/llm-bridge-types'
@@ -31,7 +32,7 @@ import projectStyles from './ProjectsView.module.css'
 
 async function readJSON<T>(response: Response, what: string): Promise<T> {
   if (!response.ok) {
-    const body = (await response.text()).trim()
+    const body = await readErrorBody(response)
     throw new Error(`${what}: ${response.status}${body ? ` — ${body}` : ''}`)
   }
   return (await response.json()) as T

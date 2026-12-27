@@ -6,6 +6,7 @@
 // page asks first, and a try that got no answer is only ever retried with its
 // own key, never started afresh.
 
+import { readableErrorBody } from '@kayushkin/chat-core'
 import { formatLocalDateTime, formatSpan, type ResetCredit, type ResetCredits } from './subscriptionLimits'
 
 /** One try to use a reset credit, as usage-store records it. `outcome` is the
@@ -119,7 +120,8 @@ export function resetCreditRefusalText(status: number, bodyText: string): string
       }
     }
   } catch { /* not JSON: show it as it came */ }
-  return `The server answered ${status}${bodyText.trim() ? `: ${bodyText.trim()}` : '.'}`
+  const words = readableErrorBody(bodyText)
+  return `The server answered ${status}${words ? `: ${words}` : '.'}`
 }
 
 /** The try a 502 carries beside its error, so the page can offer its retry. */

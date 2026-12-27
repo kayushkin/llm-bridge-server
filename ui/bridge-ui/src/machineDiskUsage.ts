@@ -5,6 +5,7 @@
 // The pure rules the panel draws from; `components/machines/MachineDiskUsage.tsx`
 // fetches and draws.
 
+import { readableErrorBody } from '@kayushkin/chat-core'
 import type {
   DiskUsageDeletion,
   DiskUsageDeletionCheck,
@@ -167,7 +168,7 @@ export function diskUsageErrorText(status: number, body: string, verb: string): 
     } catch {
       // Not JSON; the raw text is the message.
     }
-    return body.trim()
+    return readableErrorBody(body)
   }
   return `${verb}: HTTP ${status}`
 }

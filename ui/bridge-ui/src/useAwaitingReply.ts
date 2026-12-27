@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useMemo } from 'react'
 import type { AwaitingReplySettings, Overview, WaitingConversation } from '@kayushkin/multichat-types'
 import { useBridgeConfig } from './context'
@@ -17,7 +18,7 @@ async function loadOverview(fetchFn: FetchFn, url: string): Promise<LoadResult<O
     return { ok: false, error: `GET ${AWAITING_REPLY_PATH}: ${err instanceof Error ? err.message : String(err)}`, failure: 'unreachable' }
   }
   try {
-    if (!res.ok) return { ok: false, error: `GET ${AWAITING_REPLY_PATH} → ${res.status}: ${(await res.text()).trim()}`, failure: failureOfResponse(res) }
+    if (!res.ok) return { ok: false, error: `GET ${AWAITING_REPLY_PATH} → ${res.status}: ${await readErrorBody(res)}`, failure: failureOfResponse(res) }
     return { ok: true, value: await res.json() as Overview }
   } catch (err) {
     return { ok: false, error: `GET ${AWAITING_REPLY_PATH}: ${err instanceof Error ? err.message : String(err)}`, failure: 'refused' }
@@ -50,7 +51,7 @@ export function useAwaitingReply() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
-      if (!res.ok) return { ok: false, error: `${method} ${path} → ${res.status}: ${(await res.text()).trim()}` }
+      if (!res.ok) return { ok: false, error: `${method} ${path} → ${res.status}: ${await readErrorBody(res)}` }
       const value: unknown = await res.json()
       await poll.refresh()
       return { ok: true, value }

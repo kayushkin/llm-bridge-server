@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback } from 'react'
 import { useBridgeConfig } from '../../context'
 import { ROOM_SHORT_NAMES_PATH, roomShortNamePath, shortNameRefusal, shortNameResolvePath } from '../../messageShortNames'
@@ -15,7 +16,7 @@ export function useRoomShortNames() {
   /** Every room's current name. */
   const listRoomNames = useCallback(async (): Promise<ShortName[]> => {
     const res = await apiFetch(`${multichatBasePath}${ROOM_SHORT_NAMES_PATH}`)
-    if (!res.ok) throw new Error(`GET ${ROOM_SHORT_NAMES_PATH} → ${shortNameRefusal(res.status, await res.text())}`)
+    if (!res.ok) throw new Error(`GET ${ROOM_SHORT_NAMES_PATH} → ${shortNameRefusal(res.status, await readErrorBody(res))}`)
     return await res.json() as ShortName[] | null ?? []
   }, [apiFetch, multichatBasePath])
 
@@ -24,7 +25,7 @@ export function useRoomShortNames() {
     const path = shortNameResolvePath(shortPath)
     const res = await apiFetch(`${multichatBasePath}${path}`)
     if (res.status === 404) return { kind: 'missing' }
-    if (!res.ok) throw new Error(`GET ${path} → ${shortNameRefusal(res.status, await res.text())}`)
+    if (!res.ok) throw new Error(`GET ${path} → ${shortNameRefusal(res.status, await readErrorBody(res))}`)
     return { kind: 'found', resolution: await res.json() as ShortNameResolution }
   }, [apiFetch, multichatBasePath])
 
@@ -34,7 +35,7 @@ export function useRoomShortNames() {
       const res = await apiFetch(`${multichatBasePath}${roomShortNamePath(roomID)}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: typed }),
       })
-      if (!res.ok) return { ok: false, error: shortNameRefusal(res.status, await res.text()) }
+      if (!res.ok) return { ok: false, error: shortNameRefusal(res.status, await readErrorBody(res)) }
       return { ok: true, name: await res.json() as ShortName }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }

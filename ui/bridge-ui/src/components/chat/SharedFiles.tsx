@@ -1,7 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useChatContext, type ApiClient, type SessionFile, type ToolResultImage } from '@kayushkin/chat-core'
+import { useChatContext, type ApiClient, type SessionFile, type ToolResultImage, readErrorBody } from '@kayushkin/chat-core'
 import { formatBytes } from '../../toolPayloadPreview'
 import { mayDrawAsImage, mayPlayAsVideo, textPreviewKind, type TextPreviewKind } from '../../sessionFileAttachments'
 import { toolImageGalleryKey, useOpenImage, type GalleryImage } from './ImageGallery'
@@ -165,7 +165,7 @@ function TextFilePreview({ file, kind }: { file: SessionFile; kind: TextPreviewK
     try {
       const response = await api.fetchFor()(api.sessionFileContentUrl(file.session_id, file.file_id))
       if (!response.ok) {
-        const detail = await response.text()
+        const detail = await readErrorBody(response)
         setState({ status: 'failed', message: `${response.status} ${response.statusText} ${detail}`.trim() })
         return
       }

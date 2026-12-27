@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import type { FetchFn } from './types'
 import type { GrantRequest as CreateGrantRequest, Grant, RelationDefinition as GrantRelation } from '@kayushkin/grant-store-types'
 
@@ -17,7 +18,7 @@ export type GrantResourceType = Grant['resource_type']
 export type GrantStoreResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 export async function grantStoreErrorText(res: Response, verb: string): Promise<string> {
-  const text = await res.text().catch(() => '')
+  const text = await readErrorBody(res).catch(() => '')
   if (text) {
     try {
       const parsed = JSON.parse(text) as { error?: unknown }

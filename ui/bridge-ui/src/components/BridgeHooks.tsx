@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Hook, HookOptions, HookScope } from '@kayushkin/llm-bridge-types'
 import { useBridgeConfig } from '../context'
@@ -21,8 +22,8 @@ export function BridgeHooks() {
   const reload = useCallback(async () => {
     try {
       const [hooksRes, optionsRes] = await Promise.all([apiFetch(`${basePath}/hooks`), apiFetch(`${basePath}/hook-options`)])
-      if (!hooksRes.ok) throw new Error(`GET /hooks → ${hooksRes.status}: ${await hooksRes.text()}`)
-      if (!optionsRes.ok) throw new Error(`GET /hook-options → ${optionsRes.status}: ${await optionsRes.text()}`)
+      if (!hooksRes.ok) throw new Error(`GET /hooks → ${hooksRes.status}: ${await readErrorBody(hooksRes)}`)
+      if (!optionsRes.ok) throw new Error(`GET /hook-options → ${optionsRes.status}: ${await readErrorBody(optionsRes)}`)
       setHooks(await hooksRes.json() as Hook[])
       setOptions(await optionsRes.json() as HookOptions)
       setLoadError(null)
@@ -40,7 +41,7 @@ export function BridgeHooks() {
         headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
       })
-      if (!res.ok) return `${method} ${path} → ${res.status}: ${(await res.text()).trim()}`
+      if (!res.ok) return `${method} ${path} → ${res.status}: ${await readErrorBody(res)}`
       await reload()
       return null
     } catch (err) {

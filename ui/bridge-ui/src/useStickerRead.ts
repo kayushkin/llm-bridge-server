@@ -3,6 +3,7 @@
 // A chip's panel body mounts only when it is pinned, so the read is made then,
 // not for every chip in a reply. A failed read says why.
 
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useEffect, useState } from 'react'
 import { useBridgeConfig } from './context'
 
@@ -25,7 +26,7 @@ export function useStickerRead<T>(path: string): StickerRead<T> {
     let live = true
     fetchFn(path)
       .then(async (response) => {
-        if (!response.ok) throw new Error(`GET ${path} answered ${response.status}: ${(await response.text()).trim()}`)
+        if (!response.ok) throw new Error(`GET ${path} answered ${response.status}: ${await readErrorBody(response)}`)
         return (await response.json()) as T
       })
       .then(

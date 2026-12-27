@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import type { FetchFn } from './types'
 import type { Availability, AvailabilityAnswer, GroupMembership, Principal, Principal as PrincipalDetail, TimeOff } from '@kayushkin/principal-store-types'
 
@@ -26,7 +27,7 @@ import type { PrincipalKindFilter } from './usePrincipals'
 export type PrincipalStoreResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 export async function principalStoreErrorText(res: Response, verb: string): Promise<string> {
-  const text = await res.text().catch(() => '')
+  const text = await readErrorBody(res).catch(() => '')
   if (text) {
     try {
       const parsed = JSON.parse(text) as { error?: unknown }

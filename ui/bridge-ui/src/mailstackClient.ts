@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import type { FetchFn } from './types'
 
 // mailstack, as the host proxies it (`mailBasePath`; dash's `/api/mail` maps
@@ -25,7 +26,7 @@ export async function listMailAccounts(fetchFn: FetchFn, mailBasePath: string): 
     return { ok: false, error: `list mail accounts: ${err instanceof Error ? err.message : String(err)}` }
   }
   if (!res.ok) {
-    const text = await res.text().catch(() => '')
+    const text = await readErrorBody(res).catch(() => '')
     return { ok: false, error: `list mail accounts: ${text || `HTTP ${res.status}`}` }
   }
   const body = (await res.json()) as { accounts?: unknown }

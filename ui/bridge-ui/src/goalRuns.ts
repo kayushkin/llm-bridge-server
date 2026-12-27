@@ -4,6 +4,7 @@
 // shows its own run above the composer. Every rule the two components apply is
 // here, so it has a test. The records are llm-bridge's own types.
 
+import { ApiError, readableErrorBody } from '@kayushkin/chat-core'
 import {
   GoalRunActive,
   GoalRunBlocked,
@@ -134,17 +135,20 @@ export function goalRunsOfProjectGoalsPath(basePath: string, projectGoalIds: rea
   return `${basePath}/goal-runs?${query.toString()}`
 }
 
-async function answer<T>(response: Response, what: string): Promise<T> {
+/** A refused request throws an `ApiError`, so a reader can tell a refusal from a server that
+ *  never answered (chat-core's `readRetryingUnanswered`). */
+async function request<T>(fetchFn: FetchFn, path: string, what: string, init?: RequestInit): Promise<T> {
+  const response = await fetchFn(path, init)
   if (!response.ok) {
-    const text = (await response.text()).trim()
-    let message = text
+    const body = await response.text()
+    let message = readableErrorBody(body)
     try {
-      const parsed = JSON.parse(text) as { error?: { message?: string } }
+      const parsed = JSON.parse(body) as { error?: { message?: string } }
       if (parsed.error?.message) message = parsed.error.message
     } catch {
       // Not the JSON envelope: show the text as sent.
     }
-    throw new Error(`${what}: ${response.status}${message ? ` — ${message}` : ''}`)
+    throw new ApiError({ message: `${what}: ${response.status}${message ? ` — ${message}` : ''}`, status: response.status, body, method: init?.method ?? 'GET', path })
   }
   return (await response.json()) as T
 }
@@ -154,27 +158,27 @@ function jsonBody(method: string, body: unknown): RequestInit {
 }
 
 export async function listSessionGoalRuns(fetchFn: FetchFn, basePath: string, sessionId: string): Promise<GoalRunView[]> {
-  return answer<GoalRunView[]>(await fetchFn(sessionGoalRunsPath(basePath, sessionId)), 'read the goal runs')
+  return request<GoalRunView[]>(fetchFn, sessionGoalRunsPath(basePath, sessionId), 'read the goal runs')
 }
 
 export async function listGoalRunsOfProjectGoals(fetchFn: FetchFn, basePath: string, projectGoalIds: readonly string[]): Promise<GoalRun[]> {
   if (projectGoalIds.length === 0) return []
-  return answer<GoalRun[]>(await fetchFn(goalRunsOfProjectGoalsPath(basePath, projectGoalIds)), 'read the goal runs')
+  return request<GoalRun[]>(fetchFn, goalRunsOfProjectGoalsPath(basePath, projectGoalIds), 'read the goal runs')
 }
 
-export async function startGoalRun(fetchFn: FetchFn, basePath: string, sessionId: string, request: StartGoalRunRequest): Promise<GoalRunView> {
-  return answer<GoalRunView>(await fetchFn(sessionGoalRunsPath(basePath, sessionId), jsonBody('POST', request)), 'start the goal run')
+export async function startGoalRun(fetchFn: FetchFn, basePath: string, sessionId: string, start: StartGoalRunRequest): Promise<GoalRunView> {
+  return request<GoalRunView>(fetchFn, sessionGoalRunsPath(basePath, sessionId), 'start the goal run', jsonBody('POST', start))
 }
 
-export async function updateGoalRun(fetchFn: FetchFn, basePath: string, run: GoalRun, request: UpdateGoalRunRequest): Promise<GoalRunView> {
-  return answer<GoalRunView>(await fetchFn(goalRunPath(basePath, run), jsonBody('PATCH', request)), 'change the goal run')
+export async function updateGoalRun(fetchFn: FetchFn, basePath: string, run: GoalRun, update: UpdateGoalRunRequest): Promise<GoalRunView> {
+  return request<GoalRunView>(fetchFn, goalRunPath(basePath, run), 'change the goal run', jsonBody('PATCH', update))
 }
 
 export type GoalRunChange = 'pause' | 'resume' | 'stop' | 'mark-undone'
 
 export async function changeGoalRun(fetchFn: FetchFn, basePath: string, run: GoalRun, change: GoalRunChange, note?: string): Promise<GoalRunView> {
   const body: GoalRunNoteRequest = note && note.trim() ? { note: note.trim() } : {}
-  return answer<GoalRunView>(await fetchFn(`${goalRunPath(basePath, run)}/${change}`, jsonBody('POST', body)), `${change.replace('-', ' ')} the goal run`)
+  return request<GoalRunView>(fetchFn, `${goalRunPath(basePath, run)}/${change}`, `${change.replace('-', ' ')} the goal run`, jsonBody('POST', body))
 }
 
 /** Creates a chat for a goal run: the request the composer sends for a new
@@ -185,16 +189,18 @@ export async function createChatForGoalRun(
   basePath: string,
   target: { harness: string; instanceId?: string; placeByFirstMessage?: boolean },
 ): Promise<string> {
-  const created = await answer<{ session_id: string }>(
-    await fetchFn(`${basePath}/sessions`, jsonBody('POST', {
+  const created = await request<{ session_id: string }>(
+    fetchFn,
+    `${basePath}/sessions`,
+    'create the chat',
+    jsonBody('POST', {
       type: 'interactive',
       purpose: 'chat',
       origin: 'frontend',
       harness: target.harness,
       ...(target.instanceId ? { instance_id: target.instanceId } : {}),
       ...(target.placeByFirstMessage ? { place_by_first_message: true } : {}),
-    })),
-    'create the chat',
+    }),
   )
   return created.session_id
 }

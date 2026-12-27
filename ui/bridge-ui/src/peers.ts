@@ -13,6 +13,7 @@
 //
 // The pure rules the Peers page and a connected server's page draw from.
 
+import { readErrorBody } from '@kayushkin/chat-core'
 import {
   PeerAccessLevelGroup,
   PeerTransportDialOut,
@@ -264,7 +265,7 @@ const PEER_REFUSAL_EXPLANATIONS: Readonly<Record<string, string>> = {
  *  `{"error":{"code","message"}}`, and the message says what to do. A code a
  *  person can act on gets its plain explanation first. */
 export async function peerRouteErrorText(res: Response, verb: string): Promise<string> {
-  const text = await res.text().catch(() => '')
+  const text = await readErrorBody(res).catch(() => '')
   if (!text) return `${verb}: HTTP ${res.status}`
   try {
     const parsed = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } | string }

@@ -1,3 +1,4 @@
+import { readableErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useMemo } from 'react'
 import type { Instance, MachineHarnesses } from '@kayushkin/llm-bridge-types'
 import { useBridgeConfig } from './context'
@@ -31,7 +32,7 @@ export function useMachineHarnesses() {
     const res = await fetchFn(`${basePath}/machines/${encodeURIComponent(machineId)}/harnesses/${encodeURIComponent(harness)}/instance`, { method: 'POST' })
     const body = await res.text()
     if (!res.ok) {
-      let message = body.trim() || `HTTP ${res.status}`
+      let message = readableErrorBody(body) || `HTTP ${res.status}`
       try {
         const parsed = JSON.parse(body) as { error?: { message?: string } }
         if (parsed.error?.message) message = parsed.error.message

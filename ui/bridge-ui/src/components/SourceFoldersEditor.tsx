@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useState } from 'react'
 import type { SourceFolderMapping, SourceFolderApplyResult } from '@kayushkin/llm-bridge-types'
 import { useBridgeConfig } from '../context'
@@ -46,7 +47,7 @@ export function SourceFoldersEditor() {
     })
     setBusy(null)
     if (!res.ok) {
-      setStatus(`save failed: ${await res.text()}`)
+      setStatus(`save failed: ${await readErrorBody(res)}`)
       return
     }
     const result: SourceFolderApplyResult = await res.json()
@@ -61,7 +62,7 @@ export function SourceFoldersEditor() {
     const res = await apiFetch(`${basePath}/source-folders/${encodeURIComponent(purpose)}`, { method: 'DELETE' })
     setBusy(null)
     if (!res.ok) {
-      setStatus(`revert failed: ${await res.text()}`)
+      setStatus(`revert failed: ${await readErrorBody(res)}`)
       return
     }
     setStatus(`${purpose}: reverted to env default`)
@@ -80,7 +81,7 @@ export function SourceFoldersEditor() {
     })
     setBusy(null)
     if (!res.ok) {
-      setStatus(`add failed: ${await res.text()}`)
+      setStatus(`add failed: ${await readErrorBody(res)}`)
       return
     }
     const result: SourceFolderApplyResult = await res.json()

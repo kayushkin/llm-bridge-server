@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { JSX, ReactNode, RefObject } from 'react'
-import { useChatContext, useOpenSignalsByAttention, type SessionSummary, type SignalRequest } from '@kayushkin/chat-core'
+import { useChatContext, useOpenSignalsByAttention, type SessionSummary, type SignalRequest, readErrorBody } from '@kayushkin/chat-core'
 import type { Project, RepoRollup, Rollup, RollupsAnswer } from '@kayushkin/project-store-types'
 import { useBridgeConfig } from '../../context'
 import { formatAgeCompact, formatCost } from '../../utils'
@@ -71,7 +71,7 @@ const AGE_REDRAW_MS = 30_000
 
 async function readJSON<T>(response: Response, what: string): Promise<T> {
   if (!response.ok) {
-    const body = (await response.text()).trim()
+    const body = await readErrorBody(response)
     throw new Error(`${what}: ${response.status} ${response.statusText}${body ? ` — ${body}` : ''}`)
   }
   return (await response.json()) as T

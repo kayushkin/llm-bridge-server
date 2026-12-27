@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useBridgeConfig } from '../context'
 
@@ -232,7 +233,7 @@ function RuleEditor({
         body: JSON.stringify(body),
       })
       if (!res.ok) {
-        const text = await res.text()
+        const text = await readErrorBody(res)
         throw new Error(`HTTP ${res.status} ${text}`)
       }
       onClose()

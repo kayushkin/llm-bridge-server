@@ -11,6 +11,8 @@
 // records, '' when the answer is the array) and `label_field` (the field that
 // names a record). Nothing here names a type or a store.
 
+import { readErrorBody } from '@kayushkin/chat-core'
+
 /** One type's answer from reference-store's search: the store's answer
  *  unchanged in `data`, and the row's rules for reading it. */
 export interface ReferenceSearchAnswer {
@@ -152,7 +154,7 @@ export async function searchReferenceMentions(
     `${referencesBasePath.replace(/\/$/, '')}/search?q=${encodeURIComponent(typed)}`,
     { signal },
   )
-  if (!response.ok) throw new Error(`search: ${response.status} ${await response.text()}`)
+  if (!response.ok) throw new Error(`search: ${response.status} ${await readErrorBody(response)}`)
   const answer = (await response.json()) as ReferenceSearchResponse
   const found: ReferenceMentionCandidate[] = []
   const problems = (answer.errors ?? []).map(error => `${error.type}: ${error.error}`)

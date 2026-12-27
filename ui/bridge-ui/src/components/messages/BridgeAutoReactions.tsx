@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useBridgeConfig } from '../../context'
 import {
@@ -22,7 +23,7 @@ function useDiscordSignup() {
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).trim()}`)
+    if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${await readErrorBody(res)}`)
     return (res.status === 204 ? undefined : await res.json()) as T
   }, [apiFetch, multichatBasePath])
 }
@@ -36,7 +37,7 @@ function useMultichatCall() {
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).trim()}`)
+    if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${await readErrorBody(res)}`)
     return (res.status === 204 ? undefined : await res.json()) as T
   }, [apiFetch, multichatBasePath])
 }

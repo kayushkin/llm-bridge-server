@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useBridgeConfig } from '../context'
 import type { FetchFn } from '../types'
@@ -52,7 +53,7 @@ export async function fetchEverySkill(apiFetch: FetchFn, base: string): Promise<
   const every: Skill[] = []
   for (let offset = 0; ; offset += SKILL_PAGE_SIZE) {
     const res = await apiFetch(`${base}/skills?limit=${SKILL_PAGE_SIZE}&offset=${offset}`)
-    if (!res.ok) throw new Error(`skill-store /skills: ${res.status} ${await res.text()}`)
+    if (!res.ok) throw new Error(`skill-store /skills: ${res.status} ${await readErrorBody(res)}`)
     const page: Skill[] = await res.json()
     every.push(...page)
     if (page.length < SKILL_PAGE_SIZE) return every
@@ -83,7 +84,7 @@ export function BridgeSkills() {
         apiFetch(`${skillsBasePath}/sources`),
         fetchEverySkill(apiFetch, skillsBasePath),
       ])
-      if (!srcRes.ok) throw new Error(`skill-store /sources: ${srcRes.status} ${await srcRes.text()}`)
+      if (!srcRes.ok) throw new Error(`skill-store /sources: ${srcRes.status} ${await readErrorBody(srcRes)}`)
       setSources(await srcRes.json())
       setSkills(everySkill)
     } catch (e) {

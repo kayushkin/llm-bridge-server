@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useBridgeConfig } from '../../context'
@@ -586,7 +587,7 @@ function usePersonStoredChats(personID: string): { conversations: StoreConversat
     let canceled = false
     hostFetch(`${multichatBasePath}${MESSAGE_STORE_THROUGH_MULTICHAT}${personHistoryConversationsPath(personID)}`)
       .then(async res => {
-        if (!res.ok) throw new Error(`message-store: ${res.status} ${(await res.text()).trim()}`)
+        if (!res.ok) throw new Error(`message-store: ${res.status} ${await readErrorBody(res)}`)
         return await res.json() as StoreConversation[] | null
       })
       .then(conversations => { if (!canceled) setAnswer({ personID, conversations: conversations ?? [], error: null }) })
@@ -719,7 +720,7 @@ export function ConversationThread({ conversations, histories = NO_HISTORIES, st
       return { messages: pageMessages(page), olderFrom: page.end ?? null, hasOlder: page.has_more && !!page.end }
     }
     const res = await hostFetch(`${multichatBasePath}${MESSAGE_STORE_THROUGH_MULTICHAT}${historyMessagesPath(sourceID, from)}`)
-    if (!res.ok) throw new Error(`message-store ${sourceID}: ${res.status} ${(await res.text()).trim()}`)
+    if (!res.ok) throw new Error(`message-store ${sourceID}: ${res.status} ${await readErrorBody(res)}`)
     const page = await res.json() as StoreMessagePage
     return { messages: (page.messages ?? []).map(historyMessageShown).reverse(), olderFrom: page.next || null, hasOlder: !!page.next }
   }, [read, hostFetch, multichatBasePath, historyByID])

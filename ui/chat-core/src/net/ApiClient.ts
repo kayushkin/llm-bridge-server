@@ -1,3 +1,4 @@
+import { readableErrorBody } from './errorBody.js';
 import type {
   Entry,
   FolderListWire,
@@ -278,7 +279,7 @@ export class ApiClient {
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new ApiError({
-        message: `POST ${path} failed: ${res.status} ${res.statusText} ${detail}`.trim(),
+        message: `POST ${path} failed: ${res.status} ${res.statusText} ${readableErrorBody(detail)}`.trim(),
         status: res.status,
         body: detail,
         method: 'POST',
@@ -298,7 +299,7 @@ export class ApiClient {
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new ApiError({
-        message: `PUT ${path} failed: ${res.status} ${res.statusText} ${detail}`.trim(),
+        message: `PUT ${path} failed: ${res.status} ${res.statusText} ${readableErrorBody(detail)}`.trim(),
         status: res.status,
         body: detail,
         method: 'PUT',
@@ -319,7 +320,7 @@ export class ApiClient {
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new ApiError({
-        message: `DELETE ${path} failed: ${res.status} ${res.statusText} ${detail}`.trim(),
+        message: `DELETE ${path} failed: ${res.status} ${res.statusText} ${readableErrorBody(detail)}`.trim(),
         status: res.status,
         body: detail,
         method: 'DELETE',
@@ -674,7 +675,7 @@ export class ApiClient {
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new ApiError({
-        message: `POST ${path} failed: ${res.status} ${res.statusText} ${detail}`.trim(),
+        message: `POST ${path} failed: ${res.status} ${res.statusText} ${readableErrorBody(detail)}`.trim(),
         status: res.status,
         body: detail,
         method: 'POST',

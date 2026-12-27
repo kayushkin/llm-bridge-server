@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useState } from 'react'
 import { useBridgeConfig } from '../../context'
 
@@ -59,7 +60,7 @@ export function useAttachToken(
     bridgeFetch(`${basePath}/sessions/${sessionId}/attach-token`)
       .then(async response => {
         if (response.status === 404) return null
-        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+        if (!response.ok) throw new Error(`${response.status} ${await readErrorBody(response)}`)
         return (await response.json()) as { attach_token?: string }
       })
       .then(body => {

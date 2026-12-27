@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useEffect, useState } from 'react'
 import { useBridgeConfig } from './context'
 import type { ThreeDimensionalModelsAnswer } from './threeDimensionalModels'
@@ -31,7 +32,7 @@ export function useThreeDimensionalModels(): ThreeDimensionalModelsState {
         const response = await fetchFn(threeDimensionalModelsBasePath)
         if (cancelled) return
         if (!response.ok) {
-          const text = (await response.text()).trim()
+          const text = await readErrorBody(response)
           setState(current => ({ ...current, error: `${response.status}: ${text}`, loaded: true }))
           return
         }

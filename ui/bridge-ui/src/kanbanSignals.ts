@@ -5,6 +5,7 @@ import {
   subscribeToSignalChanges,
   type Signal,
   type SignalWire,
+  readErrorBody,
 } from '@kayushkin/chat-core'
 import { useBridgeConfig } from './context'
 import type { FetchFn } from './types'
@@ -27,7 +28,7 @@ type SignalsResult = Signal[] | null
 async function getOpenSignals(fetchFn: FetchFn, url: string): Promise<SignalsResult> {
   const res = await fetchFn(url)
   if (res.status === 404) return null
-  if (!res.ok) throw new Error(`HTTP ${res.status} ${await res.text()}`)
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${await readErrorBody(res)}`)
   const body: unknown = await res.json()
   if (!Array.isArray(body)) throw new Error('signals response was not an array')
   return (body as SignalWire[]).map(signalFromWire)

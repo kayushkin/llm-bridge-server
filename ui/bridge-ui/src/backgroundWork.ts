@@ -9,6 +9,7 @@
 // /background-work/tasks/{key}/principal for the principal a task acts as.
 // `components/BridgeBackgroundWork.tsx` draws the page.
 
+import { readErrorBody } from '@kayushkin/chat-core'
 import {
   GroupHarnesses, GroupModels, GroupProjectsAndWork, GroupRecords, GroupRepositories, GroupSessions, GroupUpkeep,
   KindContinuous, KindScheduled,
@@ -444,7 +445,7 @@ export async function sendBackgroundWorkWrite(fetchFn: FetchFn, write: Backgroun
     const res = await fetchFn(write.url, write.body === null
       ? { method: write.method }
       : { method: write.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(write.body) })
-    if (!res.ok) return { ok: false, error: refusalText(write.method, write.url, res.status, await res.text()) }
+    if (!res.ok) return { ok: false, error: refusalText(write.method, write.url, res.status, await readErrorBody(res)) }
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -468,7 +469,7 @@ export async function fetchBackgroundWork(fetchFn: FetchFn, basePath: string): P
   try {
     const res = await fetchFn(url)
     if (!res.ok) {
-      const body = await res.text()
+      const body = await readErrorBody(res)
       if (res.status === 404 && !isJSONErrorEnvelope(res.headers.get('content-type') ?? '', body)) return { phase: 'not_served' }
       return { phase: 'failed', error: refusalText('GET', url, res.status, body) }
     }
@@ -486,7 +487,7 @@ export async function fetchNewestRun(fetchFn: FetchFn, schedulerBasePath: string
   const url = newestRunURL(schedulerBasePath, jobId)
   try {
     const res = await fetchFn(url)
-    if (!res.ok) return { ok: false, error: refusalText('GET', url, res.status, await res.text()) }
+    if (!res.ok) return { ok: false, error: refusalText('GET', url, res.status, await readErrorBody(res)) }
     const runs = await res.json() as Run[]
     if (!Array.isArray(runs)) return { ok: false, error: `GET ${url} answered something other than a list of runs.` }
     return { ok: true, run: runs[0] ?? null }

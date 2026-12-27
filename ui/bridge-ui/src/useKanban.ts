@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBridgeConfig } from './context'
 import type { Board, BoardView, CardLink, ColumnView, EntityCardView, EntityTag } from '@kayushkin/kanban-store-types'
@@ -37,7 +38,7 @@ export type AssignmentOutcome = { ok: true } | { ok: false; error: string }
  * and the status when there is no body at all — in that order, so the server's
  * wording survives whenever it gave any. */
 export async function readErrorText(res: Response, verb: string): Promise<string> {
-  const text = await res.text().catch(() => '')
+  const text = await readErrorBody(res).catch(() => '')
   if (text) {
     try {
       const parsed = JSON.parse(text) as { error?: unknown }
@@ -255,7 +256,7 @@ export function useKanban(boardID: string | null, options: UseKanbanOptions = {}
       body: JSON.stringify(args),
     })
     if (!res.ok) {
-      const text = await res.text().catch(() => '')
+      const text = await readErrorBody(res).catch(() => '')
       setError(`createCard HTTP ${res.status}: ${text}`)
       return false
     }
@@ -271,7 +272,7 @@ export function useKanban(boardID: string | null, options: UseKanbanOptions = {}
       body: JSON.stringify({ board_id: boardID, column_id: columnID, position }),
     })
     if (!res.ok) {
-      const text = await res.text().catch(() => '')
+      const text = await readErrorBody(res).catch(() => '')
       setError(`moveCard HTTP ${res.status}: ${text}`)
       return false
     }

@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { ServiceSettingValueTypeModelRole, type ServiceSetting, type ServiceSettings } from '@kayushkin/llm-bridge-types'
 import type { ModelStoreModel, ModelStoreRoleModelsBody, ModelStoreRoles } from './types-model-store'
 import type { FetchFn } from './types'
@@ -145,7 +146,7 @@ export function modelStoreErrorText(status: number, body: string): string {
 
 async function readModelStore<T>(fetchFn: FetchFn, url: string): Promise<T> {
   const res = await fetchFn(url)
-  if (!res.ok) throw new Error(`GET ${url} → ${modelStoreErrorText(res.status, await res.text())}`)
+  if (!res.ok) throw new Error(`GET ${url} → ${modelStoreErrorText(res.status, await readErrorBody(res))}`)
   return await res.json() as T
 }
 
@@ -164,7 +165,7 @@ export async function saveRoleModels(fetchFn: FetchFn, modelsBasePath: string, r
     const res = await fetchFn(modelStoreRolesURL(modelsBasePath), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(roleModelsSaveBody(role, models)),
     })
-    if (!res.ok) return { ok: false, error: `POST /api/roles → ${modelStoreErrorText(res.status, await res.text())}` }
+    if (!res.ok) return { ok: false, error: `POST /api/roles → ${modelStoreErrorText(res.status, await readErrorBody(res))}` }
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }

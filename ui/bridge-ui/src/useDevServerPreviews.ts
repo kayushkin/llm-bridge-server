@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useSyncExternalStore } from 'react'
 import { useBridgeConfig } from './context'
 import type { FetchFn } from './types'
@@ -55,7 +56,7 @@ class DevServerPreviewsPoller {
     try {
       const response = await this.fetchFn(this.url)
       if (!response.ok) {
-        next = { ...this.state, error: `${response.status}: ${(await response.text()).trim()}`, loaded: true }
+        next = { ...this.state, error: `${response.status}: ${await readErrorBody(response)}`, loaded: true }
       } else {
         const body = (await response.json()) as DevServerPreviewList
         next = { previews: body.previews, unreadableProcessIds: body.unreadable_process_ids, error: null, loaded: true }

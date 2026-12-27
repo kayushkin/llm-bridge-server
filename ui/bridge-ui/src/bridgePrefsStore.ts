@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { MaximumRecentInstanceIDs, NewChatPlacementInstance } from '@kayushkin/llm-bridge-types'
 import { sharedInstance } from './sharedInstance'
 import type { BridgePrefs, FetchFn } from './types'
@@ -263,7 +264,7 @@ export function serverPrefsBackend(fetchFn: FetchFn, endpoint: string, storagePr
       })
       // A refused write used to resolve like a landed one, so a settings form
       // said "Saved" over a record the server never took.
-      if (!res.ok) throw new Error(`PUT ${endpoint} → ${res.status}: ${await res.text()}`)
+      if (!res.ok) throw new Error(`PUT ${endpoint} → ${res.status}: ${await readErrorBody(res)}`)
     },
   }
 }

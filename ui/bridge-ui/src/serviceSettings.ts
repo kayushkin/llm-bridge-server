@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import type { ServiceSetting, ServiceSettingKind, ServiceSettings } from '@kayushkin/llm-bridge-types'
 import type { BridgeConfig } from './context'
 import type { FetchFn } from './types'
@@ -150,7 +151,7 @@ export async function putServiceSetting(fetchFn: FetchFn, basePath: string, key:
     const res = await fetchFn(serviceSettingURL(basePath, key), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }),
     })
-    if (!res.ok) return { ok: false, error: `PUT /settings/${key} → ${res.status}: ${(await res.text()).trim()}` }
+    if (!res.ok) return { ok: false, error: `PUT /settings/${key} → ${res.status}: ${await readErrorBody(res)}` }
     return { ok: true, described: await res.json() as ServiceSettings }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }

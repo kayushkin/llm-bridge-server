@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBridgeConfig } from '../context'
 import { useBridgeInstances } from '../useBridgeInstances'
@@ -231,7 +232,7 @@ const SPEND_PROVIDER_LABELS: Record<keyof SpendKeysResponse, string> = {
 /** What went wrong with a request the page made, for its alert: the server's
  *  own `error` when it sent one, else its status and text. */
 async function failedAnswerText(what: string, res: Response): Promise<string> {
-  const text = (await res.text().catch(() => '')).trim()
+  const text = await readErrorBody(res).catch(() => '')
   let message = text
   try {
     const parsed = JSON.parse(text) as { error?: unknown }
@@ -429,7 +430,7 @@ export function BridgeUsage() {
     if (expandedRaw[k] !== undefined) return
     try {
       const res = await apiFetch(`${usageBasePath}/spend/keys/${provider}/${apiKeyID}/raw`)
-      const text = res.ok ? await res.text() : `error ${res.status}: ${await res.text()}`
+      const text = res.ok ? await res.text() : `error ${res.status}: ${await readErrorBody(res)}`
       setExpandedRaw(prev => ({ ...prev, [k]: text }))
     } catch (e) {
       setExpandedRaw(prev => ({ ...prev, [k]: `error: ${e}` }))

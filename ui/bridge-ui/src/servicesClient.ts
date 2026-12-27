@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import type { FetchFn } from './types'
 import type {
   DatabaseRowFilter, DatabaseRowsResponse, DatabaseSchemaResponse, ServiceInventoryResponse,
@@ -12,7 +13,7 @@ import type {
 export type ServicesResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 async function errorText(res: Response, verb: string): Promise<string> {
-  const text = await res.text().catch(() => '')
+  const text = await readErrorBody(res).catch(() => '')
   if (!text) return `${verb}: HTTP ${res.status}`
   try {
     const parsed = JSON.parse(text) as { error?: unknown }

@@ -1,3 +1,4 @@
+import { readErrorBody, readableErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Account, Button, Conversation, Embed, Message, MessagePage } from '@kayushkin/message-store-types'
 import { useBridgeConfig } from '../../context'
@@ -17,7 +18,7 @@ function useMessageStoreRead() {
   const { fetch: hostFetch, multichatBasePath } = useBridgeConfig()
   return useCallback(async <T,>(path: string): Promise<T> => {
     const res = await hostFetch(`${multichatBasePath}${MESSAGE_STORE_THROUGH_MULTICHAT}${path}`)
-    if (!res.ok) throw new Error(`message-store GET ${path} → ${res.status}: ${(await res.text()).trim()}`)
+    if (!res.ok) throw new Error(`message-store GET ${path} → ${res.status}: ${await readErrorBody(res)}`)
     return await res.json() as T
   }, [hostFetch, multichatBasePath])
 }
@@ -259,7 +260,7 @@ function AccountComposer({ account, conversation, onSent }: { account: Account; 
       })
       const text = await res.text()
       if (!res.ok) {
-        let reason = text.trim()
+        let reason = readableErrorBody(text)
         try { reason = (JSON.parse(text) as { error?: string }).error || reason } catch { /* not JSON: show it as it came */ }
         throw new Error(`Not sent (${res.status}): ${reason}`)
       }

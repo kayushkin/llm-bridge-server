@@ -11,6 +11,8 @@
 // `POST /auth/logout` revokes the session. Every request but GET, HEAD and
 // OPTIONS made with the cookie must carry the CSRF token in `X-CSRF-Token`.
 
+import { readErrorBody } from '@kayushkin/chat-core'
+
 /** Who the bridge says is signed in: `GET /auth/principal`'s answer. */
 export interface BridgeSignIn {
   principal_id: string
@@ -67,7 +69,7 @@ export function fetchWithBridgeCsrfToken(csrfToken: string, fetchImpl: typeof fe
 export async function readBridgeSignIn(basePath: string, fetchImpl: typeof fetch = fetch): Promise<BridgeSignIn | null> {
   const res = await fetchImpl(bridgeSignInPaths(basePath).principal, { credentials: 'include' })
   if (res.status === 401) return null
-  if (!res.ok) throw new Error(`Could not check the sign-in: ${bridgeRefusalText(res.status, await res.text())}`)
+  if (!res.ok) throw new Error(`Could not check the sign-in: ${bridgeRefusalText(res.status, await readErrorBody(res))}`)
   return (await res.json()) as BridgeSignIn
 }
 
@@ -79,7 +81,7 @@ export async function signInWithDemoLogin(basePath: string, principalId: string,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ principal_id: principalId }),
   })
-  if (!res.ok) throw new Error(bridgeRefusalText(res.status, await res.text()))
+  if (!res.ok) throw new Error(bridgeRefusalText(res.status, await readErrorBody(res)))
   return (await res.json()) as BridgeSignIn
 }
 
@@ -87,5 +89,5 @@ export async function signInWithDemoLogin(basePath: string, principalId: string,
  *  never says "logged out" while the session lives. */
 export async function logOutOfBridge(basePath: string, csrfToken: string, fetchImpl: typeof fetch = fetch): Promise<void> {
   const res = await fetchWithBridgeCsrfToken(csrfToken, fetchImpl)(bridgeSignInPaths(basePath).logout, { method: 'POST' })
-  if (!res.ok) throw new Error(`Could not log out: ${bridgeRefusalText(res.status, await res.text())}`)
+  if (!res.ok) throw new Error(`Could not log out: ${bridgeRefusalText(res.status, await readErrorBody(res))}`)
 }

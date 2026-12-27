@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   contactLinkBody, contactUnlinkBody, linkCandidates, linkedByLabel, personOfIdentity,
@@ -123,7 +124,7 @@ function InviteToLibrary({ personID, displayName, roomID, onSent }: {
       const res = await apiFetch(libraryInvitationsPath, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person_id: personID }),
       })
-      if (!res.ok) throw new Error(`invite ${displayName}: ${res.status} ${(await res.text()).trim()}`)
+      if (!res.ok) throw new Error(`invite ${displayName}: ${res.status} ${await readErrorBody(res)}`)
       const invitation = await res.json() as LibraryInvitation
       const sent = await write('POST', conversationSendPath(roomID), { body: libraryInvitationMessage(invitation.url) })
       if (!sent.ok) throw new Error(`made the link, but could not send it here: ${sent.error}`)

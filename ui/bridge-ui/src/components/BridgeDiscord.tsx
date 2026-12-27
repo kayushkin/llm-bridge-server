@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { DiscordBridgeStatus, DiscordBridgedServer, LoggedMessage, MessageLogPage } from '@kayushkin/multichat-types'
@@ -41,7 +42,7 @@ function DiscordPage({ multichatBasePath }: { multichatBasePath: string }) {
 
   const read = useCallback(async <T,>(path: string): Promise<T> => {
     const res = await apiFetch(`${multichatBasePath}${path}`)
-    if (!res.ok) throw new Error(`GET ${path} → ${res.status}: ${(await res.text()).trim()}`)
+    if (!res.ok) throw new Error(`GET ${path} → ${res.status}: ${await readErrorBody(res)}`)
     return await res.json() as T
   }, [apiFetch, multichatBasePath])
 

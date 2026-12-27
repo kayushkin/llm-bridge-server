@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useBridgeConfig } from '../context'
 import type { FetchFn } from '../types'
@@ -157,7 +158,7 @@ export function BridgeFiles() {
       const updated: TrackedFile = await res.json()
       setFiles(prev => prev.map(x => x.id === f.id ? updated : x))
     } else {
-      alert(await res.text())
+      alert(await readErrorBody(res))
     }
   }
 
@@ -309,7 +310,7 @@ function FileRow({ file, apiFetch, basePath, expanded, onToggle, onToggleEnabled
     setLoading(true)
     apiFetch(`${basePath}/files/${file.id}/content`)
       .then(async r => {
-        if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`)
+        if (!r.ok) throw new Error(await readErrorBody(r) || `HTTP ${r.status}`)
         return r.json()
       })
       .then(j => {
@@ -330,7 +331,7 @@ function FileRow({ file, apiFetch, basePath, expanded, onToggle, onToggleEnabled
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: draft }),
       })
-      if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`)
+      if (!res.ok) throw new Error(await readErrorBody(res) || `HTTP ${res.status}`)
       const updated: TrackedFile = await res.json()
       setContent(draft)
       onSaved(updated)

@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import type { FetchFn } from './types'
 import type { Bundle, ResolveResponse as BundleResolution } from '@kayushkin/bundle-store-types'
 import type { Repo as RepoStoreRepo } from '@kayushkin/repo-store-types'
@@ -15,7 +16,7 @@ import type { BundleWrite } from './bundleDraft'
 export type BundleStoreResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 async function errorText(res: Response, verb: string): Promise<string> {
-  const text = await res.text().catch(() => '')
+  const text = await readErrorBody(res).catch(() => '')
   if (!text) return `${verb}: HTTP ${res.status}`
   try {
     const parsed = JSON.parse(text) as { error?: unknown }

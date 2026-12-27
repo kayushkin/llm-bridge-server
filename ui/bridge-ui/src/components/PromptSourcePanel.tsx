@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import type { FetchFn } from '../types'
@@ -17,7 +18,7 @@ import {
 type Api = { apiFetch: FetchFn; basePath: string }
 
 async function readError(res: Response): Promise<string> {
-  const text = await res.text()
+  const text = await readErrorBody(res)
   try {
     const parsed = JSON.parse(text)
     return parsed.error || parsed.refused_reason || text

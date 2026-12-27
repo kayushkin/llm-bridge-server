@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback } from 'react'
 import { useBridgeConfig } from '../../context'
 
@@ -11,7 +12,7 @@ export function useMultichat() {
 
   const read = useCallback(async <T,>(path: string): Promise<T> => {
     const res = await apiFetch(`${multichatBasePath}${path}`)
-    if (!res.ok) throw new Error(`GET ${path} → ${res.status}: ${(await res.text()).trim()}`)
+    if (!res.ok) throw new Error(`GET ${path} → ${res.status}: ${await readErrorBody(res)}`)
     return await res.json() as T
   }, [apiFetch, multichatBasePath])
 
@@ -22,7 +23,7 @@ export function useMultichat() {
         headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
       })
-      if (!res.ok) return { ok: false, error: `${method} ${path} → ${res.status}: ${(await res.text()).trim()}` }
+      if (!res.ok) return { ok: false, error: `${method} ${path} → ${res.status}: ${await readErrorBody(res)}` }
       return { ok: true, value: await res.json() as T }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -34,7 +35,7 @@ export function useMultichat() {
   const writeForm = useCallback(async <T,>(path: string, form: FormData): Promise<MultichatWriteResult<T>> => {
     try {
       const res = await apiFetch(`${multichatBasePath}${path}`, { method: 'POST', body: form })
-      if (!res.ok) return { ok: false, error: `POST ${path} → ${res.status}: ${(await res.text()).trim()}` }
+      if (!res.ok) return { ok: false, error: `POST ${path} → ${res.status}: ${await readErrorBody(res)}` }
       return { ok: true, value: await res.json() as T }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }

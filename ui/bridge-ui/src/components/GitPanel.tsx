@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useBridgeConfig } from '../context'
 // The git pane's own type. It lived in the deleted chat's WorkspaceContext until
@@ -109,7 +110,7 @@ export function GitPanel({
     const url = `${basePath}/sessions/${sessionId}/git?repo=${encodeURIComponent(selectedRepo)}`
     fetchFn(url)
       .then(async r => {
-        if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
+        if (!r.ok) throw new Error(`${r.status} ${await readErrorBody(r)}`)
         return r.json() as Promise<GitView>
       })
       .then(data => { if (!canceled) setView(data) })

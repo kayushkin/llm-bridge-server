@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import { useEffect, useRef, useState } from 'react'
 import { useBridgeConfig } from '../context'
 import styles from './BridgeThreeDimensionalModels.module.css'
@@ -48,7 +49,7 @@ export function GlbViewer({ url, label }: { url: string; label: string }) {
     setError(null)
     void (async () => {
       const response = await fetchFn(url)
-      if (!response.ok) throw new Error(`${response.status}: ${(await response.text()).trim()}`)
+      if (!response.ok) throw new Error(`${response.status}: ${await readErrorBody(response)}`)
       const buffer = await response.arrayBuffer()
       // The scene may still be starting the first time.
       for (let tries = 0; !viewRef.current && tries < 100 && !cancelled; tries++) await new Promise(resolve => setTimeout(resolve, 50))

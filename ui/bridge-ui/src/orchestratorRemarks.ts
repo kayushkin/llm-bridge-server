@@ -1,3 +1,4 @@
+import { readErrorBody } from '@kayushkin/chat-core'
 import type { OrchestratorRemark } from './chatBriefSections'
 import { refusalSaysAlreadyClosed } from './closeOpenItems'
 import type { FetchFn } from './types'
@@ -29,7 +30,7 @@ export async function closeOrchestratorRemark(
     body: JSON.stringify({ because }),
   })
   if (response.ok) return
-  const body = await response.text()
+  const body = await readErrorBody(response)
   if (refusalSaysAlreadyClosed({ kind: 'close_remark', remark }, { status: response.status, body })) return
   throw new Error(`closing remark ${remark.id} answered ${response.status}${body.trim() === '' ? '' : `: ${body.trim()}`}`)
 }
