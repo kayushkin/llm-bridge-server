@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useBridgeConfig } from '../../context'
 import { previewsOfSession, sessionHeaderPreviewLinks } from '../../devServerPreviews'
 import { useDevServerPreviews } from '../../useDevServerPreviews'
-import { HeaderIcon } from './HeaderIcon'
+import { LineIcon } from './LineIcon'
 import styles from './Chat.module.css'
 
 /** A link in the session header for each server this session's agent is
@@ -33,7 +33,7 @@ export function SessionPreviewLinks({ sessionId }: { sessionId: string }) {
             title={title}
             aria-label={title}
           >
-            <HeaderIcon name="eye" small />
+            <LineIcon name="eye" small />
             <span className={styles.previewLinkWords}>:{preview.port}</span>
           </Link>
         )
@@ -57,7 +57,7 @@ function ServerCountLink({ count, to, narrowOnly = false }: { count: number; to:
       title={title}
       aria-label={title}
     >
-      <HeaderIcon name="eye" small />
+      <LineIcon name="eye" small />
       <span className={styles.previewLinkWords}>{count} servers</span>
       <span className={styles.previewLinkBadge} aria-hidden>{count}</span>
     </Link>

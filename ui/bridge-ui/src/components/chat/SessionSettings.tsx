@@ -14,7 +14,7 @@ import {
 import type { NewSessionTarget } from './useNewSessionTarget'
 import { shownSettingValue, type PendingSettingPick } from './sessionSettingPick'
 import { EFFORT_LEVELS, chipModelSetting, effortBarsFilled, effortLabel } from '../../sessionHeader'
-import { HeaderIcon } from './HeaderIcon'
+import { LineIcon } from './LineIcon'
 import styles from './Chat.module.css'
 import { SessionHandoffPanel } from './SessionHandoff'
 
@@ -397,7 +397,7 @@ export function ModelChip({ settings }: { settings: Settings }) {
 
   return (
     <span className={`bc-header-model ${styles.modelChip}`} title={title}>
-      <HeaderIcon name="model" small />
+      <LineIcon name="model" small />
       {canPickModel && <span className={styles.modelChipName}>{name || 'Model'}</span>}
       {differs && <span className={styles.modelChipDiffers} aria-label="Differs from the picked setting">≠</span>}
       {barsFilled !== null && (

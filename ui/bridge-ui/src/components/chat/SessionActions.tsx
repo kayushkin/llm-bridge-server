@@ -41,7 +41,7 @@ export interface SessionActionsInSession {
 
 /** Empty outside a session's turn list, so an id written anywhere else — a card
  *  panel, another session's text — draws no button. */
-const NO_SESSION_ACTIONS: SessionActionsInSession = { newest: new Map(), placedInProse: new Set() }
+export const NO_SESSION_ACTIONS: SessionActionsInSession = { newest: new Map(), placedInProse: new Set() }
 
 export const SessionActionsContext = createContext<SessionActionsInSession>(NO_SESSION_ACTIONS)
 

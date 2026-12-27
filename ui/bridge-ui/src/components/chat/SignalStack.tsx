@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { HeaderIcon } from './HeaderIcon'
+import { LineIcon } from './LineIcon'
 import { timeAgo } from '../../utils'
 import styles from './Chat.module.css'
 
@@ -20,14 +20,14 @@ function SignalEntryView({ entry, open, toggle }: { entry: SignalEntry; open: bo
   return (
     <article className={styles.signalEntry} data-signal-entry="" data-expanded={open}>
       <button type="button" className={styles.signalHeading} aria-expanded={open} onClick={toggle}>
-        <span className={styles.signalSymbol}><HeaderIcon name="turns" /></span>
+        <span className={styles.signalSymbol}><LineIcon name="turns" /></span>
         <span className={styles.signalText}>
           <strong>{entry.title}</strong>
           {!open && <span className={styles.signalPreview}>{entry.preview}</span>}
         </span>
         {entry.count > 1 && <span className={styles.inboxCount}>{entry.count}</span>}
         <time dateTime={entry.updatedAt}>{timeAgo(entry.updatedAt)}</time>
-        <HeaderIcon name="caret" />
+        <LineIcon name="caret" />
       </button>
       {visited && <div hidden={!open} className={styles.signalContent}>{entry.content}</div>}
     </article>

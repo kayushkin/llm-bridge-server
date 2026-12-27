@@ -428,8 +428,8 @@
   opacity: 0.9;
 }
 
-/* A line icon (`HeaderIcon`): drawn in the color of the text around it. */
-.headerIcon {
+/* A line icon (`LineIcon`): drawn in the color of the text around it. */
+.lineIcon {
   width: 18px;
   height: 18px;
   flex: none;
@@ -439,7 +439,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.headerIconSmall {
+.lineIconSmall {
   width: 15px;
   height: 15px;
 }
@@ -2054,29 +2054,6 @@
   min-height: 0;
   max-height: 40vh;
   overflow-y: auto;
-}
-
-/* A surfaced harness task-notification (TurnList NotificationChip): the seam a
-   background task made, formatted and auto-collapsed; expands to the raw text. */
-.notificationChip {
-  margin: 2px 0;
-}
-.notificationChipSummary {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.5em;
-  cursor: pointer;
-  color: oklch(from #8a8f98 min(l, var(--colored-text-lightness, 1)) c h);
-  font-size: 0.85em;
-}
-.notificationChipSummary:hover {
-  color: oklch(from #e6e6e6 min(l, var(--colored-text-lightness, 1)) c h);
-}
-.notificationChipLabel {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 60ch;
 }
 
 /* ===========================================================================

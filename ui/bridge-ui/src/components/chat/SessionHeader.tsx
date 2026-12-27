@@ -49,7 +49,7 @@ import {
 } from './SessionSettings'
 import { SessionUsage } from './SessionUsage'
 import { useSessionWeeklyShare } from '../../sessionWeeklyShare'
-import { HeaderIcon } from './HeaderIcon'
+import { LineIcon } from './LineIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow, usePopupKeptInsideHeader } from './useHeaderPopup'
 import { SessionHandoffPanel } from './SessionHandoff'
 import styles from './Chat.module.css'
@@ -323,7 +323,7 @@ export default function SessionHeader({
       aria-label="Session details and settings"
       {...tooltip("Session details and settings")}
     >
-      <HeaderIcon name="more" />
+      <LineIcon name="more" />
     </button>
   )
 
@@ -494,7 +494,7 @@ export default function SessionHeader({
             aria-label={isArchived ? 'Reopen (unarchive)' : 'Mark done (archive)'}
             {...tooltip(isArchived ? 'Reopen (unarchive)' : 'Mark done (archive)')}
           >
-            <HeaderIcon name={isArchived ? 'reopen' : 'check'} />
+            <LineIcon name={isArchived ? 'reopen' : 'check'} />
           </button>
           <div className="bc-details-wrap" ref={detailsRef}>
             {detailsToggle}
@@ -1172,7 +1172,7 @@ function PermissionControls({
 
 /** What each pane's tab says and what it is for. A table rather than branches inside the
  *  map, because the set is closed (`PANE_KEYS`) and TypeScript then refuses a pane added
- *  without an entry for it. The pane's key is also its icon's name (`HeaderIcon`). */
+ *  without an entry for it. The pane's key is also its icon's name (`LineIcon`). */
 const PANE_TABS: Record<PaneKey, { label: string; title: string }> = {
   outputs: { label: 'Outputs', title: 'Files, commits, test runs and decisions' },
   turns: { label: 'Turns', title: 'The conversation — one row per message' },
@@ -1228,7 +1228,7 @@ function ViewTabs({ panesHidden, togglePane, showOnlyPane, paneDrawable }: ViewT
             aria-label={tab.label}
             {...tooltip(`${tab.label}: ${tab.title}\nClick: show only this · Shift-click: ${visible ? 'hide' : 'add beside'} · key ${index + 1}`)}
           >
-            <HeaderIcon name={key} small />
+            <LineIcon name={key} small />
             <span className={styles.paneTabLabel} aria-hidden>{tab.label}</span>
           </button>
         )
@@ -1262,9 +1262,9 @@ function ViewTabsMenu({ panesHidden, togglePane, showOnlyPane, paneDrawable }: V
         aria-label={name}
         {...tooltip(`${name}. Choose a view`)}
       >
-        <HeaderIcon name={shown[0] ?? drawable[0]} small />
+        <LineIcon name={shown[0] ?? drawable[0]} small />
         {shown.length > 1 && <span className={styles.paneMenuCount} aria-hidden>{shown.length}</span>}
-        <HeaderIcon name="caret" small />
+        <LineIcon name="caret" small />
       </button>
       {open && (
         <div className={`bc-header-popup ${styles.paneMenuList}`} role="menu" aria-label="Views">
@@ -1284,7 +1284,7 @@ function ViewTabsMenu({ panesHidden, togglePane, showOnlyPane, paneDrawable }: V
                   setOpen(false)
                 }}
               >
-                <HeaderIcon name={key} small />
+                <LineIcon name={key} small />
                 <span>{tab.label}</span>
                 <kbd className={styles.paneMenuKey} aria-hidden>{index + 1}</kbd>
               </button>

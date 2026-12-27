@@ -1,8 +1,8 @@
 import type { JSX } from 'react'
 import styles from './Chat.module.css'
 
-/** The session header's line icons: a 20×20 box, one stroke weight, drawn in the
- *  color of the text around them. They stand where a word or an emoji stood, so the
+/** The chat's line icons, in the session header, the composer and the transcript: a
+ *  20×20 box, one stroke weight, drawn in the color of the text around them. They stand where a word or an emoji stood, so the
  *  control each is on keeps its `aria-label` and `title`; the icon itself is hidden
  *  from a screen reader. */
 const ICON_PATHS = {
@@ -51,6 +51,14 @@ const ICON_PATHS = {
     </>
   ),
   check: <path d="M4 10.5l4 4 8-9" strokeWidth="2.3" />,
+  cross: <path d="M5 5l10 10M15 5L5 15" strokeWidth="2.3" />,
+  stop: <rect x="5" y="5" width="10" height="10" rx="1" fill="currentColor" />,
+  information: (
+    <>
+      <path d="M10 9.2v5.6" strokeWidth="2.3" />
+      <circle cx="10" cy="5.2" r="1.4" fill="currentColor" stroke="none" />
+    </>
+  ),
   reopen: (
     <>
       <path d="M4.2 10a5.8 5.8 0 1 0 1.9-4.3" />
@@ -82,12 +90,12 @@ const ICON_PATHS = {
   caret: <path d="M5.5 8l4.5 4.5L14.5 8" />,
 } satisfies Record<string, JSX.Element>
 
-export type HeaderIconName = keyof typeof ICON_PATHS
+export type LineIconName = keyof typeof ICON_PATHS
 
-export function HeaderIcon({ name, small = false }: { name: HeaderIconName; small?: boolean }) {
+export function LineIcon({ name, small = false }: { name: LineIconName; small?: boolean }) {
   return (
     <svg
-      className={`${styles.headerIcon}${small ? ` ${styles.headerIconSmall}` : ''}`}
+      className={`${styles.lineIcon}${small ? ` ${styles.lineIconSmall}` : ''}`}
       viewBox="0 0 20 20"
       aria-hidden
       focusable="false"

@@ -45,7 +45,7 @@ function render(files: SessionFile[], prose: string, markdown = true) {
 }
 
 function renderItems(items: RenderItem[], markdown = true, placedInProse = new Set<string>()) {
-  const reply = h(SpanRow, { rowKey: 'reply', segments: [{ turnId: 'turn', ts, notification: null, items }],
+  const reply = h(SpanRow, { rowKey: 'reply', segments: [{ turnId: 'turn', ts, notice: null, items }],
     agentName: 'assistant', streaming: false, markdown, sourceNamesForEntries: () => [], onActivateSessionRef: () => {} })
   act(() => root.render(h(StrictMode, null, h(ChatContext.Provider, { value: chat },
     h(SessionActionsContext.Provider, { value: { newest: new Map(), placedInProse } },
@@ -90,7 +90,7 @@ it('joins steps across files and actions placed in the answer and splits it agai
     { kind: 'action', key: 'run', ts, action: { ...action, state: 'running' } },
     update('Fourth', prose),
   ]
-  const groups = () => Array.from(document.querySelectorAll('.bc-turns-aside-steps'), box => Array.from(box.querySelectorAll('.bc-turns-step'), el => el.textContent))
+  const groups = () => Array.from(document.querySelectorAll('.bc-turns-aside'), box => Array.from(box.querySelectorAll('.bc-turns-step'), el => el.textContent))
   renderItems(items('See file_000002'), true, new Set([action.action_id]))
   expect(groups()).toEqual([['First', 'Second', 'Third', 'Fourth']])
   expect(document.querySelector('summary')?.textContent).toContain('Narration · 4 steps')
