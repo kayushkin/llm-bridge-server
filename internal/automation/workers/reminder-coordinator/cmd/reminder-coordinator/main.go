@@ -26,7 +26,8 @@
 //  3. roll         completed rolling-mode items forward to their next occurrence
 //  4. digest       rewrite the standing "Today" note — the always-available board
 //  5. calendar     mirror opted-in items to Google Calendar (secondary, opt-in)
-//  6. nudge        at most ONE herald session, and only when something new fired
+//  6. nudge        at most one relay, into the one standing herald session, and
+//     only when something new fired
 //
 // The digest note is the primary surface and is rewritten every tick, so it is
 // always current and always in one place. Chat is the exception channel, not the
@@ -65,6 +66,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/boundedtext"
+	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/askexitcodes"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgeauth"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/degradations"
@@ -86,6 +88,17 @@ const (
 	// abandoned and duplicated.
 	linkGoogleCalendarEvent       = "gcal:"
 	linkGoogleCalendarSyncedDueAt = "gcalsync:"
+
+	// standingHeraldSessionTitle names the one herald session every reminder
+	// goes to. It carries no date, because the session outlives the day.
+	standingHeraldSessionTitle = "Personal todos"
+	// heraldRelayFrom is the sender tag on every reminder.
+	heraldRelayFrom = "personal-reminders"
+	// standingSessionFailureLimit is how long sends into the standing session
+	// may keep failing before the coordinator stops retrying it and opens a new
+	// one. Under it a failure is taken to be passing — the bridge restarting, a
+	// harness that would not start — and the next tick tries the same session.
+	standingSessionFailureLimit = time.Hour
 
 	calendarEventMinutes = 30
 )
@@ -401,9 +414,15 @@ type heraldRelay interface {
 	// Relay delivers message to the user and returns the bus session id it
 	// landed in. With reuseSessionID empty it opens a new herald session;
 	// otherwise it adds a turn to that existing session (and title, a
-	// create-time name, must be empty).
+	// create-time name, must be empty). When that session will take no
+	// further turn, the error is errHeraldSessionCannotBeContinued.
 	Relay(from, title, message, reuseSessionID string) (string, error)
 }
+
+// errHeraldSessionCannotBeContinued is a relay into an existing session that
+// the bridge would refuse on every retry: the session is gone, or over its
+// spend ceiling. Any other relay error may pass by the next tick.
+var errHeraldSessionCannotBeContinued = errors.New("the herald session cannot be continued")
 
 type Coordinator struct {
 	items    itemStores
@@ -1268,18 +1287,19 @@ func areaTags(item *model.Item, scopeTag string) string {
 
 // ------------------------------------------------------------------ nudge
 
-// nudgeOnce sends AT MOST ONE herald session per tick, and only when something
-// actually fired.
+// nudgeOnce relays AT MOST ONCE per tick, and only when something actually
+// fired.
 //
 // This is the fix. The old design let any of five jobs open a session whenever
 // its own cron line came up, so an overdue todo with a dedicated nudge job got
 // two sessions a day, and every fire minted a fresh one which then piled up in
 // the dash "Needs you" list. Here there is one decision point: gather
-// everything that fired, say it once, and record that it was said. And since
-// 2026-08-31 saying it twice in one day reuses one session: the first relay's
-// id is recorded on the digest note, and a later firing (a nag whose rule puts
-// it after the digest hour) is delivered into that session via `ask -session`
-// rather than opening a second one under the same title.
+// everything that fired, say it once, and record that it was said. Since
+// 2026-08-31 saying it twice in one day reused one session, and since
+// 2026-12-26 there is one session for good: the id of the standing "Personal
+// todos" session is recorded on the digest note, and every relay — the morning
+// digest and any nag after it, on any day — is delivered into it via
+// `ask -session` (relayToStandingSession).
 //
 // The message NAMES the work rather than counting it. It used to say only "4
 // overdue, 1 due today" and point at the digest note, on the reasoning that
@@ -1322,28 +1342,18 @@ func (c *Coordinator) nudgeOnce(board *Board, events []CalendarEvent, calErr err
 	message.WriteString("\nFull board: the \"" + digestTitle + "\" note in dash /notes.\n")
 	message.WriteString("\nWant to go through any of these?")
 
-	// One herald session per day, not per firing. The first relay of the day
-	// opens the session and its id is recorded on the digest note; every later
-	// relay that day — typically a nag firing after the morning digest — lands
-	// as a new turn in that same session instead of a second "Needs you" entry
-	// with the same title. (2026-08-31: a Monday-morning nag 90 minutes after
-	// the digest produced exactly that pair.)
-	reuseSessionID, err := c.todaysHeraldSessionID()
+	standing, err := c.standingHeraldSession()
 	if err != nil {
 		return err
 	}
 
-	log.Printf("%snudge: digest=%v nags=%d reuse=%s", dryPrefix(c.DryRun), digestDue, len(board.NagFiring), reuseSessionID)
+	log.Printf("%snudge: digest=%v nags=%d standing-session=%s", dryPrefix(c.DryRun), digestDue, len(board.NagFiring), standing.SessionID)
 	if c.DryRun {
 		fmt.Println(message.String())
 		return nil
 	}
 
-	title := ""
-	if reuseSessionID == "" {
-		title = "Personal todos — " + c.Now.In(c.Location).Format("Jan 2")
-	}
-	sessionID, err := c.herald.Relay("personal-reminders", title, message.String(), reuseSessionID)
+	sessionID, err := c.relayToStandingSession(message.String(), standing)
 	if err != nil {
 		return err
 	}
@@ -1351,9 +1361,10 @@ func (c *Coordinator) nudgeOnce(board *Board, events []CalendarEvent, calErr err
 	// Record what was said, so the next tick 15 minutes from now stays quiet.
 	// Written AFTER a successful relay: a nag marked delivered by a send that
 	// failed is a reminder silently lost, which is the failure mode that matters.
-	// A relay into today's existing session with no digest has nothing new to
-	// record — re-patching an unchanged marker would mint a needless revision.
-	if sessionID != reuseSessionID || digestDue {
+	// A relay into the standing session with no digest and no earlier failure
+	// has nothing new to record — re-patching an unchanged marker would mint a
+	// needless revision.
+	if sessionID != standing.SessionID || digestDue || !standing.FailingSince.IsZero() {
 		if err := c.recordRelayMarkers(sessionID, digestDue); err != nil {
 			return err
 		}
@@ -1419,28 +1430,78 @@ func (c *Coordinator) dailyDigestIsDue() (bool, error) {
 	return true, nil
 }
 
-// recordRelayMarkers rewrites the digest note's marker links after a relay:
-// today's herald-session marker always, plus today's digest-sent marker when
-// the digest just went out. Both markers live on the note for the same reason —
-// the coordinator keeps no state of its own — and they are written in ONE
-// read-and-patch: as two functions each doing its own read-modify-write, the
-// second write was built from a read that predated the first, which clobbers
-// the first marker the moment the reads stop interleaving kindly.
+// relayToStandingSession delivers message into the standing herald session and
+// returns the session it landed in. That is a new session, opened here and
+// recorded by the caller as the standing one, in three cases: there is none
+// yet; the bridge says the standing one will take no further turn; or sends
+// into it have kept failing for standingSessionFailureLimit.
 //
-// Only today's marker of each kind is kept: the note carries one line of state
-// per kind, not a growing log of every day the digest ever went out.
+// A reminder that reaches nobody is the failure that matters, and one session
+// kept for good is one thing that can break for good, where a session a day
+// healed itself each morning. So a failure that may pass fails the tick, which
+// the next tick retries into the same session — a restart of the bridge must
+// not leave a second "Personal todos" session behind — and when it began is
+// kept on the digest note, so that a session that has stopped working is
+// replaced after the limit rather than retried for ever.
+func (c *Coordinator) relayToStandingSession(message string, standing standingHeraldSession) (string, error) {
+	if standing.SessionID == "" {
+		return c.herald.Relay(heraldRelayFrom, standingHeraldSessionTitle, message, "")
+	}
+	sessionID, err := c.herald.Relay(heraldRelayFrom, "", message, standing.SessionID)
+	if err == nil {
+		return sessionID, nil
+	}
+	if !errors.Is(err, errHeraldSessionCannotBeContinued) {
+		if standing.FailingSince.IsZero() {
+			if markErr := c.recordStandingSessionFailing(); markErr != nil {
+				return "", errors.Join(err, markErr)
+			}
+			return "", err
+		}
+		if c.Now.Sub(standing.FailingSince) < standingSessionFailureLimit {
+			return "", err
+		}
+	}
+	replacementID, replacementErr := c.herald.Relay(heraldRelayFrom, standingHeraldSessionTitle, message, "")
+	if replacementErr != nil {
+		return "", fmt.Errorf("the standing herald session %s could not take the reminder (%w), and opening a new session failed too: %w", standing.SessionID, err, replacementErr)
+	}
+	c.Degraded.Record("the standing herald session %s could not take the reminder, so it went to a new session, %s, which is the standing one from now on: %v", standing.SessionID, replacementID, err)
+	return replacementID, nil
+}
+
+// recordRelayMarkers rewrites the digest note's marker links after a relay
+// that went through: the herald-session marker of the session it landed in,
+// plus today's digest-sent marker when the digest just went out, and never a
+// herald-failing-since marker, since the relay worked. The markers live on the
+// note for one reason — the coordinator keeps no state of its own — and they
+// are written in ONE read-and-patch: as two functions each doing its own
+// read-modify-write, the second write was built from a read that predated the
+// first, which clobbers the first marker the moment the reads stop
+// interleaving kindly.
+//
+// One marker of each kind is kept: the note carries one line of state per
+// kind, not a growing log of every day the digest ever went out. The
+// herald-session marker of a session that is still the standing one is kept as
+// it is, so its date stays the day that session was opened.
 func (c *Coordinator) recordRelayMarkers(sessionID string, digestSent bool) error {
 	note, err := c.items.FindByTag(model.TypeNote, digestTag)
 	if err != nil || note == nil {
 		return err
 	}
 	today := c.Now.In(c.Location)
-	links := []string{heraldSessionMarker(today, sessionID)}
+	sessionMarker := heraldSessionMarker(today, sessionID)
+	for _, link := range note.Links {
+		if marker, isSessionMarker := parseHeraldSessionMarker(link); isSessionMarker && marker.SessionID == sessionID {
+			sessionMarker = link
+		}
+	}
+	links := []string{sessionMarker}
 	if digestSent {
 		links = append(links, digestSentMarker(today))
 	}
 	for _, link := range note.Links {
-		if strings.HasPrefix(link, "herald-session:") {
+		if strings.HasPrefix(link, heraldSessionMarkerPrefix) || strings.HasPrefix(link, heraldFailingSinceMarkerPrefix) {
 			continue
 		}
 		if digestSent && strings.HasPrefix(link, "digest-sent:") {
@@ -1453,29 +1514,93 @@ func (c *Coordinator) recordRelayMarkers(sessionID string, digestSent bool) erro
 	return c.items.PatchNote(note.ID, map[string]any{"links": links})
 }
 
+// recordStandingSessionFailing notes on the digest note when sends into the
+// standing session began to fail, so that later ticks can tell a failure that
+// has lasted from one that began just now.
+func (c *Coordinator) recordStandingSessionFailing() error {
+	note, err := c.items.FindByTag(model.TypeNote, digestTag)
+	if err != nil || note == nil {
+		return err
+	}
+	links := append([]string{heraldFailingSinceMarkerPrefix + c.Now.UTC().Format(time.RFC3339)}, note.Links...)
+	return c.items.PatchNote(note.ID, map[string]any{"links": links})
+}
+
 func digestSentMarker(day time.Time) string {
 	return "digest-sent:" + day.Format("2006-01-02")
 }
 
-func heraldSessionMarker(day time.Time, sessionID string) string {
-	return "herald-session:" + day.Format("2006-01-02") + ":" + sessionID
+const (
+	// heraldSessionMarkerPrefix opens the digest note's link that names the
+	// standing herald session: herald-session:<day it was opened>:<session id>.
+	heraldSessionMarkerPrefix = "herald-session:"
+	// heraldFailingSinceMarkerPrefix opens the link that says since when sends
+	// into the standing session have failed: herald-failing-since:<RFC 3339>.
+	heraldFailingSinceMarkerPrefix = "herald-failing-since:"
+)
+
+func heraldSessionMarker(dayOpened time.Time, sessionID string) string {
+	return heraldSessionMarkerPrefix + dayOpened.Format("2006-01-02") + ":" + sessionID
 }
 
-// todaysHeraldSessionID returns the bus session id of a herald session already
-// opened today, or "" when today has not spoken yet (including before the
-// digest note first exists).
-func (c *Coordinator) todaysHeraldSessionID() (string, error) {
+// heraldSessionMarkerParts is a herald-session marker read back.
+type heraldSessionMarkerParts struct {
+	DayOpened string // 2006-01-02, in the coordinator's time zone
+	SessionID string
+}
+
+// parseHeraldSessionMarker reads a herald-session marker. The second result is
+// false for any other link, and for a marker with no day or no session id.
+func parseHeraldSessionMarker(link string) (heraldSessionMarkerParts, bool) {
+	rest, isSessionMarker := strings.CutPrefix(link, heraldSessionMarkerPrefix)
+	if !isSessionMarker {
+		return heraldSessionMarkerParts{}, false
+	}
+	dayOpened, sessionID, hasBoth := strings.Cut(rest, ":")
+	if !hasBoth || dayOpened == "" || sessionID == "" {
+		return heraldSessionMarkerParts{}, false
+	}
+	return heraldSessionMarkerParts{DayOpened: dayOpened, SessionID: sessionID}, true
+}
+
+// standingHeraldSession is what the digest note says about the one herald
+// session every reminder goes to.
+type standingHeraldSession struct {
+	// SessionID is the bus session id, or "" when no session has been opened
+	// yet (including before the digest note first exists).
+	SessionID string
+	// FailingSince is when sends into the session began to fail, and zero
+	// while the last one went through.
+	FailingSince time.Time
+}
+
+// standingHeraldSession reads the standing session from the digest note's
+// markers. The session's day does not matter: a session opened under the
+// one-a-day rule that ended on 2026-12-26 is the standing one from then on.
+// Should the note carry several session markers, the one opened last wins.
+func (c *Coordinator) standingHeraldSession() (standingHeraldSession, error) {
 	note, err := c.items.FindByTag(model.TypeNote, digestTag)
 	if err != nil || note == nil {
-		return "", err
+		return standingHeraldSession{}, err
 	}
-	prefix := "herald-session:" + c.Now.In(c.Location).Format("2006-01-02") + ":"
+	var standing standingHeraldSession
+	lastDayOpened := ""
 	for _, link := range note.Links {
-		if strings.HasPrefix(link, prefix) {
-			return strings.TrimPrefix(link, prefix), nil
+		if marker, isSessionMarker := parseHeraldSessionMarker(link); isSessionMarker && marker.DayOpened >= lastDayOpened {
+			standing.SessionID, lastDayOpened = marker.SessionID, marker.DayOpened
+			continue
 		}
+		since, isFailingMarker := strings.CutPrefix(link, heraldFailingSinceMarkerPrefix)
+		if !isFailingMarker {
+			continue
+		}
+		failingSince, err := time.Parse(time.RFC3339, since)
+		if err != nil {
+			return standingHeraldSession{}, fmt.Errorf("the digest note's marker %q does not hold a time: %w", link, err)
+		}
+		standing.FailingSince = failingSince
 	}
-	return "", nil
+	return standing, nil
 }
 
 // ------------------------------------------------------------------ calendar
@@ -1652,10 +1777,12 @@ type Herald struct{ AskPath string }
 // Relay carries the message to the user through `ask` and returns the bus
 // session id `ask` prints. With reuseSessionID empty it opens a new herald
 // session; otherwise it passes -session so the message lands as a new turn in
-// that existing session. Either way the message ends in a question, so
-// llm-bridge-server's turn-end heuristic parks the session as awaiting_user,
-// which is what puts it in the dash "Needs you" list rather than letting it
-// scroll away.
+// that existing session, and when ask exits with
+// askexitcodes.SessionCannotBeContinued the error is
+// errHeraldSessionCannotBeContinued. Either way the message ends in a
+// question, so llm-bridge-server's turn-end heuristic parks the session as
+// awaiting_user, which is what puts it in the dash "Needs you" list rather
+// than letting it scroll away.
 func (h *Herald) Relay(from, title, message, reuseSessionID string) (string, error) {
 	arguments := []string{"-from", from}
 	if reuseSessionID != "" {
@@ -1673,10 +1800,14 @@ func (h *Herald) Relay(from, title, message, reuseSessionID string) (string, err
 	output, err := command.Output()
 	if err != nil {
 		var exitError *exec.ExitError
-		if errors.As(err, &exitError) {
-			return "", fmt.Errorf("ask: %w — %s", err, strings.TrimSpace(string(exitError.Stderr)))
+		if !errors.As(err, &exitError) {
+			return "", fmt.Errorf("ask: %w", err)
 		}
-		return "", fmt.Errorf("ask: %w", err)
+		relayErr := fmt.Errorf("ask: %w — %s", err, strings.TrimSpace(string(exitError.Stderr)))
+		if reuseSessionID != "" && exitError.ExitCode() == askexitcodes.SessionCannotBeContinued {
+			return "", fmt.Errorf("%w: %w", errHeraldSessionCannotBeContinued, relayErr)
+		}
+		return "", relayErr
 	}
 	sessionID := strings.TrimSpace(string(output))
 	if sessionID == "" {

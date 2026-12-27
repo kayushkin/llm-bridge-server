@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -158,13 +159,25 @@ func (f *fakeCalendar) DeleteEvent(string, string) error              { f.delete
 type fakeHerald struct {
 	sessions []string // the message of each relay, in order
 	reused   []string // the reuseSessionID passed alongside each ("" = opened new)
+	titles   []string // the title passed alongside each ("" on a reuse)
+	// failReuseWith is what a relay into an existing session returns when set,
+	// and failNewWith what a relay that opens a session returns.
+	failReuseWith error
+	failNewWith   error
 }
 
 func (f *fakeHerald) Relay(from, title, message, reuseSessionID string) (string, error) {
 	f.sessions = append(f.sessions, message)
 	f.reused = append(f.reused, reuseSessionID)
+	f.titles = append(f.titles, title)
 	if reuseSessionID != "" {
+		if f.failReuseWith != nil {
+			return "", f.failReuseWith
+		}
 		return reuseSessionID, nil
+	}
+	if f.failNewWith != nil {
+		return "", f.failNewWith
 	}
 	return fmt.Sprintf("herald-test-%d", len(f.sessions)), nil
 }
@@ -2434,10 +2447,13 @@ func TestAnUnusableWorkDayListIsRefusedAtStartup(t *testing.T) {
 // 2026-08-31, a Monday: the 7:30 digest opened a session titled "Personal todos
 // — Aug 31", and a weekly nag with BYHOUR=9 opened a second one 90 minutes
 // later with the SAME title but almost none of the content — two "Needs you"
-// entries that read as a duplicate. The fix: the first relay of the day records
-// its session id on the digest note, and every later relay that day is
-// delivered into that session as a new turn.
-func TestALaterFiringTheSameDayReusesTheMorningSession(t *testing.T) {
+// entries that read as a duplicate. The fix then: the first relay of the day
+// records its session id on the digest note, and every later relay that day is
+// delivered into that session as a new turn. Since 2026-12-26 the day no longer
+// matters: a session a day still left a row a day in the chat list, so the
+// session on the note is the standing one, and next week's digest lands in it
+// too.
+func TestEveryRelayGoesIntoTheOneStandingSession(t *testing.T) {
 	loc := pacific(t)
 	overdue := time.Date(2026, 8, 24, 9, 0, 0, 0, loc)
 	nagged := &model.Item{
@@ -2464,7 +2480,10 @@ func TestALaterFiringTheSameDayReusesTheMorningSession(t *testing.T) {
 		t.Fatalf("morning nudgeOnce: %v", err)
 	}
 	if len(herald.reused) != 1 || herald.reused[0] != "" {
-		t.Fatalf("the day's first relay should open a new session, got reused=%q", herald.reused)
+		t.Fatalf("the first relay ever should open a new session, got reused=%q", herald.reused)
+	}
+	if herald.titles[0] != "Personal todos" {
+		t.Errorf("the standing session is titled %q, want %q with no date: it outlives the day it was opened", herald.titles[0], "Personal todos")
 	}
 	patchedLinks, ok := nb.patched["digest"]["links"].([]string)
 	if !ok {
@@ -2496,16 +2515,22 @@ func TestALaterFiringTheSameDayReusesTheMorningSession(t *testing.T) {
 	if len(herald.reused) != 1 || herald.reused[0] != "herald-morning" {
 		t.Fatalf("the 9am nag should reuse the morning session, got reused=%q", herald.reused)
 	}
+	if herald.titles[0] != "" {
+		t.Errorf("a relay into the standing session passed the title %q; a title names a NEW session and ask refuses it beside -session", herald.titles[0])
+	}
 	if _, patched := nb.patched["digest"]; patched {
 		t.Errorf("reusing a session re-patched the note: %#v", nb.patched["digest"])
 	}
 
-	// Next Monday: yesterday's marker is stale, so the digest opens a new
-	// session again rather than resurrecting last week's.
+	// Next Monday: the marker is a week old, and the digest still lands in the
+	// session it names. Opening a new one here is the row-a-day the operator
+	// asked to be rid of. The marker keeps the day the session was opened; only
+	// the digest-sent marker moves to today.
 	nextMonday := time.Date(2026, 9, 7, 7, 30, 0, 0, loc)
 	digestNote.Links = []string{"digest-sent:2026-08-31", "herald-session:2026-08-31:herald-morning"}
 	nagged.Schedule.LastNaggedAt = &nine
 	coordinator, herald, _ = newTestCoordinator(t, nextMonday, nb)
+	delete(nb.patched, "digest")
 	board, err = coordinator.buildBoard()
 	if err != nil {
 		t.Fatalf("next-Monday buildBoard: %v", err)
@@ -2513,7 +2538,294 @@ func TestALaterFiringTheSameDayReusesTheMorningSession(t *testing.T) {
 	if err := coordinator.nudgeOnce(board, nil, nil); err != nil {
 		t.Fatalf("next-Monday nudgeOnce: %v", err)
 	}
-	if len(herald.reused) != 1 || herald.reused[0] != "" {
-		t.Fatalf("a marker from a past day must not be reused, got reused=%q", herald.reused)
+	if len(herald.reused) != 1 || herald.reused[0] != "herald-morning" {
+		t.Fatalf("next week's digest should land in the standing session, got reused=%q", herald.reused)
+	}
+	nextWeekLinks, _ := nb.patched["digest"]["links"].([]string)
+	wantNextWeek := []string{"herald-session:2026-08-31:herald-morning", "digest-sent:2026-09-07"}
+	if !slices.Equal(nextWeekLinks, wantNextWeek) {
+		t.Errorf("links after next week's digest = %q, want %q", nextWeekLinks, wantNextWeek)
+	}
+}
+
+// standingSessionScene is 9:00 on Monday 2026-08-31 (16:00 UTC): the 7:30
+// digest has gone out, a weekly nag fires now, and the digest note carries the
+// given markers. It is the tick on which a relay goes into the standing session
+// and nothing else needs recording.
+func standingSessionScene(t *testing.T, noteLinks ...string) (*Coordinator, *fakeHerald, *fakeItemStores, *Board) {
+	t.Helper()
+	loc := pacific(t)
+	overdue := time.Date(2026, 8, 24, 9, 0, 0, 0, loc)
+	nagged := &model.Item{
+		ID: "apply", Type: "todo", Title: "Apply to jobs", Status: "open",
+		Tags: []string{"personal", "career"}, DueAt: &overdue,
+		Schedule: &model.Schedule{
+			TZID:   "America/Los_Angeles",
+			Remind: &model.Remind{Nag: "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0;BYSECOND=0"},
+		},
+	}
+	digestNote := &model.Item{
+		ID: "digest", Type: "note", Title: digestTitle, Tags: []string{"personal", digestTag},
+		Links: noteLinks,
+	}
+	nb := newFakeItemStores(nagged, digestNote)
+	coordinator, herald, _ := newTestCoordinator(t, time.Date(2026, 8, 31, 9, 0, 0, 0, loc), nb)
+	board, err := coordinator.buildBoard()
+	if err != nil {
+		t.Fatalf("buildBoard: %v", err)
+	}
+	if len(board.NagFiring) != 1 {
+		t.Fatalf("want the 9am nag firing, got %d", len(board.NagFiring))
+	}
+	return coordinator, herald, nb, board
+}
+
+// One session kept for good is one thing that can be gone for good: deleted,
+// or handed to another principal, or over a spend ceiling. ask says so with
+// its exit status, and then the reminder must still arrive this tick, in a new
+// session that is the standing one from now on. Retrying the dead session
+// instead is every reminder lost from that morning on, with nothing in the
+// chat to say so.
+func TestAStandingSessionThatIsGoneIsReplacedInTheSameTick(t *testing.T) {
+	coordinator, herald, nb, board := standingSessionScene(t,
+		"digest-sent:2026-08-31", "herald-session:2026-08-03:herald-gone", "https://example.com/keep-me")
+	herald.failReuseWith = fmt.Errorf("%w: ask: exit status 3 — send to session herald-gone: POST /sessions/herald-gone/send answered 404: session not found", errHeraldSessionCannotBeContinued)
+
+	if err := coordinator.nudgeOnce(board, nil, nil); err != nil {
+		t.Fatalf("nudgeOnce: %v — a gone session must be replaced, not reported as a failed tick", err)
+	}
+	if !slices.Equal(herald.reused, []string{"herald-gone", ""}) {
+		t.Fatalf("relays went to %q, want one try at the standing session and then a new one", herald.reused)
+	}
+	if !slices.Equal(herald.titles, []string{"", "Personal todos"}) {
+		t.Errorf("relay titles = %q, want none for the standing session and %q for its replacement", herald.titles, "Personal todos")
+	}
+	if herald.sessions[0] != herald.sessions[1] {
+		t.Errorf("the replacement session was sent a different reminder:\n%s\n-- instead of --\n%s", herald.sessions[1], herald.sessions[0])
+	}
+	links, _ := nb.patched["digest"]["links"].([]string)
+	want := []string{"herald-session:2026-08-31:herald-test-2", "digest-sent:2026-08-31", "https://example.com/keep-me"}
+	if !slices.Equal(links, want) {
+		t.Errorf("links after the replacement = %q, want %q", links, want)
+	}
+	if nb.schedule["apply"] == nil || nb.schedule["apply"].LastNaggedAt == nil {
+		t.Error("the nag was delivered in the new session but not stamped, so the next tick sends it again")
+	}
+	if !coordinator.Degraded.HasShortfall() {
+		t.Error("replacing the standing session left no trace in the run: the operator's one session changed and run history says success")
+	}
+}
+
+// The bridge restarts several times a day. A send that fails while it does
+// must not leave a second "Personal todos" session behind: the tick fails, the
+// nag stays unstamped so the next tick fires it again, and the note records
+// when the trouble began.
+func TestAPassingFailureKeepsTheStandingSessionAndLeavesTheReminderForTheNextTick(t *testing.T) {
+	coordinator, herald, nb, board := standingSessionScene(t,
+		"digest-sent:2026-08-31", "herald-session:2026-08-03:herald-standing")
+	herald.failReuseWith = fmt.Errorf("ask: exit status 1 — send to session herald-standing: POST /sessions/herald-standing/send answered 503: starting")
+
+	err := coordinator.nudgeOnce(board, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("nudgeOnce = %v, want the failed send reported so the run shows it", err)
+	}
+	if !slices.Equal(herald.reused, []string{"herald-standing"}) {
+		t.Fatalf("relays went to %q, want the standing session and nothing else: a new session here is a duplicate on every restart", herald.reused)
+	}
+	links, _ := nb.patched["digest"]["links"].([]string)
+	want := []string{"herald-failing-since:2026-08-31T16:00:00Z", "digest-sent:2026-08-31", "herald-session:2026-08-03:herald-standing"}
+	if !slices.Equal(links, want) {
+		t.Errorf("links after the failed send = %q, want %q", links, want)
+	}
+	if nb.schedule["apply"] != nil {
+		t.Error("the nag was stamped as delivered by a send that failed: that reminder is lost")
+	}
+}
+
+// A session that has stopped working for good — its harness will not start,
+// its conversation cannot be read back — fails the same way a restart does.
+// Time tells them apart: under an hour the same session is retried and the
+// note is left alone; from an hour on the reminder goes to a new session.
+func TestAFailureThatLastsAnHourOpensANewSession(t *testing.T) {
+	cases := []struct {
+		name         string
+		failingSince string
+		wantReplaced bool
+	}{
+		{"failing for half an hour", "2026-08-31T15:30:00Z", false},
+		{"failing for just under an hour", "2026-08-31T15:00:01Z", false},
+		{"failing for an hour", "2026-08-31T15:00:00Z", true},
+		{"failing since yesterday", "2026-08-30T16:00:00Z", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			coordinator, herald, nb, board := standingSessionScene(t,
+				"herald-failing-since:"+c.failingSince, "digest-sent:2026-08-31", "herald-session:2026-08-03:herald-broken")
+			herald.failReuseWith = fmt.Errorf("ask: exit status 1 — send to session herald-broken: POST /sessions/herald-broken/send answered 500: failed to start harness")
+
+			err := coordinator.nudgeOnce(board, nil, nil)
+			if !c.wantReplaced {
+				if err == nil {
+					t.Fatal("nudgeOnce succeeded on a failed send")
+				}
+				if !slices.Equal(herald.reused, []string{"herald-broken"}) {
+					t.Errorf("relays went to %q, want only the standing session", herald.reused)
+				}
+				if _, patched := nb.patched["digest"]; patched {
+					t.Errorf("the note was patched again on a later failed tick: %#v", nb.patched["digest"])
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("nudgeOnce: %v", err)
+			}
+			if !slices.Equal(herald.reused, []string{"herald-broken", ""}) {
+				t.Fatalf("relays went to %q, want the standing session and then a new one", herald.reused)
+			}
+			links, _ := nb.patched["digest"]["links"].([]string)
+			want := []string{"herald-session:2026-08-31:herald-test-2", "digest-sent:2026-08-31"}
+			if !slices.Equal(links, want) {
+				t.Errorf("links after the replacement = %q, want %q", links, want)
+			}
+			if !coordinator.Degraded.HasShortfall() {
+				t.Error("replacing the standing session left no trace in the run")
+			}
+		})
+	}
+}
+
+// When the trouble passes, the marker that timed it goes. Left on the note, it
+// would make the next single failure, months later, look an hour old at once
+// and open a second session for a restart.
+func TestARelayThatGoesThroughClearsTheFailingMarker(t *testing.T) {
+	coordinator, herald, nb, board := standingSessionScene(t,
+		"herald-failing-since:2026-08-31T15:45:00Z", "digest-sent:2026-08-31", "herald-session:2026-08-03:herald-standing")
+
+	if err := coordinator.nudgeOnce(board, nil, nil); err != nil {
+		t.Fatalf("nudgeOnce: %v", err)
+	}
+	if !slices.Equal(herald.reused, []string{"herald-standing"}) {
+		t.Fatalf("relays went to %q, want the standing session", herald.reused)
+	}
+	links, _ := nb.patched["digest"]["links"].([]string)
+	want := []string{"herald-session:2026-08-03:herald-standing", "digest-sent:2026-08-31"}
+	if !slices.Equal(links, want) {
+		t.Errorf("links after the relay went through = %q, want %q: the session marker as it was, and no failing marker", links, want)
+	}
+	if coordinator.Degraded.HasShortfall() {
+		t.Errorf("a relay that went through recorded a shortfall: %q", coordinator.Degraded.Reasons())
+	}
+}
+
+// When the standing session is gone and a new one will not open either, the
+// tick fails with both reasons and records nothing: the reminder is still
+// owed, and the next tick must try again.
+func TestAGoneSessionWhoseReplacementAlsoFailsFailsTheTick(t *testing.T) {
+	coordinator, herald, nb, board := standingSessionScene(t,
+		"digest-sent:2026-08-31", "herald-session:2026-08-03:herald-gone")
+	herald.failReuseWith = fmt.Errorf("%w: ask: exit status 3 — answered 404", errHeraldSessionCannotBeContinued)
+	herald.failNewWith = fmt.Errorf("ask: exit status 1 — start session: POST /sessions answered 502: grant_store_unavailable")
+
+	err := coordinator.nudgeOnce(board, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "502") {
+		t.Fatalf("nudgeOnce = %v, want both the standing session's refusal and the failed replacement", err)
+	}
+	if _, patched := nb.patched["digest"]; patched {
+		t.Errorf("the note was patched though no reminder was delivered: %#v", nb.patched["digest"])
+	}
+	if nb.schedule["apply"] != nil {
+		t.Error("the nag was stamped as delivered though nothing was")
+	}
+}
+
+// The session on the note is the standing one whatever day it was opened: the
+// day in the marker is a record, not a test. A note that somehow carries two
+// names the one opened last.
+func TestTheStandingSessionIsReadFromTheNoteWhateverItsDay(t *testing.T) {
+	cases := []struct {
+		name             string
+		links            []string
+		wantSessionID    string
+		wantFailingSince string
+		wantErr          bool
+	}{
+		{"no markers yet", []string{"https://example.com/keep-me"}, "", "", false},
+		{"a session opened months ago", []string{"digest-sent:2026-08-31", "herald-session:2026-03-02:herald-old"}, "herald-old", "", false},
+		{"two session markers", []string{"herald-session:2026-08-03:herald-newer", "herald-session:2026-03-02:herald-older"}, "herald-newer", "", false},
+		{"a marker with no session id", []string{"herald-session:2026-08-03"}, "", "", false},
+		{"a failing marker", []string{"herald-session:2026-08-03:herald-standing", "herald-failing-since:2026-08-31T15:45:00Z"}, "herald-standing", "2026-08-31T15:45:00Z", false},
+		{"a failing marker that holds no time", []string{"herald-session:2026-08-03:herald-standing", "herald-failing-since:yesterday"}, "", "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			coordinator, _, _, _ := standingSessionScene(t, c.links...)
+			standing, err := coordinator.standingHeraldSession()
+			if c.wantErr {
+				if err == nil {
+					t.Fatalf("standingHeraldSession read %+v from a marker that holds no time; guessing here decides whether a session is replaced", standing)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("standingHeraldSession: %v", err)
+			}
+			if standing.SessionID != c.wantSessionID {
+				t.Errorf("standing session = %q, want %q", standing.SessionID, c.wantSessionID)
+			}
+			gotFailingSince := ""
+			if !standing.FailingSince.IsZero() {
+				gotFailingSince = standing.FailingSince.UTC().Format(time.RFC3339)
+			}
+			if gotFailingSince != c.wantFailingSince {
+				t.Errorf("failing since = %q, want %q", gotFailingSince, c.wantFailingSince)
+			}
+		})
+	}
+}
+
+// The coordinator and ask are two programs, and what joins them is ask's exit
+// status: 3 means the session it was told to continue is gone. This runs the
+// real Relay against a stand-in for ask, so the number is checked on the wire
+// and not against a constant both sides share.
+func TestHeraldRelayReadsFromAsksExitStatusWhetherTheSessionIsGone(t *testing.T) {
+	askThatExits := func(t *testing.T, status int) string {
+		t.Helper()
+		path := t.TempDir() + "/ask"
+		script := fmt.Sprintf("#!/bin/sh\necho 'ask: send to session herald-standing: answered something' >&2\nexit %d\n", status)
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatalf("write the stand-in ask: %v", err)
+		}
+		return path
+	}
+
+	cases := []struct {
+		name     string
+		status   int
+		reuse    string
+		wantGone bool
+	}{
+		{"exit 3 from a relay into a session", 3, "herald-standing", true},
+		{"exit 1 from a relay into a session", 1, "herald-standing", false},
+		{"exit 2 from a relay into a session", 2, "herald-standing", false},
+		{"exit 3 from a relay that opens a session", 3, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			herald := &Herald{AskPath: askThatExits(t, c.status)}
+			title := ""
+			if c.reuse == "" {
+				title = "Personal todos"
+			}
+			sessionID, err := herald.Relay("personal-reminders", title, "a reminder", c.reuse)
+			if err == nil {
+				t.Fatalf("Relay returned session %q from an ask that exited %d", sessionID, c.status)
+			}
+			if gone := errors.Is(err, errHeraldSessionCannotBeContinued); gone != c.wantGone {
+				t.Errorf("errors.Is(err, errHeraldSessionCannotBeContinued) = %v, want %v (err: %v)", gone, c.wantGone, err)
+			}
+			if !strings.Contains(err.Error(), "answered something") {
+				t.Errorf("err = %v, want ask's own words carried", err)
+			}
+		})
 	}
 }
