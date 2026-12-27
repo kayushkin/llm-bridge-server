@@ -43,7 +43,9 @@ siblings — `opus-4.6`, `5.1-codex`, `2.5-pro`. It is there for the dense corne
 UI, like a picker squeezed into a crowded top bar, where the full name would be
 truncated into something ambiguous. It is only a label: nothing resolves a model by
 its short name, so use an alias if you want something you can actually type at `ms
-resolve`.
+resolve`. `ms shortname` sets it, and so does `POST /models/api/models/short-name
+{"model","short_name"}` on the running bridge. A sync adds a model with no short name, so
+a page shows its id until somebody sets one.
 
 The mutating verbs (`enable`/`disable`/`cost`/`priority`/`shortname`/`delete`) key on the exact
 model ID, not an alias — use `ms models` or `ms resolve` to find it. `ms alias add`

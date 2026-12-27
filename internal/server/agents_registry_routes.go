@@ -74,6 +74,7 @@ func (s *Server) registerAgentsRegistryRoutes() {
 	s.mux.HandleFunc("POST /models/api/models/toggle", s.modelStoreRoute((*models.Handlers).ToggleModel))
 	s.mux.HandleFunc("POST /models/api/models/cost", s.modelStoreRoute((*models.Handlers).SetModelCost))
 	s.mux.HandleFunc("POST /models/api/models/priority", s.modelStoreRoute((*models.Handlers).SetModelPriority))
+	s.mux.HandleFunc("POST /models/api/models/short-name", s.modelStoreRoute((*models.Handlers).SetModelShortName))
 	s.mux.HandleFunc("POST /models/api/sync", s.modelStoreRoute((*models.Handlers).SyncProviderModels))
 	s.mux.HandleFunc("GET /models/api/roles", s.modelStoreRoute((*models.Handlers).ListRoles))
 	s.mux.HandleFunc("POST /models/api/roles", s.modelStoreRoute((*models.Handlers).SetRole))

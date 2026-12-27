@@ -14,6 +14,7 @@ import (
 //	POST /api/models/toggle        {"model": "<id>", "enabled": bool}
 //	POST /api/models/cost          {"model": "<id>", "input_cost": n, "output_cost": n}, per million tokens
 //	POST /api/models/priority      {"model": "<id>", "priority": n}
+//	POST /api/models/short-name    {"model": "<id>", "short_name": "opus-4.6"}
 //	POST /api/sync                 {"providers": [...]} reads each provider's live list, as `ms sync`
 //	GET  /api/roles                {"roles":{"best":…}, "models":{"best":[…]}, "canonical":[…]}
 //	POST /api/roles                {"role":…,"model":…} makes that the first model and keeps
@@ -96,6 +97,31 @@ func (h *Handlers) SetModelPriority(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.SetPriority(change.Model, *change.Priority); err != nil {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	jsonResponse(w, change)
+}
+
+// modelShortNameChange is the body of POST /api/models/short-name. An empty
+// short name takes the model's away, so an absent one must be told apart.
+type modelShortNameChange struct {
+	Model     string  `json:"model"`
+	ShortName *string `json:"short_name"`
+}
+
+// SetModelShortName answers POST /api/models/short-name: the short label a page
+// shows for the model, as `ms shortname` sets it.
+func (h *Handlers) SetModelShortName(w http.ResponseWriter, r *http.Request) {
+	var change modelShortNameChange
+	if !decodeStrictBody(w, r, &change) {
+		return
+	}
+	if change.Model == "" || change.ShortName == nil {
+		httpError(w, "model and short_name are required", http.StatusBadRequest)
+		return
+	}
+	if err := h.store.SetShortName(change.Model, *change.ShortName); err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -255,6 +281,7 @@ func (h *Handlers) Register(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc("POST "+prefix+"/api/models/toggle", h.ToggleModel)
 	mux.HandleFunc("POST "+prefix+"/api/models/cost", h.SetModelCost)
 	mux.HandleFunc("POST "+prefix+"/api/models/priority", h.SetModelPriority)
+	mux.HandleFunc("POST "+prefix+"/api/models/short-name", h.SetModelShortName)
 	mux.HandleFunc("POST "+prefix+"/api/sync", h.SyncProviderModels)
 	mux.HandleFunc("GET "+prefix+"/api/roles", h.ListRoles)
 	mux.HandleFunc("POST "+prefix+"/api/roles", h.SetRole)
