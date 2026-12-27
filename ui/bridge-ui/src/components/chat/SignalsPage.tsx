@@ -18,7 +18,7 @@ import { timeAgo } from '../../utils'
 import { useCloseInOrder, type CloseInOrderState } from './useCloseInOrder'
 import styles from './Chat.module.css'
 import { PeerMessagesNeedingYou, useWaitingPeerMessages } from '../PeerMessageCards'
-import { withoutPeerMessageSignals } from '../../peerMessages'
+import { withoutPeerMessageSignals, withoutSignalsOfWaitingPeerMessages } from '../../peerMessages'
 import { ConnectedServersPeerMessages, useConnectedServerWaitingCounts } from './ConnectedServersPeerMessages'
 
 /** How many cards To acknowledge and the open background section each draw at a
@@ -68,7 +68,10 @@ export default function SignalsPage({
   const peerMessages = useWaitingPeerMessages()
   // What waits on each connected server this one administers, by connection id.
   const { total: connectedServerWaitingCount, report: reportConnectedServerWaiting } = useConnectedServerWaitingCounts()
-  const backgroundSection = useMemo(() => signalSection(background), [background])
+  const backgroundSection = useMemo(
+    () => signalSection(withoutSignalsOfWaitingPeerMessages(background, peerMessages.waiting)),
+    [background, peerMessages.waiting],
+  )
   const backgroundAcknowledgeSteps = useMemo(
     () => stepsAcknowledgingNotifications(backgroundSection.requests),
     [backgroundSection],

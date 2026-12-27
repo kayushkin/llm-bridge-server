@@ -26,6 +26,7 @@ import {
   peerMessagesListPath,
   untrustedTextPieces,
   withoutPeerMessageSignals,
+  withoutSignalsOfWaitingPeerMessages,
   type PeerMessage,
   type PeerMessageAttachment,
 } from '../src/peerMessages'
@@ -76,6 +77,20 @@ describe('signals raised for peer messages', () => {
     expect(filtered.signals).toEqual([question])
     expect(isPeerMessageSignal(peer)).toBe(true)
     expect(isPeerMessageSignal(question)).toBe(false)
+  })
+
+  it('leave background while the message waits, since its card counts it, and a status report stays', () => {
+    const waitingRequest = { id: 's1', source: 'peer_message', requestId: 'peer_message_000001' }
+    const statusReport = { id: 's2', source: 'peer_message', requestId: 'peer_message_000002' }
+    const workerNotice = { id: 's3', source: 'derived', requestId: '' }
+    const background = {
+      requests: [{ signals: [waitingRequest] }, { signals: [statusReport] }, { signals: [workerNotice] }],
+      signals: [waitingRequest, statusReport, workerNotice],
+    }
+    const drawn = withoutSignalsOfWaitingPeerMessages(background, [{ id: 'peer_message_000001' }])
+    expect(drawn.signals).toEqual([statusReport, workerNotice])
+    expect(drawn.requests).toEqual([{ signals: [statusReport] }, { signals: [workerNotice] }])
+    expect(withoutSignalsOfWaitingPeerMessages(background, []).signals).toEqual(background.signals)
   })
 })
 

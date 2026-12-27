@@ -150,6 +150,24 @@ export function withoutPeerMessageSignals<
   }
 }
 
+/** Background signals without the ones raised for the messages in `waiting`. A
+ *  peer message's signal belongs to no session, so it has no session type and
+ *  chat-core files it under background. While the message waits on a person, its
+ *  card under Needs you draws and counts it. A status report never waits and has
+ *  no card, so its signal stays. */
+export function withoutSignalsOfWaitingPeerMessages<
+  S extends { source: string; requestId: string },
+  G extends { requests: readonly { signals: readonly S[] }[]; signals: readonly S[] },
+>(group: G, waiting: readonly Pick<PeerMessage, 'id'>[]): G {
+  const waitingIds = new Set(waiting.map(message => message.id))
+  const drawnByItsCard = (signal: S) => isPeerMessageSignal(signal) && waitingIds.has(signal.requestId)
+  return {
+    ...group,
+    requests: group.requests.filter(request => !request.signals.every(drawnByItsCard)),
+    signals: group.signals.filter(signal => !drawnByItsCard(signal)),
+  }
+}
+
 /** A `repo@commit` per line, as typed; blank lines are skipped. A line that is
  *  not `repo@commit` is returned as an error naming it, never guessed at. */
 export function parsePeerMessageCommits(text: string): { commits: PeerRepoCommit[]; error: string | null } {

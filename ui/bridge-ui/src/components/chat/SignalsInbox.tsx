@@ -5,7 +5,7 @@ import { loadBackgroundInboxOpen, loadInboxOpen, saveBackgroundInboxOpen, saveIn
 import { backgroundSessionTypeLabel, sessionTypeOfRequest, signalSection } from '../../signalAttentionSections'
 import styles from './Chat.module.css'
 import { PeerMessagesNeedingYou, useWaitingPeerMessages } from '../PeerMessageCards'
-import { withoutPeerMessageSignals } from '../../peerMessages'
+import { withoutPeerMessageSignals, withoutSignalsOfWaitingPeerMessages } from '../../peerMessages'
 import { ConnectedServersPeerMessages, useConnectedServerWaitingCounts } from './ConnectedServersPeerMessages'
 
 /**
@@ -63,7 +63,10 @@ export default function SignalsInbox({
   const operatorQuestions = useMemo(() => withoutPeerMessageSignals(operator), [operator])
   const needsYou = useMemo(() => signalSection(operatorQuestions), [operatorQuestions])
   const peerMessages = useWaitingPeerMessages()
-  const backgroundSection = useMemo(() => signalSection(background), [background])
+  const backgroundSection = useMemo(
+    () => signalSection(withoutSignalsOfWaitingPeerMessages(background, peerMessages.waiting)),
+    [background, peerMessages.waiting],
+  )
   // Names only for cards that are drawn. Asking for them behind a shut panel is a
   // request for something nobody can see.
   const sessionIds = useMemo(
