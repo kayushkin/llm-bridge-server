@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	sessionlogstore "github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store/storetest"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -529,5 +530,72 @@ func TestAStatusFilesAHarnessSubagentOrABridgeAgentDelegateByItsState(t *testing
 		if folder := folderAfter(step.sessionID, step.state); folder != step.folder {
 			t.Errorf("%s at %s is in folder %q; want %q: %s", step.sessionID, step.state, folder, step.folder, step.why)
 		}
+	}
+}
+
+// The reads project-store's recorder of a person's responses makes: the user
+// messages of every session in a range of ids, with each one's sender and
+// whether it is a harness's echo; the previous user message that is not an
+// echo; and the assistant text between two events.
+func TestUserMessagesAndTheReplyBetweenThem(t *testing.T) {
+	const sessionID, otherSessionID = "br_person_responses", "br_person_responses_other"
+	bridge, single, _ := newStores(t)
+	createSession(t, bridge, sessionID)
+	createSession(t, bridge, otherSessionID)
+	at := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	event := func(ev msg.Event) parityStep {
+		ev.Harness = msg.HarnessClaudeCode
+		ev.Timestamp = at
+		return parityStep{event: &ev}
+	}
+	textBlock := func(text string) parityStep {
+		return event(msg.Event{Type: msg.EventBlock, MessageID: "message-" + text,
+			Block: &msg.BlockEvent{Block: &msg.ContentBlock{Type: msg.BlockText, Text: &msg.TextBlock{Text: text}}}})
+	}
+	echo := map[string]json.RawMessage{"source": json.RawMessage(`"otel"`)}
+	ids := writeConversation(t, single, sessionID, []parityStep{
+		event(msg.Event{Type: msg.EventUserMessage, SenderPrincipalID: "principal_000001", Result: &msg.ResultEvent{Text: "first, with \u0000 in it"}}),
+		textBlock("the first reply"),
+		event(msg.Event{Type: msg.EventUserMessage, Extensions: echo, Result: &msg.ResultEvent{Text: "first, with \u0000 in it"}}),
+		textBlock("more of the first reply"),
+		event(msg.Event{Type: msg.EventUserMessage, Result: &msg.ResultEvent{Text: "second, no sender"}}),
+	})
+	otherIDs := writeConversation(t, single, otherSessionID, []parityStep{
+		event(msg.Event{Type: msg.EventUserMessage, SenderPrincipalID: "principal_000002", Result: &msg.ResultEvent{Text: "elsewhere"}}),
+	})
+
+	messages, err := single.UserMessagesInEventRange(0, ids[4])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []sessionlogstore.UserMessageEvent{
+		{EventID: ids[0], SessionID: sessionID, SenderPrincipalID: "principal_000001", Text: "first, with \u0000 in it"},
+		{EventID: ids[2], SessionID: sessionID, EchoSource: "otel", Text: "first, with \u0000 in it"},
+		{EventID: ids[4], SessionID: sessionID, Text: "second, no sender"},
+	}
+	for i := range messages {
+		messages[i].RecordedAt = time.Time{}
+	}
+	if !reflect.DeepEqual(messages, want) {
+		t.Errorf("user messages through the second:\ngot  %+v\nwant %+v", messages, want)
+	}
+	if after, err := single.UserMessagesInEventRange(ids[4], otherIDs[0]); err != nil || len(after) != 1 || after[0].SessionID != otherSessionID {
+		t.Errorf("user messages after the second: %+v, %v; want the other session's one", after, err)
+	}
+	if previous, err := single.PreviousUserMessageEventID(sessionID, ids[4]); err != nil || previous != ids[0] {
+		t.Errorf("previous user message before the second: %d, %v; want the bridge's copy of the first, %d, not its echo", previous, err, ids[0])
+	}
+	if previous, err := single.PreviousUserMessageEventID(sessionID, ids[0]); err != nil || previous != 0 {
+		t.Errorf("previous user message before the first: %d, %v; want none", previous, err)
+	}
+	reply, err := single.AssistantTextBetween(sessionID, ids[0], ids[4])
+	if err != nil || !reflect.DeepEqual(reply, []string{"the first reply", "more of the first reply"}) {
+		t.Errorf("the reply the second message answered: %q, %v", reply, err)
+	}
+	if newest, err := single.NewestEventIDRecordedBefore(time.Now().Add(time.Minute)); err != nil || newest != otherIDs[0] {
+		t.Errorf("newest event recorded before a minute from now: %d, %v; want %d", newest, err, otherIDs[0])
+	}
+	if newest, err := single.NewestEventIDRecordedBefore(time.Now().Add(-time.Hour)); err != nil || newest != 0 {
+		t.Errorf("newest event recorded an hour ago: %d, %v; want none", newest, err)
 	}
 }

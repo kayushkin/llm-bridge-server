@@ -65,6 +65,26 @@ before filing without a brief, window and sessions per pass are the
 `project_store.session_filer.*` settings, and the suggestions' role is
 `projects.suggestion_model_role`; all are read at start.
 
+## A person's responses and the project context
+
+Every `projects.person_responses.interval` (default 1m) while
+`projects.person_responses.enabled` is on (off by default: set the owner of
+unowned history first, since the first passes read the whole history), the
+server runs one recording pass
+(`person_response_recorder.go`) and one summary pass
+(`person_response_summarizer.go`); `POST /projects/person-responses/run` runs
+the pair. A recording pass reads at most 20 spans of 100,000 session-log event
+ids, so the first few passes read the whole history and later ones only what is
+new. The recorder reads the session log and the sessions through `Bridge`
+(`UserMessagesInEventRange`, `PreviousUserMessageEventID`,
+`AssistantTextBetween`, `NewestEventIDRecordedBefore`). The summary role, the
+owner of a chat that runs as no principal, and the context's switch and size
+are stored settings read each time they are used. `project_context.go` builds
+the section llm-bridge-server's `InjectPromptContext` adds at each start, and
+`session_filer_first_message.go` files a chat from its first message for the
+send path (`internal/sessions/project_context.go`). The CONTRACT says which
+messages count as a person's and why.
+
 ## Tests
 
 `go test ./internal/tasktracking/projects/` with

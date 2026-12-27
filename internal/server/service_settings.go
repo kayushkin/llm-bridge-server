@@ -76,7 +76,10 @@ func (s *Server) wireServiceSettings() {
 	}
 	s.settings.SetValidator(config.SettingOperationsGrantEnforcement, operationroutes.CheckOperationGrantEnforcementValue)
 	s.settings.SetValidator(config.SettingServerName, peers.CheckServerNameValue)
-	s.settings.SetValidator(config.SettingDiscoveryPrincipalID, s.checkDiscoveryOwnerValue)
+	for _, key := range []string{config.SettingDiscoveryPrincipalID, config.SettingProjectsPersonResponsesOwnerOfUnownedHistory} {
+		s.settings.SetValidator(key, s.checkActiveHumanPrincipalSetting(key))
+	}
+	s.settings.SetValidator(config.SettingProjectsContextMaximumCharacters, checkMoreThanZeroValue(config.SettingProjectsContextMaximumCharacters))
 	s.settings.SetValidator(config.SettingKeepAwakeGraceMinutes, checkKeepAwakeGraceMinutesValue)
 	s.settings.SetValidator(config.SettingMessagingBackgroundWorkEnabled, s.checkMessagingBackgroundWorkValue)
 	s.settings.SetValidator(config.SettingSessionHostHoldMinutes, checkSessionHostHoldMinutesValue)
@@ -182,6 +185,17 @@ func checkZeroOrMoreValue(key string) func(string) error {
 	}
 }
 
+// checkMoreThanZeroValue refuses a whole number below 1.
+func checkMoreThanZeroValue(key string) func(string) error {
+	return func(value string) error {
+		number, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || number < 1 {
+			return fmt.Errorf("%s is a whole number, 1 or more", key)
+		}
+		return nil
+	}
+}
+
 func checkSessionHostHoldMinutesValue(value string) error {
 	trimmed := strings.TrimSpace(value)
 	if strings.HasPrefix(trimmed, "-") || trimmed == "0" || trimmed == "" {
@@ -190,24 +204,28 @@ func checkSessionHostHoldMinutesValue(value string) error {
 	return nil
 }
 
-// checkDiscoveryOwnerValue refuses a discovery owner that discovery itself
-// would refuse at its next pass: a principal that is not an active human.
+// checkActiveHumanPrincipalSetting is the check of a setting that names an
+// active human or nothing: the discovery owner, which discovery itself would
+// refuse at its next pass if it were anything else, and the owner of a
+// person's responses in chats that run as no principal.
 // Empty is allowed and leaves discovered sessions unowned.
-func (s *Server) checkDiscoveryOwnerValue(principalID string) error {
-	if principalID == "" {
+func (s *Server) checkActiveHumanPrincipalSetting(key string) func(string) error {
+	return func(principalID string) error {
+		if principalID == "" {
+			return nil
+		}
+		if s.principalStore == nil {
+			return fmt.Errorf("%s %q cannot be checked: principal-store is not open in this server", key, principalID)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		principal, err := s.principalStore.Get(ctx, principalID, false)
+		if err != nil {
+			return fmt.Errorf("%s %q: %w", key, principalID, err)
+		}
+		if principal.Kind != "human" || principal.DisabledAt != 0 {
+			return fmt.Errorf("%s %q must be an active human, not a %s%s", key, principalID, principal.Kind, map[bool]string{true: " that is disabled", false: ""}[principal.DisabledAt != 0])
+		}
 		return nil
 	}
-	if s.principalStore == nil {
-		return fmt.Errorf("discovery owner %q cannot be checked: principal-store is not open in this server", principalID)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	principal, err := s.principalStore.Get(ctx, principalID, false)
-	if err != nil {
-		return fmt.Errorf("discovery owner %q: %w", principalID, err)
-	}
-	if principal.Kind != "human" || principal.DisabledAt != 0 {
-		return fmt.Errorf("discovery owner %q must be an active human, not a %s%s", principalID, principal.Kind, map[bool]string{true: " that is disabled", false: ""}[principal.DisabledAt != 0])
-	}
-	return nil
 }

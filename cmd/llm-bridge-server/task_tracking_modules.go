@@ -184,6 +184,7 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		QuietBeforeFilingWithoutABrief: settings.Duration(config.SettingProjectsSessionFilerQuietBeforeFilingWithoutABrief),
 		Window:                         settings.Duration(config.SettingProjectsSessionFilerWindow),
 		SessionsPerPass:                settings.Integer(config.SettingProjectsSessionFilerSessionsPerPass),
+		FirstMessageModelRole:          func() string { return settings.ModelRole(config.SettingProjectsFirstMessageFilerModelRole) },
 	}
 	if err := filer.Validate(); err != nil {
 		closeModules()
@@ -191,7 +192,18 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 	}
 	srv.EnableProjects(&projects.Handlers{Store: projectStore, Owners: owners, SessionFiler: filer,
 		DecisionCapture: &projects.DecisionCapture{Store: projectStore, Owners: owners},
-		Rollups:         &projects.RollupCache{Store: projectStore, Owners: owners}})
+		Rollups:         &projects.RollupCache{Store: projectStore, Owners: owners},
+		PersonResponses: &projects.PersonResponses{
+			Recorder: &projects.PersonResponseRecorder{Store: projectStore, Owners: owners,
+				OwnerOfUnownedHistory: func() string { return settings.String(config.SettingProjectsPersonResponsesOwnerOfUnownedHistory) },
+				EventIDsPerRead:       projects.PersonResponseEventIDsPerRead, ReadsPerPass: projects.PersonResponseReadsPerPass,
+				SettleTime: projects.PersonResponseSettleTime},
+			Summarizer: &projects.PersonResponseSummarizer{Store: projectStore, Owners: owners,
+				ModelRole:        func() string { return settings.ModelRole(config.SettingProjectsPersonResponsesSummaryModelRole) },
+				ResponsesPerPass: projects.PersonResponseSummariesPerPass},
+			ContextEnabled:           func() bool { return settings.Boolean(config.SettingProjectsContextEnabled) },
+			ContextMaximumCharacters: func() int { return settings.Integer(config.SettingProjectsContextMaximumCharacters) },
+		}})
 	srv.EnableWorkRequests(workRequestsDB)
 	log.Printf("postgres: work_requests open, served at /work-requests")
 	log.Printf("postgres: notes open, served at /notes/; issues open, served at /issues/, the content of each at /issues/items (%s); the support learning store open, served at /support-learning/; project-store open, served at /projects/", srv.IssuesDescription())
@@ -207,6 +219,14 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		return nil, fmt.Errorf("project-store: %s is %s; it must be longer than nothing", config.SettingProjectsSessionFilerInterval, filerInterval)
 	}
 	go srv.RunProjectStoreSessionFiler(ctx, filerInterval, func() bool { return settings.Boolean(config.SettingProjectsSessionFilerEnabled) })
+	responsesInterval := settings.Duration(config.SettingProjectsPersonResponsesInterval)
+	if responsesInterval <= 0 {
+		closeModules()
+		return nil, fmt.Errorf("project-store: %s is %s; it must be longer than nothing", config.SettingProjectsPersonResponsesInterval, responsesInterval)
+	}
+	go srv.RunProjectStorePersonResponses(ctx, responsesInterval, func() bool { return settings.Boolean(config.SettingProjectsPersonResponsesEnabled) })
+	log.Printf("project-store: the recorder of a person's responses runs a pass every %s while %s is on (now %t); POST /projects/person-responses/run runs one",
+		responsesInterval, config.SettingProjectsPersonResponsesEnabled, settings.Boolean(config.SettingProjectsPersonResponsesEnabled))
 	log.Printf("project-store: the session filer runs a pass every %s while %s is on (now %t); POST /projects/session-filings/run runs one",
 		filerInterval, config.SettingProjectsSessionFilerEnabled, settings.Boolean(config.SettingProjectsSessionFilerEnabled))
 	return closeModules, nil

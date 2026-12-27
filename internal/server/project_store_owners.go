@@ -8,6 +8,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -262,23 +263,41 @@ type projectStoreBridge struct {
 	server *Server
 }
 
-// Session is GET /sessions/{id}: any failure to read the row is the route's
-// 404.
+// Session is GET /sessions/{id}. A row the store does not have is
+// projects.ErrNotFound; any other failure to read it is the store's, so a
+// reader that moves on past a missing session never moves past one the
+// database could not answer for.
 func (bridge projectStoreBridge) Session(_ context.Context, sessionID string) (projects.BridgeSession, error) {
 	session, err := bridge.server.store.GetSession(sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return projects.BridgeSession{}, fmt.Errorf("%w: session %s", projects.ErrNotFound, sessionID)
+	}
 	if err != nil {
-		return projects.BridgeSession{}, fmt.Errorf("%w: %v", projects.ErrNotFound, err)
+		return projects.BridgeSession{}, fmt.Errorf("read session %s: %w", sessionID, err)
 	}
 	return projects.BridgeSession{SessionID: session.SessionID, DisplayName: session.DisplayName, Type: string(session.Type), Purpose: session.Purpose,
 		Origin: session.Origin, WorkingDirectory: session.WorkingDir, ManagerSessionID: session.ManagerSessionID,
-		CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt}, nil
+		PrincipalID: session.PrincipalID, ControlledBy: session.ControlledBy, CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt}, nil
 }
 
-// ChatSessions is GET /sessions/summary?type=interactive&purpose=chat, as
-// the internal service, whose list nothing narrows.
+// chatPurposes is chat and every purpose whose sessions carry a person's own
+// words, as llm-bridge's purpose registry says.
+func chatPurposes() []string {
+	purposes := []string{msg.PurposeChat}
+	for _, purpose := range msg.KnownPurposes() {
+		if purpose.CarriesAPersonsOwnWords && purpose.Name != msg.PurposeChat {
+			purposes = append(purposes, purpose.Name)
+		}
+	}
+	return purposes
+}
+
+// ChatSessions is GET /sessions/summary?type=interactive&purpose=chat, with
+// every other purpose that carries a person's words, as the internal
+// service, whose list nothing narrows.
 func (bridge projectStoreBridge) ChatSessions(_ context.Context, before string, limit int) ([]projects.BridgeChatSession, string, error) {
 	rows, err := bridge.server.store.ListSessionSummaries(limit, before, store.SessionSummaryFilter{
-		Types: []string{string(msg.SessionTypeInteractive)}, Purposes: []string{msg.PurposeChat}})
+		Types: []string{string(msg.SessionTypeInteractive)}, Purposes: chatPurposes()})
 	if err != nil {
 		return nil, "", err
 	}
@@ -312,6 +331,35 @@ func (bridge projectStoreBridge) SessionBrief(_ context.Context, sessionID strin
 // the internal service, whose list nothing narrows.
 func (bridge projectStoreBridge) AnsweredQuestionSignals(_ context.Context, limit int) ([]msg.Signal, error) {
 	return bridge.server.store.ListSignals(store.SignalFilter{Kind: msg.SignalKindQuestion, State: msg.SignalStateAnswered, Limit: limit})
+}
+
+// UserMessagesInEventRange reads the session log in this process.
+func (bridge projectStoreBridge) UserMessagesInEventRange(_ context.Context, afterEventID, throughEventID int64) ([]projects.BridgeUserMessage, error) {
+	events, err := bridge.server.harness.SessionEvents().UserMessagesInEventRange(afterEventID, throughEventID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]projects.BridgeUserMessage, len(events))
+	for i, event := range events {
+		messages[i] = projects.BridgeUserMessage{EventID: event.EventID, SessionID: event.SessionID, RecordedAt: event.RecordedAt,
+			SenderPrincipalID: event.SenderPrincipalID, EchoSource: event.EchoSource, Text: event.Text}
+	}
+	return messages, nil
+}
+
+// NewestEventIDRecordedBefore reads the session log in this process.
+func (bridge projectStoreBridge) NewestEventIDRecordedBefore(_ context.Context, before time.Time) (int64, error) {
+	return bridge.server.harness.SessionEvents().NewestEventIDRecordedBefore(before)
+}
+
+// PreviousUserMessageEventID reads the session log in this process.
+func (bridge projectStoreBridge) PreviousUserMessageEventID(_ context.Context, sessionID string, beforeEventID int64) (int64, error) {
+	return bridge.server.harness.SessionEvents().PreviousUserMessageEventID(sessionID, beforeEventID)
+}
+
+// AssistantTextBetween reads the session log in this process.
+func (bridge projectStoreBridge) AssistantTextBetween(_ context.Context, sessionID string, afterEventID, beforeEventID int64) ([]string, error) {
+	return bridge.server.harness.SessionEvents().AssistantTextBetween(sessionID, afterEventID, beforeEventID)
 }
 
 // OneShot is POST /oneshot, with the same checks of the request.

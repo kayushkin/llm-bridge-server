@@ -388,17 +388,31 @@ func (s *Store) CurrentTurnText(sessionID string) (string, []string, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", nil, err
 	}
-	rows, err := s.reader.Query(`
-		SELECT type, message_id,
-		       CASE WHEN type = 'block' THEN data->'block'->'block'->'text_block'->>'text'
-		            ELSE data->'stream'->'delta'->>'text' END
-		FROM events
-		WHERE session_id = $1 AND id > $2
-		  AND ((type = 'block' AND data->'block'->'block'->>'type' = 'text')
-		    OR (type = 'stream' AND data->'stream'->'delta'->>'type' = 'text_delta'))
-		ORDER BY id`, sessionID, lastUserMessageID)
+	texts, err := s.AssistantTextBetween(sessionID, lastUserMessageID, 0)
 	if err != nil {
 		return "", nil, err
+	}
+	return lastUserMessage.String, texts, nil
+}
+
+// AssistantTextBetween is the visible text of every assistant message the
+// session recorded after the event afterEventID and before beforeEventID (0
+// for no end), oldest first, read as CurrentTurnText reads a turn: one text
+// per text block that is not blank, and one per streamed message with no text
+// block, its deltas joined.
+//
+// Each event is decoded here, not by Postgres, whose JSON operators refuse
+// a body holding \u0000 anywhere in it.
+func (s *Store) AssistantTextBetween(sessionID string, afterEventID, beforeEventID int64) ([]string, error) {
+	query := `SELECT id, type, message_id, data::text FROM events WHERE session_id = $1 AND type IN ('block', 'stream') AND id > $2`
+	arguments := []any{sessionID, afterEventID}
+	if beforeEventID > 0 {
+		query += ` AND id < $3`
+		arguments = append(arguments, beforeEventID)
+	}
+	rows, err := s.reader.Query(query+` ORDER BY id`, arguments...)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	// One piece per text block, and one per streamed message, placed where
@@ -411,20 +425,27 @@ func (s *Store) CurrentTurnText(sessionID string) (string, []string, error) {
 	streamedMessages := map[string]*turnTextPiece{}
 	messagesWithATextBlock := map[string]bool{}
 	for rows.Next() {
-		var eventType, messageID string
-		var text sql.NullString
-		if err := rows.Scan(&eventType, &messageID, &text); err != nil {
-			return "", nil, err
+		var eventID int64
+		var eventType, messageID, body string
+		if err := rows.Scan(&eventID, &eventType, &messageID, &body); err != nil {
+			return nil, err
+		}
+		text, isText, err := visibleTextOfEvent(eventType, body)
+		if err != nil {
+			return nil, fmt.Errorf("session %s: %s event %d: %w", sessionID, eventType, eventID, err)
+		}
+		if !isText {
+			continue
 		}
 		if eventType == "block" {
-			if strings.TrimSpace(text.String) == "" {
+			if strings.TrimSpace(text) == "" {
 				continue
 			}
 			if messageID != "" {
 				messagesWithATextBlock[messageID] = true
 			}
 			piece := &turnTextPiece{}
-			piece.text.WriteString(text.String)
+			piece.text.WriteString(text)
 			pieces = append(pieces, piece)
 			continue
 		}
@@ -437,10 +458,10 @@ func (s *Store) CurrentTurnText(sessionID string) (string, []string, error) {
 			streamedMessages[messageID] = piece
 			pieces = append(pieces, piece)
 		}
-		piece.text.WriteString(text.String)
+		piece.text.WriteString(text)
 	}
 	if err := rows.Err(); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	var texts []string
 	for _, piece := range pieces {
@@ -452,7 +473,45 @@ func (s *Store) CurrentTurnText(sessionID string) (string, []string, error) {
 		}
 		texts = append(texts, piece.text.String())
 	}
-	return lastUserMessage.String, texts, nil
+	return texts, nil
+}
+
+// textEventBody is the part of a block or stream event's body that holds
+// visible text.
+type textEventBody struct {
+	Block *struct {
+		Block *struct {
+			Type      string `json:"type"`
+			TextBlock *struct {
+				Text string `json:"text"`
+			} `json:"text_block"`
+		} `json:"block"`
+	} `json:"block"`
+	Stream *struct {
+		Delta *struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"delta"`
+	} `json:"stream"`
+}
+
+// visibleTextOfEvent is the visible text a block or stream event holds, and
+// whether it is one that holds any: a text block, or a text delta.
+func visibleTextOfEvent(eventType, body string) (string, bool, error) {
+	var decoded textEventBody
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		return "", false, err
+	}
+	switch {
+	case eventType == "block" && decoded.Block != nil && decoded.Block.Block != nil && decoded.Block.Block.Type == string(msg.BlockText):
+		if decoded.Block.Block.TextBlock == nil {
+			return "", true, nil
+		}
+		return decoded.Block.Block.TextBlock.Text, true, nil
+	case eventType == "stream" && decoded.Stream != nil && decoded.Stream.Delta != nil && decoded.Stream.Delta.Type == string(msg.DeltaText):
+		return decoded.Stream.Delta.Text, true, nil
+	}
+	return "", false, nil
 }
 
 // FirstUserMessageText is the text of the session's first user_message, or

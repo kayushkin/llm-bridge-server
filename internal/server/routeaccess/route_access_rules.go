@@ -842,6 +842,9 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"POST /projects/session-filings/run":                         projectStoreRoute,
 	"POST /projects/session-filings/{session_filing_id}/accept":  projectStoreRoute,
 	"POST /projects/session-filings/{session_filing_id}/dismiss": projectStoreRoute,
+	"GET /projects/person-responses":                             projectStoreRoute,
+	"POST /projects/person-responses/run":                        projectStoreRoute,
+	"GET /projects/sessions/{session_id}/context":                projectStoreRoute,
 
 	// principal-store, mounted in this process.
 	"GET /principals/health":                                  principalStoreOperatorRoute,

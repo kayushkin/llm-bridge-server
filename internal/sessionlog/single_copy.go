@@ -369,6 +369,22 @@ func (c *SingleCopy) CurrentTurnText(sessionID string) (string, []string, error)
 	return c.events.CurrentTurnText(sessionID)
 }
 
+func (c *SingleCopy) AssistantTextBetween(sessionID string, afterEventID, beforeEventID int64) ([]string, error) {
+	return c.events.AssistantTextBetween(sessionID, afterEventID, beforeEventID)
+}
+
+func (c *SingleCopy) UserMessagesInEventRange(afterEventID, throughEventID int64) ([]sessionlogstore.UserMessageEvent, error) {
+	return c.events.UserMessagesInEventRange(afterEventID, throughEventID)
+}
+
+func (c *SingleCopy) NewestEventIDRecordedBefore(before time.Time) (int64, error) {
+	return c.events.NewestEventIDRecordedBefore(before)
+}
+
+func (c *SingleCopy) PreviousUserMessageEventID(sessionID string, beforeEventID int64) (int64, error) {
+	return c.events.PreviousUserMessageEventID(sessionID, beforeEventID)
+}
+
 func (c *SingleCopy) FirstUserMessage(sessionID string) (string, error) {
 	return c.events.FirstUserMessageText(sessionID)
 }

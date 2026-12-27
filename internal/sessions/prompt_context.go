@@ -84,7 +84,7 @@ func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, 
 	if sess.CardID != "" {
 		log.Printf("[context] session %s card %s tags %q in %q: context sections %s", sess.SessionID, sess.CardID, contextTags, workDir, describeMatchedContextSections(res))
 	}
-	content := withPlacementNote(res.Content, s.placementNoteOfSession(sess.SessionID))
+	content := withProjectContext(withPlacementNote(res.Content, s.placementNoteOfSession(sess.SessionID)), s.projectContextOfSession(sess))
 	if content == "" {
 		return
 	}

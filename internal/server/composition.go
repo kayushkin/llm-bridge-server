@@ -278,15 +278,16 @@ func (s *Server) composeServices() {
 			}
 			return s.principalLookupCache
 		},
-		PrincipalStore: func() sessions.PrincipalStore { return s.principalStore },
-		Repositories:   s.repositoriesForPlacement,
-		ResponseCache:  s.responseCache,
-		SessionHub:     s.sessionHub,
-		SessionLog:     s.sessionLog.Load,
-		Settings:       s.settings,
-		Signals:        s.signals,
-		Store:          s.store,
-		ToolRegistry:   func() sessions.ToolRegistry { return s.toolRegistry },
+		PrincipalStore:          func() sessions.PrincipalStore { return s.principalStore },
+		ProjectFilingAndContext: s.projectFilingAndContext,
+		Repositories:            s.repositoriesForPlacement,
+		ResponseCache:           s.responseCache,
+		SessionHub:              s.sessionHub,
+		SessionLog:              s.sessionLog.Load,
+		Settings:                s.settings,
+		Signals:                 s.signals,
+		Store:                   s.store,
+		ToolRegistry:            func() sessions.ToolRegistry { return s.toolRegistry },
 	}
 }
 

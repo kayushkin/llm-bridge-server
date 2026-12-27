@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessionlog"
+	sessionlogstore "github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -70,6 +71,22 @@ func (sessionEventsNotEnabled) LastActivityAt(string) (time.Time, error) {
 
 func (sessionEventsNotEnabled) CurrentTurnText(string) (string, []string, error) {
 	return "", nil, ErrSessionEventLogNotEnabled
+}
+
+func (sessionEventsNotEnabled) AssistantTextBetween(string, int64, int64) ([]string, error) {
+	return nil, ErrSessionEventLogNotEnabled
+}
+
+func (sessionEventsNotEnabled) UserMessagesInEventRange(int64, int64) ([]sessionlogstore.UserMessageEvent, error) {
+	return nil, ErrSessionEventLogNotEnabled
+}
+
+func (sessionEventsNotEnabled) NewestEventIDRecordedBefore(time.Time) (int64, error) {
+	return 0, ErrSessionEventLogNotEnabled
+}
+
+func (sessionEventsNotEnabled) PreviousUserMessageEventID(string, int64) (int64, error) {
+	return 0, ErrSessionEventLogNotEnabled
 }
 
 func (sessionEventsNotEnabled) FirstUserMessage(string) (string, error) {

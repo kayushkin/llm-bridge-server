@@ -11,6 +11,7 @@ package sessionlog
 import (
 	"time"
 
+	sessionlogstore "github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -67,6 +68,19 @@ type Reads interface {
 	LatestScheduledWakeup(bridgeID string, callsLoggedSince time.Time) (*store.ScheduledWakeup, error)
 	UserMessageLoggedSince(bridgeID string, since time.Time) (bool, error)
 	LastReportedBackgroundTasks(bridgeID string) ([]msg.BackgroundTask, error)
+	// AssistantTextBetween is the visible text of every assistant message
+	// after one event and before another (0 for no end), read as
+	// CurrentTurnText reads a turn.
+	AssistantTextBetween(sessionID string, afterEventID, beforeEventID int64) ([]string, error)
+	// UserMessagesInEventRange is every user_message event of every session
+	// with an id above afterEventID and at most throughEventID, in id order.
+	UserMessagesInEventRange(afterEventID, throughEventID int64) ([]sessionlogstore.UserMessageEvent, error)
+	// NewestEventIDRecordedBefore is the newest event's id recorded before
+	// the time given, 0 for none.
+	NewestEventIDRecordedBefore(before time.Time) (int64, error)
+	// PreviousUserMessageEventID is the session's last user message before
+	// an event that is not a harness's echo, 0 for none.
+	PreviousUserMessageEventID(sessionID string, beforeEventID int64) (int64, error)
 }
 
 // Store is both.

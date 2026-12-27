@@ -70,6 +70,12 @@ type SessionFiler struct {
 	// SessionsPerPass is how many sessions a pass judges when the caller
 	// names no limit.
 	SessionsPerPass int
+	// FirstMessageModelRole is read at each first message: the model-store
+	// role asked to file a chat from it, before the chat's harness first
+	// starts, so the project's context reaches the first reply. Nil, or an
+	// empty answer, files no chat that way; the passes still file it once
+	// it has a brief.
+	FirstMessageModelRole func() string
 
 	running sync.Mutex
 }
@@ -188,7 +194,7 @@ func sessionFilerSkipReason(session BridgeSession) string {
 	switch {
 	case session.Type != bridgeSessionTypeInteractive:
 		return "not a chat: type " + session.Type
-	case session.Purpose != bridgeSessionPurposeChat:
+	case session.Purpose != bridgeSessionPurposeChat && !msg.SessionCarriesAPersonsOwnWords(session.Purpose, session.Origin):
 		return "not a chat: purpose " + session.Purpose
 	case session.Origin == bridgeSessionOriginDiscovery:
 		return "ran outside the bridge: a one-shot call or a test run found on disk"
@@ -233,6 +239,8 @@ type sessionToFile struct {
 	CurrentStep string
 	Evidence    string
 	Repos       []SessionRepo
+	// FirstMessage is the chat's first message, when that is the evidence.
+	FirstMessage string
 }
 
 const sessionFilerSystemPrompt = `You file one chat between a person and an AI assistant under the project it belongs to. You are shown the person's projects, each with its id, what it is for and the repos it owns, and what is known about the chat: its goal, where it stands, its name, the folder it ran in and the repos it changed.
@@ -306,6 +314,8 @@ func sessionFilerPrompt(projects []sessionFilerProject, session sessionToFile, r
 		if session.CurrentStep != "" {
 			fmt.Fprintf(&prompt, "Where it stands: %s\n", session.CurrentStep)
 		}
+	} else if session.Evidence == SessionFilingEvidenceFirstMessage {
+		prompt.WriteString("Goal: not known yet. The chat has just begun, and its first message, at the end, is all that says what it is about.\n")
 	} else {
 		prompt.WriteString("Goal: not known. No brief was written for this chat, so its name is all that says what it was about.\n")
 	}
@@ -328,7 +338,27 @@ func sessionFilerPrompt(projects []sessionFilerProject, session sessionToFile, r
 			fmt.Fprintf(&prompt, "- %s: %d ref moves; %s\n", repoNames[repo.RepoStoreID], repo.RefUpdates, owned)
 		}
 	}
+	if session.Evidence == SessionFilingEvidenceFirstMessage {
+		prompt.WriteString("\n## The chat's first message, as the person wrote it\n\n")
+		prompt.WriteString(fencedText(session.FirstMessage))
+	}
 	return prompt.String()
+}
+
+// fencedText is text in a code fence longer than any run of backticks in it,
+// so nothing in the text can close the fence.
+func fencedText(text string) string {
+	longestRun, run := 0, 0
+	for _, character := range text {
+		if character == '`' {
+			run++
+			longestRun = max(longestRun, run)
+			continue
+		}
+		run = 0
+	}
+	fence := strings.Repeat("`", max(3, longestRun+1))
+	return fence + "\n" + strings.TrimRight(text, "\n") + "\n" + fence + "\n"
 }
 
 // sessionFilerVerdict is the model's answer.
@@ -340,14 +370,14 @@ type sessionFilerVerdict struct {
 }
 
 // askWhichProject makes the one model call for a session.
-func (filer *SessionFiler) askWhichProject(ctx context.Context, prompt string, schema json.RawMessage) (sessionFilerVerdict, string, error) {
+func (filer *SessionFiler) askWhichProject(ctx context.Context, prompt string, schema json.RawMessage, modelRole string) (sessionFilerVerdict, string, error) {
 	bridge, err := filer.Owners.bridge("a model call")
 	if err != nil {
 		return sessionFilerVerdict{}, "", fmt.Errorf("ask a model which project the chat belongs to: %w", err)
 	}
 	modelContext, cancel := context.WithTimeout(ctx, modelCallTimeout)
 	defer cancel()
-	answer, err := bridge.OneShot(modelContext, msg.OneShotRequest{Prompt: prompt, SystemPrompt: sessionFilerSystemPrompt, ModelRole: filer.ModelRole,
+	answer, err := bridge.OneShot(modelContext, msg.OneShotRequest{Prompt: prompt, SystemPrompt: sessionFilerSystemPrompt, ModelRole: modelRole,
 		Caller: SessionFilerCaller, Schema: schema})
 	if err := askOwner("llm-bridge-server, the one-shot router", err); err != nil {
 		return sessionFilerVerdict{}, "", fmt.Errorf("ask a model which project the chat belongs to: %w", err)
@@ -670,7 +700,7 @@ func (filer *SessionFiler) judge(ctx context.Context, session sessionToFile, pro
 	if err := ctx.Err(); err != nil {
 		return SessionFiling{}, err
 	}
-	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(projects, session, repoNames, projectsByRepo), schema)
+	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(projects, session, repoNames, projectsByRepo), schema, filer.ModelRole)
 	if err != nil {
 		return SessionFiling{}, err
 	}

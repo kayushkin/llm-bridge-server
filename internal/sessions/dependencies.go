@@ -63,6 +63,10 @@ type Dependencies struct {
 	PermissionGate       *permissiongate.Service
 	PrincipalLookupCache func() PrincipalLookupCache
 	PrincipalStore       func() PrincipalStore
+	// ProjectFilingAndContext is project-store, nil while it is not open:
+	// it files a chat from its first message and gives each start of a
+	// chat its project context.
+	ProjectFilingAndContext func() ProjectFilingAndContext
 	// Repositories is every live (not retired) repository repo-store holds,
 	// with its home machine, which the first-message placement shows its
 	// model and places by.

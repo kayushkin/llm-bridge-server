@@ -73,6 +73,8 @@ var ModelRoleSettings = []string{
 	SettingSessionActionsReviewModelRole,
 	SettingIssuesSuggestionsModelRole,
 	SettingPlacementFirstMessageModelRole,
+	SettingProjectsPersonResponsesSummaryModelRole,
+	SettingProjectsFirstMessageFilerModelRole,
 	SettingGoalRunCheckerModelRole,
 	SettingSessionReviewTurnModelRole,
 	SettingSessionReviewProposalModelRole,

@@ -112,7 +112,8 @@ type SchedulerJobs interface {
 type Bridge interface {
 	// Session is one session's record.
 	Session(ctx context.Context, sessionID string) (BridgeSession, error)
-	// ChatSessions is one page of the chats (type interactive, purpose chat)
+	// ChatSessions is one page of the chats (type interactive, and purpose
+	// chat or another purpose whose sessions carry a person's own words)
 	// newest first, before the cursor ("" for the first page), and the cursor
 	// of the next page ("" after the last).
 	ChatSessions(ctx context.Context, before string, limit int) ([]BridgeChatSession, string, error)
@@ -126,6 +127,35 @@ type Bridge interface {
 	// AnsweredQuestionSignals is GET /signals?kind=question&state=answered:
 	// the newest limit of them, newest first by when each was raised.
 	AnsweredQuestionSignals(ctx context.Context, limit int) ([]msg.Signal, error)
+	// UserMessagesInEventRange is every user_message event in the session
+	// log with an id above afterEventID and at most throughEventID, from
+	// every session, in id order.
+	UserMessagesInEventRange(ctx context.Context, afterEventID, throughEventID int64) ([]BridgeUserMessage, error)
+	// NewestEventIDRecordedBefore is the session log's newest event id
+	// recorded before the time given, 0 for none.
+	NewestEventIDRecordedBefore(ctx context.Context, before time.Time) (int64, error)
+	// PreviousUserMessageEventID is the session's last user message before
+	// an event that is the bridge's own copy, not a harness's echo, 0 for
+	// none.
+	PreviousUserMessageEventID(ctx context.Context, sessionID string, beforeEventID int64) (int64, error)
+	// AssistantTextBetween is the visible text of every assistant message
+	// the session recorded after one event and before another, oldest
+	// first: one text a text block, or a streamed message's deltas joined.
+	AssistantTextBetween(ctx context.Context, sessionID string, afterEventID, beforeEventID int64) ([]string, error)
+}
+
+// BridgeUserMessage is one user_message event as the session log holds it.
+type BridgeUserMessage struct {
+	EventID    int64
+	SessionID  string
+	RecordedAt time.Time
+	// SenderPrincipalID is the principal the server stamped as the sender;
+	// "" when it stamped none.
+	SenderPrincipalID string
+	// EchoSource is set on a harness's own copy of a message the bridge
+	// already recorded, "" on the bridge's own copy.
+	EchoSource string
+	Text       string
 }
 
 // BridgeSession is the part of a session's record this store reads.
@@ -137,8 +167,12 @@ type BridgeSession struct {
 	Origin           string
 	WorkingDirectory string
 	ManagerSessionID string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// PrincipalID is who the session runs as; "" for none.
+	PrincipalID string
+	// ControlledBy is harness for a harness's own subagent.
+	ControlledBy string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // BridgeChatSession is one row of the bridge's list of chats.

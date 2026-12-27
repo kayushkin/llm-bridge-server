@@ -50,10 +50,14 @@ const (
 	SessionFilingEvidenceName = "name"
 	// SessionFilingEvidenceNone: neither a brief nor a name.
 	SessionFilingEvidenceNone = "none"
+	// SessionFilingEvidenceFirstMessage: the chat had just begun, so its
+	// first message was all there was. The filer judges it again once its
+	// brief is written.
+	SessionFilingEvidenceFirstMessage = "first_message"
 )
 
 // SessionFilingEvidenceKinds lists every kind of evidence.
-var SessionFilingEvidenceKinds = []string{SessionFilingEvidenceBrief, SessionFilingEvidenceName, SessionFilingEvidenceNone}
+var SessionFilingEvidenceKinds = []string{SessionFilingEvidenceBrief, SessionFilingEvidenceName, SessionFilingEvidenceNone, SessionFilingEvidenceFirstMessage}
 
 // SessionFiling is one judgment of one session.
 type SessionFiling struct {
@@ -210,6 +214,15 @@ func (store *Store) RecordSessionFiling(filing SessionFiling) (SessionFiling, er
 		filing.ID = postgresstorage.FormatRecordID(SessionFilingIDPrefix, number)
 		if filing.Status != SessionFilingFiled {
 			return nil
+		}
+		// The filer files a chat under one project: when it files one again
+		// under another, from better evidence, its own earlier link goes.
+		// A link anyone else made stands.
+		if filing.CreatedBy == SessionFilerName {
+			if _, err := transaction.Exec(`DELETE FROM project_links WHERE entity_type = $1 AND entity_ref = $2 AND created_by = $3 AND project_number <> $4`,
+				EntitySession, filing.SessionID, SessionFilerName, projectNumber); err != nil {
+				return err
+			}
 		}
 		// The link's note names the filing, so the filing is written first and
 		// told its link after, in the same transaction.

@@ -78,6 +78,43 @@ func (s *Server) RunProjectStoreSessionFiler(ctx context.Context, interval time.
 	}
 }
 
+// RunProjectStorePersonResponses waits interval, then runs a pass of the
+// recorder of a person's responses and of their summarizer when isOn answers
+// true, until ctx ends; main passes projects.person_responses.enabled as
+// isOn, read before each pass. A pass that fails is logged and the next one
+// reads on from where the last write ended.
+func (s *Server) RunProjectStorePersonResponses(ctx context.Context, interval time.Duration, isOn func() bool) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+		if !isOn() {
+			continue
+		}
+		handlers := s.projectStore.Load()
+		if handlers == nil || handlers.PersonResponses == nil {
+			log.Printf("[project-store person responses] ERROR: no recorder is open, so no pass ran")
+			continue
+		}
+		report, err := handlers.PersonResponses.Pass(ctx)
+		if err != nil {
+			log.Printf("[project-store person responses] ERROR: the pass failed: %v", err)
+			continue
+		}
+		recorder, summarizer := report.Recorder, report.Summarizer
+		if recorder.Recorded > 0 || summarizer.Pending > 0 || !recorder.CaughtUp {
+			log.Printf("[project-store person responses] pass: read events %d to %d of %d, %d user messages, %d recorded; %d summarized, %d kept whole, %d with no reply, %d failed, %d waiting for a model role",
+				recorder.ReadFromEventID, recorder.ReadThroughEventID, recorder.NewestEventID, recorder.UserMessages, recorder.Recorded,
+				summarizer.Summarized, summarizer.Verbatim, summarizer.NoReply, summarizer.Failed, summarizer.WaitingForAModelRole)
+		}
+		for _, failure := range summarizer.Errors {
+			log.Printf("[project-store person responses] ERROR: %s", failure)
+		}
+	}
+}
+
 // RunProjectStoreRollupRefresher works out every live project's rollup at
 // once, then again every interval, until ctx ends, so GET /projects/rollups
 // answers from memory. main starts it unless projects.rollup_refresh_interval
@@ -150,4 +187,7 @@ func (s *Server) registerProjectStoreRoutes() {
 	s.mux.HandleFunc("POST /projects/session-filings/run", s.projectStoreRoute((*projects.Handlers).RunSessionFiler))
 	s.mux.HandleFunc("POST /projects/session-filings/{session_filing_id}/accept", s.projectStoreRoute((*projects.Handlers).AcceptSessionFiling))
 	s.mux.HandleFunc("POST /projects/session-filings/{session_filing_id}/dismiss", s.projectStoreRoute((*projects.Handlers).DismissSessionFiling))
+	s.mux.HandleFunc("GET /projects/person-responses", s.projectStoreRoute((*projects.Handlers).ListPersonResponses))
+	s.mux.HandleFunc("POST /projects/person-responses/run", s.projectStoreRoute((*projects.Handlers).RunPersonResponses))
+	s.mux.HandleFunc("GET /projects/sessions/{session_id}/context", s.projectStoreRoute((*projects.Handlers).SessionProjectContext))
 }

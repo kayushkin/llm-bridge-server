@@ -1018,6 +1018,10 @@ func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, re
 	}
 
 	if s.Harness.Get(bridgeID) == nil {
+		// A chat's first message files it under a project while it is
+		// placed, so the project's context is in the prompt its harness
+		// first starts with.
+		waitForFirstMessageFiling := s.startFirstMessageFiling(ctx, sess, req)
 		// A session created with place_by_first_message moves to the
 		// machine this message needs before its harness first starts.
 		placed, err := s.placeByFirstMessage(ctx, sess, req)
@@ -1032,6 +1036,7 @@ func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, re
 		if err != nil {
 			return sessionanswer.PlainText(http.StatusInternalServerError, fmt.Sprintf("instance not found: %v", err))
 		}
+		waitForFirstMessageFiling()
 		if _, startErr := s.StartOnInstance(ctx, sess, inst); startErr != nil {
 			return sessionanswer.PlainText(http.StatusInternalServerError, fmt.Sprintf("failed to start harness: %v", startErr))
 		}

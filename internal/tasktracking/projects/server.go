@@ -20,6 +20,9 @@ type Handlers struct {
 	DecisionCapture *DecisionCapture
 	// Rollups keeps every live project's rollup for GET /rollups.
 	Rollups *RollupCache
+	// PersonResponses records a person's responses and builds each chat's
+	// project context from them.
+	PersonResponses *PersonResponses
 }
 
 // Health is GET /health.
@@ -79,6 +82,9 @@ func RegisterHandlers(mux *http.ServeMux, handlers *Handlers) {
 	mux.HandleFunc("POST /session-filings/run", handlers.RunSessionFiler)
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/accept", handlers.AcceptSessionFiling)
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/dismiss", handlers.DismissSessionFiling)
+	mux.HandleFunc("GET /person-responses", handlers.ListPersonResponses)
+	mux.HandleFunc("POST /person-responses/run", handlers.RunPersonResponses)
+	mux.HandleFunc("GET /sessions/{session_id}/context", handlers.SessionProjectContext)
 }
 
 func writeJSON(writer http.ResponseWriter, status int, value any) {

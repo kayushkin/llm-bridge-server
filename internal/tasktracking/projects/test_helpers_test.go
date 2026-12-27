@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -268,6 +269,8 @@ func (owners httpOwners) Session(ctx context.Context, sessionID string) (BridgeS
 		Origin           string    `json:"origin"`
 		WorkingDirectory string    `json:"working_dir"`
 		ManagerSessionID string    `json:"manager_session_id"`
+		PrincipalID      string    `json:"principal_id"`
+		ControlledBy     string    `json:"controlled_by"`
 		CreatedAt        time.Time `json:"created_at"`
 		UpdatedAt        time.Time `json:"updated_at"`
 	}
@@ -331,6 +334,26 @@ func (owners httpOwners) OneShot(ctx context.Context, request msg.OneShotRequest
 	}
 	var answer msg.OneShotResponse
 	return answer, json.NewDecoder(response.Body).Decode(&answer)
+}
+
+// The session log's reads were never routes of their own, so this fake
+// serves none of them: person_responses_test.go has a fake that does.
+var errSessionLogNotFaked = errors.New("this fake serves no session log")
+
+func (owners httpOwners) UserMessagesInEventRange(context.Context, int64, int64) ([]BridgeUserMessage, error) {
+	return nil, errSessionLogNotFaked
+}
+
+func (owners httpOwners) NewestEventIDRecordedBefore(context.Context, time.Time) (int64, error) {
+	return 0, errSessionLogNotFaked
+}
+
+func (owners httpOwners) PreviousUserMessageEventID(context.Context, string, int64) (int64, error) {
+	return 0, errSessionLogNotFaked
+}
+
+func (owners httpOwners) AssistantTextBetween(context.Context, string, int64, int64) ([]string, error) {
+	return nil, errSessionLogNotFaked
 }
 
 func (owners httpOwners) AnsweredQuestionSignals(ctx context.Context, limit int) ([]msg.Signal, error) {

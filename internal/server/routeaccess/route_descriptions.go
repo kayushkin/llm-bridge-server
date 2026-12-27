@@ -563,6 +563,9 @@ var routeDescriptions = map[string]routeDescription{
 	"POST /projects/session-filings/run":                         {routeGroupProjectStore, "One filing pass over the chats changed in the window; 502 with the report when some session could not be judged, 409 while a pass runs"},
 	"POST /projects/session-filings/{session_filing_id}/accept":  {routeGroupProjectStore, "File the session of a proposed filing; 409 when already decided"},
 	"POST /projects/session-filings/{session_filing_id}/dismiss": {routeGroupProjectStore, "Leave a proposed filing's session unfiled; 409 when already decided"},
+	"GET /projects/person-responses":                             {routeGroupProjectStore, "The messages people wrote in their own chats, newest first, each with a summary of the reply it answered, the count of each summary kind and where the recorder has read the session log to; `session_id`, `project_id`, `sender_principal_id`, `summary_kind`, `before_event_id`, `limit`"},
+	"POST /projects/person-responses/run":                        {routeGroupProjectStore, "One recording pass over the session log and one summary pass, from `read_again_from_event_id` when given; 502 with the report when a summary call failed, 409 while a pass runs"},
+	"GET /projects/sessions/{session_id}/context":                {routeGroupProjectStore, "The project context a chat is given at its harness's next start: what the person it runs as wrote in the other chats of its projects"},
 
 	// permission-store, mounted in this process.
 	"GET /permissions/healthz":       {routeGroupPermissionStore, "`{\"status\":\"ok\"}`"},

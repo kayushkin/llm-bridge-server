@@ -3,7 +3,7 @@
 Mounted in llm-bridge-server under `/projects/`, so `GET /projects` is
 `GET /projects/projects`; every route is an operator route. JSON in and
 out unless a route says otherwise. Ids are
-`project_000001`, `goal_000001` and `decision_000001`, handed out once and never reused. A request body or query
+`project_000001`, `goal_000001`, `decision_000001` and `person_response_000001`, handed out once and never reused. A request body or query
 with a field the route does not take is 400. Times are unix seconds.
 
 | Method | Path | What it does |
@@ -46,6 +46,9 @@ with a field the route does not take is 400. Times are unix seconds.
 | `POST` | `/session-filings/run` | `{"since_days","limit"}`, both optional: one filing pass over the chats llm-bridge-server changed in the window (default the last 48 hours; at most 365 days), judging at most `limit` sessions (default 20). **200** with a report: `since`, `chat_sessions`, `filed_by_others`, `already_judged` (by status), `skipped` (by reason), `waiting_for_a_brief`, `judged` (the filings made), `failed` and `remaining`. **502** with the same report when it could not judge some session; **409** while another pass runs |
 | `POST` | `/session-filings/{id}/accept` | `{"decided_by","project_id"}`: files the session of a `proposed` filing. `project_id` defaults to the one proposed and is required when none was. **200** `{"session_filing","link"}`; **409** when already decided |
 | `POST` | `/session-filings/{id}/dismiss` | `{"decided_by"}`: leaves the session unfiled; the filer does not ask again unless its goal changes. **200**; **409** when already decided |
+| `GET` | `/person-responses` | `{"person_responses":[…],"summary_kinds":{kind: count},"reader":{"read_through_event_id","first_sender_stamped_event_id","updated_at"}}`, newest first: the messages people wrote in their own chats. Query: `session_id`, `project_id` (the chats filed under it), `sender_principal_id`, `summary_kind`, `before_event_id` (to page), `limit` (1–1000, default 100) |
+| `POST` | `/person-responses/run` | `{"read_again_from_event_id"}`, optional: one recording pass over the session log, then one summary pass; with the field, the recorder first moves back to that event and reads the log again from there, recording only what it had not (400 for an event past where it has read). **200** `{"recorder":{…},"summarizer":{…}}`; **502** with the same report when a summary call failed; **409** while a pass runs |
+| `GET` | `/sessions/{session_id}/context` | `{"session_id","principal_id","enabled","context":{"text","projects":[{"project_id","project_name","chats","messages","left_out"}]}}`: the project context the chat is given at its harness's next start |
 | `GET` | `/digest` | Every live project's rollup as `text/plain` for an agent: one block each, children indented under their parent. Under a project, one line per open goal (id, statement, done check, target date, linked todos open and done), a child goal indented under its parent, and the proposed goals as a count, then the last 14 days' decisions counted by decider |
 
 ## What a project owns
@@ -101,6 +104,56 @@ no brief, so its name, folder and repos; `none`), the `goal` judged, the
 aim: a test message, or one with no name and no brief. A session someone else
 filed is never judged, and filing a session through `POST /projects/{id}/links`
 closes its waiting proposal as `superseded`.
+
+A chat is also filed **from its first message** (`evidence` `first_message`),
+before its harness first starts: llm-bridge-server asks for it when the first
+message of a chat arrives, waits at most 12 seconds, and starts the harness
+either way. The call names the server's `projects.first_message_filer.model_role`
+(empty switches it off) and the same minimum confidence. A chat filed or judged
+already is left alone. The passes judge such a chat again once its brief is
+written, and when the filer files a chat under another project, its own earlier
+link to the first goes; a link anyone else made stands.
+
+## A person's responses and a chat's project context
+
+A **person's response** is one message a person typed or said in a chat of
+their own, kept with a summary of the assistant's reply it answered. The
+recorder reads the session log's user messages in event order, from the first
+event ever recorded, on from where its last pass stopped
+(`person_response_reader`), and never reads an event younger than 30 seconds,
+so a write still in flight cannot land behind it. A message is kept when its
+chat is top level (no manager, not a harness's subagent) and llm-bridge's
+purpose registry says its purpose and origin carry a person's own words
+(`msg.SessionCarriesAPersonsOwnWords`: a chat from a frontend, a voice session
+from voice-intake), it is not a harness's echo, and either the server stamped
+its sender (`sender_basis` `recorded`), or it carries none and is not text a
+program writes, and came before the server began stamping senders or in a
+purpose that receives a person's words unstamped (voice). Then its sender is
+the session's principal, or, for a chat that runs as none, the server's
+`projects.person_responses.owner_of_unowned_history` (empty leaves it out), and
+its `sender_basis` is `inferred`. `answering_from_event_id` is the chat's
+previous user message that is not an echo: the reply the message answered is
+the assistant text between the two events, read back from the session log, never
+copied here.
+
+The summarizer settles each `pending` response, newest first: `opening` (the
+chat's first message), `no_reply`, `verbatim` (a reply of at most 600 characters,
+kept whole in `answering_summary`), or `summary`: a model asked through the
+server's `projects.person_responses.summary_model_role` writes at most three
+sentences, six replies a call, shown the last 12,000 characters of each. Three
+failed calls leave a response `summary_failed`.
+
+A chat's **project context** is what the person it runs as wrote in the other
+chats filed under each project the chat is filed under (the project itself,
+not its sub-projects), oldest first, each message after what it answered,
+grouped by chat. One person's words never reach another person's chat, and a
+chat that runs as no principal gets none. A message over 6,000 characters is cut
+with a note saying so, and when the whole is over the server's
+`projects.context.maximum_characters`, the oldest messages are left out and the
+context says how many. llm-bridge-server adds it to the chat's system prompt at
+every start of its harness while `projects.context.enabled` is on, so a chat
+filed from its first message has it in its first reply, and a chat filed later
+has it from its next start.
 
 A **card** is not linked here. kanban-store holds card links, so a card joins a
 project with `POST …/kanban/api/cards/{card_id}/links

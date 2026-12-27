@@ -194,6 +194,37 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 				config.SettingProjectsSessionFilerModelRole+" is empty, so a pass has no model to judge with."),
 		},
 		{
+			Key:   "person_responses",
+			Title: "Record what people say in their chats",
+			Description: "Every projects.person_responses.interval, reads the session log on from where the last pass stopped, keeps each message a person wrote in a chat of their own, " +
+				"and has a model summarize each long reply such a message answered, so each chat's project context can carry them; " +
+				"switched off, nothing is read, and the next pass reads what was missed.",
+			Group:             backgroundwork.GroupProjectsAndWork,
+			Kind:              backgroundwork.KindContinuous,
+			SwitchedBy:        backgroundwork.SwitchedBySetting,
+			EnabledSettingKey: config.SettingProjectsPersonResponsesEnabled,
+			SettingKeys: []string{config.SettingProjectsPersonResponsesEnabled, config.SettingProjectsPersonResponsesInterval,
+				config.SettingProjectsPersonResponsesSummaryModelRole, config.SettingProjectsPersonResponsesOwnerOfUnownedHistory,
+				config.SettingProjectsContextEnabled, config.SettingProjectsContextMaximumCharacters, config.SettingOneShotInstanceByProvider},
+			Problem: func() string {
+				if settings.ModelRole(config.SettingProjectsPersonResponsesSummaryModelRole) == "" {
+					return config.SettingProjectsPersonResponsesSummaryModelRole + " is empty, so every reply over 600 characters waits for its summary."
+				}
+				return ""
+			},
+		},
+		{
+			Key:   "first_message_filer",
+			Title: "File a chat from its first message",
+			Description: "When a chat's first message arrives, one model call files it under its project before its harness starts, so its first reply has the project's context; " +
+				"switched off, a chat is filed only once its brief is written, and has the context from its next start.",
+			Group:             backgroundwork.GroupProjectsAndWork,
+			Kind:              backgroundwork.KindContinuous,
+			SwitchedBy:        backgroundwork.SwitchedByModelRole,
+			EnabledSettingKey: config.SettingProjectsFirstMessageFilerModelRole,
+			SettingKeys:       []string{config.SettingProjectsFirstMessageFilerModelRole, config.SettingProjectsSessionFilerMinimumConfidence, config.SettingOneShotInstanceByProvider},
+		},
+		{
 			Key:   "rules_reactor",
 			Title: "Decide rules",
 			Description: "Checks every active rule against each change to a session and on every rules.sweep_interval, records each decision, and makes a live rule's calls; " +

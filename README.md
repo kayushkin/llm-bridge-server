@@ -820,6 +820,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `DELETE` | `/projects/goals/{goal_id}/links/{link_id}` | Remove one goal link | operator |
 | `GET` | `/projects/health` | `{"status":"ok"}` | operator |
 | `GET` | `/projects/links` | Which projects own a record, by `entity_type` and `entity_ref` | operator |
+| `GET` | `/projects/person-responses` | The messages people wrote in their own chats, newest first, each with a summary of the reply it answered, the count of each summary kind and where the recorder has read the session log to; `session_id`, `project_id`, `sender_principal_id`, `summary_kind`, `before_event_id`, `limit` | operator |
+| `POST` | `/projects/person-responses/run` | One recording pass over the session log and one summary pass, from `read_again_from_event_id` when given; 502 with the report when a summary call failed, 409 while a pass runs | operator |
 | `GET` | `/projects/projects` | Projects by name; `q`, `kind`, `parent_id`, `include_archived` | operator |
 | `POST` | `/projects/projects` | Make a project; `name` required | operator |
 | `GET` | `/projects/projects/{id}` | One project | operator |
@@ -840,6 +842,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/projects/session-filings/run` | One filing pass over the chats changed in the window; 502 with the report when some session could not be judged, 409 while a pass runs | operator |
 | `POST` | `/projects/session-filings/{session_filing_id}/accept` | File the session of a proposed filing; 409 when already decided | operator |
 | `POST` | `/projects/session-filings/{session_filing_id}/dismiss` | Leave a proposed filing's session unfiled; 409 when already decided | operator |
+| `GET` | `/projects/sessions/{session_id}/context` | The project context a chat is given at its harness's next start: what the person it runs as wrote in the other chats of its projects | operator |
 | `POST` | `/projects/suggestions/{suggestion_id}/accept` | Make a suggestion a next step; 409 when already decided | operator |
 | `POST` | `/projects/suggestions/{suggestion_id}/dismiss` | Dismiss a suggestion; 409 when already decided | operator |
 | `GET` | `/projects/vocabulary` | Kinds, stages, statuses, activity kinds and the entity types a project can own | operator |

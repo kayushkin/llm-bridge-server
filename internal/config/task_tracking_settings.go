@@ -7,8 +7,10 @@ import (
 
 // Keys of the settings of the task_tracking modules this server runs beside
 // prediction-store: noteboard needs none of its own, and project-store's are
-// these. The session filer's switch is stored and read before each pass; the
-// rest are read once, at start.
+// these. The session filer's switch is stored and read before each pass, and
+// so is every setting of a person's responses, their project context and the
+// first-message filer but the recorder's interval; the rest are read once, at
+// start.
 const (
 	SettingProjectsSuggestionModelRole                        = "projects.suggestion_model_role"
 	SettingProjectsSessionFilerEnabled                        = "projects.session_filer.enabled"
@@ -19,6 +21,13 @@ const (
 	SettingProjectsSessionFilerWindow                         = "projects.session_filer.window"
 	SettingProjectsSessionFilerSessionsPerPass                = "projects.session_filer.sessions_per_pass"
 	SettingProjectsRollupRefreshInterval                      = "projects.rollup_refresh_interval"
+	SettingProjectsPersonResponsesEnabled                     = "projects.person_responses.enabled"
+	SettingProjectsPersonResponsesInterval                    = "projects.person_responses.interval"
+	SettingProjectsPersonResponsesSummaryModelRole            = "projects.person_responses.summary_model_role"
+	SettingProjectsPersonResponsesOwnerOfUnownedHistory       = "projects.person_responses.owner_of_unowned_history"
+	SettingProjectsContextEnabled                             = "projects.context.enabled"
+	SettingProjectsContextMaximumCharacters                   = "projects.context.maximum_characters"
+	SettingProjectsFirstMessageFilerModelRole                 = "projects.first_message_filer.model_role"
 )
 
 // taskTrackingSettingDefinitions declares the settings above.
@@ -27,6 +36,7 @@ func taskTrackingSettingDefinitions() []servicesettings.Definition {
 		wiring   = msg.ServiceSettingKindWiring
 		behavior = msg.ServiceSettingKindBehavior
 		text     = msg.ServiceSettingValueTypeString
+		role     = msg.ServiceSettingValueTypeModelRole
 	)
 	return []servicesettings.Definition{
 		{Key: SettingProjectsSuggestionModelRole, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SUGGESTION_MODEL_ROLE", Kind: behavior, ValueType: text, Default: "balanced",
@@ -47,5 +57,19 @@ func taskTrackingSettingDefinitions() []servicesettings.Definition {
 			Description: "The most sessions one filing pass judges, each with one model call, when its caller names no limit. Read at start."},
 		{Key: SettingProjectsRollupRefreshInterval, EnvironmentVariable: "LLMBRIDGE_PROJECTS_ROLLUP_REFRESH_INTERVAL", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Default: "5m",
 			Description: "How often project-store works out every live project's rollup again, so GET /projects/rollups answers from memory; the first refresh runs at start. 0 refreshes only when GET /projects/rollups?fresh=true asks, or when nothing has been worked out yet. Read at start."},
+		{Key: SettingProjectsPersonResponsesEnabled, EnvironmentVariable: "LLMBRIDGE_PROJECTS_PERSON_RESPONSES_ENABLED", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Editable: true, Default: "false",
+			Description: "Record a person's responses: every projects.person_responses.interval, read the session log on from where the last pass stopped, keep each message a person wrote in a chat of their own, and summarize the reply each answered, as POST /projects/person-responses/run does. Off by default, because the first passes read the whole history: set projects.person_responses.owner_of_unowned_history first when chats ran as no principal. Off, no pass runs on its own, and the next pass reads what was missed. Read each time the work would run."},
+		{Key: SettingProjectsPersonResponsesInterval, EnvironmentVariable: "LLMBRIDGE_PROJECTS_PERSON_RESPONSES_INTERVAL", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Default: "1m",
+			Description: "How long the recorder of a person's responses waits between passes, counted from the end of the last one. Read at start."},
+		{Key: SettingProjectsPersonResponsesSummaryModelRole, EnvironmentVariable: "LLMBRIDGE_PROJECTS_PERSON_RESPONSES_SUMMARY_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "efficient",
+			Description: "The model-store role this server's one-shot router asks to summarize the assistant replies a person's responses answered. A reply of at most 600 characters is kept whole without a call. Empty leaves the longer ones waiting. Read before each pass."},
+		{Key: SettingProjectsPersonResponsesOwnerOfUnownedHistory, EnvironmentVariable: "LLMBRIDGE_PROJECTS_PERSON_RESPONSES_OWNER_OF_UNOWNED_HISTORY", Kind: behavior, ValueType: text, Editable: true,
+			Description: "The active human taken to have written a person's messages in a chat that runs as no principal, as chats did before sessions carried one. Empty leaves those messages out. A change applies to messages read after it; to read the history again under it, POST /projects/person-responses/run {\"read_again_from_event_id\":0}. Read before each pass."},
+		{Key: SettingProjectsContextEnabled, EnvironmentVariable: "LLMBRIDGE_PROJECTS_CONTEXT_ENABLED", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Editable: true, Default: "true",
+			Description: "Give each chat its project context at every start of its harness: what the person it runs as wrote in the other chats of each project it is filed under, with a summary of each reply they answered. Off, no chat is given it. Read at each start."},
+		{Key: SettingProjectsContextMaximumCharacters, EnvironmentVariable: "LLMBRIDGE_PROJECTS_CONTEXT_MAXIMUM_CHARACTERS", Kind: behavior, ValueType: msg.ServiceSettingValueTypeInteger, Editable: true, Default: "120000",
+			Description: "The most characters of project context one chat is given, about a third as many tokens; the oldest messages are left out first, and the context says how many. Read at each start."},
+		{Key: SettingProjectsFirstMessageFilerModelRole, EnvironmentVariable: "LLMBRIDGE_PROJECTS_FIRST_MESSAGE_FILER_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "efficient",
+			Description: "The model-store role this server's one-shot router asks which project a chat belongs to from its first message, before its harness first starts, so its project context reaches the first reply. The call waits at most 12 seconds. Empty files no chat that way, and the session filer files it once its brief is written. Read at each first message."},
 	}
 }
