@@ -295,6 +295,52 @@ func TestTurnState(t *testing.T) {
 	}
 }
 
+// Claude Code's telemetry copy of a prompt can be stored after the result of the
+// turn it opened. That turn has ended, and restart recovery must not run it again.
+func TestTurnStateReadsALateTelemetryPromptAsEnded(t *testing.T) {
+	const (
+		logged   = "2026-01-02T03:04:05.466-08:00"
+		began    = "2026-01-02T03:04:05.478776062-08:00"
+		answered = "2026-01-02T03:04:06.185-08:00"
+		later    = "2026-01-02T03:04:06.150-08:00" // before the result was read, after the turn began
+	)
+	telemetryPrompt := func(at string) []byte {
+		return []byte(`{"timestamp":"` + at + `","extensions":{"source":"otel"},"result":{"text":"an agent finished"}}`)
+	}
+	turnBegan := []byte(`{"timestamp":"` + began + `","system":{"subtype":"init"}}`)
+	result := []byte(`{"timestamp":"` + answered + `","result":{"text":"ok"}}`)
+	type stored struct {
+		eventType string
+		data      []byte
+	}
+	for name, test := range map[string]struct {
+		events   []stored
+		inFlight bool
+	}{
+		"the ended turn's own prompt":                        {[]stored{{"system", turnBegan}, {"result", result}, {"user_message", telemetryPrompt(logged)}}, false},
+		"the next prompt, logged before the result was read": {[]stored{{"system", turnBegan}, {"result", result}, {"user_message", telemetryPrompt(later)}}, true},
+		"a prompt sent through the bridge":                   {[]stored{{"system", turnBegan}, {"result", result}, {"user_message", []byte(`{"timestamp":"` + logged + `"}`)}}, true},
+		"a turn that has begun again since":                  {[]stored{{"result", result}, {"system", turnBegan}, {"user_message", telemetryPrompt(logged)}}, true},
+		"a harness that writes no init":                      {[]stored{{"result", result}, {"user_message", telemetryPrompt(logged)}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			for _, event := range test.events {
+				if _, err := s.StoreEvent(context.Background(), "t", event.eventType, event.data); err != nil {
+					t.Fatalf("store %s: %v", event.eventType, err)
+				}
+			}
+			state, err := s.TurnState("t")
+			if err != nil {
+				t.Fatalf("TurnState: %v", err)
+			}
+			if state.InFlight != test.inFlight {
+				t.Errorf("in flight = %v, want %v (%+v)", state.InFlight, test.inFlight, state)
+			}
+		})
+	}
+}
+
 func TestSessionIDs(t *testing.T) {
 	s := newTestStore(t)
 	s.StoreEvent(context.Background(), "b", "user_message", []byte(`{}`))

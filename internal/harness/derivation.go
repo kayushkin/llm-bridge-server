@@ -169,6 +169,13 @@ type derivationState struct {
 	// question asked over a running subagent is not forgotten.
 	stateOnceBackgroundTasksFinish msg.SessionState
 
+	// harnessTurnBeganAt is when the harness last said it began a turn (its
+	// `init` frame, which Claude Code writes at the start of each one), and
+	// harnessTurnEnded is true from that turn's end until the next begins.
+	// See isPromptOfAnEndedTurn.
+	harnessTurnBeganAt time.Time
+	harnessTurnEnded   bool
+
 	// turnAccums holds in-flight per-turn accumulators keyed by
 	// turn_id. Created on the first event seen for a turn_id, closed
 	// on the terminating EventResult / EventError, or evicted FIFO
@@ -429,6 +436,11 @@ var HoldingSessionStates = []msg.SessionState{
 func (d *derivationState) derive(ev *msg.Event) []msg.Event {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
+	if d.isPromptOfAnEndedTurn(ev) {
+		return nil
+	}
+	d.recordHarnessTurn(ev)
 
 	var out []msg.Event
 
@@ -913,6 +925,35 @@ func derivedFromIDs(ev *msg.Event) []string {
 		return nil
 	}
 	return []string{ev.MessageID}
+}
+
+// systemSubtypeInit is the frame Claude Code writes at the start of every turn.
+const systemSubtypeInit = "init"
+
+// recordHarnessTurn notes where the harness's own turns begin and end.
+func (d *derivationState) recordHarnessTurn(ev *msg.Event) {
+	switch {
+	case ev.Type == msg.EventSystem && ev.System != nil && ev.System.Subtype == systemSubtypeInit:
+		d.harnessTurnBeganAt = eventTimestamp(ev)
+		d.harnessTurnEnded = false
+	case ev.Type == msg.EventResult, ev.Type == msg.EventError:
+		d.harnessTurnEnded = true
+	}
+}
+
+// isPromptOfAnEndedTurn reports whether ev is the harness's telemetry copy of
+// a prompt whose turn is already over. Claude Code sends its telemetry in
+// batches on a connection of its own, so the prompt it answered with a short
+// turn — "a background agent finished" answered in a few words — can arrive
+// after that turn's result. It then opened a turn nothing would ever end: the
+// session read model_generating, and the idle reaper left its process running,
+// until somebody wrote to it. Claude Code logs a prompt before it writes the
+// turn's `init`, so a prompt logged before the last turn began is that turn's.
+// The result's time is no use here: a result is stamped when it is read, which
+// can be after Claude Code has logged the next prompt.
+func (d *derivationState) isPromptOfAnEndedTurn(ev *msg.Event) bool {
+	return ev.Type == msg.EventUserMessage && isOTelSourced(ev) &&
+		d.harnessTurnEnded && !ev.Timestamp.IsZero() && ev.Timestamp.Before(d.harnessTurnBeganAt)
 }
 
 // recordForTurn folds ev into the per-turn accumulator. Creates the

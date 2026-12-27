@@ -714,9 +714,11 @@ func (s *Store) ListSessionAggregates() ([]SessionAggregateRow, error) {
 // events table for the latest user_message and the latest terminator
 // (result/error).
 //
-// A turn is in-flight when a user_message exists with no later terminator.
-// LastUserMessageEventID and LastTerminatorEventID are 0 when no such event
-// exists; bridge-server callers compare them to decide whether to recover.
+// A turn is in-flight when a user_message exists with no later terminator,
+// unless that message is the late telemetry copy of a prompt whose turn has
+// ended (promptOfAnEndedTurn). LastUserMessageEventID and LastTerminatorEventID
+// are 0 when no such event exists; bridge-server callers compare them to decide
+// whether to recover.
 type TurnState struct {
 	LastUserMessageEventID int64 `json:"last_user_message_event_id"`
 	LastTerminatorEventID  int64 `json:"last_terminator_event_id"`
@@ -741,8 +743,64 @@ func (s *Store) TurnState(sessionID string) (TurnState, error) {
 	if err := row.Scan(&ts.LastTerminatorEventID); err != nil {
 		return ts, err
 	}
-	ts.InFlight = ts.LastUserMessageEventID > ts.LastTerminatorEventID && ts.LastUserMessageEventID > 0
+	if ts.LastUserMessageEventID == 0 || ts.LastUserMessageEventID < ts.LastTerminatorEventID {
+		return ts, nil
+	}
+	ended, err := s.promptOfAnEndedTurn(sessionID, ts)
+	if err != nil {
+		return ts, fmt.Errorf("read whether the last prompt's turn has ended: %w", err)
+	}
+	ts.InFlight = !ended
 	return ts, nil
+}
+
+// promptOfAnEndedTurn reports whether the session's last user_message, stored
+// after its last terminator, is the telemetry copy of the prompt that
+// terminator answered. Claude Code sends telemetry in batches on a connection
+// of its own, so the copy can arrive after a short turn's result. It logs a
+// prompt before it writes the turn's init frame, so a copy logged before the
+// ended turn's init is that turn's. The harness manager reads a live event by
+// the same rule (derivationState.isPromptOfAnEndedTurn).
+func (s *Store) promptOfAnEndedTurn(sessionID string, ts TurnState) (bool, error) {
+	if ts.LastTerminatorEventID == 0 {
+		return false, nil
+	}
+	var source, loggedAt sql.NullString
+	if err := s.reader.QueryRow(
+		`SELECT data->'extensions'->>'source', data->>'timestamp' FROM events WHERE id = $1`,
+		ts.LastUserMessageEventID,
+	).Scan(&source, &loggedAt); err != nil {
+		return false, err
+	}
+	if source.String != "otel" || !loggedAt.Valid {
+		return false, nil
+	}
+	var lastInitID int64
+	var beganAt sql.NullString
+	err := s.reader.QueryRow(
+		`SELECT id, data->>'timestamp' FROM events
+		 WHERE session_id = $1 AND type = 'system' AND data->'system'->>'subtype' = 'init'
+		 ORDER BY id DESC LIMIT 1`,
+		sessionID,
+	).Scan(&lastInitID, &beganAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if lastInitID > ts.LastTerminatorEventID || !beganAt.Valid {
+		return false, nil
+	}
+	logged, err := time.Parse(time.RFC3339Nano, loggedAt.String)
+	if err != nil {
+		return false, fmt.Errorf("timestamp of event %d: %w", ts.LastUserMessageEventID, err)
+	}
+	began, err := time.Parse(time.RFC3339Nano, beganAt.String)
+	if err != nil {
+		return false, fmt.Errorf("timestamp of event %d: %w", lastInitID, err)
+	}
+	return logged.Before(began), nil
 }
 
 // SessionIDs returns all distinct session IDs that have events.

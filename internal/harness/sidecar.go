@@ -131,7 +131,9 @@ func startOTelSidecar(binPath, bridgeSessionID, bridgeServerURL, ptyCwd, ptyResu
 		"OTEL_EXPORTER_OTLP_PROTOCOL=http/json",
 		"OTEL_EXPORTER_OTLP_ENDPOINT=" + endpoint,
 		"OTEL_METRIC_EXPORT_INTERVAL=1000",
-		"OTEL_LOGS_EXPORT_INTERVAL=1000",
+		// Short, so a prompt is reported before the answer to it. See
+		// otelLogsExportIntervalMilliseconds in llm-bridge-claudecode.
+		"OTEL_LOGS_EXPORT_INTERVAL=250",
 		"OTEL_LOG_USER_PROMPTS=1",
 		"OTEL_SERVICE_NAME=llm-bridge-claudecode-pty",
 	}
