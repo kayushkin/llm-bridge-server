@@ -47,6 +47,7 @@ import { localPathOfLink, sessionFileAddressOf, sessionFileAtLocalPath } from '.
 import { NO_SESSION_ACTIONS, SessionActionEntry, SessionActionsContext } from './SessionActions'
 import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
+import { holdsOnlyTheReplayedTurn, isBeingSent } from '../../transcriptWindow'
 import { harnessOfSpans, placeUserAttachments, replyBlocks, transcriptRows, type RenderItem, type ReplyBlock, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
 import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { parseSessionNotice } from '../../sessionNotices'
@@ -679,7 +680,7 @@ export default function TurnList({
     <SessionStatusLine key={STATUS_SLOT_KEY} status={status} onOpenSession={select} />
   ) : null
 
-  if (loading && turns.length === 0) {
+  if (loading && holdsOnlyTheReplayedTurn(entries)) {
     return (
       <div {...rootProps}>
         <div className="bc-turns-body">
@@ -810,7 +811,7 @@ interface TurnItemProps {
 export function userActorLabel(entry: Pick<Entry, 'senderDisplayName' | 'senderPrincipalId' | 'raw'>): string {
   if (entry.senderDisplayName) return entry.senderDisplayName
   if (entry.senderPrincipalId) return entry.senderPrincipalId
-  if ((entry.raw as { optimistic?: boolean } | undefined)?.optimistic) return 'You'
+  if (isBeingSent(entry)) return 'You'
   return 'User'
 }
 

@@ -1,3 +1,5 @@
+import type { Entry } from '@kayushkin/chat-core'
+
 // Which of the transcript's rows are drawn. A chat opens on its newest rows, and rows
 // above them are drawn as the reader scrolls up to them. The rows drawn always run to
 // the newest one, so the browser lays them out like any page: nothing has to guess the
@@ -34,4 +36,20 @@ export function firstRowAfterAddingAbove(first: number, rowCount: number): numbe
 
 export function sameKeys(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((key, position) => key === b[position])
+}
+
+/** Whether a chat that is still loading holds nothing but what its event stream replayed.
+ *
+ *  Opening a chat asks for its newest page and for its stream at once, and the stream
+ *  begins by replaying the turn in progress. Either can land first. That turn drawn alone
+ *  is pushed down the pane when the page arrives a moment later, so the pane waits for the
+ *  page. A copy kept from an earlier visit holds page entries, and it is drawn at once, as is
+ *  a message this browser is sending. */
+export function holdsOnlyTheReplayedTurn(entries: Readonly<Record<string, Entry>>): boolean {
+  return Object.values(entries).every((entry) => entry.origin === 'live' && !isBeingSent(entry))
+}
+
+/** Whether this is the row the browser drew for a message before the server answered. */
+export function isBeingSent(entry: Pick<Entry, 'raw'>): boolean {
+  return (entry.raw as { optimistic?: boolean } | undefined)?.optimistic === true
 }
