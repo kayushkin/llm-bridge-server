@@ -9,12 +9,17 @@ import {
 import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 import styles from './Chat.module.css'
 
-/** Screens of rows kept above the reader after a draw: enough that the pane is full, and
- *  no more, because a chat is not on screen until these are drawn. */
+/** Screens of rows kept above the reader after a draw, as a chat opens: enough that the
+ *  pane is full, and no more, because a chat is not on screen until these are drawn. */
 const SCREENS_ABOVE_AFTER_A_DRAW = 0.25
 /** Screens of rows a scroll reaches for, so the reader does not catch up with them. The
  *  scroll to the end that opens a chat is the first, so they are drawn a frame after it. */
 const SCREENS_ABOVE_WHILE_SCROLLING = 3
+/** Screens of rows above a reader at the end that older turns are asked for to fill. A
+ *  page of turns is counted in entries, nearly all of them steps folded out of sight, so a
+ *  page can be one prompt and three lines of answer: measured 2026-12-28, 95 of a chat's
+ *  1,409 entries were text. Such a pane cannot be scrolled, so no scroll would ask. */
+const SCREENS_LOADED_ABOVE_THE_END = 1
 /** Screens kept when rows far above a reader at the end are let go. More than a draw
  *  asks for, so letting go never makes the next draw add them back. */
 const SCREENS_KEPT_AT_THE_END = 4
@@ -112,6 +117,19 @@ export function TranscriptScroller({
   // keep the end in view. `rowsHeightAtTheEnd` is how tall the rows were with their end in
   // view, so what they have grown by since is what the reader opened.
   const pressed = useRef<{ at: number; rowsHeightAtTheEnd: number } | null>(null)
+  // Rows that do not fill the pane stand at its lower edge in a chat that had older turns
+  // to load, so those come in above the newest ones without pushing them down. It stays so
+  // once all are loaded: going back to the top would be the move this avoids.
+  const [hadOlderTurns, setHadOlderTurns] = useState(more)
+  if (more && !hadOlderTurns) setHadOlderTurns(true)
+  // Whether this chat has asked for older turns. It is on screen by then, so a page that
+  // lands is drawn as far up as turns are asked for. Rows held back would end the asking,
+  // since nothing scrolls when no row is added.
+  const askedForOlderTurns = useRef(false)
+  const askForOlderTurns = () => {
+    askedForOlderTurns.current = true
+    loadOlder()
+  }
 
   const setFollowing = useCallback(
     (follows: boolean) => {
@@ -154,10 +172,13 @@ export function TranscriptScroller({
     // Of the rows, not of the scroller, which is never less than the pane's own height.
     const rowsHeight = rowsBox.getBoundingClientRect().height
     const unfilled = Math.max(0, scroller.clientHeight - rowsHeight)
-    const space = unfilled + scroller.clientHeight * screens - scroller.scrollTop
-    if (space <= 0) return
-    if (first > 0) setDrawnKeys(keys.slice(firstRowAfterAddingAbove(first, keys.length, space, rowsHeight)))
-    else if (more && !following.current) loadOlder()
+    const spaceToFill = (screensAbove: number) => unfilled + scroller.clientHeight * screensAbove - scroller.scrollTop
+    if (first > 0) {
+      const space = spaceToFill(screens)
+      if (space > 0) setDrawnKeys(keys.slice(firstRowAfterAddingAbove(first, keys.length, space, rowsHeight)))
+    } else if (more && spaceToFill(following.current ? SCREENS_LOADED_ABOVE_THE_END : screens) > 0) {
+      askForOlderTurns()
+    }
   }
 
   const letGoOfRowsFarAbove = () => {
@@ -176,7 +197,7 @@ export function TranscriptScroller({
 
   const settle = () => {
     keepPlace()
-    reachAbove(SCREENS_ABOVE_AFTER_A_DRAW)
+    reachAbove(askedForOlderTurns.current ? SCREENS_LOADED_ABOVE_THE_END : SCREENS_ABOVE_AFTER_A_DRAW)
     letGoOfRowsFarAbove()
   }
   const settledRows = useRef(rows)
@@ -218,6 +239,7 @@ export function TranscriptScroller({
       <div
         ref={rowsElement}
         className="bc-turns-rows"
+        data-had-older-turns={hadOlderTurns}
         onClickCapture={(event: MouseEvent<HTMLDivElement>) => {
           if (!(event.target as Element).closest(OPENS_SOMETHING)) return
           pressed.current = {
@@ -232,7 +254,7 @@ export function TranscriptScroller({
           <button
             ref={loadOlderButton}
             className={styles.loadOlder}
-            onClick={first > 0 ? () => reachAbove(SCREENS_ABOVE_WHILE_SCROLLING) : loadOlder}
+            onClick={first > 0 ? () => reachAbove(SCREENS_ABOVE_WHILE_SCROLLING) : askForOlderTurns}
           >
             ↑ Load older messages
           </button>

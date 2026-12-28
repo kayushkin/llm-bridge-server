@@ -774,6 +774,8 @@
   gap: 10px;
 }
 .bc-turns-rows { flex: none; min-width: 0; }
+/* Older turns come in above rows that stand at the lower edge of a pane they do not fill. */
+.bc-turns-rows[data-had-older-turns='true'] { margin-top: auto; }
 .bc-turns-empty { color: var(--text-dim); font-style: italic; text-align: center; padding: 20px; }
 .bc-turns-marker {
   display: flex; align-items: center; gap: 8px;
