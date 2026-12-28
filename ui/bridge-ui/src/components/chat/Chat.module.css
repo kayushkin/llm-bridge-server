@@ -150,7 +150,7 @@
   gap: 4px;
   /* Gives way at the name's own rate, and shortens the earlier chat's name. */
   flex: 0 100 auto;
-  min-width: 0;
+  min-width: 10em;
   max-width: 26em;
   color: var(--text-dim);
   font-size: 0.75em;
@@ -2916,6 +2916,9 @@
   .projectPicker .projectPickerToggleName,
   .projectPicker .projectPickerToggleMore,
   .projectPicker .projectPickerToggleCaret { display: none; }
+}
+@container session-header (max-width: 1100px) {
+  .continuesWord { display: none; }
 }
 @container session-header (max-width: 880px) {
   .paneTab[aria-pressed='true'] .paneTabLabel,

@@ -12,7 +12,9 @@ export function ContinuesChip({ lookup }: { lookup: SessionContinuationsLookup }
   if (!newest) return null
   return (
     <span className={styles.continuesChip} data-continues={newest.session_id}>
-      <span {...tooltip(`This chat continues an earlier one: ${continuationBasisText(newest.basis)}`)}>↖ continues</span>
+      <span {...tooltip(`This chat continues an earlier one: ${continuationBasisText(newest.basis)}`)}>
+        ↖<span className={styles.continuesWord}> continues</span>
+      </span>
       <RefChip kind="session" refId={newest.session_id} />
       {others.length > 0 && <span>+{others.length}</span>}
     </span>
