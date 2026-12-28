@@ -411,88 +411,127 @@ func (s *Ledger) DecideSuggestions(decidedBy, basis string, decisions []Suggesti
 	if err != nil {
 		return result, err
 	}
-	now := s.unixNow()
+	pass := decisionPass{tx: tx, uncategorized: uncategorized, decidedBy: decidedBy, basis: basis, now: s.unixNow()}
 	for i, d := range decisions {
-		var transactionID, suggested, status, replaces string
-		err := tx.QueryRow(`SELECT transaction_id, COALESCE(category_id,''), status, COALESCE(replaces_category_id,'') FROM category_suggestions WHERE id = $1`, d.SuggestionID).Scan(&transactionID, &suggested, &status, &replaces)
-		if errors.Is(err, sql.ErrNoRows) {
-			return result, fmt.Errorf("%w: decision %d: suggestion %q does not exist", ErrInvalid, i, d.SuggestionID)
-		}
+		status, err := pass.decide(d)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("decision %d: %w", i, err)
 		}
-		if status != "pending" {
-			return result, fmt.Errorf("%w: %s is already %s", ErrConflict, d.SuggestionID, status)
-		}
-		switch d.Action {
-		case "reject":
-			if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'rejected', decided_at = $1, decided_by = $2, decision_basis = $3 WHERE id = $4`, now, decidedBy, basis, d.SuggestionID); err != nil {
-				return result, err
-			}
-			result.Rejected++
-			continue
-		case "accept":
-		default:
-			return result, fmt.Errorf("%w: decision %d action %q is not accept or reject", ErrInvalid, i, d.Action)
-		}
-		chosen := suggested
-		if d.CategoryID != "" {
-			chosen = d.CategoryID
-		}
-		if chosen == "" {
-			return result, fmt.Errorf("%w: %s has no suggested category; give category_id to accept it", ErrInvalid, d.SuggestionID)
-		}
-		var kind string
-		if err := tx.QueryRow(`SELECT kind FROM categories WHERE id = $1`, chosen).Scan(&kind); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return result, fmt.Errorf("%w: decision %d category_id %q does not exist", ErrInvalid, i, chosen)
-			}
-			return result, err
-		}
-		if kind != "expense" && kind != "income" {
-			return result, fmt.Errorf("%w: decision %d: a transaction can only be sorted into an expense or income category, not %s", ErrInvalid, i, kind)
-		}
-		standsIn := uncategorized
-		if replaces != "" {
-			standsIn = replaces
-		}
-		postingID, err := onlyCategoryPosting(tx, transactionID, standsIn)
-		if err != nil {
-			return result, err
-		}
-		if postingID != "" && replaces != "" && basis != decisionBasisPerson {
-			source, err := categorySource(tx, transactionID, replaces)
-			if err != nil {
-				return result, err
-			}
-			if source == decisionBasisPerson || source == categorySourceUnrecorded {
-				return result, fmt.Errorf("%w: decision %d: a person chose the category of %s, so only a person's decision replaces it", ErrConflict, i, transactionID)
-			}
-		}
-		if postingID == "" {
-			if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'stale', decided_at = $1, decided_by = $2, decision_basis = $3 WHERE id = $4`, now, decidedBy, basis, d.SuggestionID); err != nil {
-				return result, err
-			}
-			result.Stale = append(result.Stale, d.SuggestionID)
-			continue
-		}
-		if _, err := tx.Exec(`UPDATE postings SET category_id = $1 WHERE id = $2`, chosen, postingID); err != nil {
-			return result, err
-		}
-		if _, err := tx.Exec(`UPDATE transactions SET updated_at = $1 WHERE id = $2`, now, transactionID); err != nil {
-			return result, err
-		}
-		newStatus := "accepted"
-		var decided any
-		if chosen != suggested {
-			newStatus, decided = "edited", chosen
-			result.Edited++
-		} else {
+		switch status {
+		case "accepted":
 			result.Accepted++
-		}
-		if _, err := tx.Exec(`UPDATE category_suggestions SET status = $1, decided_category_id = $2, decided_at = $3, decided_by = $4, decision_basis = $5 WHERE id = $6`, newStatus, decided, now, decidedBy, basis, d.SuggestionID); err != nil {
-			return result, err
+		case "edited":
+			result.Edited++
+		case "rejected":
+			result.Rejected++
+		case "stale":
+			result.Stale = append(result.Stale, d.SuggestionID)
 		}
 	}
 	return result, tx.Commit()
+}
+
+// decisionPass is what every decision of one DecideSuggestions call shares.
+type decisionPass struct {
+	tx            *sql.Tx
+	uncategorized string // the category id a suggestion that replaces none stands on
+	decidedBy     string
+	basis         string
+	now           int64
+}
+
+// decide applies one decision and answers the status its suggestion now has.
+func (p decisionPass) decide(d SuggestionDecision) (string, error) {
+	var transactionID, suggested, status, replaces string
+	err := p.tx.QueryRow(`SELECT transaction_id, COALESCE(category_id,''), status, COALESCE(replaces_category_id,'') FROM category_suggestions WHERE id = $1`, d.SuggestionID).Scan(&transactionID, &suggested, &status, &replaces)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%w: suggestion %q does not exist", ErrInvalid, d.SuggestionID)
+	}
+	if err != nil {
+		return "", err
+	}
+	if status != "pending" {
+		return "", fmt.Errorf("%w: %s is already %s", ErrConflict, d.SuggestionID, status)
+	}
+	switch d.Action {
+	case "reject":
+		return "rejected", p.settle(d.SuggestionID, "rejected", "")
+	case "accept":
+	default:
+		return "", fmt.Errorf("%w: action %q is not accept or reject", ErrInvalid, d.Action)
+	}
+	chosen, err := p.chosenCategory(d, suggested)
+	if err != nil {
+		return "", err
+	}
+	postingID, err := p.postingToSort(transactionID, replaces)
+	if err != nil {
+		return "", err
+	}
+	if postingID == "" {
+		return "stale", p.settle(d.SuggestionID, "stale", "")
+	}
+	if _, err := p.tx.Exec(`UPDATE postings SET category_id = $1 WHERE id = $2`, chosen, postingID); err != nil {
+		return "", err
+	}
+	if _, err := p.tx.Exec(`UPDATE transactions SET updated_at = $1 WHERE id = $2`, p.now, transactionID); err != nil {
+		return "", err
+	}
+	if chosen != suggested {
+		return "edited", p.settle(d.SuggestionID, "edited", chosen)
+	}
+	return "accepted", p.settle(d.SuggestionID, "accepted", "")
+}
+
+// chosenCategory is the category an accept writes: the one the decision names,
+// or else the suggested one, and always one a transaction may be sorted into.
+func (p decisionPass) chosenCategory(d SuggestionDecision, suggested string) (string, error) {
+	chosen := suggested
+	if d.CategoryID != "" {
+		chosen = d.CategoryID
+	}
+	if chosen == "" {
+		return "", fmt.Errorf("%w: %s has no suggested category; give category_id to accept it", ErrInvalid, d.SuggestionID)
+	}
+	var kind string
+	err := p.tx.QueryRow(`SELECT kind FROM categories WHERE id = $1`, chosen).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%w: category_id %q does not exist", ErrInvalid, chosen)
+	}
+	if err != nil {
+		return "", err
+	}
+	if kind != "expense" && kind != "income" {
+		return "", fmt.Errorf("%w: a transaction can only be sorted into an expense or income category, not %s", ErrInvalid, kind)
+	}
+	return chosen, nil
+}
+
+// postingToSort is the transaction's one category posting while it stands
+// where it stood when the suggestion was made, and "" once someone has sorted
+// or split it. A category a person chose is a conflict for any other basis.
+func (p decisionPass) postingToSort(transactionID, replaces string) (string, error) {
+	if replaces == "" {
+		return onlyCategoryPosting(p.tx, transactionID, p.uncategorized)
+	}
+	postingID, err := onlyCategoryPosting(p.tx, transactionID, replaces)
+	if err != nil || postingID == "" || p.basis == decisionBasisPerson {
+		return postingID, err
+	}
+	source, err := categorySource(p.tx, transactionID, replaces)
+	if err != nil {
+		return "", err
+	}
+	if source == decisionBasisPerson || source == categorySourceUnrecorded {
+		return "", fmt.Errorf("%w: a person chose the category of %s, so only a person's decision replaces it", ErrConflict, transactionID)
+	}
+	return postingID, nil
+}
+
+// settle writes how a suggestion was decided. decidedCategoryID is the
+// category an edit chose in place of the suggested one, else "".
+func (p decisionPass) settle(suggestionID, status, decidedCategoryID string) error {
+	_, err := p.tx.Exec(`UPDATE category_suggestions SET status = $1, decided_category_id = NULLIF($2, ''), decided_at = $3, decided_by = $4, decision_basis = $5 WHERE id = $6`,
+		status, decidedCategoryID, p.now, p.decidedBy, p.basis, suggestionID)
+	return err
 }
