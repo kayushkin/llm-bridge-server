@@ -1,6 +1,6 @@
 import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useSyncExternalStore } from 'react'
-import type { Link, Project, SessionFiling } from '@kayushkin/project-store-types'
+import type { Link, Project, SessionFiling, SessionsWithNothingToFileAnswer } from '@kayushkin/project-store-types'
 import { useBridgeConfig } from './context'
 import type { FetchFn } from './types'
 import {
@@ -18,7 +18,6 @@ import {
   type LinkListAnswer,
   type ProjectListAnswer,
   type SessionFilingListAnswer,
-  type SessionsWithNothingToFileAnswer,
 } from './projects'
 
 // The projects and every filed session, read once and shared by the sidebar's

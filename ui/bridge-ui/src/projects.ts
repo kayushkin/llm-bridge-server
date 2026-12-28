@@ -38,11 +38,6 @@ export interface SessionFilingListAnswer {
   session_filings: SessionFiling[]
 }
 
-/** `GET /session-filings/sessions-with-nothing-to-file` */
-export interface SessionsWithNothingToFileAnswer {
-  session_ids: string[]
-}
-
 /** `POST /session-filings/{id}/accept` */
 export interface AcceptedSessionFilingAnswer {
   session_filing: SessionFiling
