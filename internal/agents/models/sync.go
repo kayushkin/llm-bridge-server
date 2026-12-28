@@ -170,7 +170,8 @@ type openaiModel struct {
 }
 
 // openaiRelevant filters to chat/reasoning models useful for coding agents.
-// Excludes audio, realtime, transcribe, tts, search, fine-tuned, and legacy snapshot variants.
+// Excludes audio, realtime, transcribe, tts, search, image, fine-tuned, and legacy snapshot
+// variants, and the "-healthcare" ones, which only accounts with that agreement may call.
 //
 // A family is matched by its shape, not by a list of versions: "gpt-" followed
 // by a version number, "o" followed by one, or "chatgpt-". A list of versions
@@ -179,7 +180,7 @@ type openaiModel struct {
 // "gpt-" lines (gpt-image, gpt-audio, gpt-realtime, gpt-live, gpt-transcribe),
 // whose next word is not a number.
 func openaiRelevant(id string) bool {
-	for _, exclude := range []string{"audio", "realtime", "transcribe", "tts", "search", "diarize"} {
+	for _, exclude := range []string{"audio", "realtime", "transcribe", "tts", "search", "diarize", "image", "healthcare"} {
 		if strings.Contains(id, exclude) {
 			return false
 		}

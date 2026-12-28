@@ -96,6 +96,24 @@ func (s *Store) Models(provider string) ([]Model, error) {
 	return models, nil
 }
 
+// ModelIDs answers the id of every model in the registry, enabled or not.
+func (s *Store) ModelIDs() (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT id FROM models`)
+	if err != nil {
+		return nil, fmt.Errorf("read the registry's model ids: %w", err)
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("read the registry's model ids: %w", err)
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
 // ResolveModel resolves a model ID, alias, or canonical role to a full Model.
 //
 // Lookup order is id, then alias, then role. Roles are checked LAST on purpose:
