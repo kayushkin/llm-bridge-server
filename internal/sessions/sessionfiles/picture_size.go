@@ -44,7 +44,7 @@ func pictureSizeAt(path string) (store.PictureSize, error) {
 	defer file.Close()
 	config, format, err := image.DecodeConfig(file)
 	if err != nil {
-		return store.PictureSize{}, fmt.Errorf("%w: %v", errNotMeasurable, err)
+		return store.PictureSize{}, fmt.Errorf("%w: %w", errNotMeasurable, err)
 	}
 	size := store.PictureSize{WidthPixels: config.Width, HeightPixels: config.Height}
 	if format != "jpeg" {
