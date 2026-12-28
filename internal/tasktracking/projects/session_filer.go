@@ -264,7 +264,7 @@ Give your best guess even when you are not sure, and say how sure you are in con
 
 runner_up_project_id is the home you would pick if project_id were wrong, or empty when no other comes close.
 
-nothing_to_file is true only when the chat has no aim at all: a test message ("reply with ok"), a greeting with nothing after it, or a chat that never got to a request. Then project_id is empty. A chat with any real question or task is never nothing_to_file, however short.
+nothing_to_file is true only when the chat holds nothing the person wanted: a test message ("reply with ok"), a greeting with nothing after it, a chat that never got to a request, or one that only tries the assistant or the system out (its name or words call it a check or say to delete it, or all it holds is a stock task nobody needs done, such as adding two and two or counting to sixty). Then project_id is empty. A chat with any real question or task is never nothing_to_file, however short, and a passing curiosity is a real question.
 
 why is one plain sentence naming the evidence.`
 
