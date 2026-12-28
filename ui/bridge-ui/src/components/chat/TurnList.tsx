@@ -437,7 +437,7 @@ export default function TurnList({
           entry.toolResultImages.forEach((image, position) => {
             const name = `${toolImageLabel(entry)} image ${position + 1}`
             const galleryImage = galleryImageOfToolResult(api, sessionId || null, entry.id, image, name)
-            if (galleryImage) out.push(galleryImage)
+            if (galleryImage) out.push({ ...galleryImage, toolResultAt: entry.ts })
           })
         }
       }

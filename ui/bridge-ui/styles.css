@@ -7958,7 +7958,7 @@ pre.bc-shared-file-preview-body { white-space: pre-wrap; overflow-wrap: anywhere
 .bc-image-grid-caption .ref-chip-session-file { min-width: 0; }
 
 /* The image viewer (src/components/chat/ImageGallery.tsx): a bar of controls, the
-   stage with one pane or two side by side, and a strip of thumbnails. */
+   stage, and a strip of thumbnails. */
 .bc-gallery {
   position: fixed; inset: 0; z-index: 1000;
   display: flex; flex-direction: column;
@@ -8030,8 +8030,6 @@ dialog.bc-image-viewer {
 .bc-gallery-pane-zoomed { cursor: grab; }
 .bc-gallery-loading { color: #bbb; }
 .bc-gallery-pane-zoomed:active { cursor: grabbing; }
-.bc-gallery-stage-split .bc-gallery-pane { outline: 1px solid rgb(255 255 255 / 8%); outline-offset: -1px; }
-.bc-gallery-stage-split .bc-gallery-pane-focused { outline: 2px solid var(--gallery-accent); outline-offset: -2px; }
 /* Placed and sized inline from the measured pane once the image has loaded; until
    then it is fitted by CSS and faint. */
 .bc-gallery-image {
@@ -8044,13 +8042,6 @@ dialog.bc-image-viewer {
 }
 .bc-gallery-failed { color: #bbb; padding: 24px; text-align: center; }
 .bc-gallery-failed a { color: var(--accent, #4a9eff); }
-.bc-gallery-pane-label {
-  position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px);
-  min-height: 44px; padding: 0 12px; border: 1px solid #ffffff38; border-radius: 10px;
-  background: #111318e6; color: white; font: inherit; cursor: pointer;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.bc-gallery-pane-label[aria-pressed=true] { color: var(--gallery-accent); border-color: currentColor; }
 
 .bc-gallery-strip {
   flex: none; display: flex; justify-content: safe center; gap: 8px; padding: 9px 12px; overflow-x: auto;
@@ -8063,7 +8054,6 @@ dialog.bc-image-viewer {
 }
 .bc-gallery-tile:hover { opacity: 0.9; }
 .bc-gallery-tile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.bc-gallery-tile-current, .bc-gallery-tile-compare { opacity: 0.85; border-color: rgb(255 255 255 / 45%); }
 .bc-gallery-tile-focused { opacity: 1; border-color: var(--gallery-accent); box-shadow: 0 0 0 2px #acd4ff44; }
 .bc-gallery-tile-focused::after { content: ""; position: absolute; inset: auto 30% 1px; height: 3px; background: white; border-radius: 4px; box-shadow: 0 0 3px black; }
 
@@ -8084,11 +8074,9 @@ dialog.bc-image-viewer {
   .bc-file-viewer .bc-gallery-bar { flex-wrap: wrap; }
   .bc-file-viewer .bc-gallery-name { flex-basis: calc(100% - 60px); order: -1; }
   .bc-gallery-spacer { display: none; }
-  .bc-gallery-stage-split { flex-direction: column; }
   .bc-image-viewer .bc-gallery-bar { padding: 6px 8px; gap: 0; }
   .bc-image-viewer .bc-gallery-original { display: none; }
   .bc-gallery-meta span { display: none; }
-  .bc-gallery-pane-label { left: 3px; top: 3px; font-size: 12px; padding-inline: 8px; }
   .bc-gallery-controls { gap: 4px; }
   .bc-gallery-nav { position: static; transform: none; padding: 0; }
   .bc-gallery-nav-next { order: 2; }
@@ -8113,12 +8101,80 @@ dialog.bc-image-viewer {
   .bc-gallery-controls { padding-block: 2px; }
   .bc-gallery-strip { padding-block: 4px; }
   .bc-gallery-tile { width: 56px; height: 44px; }
-  .bc-gallery-stage-split { flex-direction: row; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bc-image-viewer { animation: none; }
   .bc-gallery-tile { transition: none; }
 }
+
+/* ===== Two things posted in a chat, side by side ===== */
+/* components/chat/SessionComparison.tsx. The dialog, its bar and its buttons are the image
+   viewer's. Both panes stay in the page: a swap changes their order and one-at-a-time lays
+   one over the other, so a page or a model never loads again. */
+.bc-image-viewer .bc-compare-bar .bc-gallery-btn span { display: inline; }
+.bc-compare-zoom { display: flex; align-items: center; }
+.bc-compare-stage { position: relative; flex: 1; min-height: 0; display: flex; gap: 2px; background: #3d4048; }
+.bc-compare-pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #101114; }
+.bc-compare-pane[data-side=right] { order: 1; }
+.bc-compare-stage[data-one-at-a-time] .bc-compare-pane { position: absolute; inset: 0; }
+.bc-compare-stage[data-one-at-a-time] .bc-compare-pane:not([data-active]) { visibility: hidden; }
+.bc-compare-head {
+  flex: none; display: flex; align-items: center; padding: 3px 6px; background: #191a1e;
+  border-top: 2px solid transparent; border-bottom: 1px solid rgb(255 255 255 / 8%);
+}
+.bc-compare-pane[data-active] .bc-compare-head { border-top-color: var(--gallery-accent); }
+.bc-image-viewer .bc-compare-head .bc-gallery-btn { min-width: 38px; padding: 0 6px; }
+.bc-compare-choose, .bc-compare-item {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 8px; border: none; border-radius: 10px;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.bc-compare-choose { flex: 1; min-height: 46px; }
+.bc-compare-choose:hover, .bc-compare-choose[aria-expanded=true], .bc-compare-item:hover { background: rgb(255 255 255 / 10%); }
+.bc-compare-choose svg { flex: none; }
+.bc-compare-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.bc-compare-facts { display: block; overflow: hidden; text-overflow: ellipsis; color: #bec1cb; font-size: 12px; font-weight: 400; }
+.bc-compare-thumbnail {
+  flex: none; display: grid; place-items: center; width: 48px; height: 36px; overflow: hidden; box-sizing: border-box;
+  border-radius: 6px; background: #303e51; color: var(--gallery-accent); font-size: 10px; font-weight: 650; line-height: 1.1; text-align: center;
+}
+.bc-compare-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+/* A stacking context of its own, or the 3D viewer's controls stand over the open list. */
+.bc-compare-body { position: relative; flex: 1; min-height: 0; display: flex; isolation: isolate; }
+.bc-compare-body .bc-shared-file-preview-body { flex: 1; max-height: none; padding: 20px; color: var(--text); background: var(--bg-surface); }
+.bc-compare-body .bc-file-viewer-video { min-width: 0; flex: 1; }
+.bc-compare-picker-backdrop { position: fixed; inset: 0; z-index: 2; }
+.bc-compare-picker {
+  position: absolute; z-index: 3; top: 56px; left: 8px; right: 8px; max-width: 520px; max-height: calc(100% - 72px); margin: 0 auto;
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  background: #25272d; border: 1px solid #4a4e58; border-radius: 14px; box-shadow: 0 14px 50px rgb(0 0 0 / 60%);
+}
+.bc-compare-picker-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #3d4048; }
+.bc-compare-picker-head > span { flex: 1; color: #bec1cb; font-size: 12px; white-space: nowrap; }
+.bc-compare-picker input {
+  flex: 1; min-width: 120px; height: 34px; padding: 0 10px; box-sizing: border-box; border: 1px solid #4a4e58; border-radius: 8px;
+  background: #17181c; color: inherit; font: inherit;
+}
+.bc-compare-kinds { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+.bc-compare-kinds button {
+  padding: 4px 10px; border: 1px solid #4a4e58; border-radius: 99px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer;
+}
+.bc-compare-kinds button[aria-pressed=true] { background: #303e51; border-color: var(--gallery-accent); color: var(--gallery-accent); }
+.bc-compare-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px; display: grid; align-content: start; }
+.bc-compare-list p { margin: 0; padding: 14px; color: #bec1cb; }
+.bc-compare-item { min-height: 46px; }
+.bc-compare-item[aria-current=true] { background: #303e51; }
+.bc-compare-item small { flex: none; color: #bec1cb; }
+/* The words go before the buttons do: the icons keep their labels. */
+@media (max-width: 1099px) { .bc-image-viewer .bc-compare-bar .bc-gallery-btn span { display: none; } }
+@media (max-width: 700px) {
+  .bc-compare-bar .bc-gallery-spacer { display: block; }
+  .bc-compare-zoom { display: none; }
+  .bc-image-viewer .bc-compare-head .bc-compare-download { display: none; }
+  .bc-compare-picker-head > span { flex-basis: 100%; }
+  .bc-compare-picker input { font-size: 16px; }
+}
+/* One above the other on a window taller than it is wide. */
+@media (max-aspect-ratio: 1/1) { .bc-compare-stage { flex-direction: column; } }
 
 /* An image shared into the session, named in prose: a chip with a small thumbnail,
    and the picture in its panel (src/components/chat/FileRefChip.tsx). */
@@ -8175,6 +8231,7 @@ dialog.bc-image-viewer {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 .bc-image-viewer .bc-markup { padding: 0; }
+.bc-image-viewer .bc-markup-overlay { z-index: 4; }
 /* It holds the keys for the tools; a ring round the whole editor says nothing. */
 .bc-image-viewer .bc-markup:focus-visible, .bc-markup-overlay .bc-markup:focus-visible { outline: none; }
 .bc-markup-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 6px 12px; background: #191a1e; }
@@ -8852,6 +8909,8 @@ dialog.bc-image-viewer {
 .bc-output-list { flex: 1; min-height: 0; padding: 0 12px 18px; overflow: auto; overflow-wrap: anywhere; }
 .bc-output-list h3 { color: var(--text-muted); font-size: .77em; text-transform: uppercase; letter-spacing: .08em; margin: 14px 0 6px; }
 .bc-output-list article { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+.bc-output-list h3:has(button) { display: flex; align-items: center; justify-content: space-between; }
+.bc-output-list h3 .bc-output-action { margin-top: 0; letter-spacing: normal; text-transform: none; }
 .bc-output-list summary { cursor: pointer; font-weight: bold; }
 .bc-output-list pre { max-height: 20em; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .bc-output-list .bc-output-action { margin-top: 8px; }

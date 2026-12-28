@@ -5,7 +5,10 @@ import type { Repo } from '@kayushkin/repo-store-types'
 import type { WorkGraphRefUpdatesAnswer } from '../../workGraph'
 import { useBridgeConfig } from '../../context'
 import { toToolEvent } from './toolEvents'
+import { SessionComparison } from './SessionComparison'
 import { SharedFileCard } from './SharedFiles'
+import type { GalleryImage } from './ImageGallery'
+import { tooltip } from '../../tooltip'
 
 interface TestRun {
   command: string
@@ -55,6 +58,8 @@ interface Commit {
   href?: string
 }
 
+const NO_IMAGES: readonly GalleryImage[] = []
+
 const filters = ['All', 'Files', 'Code', 'Decisions'] as const
 
 export function Outputs({ id, style, insert, running }: {
@@ -74,6 +79,7 @@ export function Outputs({ id, style, insert, running }: {
   const [errors, setErrors] = useState<string[]>([])
   const [revision, refresh] = useState(0)
   const [reading, setReading] = useState(true)
+  const [comparing, setComparing] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -134,7 +140,13 @@ export function Outputs({ id, style, insert, running }: {
       <div className="bc-output-list">
         {errors.map(error => <p role="alert" key={error}>{error}</p>)}
         {(filter === 'All' || filter === 'Files') && <>
-          <h3>Files · {files.length}</h3>
+          <h3>
+            Files · {files.length}
+            {files.length > 1 && (
+              <button className="bc-output-action" type="button" onClick={() => setComparing(true)}
+                {...tooltip('Put any two of them side by side')}>Compare</button>
+            )}
+          </h3>
           {files.map(file => <article key={file.file_id}>
             <SharedFileCard file={file}/>
             <button className="bc-output-action" type="button" onClick={() => insert(file.file_id)}>Reference in reply</button>
@@ -165,6 +177,8 @@ export function Outputs({ id, style, insert, running }: {
         {!reading && !errors.length && !files.length && !commits.length && !tests.length && !decisions.length &&
           <p>Files, commits, test runs and decisions from this chat will appear here.</p>}
       </div>
+      {comparing && <SessionComparison sessionId={id} startKey={null} transcriptImages={NO_IMAGES}
+        onDone={() => setComparing(false)} onAttached={() => setComparing(false)} />}
     </div>
   )
 }

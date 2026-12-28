@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { constrainView, FITTED, fitWidthView, geometryOf, maxScaleOf, zoomAbout } from '../src/galleryGeometry'
+import { actualSizeView, constrainView, FITTED, fitWidthView, geometryOf, maxScaleOf, viewAfterZoomKey, zoomAbout, zoomedView } from '../src/galleryGeometry'
 
 describe('Image gallery', () => {
   const pane = { width: 824, height: 624 }
@@ -26,5 +26,20 @@ describe('Image gallery', () => {
   it('centers short images on both axes when fitting their width', () => {
     const small = geometryOf({ width: 200, height: 50 }, pane)
     expect(fitWidthView(small)).toEqual({ scale: 4, x: 0, y: 0 })
+  })
+
+  it('zooms in and out by the same step, and out no further than the whole picture', () => {
+    const closer = zoomedView(FITTED, 'in', landscape)
+    expect(closer.scale).toBe(1.25)
+    expect(zoomedView(closer, 'out', landscape)).toEqual(FITTED)
+    expect(zoomedView(FITTED, 'out', landscape)).toEqual(FITTED)
+  })
+
+  it('answers the zoom keys and leaves every other key alone', () => {
+    expect(actualSizeView(landscape)).toEqual({ scale: 2, x: 0, y: 0 })
+    expect(viewAfterZoomKey('1', FITTED, landscape)).toEqual(actualSizeView(landscape))
+    expect(viewAfterZoomKey('0', actualSizeView(landscape), landscape)).toEqual(FITTED)
+    expect(viewAfterZoomKey('W', FITTED, landscape)).toEqual(fitWidthView(landscape))
+    expect(viewAfterZoomKey('s', FITTED, landscape)).toBeNull()
   })
 })
