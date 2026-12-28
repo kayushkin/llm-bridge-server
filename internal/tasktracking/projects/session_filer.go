@@ -274,7 +274,7 @@ func chatKindDescription() string {
 	return "What the person wanted done: " + strings.Join(parts, "; ") + "."
 }
 
-func sessionFilerOutputSchema(homes []sessionFilerHome) json.RawMessage {
+func sessionFilerOutputSchema(homes []sessionFilerHome) (json.RawMessage, error) {
 	ids := []string{""}
 	for _, home := range homes {
 		ids = append(ids, home.Project.ID)
@@ -284,7 +284,7 @@ func sessionFilerOutputSchema(homes []sessionFilerHome) json.RawMessage {
 		kinds = append(kinds, info.Kind)
 	}
 	noOdds, certain := 0.0, 1.0
-	schema, _ := json.Marshal(modelAnswerSchema{
+	return json.Marshal(modelAnswerSchema{
 		Type: "object",
 		Properties: map[string]modelAnswerSchema{
 			"project_id":           {Type: "string", Enum: ids, Description: "The id of the home the chat belongs to; empty only when none covers it."},
@@ -296,7 +296,6 @@ func sessionFilerOutputSchema(homes []sessionFilerHome) json.RawMessage {
 		},
 		Required: []string{"project_id", "runner_up_project_id", "nothing_to_file", "confidence", "chat_kind", "why"},
 	})
-	return schema
 }
 
 // sessionFilerPrompt lays out the homes and the chat for the model.
@@ -747,7 +746,10 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 			}
 		}
 	}
-	schema := sessionFilerOutputSchema(homes)
+	schema, err := sessionFilerOutputSchema(homes)
+	if err != nil {
+		return report, err
+	}
 
 	type outcome struct {
 		filing SessionFiling

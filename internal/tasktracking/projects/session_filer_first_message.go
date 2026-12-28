@@ -77,7 +77,11 @@ func (filer *SessionFiler) FileSessionFromFirstMessage(ctx context.Context, sess
 	}
 	session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceFirstMessage, MessageCount: 1,
 		Messages: []string{firstCharacters(firstMessage, FirstMessageFilingMaximumCharacters)}}
-	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(homes, session, nil), sessionFilerOutputSchema(homes), modelRole)
+	schema, err := sessionFilerOutputSchema(homes)
+	if err != nil {
+		return FirstMessageFiling{}, err
+	}
+	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(homes, session, nil), schema, modelRole)
 	if err != nil {
 		return FirstMessageFiling{}, err
 	}
