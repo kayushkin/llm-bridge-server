@@ -739,55 +739,71 @@ func TestBuildTurnModel_HarnessBlockWinsOverOTelCopyWhenNoResult(t *testing.T) {
 	}
 }
 
-// A block carrying a THINKING payload classifies to kind "text" as well, because
-// messageText falls through to Thinking.Text. It is reasoning, not prose, so the
-// promotion must skip it — otherwise a subagent's collapsed view gains the model's
-// private deliberation. Measured on this host: block payloads are 82,997 thinking
-// against 55,538 text, so this is the majority case, not an edge one. The real
-// session the card cites (br_1786568331006216317) is 5 text and 4 thinking, which is
-// exactly its "9 of kind text, 5 carrying real prose".
-func TestBuildTurnModel_ThinkingBlocksAreNotPromotedAsProse(t *testing.T) {
-	base := time.Date(2026, 8, 12, 20, 58, 52, 0, time.UTC)
-	thinking := mkRow(t, 2, msg.Event{
+// reasoningBlock is a harness's echo of one reasoning block.
+func reasoningBlock(t *testing.T, id int64, at time.Time, messageID, text string) store.EventRow {
+	t.Helper()
+	return mkRow(t, id, msg.Event{
 		Type:      msg.EventBlock,
-		Timestamp: base.Add(time.Second),
-		Block: &msg.BlockEvent{
-			Index: 0,
-			Block: &msg.ContentBlock{Type: "thinking", Thinking: &msg.ThinkingBlock{Text: "let me consider the options"}},
-		},
+		TurnID:    "t1",
+		MessageID: messageID,
+		Timestamp: at,
+		Block:     &msg.BlockEvent{Block: &msg.ContentBlock{Type: msg.BlockThinking, Thinking: &msg.ThinkingBlock{Text: text}}},
 	})
-	rows := []store.EventRow{
-		harnessTextBlock(t, 1, base, "I'll run the demo steps in order."),
-		thinking,
-	}
-	m := buildTurnModel("br_sub", rows, false)
+}
 
-	if e := m.Entries["e_1"]; e.Duplicate || !e.Primary {
-		t.Errorf("the text block must render; got primary=%v duplicate=%v", e.Primary, e.Duplicate)
+// A reasoning block is shown as reasoning, never as prose, and only when it says
+// something: a page without it opened a chat with none of its reasoning, which then
+// dropped in from the stream.
+func TestBuildTurnModel_ReasoningBlocksWithTextAreShownAsReasoning(t *testing.T) {
+	base := time.Date(2026, 8, 12, 20, 58, 52, 0, time.UTC)
+	m := buildTurnModel("s", []store.EventRow{
+		reasoningBlock(t, 1, base, "m1", "let me consider the options"),
+		reasoningBlock(t, 2, base.Add(time.Second), "m2", ""),
+		reasoningBlock(t, 3, base.Add(2*time.Second), "m3", " \n"),
+	}, false)
+
+	for id, wantShown := range map[string]bool{"e_1": true, "e_2": false, "e_3": false} {
+		e := m.Entries[id]
+		if e.Kind != "thinking" {
+			t.Errorf("%s is kind %q, want thinking", id, e.Kind)
+		}
+		if e.Primary != wantShown || e.Duplicate == wantShown {
+			t.Errorf("%s shown = %v (duplicate %v), want %v", id, e.Primary, e.Duplicate, wantShown)
+		}
 	}
-	if e := m.Entries["e_2"]; !e.Duplicate || e.Primary {
-		t.Errorf("a thinking block is reasoning, not prose, and must stay hidden; got primary=%v duplicate=%v text=%q", e.Primary, e.Duplicate, e.Text)
+	if shown := projectForReading(m).Entries; len(shown) != 1 || shown["e_1"].Text != "let me consider the options" {
+		t.Errorf("the reading page must hold the one block with text; got %+v", shown)
 	}
 }
 
-// The promotion must not make a turn's thinking block supersede its text block: a
-// turn that is all thinking has no prose to show, and one that has both must show
-// only the prose. This is the pair the previous test cannot ask on its own.
-func TestBuildTurnModel_ThinkingOnlyTurnPromotesNothing(t *testing.T) {
+// A message that already shows its reasoning as a thinking event does not say it twice.
+func TestBuildTurnModel_ReasoningIsNotShownTwice(t *testing.T) {
 	base := time.Date(2026, 8, 12, 20, 58, 52, 0, time.UTC)
-	rows := []store.EventRow{
+	m := buildTurnModel("s", []store.EventRow{
 		mkRow(t, 1, msg.Event{
-			Type:      msg.EventBlock,
-			Timestamp: base,
-			Block: &msg.BlockEvent{
-				Index: 0,
-				Block: &msg.ContentBlock{Type: "thinking", Thinking: &msg.ThinkingBlock{Text: "deliberating"}},
-			},
+			Type: msg.EventThinking, TurnID: "t1", MessageID: "m1", Timestamp: base,
+			Thinking: &msg.ThinkingEvent{Text: "weighing it"},
 		}),
+		reasoningBlock(t, 2, base.Add(time.Second), "m1", "weighing it"),
+		reasoningBlock(t, 3, base.Add(2*time.Second), "m2", "another message's"),
+	}, false)
+	for id, wantShown := range map[string]bool{"e_1": true, "e_2": false, "e_3": true} {
+		if e := m.Entries[id]; e.Primary != wantShown || e.Duplicate == wantShown {
+			t.Errorf("%s shown = %v (duplicate %v), want %v", id, e.Primary, e.Duplicate, wantShown)
+		}
 	}
-	m := buildTurnModel("s", rows, false)
-	if e := m.Entries["e_1"]; !e.Duplicate || e.Primary {
-		t.Errorf("a thinking-only turn must promote nothing; got primary=%v duplicate=%v", e.Primary, e.Duplicate)
+}
+
+// A turn's reasoning must not stand in for its prose: the text block still renders when
+// no result ever repeats it.
+func TestBuildTurnModel_ReasoningDoesNotSupersedeProse(t *testing.T) {
+	base := time.Date(2026, 8, 12, 20, 58, 52, 0, time.UTC)
+	m := buildTurnModel("s", []store.EventRow{
+		harnessTextBlock(t, 1, base, "I'll run the demo steps in order."),
+		reasoningBlock(t, 2, base.Add(time.Second), "m2", "deliberating"),
+	}, false)
+	if e := m.Entries["e_1"]; e.Duplicate || !e.Primary || e.Kind != "text" {
+		t.Errorf("the text block must render; got kind=%q primary=%v duplicate=%v", e.Kind, e.Primary, e.Duplicate)
 	}
 }
 
@@ -798,12 +814,6 @@ func TestBuildTurnModel_ThinkingOnlyTurnPromotesNothing(t *testing.T) {
 // block type, and this file's own header claims to mirror it exactly. A session's
 // reasoning was therefore filed as prose the moment it was materialized, so every
 // surface asking for kind "thinking" found it live and found nothing on a reload.
-//
-// ⚠️ Relabeling does not put reasoning back on screen and must not be read as having
-// done so. The TEXT is gone before it reaches this service — Claude Code records its
-// thinking blocks with `thinking: ""` plus a signature, so of the 98,959 thinking blocks
-// stored on this host ZERO carry text. This corrects the label on an empty box; the
-// client keeps its own live copy.
 func TestBuildTurnModel_ReasoningIsThinkingNotText(t *testing.T) {
 	base := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
 	rows := []store.EventRow{
@@ -846,25 +856,6 @@ func TestBuildTurnModel_RedactedThinkingIsReasoning(t *testing.T) {
 	for _, e := range m.Entries {
 		if e.Kind != "thinking" {
 			t.Errorf("redacted thinking classified %q, want thinking", e.Kind)
-		}
-	}
-}
-
-// A reasoning block must NOT be promoted into the collapsed Turns view by the
-// unsuperseded-block pass. That pass exists so a subagent turn with no result still
-// shows what was said; reasoning is not what was said.
-func TestBuildTurnModel_ReasoningIsNotPromotedAsProse(t *testing.T) {
-	base := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
-	rows := []store.EventRow{
-		mkRow(t, 1, msg.Event{Type: msg.EventBlock, TurnID: "t1", Timestamp: base,
-			Block: &msg.BlockEvent{Block: &msg.ContentBlock{
-				Type: msg.BlockThinking, Thinking: &msg.ThinkingBlock{Text: "reasoning here"},
-			}}}),
-	}
-	m := buildTurnModel("sess", rows, false)
-	for _, e := range m.Entries {
-		if e.Kind == "thinking" && e.Primary {
-			t.Error("a reasoning block was promoted as prose in the collapsed view")
 		}
 	}
 }
@@ -976,8 +967,8 @@ func TestBuildTurnModel_BlockWithoutMessageIDKeepsOldSupersession(t *testing.T) 
 	}
 }
 
-// A THINKING block on a tooled message is reasoning, not narration — it must not
-// be promoted into the collapsed view as prose. Only text blocks are candidates.
+// A THINKING block on a tooled message is reasoning, not narration: it is shown under
+// its own kind, in a turn a result ends too. Only text blocks are narration.
 func TestBuildTurnModel_ThinkingOnTooledMessageIsNotNarration(t *testing.T) {
 	base := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
 	rows := []store.EventRow{
@@ -986,8 +977,8 @@ func TestBuildTurnModel_ThinkingOnTooledMessageIsNotNarration(t *testing.T) {
 		mkRow(t, 3, msg.Event{Type: msg.EventResult, TurnID: "turn1", MessageID: "msg_r", Timestamp: base.Add(2 * time.Second), Result: &msg.ResultEvent{Text: "done"}}),
 	}
 	m := buildTurnModel("s", rows, false)
-	if e := m.Entries["e_1"]; !e.Duplicate || e.Primary {
-		t.Errorf("thinking block must not be promoted as narration; got primary=%v duplicate=%v", e.Primary, e.Duplicate)
+	if e := m.Entries["e_1"]; e.Kind != "thinking" || e.Duplicate || !e.Primary {
+		t.Errorf("a thinking block must be shown as reasoning; got kind=%q primary=%v duplicate=%v", e.Kind, e.Primary, e.Duplicate)
 	}
 }
 

@@ -274,7 +274,7 @@ func TestTurnMaterializer_BuildsTurnsWhenTheyEnd(t *testing.T) {
 // rebuilt on its next read. Either way, then update both constants below.
 const (
 	fingerprintedMaterializerVersion = 11
-	materializerRulesFingerprint     = "29267413cfbab6aae13a7799d2662af25c32db58d8a174f318e2c836d6c80f44"
+	materializerRulesFingerprint     = "bbd0e10b3d7a09ff86ee07731e20eff4a67390691c1ddfc790160e1908e0cc72"
 )
 
 func TestMaterializerVersionTracksTheRules(t *testing.T) {

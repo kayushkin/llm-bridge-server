@@ -391,13 +391,8 @@ func classify(ev *msg.Event) (role, kind string, conversation bool) {
 		// on a reload while finding it live. Same class of bug as the task events
 		// described above, and the same fix: classify by what the event IS.
 		//
-		// ⚠️ Relabeling does NOT put reasoning back on screen, and it must not be
-		// mistaken for having done so. The reasoning TEXT is gone before it reaches
-		// this service: Claude Code records its thinking blocks with `thinking: ""`
-		// and a signature, so of the 98,959 thinking blocks stored here ZERO carry
-		// text, and text last appeared in quantity in 2026-04. This corrects the label
-		// on an empty box. The client keeps its own live copy (`carryForwardReasoning`
-		// in chat-core) because the live stream is the only place reasoning exists.
+		// Hidden by default like every echo; surfaceReasoningBlocks shows the ones that
+		// carry text.
 		if isReasoningPayload(ev) {
 			return "assistant", "thinking", false
 		}
@@ -530,13 +525,8 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 
 	// First pass: build one Entry per event, classified but not yet deduped.
 
-	// Entry ids of block echoes whose payload is a real TEXT block. Both a text
-	// and a thinking block classify to kind "text" (messageText falls through to
-	// Thinking.Text), and on this host thinking blocks are the MAJORITY of stored
-	// blocks — 82,997 against 55,538. Only the text ones are prose, so only they
-	// are candidates for the promotion below. The distinction exists solely at
-	// materialization time, which is why it is collected here rather than derived
-	// from the Entry.
+	// Entry ids of block echoes whose payload is a real TEXT block: prose, and so
+	// candidates for the promotion below.
 	textBlockIDs := map[string]bool{}
 
 	// Entry ids of stream deltas that carry prose: a harness's own text delta, not
@@ -730,6 +720,9 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 	// acting, and the result never repeats it — hiding it as "superseded"
 	// erased it from every reload while the live view drew it.
 	surfaceNarrationBlocks(entries, textBlockIDs)
+
+	// Show REASONING blocks, which nothing else on the page repeats.
+	surfaceReasoningBlocks(entries)
 
 	// Give a message whose text was only ever streamed one visible entry holding
 	// all of it. A harness that streams deltas and sends no block (Codex) left
@@ -948,8 +941,8 @@ func supersedesBlocks(e Entry) bool {
 //     93 have a stream and no result, and none have both — so leaving streams alone
 //     costs the block population nothing. A streamed message is surfaced whole, by
 //     its own rule, in surfaceStreamedMessages.
-//   - Thinking blocks. They classify to kind "text" as well (see textBlockIDs), and
-//     they are reasoning rather than prose.
+//   - Thinking blocks. They are reasoning rather than prose, and surfaceReasoningBlocks
+//     shows them as that.
 func surfaceUnsupersededBlocks(turns []Turn, entries map[string]Entry, textBlockIDs map[string]bool) {
 	for _, turn := range turns {
 		superseded := false
@@ -1024,6 +1017,39 @@ func surfaceNarrationBlocks(entries map[string]Entry, textBlockIDs map[string]bo
 		e.Primary = true
 		e.Duplicate = false
 		entries[eid] = e
+	}
+}
+
+// surfaceReasoningBlocks shows the reasoning blocks that carry text. Mutates `entries`
+// in place, like the passes above.
+//
+// A block is hidden by default because the message's result repeats it. No result
+// repeats reasoning, so a hidden reasoning block left the reading page with none: a chat
+// opened without its reasoning, which then dropped in from the stream's replay of the
+// current turn, and an older turn never got its own back. On 2026-12-28 four chats' pages
+// held 0 reasoning entries, while the replays of their last turns held 117 with text.
+//
+// Three kinds stay hidden. A block with no text has nothing to show: Claude Code records
+// some reasoning as a signature alone, and recorded all of it so until late 2026. A
+// streamed delta is a fragment of a block. And a block whose message already shows its
+// reasoning as a `thinking` event would say it twice.
+func surfaceReasoningBlocks(entries map[string]Entry) {
+	shownByThinkingEvent := map[string]bool{}
+	for _, e := range entries {
+		if e.EventType == string(msg.EventThinking) && e.Text != "" && e.MessageID != "" {
+			shownByThinkingEvent[e.MessageID] = true
+		}
+	}
+	for id, e := range entries {
+		if e.Kind != "thinking" || e.EventType != string(msg.EventBlock) || strings.TrimSpace(e.Text) == "" {
+			continue
+		}
+		if e.Source != sourceHarness || shownByThinkingEvent[e.MessageID] {
+			continue
+		}
+		e.Primary = true
+		e.Duplicate = false
+		entries[id] = e
 	}
 }
 
