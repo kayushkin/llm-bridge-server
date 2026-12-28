@@ -56,7 +56,7 @@ On WSL the runner installs `llm-bridge-computer-use.exe`, the Windows build, und
 - **Memory:** when over 90% of it is in use for 10 seconds, or programs have reserved over 90% of what Windows can give out, it stops the largest program started from WSL's background services, which ends with exit code 137.
 - **Processor:** programs started from there run below normal priority, so the owner's get their turn first.
 
-It never touches what the owner started, and it does not follow a program that was already running when the guard started. Install it from WSL, from a clone of this repo:
+It never touches what the owner started. A program Windows does not let it read or stop it leaves alone, and says so once. A restart loses sight of nothing: the guard finds the job object it made for each `wslhost.exe` by its name. It cannot follow what a `wslhost.exe` started before any guard ran, nor a `wslhost.exe` that is in too many job objects already, as after a guard older than 2026-12-28 had restarted some 90 times; it prints `NOT following` for that one, and `wsl --shutdown` gives a new one. Install it from WSL, from a clone of this repo:
 
 ```bash
 runner/cmd/llm-bridge-desktop-guard/install.sh      # or: install.sh 85
