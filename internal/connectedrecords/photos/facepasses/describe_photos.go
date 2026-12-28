@@ -72,9 +72,11 @@ const describeSystemPrompt = `You catalog a private photo archive for its owner.
 	`and never open with "A photo of". Name a person only when the facts list them as confirmed in it, copying the link given for them exactly. ` +
 	`Never say or guess who anyone else is, the sender included: write "a man in a cap".` + "\n\n" +
 	`tags: every tag that fits, and none when none does.` + "\n\n" +
-	`private_document: true when the picture shows papers, cards or screens its owner would not leave on a table: identity papers, bank, tax, medical, ` +
-	`insurance, legal or pay records, passwords, codes, keys, or a stranger's address or phone number. A menu, a poster, a game, a joke or a chat is not one. ` +
-	`When unsure, answer true. The description of a private document says only what kind of paper it is, and never a number, a name or an address from it.`
+	`private_document: true when someone holding this picture could read off it what its owner keeps to themselves: an identity paper or card, a bank, tax, ` +
+	`medical, insurance, legal or pay record, a password, an access code or key, or where someone lives. When a paper of those kinds may be legible, answer true. ` +
+	`Answer false for everything else, even when it looks official: a work email or screen with none of those, a business card, an invitation, a menu, a poster, ` +
+	`a map or ride with no home on it, a game, a chat, and papers or mail that only lie about in a picture of something else. The description of a private document ` +
+	`says only what kind of paper it is, and never a number, a name or an address from it.`
 
 // describeSchema is the answer DescribePhotos asks for, with the tags it may
 // hold.
