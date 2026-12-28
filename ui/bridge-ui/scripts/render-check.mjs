@@ -2558,8 +2558,8 @@ console.log('SessionFilingGuessLine and SessionFilingNote — a guess on the cha
   const props = { guess, sessionName: 'chat guess', projectTreeRows: rows, decide: async () => {} }
   const line = renderToStaticMarkup(h(SessionFilingGuessLine, props))
   check('the line says how sure the filer was, and offers its next pick, any other project, and yes',
-    line.includes('Unsure 55%') && line.includes('→ Header') && line.includes('Move chat guess to Bridge › Header') &&
-      line.includes('Move…') && line.includes('chat guess belongs under Bridge › Sidebar'), line)
+    line.includes('55% sure') && line.includes('→ Header') && line.includes('Move chat guess to Bridge › Header') &&
+      line.includes('⋯') && line.includes('chat guess belongs under Bridge › Sidebar'), line)
   const alone = renderToStaticMarkup(h(SessionFilingGuessLine, { ...props, guess: { ...guess, runnerUp: null, runnerUpName: '' } }))
   check('with no next pick the line has no button for one', !alone.includes('→') && alone.includes('Move…'), alone)
   const note = renderToStaticMarkup(h(SessionFilingNote, { filing: { guess }, decide: async () => {}, decidedBy: 'test', onDecided: () => {} }))

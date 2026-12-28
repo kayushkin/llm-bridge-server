@@ -85,7 +85,7 @@ export const SessionFilingGuessLine = memo(function SessionFilingGuessLine({
       data-session-id={guess.sessionId}
     >
       <span className={styles.filingProposalOdds} {...tooltip(guess.summary)}>
-        Unsure {guess.odds}
+        {guess.odds} sure
       </span>
       {guess.runnerUp && (
         <button
@@ -100,7 +100,7 @@ export const SessionFilingGuessLine = memo(function SessionFilingGuessLine({
         </button>
       )}
       <select
-        className={`${styles.filingProposalSelect} ${styles.filingGuessSelect}`}
+        className={guess.runnerUp ? `${styles.filingProposalSelect} ${styles.filingGuessSelect}` : styles.filingProposalSelect}
         value=""
         disabled={busy}
         aria-label={`Move ${sessionName} to another project`}
@@ -109,7 +109,8 @@ export const SessionFilingGuessLine = memo(function SessionFilingGuessLine({
           if (e.target.value) run('accept', e.target.value)
         }}
       >
-        <option value="">Move…</option>
+        {/* Beside a next pick the list is only a mark, so the pick's name has the room. */}
+        <option value="">{guess.runnerUp ? '⋯' : 'Move…'}</option>
         <ProjectOptions rows={projectTreeRows} />
       </select>
       <button

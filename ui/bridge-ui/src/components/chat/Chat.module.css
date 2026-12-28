@@ -2691,7 +2691,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.filingGuessSelect { flex: none; width: 5.2em; }
+.filingGuessSelect { flex: none; width: 2em; appearance: none; text-align: center; cursor: pointer; }
 .filingProposalError {
   flex: 0 1 auto;
   min-width: 0;
