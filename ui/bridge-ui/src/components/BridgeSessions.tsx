@@ -89,7 +89,7 @@ export function applySessionAggregates(
 
 /** Every session as a flat table, over the SAME store and the SAME filter the
  *  chat sidebar reads. This page used to hold a second copy of the list — its
- *  own `GET /sessions` seed and `/session-events` stream, its own transcript
+ *  own `GET /sessions` seed and `/session-events` stream, its own
  *  search — that predated chat-core and was never moved when the chat was.
  *  Filtering here now filters the sidebar and vice versa, which is the honest
  *  consequence of one list: the two were never different sessions.
@@ -100,19 +100,20 @@ export function applySessionAggregates(
 export function BridgeSessions() {
   const { fetch: apiFetch, basePath, routes } = useBridgeConfig()
   const { groups, loading, facets, moreSessions, loadingOlderSessions, loadOlderSessions } = useSessionList()
-  const { filter, set, contentSearchReach, searching, searchError } = useFilters()
+  const { filter, set, searchActive, searchReach, searching, searchError } = useFilters()
   const [tokensMap, setTokensMap] = useState<Map<string, SessionTokenUsage>>(new Map())
   const inst = useBridgeInstances()
   const { harnessMap } = useBridgeHarnesses()
   const navigate = useNavigate()
 
   // The groups are the sidebar's folders; this table has no folders, so it
-  // flattens them and orders by recency. Every filter axis, including the
-  // transcript search, is already applied by the store's selector.
-  const sessions = useMemo<SessionSummary[]>(
-    () => groups.flatMap(g => g.sessions).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [groups],
-  )
+  // flattens them and orders by recency; the results of a search keep their own
+  // order, best first. Every filter axis, including the search, is already applied
+  // by the store's selector.
+  const sessions = useMemo<SessionSummary[]>(() => {
+    const listed = groups.flatMap(g => g.sessions)
+    return searchActive ? listed : listed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }, [groups, searchActive])
 
   const harnessesAvail = useMemo(() => Object.keys(facets.harness).sort(), [facets])
   const states = useMemo(() => Object.keys(facets.status).sort(), [facets])
@@ -197,7 +198,7 @@ export function BridgeSessions() {
       <div className="bs-filters">
         <input
           type="search"
-          placeholder="Search message content…"
+          placeholder="Search names, goals and messages…"
           value={filter.search}
           onChange={e => set({ search: e.target.value })}
           className="bs-search"
@@ -225,13 +226,13 @@ export function BridgeSessions() {
           name matches only, and says so. */}
       {searchQuery && searchError && (
         <div className="bs-search-degraded" role="status">
-          Message-content search failed ({searchError}) — the list below is NOT filtered by your search.
+          Search failed ({searchError}), so the list below matches names only.
         </div>
       )}
-      {contentSearchReach && contentSearchReach.hiddenHitCount > 0 && (
+      {searchReach && searchReach.hiddenHitCount > 0 && (
         <div className="bs-search-degraded" role="status">
-          {contentSearchReach.shownHitCount} of {contentSearchReach.truncated ? 'at least ' : ''}
-          {contentSearchReach.hitCount} transcript {contentSearchReach.hitCount === 1 ? 'match' : 'matches'} shown — the rest are filtered out or not loaded.
+          {searchReach.shownHitCount} of {searchReach.truncated ? 'at least ' : ''}
+          {searchReach.hitCount} matches shown. The filters leave the rest out, or their session is gone.
         </div>
       )}
 

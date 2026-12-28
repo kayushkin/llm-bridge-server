@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createChatStore, EMPTY_FILTER, type ContentHits } from '../src/store/ChatStore.js';
+import { createChatStore, EMPTY_FILTER, type SearchHits } from '../src/store/ChatStore.js';
 import { matchesFilter, selectFacets, visibleSessions } from '../src/store/selectors.js';
 import type { SessionSummary } from '../src/net/types.js';
 
@@ -193,10 +193,9 @@ describe('matchesFilter — a spawned session is listed under its parent, not be
 });
 
 describe('matchesFilter — a content hit belongs to the query that produced it', () => {
-  const hitsFor = (query: string, sessionIds: string[]): ContentHits => ({
+  const hitsFor = (query: string, sessionIds: string[]): SearchHits => ({
     query,
-    matchCountBySessionId: new Map(sessionIds.map((id) => [id, 1])),
-    hitCount: sessionIds.length,
+    hitBySessionId: new Map(sessionIds.map((sessionId) => [sessionId, { sessionId, matchCount: 1 }])),
     truncated: false,
   });
   // Neither the id nor the name contains the query, so the content-hit set is the only
@@ -205,7 +204,7 @@ describe('matchesFilter — a content hit belongs to the query that produced it'
 
   it('counts a hit answering the query being asked', () => {
     const f = { ...EMPTY_FILTER, search: 'ceiling' };
-    expect(matchesFilter(contentOnly, f, hitsFor('ceiling', ['br_zzz']))).toBe(true);
+    expect(matchesFilter(contentOnly, f, hitsFor('q=ceiling', ['br_zzz']))).toBe(true);
   });
 
   it('ignores a hit set left over from a different query', () => {
@@ -214,7 +213,7 @@ describe('matchesFilter — a content hit belongs to the query that produced it'
     // check the old hits answer the new question and a session matches a string its
     // transcript never contained.
     const f = { ...EMPTY_FILTER, search: 'ceiling' };
-    expect(matchesFilter(contentOnly, f, hitsFor('budget', ['br_zzz']))).toBe(false);
+    expect(matchesFilter(contentOnly, f, hitsFor('q=budget', ['br_zzz']))).toBe(false);
   });
 });
 

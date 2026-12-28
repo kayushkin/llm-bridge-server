@@ -1,8 +1,9 @@
-import type { Entry, HarnessMeta, ModelOption, SessionStatus, SessionSummary, Turn, TurnModel } from '../net/types.js';
+import type { Entry, HarnessMeta, ModelOption, SearchHit, SessionStatus, SessionSummary, Turn, TurnModel } from '../net/types.js';
 import { annotateOTelDuplicates } from '../reduce/otelDedup.js';
+import { chatSearchQuery, hasSearchOnlyFilter } from './chatSearch.js';
 import { statusFromBareState } from './sessionStatus.js';
 import { resultedToolIds, toolIdOf } from './toolPairing.js';
-import type { ChatState, ContentHits, FilterState } from './ChatStore.js';
+import type { ChatState, SearchHits, FilterState } from './ChatStore.js';
 
 // Memoized selectors over the hot store. Kept pure + framework-free so they are
 // testable in isolation and cheap enough to run on every render (the memo cache
@@ -63,13 +64,14 @@ export function isSubagentSession(s: SessionSummary): boolean {
  *  dropped.
  *
  *  `folder` is a scalar exact match; `search` matches the display name OR the session
- *  id case-insensitively AND, when `contentHits` is supplied (C6 content search), any
- *  session whose transcript text matched the same query. Name matching stays instant/local; the content-hit set is
- *  an async augmentation folded in when it arrives (see `useFilters`). */
+ *  id case-insensitively, and any session the server's search found for the same
+ *  filter (`searchHits`), which is folded in when it arrives (see `useFilters`). With a
+ *  filter only the server can answer (`SEARCH_ONLY_FILTERS`), nothing but its hits
+ *  match. */
 export function matchesFilter(
   s: SessionSummary,
   f: FilterState,
-  contentHits?: ContentHits | null,
+  searchHits?: SearchHits | null,
 ): boolean {
   if (f.harness.length && !f.harness.includes(s.harness)) return false;
   if (f.status.length && !f.status.includes(s.state)) return false;
@@ -87,75 +89,48 @@ export function matchesFilter(
   if (f.machine.length && !f.machine.includes(s.instanceId)) return false;
   if (f.principal.length && !f.principal.includes(s.principalId)) return false;
   if (f.folder && s.folderName !== f.folder) return false;
-  // Trimmed: the user's raw `filter.search` may carry surrounding spaces, which no
-  // display name contains and which `contentHits.query` (always trimmed) never
-  // matched. Comparing raw made a query with a stray space match nothing at all.
-  const search = f.search.trim();
-  if (search) {
-    const q = search.toLowerCase();
-    // Name OR id, always both. This used to read `s.displayName || s.sessionId`,
-    // so the id was only searchable on a session that had no name — pasting a
-    // `br_…` id matched nothing whenever the session it belonged to was named,
-    // which is the one case where someone pastes an id on purpose.
-    const nameHit =
-      (s.displayName ?? '').toLowerCase().includes(q) || s.sessionId.toLowerCase().includes(q);
-    const contentHit =
-      !!contentHits &&
-      contentHits.query === search &&
-      contentHits.matchCountBySessionId.has(s.sessionId);
-    if (!nameHit && !contentHit) return false;
-  }
-  return true;
+  const serverSearch = chatSearchQuery(f);
+  if (!serverSearch) return true;
+  if (searchHits?.query === serverSearch && searchHits.hitBySessionId.has(s.sessionId)) return true;
+  if (hasSearchOnlyFilter(f)) return false;
+  // Name OR id, always both. This used to read `s.displayName || s.sessionId`,
+  // so the id was only searchable on a session that had no name — pasting a
+  // `br_…` id matched nothing whenever the session it belonged to was named,
+  // which is the one case where someone pastes an id on purpose. Trimmed: no name
+  // holds the stray space a user may have typed.
+  const q = f.search.trim().toLowerCase();
+  return (s.displayName ?? '').toLowerCase().includes(q) || s.sessionId.toLowerCase().includes(q);
 }
 
-/** How well a session answers `query`, lower is better — a port of bridge-ui's
- *  `rankOf` (bridge-ui `SessionList.tsx`).
- *
- *  `0` an exact session-id paste, `1` a name-or-id substring, `2` a content-only
- *  hit. Without the tiers a pasted id sinks under every transcript that merely
- *  mentions it. `query` must already be TRIMMED — the same string `matchesFilter`
- *  compares against `contentHits.query`. */
-function searchRankOf(s: SessionSummary, query: string): number {
-  const q = query.toLowerCase();
+/** Which tier of the results a session belongs to, lower is better: `0` an exact
+ *  session-id paste, `1` a name-or-id match, `2` the rest. Without the tiers a pasted
+ *  id sinks under every chat that merely mentions it, and a chat whose name matches
+ *  while the server's answer is still out has no place. `text` is trimmed. */
+function searchTierOf(s: SessionSummary, text: string, hit: SearchHit | undefined): number {
   const id = s.sessionId.toLowerCase();
-  if (id === q) return 0;
-  if ((s.displayName ?? '').toLowerCase().includes(q) || id.includes(q)) return 1;
+  if (id === text) return 0;
+  if (hit?.titleMatched || (s.displayName ?? '').toLowerCase().includes(text) || id.includes(text)) return 1;
   return 2;
 }
 
-/** Order the sessions matching an active `query`: rank tier, then how much of the
- *  transcript matched, then recency.
- *
- *  `matchCount` is the ranking the search endpoint already computed and
- *  `ApiClient.search` already sorted by; before this it reached the store and was
- *  discarded, so content hits came out in `byUpdatedDesc` order and a session with
- *  one incidental match outranked the session the query was about whenever it had
- *  been touched more recently.
- *
- *  A session with no content hit scores 0 here, which only ever compares against
- *  other rank-1 rows — a rank-2 row is a content hit by definition.
- *
- *  ⚠️ This orders sessions WITHIN a folder group. the chat page keeps its folder grouping
- *  while a query is active (bridge-ui flattens instead, in `SessionList.tsx`'s
- *  `searchActive` branch),
- *  so the best hit still sits under whatever folder sorts first. Whether the chat page
- *  should flatten on query is a product choice, tracked as its own todo. */
+/** Order the sessions matching an active search: tier, then the server's ranking,
+ *  then recency for the ones the server did not name. */
 function bySearchRank(
-  query: string,
-  contentHits: ContentHits | null,
+  filter: FilterState,
+  searchHits: SearchHits | null,
   stamps: ReadonlyMap<string, string>,
 ): (a: SessionSummary, b: SessionSummary) => number {
-  const counts =
-    contentHits && contentHits.query === query ? contentHits.matchCountBySessionId : null;
+  const text = filter.search.trim().toLowerCase();
+  const hits = searchHits?.query === chatSearchQuery(filter) ? searchHits.hitBySessionId : new Map<string, SearchHit>();
+  const place = new Map([...hits.keys()].map((sessionId, index) => [sessionId, index]));
   const byStamp = byOrderStampDesc(stamps);
   return (a, b) => {
-    const rank = searchRankOf(a, query) - searchRankOf(b, query);
-    if (rank !== 0) return rank;
-    const byMatches = (counts?.get(b.sessionId) ?? 0) - (counts?.get(a.sessionId) ?? 0);
-    if (byMatches !== 0) return byMatches;
-    // The same order-stamp tie-break the unsearched list uses, so equally-ranked
-    // rows hold still while their sessions run.
-    return byStamp(a, b);
+    if (text) {
+      const tier = searchTierOf(a, text, hits.get(a.sessionId)) - searchTierOf(b, text, hits.get(b.sessionId));
+      if (tier !== 0) return tier;
+    }
+    const byPlace = (place.get(a.sessionId) ?? hits.size) - (place.get(b.sessionId) ?? hits.size);
+    return byPlace !== 0 ? byPlace : byStamp(a, b);
   };
 }
 
@@ -195,8 +170,8 @@ function byOrderStampDesc(
   };
 }
 
-// Identity-keyed memo: recompute only when (sessions, filter, contentHits, folders)
-// change. contentHits is part of the key so a content-search response repaints;
+// Identity-keyed memo: recompute only when (sessions, filter, searchHits, folders)
+// change. searchHits is part of the key so a content-search response repaints;
 // folders is, so the first `GET /folders` response after boot repaints rather than
 // sitting behind a memo hit.
 //
@@ -208,7 +183,7 @@ function byOrderStampDesc(
 // depth exceeded" blanked the chat. The same holds for `reachCache` and `facetsCache`.
 const visibleCache = new WeakMap<Map<string, SessionSummary>, {
   filter: FilterState;
-  contentHits: ContentHits | null;
+  searchHits: SearchHits | null;
   folders: string[];
   stamps: Map<string, string>;
   result: FolderGroup[];
@@ -242,27 +217,37 @@ const visibleCache = new WeakMap<Map<string, SessionSummary>, {
  *  stamp of a session's last turn start or turn end, not its raw `updatedAt`. The
  *  server bumps `updatedAt` on every event, so ordering by it made concurrently
  *  running sessions leapfrog each other continuously; the stamp holds a row still
- *  while its turn runs (see `ChatState.listOrderStampBySession`). While a search
- *  query is active they are ordered by `bySearchRank` instead — id match, then
- *  name match, then how many transcript events matched, then the same stamp.
+ *  while its turn runs (see `ChatState.listOrderStampBySession`).
+ *
+ *  While a search is active there are no folders: the result is one group, `''`,
+ *  holding every match best first (`bySearchRank`), so the best one is the first row
+ *  and not the first row of whichever folder happens to be on top.
+ *
  *  Memoized on identity of the sessions Map + filter object + content-hit set +
  *  folder list + stamp map. */
 export function visibleSessions(state: ChatState): FolderGroup[] {
-  const { sessions, filter, contentHits, folders } = state;
+  const { sessions, filter, searchHits, folders } = state;
   const stamps = state.listOrderStampBySession;
   const cached = visibleCache.get(sessions);
   if (
     cached &&
     cached.filter === filter &&
-    cached.contentHits === contentHits &&
+    cached.searchHits === searchHits &&
     cached.folders === folders &&
     cached.stamps === stamps
   ) {
     return cached.result;
   }
+  if (chatSearchQuery(filter)) {
+    const matching = [...sessions.values()].filter((s) => matchesFilter(s, filter, searchHits));
+    matching.sort(bySearchRank(filter, searchHits, stamps));
+    const result = matching.length > 0 ? [{ folder: '', sessions: matching }] : [];
+    visibleCache.set(sessions, { filter, searchHits, folders, stamps, result });
+    return result;
+  }
   const byFolder = new Map<string, SessionSummary[]>();
   for (const s of sessions.values()) {
-    if (!matchesFilter(s, filter, contentHits)) continue;
+    if (!matchesFilter(s, filter, searchHits)) continue;
     const folder = s.folderName || '';
     let arr = byFolder.get(folder);
     if (!arr) {
@@ -271,12 +256,7 @@ export function visibleSessions(state: ChatState): FolderGroup[] {
     }
     arr.push(s);
   }
-  // Newest-first normally; while a query is active, by how well each session
-  // answers it (see `bySearchRank`). Both comparators are total and fall back to
-  // recency, so the ordering never depends on the Map's insertion order.
-  const query = filter.search.trim();
-  const order = query ? bySearchRank(query, contentHits, stamps) : byOrderStampDesc(stamps);
-  for (const arr of byFolder.values()) arr.sort(order);
+  for (const arr of byFolder.values()) arr.sort(byOrderStampDesc(stamps));
 
   const groups: FolderGroup[] = [];
   // 1. unfoldered, first, only when it has something in it.
@@ -295,20 +275,10 @@ export function visibleSessions(state: ChatState): FolderGroup[] {
     if (folder === '' || known.has(folder)) continue;
     unknown.push({ folder, sessions: arr });
   }
-  // Newest ORDER STAMP in the group, computed rather than read off `sessions[0]`:
-  // that shortcut was only true while every group was sorted newest-first, and a
-  // search-ranked group puts the best hit at index 0 instead. The stamp rather
-  // than `updatedAt` for the groups' own ordering too — a folder holding a
-  // running session would otherwise leapfrog its neighbors on every event, the
-  // same churn the row ordering just gave up.
-  const newestIn = (g: FolderGroup): string => {
-    let newest = '';
-    for (const s of g.sessions) {
-      const stamp = sessionOrderStamp(s, stamps);
-      if (stamp > newest) newest = stamp;
-    }
-    return newest;
-  };
+  // Newest ORDER STAMP in the group, rather than `updatedAt`: a folder holding a
+  // running session would otherwise leapfrog its neighbors on every event. Every
+  // group is sorted newest first, so its first row carries it.
+  const newestIn = (g: FolderGroup): string => (g.sessions[0] ? sessionOrderStamp(g.sessions[0], stamps) : '');
   unknown.sort((a, b) => {
     const an = newestIn(a);
     const bn = newestIn(b);
@@ -316,7 +286,7 @@ export function visibleSessions(state: ChatState): FolderGroup[] {
   });
   groups.push(...unknown);
 
-  visibleCache.set(sessions, { filter, contentHits, folders, stamps, result: groups });
+  visibleCache.set(sessions, { filter, searchHits, folders, stamps, result: groups });
   return groups;
 }
 
@@ -325,24 +295,15 @@ export function visibleCount(state: ChatState): number {
   return visibleSessions(state).reduce((n, g) => n + g.sessions.length, 0);
 }
 
-/** How much of a content search the sidebar is actually able to show.
- *
- *  `visibleSessions` can only ever render sessions present in `state.sessions`,
- *  the pages that have been loaded. A content hit for a session outside that
- *  window has its id in `contentHits.matchCountBySessionId` and no summary to paint, so it matches
- *  nothing and disappears — search returns fewer results than the server found
- *  and, until this selector existed, said nothing about it.
- *
- *  Measured on this host 2026-08-02: for a 100-hit page, 55–92% of hits fell
- *  outside the loaded window. This is the normal case, not an edge case. */
-export interface ContentSearchReach {
-  /** The trimmed query these numbers describe. */
-  query: string;
-  /** Sessions the backend matched on transcript text (capped — see `truncated`). */
+/** How much of a search the sidebar is able to show. `visibleSessions` renders
+ *  only sessions present in `state.sessions`. `Prefetcher.loadSessionsByIds` fetches
+ *  the rows of the hits that are missing, but a chip may leave some out, and a deep
+ *  search also finds transcripts whose session is gone; this counts what is left out
+ *  so the list can say it. */
+export interface SearchReach {
+  /** Sessions the server matched (capped — see `truncated`). */
   hitCount: number;
-  /** Of those, how many are loaded AND survive the other filter axes, so are on
-   *  screen. Counted against the rendered groups, not against `state.sessions`,
-   *  so a hit filtered out by a chip is honestly reported as not shown. */
+  /** Of those, how many the list shows. */
   shownHitCount: number;
   /** `hitCount - shownHitCount`: matches the server found that the list cannot
    *  paint. Zero means search is showing everything it was given. */
@@ -353,35 +314,28 @@ export interface ContentSearchReach {
 
 const reachCache = new WeakMap<Map<string, SessionSummary>, {
   filter: FilterState;
-  contentHits: ContentHits | null;
-  result: ContentSearchReach | null;
+  searchHits: SearchHits | null;
+  result: SearchReach | null;
 }>();
 
-/** The reach of the active content search, or null when none is active (no query,
- *  or the hits for it have not landed yet). */
-export function selectContentSearchReach(state: ChatState): ContentSearchReach | null {
-  const { sessions, filter, contentHits } = state;
+/** The reach of the active search, or null when none is active or its hits have not
+ *  landed yet. */
+export function selectSearchReach(state: ChatState): SearchReach | null {
+  const { sessions, filter, searchHits } = state;
   const cached = reachCache.get(sessions);
-  if (cached && cached.filter === filter && cached.contentHits === contentHits) {
+  if (cached && cached.filter === filter && cached.searchHits === searchHits) {
     return cached.result;
   }
-  let result: ContentSearchReach | null = null;
-  const query = filter.search.trim();
-  if (query && contentHits && contentHits.query === query) {
+  let result: SearchReach | null = null;
+  if (searchHits && searchHits.query && searchHits.query === chatSearchQuery(filter)) {
     let shown = 0;
     for (const group of visibleSessions(state)) {
-      for (const s of group.sessions)
-        if (contentHits.matchCountBySessionId.has(s.sessionId)) shown++;
+      for (const s of group.sessions) if (searchHits.hitBySessionId.has(s.sessionId)) shown++;
     }
-    result = {
-      query,
-      hitCount: contentHits.hitCount,
-      shownHitCount: shown,
-      hiddenHitCount: Math.max(0, contentHits.hitCount - shown),
-      truncated: contentHits.truncated,
-    };
+    const hitCount = searchHits.hitBySessionId.size;
+    result = { hitCount, shownHitCount: shown, hiddenHitCount: hitCount - shown, truncated: searchHits.truncated };
   }
-  reachCache.set(sessions, { filter, contentHits, result });
+  reachCache.set(sessions, { filter, searchHits, result });
   return result;
 }
 

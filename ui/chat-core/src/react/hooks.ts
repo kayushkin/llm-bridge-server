@@ -7,6 +7,7 @@ import type {
   ManagedSessionDetail,
   ModelOption,
   PendingHook,
+  SearchHit,
   SessionConfig,
   SessionHandoffRequest,
   SessionInfo,
@@ -22,7 +23,9 @@ import {
   type FilterState,
   type NewSessionOpts,
   type PendingSession,
+  type DeepSearch,
 } from '../store/ChatStore.js';
+import { chatSearchQuery } from '../store/chatSearch.js';
 import { pendingSessionConfig } from '../store/pendingConfig.js';
 import { changeSessionPermissionState } from '../store/permissionState.js';
 import { changeSessionConfig } from '../store/sessionConfig.js';
@@ -49,7 +52,7 @@ import {
   harnessCapabilities,
   modelsForHarness,
   registryIsStale,
-  selectContentSearchReach,
+  selectSearchReach,
   selectFacets,
   sessionCost,
   sessionOrderStamp,
@@ -58,7 +61,7 @@ import {
   visibleCount,
   visibleSessions,
   visibleEntryIdsFor,
-  type ContentSearchReach,
+  type SearchReach,
   type ContextUsage,
   type Facets,
   type SessionCost,
@@ -71,12 +74,9 @@ import { wholeToolPayloads } from '../net/wholeToolPayloads.js';
 // NEVER await the network on the path that updates the UI — a fetch, if needed,
 // is fired in the background.
 
-/** How long to wait after the last keystroke before asking the backend for
- *  content hits. Only the NETWORK half of search is delayed — the local display-name
- *  filter still runs on the keystroke, so the list never feels slower.
- *
- *  `GET /sessions/search` is a full-text scan over every materialized transcript on
- *  the box; it was previously fired once per keystroke. */
+/** How long to wait after the last change before asking the server to search, so a
+ *  word is one request and not one per letter. The local display-name filter still
+ *  runs on the keystroke. */
 const SEARCH_DEBOUNCE_MS = 250;
 
 function useActions(): ChatActions {
@@ -639,34 +639,46 @@ export function useComposer(sessionId: string | null): {
 
 /** Filters + folders (client-side; switching is sub-10ms).
  *
- *  `set({ search })` matches the display name INSTANTLY and locally. Content search
- *  (C6) is an async augmentation: the same query is also sent to the backend
- *  (GET /sessions/search) and its hit ids are folded into the list path when they
- *  arrive, so the filter matches transcript text too — without ever blocking the
- *  local name filter on the network. */
+ *  `set({ search })` matches the display name INSTANTLY and locally. The server's
+ *  search over names, goals and the person's messages (`GET /sessions/search`) is an
+ *  async augmentation: its hits are folded into the list when they arrive, best first,
+ *  without ever blocking the local name filter on the network. The project,
+ *  repository and date filters are answered by that search alone. */
 export function useFilters(): {
   filter: FilterState;
   set: (patch: Partial<FilterState>) => void;
   openFolder: (folder: string) => void;
-  /** How much of the active content search the list can actually paint, or null
-   *  when no content search is active. Non-null with `hiddenHitCount > 0` means
-   *  the sidebar is showing fewer results than the backend found — surface it,
-   *  because the shortfall is otherwise invisible. */
-  contentSearchReach: ContentSearchReach | null;
-  /** True while a content search for the live query is outstanding, counting the
-   *  debounce wait. The local name filter has already been applied by then, so a
-   *  count rendered while this is true is a floor, not an answer. */
+  /** True when the filter asks the server to search, so the list is results, best
+   *  first, rather than the folders. */
+  searchActive: boolean;
+  /** How much of the active search the list can actually paint, or null when none
+   *  is active. Non-null with `hiddenHitCount > 0` means the sidebar shows fewer
+   *  results than the server found — surface it, because the shortfall is
+   *  otherwise invisible. */
+  searchReach: SearchReach | null;
+  /** The message each result matched by, for a line under its row. */
+  hitBySessionId: ReadonlyMap<string, SearchHit> | null;
+  /** True while a search for the live query is outstanding, counting the debounce
+   *  wait. The local name filter has already been applied by then, so a count
+   *  rendered while this is true is a floor, not an answer. */
   searching: boolean;
-  /** Why the content search for the live query failed, or null. Non-null means the
-   *  list is showing name matches only — say so, because a transcript search that
-   *  errored is indistinguishable from one that found nothing. */
+  /** Why the search for the live query failed, or null. Non-null means the list is
+   *  showing name matches only — say so, because a search that errored is
+   *  indistinguishable from one that found nothing. */
   searchError: string | null;
+  /** Reads whole transcripts for the search text, replies and tool output included.
+   *  Slow, up to `DEEP_SEARCH_SECONDS`, so only ever on a press. */
+  searchTranscripts: () => void;
+  /** Where that stands for the live query, or null when it was not asked for. */
+  deepSearch: DeepSearch | null;
 } {
   const { store, api, prefetcher } = useChatContext();
   const filter = useStore(store, (s) => s.filter);
-  const contentSearchReach = useStore(store, selectContentSearchReach);
-  const inFlight = useStore(store, (s) => s.contentSearchInFlight);
-  const searchError = useStore(store, (s) => s.contentSearchError);
+  const searchReach = useStore(store, selectSearchReach);
+  const hits = useStore(store, (s) => s.searchHits);
+  const inFlight = useStore(store, (s) => s.searchInFlight);
+  const searchError = useStore(store, (s) => s.searchError);
+  const deepSearch = useStore(store, (s) => s.deepSearch);
   const actions = useActions();
   const searchDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The query a scheduled-but-unfired search is for, so the unmount cleanup below
@@ -681,67 +693,75 @@ export function useFilters(): {
     () => () => {
       if (!searchDebounce.current) return;
       clearTimeout(searchDebounce.current);
-      if (scheduledQuery.current) actions.endContentSearch(scheduledQuery.current, null);
+      if (scheduledQuery.current) actions.endSearch(scheduledQuery.current, null);
     },
     [actions],
   );
+  const runSearch = useCallback(
+    (query: string) => {
+      scheduledQuery.current = null;
+      void api
+        .search(query)
+        .then((r) => {
+          actions.setSearchHits(query, r.hits, r.truncated);
+          // A hit outside the loaded pages has no row to show; fetch those rows.
+          void prefetcher.loadSessionsByIds(r.hits.map((h) => h.sessionId));
+        })
+        // A failed search is NOT an empty one: folded into an empty hit set it
+        // would report the gateway being down as "no chat matches".
+        .catch((e: unknown) => actions.endSearch(query, errorText(e)));
+    },
+    [actions, api, prefetcher],
+  );
   const set = useCallback(
     (patch: Partial<FilterState>) => {
+      const before = chatSearchQuery(store.getState().filter);
       actions.setFilter(patch); // instant/local — never awaits the network.
       // Then, in the background, the first server page for the new chips — a no-op
       // unless a server-side axis moved.
       void prefetcher.refilter();
-      if (patch.search !== undefined) {
-        const q = patch.search.trim();
-        // Debounced: this used to fire one GET /sessions/search per KEYSTROKE,
-        // so typing a ten-character query cost ten full-text scans of every
-        // transcript and left ten responses racing to land. The local name
-        // filter above is unaffected and stays instant.
-        if (searchDebounce.current) clearTimeout(searchDebounce.current);
-        if (q) {
-          // Marked in flight NOW, not when the request leaves. The 250ms wait is
-          // still time the user is staring at a list that has only been name-matched.
-          actions.startContentSearch(q);
-          scheduledQuery.current = q;
-          searchDebounce.current = setTimeout(() => {
-            scheduledQuery.current = null;
-            // Async augmentation; setContentHits ignores a stale response.
-            void api
-              .search(q)
-              // `r.hits`, not `r.sessionIds`: the hits carry the `matchCount` the
-              // sidebar ranks content-only matches by. Passing the id list alone is
-              // what threw the server's ranking away.
-              .then((r) => {
-                actions.setContentHits(q, r.hits, r.truncated);
-                // A hit outside the loaded pages has no row to show; fetch those rows.
-                void prefetcher.loadSessionsByIds(r.hits.map((h) => h.sessionId));
-              })
-              // A failed transcript search is NOT an empty one. Folding it into an
-              // empty hit set — which is what this catch used to do by doing nothing
-              // at all — reports the gateway being down as "your words appear in no
-              // transcript", and the sidebar silently drops every content-only match.
-              .catch((e: unknown) =>
-                actions.endContentSearch(q, e instanceof Error ? e.message : String(e)),
-              );
-          }, SEARCH_DEBOUNCE_MS);
-        } else {
-          scheduledQuery.current = null;
-          actions.startContentSearch(null);
-          actions.setContentHits('', []);
-        }
-      }
+      const query = chatSearchQuery(store.getState().filter);
+      if (query === before && store.getState().searchError === null) return;
+      if (searchDebounce.current) clearTimeout(searchDebounce.current);
+      scheduledQuery.current = query || null;
+      // Marked in flight NOW, not when the request leaves: the debounce is still
+      // time the user is staring at a list that has only been name-matched.
+      actions.startSearch(query || null);
+      if (query) searchDebounce.current = setTimeout(() => runSearch(query), SEARCH_DEBOUNCE_MS);
     },
-    [actions, api, prefetcher],
+    [actions, prefetcher, runSearch, store],
   );
+  const searchTranscripts = useCallback(() => {
+    const current = store.getState().filter;
+    const query = chatSearchQuery(current);
+    const text = current.search.trim();
+    if (!text || store.getState().deepSearch?.state === 'running') return;
+    actions.setDeepSearch({ query, state: 'running' });
+    void api
+      .deepSearch(text)
+      .then((r) => {
+        actions.setDeepSearch({ query, state: 'done', complete: r.complete, readBackTo: r.readBackTo }, r.hits);
+        void prefetcher.loadSessionsByIds(r.hits.map((h) => h.sessionId));
+      })
+      .catch((e: unknown) => actions.setDeepSearch({ query, state: 'failed', error: errorText(e) }));
+  }, [actions, api, prefetcher, store]);
   const openFolder = useCallback((folder: string) => actions.openFolder(folder), [actions]);
   return {
     filter,
     set,
     openFolder,
-    contentSearchReach,
+    searchActive: chatSearchQuery(filter) !== '',
+    searchReach,
+    hitBySessionId: hits && hits.query === chatSearchQuery(filter) ? hits.hitBySessionId : null,
     searching: inFlight !== null,
     searchError,
+    searchTranscripts,
+    deepSearch,
   };
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** Optimistic mutations: update the store first, POST in the background, revert

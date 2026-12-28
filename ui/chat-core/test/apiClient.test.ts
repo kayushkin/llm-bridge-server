@@ -103,13 +103,9 @@ describe('ApiClient.getValidators — the id set rides a POST body, never the UR
 });
 
 describe('ApiClient.search', () => {
-  it('GETs /sessions/search?q= and returns the hit ids', async () => {
+  it('GETs /sessions/search with the query string and returns the hits', async () => {
     const seen: string[] = [];
     const api = new ApiClient({
-      // The real log-store shape: a bare array of {session_id, match_count}. This
-      // mock used to send `{ sessionIds: [...] }`, an envelope the backend has never
-      // produced, so the test asserted the client could read a response that does
-      // not exist and passed while content search was broken in the browser.
       fetch: fakeFetch(
         {
           ok: true,
@@ -124,9 +120,9 @@ describe('ApiClient.search', () => {
       ),
       basePath: '/api/bridge',
     });
-    const r = await api.search('deploy sync');
-    expect(r.sessionIds).toEqual(['br_2', 'br_9']);
-    expect(seen[0]).toContain('/sessions/search?q=deploy');
+    const r = await api.search('q=deploy+sync');
+    expect(r.hits.map((h) => h.sessionId)).toEqual(['br_2', 'br_9']);
+    expect(seen[0]).toContain('/sessions/search?q=deploy+sync&');
   });
 
   it('throws on a non-2xx search response', async () => {
@@ -728,46 +724,52 @@ describe('ApiClient.setSessionPermissionState — loud, single-body PUT', () => 
   });
 });
 
-describe('ApiClient.search — parses the array log-store actually sends', () => {
-  // Regression: SearchResponse used to declare `{ sessionIds, hits }`, an envelope
-  // the backend has never sent. GET /sessions/search answers with a bare array of
-  // store.SearchHit — `{session_id, match_count}`. Reading `.sessionIds` off an
-  // array yielded undefined, `new Set(undefined)` is an empty set rather than a
-  // throw, and so content search matched nothing for every query, silently, while
-  // the local display-name filter kept working and hid the failure.
-  //
-  // test/searchFolding.test.ts passed throughout: it calls setContentHits() with a
-  // hand-written string[], so it asserted the store folds ids it is *given* and
-  // never exercised this parse. The bug lived in the gap between them.
+describe('ApiClient.search — parses the array the server sends', () => {
+  // GET /sessions/search answers with a bare array. Read as an envelope it once
+  // matched nothing for every query, silently, while the local name filter went on
+  // working and hid the failure.
   const WIRE = [
-    { session_id: 'br_low', match_count: 2 },
-    { session_id: 'br_high', match_count: 40 },
-    { session_id: 'br_mid', match_count: 7 },
+    { session_id: 'br_best', match_count: 2, title_matched: true, excerpt: { event_id: 7, sent_at: '2026-06-01T00:00:00Z', text: 'the needle' } },
+    { session_id: 'br_many', match_count: 40, title_matched: false },
+    { session_id: 'br_from_an_older_server', match_count: 7 },
   ];
 
-  it('maps session_id/match_count and ranks by descending match count', async () => {
+  it('keeps the order of the server and carries what each hit says', async () => {
     const api = new ApiClient({
       fetch: fakeFetch({ ok: true, status: 200, statusText: 'OK', jsonBody: WIRE }),
       basePath: '/api/bridge',
     });
-    const res = await api.search('needle');
-    expect(res.sessionIds).toEqual(['br_high', 'br_mid', 'br_low']);
-    expect(res.hits[0]).toEqual({ sessionId: 'br_high', matchCount: 40 });
+    const res = await api.search('q=needle');
+    expect(res.hits).toEqual([
+      { sessionId: 'br_best', matchCount: 2, titleMatched: true, excerpt: { sentAt: '2026-06-01T00:00:00Z', text: 'the needle' } },
+      { sessionId: 'br_many', matchCount: 40 },
+      { sessionId: 'br_from_an_older_server', matchCount: 7 },
+    ]);
   });
 
-  it('sends the query and returns an empty result set for no matches', async () => {
+  it('sends the limit, and an empty array is no matches', async () => {
     const seen: string[] = [];
     const api = new ApiClient({
       fetch: fakeFetch({ ok: true, status: 200, statusText: 'OK', jsonBody: [] }, (u) => seen.push(u)),
       basePath: '/api/bridge',
     });
-    const res = await api.search('a b');
-    // The limit is sent EXPLICITLY. It used to be omitted, which left the bound as
-    // log-store's own default (100) — the same number, but arrived at by nobody,
-    // and with no way for the client to tell a full result from a truncated one.
+    const res = await api.search('q=a+b');
     expect(seen[0]).toBe('/api/bridge/sessions/search?q=a+b&limit=100');
-    expect(res.sessionIds).toEqual([]);
+    expect(res.hits).toEqual([]);
     expect(res.truncated).toBe(false);
+  });
+
+  it('reads a transcript search and says how far back it went', async () => {
+    const seen: string[] = [];
+    const api = new ApiClient({
+      fetch: fakeFetch(
+        { ok: true, status: 200, statusText: 'OK', jsonBody: { hits: [{ session_id: 'br_1', match_count: 3, harness_session_id: '' }], complete: false, read_back_to: '2026-06-01T00:00:00Z' } },
+        (u) => seen.push(u),
+      ),
+      basePath: '/api/bridge',
+    });
+    await expect(api.deepSearch('a b')).resolves.toEqual({ hits: [{ sessionId: 'br_1', matchCount: 3 }], complete: false, readBackTo: '2026-06-01T00:00:00Z' });
+    expect(seen[0]).toBe('/api/bridge/sessions/deep-search?q=a+b&limit=100&time_limit_seconds=45');
   });
 
   it('reports truncated when the backend fills the whole page', async () => {
@@ -776,7 +778,7 @@ describe('ApiClient.search — parses the array log-store actually sends', () =>
       fetch: fakeFetch({ ok: true, status: 200, statusText: 'OK', jsonBody: full }),
       basePath: '/api/bridge',
     });
-    const res = await api.search('needle', { limit: 3 });
+    const res = await api.search('q=needle', { limit: 3 });
     expect(res.limit).toBe(3);
     expect(res.truncated).toBe(true);
   });
@@ -786,7 +788,7 @@ describe('ApiClient.search — parses the array log-store actually sends', () =>
       fetch: fakeFetch({ ok: true, status: 200, statusText: 'OK', jsonBody: WIRE }),
       basePath: '/api/bridge',
     });
-    const res = await api.search('needle', { limit: 50 });
+    const res = await api.search('q=needle', { limit: 50 });
     expect(res.hits).toHaveLength(3);
     expect(res.truncated).toBe(false);
   });
@@ -796,7 +798,7 @@ describe('ApiClient.search — parses the array log-store actually sends', () =>
       fetch: fakeFetch({ ok: true, status: 200, statusText: 'OK', jsonBody: { sessionIds: ['br_1'] } }),
       basePath: '/api/bridge',
     });
-    await expect(api.search('needle')).rejects.toThrow(/expected an array/);
+    await expect(api.search('q=needle')).rejects.toThrow(/expected an array/);
   });
 });
 

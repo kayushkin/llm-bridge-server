@@ -3,12 +3,9 @@ import { createChatStore } from '../src/store/ChatStore.js';
 import { visibleSessions } from '../src/store/selectors.js';
 import type { SearchHit, SessionSummary } from '../src/net/types.js';
 
-// `ApiClient.search` sorts the backend's hits by descending `match_count` and the
-// store used to convert them to a bare `Set<string>` one call later, so the whole
-// ranking was gone before anything could read it. The sidebar then fell back to
-// `byUpdatedDesc` and a session with one incidental mention outranked the session
-// the query was about, purely for having been touched more recently. Each case
-// below pins one tier of the ordering that replaced it.
+// The server ranks what it finds, and the list shows it in that order: a client that
+// re-sorts by the match count, or by recency, puts a chat with many incidental
+// mentions over the one the search was about.
 
 function summary(
   over: Partial<SessionSummary> & Pick<SessionSummary, 'sessionId'>,
@@ -38,8 +35,8 @@ function order(store: ReturnType<typeof createChatStore>): string[] {
   return visibleSessions(store.getState()).flatMap((g) => g.sessions.map((s) => s.sessionId));
 }
 
-describe('search ranking — the match count must survive the store', () => {
-  it('orders content-only hits by match count, not by recency', () => {
+describe('search ranking — the order of the server must survive the store', () => {
+  it('keeps the order of the server, not recency and not the match count', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([
       // The freshest session, and the one that barely mentions the query.
@@ -56,7 +53,7 @@ describe('search ranking — the match count must survive the store', () => {
       }),
     ]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('kubernetes', [hit('about-it', 84), hit('incidental', 1)]);
+    store.getState().actions.setSearchHits('q=kubernetes', [hit('about-it', 1), hit('incidental', 84)]);
     expect(order(store)).toEqual(['about-it', 'incidental']);
   });
 
@@ -78,7 +75,7 @@ describe('search ranking — the match count must survive the store', () => {
     // The chatter session matches on content 200 times; the target matches on id.
     store
       .getState()
-      .actions.setContentHits('br_target', [hit('br_chatter', 200), hit('br_target', 3)]);
+      .actions.setSearchHits('q=br_target', [hit('br_chatter', 200), hit('br_target', 3)]);
     expect(order(store)).toEqual(['br_target', 'br_chatter']);
   });
 
@@ -97,19 +94,31 @@ describe('search ranking — the match count must survive the store', () => {
       }),
     ]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('kubernetes', [hit('content', 99), hit('named', 1)]);
+    store.getState().actions.setSearchHits('q=kubernetes', [hit('content', 99), hit('named', 1)]);
     expect(order(store)).toEqual(['named', 'content']);
   });
 
-  it('falls back to recency when two hits matched the same number of times', () => {
+  it('puts the sessions only the local name match found after the hits, newest first', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([
-      summary({ sessionId: 'older', displayName: 'Older', updatedAt: '2026-07-01T00:00:00-07:00' }),
-      summary({ sessionId: 'newer', displayName: 'Newer', updatedAt: '2026-07-27T18:00:00-07:00' }),
+      summary({ sessionId: 'older', displayName: 'kubernetes 1', updatedAt: '2026-07-01T00:00:00-07:00' }),
+      summary({ sessionId: 'newer', displayName: 'kubernetes 2', updatedAt: '2026-07-27T18:00:00-07:00' }),
+      summary({ sessionId: 'found', displayName: 'kubernetes 3', updatedAt: '2026-06-01T00:00:00-07:00' }),
     ]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('kubernetes', [hit('older', 7), hit('newer', 7)]);
-    expect(order(store)).toEqual(['newer', 'older']);
+    store.getState().actions.setSearchHits('q=kubernetes', [hit('found', 1)]);
+    expect(order(store)).toEqual(['found', 'newer', 'older']);
+  });
+
+  it('ranks a title that holds every word, not only one that holds the text as typed', () => {
+    const store = createChatStore();
+    store.getState().actions.setSessions([
+      summary({ sessionId: 'message', displayName: 'Something else' }),
+      summary({ sessionId: 'title', displayName: 'Upgrade of kubernetes' }),
+    ]);
+    store.getState().actions.setFilter({ search: 'kubernetes upgrade' });
+    store.getState().actions.setSearchHits('q=kubernetes+upgrade', [hit('message', 9), { ...hit('title', 1), titleMatched: true }]);
+    expect(order(store)).toEqual(['title', 'message']);
   });
 
   // No query, no ranking: the sidebar's normal order is recency and must not pick
@@ -123,57 +132,19 @@ describe('search ranking — the match count must survive the store', () => {
     expect(order(store)).toEqual(['newer', 'older']);
   });
 
-  // The ranking is applied inside each folder group, and the group order is the
-  // server's. This is the chat page's deliberate difference from bridge-ui, which flattens
-  // grouping entirely while a query is active — recorded here so a future flatten is
-  // a red test rather than a silent behavior change.
-  it('ranks within a folder group and leaves the group order to the server', () => {
+  it('shows one list with no folders, so the best match is the first row', () => {
     const store = createChatStore();
     store.getState().actions.setFolders(['zeta', 'alpha']);
     store.getState().actions.setSessions([
-      summary({ sessionId: 'z-weak', folderName: 'zeta', displayName: 'Z weak' }),
-      summary({ sessionId: 'z-strong', folderName: 'zeta', displayName: 'Z strong' }),
-      summary({ sessionId: 'a-strongest', folderName: 'alpha', displayName: 'A strongest' }),
+      summary({ sessionId: 'z', folderName: 'zeta' }),
+      summary({ sessionId: 'best', folderName: 'alpha' }),
     ]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store
-      .getState()
-      .actions.setContentHits('kubernetes', [
-        hit('a-strongest', 500),
-        hit('z-strong', 50),
-        hit('z-weak', 1),
-      ]);
-    // `zeta` first because the SERVER's folder order says so, even though the single
-    // best hit in the whole list is in `alpha`.
-    expect(order(store)).toEqual(['z-strong', 'z-weak', 'a-strongest']);
-  });
-
-  // The folder groups a loaded session invents (rule 3 in `visibleSessions`) are
-  // ordered by their newest session. That was read off `sessions[0]`, which is only
-  // the newest while the group is sorted newest-first — a search-ranked group puts
-  // the best hit there instead, so the group order silently followed the ranking.
-  it('orders unknown folders by their newest session even when the rows are search-ranked', () => {
-    const store = createChatStore();
-    store.getState().actions.setSessions([
-      // `busy` is the newer folder, but its top-RANKED row is its oldest session —
-      // the case that separates "newest in the group" from "whatever is at index 0".
-      summary({ sessionId: 'busy-old-strong', folderName: 'busy', updatedAt: '2026-07-01T00:00:00-07:00' }),
-      summary({ sessionId: 'busy-new-weak', folderName: 'busy', updatedAt: '2026-07-30T00:00:00-07:00' }),
-      summary({ sessionId: 'quiet-mid', folderName: 'quiet', updatedAt: '2026-07-20T00:00:00-07:00' }),
-    ]);
-    store.getState().actions.setFilter({ search: 'kubernetes' });
-    store
-      .getState()
-      .actions.setContentHits('kubernetes', [
-        hit('busy-old-strong', 90),
-        hit('quiet-mid', 50),
-        hit('busy-new-weak', 1),
-      ]);
-    // `busy` holds the newest session on the board (07-30), so it leads — reading
-    // the group's date off `sessions[0]` would take 07-01 instead and swap them.
-    const folders = visibleSessions(store.getState()).map((g) => g.folder);
-    expect(folders).toEqual(['busy', 'quiet']);
-    expect(order(store)).toEqual(['busy-old-strong', 'busy-new-weak', 'quiet-mid']);
+    store.getState().actions.setSearchHits('q=kubernetes', [hit('best', 1), hit('z', 50)]);
+    expect(visibleSessions(store.getState()).map((g) => g.folder)).toEqual(['']);
+    expect(order(store)).toEqual(['best', 'z']);
+    store.getState().actions.setFilter({ search: '' });
+    expect(visibleSessions(store.getState()).map((g) => g.folder)).toEqual(['zeta', 'alpha']);
   });
 });
 

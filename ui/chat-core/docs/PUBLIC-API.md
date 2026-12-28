@@ -179,24 +179,33 @@ export function useComposer(sessionId: string | null): {
 };
 
 // Filters + folders (client-side over the loaded list; switching is sub-10ms).
-// `set({ search })` matches the display name INSTANTLY/locally; it also fires an async
-// content search (GET /sessions/search) whose hit ids are folded into the list path
-// when they arrive, so the filter matches transcript text too — without ever blocking
-// the local name filter on the network (C6).
+// `set({ search })` matches the display name INSTANTLY/locally; it also asks the server
+// (GET /sessions/search) for the chats whose name, goal or messages hold the words, and
+// lists them in the server's order when they arrive — without ever blocking the local
+// name filter on the network (C6). `project`, `repository`, `since` and `until` are the
+// server's to answer, so setting one is a search too. `searchTranscripts()` also reads
+// every transcript, for up to 45 seconds; what it did is `deepSearch`.
 //
 // The six faceted axes PERSIST. They are written to localStorage whenever a patch names
 // one (store/filterStorage.ts) and read back synchronously inside createChatStore, so a
 // reload paints the list already filtered rather than filtering it one frame later. The
 // shape stored is chat-core's own INCLUSION arrays under `chat-core:filters` — NOT
 // bridge-ui's exclusion keys, which mean the opposite and shared an origin with the chat page while dash served both.
-// `search` and `folder` are deliberately never persisted: a restored query re-runs a
-// transcript search on every load, and a restored folder can point at a deleted one.
+// The search axes and `folder` are deliberately never persisted: a restored query searches
+// again on every load, and a restored folder can point at a deleted one.
 // Pass `createChatStore({filterStorage})` to redirect or disable it (null); it is off
 // wherever localStorage is not usable.
 export function useFilters(): {
   filter: FilterState;
   set: (patch: Partial<FilterState>) => void;
   openFolder: (folder: string) => void;
+  searchActive: boolean;               // words, or a filter only the server can answer
+  searching: boolean;                  // the server has not answered yet
+  searchError: string | null;
+  hitBySessionId: ReadonlyMap<string, SearchHit> | null;  // the message that matched, per chat
+  searchReach: SearchReach | null;     // how many hits the list shows
+  searchTranscripts: () => void;
+  deepSearch: DeepSearch | null;
 };
 
 // Optimistic mutations. Each updates the store first, POSTs in the background, reverts on error.
@@ -514,6 +523,11 @@ export interface FilterState {
   machine: string[];   // matches SessionSummary.instanceId (no machine field on summary)
   folder: string | null; // e.g. 'archive' — unchanged scalar
   search: string;         // unchanged
+  // Only the server can answer these (SEARCH_ONLY_FILTERS); '' is no filter.
+  project: string;        // project_000001; a project's own children count
+  repository: string;     // a repository's name: chats whose agent moved a branch of it
+  since: string;          // YYYY-MM-DD in the browser's time zone, the first day
+  until: string;          // the last day, counted whole
 }
 
 // Cross-axis facet counts over the FULL loaded session set (NOT the filtered list), so
@@ -796,7 +810,7 @@ export class NoteboardClient {
 
 // ---- ApiClient additions ----
 // interrupt() fails LOUD (throws on non-2xx, incl. the 409 "nothing was stopped");
-// search() returns the session ids whose transcript text matched, for filter folding.
+// search() returns the chats that match a chatSearchQuery, best first; deepSearch() reads every transcript for a limited time.
 // getSessionDetail() GETs the full ManagedSession from GET /sessions/{id} and maps its
 // snake_case `info` → camelCase `SessionInfo` (info=null when the harness reported none)
 // AND its snake_case `harness_config` → camelCase `HarnessConfig` (null when absent); it
@@ -809,7 +823,8 @@ export class NoteboardClient {
 //   changeMessageQueue(id: string, revision: number, change: QueueChange): Promise<MessageQueue>;
 //   askOnSide(id: string, question: string): Promise<{ text: string; model: string }>;
 //   sessionFiles(id: string): Promise<SessionFile[]>;
-//   search(q: string): Promise<SearchResponse>;
+//   search(query: string, opts?: { limit?: number }): Promise<SearchResponse>;
+//   deepSearch(text: string): Promise<DeepSearchResponse>;
 //   getSessionDetail(id: string): Promise<ManagedSessionDetail>;  // { sessionId, summary, info, harnessConfig }
 //   setPermissionMode(id: string, mode: string): Promise<unknown>;
 //   getPendingHooks(id: string): Promise<PendingHook[]>;                      // GET /sessions/{id}/hooks/pending — unwraps msg.Event.hook, keeps resolvable awaiting entries

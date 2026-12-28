@@ -15,6 +15,7 @@ import {
   useSessionStatus,
   useHarnessCapabilities,
   useSubagentSessions,
+  isRunningState,
   type useSessionControls,
 } from '@kayushkin/chat-core'
 import type {
@@ -65,6 +66,8 @@ import { HERALD_MARK, HERALD_MARK_LABEL, isHeraldSession } from '../../heraldSes
 import type { SessionPlacement } from '@kayushkin/llm-bridge-types'
 import { placementHomeAway, placementTooltipLines, useSessionPlacement, type SessionPlacementLookup } from '../../sessionPlacement'
 import { RefChip } from './RefChip'
+import { useSessionContinuations } from '../../sessionContinuations'
+import { ContinuationsSection, ContinuesChip } from './SessionContinuations'
 
 type SessionControls = ReturnType<typeof useSessionControls>
 type Settings = ReturnType<typeof useSessionSettings>
@@ -225,8 +228,9 @@ export default function SessionHeader({
   // is gone before anything is typed.
   const chipInstanceId = summary?.instanceId ?? pending?.instanceId
   const machineReachable = useInstanceReachable(chipInstanceId)
+  const continuations = useSessionContinuations(summary?.sessionId ?? null, summary ? isRunningState(summary.state) : false)
   // Where the server placed the session and why — its repository's home machine, the
-  // open chats it continues — read before the pending-pane return for the same reason.
+  // open chats taken as related — read before the pending-pane return for the same reason.
   const placementLookup = useSessionPlacement(summary?.sessionId ?? null, summary?.instanceId ?? null, summary?.state ?? null)
   const placement = placementLookup.state === 'found' ? placementLookup.placement : null
   // The sessions this one spawned, for the dot: a session whose own turn ended while its
@@ -448,6 +452,7 @@ export default function SessionHeader({
           onSave={(next) => rename(id, next)}
           className={`bc-session-name ${styles.headerName}`}
         />
+        <ContinuesChip lookup={continuations} />
 
         <SessionPreviewLinks sessionId={summary.sessionId} />
 
@@ -548,6 +553,7 @@ export default function SessionHeader({
                   {summary.principalId && <StartedAsChip principalId={summary.principalId} />}
                 </div>
 
+                <ContinuationsSection lookup={continuations} />
                 <PlacementSection lookup={placementLookup} />
 
                 {managed?.harnessConfig?.permissionMode !== undefined && (
@@ -746,7 +752,7 @@ function MachineMark({ machine, reachable, placement }: { machine: Machine; reac
 
 /** Where the server placed the session and why, in the details menu: the reason, the
  *  repositories it works on with each one's home machine, a warning when it runs away
- *  from the main one's home, and the open chats it continues. A session the server
+ *  from the main one's home, and the open chats the placing model took as related. A session the server
  *  recorded no placement for (a fork, a discovered session, one older than placements)
  *  shows nothing; one whose record could not be read says so. */
 function PlacementSection({ lookup }: { lookup: SessionPlacementLookup }) {
@@ -780,7 +786,7 @@ function PlacementSection({ lookup }: { lookup: SessionPlacementLookup }) {
       ))}
       {(placement.related_sessions ?? []).map(related => (
         <span key={related.session_id} className="bc-placement-related">
-          <span className="bc-placement-dim">continues</span> <RefChip kind="session" refId={related.session_id} />{' '}
+          <span className="bc-placement-dim">related to</span> <RefChip kind="session" refId={related.session_id} />{' '}
           <span className="bc-placement-dim">on {related.machine_name}</span>
         </span>
       ))}

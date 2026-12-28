@@ -130,14 +130,14 @@
     ]
   },
   {
-    "id": "MF-search",
+    "id": "MF-search-only-filter",
     "kind": "A",
-    "describes": "drop the search miss guard",
+    "describes": "let a name match stand in for a filter only the server can answer",
     "tests": [],
     "edits": [
       {
         "file": "src/store/selectors.ts",
-        "old": "    if (!nameHit && !contentHit) return false;\n",
+        "old": "  if (hasSearchOnlyFilter(f)) return false;\n",
         "new": ""
       }
     ]
@@ -150,8 +150,8 @@
     "edits": [
       {
         "file": "src/store/selectors.ts",
-        "old": "  const search = f.search.trim();",
-        "new": "  const search = f.search;"
+        "old": "  const q = f.search.trim().toLowerCase();\n  return (s.",
+        "new": "  const q = f.search.toLowerCase();\n  return (s."
       }
     ]
   },
@@ -163,21 +163,21 @@
     "edits": [
       {
         "file": "src/store/selectors.ts",
-        "old": "      (s.displayName ?? '').toLowerCase().includes(q) || s.sessionId.toLowerCase().includes(q);",
-        "new": "      (s.displayName ?? '').toLowerCase().includes(q);"
+        "old": "  return (s.displayName ?? '').toLowerCase().includes(q) || s.sessionId.toLowerCase().includes(q);",
+        "new": "  return (s.displayName ?? '').toLowerCase().includes(q);"
       }
     ]
   },
   {
-    "id": "MF-content-query-equality",
+    "id": "MF-hits-query-equality",
     "kind": "B",
-    "describes": "accept a content-hit set answering a DIFFERENT query -- stale hits leak across queries",
+    "describes": "accept a hit set answering a DIFFERENT query -- stale hits leak across queries",
     "tests": [],
     "edits": [
       {
         "file": "src/store/selectors.ts",
-        "old": "      contentHits.query === search &&\n",
-        "new": ""
+        "old": "  if (searchHits?.query === serverSearch && searchHits.hitBySessionId",
+        "new": "  if (searchHits?.hitBySessionId"
       }
     ]
   }

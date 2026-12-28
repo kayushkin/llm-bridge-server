@@ -951,32 +951,31 @@ export interface FolderListWire {
   folder_order: string[] | null;
 }
 
-/** One content-search hit exactly as log-store sends it (`store.SearchHit`):
- *  the matching session and how many of its events matched. There is no snippet
- *  on the wire — an earlier version of this file declared one, and a `hits` array
- *  wrapped in an envelope, neither of which the backend has ever sent. */
+/** One hit of `GET /sessions/search` as the server sends it, best first
+ *  (`chatsearch.Hit`). A server from before December 2026 sends only the id and
+ *  the count. */
 export interface SearchHitWire {
   session_id: string;
   match_count: number;
+  title_matched?: boolean;
+  excerpt?: { event_id: number; sent_at: string; text: string };
 }
 
-/** One content-search hit, camelCased. `matchCount` is the only ranking signal the
- *  backend offers, so it is carried rather than dropped. */
+/** One search hit, camelCased. */
 export interface SearchHit {
   sessionId: string;
+  /** How many places hold a word of the search: the name, the goal, each message. */
   matchCount: number;
+  /** The name holds every word searched for. */
+  titleMatched?: boolean;
+  /** The person's message that matched best, cut to the part around the words. */
+  excerpt?: { sentAt: string; text: string };
 }
 
-/** `GET /sessions/search?q=` — the sessions whose materialized transcript text
- *  matches `q`. This is the async augmentation of the instant local name filter:
- *  the client folds `sessionIds` into the search-filter path so a query matches
- *  transcript content, not just the display name.
- *
- *  The server responds with a BARE ARRAY of `SearchHitWire`, not an object. This
- *  type is what `ApiClient.search` returns after mapping that array; it is not the
- *  wire shape. `sessionIds` is ordered by descending `matchCount`. */
+/** The answer of `ApiClient.search`: the hits in the server's order, best first.
+ *  The server answers with a BARE ARRAY of `SearchHitWire`; this type is what the
+ *  client makes of it, not the wire shape. */
 export interface SearchResponse {
-  sessionIds: string[];
   hits: SearchHit[];
   /** The hit cap this response was fetched under — echoed back so a caller can
    *  report the bound it is subject to without re-deriving it from the request. */
@@ -986,4 +985,21 @@ export interface SearchResponse {
    *  that hits were dropped; there is no way to say how many. Callers must read
    *  this as "at least this many, probably more", never as an exact count. */
   truncated: boolean;
+}
+
+/** The answer of `GET /sessions/deep-search`: the sessions whose whole
+ *  transcript, replies and tool output included, holds the text, newest first. */
+export interface DeepSearchWire {
+  hits: SearchHitWire[];
+  complete: boolean;
+  read_back_to?: string;
+}
+
+/** What a deep search found. It reads the log newest first and stops at its time
+ *  limit, so `complete` false means older transcripts were not read. */
+export interface DeepSearchResponse {
+  hits: SearchHit[];
+  complete: boolean;
+  /** The date of the oldest event read; absent when none was. */
+  readBackTo?: string;
 }

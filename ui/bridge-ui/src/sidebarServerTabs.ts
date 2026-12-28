@@ -50,16 +50,17 @@ export function shownServerTab(storedKey: string, thisServerKey: string, connect
   return storedKey === thisServerKey || connectionIds.includes(storedKey) ? storedKey : thisServerKey
 }
 
-/** The axes copied from this server's filter to a connected server's. `machine`
- *  is not one: its values are this server's instance ids, which mean nothing
- *  there. `folder` is not either: folders are each server's own. */
+/** The axes copied from this server's filter to a connected server's, beside the
+ *  words and the dates. `machine`, `project` and `repository` are not among them:
+ *  they are this server's ids and names, which mean nothing there. `folder` is not
+ *  either: folders are each server's own. */
 export const MIRRORED_FILTER_AXES = ['harness', 'status', 'type', 'purpose', 'mode'] as const
 
 /** What to set on a connected server's filter so it matches this server's on
  *  the search and the mirrored axes, or null when it already does. */
 export function mirroredFilterPatch(from: FilterState, to: FilterState): Partial<FilterState> | null {
   const patch: Partial<FilterState> = {}
-  if (from.search !== to.search) patch.search = from.search
+  for (const axis of ['search', 'since', 'until'] as const) if (from[axis] !== to[axis]) patch[axis] = from[axis]
   for (const axis of MIRRORED_FILTER_AXES) {
     const a = from[axis]
     const b = to[axis]

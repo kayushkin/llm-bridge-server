@@ -31,6 +31,7 @@ import { newerSessionStatus, withNewestStatus } from './sessionStatus.js';
 import { budgetHaltFromEvent, type BudgetHalt } from './budgetHalt.js';
 import { DraftStore, defaultDraftStorage, type DraftStorageLike } from './draftStorage.js';
 import { FilterStore, PERSISTED_FILTER_AXES } from './filterStorage.js';
+import { chatSearchQuery } from './chatSearch.js';
 import { defaultWebStorage, type WebStorageLike } from './webStorage.js';
 
 // L1 hot store (decision D2). Zustand vanilla store held in `Map`s for the
@@ -66,6 +67,14 @@ export interface FilterState {
   principal: string[];
   folder: string | null;
   search: string;
+  /** A project's id: only chats filed under it or below it. This and the three
+   *  below are answered by the server's search (`chatSearch.ts`); '' is off. */
+  project: string;
+  /** A repository's id or name: only chats that changed it. */
+  repository: string;
+  /** The first and last day, `YYYY-MM-DD` here, of the chats a person wrote in. */
+  since: string;
+  until: string;
 }
 
 export const EMPTY_FILTER: FilterState = {
@@ -78,6 +87,10 @@ export const EMPTY_FILTER: FilterState = {
   principal: [],
   folder: null,
   search: '',
+  project: '',
+  repository: '',
+  since: '',
+  until: '',
 };
 
 /** Where a new chat is aimed and what it starts configured with.
@@ -123,38 +136,31 @@ export interface PendingSession extends NewSessionOpts {
   clientId: string;
 }
 
-/** Content-search augmentation (C6). The set of session ids whose materialized
- *  transcript text matched `query`, fetched async via `ApiClient.search`. `query`
- *  pins the hits to the filter they were fetched for, so a stale set is never
- *  folded into a newer search. The instant local name match never waits on this.
- *
- *  `query` is always the TRIMMED search string. `filter.search` keeps whatever the
- *  user typed, spaces and all; every comparison against it here and in
- *  `matchesFilter` trims first. They used to be compared raw against a trimmed
- *  `query`, so a query with a leading or trailing space failed the equality check
- *  and its hits were dropped on arrival with no error. */
-export interface ContentHits {
+/** What the server found for the filter, folded into the list when it arrives. The
+ *  instant local name match never waits for it. */
+export interface SearchHits {
+  /** The query string these hits answer (`chatSearchQuery`), so hits for an older
+   *  question are never shown for a newer one. */
   query: string;
-  /** How many events of that session's transcript matched, by session id — the
-   *  whole `SearchHit` list, keyed for lookup rather than reduced to membership.
-   *
-   *  This used to be a bare `Set<string>` of the ids, which threw away the only
-   *  ranking signal the backend offers: `ApiClient.search` sorts the hits by
-   *  descending `match_count` and the store dropped the counts one call later, so
-   *  the sidebar ordered content hits by recency and a session with one incidental
-   *  match outranked the session the query was actually about.
-   *
-   *  A `Map` answers membership with `.has` and size with `.size` exactly as the
-   *  Set did, so nothing that only asked "did this session match?" had to change. */
-  matchCountBySessionId: Map<string, number>;
-  /** How many hits the backend returned for `query` — `matchCountBySessionId.size`,
-   *  kept explicitly because it is a count of what the SERVER found, while the
-   *  number of rows the list can actually paint is bounded by the loaded window and
-   *  is always ≤ this. */
-  hitCount: number;
+  /** The hits by session id, best first: the order is the server's ranking. */
+  hitBySessionId: ReadonlyMap<string, SearchHit>;
   /** True when the backend filled a whole page, so there are more matches it never
    *  sent. See `SearchResponse.truncated` — this is "at least", not a total. */
   truncated: boolean;
+}
+
+/** A search through whole transcripts, which a person starts with a button. Its
+ *  hits join `SearchHits` after the ones already there. */
+export interface DeepSearch {
+  /** The query string the hits belong to, as in `SearchHits`. */
+  query: string;
+  state: 'running' | 'done' | 'failed';
+  /** Done: false when older transcripts were left unread at the time limit. */
+  complete?: boolean;
+  /** Done: the date of the oldest event read. */
+  readBackTo?: string;
+  /** Failed: why. */
+  error?: string;
 }
 
 export interface ChatState {
@@ -225,22 +231,24 @@ export interface ChatState {
   listOrderStampBySession: Map<string, string>;
   activeId: string | null;
   filter: FilterState;
-  /** Content-search hits for the current `filter.search`, or null when none have
-   *  been fetched (or the query changed and the prior set was invalidated). */
-  contentHits: ContentHits | null;
-  /** The TRIMMED query a content search is currently running for — counting its
+  /** What the server found for the current filter, or null when nothing has been
+   *  fetched for it. */
+  searchHits: SearchHits | null;
+  /** The transcript search started for the current filter, or null. */
+  deepSearch: DeepSearch | null;
+  /** The query string a search is currently running for — counting its
    *  debounce wait, because from the user's side the search has already been asked
    *  for — or null when none is running.
    *
-   *  `contentHits === null` is NOT the same fact and cannot stand in for it: hits
+   *  `searchHits === null` is NOT the same fact and cannot stand in for it: hits
    *  are also null before anyone has typed, and they stay null after a search that
    *  failed. Deriving "searching" from them would leave the sidebar saying
    *  "searching…" forever the first time the gateway refuses a query. */
-  contentSearchInFlight: string | null;
-  /** Why the last content search for the live query failed, or null. A failed
-   *  transcript search is not zero matches — the list still shows every local name
+  searchInFlight: string | null;
+  /** Why the last search for the live query failed, or null. A failed
+   *  search is not zero matches — the list still shows every local name
    *  match — so it is reported rather than folded into an empty hit set. */
-  contentSearchError: string | null;
+  searchError: string | null;
   /** The folders the server holds, IN THE ORDER IT KEEPS THEM (`GET /folders`).
    *
    *  Not derived from the loaded sessions. A folder is a row of its own: it exists
@@ -404,25 +412,22 @@ export interface ChatActions {
 
   setFilter(patch: Partial<FilterState>): void;
   openFolder(folder: string): void;
-  /** Record async content-search hits for a query. `query` must be the TRIMMED
-   *  search string; it is compared against the trimmed live filter, so a late or
-   *  stale response can't override a newer search. `truncated` says the backend
-   *  had more matches than it returned.
-   *
-   *  Takes the whole `SearchHit[]`, not just the ids: `match_count` is the only
-   *  ranking signal the search endpoint reports, and the sidebar cannot order
-   *  content-only hits without it. */
-  setContentHits(query: string, hits: SearchHit[], truncated?: boolean): void;
-  /** Record that a content search for the TRIMMED `query` has been asked for. Call
-   *  it when the query is typed, not when the request leaves — the debounce wait is
-   *  part of the wait the user is looking at. `null` means no search is running.
-   *  Clears any previous error. */
-  startContentSearch(query: string | null): void;
-  /** Record that the content search for `query` ended with no hits to fold in:
+  /** Record the server's hits for a query string (`chatSearchQuery`), best first.
+   *  Ignored unless the filter still asks for that query, so a late response can't
+   *  override a newer search. `truncated` says the server had more. */
+  setSearchHits(query: string, hits: SearchHit[], truncated?: boolean): void;
+  /** Record that a search has been asked for. Call it when the filter changes, not
+   *  when the request leaves — the debounce wait is part of the wait the user is
+   *  looking at. `null` means no search is running. Clears any previous error. */
+  startSearch(query: string | null): void;
+  /** Record where the transcript search for `deepSearch.query` stands, and fold in
+   *  what it found. Ignored once the filter asks for something else. */
+  setDeepSearch(deepSearch: DeepSearch, hits?: SearchHit[]): void;
+  /** Record that the search for `query` ended with no hits to fold in:
    *  `error` non-null when it failed, null when it was canceled before firing.
    *  Ignored unless `query` is still the one in flight, so a late failure can never
    *  clear the search that replaced it. */
-  endContentSearch(query: string, error: string | null): void;
+  endSearch(query: string, error: string | null): void;
 
   /** Record unsent composer text and persist it. Setting `''` deletes the persisted
    *  copy — an empty box is the absence of a draft, not a draft that is empty. */
@@ -1237,17 +1242,12 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
 
       setFilter(patch) {
         const filter = { ...get().filter, ...patch };
-        // A changed search query invalidates the prior content-search hits until
-        // the async augmentation returns for the new query (fails safe: local name
-        // matching still runs instantly).
+        // Hits answer one question, so a filter that asks another drops them; local
+        // name matching still runs at once.
         const nextState: Partial<ChatState> = { filter };
-        if (patch.search !== undefined) {
-          const cur = get().contentHits;
-          // Trimmed on both sides: `contentHits.query` is always trimmed, so an
-          // untrimmed compare invalidated a still-valid hit set on every keystroke
-          // that only added whitespace.
-          if (!cur || cur.query !== filter.search.trim()) nextState.contentHits = null;
-        }
+        const query = chatSearchQuery(filter);
+        if (get().searchHits?.query !== query) nextState.searchHits = null;
+        if (get().deepSearch?.query !== query) nextState.deepSearch = null;
         set(nextState);
         // Persist only when the patch actually named a persisted axis. Keying off the
         // PATCH rather than diffing the result is what keeps every keystroke in the
@@ -1262,44 +1262,34 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         set({ filter: { ...get().filter, folder } });
       },
 
-      setContentHits(query, hits, truncated = false) {
-        // Drop a stale response whose query no longer matches the live filter.
-        // `query` is trimmed by the caller, so trim this side too — comparing it
-        // raw dropped the hits for any query the user typed with a stray space.
-        if (get().filter.search.trim() !== query) return;
-        // Keyed by session id, keeping the count. Duplicate ids collapse the same
-        // way the old Set collapsed them; last one wins, which for a sorted list
-        // is the smaller count and is the conservative read.
-        const matchCountBySessionId = new Map<string, number>();
-        for (const h of hits) matchCountBySessionId.set(h.sessionId, h.matchCount);
-        // Hits landing ends the search they were asked for, and clears any failure
-        // recorded for it. Both are unconditional because the drop above has already
-        // established that `query` IS the live query — a second guard on
-        // `contentSearchInFlight` was tried here and proved unreachable.
-        //
-        // Clearing the error is not redundant with `startContentSearch`. A query can
-        // have two requests out at once (a trailing space re-fires it under the same
-        // trimmed query); if the first fails and the second succeeds, this is the only
-        // thing that takes the failure notice back down.
+      setSearchHits(query, hits, truncated = false) {
+        if (chatSearchQuery(get().filter) !== query) return;
+        // Hits landing end the search they were asked for, and clear any failure
+        // recorded for it: a query can have two requests out at once, and if the
+        // first fails and the second succeeds, only this takes the notice down.
         set({
-          contentHits: {
-            query,
-            matchCountBySessionId,
-            hitCount: matchCountBySessionId.size,
-            truncated,
-          },
-          contentSearchInFlight: null,
-          contentSearchError: null,
+          searchHits: { query, hitBySessionId: new Map(hits.map((hit) => [hit.sessionId, hit])), truncated },
+          searchInFlight: null,
+          searchError: null,
         });
       },
 
-      startContentSearch(query) {
-        set({ contentSearchInFlight: query, contentSearchError: null });
+      setDeepSearch(deepSearch, hits = []) {
+        const { filter, searchHits } = get();
+        if (chatSearchQuery(filter) !== deepSearch.query) return;
+        const known = searchHits?.query === deepSearch.query ? searchHits : null;
+        const hitBySessionId = new Map(known?.hitBySessionId);
+        for (const hit of hits) if (!hitBySessionId.has(hit.sessionId)) hitBySessionId.set(hit.sessionId, hit);
+        set({ deepSearch, searchHits: { query: deepSearch.query, hitBySessionId, truncated: known?.truncated ?? false } });
       },
 
-      endContentSearch(query, error) {
-        if (get().contentSearchInFlight !== query) return;
-        set({ contentSearchInFlight: null, contentSearchError: error });
+      startSearch(query) {
+        set({ searchInFlight: query, searchError: null });
+      },
+
+      endSearch(query, error) {
+        if (get().searchInFlight !== query) return;
+        set({ searchInFlight: null, searchError: error });
       },
 
       setDraft(sessionId, text) {
@@ -1421,9 +1411,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       listOrderStampBySession: new Map(),
       activeId: null,
       filter: { ...EMPTY_FILTER, ...persistedFilterAxes },
-      contentHits: null,
-      contentSearchInFlight: null,
-      contentSearchError: null,
+      searchHits: null,
+      deepSearch: null,
+      searchInFlight: null,
+      searchError: null,
       folders: [],
       connState: 'idle',
       listLoading: false,

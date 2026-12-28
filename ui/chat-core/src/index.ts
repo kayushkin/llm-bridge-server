@@ -204,6 +204,8 @@ export type {
   SearchHit,
   SearchHitWire,
   SearchResponse,
+  DeepSearchWire,
+  DeepSearchResponse,
 } from './net/types.js';
 export { HOOK_SOURCE_PERMISSION, HOOK_SOURCE_USER_INPUT } from './net/types.js';
 export {
@@ -242,9 +244,11 @@ export {
   type FilterState,
   type NewSessionOpts,
   type PendingSession,
-  type ContentHits,
+  type SearchHits,
+  type DeepSearch,
   EMPTY_HOOKS,
 } from './store/ChatStore.js';
+export { chatSearchQuery, hasSearchOnlyFilter, SEARCH_ONLY_FILTERS } from './store/chatSearch.js';
 export { pendingSessionConfig } from './store/pendingConfig.js';
 export {
   DraftStore,
@@ -328,7 +332,7 @@ export {
   isSpawnedSession,
   isSubagentSession,
   selectFacets,
-  selectContentSearchReach,
+  selectSearchReach,
   sessionCost,
   sessionOrderStamp,
   contextUsage,
@@ -339,7 +343,7 @@ export {
   type SessionCost,
   type ContextUsage,
   type Facets,
-  type ContentSearchReach,
+  type SearchReach,
   type FolderGroup,
   type TimelineTone,
   type TimelineItem,

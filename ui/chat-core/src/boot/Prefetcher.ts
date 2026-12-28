@@ -53,7 +53,7 @@ function summaryFilterKey(filter: SessionSummaryFilterAxes): string {
 // 3. Older pages come on request — scrolling to the end or the "Load older sessions"
 //    button — always for the filter currently set.
 //
-// 4. A content-search hit whose session is not loaded is fetched by id
+// 4. A search hit whose session is not loaded is fetched by id
 //    (`loadSessionsByIds`), so a hit is shown rather than counted as hidden.
 //
 // This replaced a background loop that paged 20 times at every boot, 2,000 sessions,
@@ -302,7 +302,7 @@ export class Prefetcher {
   }
 
   /** Load the summaries of these sessions that are not already held — the sessions
-   *  a content search matched outside the loaded pages. Measured 2026-08-02, 55–92%
+   *  a search matched outside the loaded pages. Measured 2026-08-02, 55–92%
    *  of a 100-hit search fell outside the window; without this they were counted as
    *  hidden and never shown. One POST lookup by id, merged without touching the
    *  paging cursor. */

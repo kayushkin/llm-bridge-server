@@ -100,6 +100,67 @@
   color: var(--text-dim);
 }
 
+.searchTranscripts {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.searchTranscripts:hover { text-decoration: underline; }
+
+/* The message a result matched by, under its row. */
+.searchHitLine {
+  margin: -2px 10px 0 30px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-dim);
+  font-size: 0.75em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.searchHitProject { margin-right: 6px; color: var(--text); }
+.searchHitDate { margin-right: 6px; font-weight: 600; }
+
+/* The filters only the server answers, in the filters pop-up. */
+.searchFields { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; }
+.searchField { display: flex; align-items: center; gap: 4px; color: var(--text-dim); font-size: 0.8em; }
+.searchField > :first-child { flex: 0 0 6.5em; }
+.searchField select,
+.searchField input {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+/* The earlier chat this one continues, beside its name; the details menu has it too,
+   so a narrow header drops it. */
+.continuesChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  /* Gives way at the name's own rate, and shortens the earlier chat's name. */
+  flex: 0 100 auto;
+  min-width: 0;
+  max-width: 26em;
+  color: var(--text-dim);
+  font-size: 0.75em;
+  white-space: nowrap;
+}
+.continuesChip > * { flex: none; }
+.continuesChip > :global(.ref-chip-wrap) { flex: 0 1 auto; min-width: 0; }
+.continuesChip :global(.ref-chip) { display: flex; align-items: center; min-width: 0; }
+.continuesChip :global(.ref-chip-label) { overflow: hidden; text-overflow: ellipsis; }
+
 /* ---- Filter chip count (chat facet-count enhancement) ---- */
 .chipCount {
   margin-left: 4px;
@@ -2861,6 +2922,7 @@
   .effortBars,
   .usageCompact,
   .headerIdentityRule,
+  .continuesChip,
   .headerIdentity :global(.bc-machine-chip-emoji) { display: none; }
   :global(.bc-header-row).sessionHeaderRow { gap: 6px; }
   .projectPicker .projectPickerToggle { padding: 0 2px; }

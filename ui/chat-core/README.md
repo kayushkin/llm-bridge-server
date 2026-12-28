@@ -32,7 +32,7 @@ L4 SQLite        bridge.db + log-store events.db — source of truth
 ## Modules
 ```
 src/store/   ChatStore (Zustand) + selectors + draftStorage (composer drafts → localStorage)
-             + filterStorage (the six filter axes → localStorage; search/folder deliberately not)
+             + filterStorage (the six filter axes → localStorage; what is searched for and the folder deliberately not)
              + webStorage (the one localStorage probe both of those take)
 src/reduce/  TurnReducer (live tail, Map-indexed) + otelDedup (annotator) + refChips
 src/cache/   SessionCache (IndexedDB via idb) + evict (two LRU bounds: ~50 sessions'

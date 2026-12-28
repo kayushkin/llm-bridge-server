@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createChatStore } from '../src/store/ChatStore.js';
-import { selectContentSearchReach, selectFacets, visibleSessions } from '../src/store/selectors.js';
+import { selectSearchReach, selectFacets, visibleSessions } from '../src/store/selectors.js';
 import type { SessionSummary } from '../src/net/types.js';
 
 // Regression for the blank chat page: bridge-ui mounts a second chat-core store for
 // each connected server, beside this server's own, and the sidebar reads both in one
-// commit. `visibleSessions`, `selectContentSearchReach` and `selectFacets` memoized in
+// commit. `visibleSessions`, `selectSearchReach` and `selectFacets` memoized in
 // one module-level slot, so the two stores' reads evicted each other, every read
 // allocated, and `useSyncExternalStore` saw a new snapshot on every check — React's
 // "Maximum update depth exceeded" on every load of the chat.
@@ -52,16 +52,16 @@ describe('selectors stay stable when two stores are read in turn', () => {
     expect(selectFacets(connectedServer.getState())).toBe(remote);
   });
 
-  it('selectContentSearchReach returns the same answer for each unchanged store', () => {
+  it('selectSearchReach returns the same answer for each unchanged store', () => {
     const [thisServer, connectedServer] = twoStores();
     thisServer.getState().actions.setFilter({ search: 'a' });
-    thisServer.getState().actions.setContentHits('a', [{ sessionId: 'a', matchCount: 1 }]);
+    thisServer.getState().actions.setSearchHits('q=a', [{ sessionId: 'a', matchCount: 1 }]);
     connectedServer.getState().actions.setFilter({ search: 'r' });
-    connectedServer.getState().actions.setContentHits('r', [{ sessionId: 'remote', matchCount: 1 }]);
-    const first = selectContentSearchReach(thisServer.getState());
-    const remote = selectContentSearchReach(connectedServer.getState());
+    connectedServer.getState().actions.setSearchHits('q=r', [{ sessionId: 'remote', matchCount: 1 }]);
+    const first = selectSearchReach(thisServer.getState());
+    const remote = selectSearchReach(connectedServer.getState());
     expect(first).not.toBeNull();
-    expect(selectContentSearchReach(thisServer.getState())).toBe(first);
-    expect(selectContentSearchReach(connectedServer.getState())).toBe(remote);
+    expect(selectSearchReach(thisServer.getState())).toBe(first);
+    expect(selectSearchReach(connectedServer.getState())).toBe(remote);
   });
 });

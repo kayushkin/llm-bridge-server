@@ -13,6 +13,8 @@ import type {
   RecentBundleResponse,
   SearchHit,
   SearchHitWire,
+  DeepSearchResponse,
+  DeepSearchWire,
   SearchResponse,
   SessionConfig,
   SessionAction,
@@ -49,21 +51,23 @@ import { sessionInfoFromWire } from './sessionInfo.js';
 import { summaryFromManaged } from '../sync/sse.js';
 import { HOOK_PHASE_AWAITING, pendingHookFromWire } from '../store/pendingHooks.js';
 
-/** How many content-search hits to ask `GET /sessions/search` for.
- *
- *  This is the cap log-store has always applied (`handleSearch` defaults `limit`
- *  to 100). It used to apply because the client sent no `limit` at all, so the
- *  bound was the server's fallback rather than anyone's choice, and the client
- *  could not tell a complete result from a truncated one. Sending it explicitly
- *  changes no behavior and makes `truncated` answerable.
- *
- *  Raising it is NOT free, and the reason is not the request. Measured on this
- *  host 2026-08-02: a broad query matches thousands of sessions (`the` 11,124,
- *  `noteboard` 8,110, `deploy` 3,635), and of a 100-hit page only 8–45 sessions
- *  are in the loaded sidebar window, so 55–92% of hits already render nothing.
- *  Every extra hit is another row the list cannot paint until summaries can be
- *  fetched by id. Raise this together with that fetch, never before it. */
+/** How many hits a search asks for. A full page is the only sign that the server
+ *  had more, so the bound is sent rather than left to the server's default. */
 export const SEARCH_HIT_LIMIT = 100;
+
+/** How long a deep search may read. Below the minute after which a proxy in front
+ *  of the server gives up on the request. */
+export const DEEP_SEARCH_SECONDS = 45;
+
+/** One hit off the wire; what an older server does not send stays absent. */
+function mapSearchHit(wire: SearchHitWire): SearchHit {
+  return {
+    sessionId: wire.session_id,
+    matchCount: wire.match_count,
+    ...(wire.title_matched ? { titleMatched: true } : {}),
+    ...(wire.excerpt ? { excerpt: { sentAt: wire.excerpt.sent_at, text: wire.excerpt.text } } : {}),
+  };
+}
 
 /** One session record as `GET /sessions/{id}` and `POST /sessions/{id}/handoff` answer it,
  *  mapped key by key: a field the server left out stays absent. */
@@ -602,35 +606,26 @@ export class ApiClient {
     return this.getJSON<MessagesResponse>(`/sessions/${id}/messages/raw?${messagePageQuery(opts)}`);
   }
 
-  /** Full-text content search across session transcripts. Returns the matching
-   *  session ids so the list/filter path can fold content hits in alongside the
-   *  instant local name match. Async augmentation only — the caller must NOT block
-   *  the local name filter on this. Throws loudly on a non-2xx.
-   *
-   *  The endpoint answers with a BARE ARRAY of `{session_id, match_count}`. This
-   *  used to be read as `SearchResponse.sessionIds`, a property a JSON array does
-   *  not have: the result was `undefined`, `new Set(undefined)` produced an empty
-   *  set without throwing, and content search silently matched nothing for every
-   *  query while the display-name filter went on working. Map the real shape here,
-   *  at the wire edge, and fail loudly if it is not the array the backend promises. */
-  async search(q: string, opts?: { limit?: number }): Promise<SearchResponse> {
+  /** `GET /sessions/search`: the chats that match, best first. `query` is the
+   *  query string `chatSearchQuery` builds from the filter. The instant local name
+   *  match must not wait for it. Throws on a non-2xx, and on an answer that is not
+   *  the array the server promises: read as an envelope, it once matched nothing
+   *  for every query without a word. */
+  async search(query: string, opts?: { limit?: number }): Promise<SearchResponse> {
     const limit = opts?.limit ?? SEARCH_HIT_LIMIT;
-    const qs = new URLSearchParams({ q, limit: String(limit) }).toString();
-    const wire = await this.getJSON<SearchHitWire[]>(`/sessions/search?${qs}`);
+    const wire = await this.getJSON<SearchHitWire[]>(`/sessions/search?${query}&limit=${limit}`);
     if (!Array.isArray(wire)) {
-      throw new Error(
-        `GET /sessions/search returned ${typeof wire}, expected an array of {session_id, match_count}`,
-      );
+      throw new Error(`GET /sessions/search returned ${typeof wire}, expected an array of hits`);
     }
-    const hits: SearchHit[] = wire
-      .map((h) => ({ sessionId: h.session_id, matchCount: h.match_count }))
-      .sort((a, b) => b.matchCount - a.matchCount);
-    return {
-      sessionIds: hits.map((h) => h.sessionId),
-      hits,
-      limit,
-      truncated: hits.length >= limit,
-    };
+    return { hits: wire.map(mapSearchHit), limit, truncated: wire.length >= limit };
+  }
+
+  /** `GET /sessions/deep-search`: reads whole transcripts, newest first, for up to
+   *  the time limit. Only ever sent because a person asked for it. */
+  async deepSearch(text: string): Promise<DeepSearchResponse> {
+    const query = new URLSearchParams({ q: text, limit: String(SEARCH_HIT_LIMIT), time_limit_seconds: String(DEEP_SEARCH_SECONDS) });
+    const wire = await this.getJSON<DeepSearchWire>(`/sessions/deep-search?${query}`);
+    return { hits: wire.hits.map(mapSearchHit), complete: wire.complete, readBackTo: wire.read_back_to };
   }
 
   /** Full per-session detail (`GET /sessions/{id}`) — the canonical ManagedSession,

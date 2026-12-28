@@ -12,6 +12,7 @@ import {
   useLoadedSessionsById,
   isRunningState,
   ARCHIVE_FOLDER,
+  SEARCH_ONLY_FILTERS,
   useSessionPrincipals,
 } from '@kayushkin/chat-core'
 import type { SessionSummary } from '@kayushkin/chat-core'
@@ -66,9 +67,11 @@ import {
   proposedFilingBySession,
   sessionFilingGuesses,
   sessionFilingProposal,
+  sessionFilings,
   type SessionFilingProposal,
 } from '../../projects'
 import { SessionFilingGuessLine, SessionFilingProposalLine } from './SessionFilingProposal'
+import { SearchFilterFields, SearchHitLine, SearchNotes } from './SidebarSearch'
 import { SessionQuestionMarker } from './QuestionMarkers'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 import {
@@ -265,7 +268,7 @@ export default function Sidebar({
   // `select` as any row; the pinned row and the conductor dock both open it.
   const homeSession = useHomeSession(select)
   const prefetch = usePrefetch()
-  const { filter, set, contentSearchReach, searching, searchError } = useFilters()
+  const { filter, set, searchActive, searchReach, hitBySessionId, searching, searchError, searchTranscripts, deepSearch } = useFilters()
   const { newSession, archive, unarchive, rename, error: actionError } = useSessionActions()
   const {
     folders,
@@ -398,13 +401,14 @@ export default function Sidebar({
     setHideSubagentsState(next)
   }, [hideSubagents])
   // The home session is the pinned row, so the list leaves it out. A search lists it
-  // again: what was searched for has to be among the results. Null while no pinned
-  // row stands for a session, and nothing is left out then.
-  const searchActive = filter.search.trim() !== ''
+  // again, and the archived chats too: what was searched for has to be among the
+  // results. Null while no pinned row stands for a session, and nothing is left out
+  // then.
+  const leaveOutArchived = hideArchived && !searchActive
   const sessionDrawnOnlyAsPinnedRow = searchActive ? null : homeSession.sessionId
   const groups = useMemo(
-    () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }, sessionDrawnOnlyAsPinnedRow),
-    [hideArchived, hideSubagents, sessionDrawnOnlyAsPinnedRow, allGroups],
+    () => sidebarSessionGroups(allGroups, { hideArchived: leaveOutArchived, hideSubagents }, sessionDrawnOnlyAsPinnedRow),
+    [leaveOutArchived, hideSubagents, sessionDrawnOnlyAsPinnedRow, allGroups],
   )
 
   // Grouping by project. The toggle and each project group's collapse are read back
@@ -443,11 +447,11 @@ export default function Sidebar({
     others.delete(activeId)
     return others
   }, [projectStore.sessionIdsWithNothingToFile, activeId])
-  // Null when the list is grouped by folder. Until project-store has answered — or
+  // Null when the list is grouped by folder, or by nothing while it shows results. Until project-store has answered — or
   // when it failed, which the sidebar says in words below the toggle — the list keeps
   // its folders rather than showing every session as "Not filed".
   const projectGroups = useMemo(() => {
-    if (!groupByProject || !projectStore.enabled || !projectStore.loaded || projectStore.error) return null
+    if (searchActive || !groupByProject || !projectStore.enabled || !projectStore.loaded || projectStore.error) return null
     return groupSessionsByProject(
       groups.flatMap((g) => g.sessions),
       projectStore.sessionLinks,
@@ -456,7 +460,12 @@ export default function Sidebar({
       orderStampOf,
       (sessionId) => loadedSessionsById.get(sessionId),
     )
-  }, [sessionIdsToPutAway, groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf, loadedSessionsById])
+  }, [searchActive, sessionIdsToPutAway, groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf, loadedSessionsById])
+  // Where each chat is filed, by name, for the line under a result.
+  const projectNameBySession = useMemo(() => {
+    const names = new Map(projectStore.projects.map((p) => [p.id, p.name]))
+    return new Map([...sessionFilings(projectStore.sessionLinks)].map(([sessionId, links]) => [sessionId, names.get(links[0]?.project_id ?? '')]))
+  }, [projectStore.projects, projectStore.sessionLinks])
 
   // What the session filer left open, drawn as a line under the chat's row
   // (`SessionFilingProposal.tsx`): in "Not filed", the chats no project covers, with a
@@ -716,7 +725,8 @@ export default function Sidebar({
     // unrelated re-renders them, which is indistinguishable from the bug being unfixed.
   }, [facets, filter, machineDisplay, harnessMap, sessionPrincipals.data])
 
-  const activeFilterCount = AXES.reduce((n, a) => n + filter[a].length, 0)
+  const activeFilterCount =
+    AXES.reduce((n, a) => n + filter[a].length, 0) + SEARCH_ONLY_FILTERS.filter((axis) => filter[axis] !== '').length
   // The Filters badge also counts "hide archived" and "hide sub-agents", which hide
   // rows like a chip does. `activeFilterCount` stays chips only: "show all" clears
   // exactly those.
@@ -729,10 +739,12 @@ export default function Sidebar({
   // Apply the same rules to the merged list and each server's tab count.
   const connectedSessionsShown = useCallback(
     (report: ConnectedServerListReport | undefined): SessionSummary[] => {
-      if (!report) return []
-      return report.sessions.filter(session => showSessionInSidebar(session, { hideArchived, hideSubagents }))
+      // Projects and repositories are this server's, so with either picked a
+      // connected server has no result to show.
+      if (!report || filter.project || filter.repository) return []
+      return report.sessions.filter(session => showSessionInSidebar(session, { hideArchived: leaveOutArchived, hideSubagents }))
     },
-    [hideArchived, hideSubagents],
+    [filter.project, filter.repository, leaveOutArchived, hideSubagents],
   )
   const serverTabs = useMemo<ServerTab[]>(() => [
     {
@@ -752,7 +764,8 @@ export default function Sidebar({
     }),
   ], [thisServerName, thisServerNameError, visibleSessionCount, connectedServerListings, connectedReports, connectedSessionsShown])
   // The one list: this server's visible sessions and every connected server's,
-  // newest first. Null while the tabs, or no connected server, are what is shown.
+  // newest first; the results of a search keep each server's own order, best first,
+  // this server's before the others'. Null while the tabs, or no connected server, are what is shown.
   const mergedEntries = useMemo<MergedSessionEntry[] | null>(() => {
     if (!mergedListOn) return null
     const entries: MergedSessionEntry[] = groups.flatMap((g) => g.sessions.map((session) => ({ server: 'this' as const, session })))
@@ -761,8 +774,8 @@ export default function Sidebar({
         entries.push({ server: 'connected', connectionId: server.connectionId, serverLabel: server.label, session })
       }
     }
-    return mergeSessionsNewestFirst(entries)
-  }, [mergedListOn, groups, connectedServerListings, connectedReports, connectedSessionsShown])
+    return searchActive ? entries : mergeSessionsNewestFirst(entries)
+  }, [mergedListOn, searchActive, groups, connectedServerListings, connectedReports, connectedSessionsShown])
   const shownConnectedReport = shownConnectedServer ? connectedReports.get(shownConnectedServer.connectionId) : undefined
   // How many rows the view on screen lists: this server's, a connected server's tab,
   // or the one list of every server.
@@ -773,7 +786,8 @@ export default function Sidebar({
       : visibleSessionCount
   // Paging. In the one list the button pages every server that has more.
   const mergedReports = mergedListOn ? [...connectedReports.values()] : []
-  const listHasOlderSessions = moreSessions || mergedReports.some((r) => r.moreSessions)
+  // A search asks for its results by itself, so there is no older page of them.
+  const listHasOlderSessions = !searchActive && (moreSessions || mergedReports.some((r) => r.moreSessions))
   const listLoadingOlderSessions = loadingOlderSessions || mergedReports.some((r) => r.loadingOlderSessions)
   const loadOlderSessionsShown = () => {
     if (moreSessions) loadOlderSessions()
@@ -783,7 +797,7 @@ export default function Sidebar({
   // filter on, nothing has arrived; with one on, everything is filtered out. So the
   // "Connecting…" empty state is gated on it — saying "connecting" over a filter that
   // simply matches nothing would blame the network for the user's own filter.
-  const anyFilterActive = activeFilterCount > 0 || filter.search.trim() !== ''
+  const anyFilterActive = activeFilterCount > 0 || searchActive
 
   // What each visible session spawned.
   //
@@ -1062,6 +1076,8 @@ export default function Sidebar({
           onDismissQuestion={closeQuestionPanel}
         />,
       )
+      const hit = hitBySessionId?.get(s.sessionId)
+      if (hit) out.push(<SearchHitLine key={`${keyPrefix}${s.sessionId}:hit`} hit={hit} projectName={projectNameBySession.get(s.sessionId)} />)
       // What the filer left open about this chat, as a line of its own under the row: a
       // row is one grid line of four columns, and buttons do not nest.
       const asksAboutFiling = projectGroupKey !== null && s.folderName !== ARCHIVE_FOLDER
@@ -1095,14 +1111,15 @@ export default function Sidebar({
       }
     }
 
-    // The one list of every server: a heading per local day, this server's rows as
-    // they always are, and a connected server's rows tagged with its name.
+    // The one list of every server: a heading per local day (none over the results of
+    // a search, which are not in the order of days), this server's rows as they always
+    // are, and a connected server's rows tagged with its name.
     if (mergedEntries) {
       const now = new Date()
       let day: string | null = null
       for (const entry of mergedEntries) {
         const heading = sessionDayHeading(entry.session.updatedAt, now)
-        if (heading !== day) {
+        if (heading !== day && !searchActive) {
           day = heading
           out.push(
             <div key={`d:${heading}`} className="bc-session-day-heading">
@@ -1126,6 +1143,11 @@ export default function Sidebar({
           />,
         )
       }
+      return out
+    }
+
+    if (searchActive) {
+      for (const g of groups) for (const s of g.sessions) pushSessionRows(s, 's:')
       return out
     }
 
@@ -1176,15 +1198,6 @@ export default function Sidebar({
 
     for (const g of groups) {
       const sessions = g.sessions
-      // chat-core now emits a group for every folder the SERVER holds, including ones
-      // holding nothing — an empty folder is a real row and the sidebar has to be able
-      // to draw it (and, once the context-menu child lands, file into it). The one case
-      // it is only noise is an active transcript search, where the user is reading hits
-      // and a stack of zero-count headers pushes them off screen. Chip filters keep
-      // their empty headers, which is what bridge-ui does. Whether a search should
-      // flatten the grouping ENTIRELY, as bridge-ui's does, is a product call and it
-      // belongs to the search-ranking todo (`31314d6d`), not here.
-      if (sessions.length === 0 && searchActive) continue
       // The collapse key is the real folder name — '' for the unfoldered bucket — while
       // 'active' is only its label. Keying by the label would make a server folder
       // actually named "active" collapse the unfoldered sessions along with it.
@@ -1262,6 +1275,8 @@ export default function Sidebar({
     filingGuessBySession,
     projectTreeRows,
     decideSessionFiling,
+    hitBySessionId,
+    projectNameBySession,
   ])
 
   // The session the open menu points at, resolved from the loaded window so the menu
@@ -1440,12 +1455,11 @@ export default function Sidebar({
           value={filter.search}
           onChange={(e) => set({ search: e.target.value })}
           placeholder="Search…"
-          {...tooltip("Search session names and transcripts")}
-          aria-label="Search session names and transcripts"
+          {...tooltip('Finds chats by name, goal and what you wrote in them, best match first')}
+          aria-label="Search chats by name, goal and message"
         />
-        {/* "results" is the number of rows on screen. That is deliberately NOT the
-            "transcript matches" the shortfall line below counts: this one includes name
-            matches and is cut down by the filter chips, that one is what the server
+        {/* "results" is the number of rows on screen, not the matches the notes below
+            count: this one is cut down by the filter chips, that one is what the server
             found. */}
         {searchActive && (
           <span className="bc-session-search-status" role="status">
@@ -1532,7 +1546,7 @@ export default function Sidebar({
                 className={`bc-inst-chip bc-class-chip ${hideArchived ? 'bc-inst-chip-active' : ''}`}
                 onClick={toggleHideArchived}
                 aria-pressed={hideArchived}
-                {...tooltip('Leave archived sessions out of the list, and archived sub-agents out from under their parent')}
+                {...tooltip('Leave archived sessions out of the list, and archived sub-agents out from under their parent. A search still finds them')}
               >
                 <span className="bc-class-chip-name">hide archived</span>
               </button>
@@ -1564,16 +1578,17 @@ export default function Sidebar({
                 />
               ) : null
             })}
+            <SearchFilterFields filter={filter} set={set} projectTreeRows={projectTreeRows} />
             {/* The chips are counted over this server's sessions. The machine chips name
                 this server's instances, so they filter this server's list only. */}
             {showServerChoice && (
-              <div className="bc-filter-popover-note">Counts are this server’s. Machine applies to this server only.</div>
+              <div className="bc-filter-popover-note">Counts are this server’s. Machine, project and repo are too, and so filter only its list.</div>
             )}
             {activeFilterCount > 0 && (
               <button
                 className="bc-inst-filter-clear"
                 onClick={() =>
-                  set({ harness: [], status: [], type: [], purpose: [], mode: [], machine: [], principal: [] })
+                  set({ harness: [], status: [], type: [], purpose: [], mode: [], machine: [], principal: [], project: '', repository: '', since: '', until: '' })
                 }
               >
                 show all
@@ -1583,28 +1598,16 @@ export default function Sidebar({
         )}
       </div>
 
-      {/* A transcript search that failed is not a transcript search that found
-          nothing: the rows on screen are the local name matches only, and every
-          content-only match is missing. */}
-      {searchActive && searchError && (
-        <div className={styles.searchReach} role="status">
-          Transcript search failed ({searchError}) — showing name matches only.
-        </div>
-      )}
-
-      {/* Content search matches transcripts server-side, but the list can only paint
-          sessions it has loaded, so hits for sessions outside the window render
-          nothing. Measured on this box: for a 100-hit page, 55–92% of hits fall
-          outside it. Without this line the shortfall is completely invisible. */}
-      {contentSearchReach && contentSearchReach.hiddenHitCount > 0 && !shownConnectedServer && (
-        <div className={styles.searchReach} role="status">
-          {contentSearchReach.shownHitCount} of {contentSearchReach.truncated ? 'at least ' : ''}
-          {contentSearchReach.hitCount} transcript {contentSearchReach.hitCount === 1 ? 'match' : 'matches'} shown
-          {showServerChoice ? ` on ${thisServerLabel(thisServerName)}` : ''}
-          {/* "may", not "will". Paging is not guaranteed to reach a hidden hit: the
-              search index also holds transcripts whose session row is gone. */}
-          {moreSessions ? ' — loading older sessions may surface more.' : '.'}
-        </div>
+      {searchActive && !shownConnectedServer && (
+        <SearchNotes
+          filter={filter}
+          searching={searching}
+          searchError={searchError}
+          reach={searchReach}
+          deepSearch={deepSearch}
+          searchTranscripts={searchTranscripts}
+          thisServerName={showServerChoice ? thisServerLabel(thisServerName) : null}
+        />
       )}
 
       {/* One feed per readable connected server, mounted whichever view is on: it

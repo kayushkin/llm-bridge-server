@@ -52,9 +52,12 @@ describe('shownServerTab', () => {
 })
 
 describe('mirroredFilterPatch', () => {
-  it('copies the search and the shared axes, never machine or folder', () => {
-    const from = { ...EMPTY_FILTER, search: 'deploy', status: ['running'], machine: ['instance_1'], folder: 'x' }
-    expect(mirroredFilterPatch(from, EMPTY_FILTER)).toEqual({ search: 'deploy', status: ['running'] })
+  it('copies the search, its days and the shared axes, never this server’s own ids and names', () => {
+    const from = {
+      ...EMPTY_FILTER, search: 'deploy', since: '2026-06-01', until: '2026-06-02', status: ['running'],
+      machine: ['instance_1'], folder: 'x', project: 'project_000004', repository: 'kiln-firmware',
+    }
+    expect(mirroredFilterPatch(from, EMPTY_FILTER)).toEqual({ search: 'deploy', since: '2026-06-01', until: '2026-06-02', status: ['running'] })
   })
   it('is null when the two already agree', () => {
     const from = { ...EMPTY_FILTER, search: 'a', harness: ['claude_code'] }

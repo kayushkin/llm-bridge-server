@@ -67,13 +67,16 @@ entries; the newest turn always comes whole. `model.precedingEntryEventId` is th
 before the page: held history that stops short of it has turns missing in between, and
 `mergeMaterializedPage` drops it (scrolling up loads it again).
 
-### `GET /sessions/search?q=<text>`
-Full-text content search across session transcripts. → `SearchResponse`
-`{ sessionIds: string[], hits?: { sessionId, snippet? }[] }` — the ids whose materialized
-transcript text matched `q`. The client folds `sessionIds` into the search-filter path
-(C6) so a query matches transcript content, not just the display name. This is an ASYNC
-AUGMENTATION of the instant local name filter — the client never blocks name-matching on
-it, and a response for a superseded query is dropped (the hit set is pinned to its query).
+### `GET /sessions/search?q=&since=&until=&project=&repo=&machine=&harness=&every_session=&limit=`
+The chats whose name, goal or messages from the person hold the words, answered from an index.
+→ a bare array, best first: `{ session_id, display_name, match_count, title_matched?, excerpt?:
+{ event_id, sent_at, text } }`. Every filter works without words too. The client keeps the
+server's order. This is an ASYNC AUGMENTATION of the instant local name filter: the client never
+blocks name-matching on it, and drops an answer for a query it no longer shows.
+
+### `GET /sessions/deep-search?q=<text>&time_limit_seconds=&since=&until=`
+Reads every event of every session, newest first, until the time is up. → `{ hits: [{ session_id,
+match_count }], complete, read_back_to }`. Sent only when the person asks for it.
 
 ### `POST /sessions/{id}/files?filename=<name>` — body the bytes, `Content-Type` their type
 Shares a file into the session; answers the `SessionFile`, and the stream gets a

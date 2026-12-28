@@ -214,6 +214,8 @@
   min-width: 0;
 }
 .bc-session-item:hover { background: rgba(99, 102, 241, 0.08); }
+/* The line under a search result: the message that matched. */
+.bc-session-search-hit { padding-bottom: 6px; }
 .bc-session-item-selected { background: rgba(99, 102, 241, 0.22); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .bc-session-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

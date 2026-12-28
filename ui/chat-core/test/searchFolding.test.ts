@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createChatStore } from '../src/store/ChatStore.js';
-import { selectContentSearchReach, visibleSessions, visibleCount } from '../src/store/selectors.js';
+import { selectSearchReach, visibleSessions, visibleCount } from '../src/store/selectors.js';
 import type { SearchHit, SessionSummary } from '../src/net/types.js';
 
 function summary(over: Partial<SessionSummary> & Pick<SessionSummary, 'sessionId'>): SessionSummary {
@@ -56,7 +56,7 @@ describe('content-search folding (C6)', () => {
     expect(visibleCount(store.getState())).toBe(0);
 
     // The async content search says b + c mention it in their transcripts.
-    store.getState().actions.setContentHits('kubernetes', hitsOf('b', 'c'));
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('b', 'c'));
     expect(ids(store)).toEqual(['b', 'c']);
   });
 
@@ -64,7 +64,7 @@ describe('content-search folding (C6)', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a', displayName: 'Alpha' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('docker', hitsOf('a')); // query mismatch → ignored
+    store.getState().actions.setSearchHits('q=docker', hitsOf('a')); // query mismatch → ignored
     expect(visibleCount(store.getState())).toBe(0);
   });
 
@@ -72,14 +72,14 @@ describe('content-search folding (C6)', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'b', displayName: 'Beta' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('kubernetes', hitsOf('b'));
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('b'));
     expect(ids(store)).toEqual(['b']);
     // Change the query — the stale 'kubernetes' hits must not leak into 'docker'.
     store.getState().actions.setFilter({ search: 'docker' });
     expect(visibleCount(store.getState())).toBe(0);
   });
 
-  // The comparison between `filter.search` (raw, as typed) and `contentHits.query`
+  // The comparison between `filter.search` (raw, as typed) and `searchHits.query`
   // (trimmed by the caller) used to be made without trimming, so every hit for a
   // query with a stray space was discarded on arrival and search silently matched
   // nothing. A trailing space is one keystroke away in normal typing.
@@ -90,7 +90,7 @@ describe('content-search folding (C6)', () => {
       summary({ sessionId: 'b', displayName: 'Beta' }),
     ]);
     store.getState().actions.setFilter({ search: '  kubernetes  ' });
-    store.getState().actions.setContentHits('kubernetes', hitsOf('b'));
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('b'));
     expect(ids(store)).toEqual(['b']);
   });
 
@@ -102,18 +102,18 @@ describe('content-search folding (C6)', () => {
   });
 });
 
-describe('content-search reach — the shortfall must be reportable', () => {
+describe('search reach — the shortfall must be reportable', () => {
   it('is null when no content search is active', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a' })]);
-    expect(selectContentSearchReach(store.getState())).toBeNull();
+    expect(selectSearchReach(store.getState())).toBeNull();
   });
 
   it('is null while the hits for the live query have not landed', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    expect(selectContentSearchReach(store.getState())).toBeNull();
+    expect(selectSearchReach(store.getState())).toBeNull();
   });
 
   it('counts hits the loaded window cannot paint as hidden', () => {
@@ -121,8 +121,8 @@ describe('content-search reach — the shortfall must be reportable', () => {
     // Only `b` is loaded; the backend matched three sessions.
     store.getState().actions.setSessions([summary({ sessionId: 'b', displayName: 'Beta' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('kubernetes', hitsOf('b', 'offscreen1', 'offscreen2'));
-    const reach = selectContentSearchReach(store.getState());
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('b', 'offscreen1', 'offscreen2'));
+    const reach = selectSearchReach(store.getState());
     expect(reach).not.toBeNull();
     expect(reach!.hitCount).toBe(3);
     expect(reach!.shownHitCount).toBe(1);
@@ -137,8 +137,8 @@ describe('content-search reach — the shortfall must be reportable', () => {
       summary({ sessionId: 'b', displayName: 'Beta' }),
     ]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('kubernetes', hitsOf('a', 'b'));
-    const reach = selectContentSearchReach(store.getState());
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('a', 'b'));
+    const reach = selectSearchReach(store.getState());
     expect(reach!.hitCount).toBe(2);
     expect(reach!.shownHitCount).toBe(2);
     expect(reach!.hiddenHitCount).toBe(0);
@@ -150,12 +150,12 @@ describe('content-search reach — the shortfall must be reportable', () => {
   it('counts a loaded hit removed by another filter axis as hidden', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([
-      summary({ sessionId: 'a', displayName: 'Alpha', harness: 'claudecode' }),
-      summary({ sessionId: 'b', displayName: 'Beta', harness: 'codex' }),
+      summary({ sessionId: 'a', displayName: 'Alpha', state: 'idle' }),
+      summary({ sessionId: 'b', displayName: 'Beta', state: 'running' }),
     ]);
-    store.getState().actions.setFilter({ search: 'kubernetes', harness: ['claudecode'] });
-    store.getState().actions.setContentHits('kubernetes', hitsOf('a', 'b'));
-    const reach = selectContentSearchReach(store.getState());
+    store.getState().actions.setFilter({ search: 'kubernetes', status: ['idle'] });
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('a', 'b'));
+    const reach = selectSearchReach(store.getState());
     expect(reach!.hitCount).toBe(2);
     expect(reach!.shownHitCount).toBe(1);
     expect(reach!.hiddenHitCount).toBe(1);
@@ -165,31 +165,31 @@ describe('content-search reach — the shortfall must be reportable', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a', displayName: 'Alpha' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.setContentHits('kubernetes', hitsOf('a'), true);
-    expect(selectContentSearchReach(store.getState())!.truncated).toBe(true);
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('a'), true);
+    expect(selectSearchReach(store.getState())!.truncated).toBe(true);
   });
 });
 
 // The in-flight marker is deliberately its own state and not derived from
-// `contentHits === null`. Hits are null in three different situations — before
+// `searchHits === null`. Hits are null in three different situations — before
 // anyone typed, while a search is out, and after one failed — and only one of them
 // means "searching". Every case below pins one of the three.
-describe('content-search in-flight state', () => {
+describe('search in-flight state', () => {
   it('is idle before anything is typed', () => {
     const store = createChatStore();
-    expect(store.getState().contentSearchInFlight).toBeNull();
-    expect(store.getState().contentSearchError).toBeNull();
+    expect(store.getState().searchInFlight).toBeNull();
+    expect(store.getState().searchError).toBeNull();
   });
 
   it('reports the query it is running for, and stops when its hits land', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.startContentSearch('kubernetes');
-    expect(store.getState().contentSearchInFlight).toBe('kubernetes');
+    store.getState().actions.startSearch('q=kubernetes');
+    expect(store.getState().searchInFlight).toBe('q=kubernetes');
 
-    store.getState().actions.setContentHits('kubernetes', hitsOf('a'));
-    expect(store.getState().contentSearchInFlight).toBeNull();
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('a'));
+    expect(store.getState().searchInFlight).toBeNull();
   });
 
   it('keeps the newer search running when an older one lands late', () => {
@@ -197,73 +197,73 @@ describe('content-search in-flight state', () => {
     store.getState().actions.setSessions([summary({ sessionId: 'a' })]);
     // 'kube' goes out, then the user finishes typing and 'kubernetes' goes out.
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.startContentSearch('kube');
-    store.getState().actions.startContentSearch('kubernetes');
+    store.getState().actions.startSearch('q=kube');
+    store.getState().actions.startSearch('q=kubernetes');
     // Now 'kube' answers. Its hits are dropped (query mismatch) and — the point of
     // this case — it must not report the live search as finished either.
-    store.getState().actions.setContentHits('kube', hitsOf('a'));
-    expect(store.getState().contentSearchInFlight).toBe('kubernetes');
+    store.getState().actions.setSearchHits('q=kube', hitsOf('a'));
+    expect(store.getState().searchInFlight).toBe('q=kubernetes');
   });
 
   it('keeps the newer search running when an older one FAILS late', () => {
     const store = createChatStore();
-    store.getState().actions.startContentSearch('kube');
-    store.getState().actions.startContentSearch('kubernetes');
-    store.getState().actions.endContentSearch('kube', 'search failed: 502');
-    expect(store.getState().contentSearchInFlight).toBe('kubernetes');
-    expect(store.getState().contentSearchError).toBeNull();
+    store.getState().actions.startSearch('q=kube');
+    store.getState().actions.startSearch('q=kubernetes');
+    store.getState().actions.endSearch('q=kube', 'search failed: 502');
+    expect(store.getState().searchInFlight).toBe('q=kubernetes');
+    expect(store.getState().searchError).toBeNull();
   });
 
   it('stops searching and records why when the search fails', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a', displayName: 'Alpha' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.startContentSearch('kubernetes');
-    store.getState().actions.endContentSearch('kubernetes', 'search failed: 502');
+    store.getState().actions.startSearch('q=kubernetes');
+    store.getState().actions.endSearch('q=kubernetes', 'search failed: 502');
 
-    expect(store.getState().contentSearchInFlight).toBeNull();
-    expect(store.getState().contentSearchError).toBe('search failed: 502');
+    expect(store.getState().searchInFlight).toBeNull();
+    expect(store.getState().searchError).toBe('search failed: 502');
     // A failed transcript search must NOT masquerade as an empty one: hits stay
     // null rather than becoming an empty set, so nothing claims the server looked
     // and found nothing.
-    expect(store.getState().contentHits).toBeNull();
-    expect(selectContentSearchReach(store.getState())).toBeNull();
+    expect(store.getState().searchHits).toBeNull();
+    expect(selectSearchReach(store.getState())).toBeNull();
   });
 
   it('cancels without an error when a scheduled search never fires', () => {
     const store = createChatStore();
-    store.getState().actions.startContentSearch('kubernetes');
-    store.getState().actions.endContentSearch('kubernetes', null);
-    expect(store.getState().contentSearchInFlight).toBeNull();
-    expect(store.getState().contentSearchError).toBeNull();
+    store.getState().actions.startSearch('q=kubernetes');
+    store.getState().actions.endSearch('q=kubernetes', null);
+    expect(store.getState().searchInFlight).toBeNull();
+    expect(store.getState().searchError).toBeNull();
   });
 
   it('clears a previous failure when the next search starts', () => {
     const store = createChatStore();
-    store.getState().actions.startContentSearch('kube');
-    store.getState().actions.endContentSearch('kube', 'search failed: 502');
-    expect(store.getState().contentSearchError).toBe('search failed: 502');
+    store.getState().actions.startSearch('q=kube');
+    store.getState().actions.endSearch('q=kube', 'search failed: 502');
+    expect(store.getState().searchError).toBe('search failed: 502');
 
-    store.getState().actions.startContentSearch('kubernetes');
-    expect(store.getState().contentSearchError).toBeNull();
+    store.getState().actions.startSearch('q=kubernetes');
+    expect(store.getState().searchError).toBeNull();
   });
 
-  // The narrow race `startContentSearch` does NOT cover, found by a sabotage round
+  // The narrow race `startSearch` does NOT cover, found by a sabotage round
   // that came back green: one query can have two requests out at once, because a
   // trailing space re-fires it under the same trimmed query. If the first answer is
-  // a failure and the second is hits, only `setContentHits` can take the failure
+  // a failure and the second is hits, only `setSearchHits` can take the failure
   // notice back down — otherwise the sidebar shows results and "search failed" at
   // the same time.
   it('takes the failure notice down when a second request for the SAME query succeeds', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    // Two requests for 'kubernetes' are out; only one startContentSearch precedes
+    // Two requests for 'kubernetes' are out; only one startSearch precedes
     // both answers, so nothing re-clears the error between them.
-    store.getState().actions.startContentSearch('kubernetes');
-    store.getState().actions.endContentSearch('kubernetes', 'search failed: 502');
-    store.getState().actions.setContentHits('kubernetes', hitsOf('a'));
-    expect(store.getState().contentSearchError).toBeNull();
+    store.getState().actions.startSearch('q=kubernetes');
+    store.getState().actions.endSearch('q=kubernetes', 'search failed: 502');
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('a'));
+    expect(store.getState().searchError).toBeNull();
     expect(ids(store)).toEqual(['a']);
   });
 
@@ -271,12 +271,43 @@ describe('content-search in-flight state', () => {
     const store = createChatStore();
     store.getState().actions.setSessions([summary({ sessionId: 'a' })]);
     store.getState().actions.setFilter({ search: 'kubernetes' });
-    store.getState().actions.startContentSearch('kubernetes');
-    store.getState().actions.endContentSearch('kubernetes', 'search failed: 502');
+    store.getState().actions.startSearch('q=kubernetes');
+    store.getState().actions.endSearch('q=kubernetes', 'search failed: 502');
     // A retry for the same query answers.
-    store.getState().actions.startContentSearch('kubernetes');
-    store.getState().actions.setContentHits('kubernetes', hitsOf('a'));
-    expect(store.getState().contentSearchError).toBeNull();
-    expect(store.getState().contentSearchInFlight).toBeNull();
+    store.getState().actions.startSearch('q=kubernetes');
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('a'));
+    expect(store.getState().searchError).toBeNull();
+    expect(store.getState().searchInFlight).toBeNull();
+  });
+});
+
+// A transcript search is started by hand and answers late, so its hits join the ones
+// the index already found, behind them, and only while the same thing is searched for.
+describe('transcript search', () => {
+  const searching = () => {
+    const store = createChatStore();
+    store.getState().actions.setSessions(['a', 'b', 'c'].map((sessionId) => summary({ sessionId, displayName: sessionId.toUpperCase() })));
+    store.getState().actions.setFilter({ search: 'kubernetes' });
+    store.getState().actions.setSearchHits('q=kubernetes', hitsOf('b'));
+    store.getState().actions.setDeepSearch({ query: 'q=kubernetes', state: 'running' });
+    return store;
+  };
+  const shown = (store: ReturnType<typeof createChatStore>) => visibleSessions(store.getState()).flatMap((g) => g.sessions.map((s) => s.sessionId));
+
+  it('adds what it finds after the hits already there', () => {
+    const store = searching();
+    expect(shown(store)).toEqual(['b']);
+    store.getState().actions.setDeepSearch({ query: 'q=kubernetes', state: 'done', complete: false, readBackTo: '2026-06-01T00:00:00Z' }, hitsOf('c', 'b', 'a'));
+    expect(shown(store)).toEqual(['b', 'c', 'a']);
+    expect(store.getState().deepSearch).toEqual({ query: 'q=kubernetes', state: 'done', complete: false, readBackTo: '2026-06-01T00:00:00Z' });
+  });
+
+  it('is dropped, with its answer, when something else is searched for', () => {
+    const store = searching();
+    store.getState().actions.setFilter({ search: 'docker' });
+    expect(store.getState().deepSearch).toBeNull();
+    store.getState().actions.setDeepSearch({ query: 'q=kubernetes', state: 'done', complete: true }, hitsOf('a'));
+    expect(store.getState().deepSearch).toBeNull();
+    expect(shown(store)).toEqual([]);
   });
 });
