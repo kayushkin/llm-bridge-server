@@ -22,6 +22,7 @@ type Server struct {
 	store        *store.Store
 	mux          *http.ServeMux
 	materializer *turnMaterializer
+	pictureSizes PictureSizesReader
 }
 
 // New builds the server over s.

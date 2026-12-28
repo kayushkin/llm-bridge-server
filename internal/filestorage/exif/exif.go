@@ -1,4 +1,6 @@
-package possessions
+// Package exif reads the few facts this server uses from a JPEG's EXIF block,
+// and turns a picture the way that block says it stands.
+package exif
 
 import (
 	"bytes"
@@ -10,9 +12,9 @@ import (
 	"time"
 )
 
-// ExifFacts are the few things possession-store reads from a JPEG's EXIF
-// block: when the camera took it, where, and which way up it is.
-type ExifFacts struct {
+// Facts are what is read from a JPEG's EXIF block: when the camera took it,
+// where, and which way up it is.
+type Facts struct {
 	TakenLocal  string // "2006:01:02 15:04:05" as the camera wrote it, no zone; "" when absent
 	TakenOffset string // "+08:00" from OffsetTimeOriginal; "" when absent
 	Orientation int    // 1 to 8; 1 when absent
@@ -22,7 +24,7 @@ type ExifFacts struct {
 
 // TakenAt turns the camera's time into an instant. Without an offset in the
 // file, zone says where the camera was. ok is false when the file has no date.
-func (facts ExifFacts) TakenAt(zone *time.Location) (time.Time, bool, error) {
+func (facts Facts) TakenAt(zone *time.Location) (time.Time, bool, error) {
 	if facts.TakenLocal == "" {
 		return time.Time{}, false, nil
 	}
@@ -37,10 +39,10 @@ func (facts ExifFacts) TakenAt(zone *time.Location) (time.Time, bool, error) {
 	return taken, err == nil, err
 }
 
-// ReadExif reads the EXIF facts of a JPEG. A file that is not a JPEG, or has
+// Read reads the EXIF facts of a JPEG. A file that is not a JPEG, or has
 // no EXIF block, answers empty facts and no error.
-func ReadExif(file []byte) (ExifFacts, error) {
-	facts := ExifFacts{Orientation: 1}
+func Read(file []byte) (Facts, error) {
+	facts := Facts{Orientation: 1}
 	if len(file) < 4 || file[0] != 0xFF || file[1] != 0xD8 {
 		return facts, nil
 	}
@@ -68,7 +70,7 @@ func ReadExif(file []byte) (ExifFacts, error) {
 
 var errShortExif = errors.New("the EXIF block is cut short")
 
-func parseTIFF(tiff []byte, facts ExifFacts) (ExifFacts, error) {
+func parseTIFF(tiff []byte, facts Facts) (Facts, error) {
 	if len(tiff) < 8 {
 		return facts, errShortExif
 	}

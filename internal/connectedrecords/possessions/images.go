@@ -12,6 +12,8 @@ import (
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
+
+	"github.com/kayushkin/llm-bridge-server/internal/filestorage/exif"
 )
 
 // PhotoSource reads photos from photo-store, and the originals
@@ -202,7 +204,7 @@ func (source PhotoStoreSource) DetailImage(ctx context.Context, photoID string) 
 // (EXIF's on a near tie). It answers the orientation used. A picture that
 // matches the thumbnail in no orientation is an error, never a guess.
 func alignOriginal(original []byte, thumbnail image.Image) (image.Image, int, error) {
-	facts, err := ReadExif(original)
+	facts, err := exif.Read(original)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read EXIF: %w", err)
 	}
@@ -214,7 +216,7 @@ func alignOriginal(original []byte, thumbnail image.Image) (image.Image, int, er
 	if err != nil {
 		return nil, 0, err
 	}
-	return Upright(decoded, orientation), orientation, nil
+	return exif.Upright(decoded, orientation), orientation, nil
 }
 
 // orientationMatching answers the orientation (1 to 8, as EXIF numbers
@@ -227,7 +229,7 @@ func orientationMatching(picture, reference image.Image, exifOrientation int) (i
 	best, bestDifference := 0, 1e9
 	differences := map[int]float64{}
 	for orientation := 1; orientation <= 8; orientation++ {
-		turned := Upright(small, orientation)
+		turned := exif.Upright(small, orientation)
 		bounds := turned.Bounds()
 		aspect := float64(bounds.Dx()) / float64(bounds.Dy())
 		if aspect/referenceAspect > 1.04 || referenceAspect/aspect > 1.04 {
@@ -365,7 +367,7 @@ func DetailCrop(picture image.Image, box Box, small bool) ([]byte, error) {
 // scaleJPEG decodes an image, stands it upright by its EXIF orientation, and
 // re-encodes it as a JPEG whose longest side is at most longestSide.
 func scaleJPEG(original []byte, longestSide int) ([]byte, error) {
-	facts, err := ReadExif(original)
+	facts, err := exif.Read(original)
 	if err != nil {
 		return nil, fmt.Errorf("read EXIF: %w", err)
 	}
@@ -373,7 +375,7 @@ func scaleJPEG(original []byte, longestSide int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode: %w", err)
 	}
-	decoded = Upright(decoded, facts.Orientation)
+	decoded = exif.Upright(decoded, facts.Orientation)
 	bounds := decoded.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
 	if longest := max(width, height); longest > longestSide {
@@ -393,7 +395,7 @@ func scaleJPEG(original []byte, longestSide int) ([]byte, error) {
 // UprightJPEG answers a JPEG standing upright: the file itself when its
 // EXIF says it already is, a re-encoded copy otherwise.
 func UprightJPEG(original []byte) ([]byte, error) {
-	facts, err := ReadExif(original)
+	facts, err := exif.Read(original)
 	if err != nil {
 		return nil, fmt.Errorf("read EXIF: %w", err)
 	}
@@ -405,7 +407,7 @@ func UprightJPEG(original []byte) ([]byte, error) {
 		return nil, fmt.Errorf("decode: %w", err)
 	}
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, Upright(decoded, facts.Orientation), &jpeg.Options{Quality: 92}); err != nil {
+	if err := jpeg.Encode(&out, exif.Upright(decoded, facts.Orientation), &jpeg.Options{Quality: 92}); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil

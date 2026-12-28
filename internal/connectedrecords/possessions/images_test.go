@@ -9,11 +9,12 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/possessions"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/possessions/possessionstest"
+	"github.com/kayushkin/llm-bridge-server/internal/filestorage/exif"
 )
 
 func TestAnOriginalIsTurnedToStandAsItsThumbnail(t *testing.T) {
 	raw := possessionstest.AsymmetricPicture(300, 200)
-	thumbnail := possessions.Resized(possessions.Upright(raw, 6), 100) // the importer stood it upright by EXIF 6
+	thumbnail := possessions.Resized(exif.Upright(raw, 6), 100) // the importer stood it upright by EXIF 6
 	for _, claimed := range []int{6, 1, 8} {
 		orientation, err := possessions.OrientationMatching(raw, thumbnail, claimed)
 		if err != nil || orientation != 6 {

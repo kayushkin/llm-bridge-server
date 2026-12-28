@@ -62,6 +62,7 @@ func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Serve
 		return nil, err
 	}
 	logServer := sessionlogserver.New(sessionLogStore)
+	logServer.SetPictureSizes(bridge.PictureSizesOfSessionFiles)
 	srv.EnableSessionLog(logServer, logServer)
 	log.Printf("postgres: log-store open, served at /session-log/ and as the session event log")
 	singleCopy, err := sessionlog.OpenSingleCopy(ctx, bridge, logServer)
@@ -82,7 +83,8 @@ func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Serve
 // work and never before it: the repairs of the derived tables, each of which
 // reads every session, and then the pass that takes the files out of events
 // stored with them inside. It answers a function that stops the last and waits
-// for it. Until it has run no event stored without its files can be read, so
+// for it. Beside them it reads the size of the pictures shared before the
+// server kept it. Until it has run no event stored without its files can be read, so
 // it must run before anything reads one.
 func startSessionLogPasses(settings *servicesettings.Registry, srv *server.Server, logServer *sessionlogserver.Server) (stop func(), err error) {
 	fileKeeper, err := srv.SessionLogFileKeeper()
@@ -103,6 +105,11 @@ func startSessionLogPasses(settings *servicesettings.Registry, srv *server.Serve
 		}
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		if err := srv.MeasureStoredSessionPictures(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("[session-files] ERROR: reading the size of stored pictures STOPPED: %v", err)
+		}
+	}()
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)

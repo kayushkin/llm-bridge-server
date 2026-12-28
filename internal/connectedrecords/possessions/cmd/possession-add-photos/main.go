@@ -25,6 +25,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/thumbnail"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/possessions"
+	"github.com/kayushkin/llm-bridge-server/internal/filestorage/exif"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -95,7 +96,7 @@ func (a adder) add(path string) (string, string, error) {
 	}
 	sum := sha256.Sum256(original)
 	hash := hex.EncodeToString(sum[:])
-	facts, err := possessions.ReadExif(original)
+	facts, err := exif.Read(original)
 	if err != nil {
 		return "", "", err
 	}

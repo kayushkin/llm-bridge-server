@@ -44,3 +44,40 @@ func TestASessionFileKeepsItsOrigin(t *testing.T) {
 		t.Error("get with a broken generation answered no error")
 	}
 }
+
+func TestPicturesAreMeasuredOnceAndAnsweredBySize(t *testing.T) {
+	s := testStore(t)
+	created := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	picture := func(id string, width, height int) SessionFile {
+		return SessionFile{FileID: id, SessionID: "br_1", Filename: id + ".png", MediaType: "image/png", SizeBytes: 4, SharedBy: msg.SessionFileSharedByAgent,
+			Path: "/work/" + id, WidthPixels: width, HeightPixels: height, CreatedAt: created}
+	}
+	notes := SessionFile{FileID: "file_000009", SessionID: "br_1", Filename: "notes.txt", MediaType: "text/plain", SharedBy: msg.SessionFileSharedByUser, Path: "/work/notes", CreatedAt: created}
+	for _, file := range []SessionFile{picture("file_000001", 1600, 900), picture("file_000002", 0, 0), picture("file_000003", 0, 0), notes} {
+		if err := s.InsertSessionFile(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.GetSessionFile("br_1", "file_000001"); err != nil || got.WidthPixels != 1600 || got.HeightPixels != 900 {
+		t.Errorf("a file shared with its size = %+v, %v", got, err)
+	}
+
+	// Two rows as the server wrote them before it kept a size.
+	if _, err := s.db.Exec(`UPDATE session_files SET width_pixels = NULL, height_pixels = NULL WHERE file_id IN ('file_000003', 'file_000009')`); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := s.SessionPicturesNotMeasured()
+	if err != nil || len(waiting) != 1 || waiting[0].FileID != "file_000003" {
+		t.Fatalf("not measured = %+v, %v, want the old picture alone", waiting, err)
+	}
+	if err := s.SetSessionFilePictureSize("file_000003", PictureSize{WidthPixels: 40, HeightPixels: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err := s.SessionPicturesNotMeasured(); err != nil || len(waiting) != 0 {
+		t.Errorf("still not measured = %+v, %v", waiting, err)
+	}
+	sizes, err := s.PictureSizesOfSessionFiles([]string{"file_000001", "file_000002", "file_000003", "file_000009", "file_none"})
+	if err != nil || len(sizes) != 2 || sizes["file_000001"] != (PictureSize{1600, 900}) || sizes["file_000003"] != (PictureSize{40, 30}) {
+		t.Errorf("sizes = %+v, %v, want the two that are known", sizes, err)
+	}
+}

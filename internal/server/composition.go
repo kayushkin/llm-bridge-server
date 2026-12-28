@@ -341,6 +341,12 @@ func (s *Server) EnableSessionLog(handler http.Handler, events harness.SessionEv
 	s.harness.SetSessionEventLog(events)
 }
 
+// MeasureStoredSessionPictures reads the size of every picture shared into a
+// session before the server kept it; see sessionfiles.
+func (s *Server) MeasureStoredSessionPictures(ctx context.Context) error {
+	return s.sessionFiles.MeasureStoredPictures(ctx)
+}
+
 // UseSessionEventStore names where the harness manager stores every event
 // and where this server reads them back: the stream, the stream head, crash
 // recovery, the renamer, the brief pass, the reaper and wakeup redelivery:

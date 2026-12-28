@@ -11,6 +11,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/possessions"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/possessions/possessionstest"
+	"github.com/kayushkin/llm-bridge-server/internal/filestorage/exif"
 )
 
 func TestAGarmentIsMadeReadAndChangedWithItsKind(t *testing.T) {
@@ -98,7 +99,7 @@ func TestUprightTurnsASidewaysPhoto(t *testing.T) {
 	picture := image.NewRGBA(image.Rect(0, 0, 2, 1))
 	picture.Set(0, 0, color.RGBA{255, 0, 0, 255})
 	picture.Set(1, 0, color.RGBA{0, 0, 255, 255})
-	turned := possessions.Upright(picture, 6)
+	turned := exif.Upright(picture, 6)
 	if turned.Bounds().Dx() != 1 || turned.Bounds().Dy() != 2 {
 		t.Fatalf("bounds = %v", turned.Bounds())
 	}
@@ -109,7 +110,7 @@ func TestUprightTurnsASidewaysPhoto(t *testing.T) {
 
 func TestReadExifFindsTheDateOrientationAndPlace(t *testing.T) {
 	file := jpegWithExif(t)
-	facts, err := possessions.ReadExif(file)
+	facts, err := exif.Read(file)
 	if err != nil {
 		t.Fatal(err)
 	}
