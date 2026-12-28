@@ -30,6 +30,7 @@ ms sync anthropic google      # sync specific providers
 ms enable claude-opus-4-6     # enable a model
 ms disable gpt-4o             # disable a model
 ms cost gpt-5 1.25 10         # set input/output cost per million tokens
+ms context-window gpt-5 400000  # set the tokens a model can read at once (OpenAI's list does not say)
 ms priority claude-opus-4-6 3 # set failover priority (lower = preferred)
 ms shortname claude-opus-4-6 opus-4.6  # set the short display nickname
 ms alias add gpt-5 fast       # point an alias at a model

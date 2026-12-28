@@ -301,6 +301,25 @@ func (s *Store) SetCost(modelID string, inputCost, outputCost float64) error {
 	return nil
 }
 
+// SetContextWindow updates how many tokens a model can read at once. A sync
+// sets it for Anthropic and Google; OpenAI's model list does not say, so a row
+// there keeps the guess it was added with until someone sets it.
+// Like SetEnabled, it keys on the exact model ID, not an alias.
+func (s *Store) SetContextWindow(modelID string, tokens int) error {
+	if tokens <= 0 {
+		return fmt.Errorf("a context window is a positive number of tokens, not %d", tokens)
+	}
+	res, err := s.db.Exec("UPDATE models SET max_tokens = $1 WHERE id = $2", tokens, modelID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("model %q not found", modelID)
+	}
+	return nil
+}
+
 // SetPriority updates a model's failover priority (lower = preferred).
 // Like SetEnabled, it keys on the exact model ID, not an alias.
 func (s *Store) SetPriority(modelID string, priority int) error {

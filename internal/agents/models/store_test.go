@@ -180,6 +180,31 @@ func TestSetCost(t *testing.T) {
 	}
 }
 
+func TestSetContextWindow(t *testing.T) {
+	s := tempStore(t)
+	seedProviderWithModels(t, s, "openai",
+		Model{ID: "gpt-test", Provider: "openai", Name: "Test", Enabled: true, Priority: 10, MaxTokens: 128000, InputCost: 1, OutputCost: 2},
+	)
+
+	if err := s.SetContextWindow("gpt-test", 500000); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.ResolveModel("gpt-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.MaxTokens != 500000 || m.InputCost != 1 || !m.Enabled {
+		t.Errorf("expected a 500000 token window and nothing else changed, got %+v", m)
+	}
+
+	if err := s.SetContextWindow("no-such-model", 1000); err == nil {
+		t.Error("expected an error for an unknown model, got nil")
+	}
+	if err := s.SetContextWindow("gpt-test", 0); err == nil {
+		t.Error("expected an error for a window of no tokens, got nil")
+	}
+}
+
 func TestSetPriority(t *testing.T) {
 	s := tempStore(t)
 	seedProviderWithModels(t, s, "anthropic",

@@ -272,6 +272,29 @@ Requires API keys via environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY, 
 		},
 	})
 
+	// context-window
+	root.AddCommand(&cobra.Command{
+		Use:   "context-window <model> <tokens>",
+		Short: "Set how many tokens a model can read at once",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tokens, err := strconv.Atoi(args[1])
+			if err != nil {
+				return fmt.Errorf("context window %q is not a whole number: %w", args[1], err)
+			}
+			store, closeStore, err := openStore()
+			if err != nil {
+				return err
+			}
+			defer closeStore()
+			if err := store.SetContextWindow(args[0], tokens); err != nil {
+				return err
+			}
+			fmt.Printf("Set %s context window to %d tokens\n", args[0], tokens)
+			return nil
+		},
+	})
+
 	// add
 	var addName, addShortName string
 	var addMaxTokens, addPriority int
