@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { usePrincipalAddress } from '../usePrincipalAddress'
+import { AddressedButton } from './AddressedButton'
 import type { GrantStoreResult } from '../grantStoreClient'
 import type { Principal as PrincipalDetail } from '@kayushkin/principal-store-types'
 import type { Grant, RelationDefinition as GrantRelation } from '@kayushkin/grant-store-types'
@@ -329,6 +331,7 @@ function ResourceRow({ row, wording, catalog, busy, onRevoke, viaName, onOpenVia
   viaName?: string
   onOpenVia?: () => void
 }) {
+  const principalAddress = usePrincipalAddress()
   const option = catalog.byID.get(row.resource_id)
   const inherited = onOpenVia !== undefined
   const unresolvedReason = option
@@ -355,12 +358,12 @@ function ResourceRow({ row, wording, catalog, busy, onRevoke, viaName, onOpenVia
       {option?.detail && <span className="bp-resource-detail">{option.detail}</span>}
       {option?.disabled && <span className="bp-badge bp-badge-disabled">disabled</span>}
       {inherited ? (
-        <button
-          type="button"
+        <AddressedButton
+          href={principalAddress(row.principal_id)}
           className="bp-resource-via"
           title={`${groupName}’s grant. Open the group to revoke it.`}
-          onClick={onOpenVia}
-        >via {groupName}</button>
+          onPress={onOpenVia}
+        >via {groupName}</AddressedButton>
       ) : (
         <button
           type="button"
