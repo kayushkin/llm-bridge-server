@@ -292,6 +292,25 @@ func TestARecheckThatAgreesIsConfirmedAndOneThatWaitedTooLongIsStale(t *testing.
 	}
 }
 
+func TestARecheckAsksAPersonOnlyWhenAModelNamesAnotherCategory(t *testing.T) {
+	s, id, food, _ := recheckedLedger(t)
+	if _, err := s.CreateSuggestions(SuggestionBatch{OperationID: "o1,o2", Model: "m1,m2", Suggestions: []SuggestionInput{
+		{TransactionID: id["A BEST GUESS"], ReplacesCategoryID: food.ID},
+		{TransactionID: id["GROCER 12"], ReplacesCategoryID: food.ID, NeedsReview: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if untold, _ := s.ListSuggestions("cannot_tell", 0); len(untold) != 1 || untold[0].TransactionID != id["A BEST GUESS"] {
+		t.Errorf("cannot_tell = %+v, want the one no model could tell", untold)
+	}
+	if pending, _ := s.ListSuggestions("pending", 0); len(pending) != 1 || pending[0].TransactionID != id["GROCER 12"] {
+		t.Errorf("pending = %+v, want the one the models differ on", pending)
+	}
+	if got := categoryOf(t, s, id["A BEST GUESS"]); got != food.ID {
+		t.Errorf("category %s, want it left at %s", got, food.ID)
+	}
+}
+
 func TestAPayeesDefaultCategoryChangesAndMovesNoTransaction(t *testing.T) {
 	s, id, food, home := recheckedLedger(t)
 	payees, _ := s.ListPayees()

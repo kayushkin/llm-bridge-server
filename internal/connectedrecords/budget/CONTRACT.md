@@ -217,7 +217,8 @@ Each suggestion carries `replaces_category_id`, the category it was read with:
 
 - either model gives that category: recorded as `confirmed`, with nothing to decide;
 - both give the same other one: `pending`, naming it;
-- otherwise: `pending` with no category, for a person.
+- both say only the owner could tell: `cannot_tell`; the category stays and nobody is asked;
+- otherwise: `pending` with no category and `needs_review`, for a person.
 
 `rationale` says what each model said, and `model` and `operation_id` name
 both, comma-separated. An accept writes only while the transaction still has

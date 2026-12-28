@@ -12,8 +12,10 @@ import (
 // nothing; superseded was replaced by a newer suggestion; stale found the
 // transaction already sorted by someone else when it was decided; confirmed
 // names the category the transaction already had, so there is nothing to
-// decide, and says which model checked it and when.
-var suggestionStatuses = []string{"pending", "accepted", "edited", "rejected", "superseded", "stale", "confirmed"}
+// decide, and says which model checked it and when; cannot_tell is a recheck
+// in which no model could tell without the owner, so the category stays and
+// nobody is asked.
+var suggestionStatuses = []string{"pending", "accepted", "edited", "rejected", "superseded", "stale", "confirmed", "cannot_tell"}
 
 // CategorySuggestion is a model's category for one transaction, with what
 // the operator needs to judge it.
@@ -235,7 +237,8 @@ type SuggestionInput struct {
 	Rationale     string  `json:"rationale"`
 	NeedsReview   bool    `json:"needs_review"`
 	// The category the transaction had when it was read, for a recheck. A
-	// suggestion naming the same one is recorded as confirmed.
+	// suggestion naming the same one is recorded as confirmed, and one naming
+	// none that needs no review as cannot_tell.
 	ReplacesCategoryID string `json:"replaces_category_id"`
 }
 
@@ -293,9 +296,7 @@ func (s *Ledger) CreateSuggestions(batch SuggestionBatch) (int, error) {
 				return 0, err
 			}
 			replacesCategoryID = in.ReplacesCategoryID
-			if in.ReplacesCategoryID == in.CategoryID {
-				status = "confirmed"
-			}
+			status = recheckedStatus(in)
 		}
 		if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'superseded', decided_at = $1, decided_by = 'budget-store: a newer suggestion replaced it' WHERE transaction_id = $2 AND status = 'pending'`, now, in.TransactionID); err != nil {
 			return 0, err
@@ -311,6 +312,18 @@ func (s *Ledger) CreateSuggestions(batch SuggestionBatch) (int, error) {
 		}
 	}
 	return len(batch.Suggestions), tx.Commit()
+}
+
+// recheckedStatus is the status a recheck's suggestion starts with: pending
+// only when it leaves something for a person to decide.
+func recheckedStatus(in SuggestionInput) string {
+	switch {
+	case in.CategoryID == in.ReplacesCategoryID:
+		return "confirmed"
+	case in.CategoryID == "" && !in.NeedsReview:
+		return "cannot_tell"
+	}
+	return "pending"
 }
 
 // ListSuggestions returns suggestions with the given status (all when

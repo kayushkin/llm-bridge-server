@@ -12,9 +12,9 @@ import (
 // recheck has two models, each on its own and neither told the category a
 // transaction has, sort transactions again, and records one suggestion for
 // each: confirmed when either model gives the category it already has, the
-// new category when both give the same other one, and a question for a person
-// when they give two different others. It changes no category: a decision on
-// the suggestions does.
+// new category when both give the same other one, cannot_tell when both say
+// only the owner knows, and a question for a person otherwise. It changes no
+// category: a decision on the suggestions does.
 func (r runner) recheck(secondModelRole string, limit, batchSize, concurrency int, notCheckedSince int64, maximumCost float64) error {
 	if secondModelRole == r.modelRole {
 		return fmt.Errorf("both model roles are %q; a recheck needs two models", secondModelRole)
@@ -98,13 +98,14 @@ func (r runner) recheck(secondModelRole string, limit, batchSize, concurrency in
 
 // recheckTotals counts what a recheck found.
 type recheckTotals struct {
-	Confirmed, BothGiveAnother, ReadersDiffer, Unanswered int
+	Confirmed, BothGiveAnother, ReadersDiffer, NeitherCanTell, Unanswered int
 }
 
 func (t *recheckTotals) add(other recheckTotals) {
 	t.Confirmed += other.Confirmed
 	t.BothGiveAnother += other.BothGiveAnother
 	t.ReadersDiffer += other.ReadersDiffer
+	t.NeitherCanTell += other.NeitherCanTell
 	t.Unanswered += other.Unanswered
 }
 
@@ -154,6 +155,9 @@ func combineReadings(batch []budget.RecheckCandidate, readings [2]reading, paths
 			suggestion.CategoryID = first.CategoryID
 			suggestion.Confidence = min(first.Confidence, second.Confidence)
 			suggestion.NeedsReview = first.NeedsReview || second.NeedsReview
+		case first.CategoryID == "" && second.CategoryID == "":
+			// Nothing speaks against the category it has, so nobody is asked.
+			totals.NeitherCanTell++
 		default:
 			totals.ReadersDiffer++
 			suggestion.NeedsReview = true

@@ -20,7 +20,8 @@ func TestCombineReadingsChangesOnlyWhatBothModelsGiveAnotherCategory(t *testing.
 		{"one agrees with the books", other, has, has, false, recheckTotals{Confirmed: 1}},
 		{"both give another", other, other, other, false, recheckTotals{BothGiveAnother: 1}},
 		{"two different others", other, third, "", true, recheckTotals{ReadersDiffer: 1}},
-		{"both say only a person knows", "", "", "", true, recheckTotals{ReadersDiffer: 1}},
+		{"one names another, one cannot tell", other, "", "", true, recheckTotals{ReadersDiffer: 1}},
+		{"both say only a person knows", "", "", "", false, recheckTotals{NeitherCanTell: 1}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
