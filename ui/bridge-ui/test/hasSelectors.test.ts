@@ -16,6 +16,9 @@ const HOLDS_THE_TRANSCRIPT = [
   '.bc-turns-pane', '.bc-turns-body', '.bc-turns-rows',
 ]
 
+/** These name nothing in particular, so they are asked of what holds the transcript too. */
+const ANY_CONTAINER = ['', '*', 'div', 'main', 'section']
+
 /** The last compound selector before each `:has(`, as written: `.a .b:not(:has(…))` is
  *  asked of `.b`. */
 function askedOf(css: string): string[] {
@@ -27,7 +30,7 @@ function askedOf(css: string): string[] {
 
 function holdsTheTranscript(compound: string): boolean {
   const names = compound.match(/[.#:]?[\w-]+/g) ?? []
-  return compound === '' || names.some((name) => HOLDS_THE_TRANSCRIPT.includes(name))
+  return ANY_CONTAINER.includes(compound) || names.some((name) => HOLDS_THE_TRANSCRIPT.includes(name))
 }
 
 const styleSheets = [
@@ -44,6 +47,8 @@ describe(':has() in the style sheets', () => {
     expect(askedOf('.a .bc-workspace:has(.x) .b, .c:not(:has(> .d)) {} /* .e:has(.f) */')).toEqual(['.bc-workspace', '.c'])
     expect(holdsTheTranscript('.bc-workspace')).toBe(true)
     expect(holdsTheTranscript('.bc-workspace-row')).toBe(false)
+    expect(holdsTheTranscript('div')).toBe(true)
+    expect(holdsTheTranscript('div.bc-session-item')).toBe(false)
   })
 
   it.each(styleSheets)('is never asked of an element that holds the transcript: %s', (path) => {

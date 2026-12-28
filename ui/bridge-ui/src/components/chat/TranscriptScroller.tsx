@@ -38,18 +38,19 @@ const OPENS_SOMETHING = 'summary, button, a, [role="button"]'
  *  come in meanwhile. With none, growth stays its doing: a preview can take seconds. */
 const PRESS_LASTS_MS = 1000
 
-function readingPlaceAt(rows: Element, viewTop: number): ReadingPlace {
+/** `firstRow` is where the rows begin, after the button that asks for older ones: that
+ *  button stays at the top while rows come in under it, so it is never the place. */
+function readingPlaceAt(rows: Element, firstRow: Element | null, viewTop: number): ReadingPlace {
   const rowsBox = rows.getBoundingClientRect()
   const parts: ReadingPlace['parts'] = []
-  let parent = rows
+  let part = firstRow
   while (parts.length < MOST_PARTS_IN_A_PLACE) {
-    let part = parent.firstElementChild
     while (part && part.getBoundingClientRect().bottom <= viewTop) part = part.nextElementSibling
     if (!part) break
     const { top } = part.getBoundingClientRect()
     parts.unshift({ element: part, offset: top - rowsBox.top })
     if (top >= viewTop) break
-    parent = part
+    part = part.firstElementChild
   }
   return { parts, rowsHeight: rowsBox.height }
 }
@@ -102,6 +103,7 @@ export function TranscriptScroller({
 
   const scrollerElement = useRef<HTMLDivElement>(null)
   const rowsElement = useRef<HTMLDivElement>(null)
+  const loadOlderButton = useRef<HTMLButtonElement>(null)
   const following = useRef(true)
   const previousScrollTop = useRef(0)
   const place = useRef<ReadingPlace | null>(null)
@@ -138,7 +140,8 @@ export function TranscriptScroller({
     } else {
       const moved = place.current ? placeMovedBy(place.current, rowsBox) : 0
       if (moved !== 0) scroller.scrollTop += moved
-      place.current = readingPlaceAt(rowsBox, scroller.getBoundingClientRect().top)
+      const firstRow = loadOlderButton.current ? loadOlderButton.current.nextElementSibling : rowsBox.firstElementChild
+      place.current = readingPlaceAt(rowsBox, firstRow, scroller.getBoundingClientRect().top)
     }
     previousScrollTop.current = scroller.scrollTop
   }, [setFollowing])
@@ -226,7 +229,11 @@ export function TranscriptScroller({
         {/* Kept while rows above wait to be drawn, not only while the server holds more:
             taken away as older turns land, it would pull up a reader at the very top. */}
         {(first > 0 || more) && (
-          <button className={styles.loadOlder} onClick={first > 0 ? () => reachAbove(SCREENS_ABOVE_WHILE_SCROLLING) : loadOlder}>
+          <button
+            ref={loadOlderButton}
+            className={styles.loadOlder}
+            onClick={first > 0 ? () => reachAbove(SCREENS_ABOVE_WHILE_SCROLLING) : loadOlder}
+          >
             ↑ Load older messages
           </button>
         )}

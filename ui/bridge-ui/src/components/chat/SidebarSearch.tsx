@@ -80,11 +80,16 @@ function useRepositoryNames(): string[] {
   return names
 }
 
+/** Whether a result has a line to draw under its row. */
+export function searchHitHasLine(hit: SearchHit, projectName: string | undefined): boolean {
+  return Boolean(hit.excerpt || projectName)
+}
+
 /** Under a result's row: the project it is filed under and the message of the
  *  person's that matched. A row carries only a title, and the title is often not
  *  what someone remembers. */
 export function SearchHitLine({ hit, projectName }: { hit: SearchHit; projectName: string | undefined }): JSX.Element | null {
-  if (!hit.excerpt && !projectName) return null
+  if (!searchHitHasLine(hit, projectName)) return null
   return (
     <div className="bc-session-search-hit">
       <div className={styles.searchHitLine} {...(hit.excerpt ? tooltip(hit.excerpt.text) : {})}>

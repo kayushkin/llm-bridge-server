@@ -71,7 +71,7 @@ import {
   type SessionFilingProposal,
 } from '../../projects'
 import { SessionFilingGuessLine, SessionFilingProposalLine } from './SessionFilingProposal'
-import { SearchFilterFields, SearchHitLine, SearchNotes } from './SidebarSearch'
+import { SearchFilterFields, SearchHitLine, SearchNotes, searchHitHasLine } from './SidebarSearch'
 import { SessionQuestionMarker } from './QuestionMarkers'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 import {
@@ -1044,10 +1044,13 @@ export default function Sidebar({
       const subagents = subagentsOf(s.sessionId)
       const listing = subagentListing(subagents, { hideArchived, hideSubagents })
       const caret = subagentCaret(listing)
+      const hit = hitBySessionId?.get(s.sessionId)
+      const hitProjectName = projectNameBySession.get(s.sessionId)
       out.push(
         <SessionRow
           key={`${keyPrefix}${s.sessionId}`}
           session={s}
+          searchHitBelow={hit !== undefined && searchHitHasLine(hit, hitProjectName)}
           harnessInfo={harnessMap.get(s.harness)}
           basePath={basePath}
           starter={starters ? starters.get(s.principalId) ?? sessionStarterOf({ principalId: s.principalId, displayName: '' }) : undefined}
@@ -1076,8 +1079,7 @@ export default function Sidebar({
           onDismissQuestion={closeQuestionPanel}
         />,
       )
-      const hit = hitBySessionId?.get(s.sessionId)
-      if (hit) out.push(<SearchHitLine key={`${keyPrefix}${s.sessionId}:hit`} hit={hit} projectName={projectNameBySession.get(s.sessionId)} />)
+      if (hit) out.push(<SearchHitLine key={`${keyPrefix}${s.sessionId}:hit`} hit={hit} projectName={hitProjectName} />)
       // What the filer left open about this chat, as a line of its own under the row: a
       // row is one grid line of four columns, and buttons do not nest.
       const asksAboutFiling = projectGroupKey !== null && s.folderName !== ARCHIVE_FOLDER
@@ -1904,6 +1906,8 @@ interface SessionRowProps {
    *  costs one request rather than 200. */
   hasOpenOperatorQuestion: boolean
   active: boolean
+  /** Whether the message a search matched is drawn under this row, as part of it. */
+  searchHitBelow?: boolean
   /** Whether THIS row's question dropdown is the one open. The sidebar allows one at a
    *  time and owns the id, so a row is only ever told about itself. */
   questionOpen: boolean
@@ -1966,6 +1970,7 @@ const SessionRow = memo(function SessionRow({
   subagentsExpanded,
   onToggleSubagents,
   nested = false,
+  searchHitBelow = false,
 }: SessionRowProps) {
   const isArchived = isArchivedFolder(session.folderName)
   const name = session.displayName || session.sessionId
@@ -2021,6 +2026,7 @@ const SessionRow = memo(function SessionRow({
       className={[
         'bc-session-item',
         'bc-session-row-grid',
+        searchHitBelow ? 'bc-session-row-with-search-hit' : '',
         active ? 'bc-session-item-selected' : '',
         nested ? styles.subagentRow : '',
         running ? styles.subagentRowRunning : '',
