@@ -9,6 +9,9 @@ import type { Entry } from '@kayushkin/chat-core'
  *  pane with fewer; one that does not gets more before the first paint. */
 export const ROWS_DRAWN_AT_OPENING = 6
 
+const FEWEST_ROWS_ADDED = 3
+const MOST_ROWS_ADDED_PER_ROW_DRAWN = 3
+
 /** Above this many rows, the ones far above a reader at the end are let go. */
 export const MOST_ROWS_KEPT_AT_THE_END = 40
 
@@ -28,10 +31,22 @@ export function firstRowToDraw(keys: readonly string[], drawnBefore: readonly st
   return Math.max(0, keys.length - ROWS_DRAWN_AT_OPENING)
 }
 
-/** The first row to draw once more are wanted above: as many again as are drawn, so a
- *  run of one-line rows fills a pane in a few steps. */
-export function firstRowAfterAddingAbove(first: number, rowCount: number): number {
-  return Math.max(0, first - Math.max(ROWS_DRAWN_AT_OPENING, rowCount - first))
+/** The first row to draw once `space` pixels above the rows drawn are to be filled: as
+ *  many more as fill it if they are as tall as the drawn ones are on average. Each step
+ *  adds at least `FEWEST_ROWS_ADDED`, since a tall reply says little about the short rows
+ *  before it, and at most three for each one drawn, since a short one says as little.
+ *  Every step before the first paint lays the page out again, so this aims to fill a pane
+ *  in one or two. */
+export function firstRowAfterAddingAbove(
+  first: number,
+  rowCount: number,
+  space: number,
+  drawnRowsHeight: number,
+): number {
+  const drawn = rowCount - first
+  const wanted = Math.ceil((space * drawn) / Math.max(1, drawnRowsHeight))
+  const most = Math.max(ROWS_DRAWN_AT_OPENING, drawn * MOST_ROWS_ADDED_PER_ROW_DRAWN)
+  return Math.max(0, first - Math.min(most, Math.max(FEWEST_ROWS_ADDED, wanted)))
 }
 
 export function sameKeys(a: readonly string[], b: readonly string[]): boolean {

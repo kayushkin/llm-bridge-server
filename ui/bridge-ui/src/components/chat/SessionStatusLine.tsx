@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import {
   isRunningState,
+  useChatContext,
   useConnState,
   useInProgressTodo,
   useSessionStatus,
@@ -317,6 +318,16 @@ export function SubagentsChip({
   )
 }
 
+/** Whether the open chat's message box holds text. */
+function useMessageBoxHoldsText(): boolean {
+  const { store } = useChatContext()
+  const read = () => {
+    const { activeId, drafts } = store.getState()
+    return activeId !== null && (drafts.get(activeId) ?? '') !== ''
+  }
+  return useSyncExternalStore(store.subscribe, read, read)
+}
+
 interface SessionStatusLineProps {
   /** The decided content. Never null — the parent renders nothing (or the spacer)
    *  instead of this component when there is nothing to say. */
@@ -329,6 +340,7 @@ export default function SessionStatusLine({ status: content, onOpenSession }: Se
   // One 1s clock for the elapsed readout, ticking only while the live row is shown —
   // no other kind draws a clock.
   const isLive = content.kind === 'live'
+  const messageBoxHoldsText = useMessageBoxHoldsText()
   const [nowMs, setNowMs] = useState(() => Date.now())
   useEffect(() => {
     if (!isLive) return
@@ -346,6 +358,7 @@ export default function SessionStatusLine({ status: content, onOpenSession }: Se
       role="status"
       aria-live="polite"
       data-mood={statusMood(content)}
+      data-message-box-holds-text={messageBoxHoldsText || undefined}
     >
       {/* A slot for the host's mascot. bridge-ui draws nothing in it (the rule hides it);
           a host theme that has a character can show one per `data-mood`. */}

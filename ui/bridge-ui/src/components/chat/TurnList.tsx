@@ -33,6 +33,7 @@ import { toBridgeUsage, formatHMS } from './bridgeAdapters'
 import { remarkVibes } from './vibes'
 import SessionStatusLine, {
   STATUS_SPACER_CLASSNAME,
+  statusMood,
   useStatusSlotContent,
   type ComposerStatus,
 } from './SessionStatusLine'
@@ -355,7 +356,16 @@ export default function TurnList({
   // would give a boundary that drags perfectly once the transcript has loaded and is
   // silently a no-op while the pane says "Loading…" or "No messages yet" — dead
   // exactly when the page is slowest and the user is most likely to be adjusting it.
-  const rootProps = { className: 'bc-turns-pane', style, 'data-pane': 'turns' }
+  //
+  // `data-status-mood` says on the pane what its status slot says, for a stylesheet that
+  // draws something in the transcript by it. Never `:has(.bc-status-slot)` instead: see
+  // "No `:has()` on anything the transcript sits in" in this folder's prompt.
+  const rootProps = {
+    className: 'bc-turns-pane',
+    style,
+    'data-pane': 'turns',
+    'data-status-mood': status ? statusMood(status) : 'none',
+  }
 
   // The assistant's actor label is the agent/harness display name (matching
   // bridge-ui's `agent` prop), NOT the literal role "assistant". Resolve it from the

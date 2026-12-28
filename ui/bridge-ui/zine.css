@@ -284,7 +284,7 @@
 
 /* A finished turn — the newest reply, not streaming, not an error, with the slot gone
    from the pane — gets a "done" stamp in its header. */
-[data-theme="zine"] .bc-turns-pane:not(:has(.bc-status-slot)) .bc-turns-assistant[data-latest]:not(.bc-turns-streaming):not(.bc-turns-error) > .bc-turns-meta::after {
+[data-theme="zine"] .bc-turns-pane[data-status-mood="none"] .bc-turns-assistant[data-latest]:not(.bc-turns-streaming):not(.bc-turns-error) > .bc-turns-meta::after {
   content: 'done \2713';
   display: inline-block;
   margin-left: 8px;
@@ -299,7 +299,7 @@
   transform: rotate(-6deg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-theme="zine"] .bc-turns-pane:not(:has(.bc-status-slot)) .bc-turns-assistant[data-latest][data-arriving]:not(.bc-turns-streaming):not(.bc-turns-error) > .bc-turns-meta::after {
+  [data-theme="zine"] .bc-turns-pane[data-status-mood="none"] .bc-turns-assistant[data-latest][data-arriving]:not(.bc-turns-streaming):not(.bc-turns-error) > .bc-turns-meta::after {
     animation: zineStampDone 0.4s cubic-bezier(0.34, 1.6, 0.64, 1);
   }
 }
@@ -307,8 +307,8 @@
 
 /* While the model writes, an ink caret blinks at the end of the reply. The reply's markdown
    wraps each block in a div, so the last paragraph or list item is one level down. */
-[data-theme="zine"] .bc-turns-pane:has(.bc-status-slot[data-mood="thinking"]) .bc-turns-streaming .bc-turns-md > div:last-child > p:last-child::after,
-[data-theme="zine"] .bc-turns-pane:has(.bc-status-slot[data-mood="thinking"]) .bc-turns-streaming .bc-turns-md > div:last-child > :is(ul, ol):last-child > li:last-child::after {
+[data-theme="zine"] .bc-turns-pane[data-status-mood="thinking"] .bc-turns-streaming .bc-turns-md > div:last-child > p:last-child::after,
+[data-theme="zine"] .bc-turns-pane[data-status-mood="thinking"] .bc-turns-streaming .bc-turns-md > div:last-child > :is(ul, ol):last-child > li:last-child::after {
   content: '';
   display: inline-block;
   width: 0.5em;
@@ -318,8 +318,8 @@
   background: var(--zine-pink);
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-theme="zine"] .bc-turns-pane:has(.bc-status-slot[data-mood="thinking"]) .bc-turns-streaming .bc-turns-md > div:last-child > p:last-child::after,
-  [data-theme="zine"] .bc-turns-pane:has(.bc-status-slot[data-mood="thinking"]) .bc-turns-streaming .bc-turns-md > div:last-child > :is(ul, ol):last-child > li:last-child::after {
+  [data-theme="zine"] .bc-turns-pane[data-status-mood="thinking"] .bc-turns-streaming .bc-turns-md > div:last-child > p:last-child::after,
+  [data-theme="zine"] .bc-turns-pane[data-status-mood="thinking"] .bc-turns-streaming .bc-turns-md > div:last-child > :is(ul, ol):last-child > li:last-child::after {
     animation: zineCaret 0.9s steps(1) infinite;
   }
 }
@@ -399,7 +399,7 @@
    n/(n−1) in n steps shows every frame once and loops. */
 @keyframes zineStrip { to { background-position-x: calc(100% * var(--zine-strip-frames) / (var(--zine-strip-frames) - 1)); } }
 /* While you type, the crab turns to look down at the text box, a claw cupped to listen. */
-[data-theme="zine"] .bc-workspace:has(.bc-composer-input:not(:placeholder-shown)) .bc-status-slot .bc-status-mascot {
+[data-theme="zine"] .bc-status-slot[data-message-box-holds-text] .bc-status-mascot {
   background-image: url('./zine/crab-mini-noticing-frames.png');
   --zine-strip-frames: 6;
   --zine-strip-loop: 1.2s;

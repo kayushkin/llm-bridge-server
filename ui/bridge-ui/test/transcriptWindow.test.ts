@@ -38,10 +38,20 @@ describe('the rows a transcript draws', () => {
     expect(firstRowToDraw(['question', 'answer'], ['gone', 'gone-too', 'question'])).toBe(0)
   })
 
-  it('adds as many rows above as are drawn, and at least an opening', () => {
-    expect(firstRowAfterAddingAbove(100, 120)).toBe(80)
-    expect(firstRowAfterAddingAbove(100, 102)).toBe(100 - ROWS_DRAWN_AT_OPENING)
-    expect(firstRowAfterAddingAbove(4, 120)).toBe(0)
+  it('adds the rows that fill the space above, judged by the height of the drawn ones', () => {
+    // 20 rows, 100px each: 750px takes 8 more.
+    expect(firstRowAfterAddingAbove(100, 120, 750, 2000)).toBe(92)
+  })
+
+  it('adds a few rows at least, and at most three for each one drawn', () => {
+    expect(firstRowAfterAddingAbove(100, 120, 10, 2000)).toBe(97)
+    expect(firstRowAfterAddingAbove(100, 120, 90_000, 2000)).toBe(40)
+    expect(firstRowAfterAddingAbove(100, 101, 90_000, 200)).toBe(100 - ROWS_DRAWN_AT_OPENING)
+    expect(firstRowAfterAddingAbove(100, 101, 500, 0)).toBe(100 - ROWS_DRAWN_AT_OPENING)
+  })
+
+  it('never adds rows above the oldest', () => {
+    expect(firstRowAfterAddingAbove(4, 120, 90_000, 2000)).toBe(0)
   })
 
   it('compares keys by value and order', () => {

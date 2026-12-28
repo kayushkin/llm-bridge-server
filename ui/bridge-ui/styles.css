@@ -107,7 +107,7 @@
 .bridge-nav-pages { background: var(--bg); }
 .bridge-nav-pages .bridge-tab { padding: 8px 14px; }
 .bridge-content { flex: 1; overflow-y: auto; padding: 20px; }
-.bridge-content:has(> .bc-container) { padding: 0; overflow: hidden; }
+[data-bridge-chat-open] .bridge-content { padding: 0; overflow: hidden; }
 
 /* ===== BridgeChat ===== */
 .bc-container { display: flex; flex-direction: column; height: 100%; }

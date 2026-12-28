@@ -9,9 +9,11 @@ import {
 import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 import styles from './Chat.module.css'
 
-/** Screens of rows kept above the reader after a draw: enough that the pane is full. */
-const SCREENS_ABOVE_AFTER_A_DRAW = 1
-/** Screens of rows a scroll reaches for, so the reader does not catch up with them. */
+/** Screens of rows kept above the reader after a draw: enough that the pane is full, and
+ *  no more, because a chat is not on screen until these are drawn. */
+const SCREENS_ABOVE_AFTER_A_DRAW = 0.25
+/** Screens of rows a scroll reaches for, so the reader does not catch up with them. The
+ *  scroll to the end that opens a chat is the first, so they are drawn a frame after it. */
 const SCREENS_ABOVE_WHILE_SCROLLING = 3
 /** Screens kept when rows far above a reader at the end are let go. More than a draw
  *  asks for, so letting go never makes the next draw add them back. */
@@ -141,13 +143,17 @@ export function TranscriptScroller({
     previousScrollTop.current = scroller.scrollTop
   }, [setFollowing])
 
-  const drawMoreAbove = () => setDrawnKeys(keys.slice(firstRowAfterAddingAbove(first, keys.length)))
-
   /** Draws more rows above the reader, or asks for older turns when every row is drawn. */
   const reachAbove = (screens: number) => {
     const scroller = scrollerElement.current
-    if (!scroller || scroller.scrollTop >= scroller.clientHeight * screens) return
-    if (first > 0) drawMoreAbove()
+    const rowsBox = rowsElement.current
+    if (!scroller || !rowsBox) return
+    // Of the rows, not of the scroller, which is never less than the pane's own height.
+    const rowsHeight = rowsBox.getBoundingClientRect().height
+    const unfilled = Math.max(0, scroller.clientHeight - rowsHeight)
+    const space = unfilled + scroller.clientHeight * screens - scroller.scrollTop
+    if (space <= 0) return
+    if (first > 0) setDrawnKeys(keys.slice(firstRowAfterAddingAbove(first, keys.length, space, rowsHeight)))
     else if (more && !following.current) loadOlder()
   }
 
@@ -220,7 +226,7 @@ export function TranscriptScroller({
         {/* Kept while rows above wait to be drawn, not only while the server holds more:
             taken away as older turns land, it would pull up a reader at the very top. */}
         {(first > 0 || more) && (
-          <button className={styles.loadOlder} onClick={first > 0 ? drawMoreAbove : loadOlder}>
+          <button className={styles.loadOlder} onClick={first > 0 ? () => reachAbove(SCREENS_ABOVE_WHILE_SCROLLING) : loadOlder}>
             ↑ Load older messages
           </button>
         )}

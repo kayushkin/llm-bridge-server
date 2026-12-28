@@ -6,6 +6,7 @@ import { OPEN_CONVERSATION_IN_CHAT_EVENT, type OpenConversationInChatDetail } fr
 import { Fragment, useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useBridgeConfig } from '../../context'
+import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 import {
   useActiveSession,
   useSessionStatus,
@@ -137,7 +138,21 @@ export function BridgeChat() {
   return <BridgeChatPage />
 }
 
+/** Marks the document while the chat is the page, so a stylesheet can give it the whole
+ *  frame. A rule that asks `.bridge-content` whether it holds a chat makes the browser
+ *  style the whole page again for every row the chat draws. */
+function useDocumentMarkedAsShowingTheChat() {
+  useBeforePaintEffect(() => {
+    const { dataset } = document.documentElement
+    dataset.bridgeChatOpen = ''
+    return () => {
+      delete dataset.bridgeChatOpen
+    }
+  }, [])
+}
+
 function BridgeChatPage() {
+  useDocumentMarkedAsShowingTheChat()
   const target = useNewSessionTarget()
   const { newSession } = useSessionActions()
   const { id: activeId, summary: activeSummary, select } = useActiveSession()
