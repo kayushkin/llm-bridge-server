@@ -87,6 +87,18 @@ A chat stays one chat when its harness, machine or model changes, and the transc
 
 `components/chat/SessionHandoff.tsx` holds the two ways in. `SessionHandoffPanel` is the New session menu's two panes on this chat, drawn from the same rows (`components/chat/RunTargetRows.tsx`, classes `.bc-run-target-*`, shared by both): each machine with its load under its name, the harnesses of the picked one with the share of each subscription used, and under a dimmed row the server's reason it cannot take the chat. A press on a machine keeps the harness when that machine can run the chat on it. A press on a harness only picks it, unlike in the New menu, because the model is chosen here too; the button under the panes hands off. It opens from the harness and machine sticker in the header, from **Hand off…** in the session settings (the phone's way in), and from the card below. `UsageLimitCard` stands above the composer when the provider refused the last turn for a usage limit: other models of the same harness when the limit is one model's, one button for each other harness, and the full picker, with the refused message sent again unless its box is unticked. Both read `GET /sessions/{id}/handoff-options` and draw the server's own reasons; neither works out here what a session may do. A connected server too old to have that route is said to be so.
 
+## The chat page draws each part once, in its place
+
+A part of the chat page whose place or width depends on an answer still on its way is not drawn until the answer is there. Drawn early it jumps, and one page load has about fifteen answers that come in any order.
+
+- **`useShownOnceKnown(known, subject)`** (`src/useShownOnceKnown.ts`) says when to draw such a part. It waits at most 1.5 s, so an answer that never comes costs a jump and not the part. The sidebar's list waits this way (`listShapeKnown` in `Sidebar.tsx`: the servers, the projects and the chats waiting on a person), and so do the header's name row and its usage chip (`SessionHeader.tsx`). A header part that waits keeps its room with `visibility: hidden`.
+- **An answer that shapes the page is remembered** by `RememberedRead` (`src/rememberedAnswers.ts`, in the browser's Cache storage), so the next load draws it at once and corrects it when the server answers. A remembered answer is for drawing alone: a write, or a connection to another server, waits for the live one. A host calls `forgetRememberedAnswers()` when a person signs out.
+- **When you add something to the header or the sidebar that needs a read of its own**, add that read to what the part waits for, or give the thing a fixed room. A hook that reads says `known` apart from its value, because "nothing" and "not answered yet" look alike.
+- **A shared picture's size comes with its record** (`width_pixels`, `height_pixels`, read once by the server), so its room is held before its bytes come (`src/sharedMediaSizes.ts`, `useDrawnMediaSize`).
+- "Reconnecting" shows only after four seconds without a stream (`useConnectionWaitIsWorthReporting`); every page load is without one at first.
+
+dash's `e2e/chat-page-draws-in-place.spec.ts` holds this: it spreads the answers out and looks at every painted frame.
+
 ## Voice: dictation and Talk in the message box
 
 A host that passes `voiceBasePath` (dash: `/api/voice`, voice-intake) gets two buttons in the chat's message box; without it no microphone, shortcut or settings section is drawn. **Dictate** (Alt+M) writes what is heard at the cursor, and the person sends as ever. **Talk** (Alt+Shift+M) is hands-free: each finished thought is sent into the open chat, the reply is read aloud sentence by sentence as it is written, and then it listens again. Escape ends either.

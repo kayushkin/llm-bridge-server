@@ -420,6 +420,7 @@ export type { SessionDeeplinkState } from './sessionDeeplink'
 // sign-in gate for a host that signs people in to llm-bridge-server itself (the
 // standalone app). dash draws its own sign-in in the same card and uses the
 // rest as they are.
+export { forgetRememberedAnswers } from './rememberedAnswers'
 export { BridgeThemeProvider, useBridgeTheme, useBridgeThemeIfProvided, bridgeThemeOfStoredChoice, BRIDGE_THEMES, BRIDGE_THEME_LABEL, DEFAULT_BRIDGE_THEME } from './shell/theme'
 export type { BridgeTheme, BridgeThemeProviderProps } from './shell/theme'
 export { ShellBrand, ShellControls } from './shell/ShellBar'

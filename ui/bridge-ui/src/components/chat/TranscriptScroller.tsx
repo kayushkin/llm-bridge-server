@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactElement, type Ref } from 'react'
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactElement, type Ref } from 'react'
 import { FOLLOWING_THE_END_WITHIN_PIXELS, distanceFromTheEnd, followsTheEndAfterScroll } from '../../transcriptFollowing'
 import {
   MOST_ROWS_KEPT_AT_THE_END,
@@ -210,7 +210,9 @@ export function TranscriptScroller({
     }
     settle()
   })
-  useEffect(() => {
+  // Watching from before the first paint: a shared picture takes its place in the draw
+  // after the one that opens the chat, and that growth is answered in the same frame.
+  useBeforePaintEffect(() => {
     const observer = new ResizeObserver(() => settleAfterResize.current())
     observer.observe(scrollerElement.current!)
     observer.observe(rowsElement.current!)

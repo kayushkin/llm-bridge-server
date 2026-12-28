@@ -2312,6 +2312,7 @@ console.log('A connected server’s session gets the full thread view')
       { connectionId: 'c-desk', label: 'desk', labelFromServer: true, blockedReason: 'desk is not connected now: the socket between the two servers is closed.', blockedWord: 'offline' },
     ],
     connectionsLoaded: true,
+    serversKnown: true,
     connectionsError: null,
     storeOf: () => undefined,
     configOf: id => peerConnectionBridgeConfig(local, id),

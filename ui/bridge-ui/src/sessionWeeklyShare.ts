@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { SessionWeeklyShare } from '@kayushkin/usage-types'
 import { useBridgeConfig } from './context'
-import { SharedPoll, failureOfResponse, useSharedPoll, type LoadResult } from './sharedPoll'
+import { SharedPoll, failureOfResponse, sharedPoll, useSharedPoll, type LoadResult } from './sharedPoll'
 import type { FetchFn } from './types'
 
 export async function loadSessionWeeklyShare(
@@ -27,16 +27,20 @@ export async function loadSessionWeeklyShare(
   }
 }
 
-// Only the active session needs a poll. A switch replaces its snapshot
-// immediately, even if the previous session's request is still in flight.
-export function useSessionWeeklyShare(sessionId: string | null, provider?: string) {
+/** The session's share of a weekly allowance, and whether that is known yet: an answer
+ *  of "none" is known too.
+ *
+ *  Each session has a poll of its own, so a switch never shows another session's share,
+ *  and only the one on screen runs. Coming back to a session shows the share it had. */
+export function useSessionWeeklyShare(sessionId: string | null, provider?: string): { share: SessionWeeklyShare | null; known: boolean } {
   const { fetch, usageBasePath } = useBridgeConfig()
-  const poll = useMemo(() => new SharedPoll<SessionWeeklyShare | null>(
-    () => loadSessionWeeklyShare(fetch, usageBasePath, sessionId, provider), null,
-  ), [fetch, usageBasePath, sessionId, provider])
-  const { data, error } = useSharedPoll(poll)
+  const poll = useMemo(() => sharedPoll(fetch, `weekly share ${usageBasePath} ${provider ?? ''} ${sessionId ?? ''}`, () =>
+    new SharedPoll<SessionWeeklyShare | null>(
+      () => loadSessionWeeklyShare(fetch, usageBasePath, sessionId, provider), null,
+    )), [fetch, usageBasePath, sessionId, provider])
+  const { data, error, loading } = useSharedPoll(poll)
   const now = Date.now() / 1000
-  return !error && data && data.stale_after > now && data.resets_at > now ? data : null
+  return { share: !error && data && data.stale_after > now && data.resets_at > now ? data : null, known: !loading }
 }
 
 export function weeklySessionPercent(share: SessionWeeklyShare, totalUsd: number) {

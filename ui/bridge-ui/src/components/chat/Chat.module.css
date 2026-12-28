@@ -440,6 +440,14 @@
 :global(.bc-header-row).sessionHeaderRow {
   gap: 8px;
 }
+/* While the parts of the row that decide where the others stand are still on their way
+   (`identityKnown` and `usageKnown` in SessionHeader), what they would move keeps its
+   place undrawn. The status dot at the left edge never moves, so it is drawn at once. */
+.headerIdentityUnknown > *:not(:first-child),
+.headerUsageUnknown > :global(.bc-header-usage),
+.headerUsageUnknown :global(.bc-header-model) {
+  visibility: hidden;
+}
 
 /* The one shrinkable element on the row. `min-width: 0` is not optional: a flex
    item's default `min-width: auto` refuses to shrink below its content, which is

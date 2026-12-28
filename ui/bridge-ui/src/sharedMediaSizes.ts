@@ -1,7 +1,8 @@
 // How large the pictures and videos of the chat are drawn, known before their bytes
-// arrive, so nothing under one moves when it loads. A shared file's record holds no
-// width or height, so this browser remembers each one it has drawn; one it has not seen
-// gets the shape most of them have.
+// arrive, so nothing under one moves when it loads. A shared picture's record says its
+// size. A video's does not, nor does a picture's the server cannot measure, so this
+// browser also remembers each one it has drawn; one it has not seen gets the shape most
+// of them have.
 // `useDrawnMediaSize` in components/chat/SharedFiles.tsx is the hook.
 
 export interface MediaSize {
@@ -13,6 +14,11 @@ export interface MediaSize {
  *  `.bc-image-thumb img` and `.bc-shared-file-video`). */
 export const SHARED_IMAGE_LIMITS: MediaSize = { width: 360, height: 240 }
 export const SHARED_VIDEO_LIMITS: MediaSize = { width: 640, height: 400 }
+
+/** The size a shared file's record says it is shown at, or undefined when it says none. */
+export function statedMediaSize(file: { width_pixels?: number; height_pixels?: number }): MediaSize | undefined {
+  return file.width_pixels && file.height_pixels ? { width: file.width_pixels, height: file.height_pixels } : undefined
+}
 
 /** The most sizes kept. Past it the oldest are forgotten. */
 export const REMEMBERED_MEDIA_SIZES_LIMIT = 2000

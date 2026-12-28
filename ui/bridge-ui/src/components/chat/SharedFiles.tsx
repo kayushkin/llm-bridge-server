@@ -18,7 +18,7 @@ import type { RenderItem, SpanSegment } from '../../transcriptRows'
 import { imageGroupFoldKey, sessionFileFoldKey } from '../../foldedSessionFiles'
 import { SessionFileLink } from './SessionFileLink'
 import { imageGroupLabel, sessionFileViewKind } from '../../sessionFileReferences'
-import { SHARED_IMAGE_LIMITS, SHARED_VIDEO_LIMITS } from '../../sharedMediaSizes'
+import { SHARED_IMAGE_LIMITS, SHARED_VIDEO_LIMITS, statedMediaSize } from '../../sharedMediaSizes'
 import { useDrawnMediaSize } from './useDrawnMediaSize'
 
 export { galleryImageOfSharedFile }
@@ -138,7 +138,7 @@ function ImageThumbnail({
 
 /** A shared picture on its own in a message, its place kept while it loads. */
 function SharedImage({ image, onUndrawable }: { image: GalleryImage; onUndrawable: () => void }) {
-  const { style, learn } = useDrawnMediaSize(image.key, SHARED_IMAGE_LIMITS)
+  const { style, learn } = useDrawnMediaSize(image.key, SHARED_IMAGE_LIMITS, image.sharedFile && statedMediaSize(image.sharedFile))
   return (
     <ImageThumbnail
       image={image}

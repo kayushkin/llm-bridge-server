@@ -4,6 +4,7 @@ import {
   drawnMediaSize,
   parseMediaSizes,
   serializeMediaSizes,
+  statedMediaSize,
   withMediaSize,
 } from '../src/sharedMediaSizes'
 
@@ -19,6 +20,11 @@ describe('the sizes of shared pictures', () => {
 
   it('keeps the largest place for a picture never seen', () => {
     expect(drawnMediaSize(undefined, SHARED_IMAGE_LIMITS)).toEqual(SHARED_IMAGE_LIMITS)
+  })
+
+  it('takes the size a file’s record states, and none from a record that states none', () => {
+    expect(statedMediaSize({ width_pixels: 1600, height_pixels: 900 })).toEqual({ width: 1600, height: 900 })
+    expect(statedMediaSize({})).toBeUndefined()
   })
 
   it('reads back what it stored', () => {

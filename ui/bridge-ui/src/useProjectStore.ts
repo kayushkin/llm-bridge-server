@@ -2,6 +2,7 @@ import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useSyncExternalStore } from 'react'
 import type { Link, Project, SessionFiling, SessionsWithNothingToFileAnswer } from '@kayushkin/project-store-types'
 import { useBridgeConfig } from './context'
+import { RememberedRead } from './rememberedAnswers'
 import type { FetchFn } from './types'
 import {
   acceptSessionFilingBody,
@@ -35,6 +36,9 @@ import {
 // /session-filings/sessions-with-nothing-to-file`). These two fail apart from the
 // rest: a store that cannot answer for them still groups the sidebar, which says
 // why they are missing.
+//
+// The browser keeps the last answers (`rememberedAnswers.ts`), so a page load groups
+// the sidebar by them at once and corrects it when the store answers.
 
 const POLL_INTERVAL_MS = 60_000
 
@@ -55,7 +59,8 @@ export interface ProjectStoreState {
   /** The same for the two reads of what is filed nowhere; each then keeps the
    *  last answer it had. */
   notFiledReadsError: string | null
-  /** False until the first answer, so a reader can tell "none" from "not yet". */
+  /** False until there is an answer to show, the store's or the one this browser kept
+   *  from an earlier page load, so a reader can tell "none" from "not yet". */
   loaded: boolean
 }
 
@@ -68,31 +73,51 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+async function refusalText(response: Response, what: string): Promise<string> {
+  const body = await readErrorBody(response)
+  return `${what}: ${response.status} ${response.statusText}${body ? ` — ${body}` : ''}`
+}
+
 async function readJSON<T>(response: Response, what: string): Promise<T> {
-  if (!response.ok) {
-    const body = await readErrorBody(response)
-    throw new Error(`${what}: ${response.status} ${response.statusText}${body ? ` — ${body}` : ''}`)
-  }
+  if (!response.ok) throw new Error(await refusalText(response, what))
   return (await response.json()) as T
 }
 
-class ProjectStoreReader {
+function rememberedRead<T>(fetchFn: FetchFn, url: string, what: string): RememberedRead<T> {
+  return new RememberedRead<T>(fetchFn, url, (response) => refusalText(response, what))
+}
+
+/** Exported for its tests; components read it through `useProjectStore`. */
+export class ProjectStoreReader {
   private state: ProjectStoreState = NOT_LOADED
   private readonly listeners = new Set<() => void>()
   private timer: ReturnType<typeof setInterval> | null = null
   private inFlight: Promise<void> | null = null
 
+  /** True once the store itself has answered. Until then the state may be what this
+   *  browser remembered, which is for drawing and never for deciding what to write. */
+  private storeHasAnswered = false
+
   private readonly fetchFn: FetchFn
   private readonly base: string
+  private readonly projectsRead: RememberedRead<ProjectListAnswer>
+  private readonly sessionLinksRead: RememberedRead<LinkListAnswer>
+  private readonly proposedFilingsRead: RememberedRead<SessionFilingListAnswer>
+  private readonly nothingToFileRead: RememberedRead<SessionsWithNothingToFileAnswer>
 
   constructor(fetchFn: FetchFn, base: string) {
     this.fetchFn = fetchFn
     this.base = base
+    this.projectsRead = rememberedRead(fetchFn, projectsPath(base), 'project-store projects')
+    this.sessionLinksRead = rememberedRead(fetchFn, sessionLinksPath(base), 'project-store filed sessions')
+    this.proposedFilingsRead = rememberedRead(fetchFn, proposedSessionFilingsPath(base), 'project-store waiting session filings')
+    this.nothingToFileRead = rememberedRead(fetchFn, sessionsWithNothingToFilePath(base), 'project-store sessions with nothing to file')
   }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     if (this.listeners.size === 1) {
+      if (!this.state.loaded) void this.recall()
       void this.refresh()
       this.timer = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return
@@ -110,41 +135,69 @@ class ProjectStoreReader {
 
   snapshot = (): ProjectStoreState => this.state
 
+  /** Publishes the answers kept from an earlier page load, unless the store has
+   *  answered by then. */
+  private recall = async (): Promise<void> => {
+    const [projects, links, proposed, nothingToFile] = await Promise.all([
+      this.projectsRead.recall(),
+      this.sessionLinksRead.recall(),
+      this.proposedFilingsRead.recall(),
+      this.nothingToFileRead.recall(),
+    ])
+    // Without all four a chat could be drawn in one group now and in another a moment
+    // later, which is what remembering them is meant to end.
+    if (this.state.loaded || !projects || !links || !proposed || !nothingToFile) return
+    this.publish({
+      projects: projects.projects,
+      sessionLinks: links.links,
+      proposedFilings: proposed.session_filings,
+      sessionIdsWithNothingToFile: this.idSetOf(nothingToFile),
+      loaded: true,
+    })
+  }
+
+  /** The same answer's ids as the same set, so what is drawn from it is not drawn again. */
+  private idSetOf(answer: SessionsWithNothingToFileAnswer): ReadonlySet<string> {
+    if (this.nothingToFileIds?.answer !== answer) this.nothingToFileIds = { answer, ids: new Set(answer.session_ids) }
+    return this.nothingToFileIds.ids
+  }
+  private nothingToFileIds: { answer: SessionsWithNothingToFileAnswer; ids: ReadonlySet<string> } | null = null
+
+  /** Tells the readers, unless nothing they can see has changed. */
+  private publish(changes: Partial<ProjectStoreState>): void {
+    const next = { ...this.state, ...changes }
+    const changed = (Object.keys(next) as (keyof ProjectStoreState)[]).some((field) => next[field] !== this.state[field])
+    if (!changed) return
+    this.state = next
+    for (const listener of this.listeners) listener()
+  }
+
   refresh = (): Promise<void> => {
     if (this.inFlight) return this.inFlight
     this.inFlight = (async () => {
       // Started beside the other two and settled by themselves, so their failures
       // are their own.
-      const whatIsFiledNowhere = Promise.allSettled([
-        this.fetchFn(proposedSessionFilingsPath(this.base)).then((r) =>
-          readJSON<SessionFilingListAnswer>(r, 'project-store waiting session filings'),
-        ),
-        this.fetchFn(sessionsWithNothingToFilePath(this.base)).then((r) =>
-          readJSON<SessionsWithNothingToFileAnswer>(r, 'project-store sessions with nothing to file'),
-        ),
-      ])
+      const whatIsFiledNowhere = Promise.allSettled([this.proposedFilingsRead.ask(), this.nothingToFileRead.ask()])
+      let whatIsFiled: Partial<ProjectStoreState>
       try {
-        const [projects, links] = await Promise.all([
-          this.fetchFn(projectsPath(this.base)).then((r) => readJSON<ProjectListAnswer>(r, 'project-store projects')),
-          this.fetchFn(sessionLinksPath(this.base)).then((r) => readJSON<LinkListAnswer>(r, 'project-store filed sessions')),
-        ])
-        this.state = { ...this.state, projects: projects.projects, sessionLinks: links.links, error: null, loaded: true }
+        const [projects, links] = await Promise.all([this.projectsRead.ask(), this.sessionLinksRead.ask()])
+        this.storeHasAnswered = true
+        whatIsFiled = { projects: projects.projects, sessionLinks: links.links, error: null }
       } catch (error) {
-        this.state = { ...this.state, error: messageOf(error), loaded: true }
+        whatIsFiled = { error: messageOf(error) }
       }
-      try {
-        const [proposed, nothingToFile] = await whatIsFiledNowhere
-        const failures = [proposed, nothingToFile].flatMap((read) => (read.status === 'rejected' ? [messageOf(read.reason)] : []))
-        this.state = {
-          ...this.state,
-          ...(proposed.status === 'fulfilled' && { proposedFilings: proposed.value.session_filings }),
-          ...(nothingToFile.status === 'fulfilled' && { sessionIdsWithNothingToFile: new Set(nothingToFile.value.session_ids) }),
-          notFiledReadsError: failures.length > 0 ? failures.join('; ') : null,
-        }
-      } finally {
-        this.inFlight = null
-      }
-      for (const listener of this.listeners) listener()
+      const [proposed, nothingToFile] = await whatIsFiledNowhere
+      const failures = [proposed, nothingToFile].flatMap((read) => (read.status === 'rejected' ? [messageOf(read.reason)] : []))
+      this.inFlight = null
+      // In one step: a reader that drew the filed sessions before the rest came would
+      // draw the chats with nothing to file as "Not filed", and move them a moment later.
+      this.publish({
+        ...whatIsFiled,
+        ...(proposed.status === 'fulfilled' && { proposedFilings: proposed.value.session_filings }),
+        ...(nothingToFile.status === 'fulfilled' && { sessionIdsWithNothingToFile: this.idSetOf(nothingToFile.value) }),
+        notFiledReadsError: failures.length > 0 ? failures.join('; ') : null,
+        loaded: true,
+      })
     })()
     return this.inFlight
   }
@@ -153,6 +206,9 @@ class ProjectStoreReader {
    *  project, or out of all of them when the target is null. The new link is
    *  written first; a refusal is thrown verbatim and nothing after it runs. */
   moveSession = async (sessionId: string, targetProjectId: string | null): Promise<void> => {
+    // What to take the session out of comes from the store, never from a remembered answer.
+    if (!this.storeHasAnswered) await this.refresh()
+    if (!this.storeHasAnswered) throw new Error(this.state.error ?? 'project-store has not answered')
     const current = this.state.sessionLinks.filter((l) => l.entity_ref === sessionId)
     const plan = sessionMovePlan(current, targetProjectId)
     try {

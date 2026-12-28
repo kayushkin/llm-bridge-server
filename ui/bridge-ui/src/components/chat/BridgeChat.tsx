@@ -296,8 +296,9 @@ function BridgeChatPage() {
 
   // Declared BEFORE the bootstrap effect so an inbound deeplink claims the bootstrap
   // latch first. Otherwise a cold `/?session=<id>` opens a pending "New chat"
-  // over the top of the session the link asked for.
-  useEffect(() => {
+  // over the top of the session the link asked for. Before the first paint, or the page
+  // would first say that no session is selected.
+  useBeforePaintEffect(() => {
     const { open, state } = readSessionDeeplink(searchParams.get('session'), deeplink.current)
     deeplink.current = state
     if (!open) return

@@ -2906,6 +2906,10 @@
   border-left: 1px solid var(--border);
   color: var(--text-dim);
 }
+/* As wide as a logo, "@" and an emoji before any of them has come, so "New" beside it
+   does not slide aside for each. */
+.bc-new-session-target { min-width: 48px; box-sizing: border-box; }
+.bc-new-session-target:empty { visibility: hidden; }
 .bc-new-session-target-emoji { font-size: 0.95em; line-height: 1; }
 .bc-new-session-target-img { width: 15px; height: 15px; border-radius: 3px; object-fit: contain; vertical-align: middle; }
 .bc-new-session-target-at { opacity: 0.7; }

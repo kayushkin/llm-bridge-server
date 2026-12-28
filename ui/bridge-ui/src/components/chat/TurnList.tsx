@@ -664,7 +664,9 @@ export default function TurnList({
           <div className="bc-turns-empty">
             {pending
               ? 'New chat — type a message below to start it.'
-              : 'Select a session, or start a new one.'}
+              // Late: a page that is about to open a new chat is in this state first,
+              // until it knows which machine the chat would start on.
+              : <span className="bc-delayed-loading-message">Select a session, or start a new one.</span>}
           </div>
         </div>
       </div>

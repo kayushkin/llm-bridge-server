@@ -22,6 +22,7 @@ export {
   useHarnessCapabilities,
   useModels,
   useSessionCost,
+  useTranscriptLoaded,
   useContextUsage,
   usePendingPermissions,
   useBudgetHalt,

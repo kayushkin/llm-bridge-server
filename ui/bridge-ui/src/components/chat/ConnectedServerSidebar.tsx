@@ -8,6 +8,7 @@ import { BridgeContext } from '../../context'
 import { AddressedButton } from '../AddressedButton'
 import { OnConnectedServer, useConnectedServers } from './ConnectedServers'
 import { sidebarSessionGroups } from './sidebarSessions'
+import { useConnectionWaitIsWorthReporting } from './useConnectionWaitIsWorthReporting'
 import { StatusDot } from './StatusDot'
 import styles from './Chat.module.css'
 
@@ -146,6 +147,7 @@ function ReadableServerTabBody({ server, open, onOpen, hideArchived, hideSubagen
   const { groups: allGroups, loading, moreSessions, loadingOlderSessions, loadOlderSessions } = useSessionList()
   const { filter } = useFilters()
   const connState = useConnState()
+  const connectionWaitIsWorthReporting = useConnectionWaitIsWorthReporting(connState === 'open')
   const groups = useMemo(
     () => sidebarSessionGroups(allGroups, { hideArchived, hideSubagents }, null),
     [hideArchived, hideSubagents, allGroups],
@@ -154,7 +156,7 @@ function ReadableServerTabBody({ server, open, onOpen, hideArchived, hideSubagen
   const filtered = filter.search.trim() !== '' || filter.harness.length + filter.status.length + filter.type.length + filter.purpose.length + filter.mode.length > 0
   return (
     <div className="bc-server-tab-body">
-      {connState !== 'open' && count > 0 && (
+      {connState !== 'open' && connectionWaitIsWorthReporting && count > 0 && (
         <div className={styles.sidebarDisconnected}>
           {connState === 'closed' ? 'Disconnected — list is frozen' : 'Reconnecting — list may be stale'}
         </div>

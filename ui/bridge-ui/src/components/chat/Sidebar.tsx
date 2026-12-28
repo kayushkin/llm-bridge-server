@@ -59,6 +59,9 @@ import {
   THIS_SERVER_TAB_KEY,
 } from './sidebarPersistence'
 import { useProjectStore } from '../../useProjectStore'
+import { useAwaitingReply } from '../../useAwaitingReply'
+import { useShownOnceKnown } from '../../useShownOnceKnown'
+import { useConnectionWaitIsWorthReporting } from './useConnectionWaitIsWorthReporting'
 import {
   NOT_FILED_GROUP_KEY,
   groupSessionsByProject,
@@ -289,12 +292,13 @@ export default function Sidebar({
   // 'open' is the only state in which updates are flowing — see useConnState.
   const connState = useConnState()
   const connected = connState === 'open'
+  const connectionWaitIsWorthReporting = useConnectionWaitIsWorthReporting(connected)
 
   // The servers. With none connected the sidebar is this server's list, as it always
   // was. With one or more, "by server" in the filters picks between a tab per server
   // (this server's first) and one list of every server's sessions, newest first.
   // Both read back in the useState initializer, so the first paint is already right.
-  const { servers: connectedServerListings, thisServerName, thisServerNameError, storeOf } = useConnectedServers()
+  const { servers: connectedServerListings, serversKnown, thisServerName, thisServerNameError, storeOf } = useConnectedServers()
   const showServerChoice = connectedServerListings.length > 0
   const [groupByServer, setGroupByServerState] = useState(loadGroupByServer)
   const toggleGroupByServer = useCallback(() => {
@@ -427,6 +431,16 @@ export default function Sidebar({
     saveGroupByProject(next)
     setGroupByProjectState(next)
   }, [groupByProject])
+  // The list is drawn once what decides its shape has answered: a tab per server above it,
+  // the people waiting on a reply, and the project each chat is grouped under. Drawn
+  // before, it came as folders, moved down for the tabs, and was then rebuilt as projects.
+  // The browser keeps the servers and the projects from the last page load, so on any but
+  // the first this is a matter of reading them back.
+  const { loading: awaitingReplyLoading } = useAwaitingReply()
+  const listShapeKnown = useShownOnceKnown(
+    serversKnown && !awaitingReplyLoading && (!groupByProject || !projectStore.enabled || projectStore.loaded),
+    null,
+  )
   const [projectGroupsToggledByHand, setProjectGroupsToggledByHand] = useState<Set<string>>(loadProjectGroupsToggledByHand)
   useEffect(() => {
     saveProjectGroupsToggledByHand(projectGroupsToggledByHand)
@@ -1354,7 +1368,9 @@ export default function Sidebar({
                   stylesheet's `bc-new-session-target*` classes. The harness's own image
                   when it has one and its emoji otherwise — both come from the server's
                   HarnessInfo, so there is no icon table here to drift from it, and no
-                  fallback glyph when a harness registers neither. */}
+                  fallback glyph when a harness registers neither. Until the target is
+                  known its place is kept empty, or "New" would slide aside for it. */}
+              {!newTarget.ready && !newTargetLabel && <span className="bc-new-session-target" aria-hidden />}
               {newTargetLabel && (
                 <span className="bc-new-session-target" aria-label={newTargetLabel}>
                   {newHarness?.image ? (
@@ -1439,7 +1455,7 @@ export default function Sidebar({
 
       {/* Conversations where someone tagged wrote after your last word, from
           multichat. A row opens the conversation where the thread is. */}
-      <AwaitingReplySidebarSection openRoomID={openConversationRoomID} onOpenConversation={onOpenConversation} />
+      {listShapeKnown && <AwaitingReplySidebarSection openRoomID={openConversationRoomID} onOpenConversation={onOpenConversation} />}
 
       {/* With no orchestrator row to carry the count, Needs you stays in the column.
           Given `select`, not `selectSession`, so opening a session from a card closes
@@ -1624,7 +1640,7 @@ export default function Sidebar({
         />
       ))}
 
-      {serverTabsOn && <ServerTabStrip tabs={serverTabs} shown={shownTab} onShow={showServerTab} />}
+      {listShapeKnown && serverTabsOn && <ServerTabStrip tabs={serverTabs} shown={shownTab} onShow={showServerTab} />}
 
       {shownConnectedServer ? (
         <div className={`bc-server-tab-scroll ${styles.list}`}>
@@ -1656,12 +1672,12 @@ export default function Sidebar({
           nature — the rows keep rendering, they just stop changing. This strip is the only
           thing that says so. SyncEngine reconnects with backoff on its own, so this
           clears itself. */}
-      {!connected && visibleSessionCount > 0 && (
+      {!connected && connectionWaitIsWorthReporting && listShapeKnown && visibleSessionCount > 0 && (
         <div className={styles.sidebarDisconnected}>
           {connState === 'closed' ? 'Disconnected — list is frozen' : 'Reconnecting — list may be stale'}
         </div>
       )}
-      {(loading || (!connected && !anyFilterActive)) && listedSessionCount === 0 ? (
+      {!listShapeKnown || ((loading || (!connected && !anyFilterActive)) && listedSessionCount === 0) ? (
         <div className="bc-session-list-empty bc-delayed-loading-message">
           {connected ? 'Loading sessions…' : 'Connecting…'}
         </div>

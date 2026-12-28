@@ -44,6 +44,24 @@ function readSeenUpTo(): string | null {
   }
 }
 
+const NAME_KEY = chatKey('home-session-name')
+
+function readRememberedName(): string | null {
+  try {
+    return window.localStorage.getItem(NAME_KEY)
+  } catch {
+    return null
+  }
+}
+
+function rememberName(name: string): void {
+  try {
+    window.localStorage.setItem(NAME_KEY, name)
+  } catch {
+    // Storage full or switched off: the next page load says "Orchestrator" first.
+  }
+}
+
 export interface OrchestratorRowProps {
   /** The home session's id, from `GET /home-session`; null until the orchestrator names it. */
   homeSessionId: string | null
@@ -109,10 +127,15 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
 
   const homeSessionStatus = useSessionStatus(homeSessionId)
   const sessionName = useSessionNames(homeSessionId ? [homeSessionId] : [])
-  // The lookup answers the bare id until the name has loaded; the row says what the
-  // orchestrator is until then, rather than show an id.
-  const loadedName = homeSessionId ? sessionName(homeSessionId) : null
-  const label = loadedName && loadedName !== homeSessionId ? loadedName : 'Orchestrator'
+  // The lookup answers the bare id until the name has loaded; until then the row says the
+  // name it had on the last page load, or, on the first, what the orchestrator is.
+  const lookedUpName = homeSessionId ? sessionName(homeSessionId) : null
+  const loadedName = lookedUpName !== homeSessionId ? lookedUpName : null
+  const [nameOnLastLoad] = useState(readRememberedName)
+  useEffect(() => {
+    if (loadedName) rememberName(loadedName)
+  }, [loadedName])
+  const label = loadedName || nameOnLastLoad || 'Orchestrator'
 
   const load = useCallback(async () => {
     try {

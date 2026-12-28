@@ -199,6 +199,10 @@ export interface SessionFile {
   created_at: string;
   source_path?: string;
   generation?: SessionFileGeneration;
+  /** The size a shared picture is shown at, turned as its EXIF says; absent for any
+   *  other file, and for a picture the server cannot measure. */
+  width_pixels?: number;
+  height_pixels?: number;
 }
 
 /** What a session ran on at one moment — `msg.SessionRunsOn`. `machine_name` is the

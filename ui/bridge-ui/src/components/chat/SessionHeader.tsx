@@ -7,6 +7,7 @@ import {
   useSessionList,
   useSessionActions,
   useSessionCost,
+  useTranscriptLoaded,
   useSpendCeiling,
   useContextUsage,
   useSessionInfo,
@@ -50,6 +51,8 @@ import {
 } from './SessionSettings'
 import { SessionUsage } from './SessionUsage'
 import { useSessionWeeklyShare } from '../../sessionWeeklyShare'
+import { useProjectStore } from '../../useProjectStore'
+import { useShownOnceKnown } from '../../useShownOnceKnown'
 import { LineIcon } from './LineIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow, usePopupKeptInsideHeader } from './useHeaderPopup'
 import { SessionHandoffPanel } from './SessionHandoff'
@@ -168,16 +171,17 @@ export default function SessionHeader({
     error: actionError,
     errorSessionId: actionErrorSessionId,
   } = useSessionActions()
-  const { instanceMap } = useBridgeInstances()
+  const { instanceMap, loading: instancesLoading } = useBridgeInstances()
   const { machineMap } = useBridgeMachines()
-  const { harnessMap, basePath } = useBridgeHarnesses()
+  const { harnessMap, basePath, loading: harnessesLoading } = useBridgeHarnesses()
+  const { enabled: projectsEnabled, loaded: projectsLoaded } = useProjectStore()
   const { fetch: apiFetch } = useBridgeConfig()
 
   // Cost + context are PURE selectors (no network); info is lazily fetched once per
   // session and cached by the store.
   const { totalUsd, totalAcu, totalIncludedInSessionId, byModel, byQuerySource } = useSessionCost(id)
   const subscriptionProvider = summary ? harnessMap.get(summary.harness)?.usage_provider : undefined
-  const weeklyShare = useSessionWeeklyShare(id, subscriptionProvider)
+  const { share: weeklyShare, known: weeklyShareKnown } = useSessionWeeklyShare(id, subscriptionProvider)
   const { tokens, limit, pct, autoCompactThresholdTokens } = useContextUsage(id)
   const { info, loading: infoLoading } = useSessionInfo(id)
 
@@ -217,6 +221,22 @@ export default function SessionHeader({
   const spendCeiling = maxBudgetUsd > 0
     ? { spendUSD: managed?.spendUsd ?? 0, maxBudgetUSD: maxBudgetUsd }
     : undefined
+
+  // The row is drawn once what decides its widths has answered. Each part came by itself
+  // before, and pushed the ones beside it: on one cold load the session name moved 190px
+  // when its project came, and the model 195px in two steps.
+  //
+  // First what the chat is: its row, its harness's logo, its machine and its project.
+  // Then what it uses and runs on, which are asked for per session, so a switch keeps
+  // the first part and shows the second a moment later, in its place.
+  const identityAnswered = (id ? !!summary : !!pending) && !instancesLoading && !harnessesLoading && (!projectsEnabled || projectsLoaded)
+  const identityKnown = useShownOnceKnown(identityAnswered, id)
+  const transcriptLoaded = useTranscriptLoaded(id)
+  const usageAnswered = settings.modelChoicesKnown && (id === null || (managed !== null && transcriptLoaded && weeklyShareKnown))
+  // The harness's record names the subscription whose weekly share is asked for, so before
+  // it has come "no share" is no answer.
+  const usageKnown = useShownOnceKnown(identityAnswered && usageAnswered, id)
+  const headerRowClass = `bc-header-row ${styles.headerRow} ${styles.sessionHeaderRow}${identityKnown ? '' : ` ${styles.headerIdentityUnknown}`}${identityKnown && usageKnown ? '' : ` ${styles.headerUsageUnknown}`}`
 
   // What the session is doing right now, as the server decided it. The row carries
   // it for every session, so this is right in the same commit as a switch.
@@ -348,7 +368,7 @@ export default function SessionHeader({
 
     return (
       <div className="bc-header" data-harness={pendingHarness || undefined}>
-        <div className={`bc-header-row ${styles.headerRow} ${styles.sessionHeaderRow}`}>
+        <div className={headerRowClass}>
           <StatusDot state="placeholder" title={pending ? 'New chat — not started' : 'No session'} />
           <HeaderIdentity
             harness={pendingHarness ? { name: pendingHarness, info: pendingHarnessInfo, basePath } : undefined}
@@ -428,7 +448,7 @@ export default function SessionHeader({
 
   return (
     <div className="bc-header" style={headerStyle} data-harness={summary.harness || undefined}>
-      <div className={`bc-header-row ${styles.headerRow} ${styles.sessionHeaderRow}`}>
+      <div className={headerRowClass}>
         <StatusDot state={state} title={stateTitle} />
 
         <HandoffControl key={id} controls={controls} offered={settings.acceptsChanges}>

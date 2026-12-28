@@ -994,6 +994,13 @@ export function useManagedSession(sessionId: string | null): {
   return { session, loading, setPermissionState };
 }
 
+/** Whether a page of the session's transcript has been loaded. Until it has, a session's
+ *  cost and context read as zeros. Pure selector — NO network. */
+export function useTranscriptLoaded(sessionId: string | null): boolean {
+  const { store } = useChatContext();
+  return useStore(store, (s) => turnsFor(s, sessionId) !== undefined);
+}
+
 /** A session's rolled-up cost from its cached/active model's `TurnModel.aggregates`.
  *  Pure selector — NO network. Zeros for every field when aggregates are absent (the
  *  spend events fell outside the loaded page). */

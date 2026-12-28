@@ -2,6 +2,27 @@ import { useCallback, useEffect, useState } from 'react'
 import { useBridgeConfig } from '../../context'
 import { orchestratorRefusalText } from '../../orchestratorAnswers'
 import type { FetchFn } from '../../types'
+import { chatKey } from './storageKeys'
+
+/** The home session's id as last named, so a page load can put its row together, and
+ *  leave that session out of the list, before the orchestrator is asked again. */
+const HOME_SESSION_KEY = chatKey('home-session-id')
+
+function rememberedHomeSessionId(): string | null {
+  try {
+    return window.localStorage.getItem(HOME_SESSION_KEY)
+  } catch {
+    return null
+  }
+}
+
+function rememberHomeSessionId(id: string): void {
+  try {
+    window.localStorage.setItem(HOME_SESSION_KEY, id)
+  } catch {
+    // Storage full or switched off: the next page load asks first.
+  }
+}
 
 /** Ask the orchestrator for the llm-bridge session id of its one long-lived chat
  *  session. Throws with the orchestrator's own reason when it refuses (a 502 when it
@@ -16,7 +37,8 @@ export async function fetchHomeSessionId(apiFetch: FetchFn, orchestratorBasePath
 }
 
 export interface HomeSession {
-  /** The home session's id, once the orchestrator has named it. */
+  /** The home session's id: what the orchestrator named, or the one it named on an
+   *  earlier page load until it answers. */
   sessionId: string | null
   /** Why the last ask failed, verbatim. Cleared by the next ask that succeeds. */
   error: string | null
@@ -31,13 +53,14 @@ export interface HomeSession {
  *  sidebar's own row-click path. With no `orchestratorBasePath` it asks nothing. */
 export function useHomeSession(openSession: (sessionId: string) => void): HomeSession {
   const { fetch: apiFetch, orchestratorBasePath } = useBridgeConfig()
-  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [sessionId, setSessionId] = useState<string | null>(() => (orchestratorBasePath ? rememberedHomeSessionId() : null))
   const [error, setError] = useState<string | null>(null)
 
   const ask = useCallback(async (): Promise<string | null> => {
     try {
       const id = await fetchHomeSessionId(apiFetch, orchestratorBasePath)
       setSessionId(id)
+      rememberHomeSessionId(id)
       setError(null)
       return id
     } catch (e) {

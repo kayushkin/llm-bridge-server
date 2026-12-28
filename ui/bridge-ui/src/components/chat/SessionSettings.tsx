@@ -228,6 +228,9 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
     chooseServiceTier,
     isPending,
     acceptsChanges,
+    /** Whether the harness's record and its models have come, which decide what the model
+     *  chip shows and so how wide it is. */
+    modelChoicesKnown: harnessRow !== null && (!capabilities.has('model') || models.length > 0),
     /** What the harness reports it is actually RUNNING, which is not the same question as
      *  what override is set. See the note in `ModelPicker`. */
     runningModel,

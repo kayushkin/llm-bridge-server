@@ -3,6 +3,7 @@ import { ChatContext, ChatProvider, useChatContext, type ChatContextValue } from
 import type { PeerConnectionView, ServerDescription } from '@kayushkin/llm-bridge-types'
 import { BridgeContext, useBridgeConfig, type BridgeConfig } from '../../context'
 import { chatFetchOver } from '../../chatFetch'
+import { RefusedRead, RememberedRead } from '../../rememberedAnswers'
 import { PEER_CONNECTIONS_PATH, peerConnectionBridgeConfig, peerRouteErrorText } from '../../peers'
 import {
   THIS_SERVER_PATH,
@@ -34,8 +35,13 @@ export interface ConnectedServersValue {
   /** Why this server's name could not be read, or null. */
   thisServerNameError: string | null
   servers: ConnectedServerListing[]
-  /** False until the connection list has answered once. */
+  /** Whether `servers` is the server's own answer. Until it is, `servers` may be the
+   *  list this browser kept from an earlier page load: enough to draw a tab per server,
+   *  and none of them has a store. */
   connectionsLoaded: boolean
+  /** False until `servers` and `thisServerName` hold an answer to draw, the server's or
+   *  the kept one. */
+  serversKnown: boolean
   /** Why the connection list could not be read, or null. */
   connectionsError: string | null
   /** The live store for a readable connection, once it has mounted. */
@@ -78,28 +84,39 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
   const config = useBridgeConfig()
   const { fetch: fetchFn, basePath } = config
   const [views, setViews] = useState<PeerConnectionView[]>([])
+  const [connectionsRecalled, setConnectionsRecalled] = useState(false)
   const [connectionsError, setConnectionsError] = useState<string | null>(null)
   const [connectionsLoaded, setConnectionsLoaded] = useState(false)
   const [thisServerName, setThisServerName] = useState<string | null>(null)
   const [thisServerId, setThisServerId] = useState<string | null>(null)
   const [thisServerNameError, setThisServerNameError] = useState<string | null>(null)
+  const [thisServerRead, setThisServerRead] = useState(false)
   const [stores, setStores] = useState<ReadonlyMap<string, ChatContextValue>>(new Map())
 
   useEffect(() => {
     let canceled = false
+    let answered = false
+    const read = new RememberedRead<ServerDescription>(fetchFn, `${basePath}${THIS_SERVER_PATH}`,
+      (response) => peerRouteErrorText(response, `GET ${THIS_SERVER_PATH}`))
+    const show = (description: ServerDescription) => {
+      setThisServerName(description.name?.trim() || null)
+      setThisServerId(description.id || null)
+      setThisServerRead(true)
+    }
+    void read.recall().then((kept) => { if (kept && !canceled && !answered) show(kept) })
     void (async () => {
       try {
-        const res = await fetchFn(`${basePath}${THIS_SERVER_PATH}`)
-        if (canceled) return
+        const description = await read.ask()
+        if (!canceled) show(description)
+      } catch (err) {
         // A server that does not describe itself yet answers 404; its folder is
         // then "This server", which is the truth, not an error to show.
-        if (res.status === 404) return
-        if (!res.ok) { setThisServerNameError(await peerRouteErrorText(res, `GET ${THIS_SERVER_PATH}`)); return }
-        const body = (await res.json()) as ServerDescription
-        setThisServerName(body.name?.trim() || null)
-        setThisServerId(body.id || null)
-      } catch (err) {
-        if (!canceled) setThisServerNameError(`GET ${THIS_SERVER_PATH}: ${err instanceof Error ? err.message : String(err)}`)
+        if (canceled) return
+        if (err instanceof RefusedRead && err.status === 404) { setThisServerName(null); setThisServerId(null); return }
+        setThisServerNameError(err instanceof RefusedRead ? err.message : `GET ${THIS_SERVER_PATH}: ${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        answered = true
+        if (!canceled) setThisServerRead(true)
       }
     })()
     return () => { canceled = true }
@@ -107,20 +124,31 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
 
   useEffect(() => {
     let canceled = false
+    let answered = false
+    const connections = new RememberedRead<PeerConnectionView[]>(fetchFn, `${basePath}${PEER_CONNECTIONS_PATH}`,
+      (response) => peerRouteErrorText(response, `GET ${PEER_CONNECTIONS_PATH}`))
+    void connections.recall().then((kept) => {
+      if (!kept || canceled || answered) return
+      setViews(kept)
+      setConnectionsRecalled(true)
+    })
     const read = async () => {
-      if (typeof document !== 'undefined' && document.hidden) return
+      // A hidden tab keeps the list it has, but it does get one: the page may be opened
+      // in the background and looked at before the next poll.
+      if (answered && typeof document !== 'undefined' && document.hidden) return
       try {
-        const res = await fetchFn(`${basePath}${PEER_CONNECTIONS_PATH}`)
+        const listed = await connections.ask()
+        if (canceled) return
+        setViews(listed)
+        setConnectionsError(null)
+      } catch (err) {
         if (canceled) return
         // Only an administrator may list connections. Anyone else has no
         // connected servers to see, which is not an error.
-        if (res.status === 401 || res.status === 403) { setViews([]); setConnectionsError(null); return }
-        if (!res.ok) { setConnectionsError(await peerRouteErrorText(res, `GET ${PEER_CONNECTIONS_PATH}`)); return }
-        setViews((await res.json()) as PeerConnectionView[])
-        setConnectionsError(null)
-      } catch (err) {
-        if (!canceled) setConnectionsError(`GET ${PEER_CONNECTIONS_PATH}: ${err instanceof Error ? err.message : String(err)}`)
+        if (err instanceof RefusedRead && (err.status === 401 || err.status === 403)) { setViews([]); setConnectionsError(null); return }
+        setConnectionsError(err instanceof RefusedRead ? err.message : `GET ${PEER_CONNECTIONS_PATH}: ${err instanceof Error ? err.message : String(err)}`)
       } finally {
+        answered = true
         if (!canceled) setConnectionsLoaded(true)
       }
     }
@@ -130,7 +158,9 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
   }, [fetchFn, basePath])
 
   const servers = useMemo(() => connectedServerListings(views), [views])
-  const readable = useMemo(() => readableConnectionIds(servers), [servers])
+  // Only the server's own answer says which connections can be read now, so none gets a
+  // store from a remembered list.
+  const readable = useMemo(() => (connectionsLoaded ? readableConnectionIds(servers) : []), [connectionsLoaded, servers])
   const readableKey = readable.join('\n')
 
   // A store that is no longer mounted is dropped, so `storeOf` never hands out
@@ -169,10 +199,11 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
     thisServerNameError,
     servers,
     connectionsLoaded,
+    serversKnown: (connectionsLoaded || connectionsRecalled) && thisServerRead,
     connectionsError,
     storeOf: (connectionId: string) => stores.get(connectionId),
     configOf: (connectionId: string) => configs.get(connectionId) ?? peerConnectionBridgeConfig(config, connectionId),
-  }), [thisServerName, thisServerId, thisServerNameError, servers, connectionsLoaded, connectionsError, stores, configs, config])
+  }), [thisServerName, thisServerId, thisServerNameError, servers, connectionsLoaded, connectionsRecalled, thisServerRead, connectionsError, stores, configs, config])
 
   const chatFetch = useMemo(() => chatFetchOver(fetchFn), [fetchFn])
 
