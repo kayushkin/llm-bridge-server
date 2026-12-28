@@ -136,7 +136,7 @@ func (s *Store) combineOutfitsInTransaction(transaction *possessions.DatabaseTra
 		mergeID, sequence, duplicateID, keptID, actor, reason, string(encoded), now, order); err != nil {
 		return "", err
 	}
-	return mergeID, nil
+	return mergeID, possessions.WithdrawOvertakenQuestions(transaction, actor, now)
 }
 
 // CombineOutfits folds the duplicate outfit into the kept one, recorded as

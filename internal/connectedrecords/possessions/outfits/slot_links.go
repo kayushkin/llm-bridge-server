@@ -2,9 +2,7 @@ package outfits
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -183,7 +181,7 @@ func (s *Store) applySlotAnswer(transaction *possessions.DatabaseTransaction, re
 	}
 	switch resolution.Action {
 	case "slot_link":
-		possessionID, err := mergedInto(transaction, resolution.PossessionID)
+		possessionID, err := possessions.MergedInto(transaction, "possessions", resolution.PossessionID)
 		if err != nil {
 			return err
 		}
@@ -376,31 +374,6 @@ func (reviewer *Reviewer) SlotImage(ctx context.Context, slotID string) ([]byte,
 		return nil, err
 	}
 	return possessions.DetailCrop(picture, photo.Box, possessions.SmallPieceGroup(slot.Group))
-}
-
-// mergedInto answers the live possession a choice means: the possession
-// itself, or the one it was merged into (and so on) since the choice was
-// offered. A possession deleted without a merge is not found.
-func mergedInto(q possessions.Querier, possessionID string) (string, error) {
-	for id, steps := possessionID, 0; steps < 100; steps++ {
-		var deletedAt int64
-		var into sql.NullString
-		err := q.QueryRow(`SELECT deleted_at, merged_into_id FROM possessions WHERE id = ?`, id).Scan(&deletedAt, &into)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", fmt.Errorf("%w: no possession %s", possessions.ErrNotFound, id)
-		}
-		if err != nil {
-			return "", err
-		}
-		if deletedAt == 0 {
-			return id, nil
-		}
-		if !into.Valid {
-			return "", fmt.Errorf("%w: no possession %s", possessions.ErrNotFound, id)
-		}
-		id = into.String
-	}
-	return "", fmt.Errorf("%s's merges run in a loop", possessionID)
 }
 
 // unlinkSlot takes a best-guess link no reader picked off a slot: its

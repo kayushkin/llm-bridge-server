@@ -1574,6 +1574,24 @@ func (reviewer *Reviewer) AnswerQuestion(ctx context.Context, questionID string,
 	}
 	defer transaction.Rollback()
 	now := store.UnixNow()
+	// Answered before it is carried out, so a merge it makes does not withdraw
+	// this very question as one the merge settled.
+	encoded, err := json.Marshal(resolution)
+	if err != nil {
+		return OwnerQuestion{}, err
+	}
+	result, err := transaction.Exec(`UPDATE owner_questions SET answer_choice = ?, answer_text = ?, resolution = ?, answered_by = ?, answered_at = ? WHERE id = ? AND answered_at = 0`,
+		answer.Choice, answer.Text, string(encoded), answer.AnsweredBy, now, questionID)
+	if err != nil {
+		return OwnerQuestion{}, err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return OwnerQuestion{}, err
+	}
+	if changed == 0 {
+		return OwnerQuestion{}, fmt.Errorf("%w: %s was answered meanwhile", possessions.ErrConflict, questionID)
+	}
 	if slices.Contains(auditActions, resolution.Action) {
 		if err := store.applyAuditResolution(transaction, question, resolution, answer.AnsweredBy, now); err != nil {
 			return OwnerQuestion{}, err
@@ -1585,19 +1603,7 @@ func (reviewer *Reviewer) AnswerQuestion(ctx context.Context, questionID string,
 	} else if err := store.ApplyResolution(ctx, transaction, question.SightingID, resolution, answer.AnsweredBy, answer.AnsweredBy, now); err != nil {
 		return OwnerQuestion{}, err
 	}
-	encoded, _ := json.Marshal(resolution)
-	result, err := transaction.Exec(`UPDATE owner_questions SET answer_choice = ?, answer_text = ?, resolution = ?, answered_by = ?, answered_at = ? WHERE id = ? AND answered_at = 0`,
-		answer.Choice, answer.Text, string(encoded), answer.AnsweredBy, now, questionID)
-	if err != nil {
-		return OwnerQuestion{}, err
-	}
-	if changed, _ := result.RowsAffected(); changed == 0 {
-		return OwnerQuestion{}, fmt.Errorf("%w: %s was answered meanwhile", possessions.ErrConflict, questionID)
-	}
-	// A review is done once none of its questions is open.
-	if _, err := transaction.Exec(`UPDATE photo_reviews SET status = 'done', finished_at = ? WHERE status = 'waiting_for_owner' AND id = (SELECT photo_review_id FROM sightings WHERE id = ?)
-		AND NOT EXISTS (SELECT 1 FROM owner_questions JOIN sightings ON sightings.id = owner_questions.sighting_id
-			WHERE sightings.photo_review_id = photo_reviews.id AND owner_questions.answered_at = 0 AND owner_questions.purpose = 'decision')`, now, question.SightingID); err != nil {
+	if err := possessions.FinishReviewWithNoOpenDecision(transaction, questionID, now); err != nil {
 		return OwnerQuestion{}, err
 	}
 	if err := transaction.Commit(); err != nil {

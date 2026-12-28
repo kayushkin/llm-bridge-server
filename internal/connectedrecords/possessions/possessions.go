@@ -673,6 +673,9 @@ func (s *Store) setPossessionDeleted(id, actor string, deleted bool) error {
 	if _, err := transaction.Exec(`UPDATE possessions SET deleted_at = ?, updated_at = ? WHERE id = ?`, deletedAt, now, id); err != nil {
 		return err
 	}
+	if err := WithdrawOvertakenQuestions(transaction, actor, now); err != nil {
+		return err
+	}
 	return transaction.Commit()
 }
 

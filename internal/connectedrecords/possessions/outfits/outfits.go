@@ -226,6 +226,9 @@ func (s *Store) DeleteOutfit(id, actor string) error {
 	if _, err := transaction.Exec(`UPDATE outfits SET deleted_at = ?, updated_at = ? WHERE id = ?`, now, now, id); err != nil {
 		return err
 	}
+	if err := possessions.WithdrawOvertakenQuestions(transaction, actor, now); err != nil {
+		return err
+	}
 	return transaction.Commit()
 }
 

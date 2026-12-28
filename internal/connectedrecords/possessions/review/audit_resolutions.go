@@ -38,8 +38,7 @@ func (s *Store) applyAuditResolution(transaction *possessions.DatabaseTransactio
 		if resolution.PossessionID == "" || resolution.IntoPossessionID == "" {
 			return fmt.Errorf("%w: merge_possessions needs possession_id and into_possession_id", possessions.ErrInvalid)
 		}
-		_, err := s.MergePossessionInTransaction(transaction, resolution.PossessionID, resolution.IntoPossessionID, actor, "the owner answered "+question.ID, now)
-		return err
+		return s.mergeAsAnswered(transaction, resolution.PossessionID, resolution.IntoPossessionID, actor, "the owner answered "+question.ID, now)
 	case "slot_link", "slot_new", "slot_not_mine":
 		steps, err := s.outfitSteps()
 		if err != nil {
@@ -59,7 +58,7 @@ func (s *Store) applyAuditResolution(transaction *possessions.DatabaseTransactio
 			return fmt.Errorf("%w: combine_outfits needs outfit_id and into_outfit_id", possessions.ErrInvalid)
 		}
 		for _, piece := range resolution.PieceMerges {
-			if _, err := s.MergePossessionInTransaction(transaction, piece.DuplicatePossessionID, piece.KeptPossessionID, actor, "the owner answered "+question.ID, now); err != nil {
+			if err := s.mergeAsAnswered(transaction, piece.DuplicatePossessionID, piece.KeptPossessionID, actor, "the owner answered "+question.ID, now); err != nil {
 				return err
 			}
 		}
@@ -67,10 +66,48 @@ func (s *Store) applyAuditResolution(transaction *possessions.DatabaseTransactio
 		if err != nil {
 			return err
 		}
-		_, err = steps.CombineOutfits(s, transaction, resolution.OutfitID, resolution.IntoOutfitID, actor, "the owner answered "+question.ID, now)
+		duplicate, err := possessions.MergedInto(transaction, "outfits", resolution.OutfitID)
+		if err != nil {
+			return err
+		}
+		kept, err := possessions.MergedInto(transaction, "outfits", resolution.IntoOutfitID)
+		if err != nil || kept == duplicate {
+			return err
+		}
+		_, err = steps.CombineOutfits(s, transaction, duplicate, kept, actor, "the owner answered "+question.ID, now)
 		return err
 	}
 	return fmt.Errorf("%w: %q is not an audit action", possessions.ErrInvalid, resolution.Action)
+}
+
+// mergeAsAnswered merges what the two possessions the owner called one have
+// become: a merge since the question was asked may have folded either into
+// another. The one kept is then KeeperOf's, since the choice was made between
+// the old two; when they are one already there is nothing to do.
+func (s *Store) mergeAsAnswered(transaction *possessions.DatabaseTransaction, duplicateID, keptID, actor, reason string, now int64) error {
+	duplicateNow, err := possessions.MergedInto(transaction, "possessions", duplicateID)
+	if err != nil {
+		return err
+	}
+	keptNow, err := possessions.MergedInto(transaction, "possessions", keptID)
+	if err != nil || keptNow == duplicateNow {
+		return err
+	}
+	if duplicateNow != duplicateID || keptNow != keptID {
+		first, err := possessions.PossessionView(transaction, keptNow, false)
+		if err != nil {
+			return err
+		}
+		second, err := possessions.PossessionView(transaction, duplicateNow, false)
+		if err != nil {
+			return err
+		}
+		if kept, _ := KeeperOf(first, second); kept["id"] == duplicateNow {
+			keptNow, duplicateNow = duplicateNow, keptNow
+		}
+	}
+	_, err = s.MergePossessionInTransaction(transaction, duplicateNow, keptNow, actor, reason, now)
+	return err
 }
 
 // unlinkSighting undoes a sighting's record as a possession: the photo link

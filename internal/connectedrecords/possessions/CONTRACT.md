@@ -408,6 +408,15 @@ choices `combine_outfits` (with the piece merges both agreed on) and
 An answer in words to an audit question goes to the first reader, which
 picks one of its choices; words that fit none are a **400**.
 
+**Overtaken questions.** Every merge of two possessions or two outfits, every
+rebuild and every delete ends by withdrawing, in the same transaction, the
+open questions it settles: those asking whether two records are one when they
+have become one, or when every choice names a record that is gone (`answer_text`
+"withdrawn: <reason>", resolution `withdrawn`, and the review is `done` when no
+other decision is open). A question whose records were merged into others that
+are still two stays open, and "the same" then merges what those records are
+now: the one the duplicate check would keep is kept.
+
 ## Closed groups
 
 The owner can declare a wearable group complete (`PUT /wearable-groups/{group}

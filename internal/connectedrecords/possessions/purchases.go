@@ -3,7 +3,6 @@ package possessions
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -227,23 +226,13 @@ func (s *Store) DeletePurchase(ctx context.Context, id, actor, reason string) ([
 	}
 	now := s.UnixNow()
 	withdrawn := []string{}
-	// Written as a Resolution with only its action and explanation set
-	// would be, since the question is read back as one.
-	resolution, _ := json.Marshal(struct {
-		Action      string `json:"action"`
-		Explanation string `json:"explanation,omitempty"`
-	}{Action: "withdrawn", Explanation: reason})
 	for _, lineID := range lineIDs {
 		questions, err := StringColumn(transaction, `SELECT id FROM owner_questions WHERE answered_at = 0 AND strpos(choices, ?) > 0`, JSONField("purchase_line_id", lineID))
 		if err != nil {
 			return nil, err
 		}
 		for _, questionID := range questions {
-			if err := SaveRevision(transaction, "owner_questions", "id", questionID, actor, now); err != nil {
-				return nil, err
-			}
-			if _, err := transaction.Exec(`UPDATE owner_questions SET answer_text = ?, resolution = ?, answered_by = ?, answered_at = ? WHERE id = ?`,
-				"withdrawn: "+reason, string(resolution), actor, now, questionID); err != nil {
+			if err := withdrawQuestion(transaction, questionID, reason, actor, now); err != nil {
 				return nil, err
 			}
 			withdrawn = append(withdrawn, questionID)

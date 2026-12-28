@@ -599,6 +599,9 @@ func (s *Store) RebuildOutfitsFromLooks(ctx context.Context, actor string, copie
 	if _, err := transaction.Exec(`INSERT INTO outfit_rebuilds (id, seq, rebuilt_by, moved, rebuilt_at) VALUES (?, ?, ?, ?, ?)`, rebuildID, sequence, actor, string(encoded), now); err != nil {
 		return run, err
 	}
+	if err := possessions.WithdrawOvertakenQuestions(transaction, actor, now); err != nil {
+		return run, err
+	}
 	if err := transaction.Commit(); err != nil {
 		return run, err
 	}

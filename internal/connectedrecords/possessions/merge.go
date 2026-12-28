@@ -266,7 +266,7 @@ func (s *Store) MergePossessionInTransaction(transaction *DatabaseTransaction, d
 		mergeID, sequence, duplicateID, keptID, actor, reason, string(encoded), now, order); err != nil {
 		return "", err
 	}
-	return mergeID, nil
+	return mergeID, WithdrawOvertakenQuestions(transaction, actor, now)
 }
 
 // ChooseCover makes the earliest linked photo the cover when a possession
