@@ -1033,9 +1033,10 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/budget/categories/{id}` | One category | principal or session agent |
 | `GET` | `/budget/category-paths` | Every category's path from the top of its tree | principal or session agent |
 | `GET` | `/budget/category-suggestions` | Category suggestions by `status`, with each transaction's facts | principal or session agent |
-| `POST` | `/budget/category-suggestions` | Record a model's category suggestions; it writes no category | principal or session agent |
+| `POST` | `/budget/category-suggestions` | Record models' category suggestions; it writes no category | principal or session agent |
 | `GET` | `/budget/category-suggestions/candidates` | Wholly Uncategorized transactions with no pending suggestion, for the categorizer | principal or session agent |
-| `POST` | `/budget/category-suggestions/decisions` | A person accepting, changing or rejecting suggestions, all or nothing | principal or session agent |
+| `POST` | `/budget/category-suggestions/decisions` | Accept, change or reject suggestions, all or nothing; only a person's decision replaces a category a person chose | principal or session agent |
+| `GET` | `/budget/category-suggestions/recheck-candidates` | Transactions that already have a category, for models to read again, with where each category came from | principal or session agent |
 | `GET` | `/budget/health` | `{"status":"ok"}` | principal or session agent |
 | `GET` | `/budget/import-batches` | Imported files, newest first, with what became of their rows | principal or session agent |
 | `POST` | `/budget/import-batches` | Import one bank file into an account, all or nothing; 201 | principal or session agent |
@@ -1063,6 +1064,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/budget/payees` | Add a payee and the bank texts that name it; 201 | principal or session agent |
 | `POST` | `/budget/payees/apply-rules` | Name each transaction without a payee by the payee rules, and move a wholly Uncategorized one to its payee's category | principal or session agent |
 | `GET` | `/budget/payees/{id}` | One payee with its patterns | principal or session agent |
+| `PATCH` | `/budget/payees/{id}` | Change the category a payee's new transactions are sorted into | principal or session agent |
 | `PUT` | `/budget/plaid/accounts/{plaid_account_id}` | Match a Plaid account to one of the owner's accounts, or unmatch it | principal or session agent |
 | `GET` | `/budget/plaid/items` | Every bank linked through Plaid, with its accounts | principal or session agent |
 | `POST` | `/budget/plaid/items` | Link a bank from Plaid Link's public token, keeping its access token in auth-store; 201 | principal or session agent |

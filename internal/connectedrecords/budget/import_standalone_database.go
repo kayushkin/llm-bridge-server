@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/ownership"
@@ -49,6 +50,13 @@ var standaloneTables = []struct{ name, orderBy string }{
 	{"marketplace_order_lines", "seq"},
 	{"plaid_items", "seq"},
 	{"plaid_accounts", "plaid_account_id"},
+}
+
+// columnsTheStandaloneStoreNeverHad are columns the module gained after the
+// standalone store ended. No file has them, so the copy leaves them to their
+// defaults, and the import then fills decision_basis, which older rows imply.
+var columnsTheStandaloneStoreNeverHad = map[string][]string{
+	"category_suggestions": {"replaces_category_id", "decision_basis"},
 }
 
 // StandaloneDatabaseImportCounts is how many rows of each table an import
@@ -101,6 +109,9 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath, owner
 			if err != nil {
 				return err
 			}
+			columns = slices.DeleteFunc(columns, func(column moduleColumn) bool {
+				return slices.Contains(columnsTheStandaloneStoreNeverHad[table.name], column.name)
+			})
 			names := make([]string, len(columns))
 			for index, column := range columns {
 				names[index] = column.name
@@ -144,6 +155,12 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath, owner
 					return err
 				}
 			}
+		}
+		// As migration 0002 does for rows already in the module.
+		if _, err := tx.ExecContext(ctx, `UPDATE category_suggestions
+			SET decision_basis = CASE WHEN decided_by LIKE 'best guess%' THEN 'best_guess' ELSE 'person' END
+			WHERE status IN ('accepted', 'edited', 'rejected')`); err != nil {
+			return fmt.Errorf("saying what the copied decisions rest on: %w", err)
 		}
 		// The balance triggers run here, at commit; so do the deferred keys.
 		if _, err := tx.ExecContext(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {

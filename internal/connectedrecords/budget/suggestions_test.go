@@ -50,7 +50,7 @@ func TestSuggestionsWaitForTheOperatorAndOnlyAnAcceptWritesACategory(t *testing.
 	if _, err := s.SetTransactionCategories(byText["HARDWARE STORE"], []CategorySplit{{CategoryID: household.ID, AmountCents: 2500}}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.DecideSuggestions("the operator, in a test", []SuggestionDecision{
+	result, err := s.DecideSuggestions("the operator, in a test", "", []SuggestionDecision{
 		{SuggestionID: id["AIRLINE TICKET"], Action: "accept"},
 		{SuggestionID: id["TIRE SHOP"], Action: "accept", CategoryID: car.ID},
 		{SuggestionID: id["PAYMENT TO A FRIEND"], Action: "reject"},
@@ -70,7 +70,7 @@ func TestSuggestionsWaitForTheOperatorAndOnlyAnAcceptWritesACategory(t *testing.
 	if totals[flights.ID] != 30000 || totals[car.ID] != 20000 {
 		t.Fatalf("November = %+v, want the ticket under Flights and the tires under Car", spending)
 	}
-	if _, err := s.DecideSuggestions("the operator, in a test", []SuggestionDecision{{SuggestionID: id["AIRLINE TICKET"], Action: "reject"}}); !errors.Is(err, ErrConflict) {
+	if _, err := s.DecideSuggestions("the operator, in a test", "", []SuggestionDecision{{SuggestionID: id["AIRLINE TICKET"], Action: "reject"}}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("deciding a suggestion twice = %v, want a conflict", err)
 	}
 	// The rejected one is a candidate again for a later run.
@@ -114,10 +114,10 @@ func TestADecisionNeedsToSayWhoDecidedAndCandidatesFilterByDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending, _ := s.ListSuggestions("pending", 0)
-	if _, err := s.DecideSuggestions("  ", []SuggestionDecision{{SuggestionID: pending[0].ID, Action: "accept"}}); !errors.Is(err, ErrInvalid) {
+	if _, err := s.DecideSuggestions("  ", "", []SuggestionDecision{{SuggestionID: pending[0].ID, Action: "accept"}}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a decision with no decided_by = %v, want invalid", err)
 	}
-	if _, err := s.DecideSuggestions("a standing instruction", []SuggestionDecision{{SuggestionID: pending[0].ID, Action: "accept"}}); err != nil {
+	if _, err := s.DecideSuggestions("a standing instruction", "", []SuggestionDecision{{SuggestionID: pending[0].ID, Action: "accept"}}); err != nil {
 		t.Fatal(err)
 	}
 	accepted, _ := s.ListSuggestions("accepted", 0)
@@ -149,5 +149,164 @@ func TestADecisionNeedsToSayWhoDecidedAndCandidatesFilterByDate(t *testing.T) {
 	}
 	if got["2026-09 expense"] != 200 || got["2026-11 uncategorized"] != 100 {
 		t.Fatalf("monthly = %+v", monthly)
+	}
+}
+
+// recheckedLedger holds four sorted transactions, one for each way a category
+// comes about, and answers their ids by description.
+func recheckedLedger(t *testing.T) (*Ledger, map[string]string, Category, Category) {
+	t.Helper()
+	s := openTestStore(t)
+	food, _ := s.CreateCategory(Category{Name: "Food", Kind: "expense"})
+	home, _ := s.CreateCategory(Category{Name: "Home", Kind: "expense"})
+	if _, err := s.CreatePayee(Payee{Name: "Grocer", DefaultCategoryID: food.ID, Patterns: []string{"GROCER"}}); err != nil {
+		t.Fatal(err)
+	}
+	checking := mustAccount(t, s, AccountInput{Name: "Checking", Kind: "checking"})
+	mustImport(t, s, "wells_fargo_csv", checking.ID, wellsFargoHeader+
+		`"11/04/2026","GROCER 12","-10.00","","Posted"`+"\n"+
+		`"11/03/2026","CHOSEN BY A PERSON","-20.00","","Posted"`+"\n"+
+		`"11/02/2026","A BEST GUESS","-30.00","","Posted"`+"\n"+
+		`"11/01/2026","SORTED BY HAND","-40.00","","Posted"`+"\n")
+	id := map[string]string{}
+	transactions, err := s.ListTransactions(TransactionFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, transaction := range transactions {
+		id[transaction.Description] = transaction.ID
+	}
+	for text, basis := range map[string]string{"CHOSEN BY A PERSON": "", "A BEST GUESS": "best_guess"} {
+		decide(t, s, SuggestionInput{TransactionID: id[text], CategoryID: food.ID, Confidence: 0.5}, basis)
+	}
+	if _, err := s.SetTransactionCategories(id["SORTED BY HAND"], []CategorySplit{{CategoryID: food.ID, AmountCents: 4000}}); err != nil {
+		t.Fatal(err)
+	}
+	return s, id, food, home
+}
+
+func decide(t *testing.T, s *Ledger, in SuggestionInput, basis string) {
+	t.Helper()
+	if err := tryToDecide(t, s, in, basis); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tryToDecide(t *testing.T, s *Ledger, in SuggestionInput, basis string) error {
+	t.Helper()
+	if _, err := s.CreateSuggestions(SuggestionBatch{OperationID: "o", Model: "m", Suggestions: []SuggestionInput{in}}); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.ListSuggestions("pending", 0)
+	if err != nil || len(pending) == 0 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	_, err = s.DecideSuggestions("a test", basis, []SuggestionDecision{{SuggestionID: pending[len(pending)-1].ID, Action: "accept"}})
+	return err
+}
+
+func categoryOf(t *testing.T, s *Ledger, transactionID string) string {
+	t.Helper()
+	transaction, err := s.GetTransaction(transactionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, posting := range transaction.Postings {
+		if posting.CategoryID != "" {
+			return posting.CategoryID
+		}
+	}
+	return ""
+}
+
+func TestARecheckOffersEverySortedTransactionWithWhereItsCategoryCameFrom(t *testing.T) {
+	s, _, food, _ := recheckedLedger(t)
+	candidates, err := s.ListRecheckCandidates(10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, c := range candidates {
+		if c.CategoryID != food.ID {
+			t.Errorf("%s has category %s, want %s", c.Description, c.CategoryID, food.ID)
+		}
+		got[c.Description] = c.CategorySource
+	}
+	want := map[string]string{"GROCER 12": "payee_rule", "CHOSEN BY A PERSON": "person", "A BEST GUESS": "best_guess", "SORTED BY HAND": "unrecorded"}
+	for text, source := range want {
+		if got[text] != source {
+			t.Errorf("%s: source %q, want %q", text, got[text], source)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("candidates = %v, want %v", got, want)
+	}
+}
+
+func TestOnlyAPersonReplacesACategoryAPersonChose(t *testing.T) {
+	s, id, food, home := recheckedLedger(t)
+	for text, refused := range map[string]bool{"GROCER 12": false, "A BEST GUESS": false, "CHOSEN BY A PERSON": true, "SORTED BY HAND": true} {
+		err := tryToDecide(t, s, SuggestionInput{TransactionID: id[text], CategoryID: home.ID, ReplacesCategoryID: food.ID, Confidence: 0.9}, "readers_agreed")
+		if refused != errors.Is(err, ErrConflict) || (!refused && err != nil) {
+			t.Errorf("%s: readers' decision = %v, want refused %v", text, err, refused)
+		}
+		want := home.ID
+		if refused {
+			want = food.ID
+		}
+		if got := categoryOf(t, s, id[text]); got != want {
+			t.Errorf("%s: category %s, want %s", text, got, want)
+		}
+	}
+	decide(t, s, SuggestionInput{TransactionID: id["CHOSEN BY A PERSON"], CategoryID: home.ID, ReplacesCategoryID: food.ID, Confidence: 0.9}, "person")
+	if got := categoryOf(t, s, id["CHOSEN BY A PERSON"]); got != home.ID {
+		t.Errorf("a person's own decision left the category at %s, want %s", got, home.ID)
+	}
+}
+
+func TestARecheckThatAgreesIsConfirmedAndOneThatWaitedTooLongIsStale(t *testing.T) {
+	s, id, food, home := recheckedLedger(t)
+	if _, err := s.CreateSuggestions(SuggestionBatch{OperationID: "o1,o2", Model: "m1,m2", Suggestions: []SuggestionInput{
+		{TransactionID: id["GROCER 12"], CategoryID: food.ID, ReplacesCategoryID: food.ID, Confidence: 0.9},
+		{TransactionID: id["A BEST GUESS"], CategoryID: home.ID, ReplacesCategoryID: food.ID, Confidence: 0.9},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if confirmed, _ := s.ListSuggestions("confirmed", 0); len(confirmed) != 1 || confirmed[0].TransactionID != id["GROCER 12"] {
+		t.Fatalf("confirmed = %+v", confirmed)
+	}
+	pending, _ := s.ListSuggestions("pending", 0)
+	if len(pending) != 1 || pending[0].ReplacesCategoryPath != "Food" {
+		t.Fatalf("pending = %+v, want the best guess, replacing Food", pending)
+	}
+	// Everything read since the clock's now, or waiting, is left out.
+	if left, _ := s.ListRecheckCandidates(10, 1_800_000_000); len(left) != 1 || left[0].Description != "SORTED BY HAND" {
+		t.Fatalf("not checked since now = %+v", left)
+	}
+	if _, err := s.SetTransactionCategories(id["A BEST GUESS"], []CategorySplit{{CategoryID: home.ID, AmountCents: 1000}, {CategoryID: food.ID, AmountCents: 2000}}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.DecideSuggestions("a test", "readers_agreed", []SuggestionDecision{{SuggestionID: pending[0].ID, Action: "accept"}})
+	if err != nil || len(result.Stale) != 1 {
+		t.Fatalf("deciding on a transaction split meanwhile = %+v, %v, want it stale", result, err)
+	}
+}
+
+func TestAPayeesDefaultCategoryChangesAndMovesNoTransaction(t *testing.T) {
+	s, id, food, home := recheckedLedger(t)
+	payees, _ := s.ListPayees()
+	if _, err := s.SetPayeeDefaultCategory(payees[0].ID, nil); !errors.Is(err, ErrInvalid) {
+		t.Errorf("no category given = %v, want invalid", err)
+	}
+	missing := "category_999999"
+	if _, err := s.SetPayeeDefaultCategory(payees[0].ID, &missing); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a missing category = %v, want invalid", err)
+	}
+	changed, err := s.SetPayeeDefaultCategory(payees[0].ID, &home.ID)
+	if err != nil || changed.DefaultCategoryID != home.ID {
+		t.Fatalf("changed = %+v, %v", changed, err)
+	}
+	if got := categoryOf(t, s, id["GROCER 12"]); got != food.ID {
+		t.Errorf("changing the payee moved a transaction to %s", got)
 	}
 }

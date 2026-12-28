@@ -223,6 +223,17 @@ func RegisterHandlers(mux *http.ServeMux, store *Store) {
 
 	mux.HandleFunc("GET /categories/{id}", store.recordRoute(RecordKindCategory))
 	mux.HandleFunc("GET /payees/{id}", store.recordRoute(RecordKindPayee))
+	route("PATCH /payees/{id}", payeeOwner, func(s *Ledger, w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			DefaultCategoryID *string `json:"default_category_id"`
+		}
+		if err := decodeBody(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+		out, err := s.SetPayeeDefaultCategory(r.PathValue("id"), in.DefaultCategoryID)
+		respond(w, http.StatusOK, out, err)
+	})
 	route("GET /payees", actedFor, func(s *Ledger, w http.ResponseWriter, r *http.Request) {
 		list, err := s.ListPayees()
 		respond(w, http.StatusOK, list, err)
@@ -383,6 +394,20 @@ func RegisterHandlers(mux *http.ServeMux, store *Store) {
 		out, err := s.ListSuggestionCandidates(limit, r.URL.Query().Get("before"))
 		respond(w, http.StatusOK, out, err)
 	})
+	route("GET /category-suggestions/recheck-candidates", actedFor, func(s *Ledger, w http.ResponseWriter, r *http.Request) {
+		limit, err := optionalWholeNumber(r, "limit")
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		since, err := optionalWholeNumber(r, "not_checked_since")
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		out, err := s.ListRecheckCandidates(limit, int64(since))
+		respond(w, http.StatusOK, out, err)
+	})
 	route("GET /category-suggestions", actedFor, func(s *Ledger, w http.ResponseWriter, r *http.Request) {
 		limit, err := optionalWholeNumber(r, "limit")
 		if err != nil {
@@ -403,14 +428,15 @@ func RegisterHandlers(mux *http.ServeMux, store *Store) {
 	})
 	route("POST /category-suggestions/decisions", actedFor, func(s *Ledger, w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			DecidedBy string               `json:"decided_by"`
-			Decisions []SuggestionDecision `json:"decisions"`
+			DecidedBy     string               `json:"decided_by"`
+			DecisionBasis string               `json:"decision_basis"`
+			Decisions     []SuggestionDecision `json:"decisions"`
 		}
 		if err := decodeLargeBody(r, &in); err != nil {
 			writeError(w, err)
 			return
 		}
-		out, err := s.DecideSuggestions(in.DecidedBy, in.Decisions)
+		out, err := s.DecideSuggestions(in.DecidedBy, in.DecisionBasis, in.Decisions)
 		respond(w, http.StatusOK, out, err)
 	})
 

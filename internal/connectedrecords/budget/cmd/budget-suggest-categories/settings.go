@@ -17,16 +17,19 @@ const ownedPrefix = "BUDGET_SUGGEST_"
 // LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN (the operations run as that service
 // principal) and LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID (whose books).
 const (
-	settingOrganizationID = "organization_id"
-	settingModelRole      = "model_role"
+	settingOrganizationID  = "organization_id"
+	settingModelRole       = "model_role"
+	settingSecondModelRole = "second_model_role"
 )
 
 func settingDefinitions() []servicesettings.Definition {
 	return append(recordsaccess.SettingDefinitions(), []servicesettings.Definition{
 		{Key: settingOrganizationID, EnvironmentVariable: "BUDGET_SUGGEST_ORGANIZATION_ID", Kind: msg.ServiceSettingKindWiring, ValueType: msg.ServiceSettingValueTypeString, Required: true,
 			Description: "The principal-store group the model calls are made for; its budget and grants apply."},
-		{Key: settingModelRole, EnvironmentVariable: "BUDGET_SUGGEST_MODEL_ROLE", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString, Default: "best",
+		{Key: settingModelRole, EnvironmentVariable: "BUDGET_SUGGEST_MODEL_ROLE", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString, Default: "transaction-categorizer",
 			Description: "The model-store role that categorizes. The receipt records which model answered."},
+		{Key: settingSecondModelRole, EnvironmentVariable: "BUDGET_SUGGEST_SECOND_MODEL_ROLE", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString, Default: "transaction-second-categorizer",
+			Description: "The model-store role -recheck asks beside the first, on its own; it should hold another maker's model."},
 	}...)
 }
 

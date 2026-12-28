@@ -59,6 +59,28 @@ var interestRuleKinds = []string{"category", "payee", "description"}
 // interestHistoryKinds name where an interest's history lives elsewhere.
 var interestHistoryKinds = []string{"location_place", "calendar_search"}
 
+// decisionBases say what a decision on a category suggestion rests on: a
+// person chose it; a person asked for best guesses and took them unread; or
+// two models of different makers, each on its own, gave the same category.
+// Only a person's decision replaces a category a person chose.
+var decisionBases = []string{decisionBasisPerson, decisionBasisBestGuess, decisionBasisReadersAgreed}
+
+const (
+	decisionBasisPerson        = "person"
+	decisionBasisBestGuess     = "best_guess"
+	decisionBasisReadersAgreed = "readers_agreed"
+)
+
+// categorySources say where a transaction's category came from: a decision's
+// basis, the default category of its payee, or neither on record (a split
+// written by hand, say), which is held to be a person's.
+const (
+	categorySourcePayeeRule  = "payee_rule"
+	categorySourceUnrecorded = "unrecorded"
+)
+
+var categorySources = append(slices.Clone(decisionBases), categorySourcePayeeRule, categorySourceUnrecorded)
+
 func requireOneOf(field, value string, allowed []string) error {
 	if !slices.Contains(allowed, value) {
 		return fmt.Errorf("%w: %s %q is not one of %v", ErrInvalid, field, value, allowed)
@@ -79,6 +101,8 @@ func handleVocabulary(w http.ResponseWriter, _ *http.Request) {
 		"import_row_outcomes":       importRowOutcomes,
 		"budget_views":              budgetViews,
 		"suggestion_statuses":       suggestionStatuses,
+		"decision_bases":            decisionBases,
+		"category_sources":          categorySources,
 		"bill_cadences":             billCadences,
 		"bill_statuses":             billStatuses,
 		"trip_transaction_statuses": tripTransactionStatuses,

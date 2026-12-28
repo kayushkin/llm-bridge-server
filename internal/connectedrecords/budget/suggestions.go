@@ -10,8 +10,10 @@ import (
 // suggestionStatuses: pending waits for the operator; accepted took the
 // model's category; edited took the operator's instead; rejected took
 // nothing; superseded was replaced by a newer suggestion; stale found the
-// transaction already sorted by someone else when it was decided.
-var suggestionStatuses = []string{"pending", "accepted", "edited", "rejected", "superseded", "stale"}
+// transaction already sorted by someone else when it was decided; confirmed
+// names the category the transaction already had, so there is nothing to
+// decide, and says which model checked it and when.
+var suggestionStatuses = []string{"pending", "accepted", "edited", "rejected", "superseded", "stale", "confirmed"}
 
 // CategorySuggestion is a model's category for one transaction, with what
 // the operator needs to judge it.
@@ -29,7 +31,12 @@ type CategorySuggestion struct {
 	DecidedCategoryID string  `json:"decided_category_id"`
 	DecidedAt         int64   `json:"decided_at"`
 	DecidedBy         string  `json:"decided_by"`
-	CreatedAt         int64   `json:"created_at"`
+	DecisionBasis     string  `json:"decision_basis"` // vocabulary.go: decisionBases; empty until decided
+	// The category the transaction had when this was suggested, which an
+	// accept replaces; empty when it was Uncategorized.
+	ReplacesCategoryID   string `json:"replaces_category_id"`
+	ReplacesCategoryPath string `json:"replaces_category_path"`
+	CreatedAt            int64  `json:"created_at"`
 	// The transaction, for reading without a second call.
 	OccurredOn  string `json:"occurred_on"`
 	Description string `json:"description"`
@@ -72,10 +79,10 @@ func (s *Ledger) CategoryPaths() (map[string]string, error) {
 	return paths, nil
 }
 
-// wholeUncategorizedPosting is the Uncategorized posting of a transaction
-// whose only category posting it is, or "" when the transaction is split or
-// already sorted.
-func wholeUncategorizedPosting(q queryer, transactionID, uncategorized string) (string, error) {
+// onlyCategoryPosting is a transaction's posting on category when that is its
+// one category posting, or "" when the transaction is split or stands in
+// another category.
+func onlyCategoryPosting(q queryer, transactionID, category string) (string, error) {
 	rows, err := q.Query(`SELECT id, category_id FROM postings WHERE transaction_id = $1 AND category_id IS NOT NULL`, transactionID)
 	if err != nil {
 		return "", err
@@ -92,7 +99,7 @@ func wholeUncategorizedPosting(q queryer, transactionID, uncategorized string) (
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	if count != 1 || categoryID != uncategorized {
+	if count != 1 || categoryID != category {
 		return "", nil
 	}
 	return postingID, nil
@@ -143,6 +150,83 @@ func (s *Ledger) ListSuggestionCandidates(limit int, before string) ([]Suggestio
 	return out, rows.Err()
 }
 
+// RecheckCandidate is a transaction that already has a category, for models
+// to read again. CategoryID and CategorySource are for the caller to compare
+// answers with, never for the model, which would lean toward them.
+type RecheckCandidate struct {
+	SuggestionCandidate
+	CategoryID     string `json:"category_id"`
+	CategorySource string `json:"category_source"` // vocabulary.go: categorySources
+}
+
+// ListRecheckCandidates returns up to limit transactions, newest first, that
+// are one account posting and one posting on an expense or income category,
+// have no pending suggestion, and have no suggestion made since
+// notCheckedSince (epoch seconds; 0 asks for every one). A split transaction
+// is a person's own work or a loan's schedule, so it is not offered.
+func (s *Ledger) ListRecheckCandidates(limit int, notCheckedSince int64) ([]RecheckCandidate, error) {
+	limit, err := pageLimit(limit, 200, 2000)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT t.id, t.occurred_on, t.description, pc.amount_cents, a.name, a.kind, COALESCE(py.name,''), pc.category_id
+		FROM transactions t
+		JOIN postings pc ON pc.transaction_id = t.id AND pc.category_id IS NOT NULL
+		JOIN categories c ON c.id = pc.category_id
+		JOIN postings pa ON pa.transaction_id = t.id AND pa.account_id IS NOT NULL
+		JOIN accounts a ON a.id = pa.account_id
+		LEFT JOIN payees py ON py.id = t.payee_id
+		WHERE t.status != 'void' AND c.kind IN ('expense','income')
+		AND (SELECT COUNT(*) FROM postings p WHERE p.transaction_id = t.id) = 2
+		AND NOT EXISTS (SELECT 1 FROM category_suggestions cs WHERE cs.transaction_id = t.id AND (cs.status = 'pending' OR ($1 > 0 AND cs.created_at >= $1)))
+		ORDER BY t.occurred_on DESC, t.seq DESC LIMIT $2`, notCheckedSince, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RecheckCandidate{}
+	for rows.Next() {
+		var c RecheckCandidate
+		if err := rows.Scan(&c.TransactionID, &c.OccurredOn, &c.Description, &c.AmountCents, &c.AccountName, &c.AccountKind, &c.PayeeName, &c.CategoryID); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].CategorySource, err = categorySource(s.db, out[i].TransactionID, out[i].CategoryID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// categorySource says where the category a transaction has came from: the
+// basis of the newest decision that wrote it, else its payee's default
+// category, else unrecorded.
+func categorySource(q queryer, transactionID, categoryID string) (string, error) {
+	var written, basis string
+	err := q.QueryRow(`SELECT COALESCE(decided_category_id, category_id, ''), decision_basis FROM category_suggestions
+		WHERE transaction_id = $1 AND status IN ('accepted','edited') ORDER BY decided_at DESC, seq DESC LIMIT 1`, transactionID).Scan(&written, &basis)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if err == nil && written == categoryID {
+		return basis, nil
+	}
+	var payeeDefault string
+	if err := q.QueryRow(`SELECT COALESCE(p.default_category_id,'') FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id WHERE t.id = $1`, transactionID).Scan(&payeeDefault); err != nil {
+		return "", err
+	}
+	if payeeDefault == categoryID {
+		return categorySourcePayeeRule, nil
+	}
+	return categorySourceUnrecorded, nil
+}
+
 // SuggestionInput is one suggestion as a categorizer reports it.
 type SuggestionInput struct {
 	TransactionID string  `json:"transaction_id"`
@@ -150,6 +234,9 @@ type SuggestionInput struct {
 	Confidence    float64 `json:"confidence"`
 	Rationale     string  `json:"rationale"`
 	NeedsReview   bool    `json:"needs_review"`
+	// The category the transaction had when it was read, for a recheck. A
+	// suggestion naming the same one is recorded as confirmed.
+	ReplacesCategoryID string `json:"replaces_category_id"`
 }
 
 // SuggestionBatch is one categorizer run's suggestions.
@@ -172,6 +259,20 @@ func (s *Ledger) CreateSuggestions(batch SuggestionBatch) (int, error) {
 	}
 	defer tx.Rollback()
 	now := s.unixNow()
+	// sortable refuses a category no transaction may be sorted into.
+	sortable := func(i int, field, id string) error {
+		var kind string
+		if err := tx.QueryRow(`SELECT kind FROM categories WHERE id = $1`, id).Scan(&kind); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: suggestion %d %s %q does not exist", ErrInvalid, i, field, id)
+			}
+			return err
+		}
+		if kind != "expense" && kind != "income" {
+			return fmt.Errorf("%w: suggestion %d %s names a %s category; only expense and income categories may be suggested or replaced", ErrInvalid, i, field, kind)
+		}
+		return nil
+	}
 	for i, in := range batch.Suggestions {
 		if err := requireExists(tx, "transactions", fmt.Sprintf("suggestion %d transaction_id", i), in.TransactionID); err != nil {
 			return 0, err
@@ -179,19 +280,22 @@ func (s *Ledger) CreateSuggestions(batch SuggestionBatch) (int, error) {
 		if in.Confidence < 0 || in.Confidence > 1 {
 			return 0, fmt.Errorf("%w: suggestion %d confidence %v is not between 0 and 1", ErrInvalid, i, in.Confidence)
 		}
-		var categoryID any
+		var categoryID, replacesCategoryID any
+		status := "pending"
 		if in.CategoryID != "" {
-			var kind string
-			if err := tx.QueryRow(`SELECT kind FROM categories WHERE id = $1`, in.CategoryID).Scan(&kind); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return 0, fmt.Errorf("%w: suggestion %d category_id %q does not exist", ErrInvalid, i, in.CategoryID)
-				}
+			if err := sortable(i, "category_id", in.CategoryID); err != nil {
 				return 0, err
 			}
-			if kind != "expense" && kind != "income" {
-				return 0, fmt.Errorf("%w: suggestion %d names a %s category; only expense and income categories may be suggested", ErrInvalid, i, kind)
-			}
 			categoryID = in.CategoryID
+		}
+		if in.ReplacesCategoryID != "" {
+			if err := sortable(i, "replaces_category_id", in.ReplacesCategoryID); err != nil {
+				return 0, err
+			}
+			replacesCategoryID = in.ReplacesCategoryID
+			if in.ReplacesCategoryID == in.CategoryID {
+				status = "confirmed"
+			}
 		}
 		if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'superseded', decided_at = $1, decided_by = 'budget-store: a newer suggestion replaced it' WHERE transaction_id = $2 AND status = 'pending'`, now, in.TransactionID); err != nil {
 			return 0, err
@@ -200,9 +304,9 @@ func (s *Ledger) CreateSuggestions(batch SuggestionBatch) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(`INSERT INTO category_suggestions (seq, id, transaction_id, category_id, confidence, rationale, needs_review, model, operation_id, status, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10)`,
-			seq, id, in.TransactionID, categoryID, in.Confidence, in.Rationale, boolInt(in.NeedsReview), batch.Model, batch.OperationID, now); err != nil {
+		if _, err := tx.Exec(`INSERT INTO category_suggestions (seq, id, transaction_id, category_id, confidence, rationale, needs_review, model, operation_id, status, replaces_category_id, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+			seq, id, in.TransactionID, categoryID, in.Confidence, in.Rationale, boolInt(in.NeedsReview), batch.Model, batch.OperationID, status, replacesCategoryID, now); err != nil {
 			return 0, err
 		}
 	}
@@ -227,7 +331,7 @@ func (s *Ledger) ListSuggestions(status string, limit int) ([]CategorySuggestion
 		return nil, err
 	}
 	rows, err := s.db.Query(`SELECT cs.id, cs.transaction_id, COALESCE(cs.category_id,''), cs.confidence, cs.rationale, cs.needs_review, cs.model, cs.operation_id,
-		cs.status, COALESCE(cs.decided_category_id,''), cs.decided_at, cs.decided_by, cs.created_at, t.occurred_on, t.description,
+		cs.status, COALESCE(cs.decided_category_id,''), cs.decided_at, cs.decided_by, cs.decision_basis, COALESCE(cs.replaces_category_id,''), cs.created_at, t.occurred_on, t.description,
 		COALESCE((SELECT SUM(amount_cents) FROM postings WHERE transaction_id = t.id AND category_id IS NOT NULL), 0),
 		COALESCE((SELECT a.id FROM postings p JOIN accounts a ON a.id = p.account_id WHERE p.transaction_id = t.id ORDER BY p.seq LIMIT 1), ''),
 		COALESCE((SELECT a.name FROM postings p JOIN accounts a ON a.id = p.account_id WHERE p.transaction_id = t.id ORDER BY p.seq LIMIT 1), '')
@@ -242,11 +346,12 @@ func (s *Ledger) ListSuggestions(status string, limit int) ([]CategorySuggestion
 		var c CategorySuggestion
 		var needsReview int
 		if err := rows.Scan(&c.ID, &c.TransactionID, &c.CategoryID, &c.Confidence, &c.Rationale, &needsReview, &c.Model, &c.OperationID,
-			&c.Status, &c.DecidedCategoryID, &c.DecidedAt, &c.DecidedBy, &c.CreatedAt, &c.OccurredOn, &c.Description, &c.AmountCents, &c.AccountID, &c.AccountName); err != nil {
+			&c.Status, &c.DecidedCategoryID, &c.DecidedAt, &c.DecidedBy, &c.DecisionBasis, &c.ReplacesCategoryID, &c.CreatedAt, &c.OccurredOn, &c.Description, &c.AmountCents, &c.AccountID, &c.AccountName); err != nil {
 			return nil, err
 		}
 		c.NeedsReview = needsReview == 1
 		c.CategoryPath = paths[c.CategoryID]
+		c.ReplacesCategoryPath = paths[c.ReplacesCategoryID]
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
@@ -271,18 +376,28 @@ type DecisionResult struct {
 	Stale    []string `json:"stale"` // suggestions whose transaction someone already sorted or split
 }
 
-// DecideSuggestions applies the operator's decisions. Accepting writes the
-// category onto the transaction's Uncategorized posting; a transaction no
-// longer wholly Uncategorized is left alone and its suggestion marked stale.
+// DecideSuggestions applies decisions. Accepting writes the category onto the
+// transaction's one category posting, while that still stands where it stood
+// when the suggestion was made: on Uncategorized, or on the category the
+// suggestion replaces. A transaction someone sorted or split meanwhile is
+// left alone and its suggestion marked stale. basis is one of decisionBases,
+// a person's when empty; a decision on any other basis that would replace a
+// category a person chose is a conflict.
 // A decision on a suggestion that is not pending is a 409. decidedBy says
 // who decided, in their words, and is kept on every suggestion decided, so a
 // category the operator chose can be told from one they let a model guess.
 // All or nothing.
-func (s *Ledger) DecideSuggestions(decidedBy string, decisions []SuggestionDecision) (DecisionResult, error) {
+func (s *Ledger) DecideSuggestions(decidedBy, basis string, decisions []SuggestionDecision) (DecisionResult, error) {
 	result := DecisionResult{Stale: []string{}}
 	decidedBy = strings.TrimSpace(decidedBy)
 	if decidedBy == "" {
 		return result, fmt.Errorf("%w: decided_by is required: say who decided", ErrInvalid)
+	}
+	if basis == "" {
+		basis = decisionBasisPerson
+	}
+	if err := requireOneOf("decision_basis", basis, decisionBases); err != nil {
+		return result, err
 	}
 	if len(decisions) == 0 {
 		return result, fmt.Errorf("%w: no decisions", ErrInvalid)
@@ -298,8 +413,8 @@ func (s *Ledger) DecideSuggestions(decidedBy string, decisions []SuggestionDecis
 	}
 	now := s.unixNow()
 	for i, d := range decisions {
-		var transactionID, suggested, status string
-		err := tx.QueryRow(`SELECT transaction_id, COALESCE(category_id,''), status FROM category_suggestions WHERE id = $1`, d.SuggestionID).Scan(&transactionID, &suggested, &status)
+		var transactionID, suggested, status, replaces string
+		err := tx.QueryRow(`SELECT transaction_id, COALESCE(category_id,''), status, COALESCE(replaces_category_id,'') FROM category_suggestions WHERE id = $1`, d.SuggestionID).Scan(&transactionID, &suggested, &status, &replaces)
 		if errors.Is(err, sql.ErrNoRows) {
 			return result, fmt.Errorf("%w: decision %d: suggestion %q does not exist", ErrInvalid, i, d.SuggestionID)
 		}
@@ -311,7 +426,7 @@ func (s *Ledger) DecideSuggestions(decidedBy string, decisions []SuggestionDecis
 		}
 		switch d.Action {
 		case "reject":
-			if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'rejected', decided_at = $1, decided_by = $2 WHERE id = $3`, now, decidedBy, d.SuggestionID); err != nil {
+			if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'rejected', decided_at = $1, decided_by = $2, decision_basis = $3 WHERE id = $4`, now, decidedBy, basis, d.SuggestionID); err != nil {
 				return result, err
 			}
 			result.Rejected++
@@ -337,12 +452,25 @@ func (s *Ledger) DecideSuggestions(decidedBy string, decisions []SuggestionDecis
 		if kind != "expense" && kind != "income" {
 			return result, fmt.Errorf("%w: decision %d: a transaction can only be sorted into an expense or income category, not %s", ErrInvalid, i, kind)
 		}
-		postingID, err := wholeUncategorizedPosting(tx, transactionID, uncategorized)
+		standsIn := uncategorized
+		if replaces != "" {
+			standsIn = replaces
+		}
+		postingID, err := onlyCategoryPosting(tx, transactionID, standsIn)
 		if err != nil {
 			return result, err
 		}
+		if postingID != "" && replaces != "" && basis != decisionBasisPerson {
+			source, err := categorySource(tx, transactionID, replaces)
+			if err != nil {
+				return result, err
+			}
+			if source == decisionBasisPerson || source == categorySourceUnrecorded {
+				return result, fmt.Errorf("%w: decision %d: a person chose the category of %s, so only a person's decision replaces it", ErrConflict, i, transactionID)
+			}
+		}
 		if postingID == "" {
-			if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'stale', decided_at = $1, decided_by = $2 WHERE id = $3`, now, decidedBy, d.SuggestionID); err != nil {
+			if _, err := tx.Exec(`UPDATE category_suggestions SET status = 'stale', decided_at = $1, decided_by = $2, decision_basis = $3 WHERE id = $4`, now, decidedBy, basis, d.SuggestionID); err != nil {
 				return result, err
 			}
 			result.Stale = append(result.Stale, d.SuggestionID)
@@ -362,7 +490,7 @@ func (s *Ledger) DecideSuggestions(decidedBy string, decisions []SuggestionDecis
 		} else {
 			result.Accepted++
 		}
-		if _, err := tx.Exec(`UPDATE category_suggestions SET status = $1, decided_category_id = $2, decided_at = $3, decided_by = $4 WHERE id = $5`, newStatus, decided, now, decidedBy, d.SuggestionID); err != nil {
+		if _, err := tx.Exec(`UPDATE category_suggestions SET status = $1, decided_category_id = $2, decided_at = $3, decided_by = $4, decision_basis = $5 WHERE id = $6`, newStatus, decided, now, decidedBy, basis, d.SuggestionID); err != nil {
 			return result, err
 		}
 	}

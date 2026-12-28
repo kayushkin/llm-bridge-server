@@ -177,6 +177,7 @@ type CategoryDecision struct {
 	SuggestionID string  `json:"suggestion_id"`
 	Status       string  `json:"status"` // accepted or edited
 	DecidedBy    string  `json:"decided_by"`
+	Basis        string  `json:"decision_basis"` // vocabulary.go: decisionBases
 	Confidence   float64 `json:"confidence"`
 	Model        string  `json:"model"`
 }
@@ -795,6 +796,28 @@ func (s *Ledger) CreatePayee(in Payee) (Payee, error) {
 	return s.GetPayee(id)
 }
 
+// SetPayeeDefaultCategory changes the category new transactions of a payee
+// are sorted into; "" leaves them Uncategorized. It moves no transaction.
+func (s *Ledger) SetPayeeDefaultCategory(id string, categoryID *string) (Payee, error) {
+	if categoryID == nil {
+		return Payee{}, fmt.Errorf("%w: default_category_id is required", ErrInvalid)
+	}
+	if _, err := s.GetPayee(id); err != nil {
+		return Payee{}, err
+	}
+	var category any
+	if *categoryID != "" {
+		if err := requireExists(s.db, "categories", "default_category_id", *categoryID); err != nil {
+			return Payee{}, err
+		}
+		category = *categoryID
+	}
+	if _, err := s.db.Exec(`UPDATE payees SET default_category_id = $1, updated_at = $2 WHERE id = $3`, category, s.unixNow(), id); err != nil {
+		return Payee{}, err
+	}
+	return s.GetPayee(id)
+}
+
 func insertPayeePattern(tx queryer, payeeID, pattern string, now int64) error {
 	pattern = strings.ToUpper(strings.TrimSpace(pattern))
 	if len(pattern) < 3 {
@@ -1121,9 +1144,9 @@ func (s *Ledger) loadTransactionParts(t *Transaction) error {
 		return err
 	}
 	var decision CategoryDecision
-	err = s.db.QueryRow(`SELECT id, status, decided_by, confidence, model FROM category_suggestions
+	err = s.db.QueryRow(`SELECT id, status, decided_by, decision_basis, confidence, model FROM category_suggestions
 		WHERE transaction_id = $1 AND status IN ('accepted','edited') ORDER BY decided_at DESC, seq DESC LIMIT 1`, t.ID).
-		Scan(&decision.SuggestionID, &decision.Status, &decision.DecidedBy, &decision.Confidence, &decision.Model)
+		Scan(&decision.SuggestionID, &decision.Status, &decision.DecidedBy, &decision.Basis, &decision.Confidence, &decision.Model)
 	switch {
 	case err == nil:
 		t.CategoryDecision = &decision

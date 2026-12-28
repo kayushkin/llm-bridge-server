@@ -89,10 +89,10 @@ entity-type registry match each kind for chips: `budget_account`,
 | `GET/POST /accounts/{id}/loan-payment-facts` | `{facts:[{effective_on, interest_cents, principal_cents, principal_balance_after_cents, source}]}`: what a statement says about one payment; replaces one on the same date |
 | `GET/POST /balance-assertions` | `{account_id, as_of, balance_cents, source}`: a reported balance; each answer carries `ledger_balance_cents` and `difference_cents` (ledger minus reported) as the ledger stands now |
 | `GET/POST /categories`, `GET /categories/{id}` | `{parent_id, name, kind}`; kind `expense`, `income` or `equity`. Two categories carry a `role` the store posts to: `uncategorized` and `opening_balances`. Find them by role, never by name |
-| `GET/POST /payees`, `GET /payees/{id}`, `POST /payees/apply-rules` | `{name, default_category_id, patterns}`: a pattern is upper-cased text matched as a substring of a description; the longest match wins. `apply-rules` names every transaction without a payee and moves one still wholly Uncategorized to the payee's default category. A category someone chose is never overwritten |
+| `GET/POST /payees`, `GET/PATCH /payees/{id}`, `POST /payees/apply-rules` | `{name, default_category_id, patterns}`: a pattern is upper-cased text matched as a substring of a description; the longest match wins. `apply-rules` names every transaction without a payee and moves one still wholly Uncategorized to the payee's default category. A category someone chose is never overwritten. PATCH takes `{default_category_id}` alone and moves no transaction |
 | `GET /transactions` | newest first; `account_id`, `category_id` (with `include_subcategories=true`, every category under it too), `month`, `q` (a substring of the description or memo, ignoring ASCII case), `uncategorized=true`, `limit` (≤1000, default 200), `offset` |
 | `POST /transactions` | `{occurred_on, status, payee_id, description, memo, postings}` by hand |
-| `GET/PATCH /transactions/{id}` | Every transaction read carries `category_decision`: the newest accepted or edited suggestion (`suggestion_id`, `status`, `decided_by`, `confidence`, `model`), or null when its category came another way. PATCH `{status, payee_id, memo}`. The id of a transaction the transfer matcher folded away answers with the one it was folded into |
+| `GET/PATCH /transactions/{id}` | Every transaction read carries `category_decision`: the newest accepted or edited suggestion (`suggestion_id`, `status`, `decided_by`, `decision_basis`, `confidence`, `model`), or null when its category came another way. PATCH `{status, payee_id, memo}`. The id of a transaction the transfer matcher folded away answers with the one it was folded into |
 | `PUT /transactions/{id}/categories` | `{splits: [{category_id, amount_cents, memo, tax_year}]}` replaces every category posting; the splits must sum to what the category side summed to, so accounts never change |
 | `POST /transfers/match` | pairs transfers between the operator's own accounts; see below |
 | `POST /transactions/{id}/move-to-account` | `{account_id, reason}`: the transaction's one category posting becomes a posting on that account, for money that in fact moved to or from one of the operator's accounts (a loan paid out into checking). Kept in `transfers_without_partner` with the reason, so it blocks an overlapping import and can be undone like the matcher's. 409 unless the transaction has exactly one account and one category posting |
@@ -184,12 +184,12 @@ is sorted.
 
 ## Category suggestions
 
-A model suggests; only the operator decides. `cmd/budget-suggest-categories`
+A model suggests; a decision writes the category. `cmd/budget-suggest-categories`
 reads `GET /category-suggestions/candidates?before=&limit=` (wholly Uncategorized
 transactions with no pending suggestion, dated before `before` when given; `limit` ≤2000, default 200), offers every expense and income
 category by its path (`GET /category-paths`) plus "Needs the operator", and
 runs each batch as one `classification.run` operation on llm-bridge-server
-(role `best` by default) for a principal-store group. It records the answers
+(role `transaction-categorizer` by default) for a principal-store group. It records the answers
 with `POST /category-suggestions {operation_id, model, suggestions:
 [{transaction_id, category_id, confidence, rationale, needs_review}]}`; an
 empty `category_id` means a person must decide. It writes no category itself. `-must-choose` drops "Needs the operator", for when the operator asked for a best guess on everything; `-before` limits it to older transactions.
@@ -197,10 +197,35 @@ empty `category_id` means a person must decide. It writes no category itself. `-
 | Route | Does |
 |---|---|
 | `GET /category-suggestions?status=&limit=` | with each transaction's date, description, amount and account; statuses in `GET /vocabulary`. `limit` ≤5000, default 2000 |
-| `POST /category-suggestions/decisions` | `{decided_by, decisions: [{suggestion_id, action: accept\|reject, category_id}]}`. `decided_by` is required: who decided, in their words (dash writes the signed-in operator), kept on every suggestion it decides, so a category the operator chose can be told from one they let a model guess. Accept writes the suggested category, or `category_id` when given (status `edited`), onto the transaction's Uncategorized posting. A transaction someone already sorted or split is left alone and its suggestion goes `stale`. Deciding one that is not pending is a 409. All or nothing |
+| `GET /category-suggestions/recheck-candidates?limit=&not_checked_since=` | transactions that already have a category, for a recheck (below), each with `category_id` and `category_source`; `limit` ≤2000, default 200 |
+| `POST /category-suggestions/decisions` | `{decided_by, decision_basis, decisions: [{suggestion_id, action: accept\|reject, category_id}]}`. `decision_basis` is `person` (the default), `best_guess` (a person asked for best guesses and took them unread) or `readers_agreed` (two models of different makers gave the same category). `decided_by` is required: who decided, in their words (dash writes the signed-in operator), kept on every suggestion it decides, so a category the operator chose can be told from one they let a model guess. Accept writes the suggested category, or `category_id` when given (status `edited`), onto the transaction's Uncategorized posting. A transaction someone already sorted or split is left alone and its suggestion goes `stale`. Deciding one that is not pending is a 409. All or nothing |
 
 A newer suggestion for a transaction supersedes its pending one; a rejected
 one leaves the transaction a candidate again.
+
+**Recheck.** `budget-suggest-categories -recheck` reads transactions that
+already have a category again, for when better models come out. It asks two
+roles, `transaction-categorizer` and `transaction-second-categorizer`, which
+should hold two makers' models; neither is told the category the transaction
+has. A candidate has one account posting and one posting on an expense or
+income category, so a split and a loan payment are left out. Its
+`category_source` says where the category came from: `person`, `best_guess`,
+`readers_agreed` (the basis of the decision that wrote it), `payee_rule` (its
+payee's default), or `unrecorded` (none of these: held to be a person's).
+
+Each suggestion carries `replaces_category_id`, the category it was read with:
+
+- either model gives that category: recorded as `confirmed`, with nothing to decide;
+- both give the same other one: `pending`, naming it;
+- otherwise: `pending` with no category, for a person.
+
+`rationale` says what each model said, and `model` and `operation_id` name
+both, comma-separated. An accept writes only while the transaction still has
+the replaced category, else the suggestion goes `stale`. **A decision whose
+basis is not `person` is a 409 where the category's source is `person` or
+`unrecorded`.** A run that stopped carries on with `-not-checked-since` and
+the moment it began. Where a payee's own category was wrong, change it too
+(`PATCH /payees/{id}`), or its next transactions go the old way.
 
 ## Recurring bills
 

@@ -43,6 +43,13 @@ import (
 //	            one model and no fallback: a reader that cannot answer stops
 //	            the review rather than let a third model stand in.
 //
+//	transaction-categorizer, transaction-second-categorizer — the two models
+//	            budget-suggest-categories asks for a transaction's category,
+//	            each on its own. They are two different makers' models, because
+//	            a category one program gave is changed only when both agree.
+//	            Each holds one model and no fallback, so an answer is always
+//	            signed by the model the role names.
+//
 //	time-entry-reviewer — the model time-ledger-store asks, for each time
 //	            entry with its sources and evidence, whether the operator did
 //	            it. The operator chose claude-opus-5-5 by name on 2026-11-07,
@@ -71,6 +78,9 @@ const (
 	RolePossessionPhotoReader       = "possession-photo-reader"
 	RolePossessionPhotoSecondReader = "possession-photo-second-reader"
 
+	RoleTransactionCategorizer       = "transaction-categorizer"
+	RoleTransactionSecondCategorizer = "transaction-second-categorizer"
+
 	RoleTimeEntryReviewer = "time-entry-reviewer"
 	RoleOrchestrator      = "orchestrator"
 )
@@ -78,7 +88,7 @@ const (
 // CanonicalRoles is the single definition of the valid role set. Iterate this
 // rather than hardcoding the names anywhere else. The tiers come first, from
 // most to least capable, then the roles that name one job.
-var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RoleTimeEntryReviewer, RoleAccountChatBest, RoleOrchestrator}
+var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RoleTransactionCategorizer, RoleTransactionSecondCategorizer, RoleTimeEntryReviewer, RoleAccountChatBest, RoleOrchestrator}
 
 // ErrUnknownRole is returned when a role name is not in CanonicalRoles.
 var ErrUnknownRole = errors.New("unknown role")
