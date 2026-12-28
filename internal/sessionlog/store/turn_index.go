@@ -534,13 +534,14 @@ func (s *Store) TurnBefore(sessionID string, turnSeq int64) (StoredTurn, error) 
 	return turns[0], nil
 }
 
-// NewestStoredEntryBefore returns the event of the newest stored entry in the turns
-// older than one of a session's turns, or 0 when they hold none.
-func (s *Store) NewestStoredEntryBefore(sessionID string, turnSeq int64) (int64, error) {
+// NewestStoredEntryBefore returns the newest event stored before beforeEventID that is
+// an entry of a turn older than turnSeq, or 0 when there is none. An older turn can hold
+// later events than a newer one, which is why the turn alone does not bound it.
+func (s *Store) NewestStoredEntryBefore(sessionID string, turnSeq, beforeEventID int64) (int64, error) {
 	var eventID int64
 	err := s.reader.QueryRow(
-		`SELECT event_id FROM turn_entries WHERE session_id = $1 AND turn_seq < $2 ORDER BY turn_seq DESC, event_id DESC LIMIT 1`,
-		sessionID, turnSeq,
+		`SELECT event_id FROM turn_entries WHERE session_id = $1 AND turn_seq < $2 AND event_id < $3 ORDER BY turn_seq DESC, event_id DESC LIMIT 1`,
+		sessionID, turnSeq, beforeEventID,
 	).Scan(&eventID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil

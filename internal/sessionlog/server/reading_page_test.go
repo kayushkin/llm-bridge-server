@@ -99,17 +99,23 @@ func TestBoundedPagesCoverTheSessionWithoutGapsOrRepeats(t *testing.T) {
 
 func TestAPageNamesTheNewestEntryBeforeIt(t *testing.T) {
 	srv, s := newTestServer(t)
-	prompts := seedPrompts(t, s, "chat", 0, 0, 0)
-
-	page := boundedPage(t, srv, "chat", pageBounds{turns: 1})
-	if page.PrecedingEntryEventID != prompts[1] {
-		t.Fatalf("before the newest prompt: event %d, want %d", page.PrecedingEntryEventID, prompts[1])
+	answer := func(turn string) int64 {
+		return ingestJSON(t, s, "chat", "result", map[string]any{"turn_id": turn, "message_id": "answer-" + turn, "result": map[string]any{"text": "done"}})
 	}
-	// The older turn's stored copy is now out of date: the page must not name the
+	seedPrompts(t, s, "chat", 0, 0)
+	boundedPage(t, srv, "chat", pageBounds{turns: 30})
+	// The second turn's stored copy is now out of date: the page must not name the
 	// entry that was newest when that copy was built.
-	late := ingestJSON(t, s, "chat", "result", map[string]any{"turn_id": "turn-1", "message_id": "late", "result": map[string]any{"text": "a late answer"}})
-	if page = boundedPage(t, srv, "chat", pageBounds{turns: 1}); page.PrecedingEntryEventID != late {
-		t.Fatalf("after a late event: event %d, want %d", page.PrecedingEntryEventID, late)
+	newest := answer("turn-1")
+	ingestJSON(t, s, "chat", "user_message", map[string]any{"turn_id": "turn-2", "message_id": "m-turn-2", "result": map[string]any{"text": "do turn-2"}})
+	if page := boundedPage(t, srv, "chat", pageBounds{turns: 1}); page.PrecedingEntryEventID != newest {
+		t.Fatalf("before the newest prompt: event %d, want %d", page.PrecedingEntryEventID, newest)
+	}
+	// An event of the older turn that comes after the newest prompt is not before it: a
+	// reader who holds everything up to the prompt would be told it is missing something.
+	answer("turn-1")
+	if page := boundedPage(t, srv, "chat", pageBounds{turns: 1}); page.PrecedingEntryEventID != newest {
+		t.Fatalf("after a late event: event %d, want %d", page.PrecedingEntryEventID, newest)
 	}
 	if whole := boundedPage(t, srv, "chat", pageBounds{turns: 30}); whole.More || whole.PrecedingEntryEventID != 0 {
 		t.Fatalf("a page of the whole session has nothing before it: more=%v, event %d", whole.More, whole.PrecedingEntryEventID)

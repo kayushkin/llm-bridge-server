@@ -38,24 +38,26 @@ func PreviewEvent(data json.RawMessage) (json.RawMessage, error) {
 	if err := event.read("type", &eventType); err != nil {
 		return nil, err
 	}
-	switch eventType {
-	case msg.EventSystem:
-		if err := previewSystemEvent(event); err != nil {
-			return nil, err
-		}
-	case msg.EventToolCall:
-		if err := previewToolCall(event); err != nil {
-			return nil, err
-		}
-	case msg.EventToolResult:
-		if err := previewToolResult(event); err != nil {
-			return nil, err
-		}
+	shorten, special := previewOfType[eventType]
+	if !special {
+		shorten = dropRaw
 	}
-	if eventType != msg.EventSystem {
-		delete(event, "raw")
+	if err := shorten(event); err != nil {
+		return nil, err
 	}
 	return json.Marshal(event)
+}
+
+// previewOfType is how each type of event that needs more than dropRaw is shortened.
+var previewOfType = map[msg.EventType]func(eventFields) error{
+	msg.EventSystem:     previewSystemEvent,
+	msg.EventToolCall:   previewToolCall,
+	msg.EventToolResult: previewToolResult,
+}
+
+func dropRaw(event eventFields) error {
+	delete(event, "raw")
+	return nil
 }
 
 // eventFields is a JSON object with its values left as they came, so reading one field
@@ -98,8 +100,7 @@ func previewSystemEvent(event eventFields) error {
 		return err
 	}
 	if harness != msg.HarnessCodex || !carriesCodexMessagePhase(&system) {
-		delete(event, "raw")
-		return nil
+		return dropRaw(event)
 	}
 	var notification codexItemNotification
 	if err := event.read("raw", &notification); err != nil {
@@ -110,6 +111,7 @@ func previewSystemEvent(event eventFields) error {
 
 // previewToolCall shortens the input of a tool call.
 func previewToolCall(event eventFields) error {
+	delete(event, "raw")
 	var call eventFields
 	if err := event.read("tool_call", &call); err != nil {
 		return err
@@ -140,6 +142,7 @@ func (fields eventFields) setCut(name string, object eventFields, shortenedField
 
 // previewToolResult shortens the output of a tool result and empties its images.
 func previewToolResult(event eventFields) error {
+	delete(event, "raw")
 	var result eventFields
 	if err := event.read("tool_result", &result); err != nil {
 		return err

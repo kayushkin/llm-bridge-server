@@ -253,7 +253,7 @@ type TurnModel struct {
 	Validator Validator        `json:"validator"`
 	More      bool             `json:"more"`
 
-	// PrecedingEntryEventID is the event of the newest entry older than this page,
+	// PrecedingEntryEventID is the event of the newest entry before this page starts,
 	// present on a reading page with More. A client that already holds older turns
 	// has every entry between them and this page only if it holds that one; without
 	// it a page and a cached copy could sit side by side with turns missing between.

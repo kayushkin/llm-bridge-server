@@ -89,7 +89,7 @@ func (s *Server) choosePage(sessionID string, bounds pageBounds) (chosenPage, er
 	}
 	page.turns, page.entries, page.more = window[first:], entries, more || first > 0
 	if page.more {
-		if page.precedingEntryEventID, err = s.newestEntryBefore(sessionID, page.turns[0].Seq, pairing); err != nil {
+		if page.precedingEntryEventID, err = s.newestEntryBefore(sessionID, page.turns[0], pairing); err != nil {
 			return chosenPage{}, err
 		}
 	}
@@ -142,23 +142,23 @@ func (s *Server) buildIfStale(sessionID string, turn *store.StoredTurn, pairing 
 	return nil
 }
 
-// newestEntryBefore returns the event of the newest entry older than a turn. The
+// newestEntryBefore returns the event of the newest entry before a turn starts. The
 // turn just before it is built first: a stale copy would name an entry older than
 // the newest one.
-func (s *Server) newestEntryBefore(sessionID string, turnSeq int64, pairing sessionPairing) (int64, error) {
-	previous, err := s.store.TurnBefore(sessionID, turnSeq)
+func (s *Server) newestEntryBefore(sessionID string, turn store.StoredTurn, pairing sessionPairing) (int64, error) {
+	previous, err := s.store.TurnBefore(sessionID, turn.Seq)
 	if errors.Is(err, store.ErrNoTurn) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("turn before %d of %s: %w", turnSeq, sessionID, err)
+		return 0, fmt.Errorf("turn before %d of %s: %w", turn.Seq, sessionID, err)
 	}
 	if err := s.buildIfStale(sessionID, &previous, pairing); err != nil {
 		return 0, err
 	}
-	eventID, err := s.store.NewestStoredEntryBefore(sessionID, turnSeq)
+	eventID, err := s.store.NewestStoredEntryBefore(sessionID, turn.Seq, turn.FirstEventID)
 	if err != nil {
-		return 0, fmt.Errorf("newest entry before turn %d of %s: %w", turnSeq, sessionID, err)
+		return 0, fmt.Errorf("newest entry before turn %d of %s: %w", turn.Seq, sessionID, err)
 	}
 	return eventID, nil
 }
