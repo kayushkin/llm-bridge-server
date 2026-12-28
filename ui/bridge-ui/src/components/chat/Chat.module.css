@@ -1090,6 +1090,8 @@
   gap: 5px;
   color: var(--text-dim);
 }
+/* The phone's sheet stacks its settings at full width. */
+:global(.bc-mc-controls-slot) .speedPicker { width: 100%; flex-wrap: wrap; }
 .settingNote { font-size: 0.68rem; }
 .detailsSectionLabel {
   width: 100%;

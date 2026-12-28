@@ -4693,6 +4693,7 @@
 .bc-mc-controls-slot .bc-ctrl-btn,
 .bc-mc-controls-slot .bc-status-chip {
   width: 100%;
+  max-width: none;
   text-align: left;
   font-size: 0.95em;
   padding: 10px 12px;
