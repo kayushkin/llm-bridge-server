@@ -198,7 +198,7 @@ func TestPhotoFacePassesAreOffByDefaultAndRefuseSettingsThatCannotRun(t *testing
 		t.Errorf("people matching with every service named: %v", err)
 	}
 	settings.guessing = true
-	settings.contextOnlyModels = append(settings.contextOnlyModels, "a-model-not-asked")
+	settings.contextOnlyRoles = append(settings.contextOnlyRoles, "a-model-not-asked")
 	if err := checkPhotoFacePassSettings(settings); err == nil || !strings.Contains(err.Error(), "a-model-not-asked") {
 		t.Errorf("a context-only model not in the guessing models: %v", err)
 	}

@@ -389,7 +389,8 @@ func (s *Store) faceGroupGuesses(ctx context.Context, groupSeq int64, groupID st
 // scope. It takes the excluded faces out of the group, then sets its status.
 // Naming it, as a person the group's owner keeps in people-store, confirms
 // each remaining face as the person, through the same rules as POST
-// /photo-people: a person's rejection holds, and a confirmed link stays. A
+// /photo-people: a rejection of the person on that face holds, and a confirmed
+// link stays; a rejection on another face of the photo gives way. A
 // suggestion of anyone else on those faces is rejected, since a face is one
 // person. An open group can be decided; a group left not_known or mixed can
 // still be named; a named group can only be named as someone else, which
@@ -514,7 +515,7 @@ func (s *Store) nameFaceGroup(ctx context.Context, tx *sql.Tx, owner string, gro
 	for _, each := range members {
 		link, created, err := proposePhotoPersonInTransaction(ctx, tx, owner, each.photoSeq, PhotoPersonProposal{PhotoID: photoID(each.photoSeq),
 			PersonID: decision.PersonID, FaceID: faceID(each.faceSeq), Status: PhotoPersonConfirmed, Confidence: 1, Evidence: evidence,
-			ProposedBy: decision.DecidedBy, DecidedBy: decision.DecidedBy}, at)
+			ProposedBy: decision.DecidedBy, DecidedBy: decision.DecidedBy}, PhotoPersonConfirmed, at)
 		if err != nil {
 			return err
 		}

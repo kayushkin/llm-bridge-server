@@ -253,7 +253,7 @@ func TestGroupFacesPostsANewGroupAndGuessesItFromADecidedOne(t *testing.T) {
 	checkEveryRequestWentThroughTheClient(t, transport, services)
 }
 
-func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
+func TestMatchPeopleWithModelCheckConfirmsOnWhatTheModelSeesInTheWholePhoto(t *testing.T) {
 	services := newFakeServices(t)
 	thumbnail := testJPEG(t)
 	faces := []photos.Face{
@@ -262,7 +262,7 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 	}
 	storedPhotos := []photos.Photo{{ID: "photo_000001"}, {ID: "photo_000002"}, {ID: "photo_000003"},
 		// The fourth came in a chat, so its context is read from message-store.
-		{ID: "photo_000004", SourcePath: "chat_message_000001", TakenAt: 1262304000}}
+		{ID: "photo_000004", SourcePath: "chat_message_000001", TakenAt: 1262304000, DateSource: photos.DateFromExif}}
 	var linksMutex sync.Mutex
 	links := []photos.PhotoPerson{}
 	for index, each := range faces[:3] {
@@ -276,7 +276,8 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 			defer linksMutex.Unlock()
 			answerJSON(links)(w, r)
 		},
-		"GET /photos": answerJSON(storedPhotos),
+		"GET /photos":      answerJSON(storedPhotos),
+		"GET /face-groups": answerJSON([]photos.FaceGroup{}),
 		"POST /photo-people": func(w http.ResponseWriter, r *http.Request) {
 			var proposal photos.PhotoPersonProposal
 			if err := json.NewDecoder(r.Body).Decode(&proposal); err != nil {
@@ -305,7 +306,8 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 		},
 	})
 	messageStoreURL := services.serve(map[string]http.HandlerFunc{
-		"GET /messages/chat_message_000001":      answerJSON(map[string]string{"id": "chat_message_000001", "conversation_id": "conversation_000001"}),
+		"GET /messages/chat_message_000001":      answerJSON(map[string]string{"id": "chat_message_000001", "conversation_id": "conversation_000001", "body": "look at us"}),
+		"GET /messages":                          answerJSON(map[string]any{"messages": []any{}}),
 		"GET /conversations/conversation_000001": answerJSON(map[string]any{"id": "conversation_000001", "title": "Test chat", "participants": []any{}}),
 	})
 	bridgeURL := services.serve(map[string]http.HandlerFunc{
@@ -315,15 +317,25 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 			}
 			var request struct {
 				ModelRole string `json:"model_role"`
+				Prompt    string `json:"prompt"`
 				Images    []any  `json:"images"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Error(err)
 			}
-			if request.ModelRole != "test-role" || len(request.Images) != 4 {
-				t.Errorf("oneshot asked role %q with %d images, want test-role with the face and three known faces", request.ModelRole, len(request.Images))
+			if request.ModelRole != "test-role" || len(request.Images) != 3 {
+				t.Errorf("oneshot asked role %q with %d images, want test-role with the photo, its undecided face and the known faces", request.ModelRole, len(request.Images))
 			}
-			answerJSON(map[string]any{"model": "test-model", "parsed": map[string]string{"verdict": "same", "reason": "Same eyes and nose."}})(w, r)
+			for _, want := range []string{"person_000001, Alice, aged 9", "proposed for box 1", `Caption: "look at us"`} {
+				if !strings.Contains(request.Prompt, want) {
+					t.Errorf("the prompt does not say %q:\n%s", want, request.Prompt)
+				}
+			}
+			if strings.Contains(request.Prompt, "similarity") {
+				t.Errorf("the prompt gives the face matcher's score:\n%s", request.Prompt)
+			}
+			answerJSON(map[string]any{"model": "test-model", "parsed": map[string]any{"people": []map[string]any{
+				{"person_id": "person_000001", "in_photo": "yes", "face": 1, "confidence": 0.95, "reason": "Same eyes and nose."}}}})(w, r)
 		},
 	})
 
@@ -336,6 +348,9 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 	options.ModelCheckRole = "test-role"
 	options.MultichatURL, options.MultichatToken = multichatURL, "test-multichat-token"
 	options.MessageStoreURL = messageStoreURL
+	options.PeopleStoreURL = services.serve(map[string]http.HandlerFunc{
+		"GET /persons/person_000001": answerJSON(map[string]string{"id": "person_000001", "display_name": "Alice", "birthday": "2000-06-01"}),
+	})
 	options.BridgeURL = bridgeURL
 	options.HTTPClient = &http.Client{Transport: transport}
 	options.Output, options.DiagnosticOutput = &output, &diagnostics
@@ -363,11 +378,12 @@ func TestMatchPeopleWithModelCheckPatchesTheModelsVerdict(t *testing.T) {
 		t.Fatal(err)
 	}
 	if decision.Status == nil || *decision.Status != photos.PhotoPersonConfirmed || decision.DecidedBy == nil ||
-		*decision.DecidedBy != "photo-match-people: face match and test-model agree" || decision.Evidence == nil || !strings.Contains(*decision.Evidence, modelVerdictMarker) {
-		t.Fatalf("decision = %s, want confirmed by the model's verdict", patches[0].body)
+		*decision.DecidedBy != "photo-people-check: test-model looked at the whole photo" || decision.FaceID == nil || *decision.FaceID != "face_000004" ||
+		decision.Evidence == nil || !strings.Contains(*decision.Evidence, "Looking at the whole photo, test-model says they are in it (95% sure): Same eyes and nose.") {
+		t.Fatalf("decision = %s, want confirmed on the model's answer", patches[0].body)
 	}
-	if !strings.Contains(output.String(), "model check: asked 1; same 1, different 0, unsure 0, failed 0; 0 wait for a first confirmed face\n") {
-		t.Fatalf("output = %q, want the model check's tally", output.String())
+	if !strings.Contains(output.String(), "photo check: asked about 1 photos; confirmed 1 people, rejected 0, left 0 suggested and 0 rejected as they were; 0 wait for a first confirmed face; 0 photos left for another run\n") {
+		t.Fatalf("output = %q, want the photo check's tally", output.String())
 	}
 	checkEveryRequestWentThroughTheClient(t, transport, services)
 }
@@ -407,23 +423,22 @@ func TestGuessFaceGroupsPostsTheModelsGuess(t *testing.T) {
 		"GET /persons/person_000009": answerJSON(map[string]string{"id": "person_000009", "display_name": "Bob"}),
 	})
 	modelStoreURL := services.serve(map[string]http.HandlerFunc{
-		"GET /api/models": answerJSON([]map[string]string{{"id": "test-model", "provider": "anthropic"}}),
+		"GET /api/roles": answerJSON(map[string]any{"roles": map[string]string{"test-role": "test-model"}}),
 	})
 	bridgeURL := services.serve(map[string]http.HandlerFunc{
-		"GET /settings": answerJSON(map[string]any{"settings": []map[string]string{{"key": "oneshot.instance_by_provider", "value": "anthropic:inst-test"}}}),
-		"POST /instances/inst-test/oneshot": func(w http.ResponseWriter, r *http.Request) {
+		"POST /oneshot": func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("X-LLM-Bridge-Service-Token") != "" {
 				t.Error("a pass sends no credential of its own: its client carries it")
 			}
 			var request struct {
-				Model  string `json:"model"`
-				Prompt string `json:"prompt"`
+				ModelRole string `json:"model_role"`
+				Prompt    string `json:"prompt"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Error(err)
 			}
-			if request.Model != "test-model" || !strings.Contains(request.Prompt, "person_000001, Alice") {
-				t.Errorf("oneshot asked %q with a prompt that does not list the candidate", request.Model)
+			if request.ModelRole != "test-role" || !strings.Contains(request.Prompt, "person_000001, Alice") {
+				t.Errorf("oneshot asked %q with a prompt that does not list the candidate", request.ModelRole)
 			}
 			answerJSON(map[string]any{"model": "test-model", "parsed": map[string]any{"person_id": "person_000001", "confidence": 0.8, "one_person": true, "reason": "The face matches."}})(w, r)
 		},
@@ -433,7 +448,7 @@ func TestGuessFaceGroupsPostsTheModelsGuess(t *testing.T) {
 	var output, diagnostics bytes.Buffer
 	options := DefaultGuessFaceGroupsOptions()
 	options.Operator = "person_000009"
-	options.Models, options.ContextOnlyModels = []string{"test-model"}, nil
+	options.ModelRoles, options.ContextOnlyModelRoles = []string{"test-role"}, nil
 	options.PhotoStoreURL = storeURL
 	options.BridgeURL = bridgeURL
 	options.ModelStoreURL, options.PeopleStoreURL, options.MultichatURL = modelStoreURL, peopleURL, multichatURL
@@ -488,8 +503,8 @@ func TestAPassRefusesMissingPlumbing(t *testing.T) {
 	}
 }
 
-func TestSplitModelListDropsBlanks(t *testing.T) {
-	if got := strings.Join(SplitModelList(" model-a, ,model-b,"), "|"); got != "model-a|model-b" {
-		t.Fatalf("SplitModelList = %q", got)
+func TestSplitRoleListDropsBlanks(t *testing.T) {
+	if got := strings.Join(SplitRoleList(" role-a, ,role-b,"), "|"); got != "role-a|role-b" {
+		t.Fatalf("SplitRoleList = %q", got)
 	}
 }

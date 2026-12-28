@@ -59,7 +59,9 @@ type PhotoPerson struct {
 	// FaceID is the face that is the person, "" when not known.
 	FaceID string `json:"face_id"`
 	// Status is one of GET /photo-person-statuses: suggested, confirmed or
-	// rejected. A rejected link stays rejected whatever a matcher proposes.
+	// rejected. A rejected link stays rejected whatever a matcher proposes
+	// for the face it names; one that names no face says the person is not in
+	// the photo.
 	Status     string  `json:"status"`
 	Confidence float64 `json:"confidence"`
 	// Evidence says why, in markdown with [text](ref:<id>) chips.
@@ -74,8 +76,9 @@ type PhotoPerson struct {
 
 // PhotoPersonProposal is the body of POST /photo-people. Status is suggested
 // or confirmed; confirmed needs DecidedBy. A proposal for a pair that is
-// already linked updates it only upward: suggested may become confirmed, and
-// a rejected or confirmed link is kept as it is.
+// already linked updates it only upward: suggested may become confirmed, a
+// confirmed link is kept as it is, and a rejected one becomes suggested again
+// only when the proposal names another face than the one rejected.
 type PhotoPersonProposal struct {
 	PhotoID    string  `json:"photo_id"`
 	PersonID   string  `json:"person_id"`

@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/facegrouping"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/photocontext"
 )
@@ -32,44 +33,56 @@ import (
 const (
 	// DefaultFaceModel is the face model whose faces the passes read.
 	DefaultFaceModel = "insightface-buffalo_l"
-	// DefaultModelCheckRole is the model-store role MatchPeople's model check
-	// asks; its models must see images.
-	DefaultModelCheckRole = "default"
+	// DefaultModelCheckRole is the model-store role MatchPeople's photo check
+	// asks; its models must see images and compare faces.
+	DefaultModelCheckRole = models.RolePhotoPeopleReader
+	// DefaultModelCheckParallel is how many photos the photo check asks about
+	// at once.
+	DefaultModelCheckParallel = 3
+	// DefaultSureEnough is how sure the photo check's model must be for its
+	// answer to settle a link. Measured on 2026-12-28 with claude-opus-5-6 on
+	// 60 links people had decided, the hard ones: at 0.85 or surer it
+	// confirmed 25 of the 30 people who were there and none of the 15
+	// strangers beside their nearest look-alike, and rejected nobody who was
+	// there.
+	DefaultSureEnough = 0.85
 	// DefaultGuessLimit is how many groups GuessFaceGroups asks about at
 	// most, the most photos first.
 	DefaultGuessLimit = 20
 )
 
-// DefaultGuessModels are the model-store ids GuessFaceGroups asks, each on
-// its own.
-func DefaultGuessModels() []string { return []string{"claude-opus-5-6", "gpt-6-astra"} }
+// DefaultGuessModelRoles are the model-store roles GuessFaceGroups asks, each
+// on its own.
+func DefaultGuessModelRoles() []string {
+	return []string{models.RolePhotoPeopleReader, models.RolePhotoRecordsReader}
+}
 
-// DefaultContextOnlyModels are the models of DefaultGuessModels asked to
+// DefaultContextOnlyModelRoles are the roles of DefaultGuessModelRoles asked to
 // judge from the records and whole photos, with no faces to compare.
 // gpt-6-astra answered on 2026-11-06 that it cannot identify someone from
 // their face or confirm a face matches a contact, while reading the records
 // fine; asked without faces, it judges from the records.
-func DefaultContextOnlyModels() []string { return []string{"gpt-6-astra"} }
+func DefaultContextOnlyModelRoles() []string { return []string{models.RolePhotoRecordsReader} }
 
 // HTTP time limits the commands give their clients: a face pass reads tens
 // of thousands of faces in pages, and a model call with images can take
 // minutes.
 const (
 	GroupFacesHTTPTimeout      = 2 * time.Minute
-	MatchPeopleHTTPTimeout     = 2 * time.Minute
+	MatchPeopleHTTPTimeout     = 7 * time.Minute
 	GuessFaceGroupsHTTPTimeout = 7 * time.Minute
 )
 
-// SplitModelList turns a comma-separated list of model ids, as the -models
-// flags take them, into ids, dropping blanks and spaces.
-func SplitModelList(list string) []string {
-	models := []string{}
-	for _, model := range strings.Split(list, ",") {
-		if model = strings.TrimSpace(model); model != "" {
-			models = append(models, model)
+// SplitRoleList turns a comma-separated list of model roles, as the
+// -model-roles flags take them, into roles, dropping blanks and spaces.
+func SplitRoleList(list string) []string {
+	roles := []string{}
+	for _, role := range strings.Split(list, ",") {
+		if role = strings.TrimSpace(role); role != "" {
+			roles = append(roles, role)
 		}
 	}
-	return models
+	return roles
 }
 
 // GroupFacesOptions are what one GroupFaces run reads and writes.
@@ -117,12 +130,24 @@ type MatchPeopleOptions struct {
 	PhotoStoreURL string
 	// DryRun decides and reports, and writes nothing (-dry-run).
 	DryRun bool
-	// ModelCheck asks a model that can see about up to this many
-	// suggestions after matching; 0 asks none (-model-check).
+	// ModelCheck shows a model that can see up to this many photos with
+	// suggestions after matching; 0 shows none (-model-check).
 	ModelCheck int
-	// ModelCheckRole is the model-store role the model check asks
+	// ModelCheckRole is the model-store role the photo check asks
 	// (-model-role).
 	ModelCheckRole string
+	// ModelCheckParallel is how many photos it asks about at once (-parallel).
+	ModelCheckParallel int
+	// SureEnough is how sure the model must be, 0 to 1, for its answer to
+	// confirm or reject a suggestion (-sure-enough).
+	SureEnough float64
+	// AskAgain asks about suggestions the photo check already answered as
+	// well (-ask-again).
+	AskAgain bool
+	// EvaluateModelCheck asks about ModelCheck links a person already
+	// decided, with the decision hidden, reports how often the model is right
+	// and writes nothing (-evaluate-model-check).
+	EvaluateModelCheck bool
 
 	// MultichatURL is where multichat answers: llm-bridge-server's
 	// /messaging address, whose paths have no /api. MultichatToken is the
@@ -146,18 +171,19 @@ type MatchPeopleOptions struct {
 // client, no service addresses and no writers.
 func DefaultMatchPeopleOptions() MatchPeopleOptions {
 	return MatchPeopleOptions{FaceModel: DefaultFaceModel, ModelCheckRole: DefaultModelCheckRole,
-		HTTPClient: &http.Client{Timeout: MatchPeopleHTTPTimeout}}
+		ModelCheckParallel: DefaultModelCheckParallel, SureEnough: DefaultSureEnough, HTTPClient: &http.Client{Timeout: MatchPeopleHTTPTimeout}}
 }
 
 // GuessFaceGroupsOptions are what one GuessFaceGroups run reads and writes.
 type GuessFaceGroupsOptions struct {
 	// Operator is the person_ id whose photos these are (-operator); required.
 	Operator string
-	// Models are the model-store ids to ask, each on its own (-models).
-	Models []string
-	// ContextOnlyModels are the models of Models asked with no faces to
-	// compare (-context-only-models).
-	ContextOnlyModels []string
+	// ModelRoles are the model-store roles to ask, each on its own
+	// (-model-roles).
+	ModelRoles []string
+	// ContextOnlyModelRoles are the roles of ModelRoles asked with no faces
+	// to compare (-context-only-model-roles).
+	ContextOnlyModelRoles []string
 	// AskAgain asks about groups a model already answered as well
 	// (-ask-again).
 	AskAgain bool
@@ -171,8 +197,7 @@ type GuessFaceGroupsOptions struct {
 	// DryRun asks and prints, and writes nothing (-dry-run).
 	DryRun bool
 
-	// BridgeURL is where llm-bridge-server answers GET /settings and
-	// POST /instances/{id}/oneshot.
+	// BridgeURL is where llm-bridge-server answers POST /oneshot.
 	BridgeURL       string
 	ModelStoreURL   string
 	PeopleStoreURL  string
@@ -190,7 +215,7 @@ type GuessFaceGroupsOptions struct {
 // DefaultGuessFaceGroupsOptions are photo-guess-face-groups' flag defaults,
 // with a client, no service addresses and no writers.
 func DefaultGuessFaceGroupsOptions() GuessFaceGroupsOptions {
-	return GuessFaceGroupsOptions{Models: DefaultGuessModels(), ContextOnlyModels: DefaultContextOnlyModels(), Limit: DefaultGuessLimit,
+	return GuessFaceGroupsOptions{ModelRoles: DefaultGuessModelRoles(), ContextOnlyModelRoles: DefaultContextOnlyModelRoles(), Limit: DefaultGuessLimit,
 		HTTPClient: &http.Client{Timeout: GuessFaceGroupsHTTPTimeout}}
 }
 

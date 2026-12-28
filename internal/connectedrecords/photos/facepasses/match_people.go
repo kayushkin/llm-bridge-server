@@ -3,16 +3,18 @@ package facepasses
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
-	"image"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/messagecitation"
+	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/occasion"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/peoplematching"
 	"github.com/kayushkin/llm-bridge-server/internal/connectedrecords/photos/internal/photocontext"
 )
@@ -27,24 +29,42 @@ const (
 	minimumDetectionScoreToMatch = 0.6
 )
 
+// privateDocumentTag marks photos of papers and cards their owner keeps out
+// of every view. No pass links people to one or shows one to a model.
+const privateDocumentTag = "private-document"
+
+// wellCoveredOccasion is how many photos of one occasion a person is
+// confirmed on before a description naming them on another adds nothing: a
+// wedding's couple are named on every photo of it.
+const wellCoveredOccasion = 10
+
 // MatchPeople proposes who is in each photo. It reads every face
-// photo-store holds, the people already confirmed on photos, and each
-// photo's context — the chat a photo was sent in (multichat's room members,
-// or the sender in a big channel) and the people a transcript citing it
-// links — and writes links through POST /photo-people:
+// photo-store holds, the people already confirmed on photos, who was
+// confirmed on other photos of the same occasion, and each photo's context —
+// the chat a photo was sent in (multichat's room members, or the sender in a
+// big channel) and the people a transcript citing it links — and writes
+// links through POST /photo-people:
 //
 //   - confirmed, when a face is close to a person's confirmed faces, clearly
-//     closer than to anyone else, and the context names that person;
-//   - suggested, when a face is close but the context does not name them, or
-//     when a face recurs across one person's chat photos (how a person with
-//     no confirmed photo gets a first set).
+//     closer than to anyone else, and the context names that person or they
+//     were there;
+//   - suggested, when a face is close but nothing else says it is them, or
+//     when it is a weaker match for someone who was there;
+//   - suggested, when a face recurs across one person's chat photos (how a
+//     person with no confirmed photo gets a first set);
+//   - suggested, with no face, when the photo's description links a person
+//     no link names, so that the links hold everyone the archive says is in
+//     a photo.
+//
+// It proposes nobody for a face in a group a person marked as nobody they
+// know, and nothing on a photo tagged private-document.
 //
 // It never changes a confirmed or rejected link; photo-store refuses that.
 // SeedPerson with SeedPhotoIDs confirms, on photos a person said they are
 // in, the face that recurs across them, so matching has a start.
 //
-// With ModelCheck above zero it then asks a model that can see about up to
-// that many suggestions through the bridge's POST /oneshot.
+// With ModelCheck above zero it then shows up to that many photos with
+// suggestions to a model that can see, through the bridge's POST /oneshot.
 func MatchPeople(ctx context.Context, options MatchPeopleOptions) error {
 	if err := checkPlumbing(options.HTTPClient, options.Output, options.DiagnosticOutput); err != nil {
 		return err
@@ -54,25 +74,16 @@ func MatchPeople(ctx context.Context, options MatchPeopleOptions) error {
 		MultichatURL: trimURL(options.MultichatURL), MultichatToken: options.MultichatToken,
 		JournalURL: trimURL(options.JournalStoreURL), PeopleURL: trimURL(options.PeopleStoreURL),
 		Messages: messagecitation.Store{Base: options.MessageStoreURL, Client: options.HTTPClient}}}
+	if options.EvaluateModelCheck {
+		return checkPhotos(ctx, web, config, options)
+	}
 	if err := matchPeople(ctx, web, options.Output, config, options.Operator, options.FaceModel, options.SeedPerson, options.SeedPhotoIDs, options.SeedDecidedBy, options.DryRun); err != nil {
 		return err
 	}
 	if options.ModelCheck <= 0 {
 		return nil
 	}
-	checker := &modelChecker{web: web, output: options.Output, storeURL: config.storeURL, bridgeURL: trimURL(options.BridgeURL),
-		role: options.ModelCheckRole, faces: map[string]photos.Face{}, embeddings: map[string][]float32{},
-		years: map[string]string{}, thumbnails: map[string]image.Image{}}
-	if err := checker.loadFaceBoxes(ctx, options.FaceModel); err != nil {
-		return err
-	}
-	links, err := photocontext.LoadLinks(ctx, web, config.storeURL)
-	if err != nil {
-		return err
-	}
-	outcome, err := checker.checkSuggestions(ctx, links, options.ModelCheck, options.DryRun)
-	fmt.Fprintf(options.Output, "model check: asked %d; same %d, different %d, unsure %d, failed %d; %d wait for a first confirmed face\n", outcome["asked"], outcome["same"], outcome["different"], outcome["unsure"], outcome["failed"], outcome["waiting"])
-	return err
+	return checkPhotos(ctx, web, config, options)
 }
 
 // matcherConfig is where the matcher reads and writes.
@@ -117,32 +128,65 @@ func matchPeople(ctx context.Context, web photocontext.Client, output io.Writer,
 	if withdrawn > 0 {
 		fmt.Fprintf(output, "returned %d of its own confirmations to suggested: their faces were retired\n", withdrawn)
 	}
+	storedPhotos, err := photocontext.LoadPhotos(ctx, web, config.storeURL)
+	if err != nil {
+		return err
+	}
+	private := map[string]bool{}
+	for _, photo := range storedPhotos {
+		if slices.Contains(photo.Tags, privateDocumentTag) {
+			private[photo.ID] = true
+		}
+	}
+	strangers, err := facesOfStrangers(ctx, web, config.storeURL)
+	if err != nil {
+		return err
+	}
 	written := map[string]int{}
 	propose := func(proposal photos.PhotoPersonProposal) error {
 		existing, seen := linked[proposal.PhotoID+"|"+proposal.PersonID]
 		// A confirmed link that lost its face to a rescan takes the face found
 		// for the same person, and stays confirmed.
 		reattach := seen && existing.Status == photos.PhotoPersonConfirmed && existing.FaceID == "" && proposal.FaceID != ""
-		if seen && !reattach && (existing.Status != photos.PhotoPersonSuggested || proposal.Status == photos.PhotoPersonSuggested) {
+		// A rejection names the face that is not them; photo-store takes a
+		// proposal of them on another face, as a suggestion.
+		onAnotherFace := seen && existing.Status == photos.PhotoPersonRejected && existing.FaceID != "" && proposal.FaceID != "" && proposal.FaceID != existing.FaceID
+		if onAnotherFace {
+			proposal.Status, proposal.DecidedBy = photos.PhotoPersonSuggested, ""
+		} else if seen && !reattach && (existing.Status != photos.PhotoPersonSuggested || proposal.Status == photos.PhotoPersonSuggested) {
 			return nil
 		}
+		if private[proposal.PhotoID] && !reattach {
+			return nil
+		}
+		key := proposal.PhotoID + "|" + proposal.PersonID
+		stored := photos.PhotoPerson{PhotoID: proposal.PhotoID, PersonID: proposal.PersonID, FaceID: proposal.FaceID, Status: proposal.Status}
+		if reattach {
+			stored = existing
+			stored.FaceID = proposal.FaceID
+		}
+		if !dryRun {
+			status, body, err := web.PostJSON(ctx, config.storeURL+"/photo-people", proposal)
+			if err != nil {
+				return err
+			}
+			if status != http.StatusOK && status != http.StatusCreated {
+				return fmt.Errorf("POST /photo-people %s %s: %d %s", proposal.PhotoID, proposal.PersonID, status, bytes.TrimSpace(body))
+			}
+			var answered photos.PhotoPerson
+			if err := json.Unmarshal(body, &answered); err != nil {
+				return fmt.Errorf("POST /photo-people %s %s: %w", proposal.PhotoID, proposal.PersonID, err)
+			}
+			if answered.Status == photos.PhotoPersonRejected {
+				// They were rejected on this face before, too.
+				return nil
+			}
+		}
+		linked[key] = stored
 		if reattach {
 			written["reattached"]++
-			existing.FaceID = proposal.FaceID
-			linked[proposal.PhotoID+"|"+proposal.PersonID] = existing
 		} else {
 			written[proposal.Status]++
-			linked[proposal.PhotoID+"|"+proposal.PersonID] = photos.PhotoPerson{PhotoID: proposal.PhotoID, PersonID: proposal.PersonID, FaceID: proposal.FaceID, Status: proposal.Status}
-		}
-		if dryRun {
-			return nil
-		}
-		status, body, err := web.PostJSON(ctx, config.storeURL+"/photo-people", proposal)
-		if err != nil {
-			return err
-		}
-		if status != http.StatusOK && status != http.StatusCreated {
-			return fmt.Errorf("POST /photo-people %s %s: %d %s", proposal.PhotoID, proposal.PersonID, status, bytes.TrimSpace(body))
 		}
 		return nil
 	}
@@ -165,17 +209,35 @@ func matchPeople(ctx context.Context, web photocontext.Client, output io.Writer,
 		}
 	}
 
-	storedPhotos, err := photocontext.LoadPhotos(ctx, web, config.storeURL)
-	if err != nil {
-		return err
-	}
 	reader, err := photocontext.NewReader(ctx, web, config.sources, operator)
 	if err != nil {
 		return err
 	}
+	// A face confirmed as someone, or marked as nobody known, is settled:
+	// scoring it, or reading its photo's context, which takes several
+	// requests, would change nothing.
+	settled := map[string]bool{}
+	for faceID := range strangers {
+		settled[faceID] = true
+	}
+	currentLinks := make([]photos.PhotoPerson, 0, len(linked))
+	for _, link := range linked {
+		currentLinks = append(currentLinks, link)
+		if link.Status == photos.PhotoPersonConfirmed && link.FaceID != "" {
+			settled[link.FaceID] = true
+		}
+	}
+	undecided := []peoplematching.Face{}
+	undecidedPhotos := map[string]bool{}
+	for _, face := range faces {
+		if !settled[face.ID] && !private[face.PhotoID] {
+			undecided = append(undecided, face)
+			undecidedPhotos[face.PhotoID] = true
+		}
+	}
 	contextOf := map[string]map[string]string{}
 	for _, photo := range storedPhotos {
-		if len(facesByPhoto[photo.ID]) == 0 {
+		if !undecidedPhotos[photo.ID] {
 			continue
 		}
 		named, err := reader.PeopleOf(ctx, photo)
@@ -197,14 +259,19 @@ func matchPeople(ctx context.Context, web photocontext.Client, output io.Writer,
 		return byPerson
 	}
 
-	// First: match every face against the people already confirmed.
+	// First: match every undecided face against the people already confirmed.
 	known := references()
-	for _, face := range faces {
-		context := map[string]bool{}
+	occasions := occasion.New(storedPhotos, currentLinks)
+	for _, face := range undecided {
+		around := peoplematching.Around{Named: map[string]bool{}, Present: map[string]bool{}}
 		for personID := range contextOf[face.PhotoID] {
-			context[personID] = true
+			around.Named[personID] = true
 		}
-		verdict := peoplematching.Decide(peoplematching.ScorePeople(face, known), context)
+		present := occasions.People(face.PhotoID)
+		for personID := range present {
+			around.Present[personID] = true
+		}
+		verdict := peoplematching.Decide(peoplematching.ScorePeople(face, known), around)
 		if verdict.Status == "" {
 			continue
 		}
@@ -212,10 +279,16 @@ func matchPeople(ctx context.Context, web photocontext.Client, output io.Writer,
 		if reason, named := contextOf[face.PhotoID][verdict.PersonID]; named {
 			evidence += " The photo was " + reason + ", which names them."
 		}
+		if verdict.Present {
+			evidence += fmt.Sprintf(" They are confirmed on %s of the same occasion.", countOf(present[verdict.PersonID], "other photo"))
+		}
 		proposal := photos.PhotoPersonProposal{PhotoID: face.PhotoID, PersonID: verdict.PersonID, FaceID: face.ID, Status: verdict.Status,
 			Confidence: verdict.Similarity, Evidence: evidence, ProposedBy: matcherName}
 		if verdict.Status == photos.PhotoPersonConfirmed {
 			proposal.DecidedBy = matcherName + ": face match and context agree"
+			if !verdict.InContext {
+				proposal.DecidedBy = matcherName + ": face match, and they were there that day"
+			}
 		}
 		if err := propose(proposal); err != nil {
 			return err
@@ -259,7 +332,7 @@ func matchPeople(ctx context.Context, web photocontext.Client, output io.Writer,
 		var candidates []peoplematching.Face
 		for _, photoID := range photosOfPerson[personID] {
 			for _, face := range facesByPhoto[photoID] {
-				if claimedFaces[face.ID] {
+				if claimedFaces[face.ID] || settled[face.ID] {
 					continue
 				}
 				if scores := peoplematching.ScorePeople(face, known); len(scores) > 0 && scores[0].Similarity >= peoplematching.SuggestSimilarity {
@@ -278,13 +351,66 @@ func matchPeople(ctx context.Context, web photocontext.Client, output io.Writer,
 			}
 		}
 	}
+	// Last: the people a photo's description links and no link names. Whoever
+	// described it knew something; the photo check looks for them.
+	named := 0
+	for _, photo := range storedPhotos {
+		seen := map[string]bool{}
+		for _, match := range personReference.FindAllStringSubmatch(photo.Description, -1) {
+			personID := match[1]
+			if _, exists := linked[photo.ID+"|"+personID]; exists || seen[personID] || private[photo.ID] {
+				continue
+			}
+			seen[personID] = true
+			if occasions.Photos(photo.ID, personID) >= wellCoveredOccasion {
+				continue
+			}
+			named++
+			if err := propose(photos.PhotoPersonProposal{PhotoID: photo.ID, PersonID: personID, Status: photos.PhotoPersonSuggested,
+				Confidence: 0.3, ProposedBy: matcherName, Evidence: fmt.Sprintf("The photo's description names [them](ref:%s).", personID)}); err != nil {
+				return err
+			}
+		}
+	}
 	mode := "wrote"
 	if dryRun {
 		mode = "would write"
 	}
-	fmt.Fprintf(output, "%d faces on %d photos; %d photos with context; %s %d confirmed and %d suggested links, and gave %d confirmed links their face again\n",
-		len(faces), len(facesByPhoto), len(contextOf), mode, written[photos.PhotoPersonConfirmed], written[photos.PhotoPersonSuggested], written["reattached"])
+	fmt.Fprintf(output, "%d faces on %d photos; %d faces undecided, on %d photos; %s %d confirmed and %d suggested links, of them %d from descriptions, and gave %d confirmed links their face again\n",
+		len(faces), len(facesByPhoto), len(undecided), len(undecidedPhotos), mode, written[photos.PhotoPersonConfirmed], written[photos.PhotoPersonSuggested], named, written["reattached"])
 	return nil
+}
+
+// countOf writes a count with its noun: "1 other photo", "3 other photos".
+func countOf(count int, noun string) string {
+	if count == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", count, noun)
+}
+
+// facesOfStrangers answers the faces in groups a person marked as nobody
+// they know.
+func facesOfStrangers(ctx context.Context, web photocontext.Client, storeURL string) (map[string]bool, error) {
+	strangers := map[string]bool{}
+	for offset := 0; ; offset += 1000 {
+		var groups []photos.FaceGroup
+		if err := web.GetJSON(ctx, fmt.Sprintf("%s/face-groups?limit=1000&offset=%d&status=%s", storeURL, offset, photos.FaceGroupNotKnown), nil, &groups); err != nil {
+			return nil, fmt.Errorf("face groups marked as nobody known: %w", err)
+		}
+		for _, group := range groups {
+			var full photos.FaceGroup
+			if err := web.GetJSON(ctx, storeURL+"/face-groups/"+url.PathEscape(group.ID), nil, &full); err != nil {
+				return nil, fmt.Errorf("face group %s: %w", group.ID, err)
+			}
+			for _, member := range full.Members {
+				strangers[member.FaceID] = true
+			}
+		}
+		if len(groups) < 1000 {
+			return strangers, nil
+		}
+	}
 }
 
 func loadFacesToMatch(ctx context.Context, web photocontext.Client, storeURL, model string) ([]peoplematching.Face, error) {

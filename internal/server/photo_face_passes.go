@@ -48,34 +48,34 @@ const (
 
 // photoFacePassSettings is what the face passes read at start.
 type photoFacePassSettings struct {
-	owners            []string
-	interval          time.Duration
-	multichatURL      string
-	grouping          bool
-	matching          bool
-	modelCheckLimit   int
-	modelCheckRole    string
-	guessing          bool
-	guessModels       []string
-	contextOnlyModels []string
-	guessLimit        int
+	owners           []string
+	interval         time.Duration
+	multichatURL     string
+	grouping         bool
+	matching         bool
+	modelCheckLimit  int
+	modelCheckRole   string
+	guessing         bool
+	guessRoles       []string
+	contextOnlyRoles []string
+	guessLimit       int
 }
 
 // readPhotoFacePassSettings reads and checks the settings, refusing a
 // combination that could not run.
 func (s *Server) readPhotoFacePassSettings() (photoFacePassSettings, error) {
 	settings := photoFacePassSettings{
-		owners:            s.settings.StringList(config.SettingPhotosFacePassesOwnerPrincipalIDs),
-		interval:          s.settings.Duration(config.SettingPhotosFacePassesInterval),
-		multichatURL:      s.photoFacePassMultichatURL(),
-		grouping:          s.settings.Boolean(config.SettingPhotosFaceGroupingEnabled),
-		matching:          s.settings.Boolean(config.SettingPhotosPeopleMatchingEnabled),
-		modelCheckLimit:   s.settings.Integer(config.SettingPhotosPeopleMatchingModelCheckLimit),
-		modelCheckRole:    s.settings.String(config.SettingPhotosPeopleMatchingModelCheckRole),
-		guessing:          s.settings.Boolean(config.SettingPhotosFaceGroupGuessingEnabled),
-		guessModels:       s.settings.StringList(config.SettingPhotosFaceGroupGuessingModels),
-		contextOnlyModels: s.settings.StringList(config.SettingPhotosFaceGroupGuessingContextModels),
-		guessLimit:        s.settings.Integer(config.SettingPhotosFaceGroupGuessingLimit),
+		owners:           s.settings.StringList(config.SettingPhotosFacePassesOwnerPrincipalIDs),
+		interval:         s.settings.Duration(config.SettingPhotosFacePassesInterval),
+		multichatURL:     s.photoFacePassMultichatURL(),
+		grouping:         s.settings.Boolean(config.SettingPhotosFaceGroupingEnabled),
+		matching:         s.settings.Boolean(config.SettingPhotosPeopleMatchingEnabled),
+		modelCheckLimit:  s.settings.Integer(config.SettingPhotosPeopleMatchingModelCheckLimit),
+		modelCheckRole:   s.settings.String(config.SettingPhotosPeopleMatchingModelCheckRole),
+		guessing:         s.settings.Boolean(config.SettingPhotosFaceGroupGuessingEnabled),
+		guessRoles:       s.settings.StringList(config.SettingPhotosFaceGroupGuessingRoles),
+		contextOnlyRoles: s.settings.StringList(config.SettingPhotosFaceGroupGuessingContextRoles),
+		guessLimit:       s.settings.Integer(config.SettingPhotosFaceGroupGuessingLimit),
 	}
 	return settings, checkPhotoFacePassSettings(settings)
 }
@@ -109,12 +109,12 @@ func checkPhotoFacePassSettings(settings photoFacePassSettings) error {
 		}
 	}
 	if settings.guessing {
-		if len(settings.guessModels) == 0 {
-			problems = append(problems, config.SettingPhotosFaceGroupGuessingModels+" names no model")
+		if len(settings.guessRoles) == 0 {
+			problems = append(problems, config.SettingPhotosFaceGroupGuessingRoles+" names no role")
 		}
-		for _, model := range settings.contextOnlyModels {
-			if !slices.Contains(settings.guessModels, model) {
-				problems = append(problems, fmt.Sprintf("%s names %s, which %s does not", config.SettingPhotosFaceGroupGuessingContextModels, model, config.SettingPhotosFaceGroupGuessingModels))
+		for _, role := range settings.contextOnlyRoles {
+			if !slices.Contains(settings.guessRoles, role) {
+				problems = append(problems, fmt.Sprintf("%s names %s, which %s does not", config.SettingPhotosFaceGroupGuessingContextRoles, role, config.SettingPhotosFaceGroupGuessingRoles))
 			}
 		}
 		if settings.guessLimit <= 0 {
@@ -244,8 +244,8 @@ func (s *Server) runPhotoFacePassesForOwner(ctx context.Context, settings photoF
 	if settings.guessing {
 		options := facepasses.DefaultGuessFaceGroupsOptions()
 		options.Operator = operator
-		options.Models = settings.guessModels
-		options.ContextOnlyModels = settings.contextOnlyModels
+		options.ModelRoles = settings.guessRoles
+		options.ContextOnlyModelRoles = settings.contextOnlyRoles
 		options.Limit = settings.guessLimit
 		options.PhotoStoreURL = photoStoreURL
 		options.BridgeURL = "http://" + facePassBridgeHost

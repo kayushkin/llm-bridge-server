@@ -22,14 +22,30 @@ func TestAFaceIsConfirmedOnlyWhenTheContextAgrees(t *testing.T) {
 	if scores[0].PersonID != "person_000001" {
 		t.Fatalf("best = %+v, want person_000001", scores[0])
 	}
-	if verdict := Decide(scores, map[string]bool{"person_000001": true}); verdict.Status != "confirmed" {
+	if verdict := Decide(scores, Around{Named: map[string]bool{"person_000001": true}}); verdict.Status != "confirmed" {
 		t.Errorf("a close face named by the context = %+v, want confirmed", verdict)
 	}
-	if verdict := Decide(scores, map[string]bool{}); verdict.Status != "suggested" {
+	if verdict := Decide(scores, Around{}); verdict.Status != "suggested" {
 		t.Errorf("a close face with no context = %+v, want only suggested", verdict)
 	}
-	if verdict := Decide(ScorePeople(unit("face_8", "photo_8", 225), references), map[string]bool{"person_000001": true}); verdict.Status != "" {
+	if verdict := Decide(ScorePeople(unit("face_8", "photo_8", 225), references), Around{Named: map[string]bool{"person_000001": true}}); verdict.Status != "" {
 		t.Errorf("a face far from everyone = %+v, want nothing", verdict)
+	}
+}
+
+func TestBeingThereCountsLikeTheContextAndLowersTheBarForASuggestion(t *testing.T) {
+	references := map[string][]Face{"person_000001": {unit("face_1", "photo_1", 0)}}
+	there := Around{Present: map[string]bool{"person_000001": true}}
+	if verdict := Decide(ScorePeople(unit("face_9", "photo_9", 50), references), there); verdict.Status != "confirmed" || !verdict.Present {
+		t.Errorf("a close face of someone who was there = %+v, want confirmed", verdict)
+	}
+	// 68 degrees is a similarity of 0.37: too far to suggest on its own.
+	weak := ScorePeople(unit("face_8", "photo_8", 68), references)
+	if verdict := Decide(weak, there); verdict.Status != "suggested" {
+		t.Errorf("a weak match with someone who was there = %+v, want suggested", verdict)
+	}
+	if verdict := Decide(weak, Around{Named: map[string]bool{"person_000001": true}}); verdict.Status != "" {
+		t.Errorf("a weak match the chat alone names = %+v, want nothing", verdict)
 	}
 }
 
@@ -38,7 +54,7 @@ func TestTwoPeopleTooAlikeAreOnlySuggested(t *testing.T) {
 		"person_000001": {unit("face_1", "photo_1", 0)},
 		"person_000002": {unit("face_2", "photo_2", 4)},
 	}
-	verdict := Decide(ScorePeople(unit("face_9", "photo_9", 2), references), map[string]bool{"person_000001": true, "person_000002": true})
+	verdict := Decide(ScorePeople(unit("face_9", "photo_9", 2), references), Around{Named: map[string]bool{"person_000001": true, "person_000002": true}})
 	if verdict.Status != "" {
 		t.Errorf("a face as close to two people = %+v, want nothing: neither leads by the margin", verdict)
 	}

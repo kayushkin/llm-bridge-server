@@ -6,11 +6,9 @@
 // its faces. The model sees a sample of the group's faces, a few whole photos
 // with the face boxed, and a confirmed face of each candidate who has one.
 //
-// Each model named with -models answers on its own, so two models that agree
-// are worth more than one. A model is called through llm-bridge-server's
-// POST /instances/{id}/oneshot on the instance the bridge's
-// oneshot.instance_by_provider setting names for the model's provider in
-// model-store. photo-store, journal-store, message-store, people-store,
+// The model of each role named with -model-roles answers on its own, so two
+// models that agree are worth more than one. It is called through
+// llm-bridge-server's POST /oneshot. photo-store, journal-store, message-store, people-store,
 // model-store, multichat and the model calls all answer inside
 // llm-bridge-server, reached through recordsaccess's three settings:
 // LLM_BRIDGE_URL, LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN and
@@ -38,8 +36,8 @@ const commandName = "photo-guess-face-groups"
 func main() {
 	options := facepasses.DefaultGuessFaceGroupsOptions()
 	flag.StringVar(&options.Operator, "operator", options.Operator, "the person_ id whose photos these are")
-	models := flag.String("models", strings.Join(options.Models, ","), "comma-separated model-store ids to ask, each on its own")
-	contextOnlyModels := flag.String("context-only-models", strings.Join(options.ContextOnlyModels, ","), "comma-separated models of -models asked to judge from the records and whole photos, with no faces to compare")
+	modelRoles := flag.String("model-roles", strings.Join(options.ModelRoles, ","), "comma-separated model-store roles to ask, each on its own")
+	contextOnlyModelRoles := flag.String("context-only-model-roles", strings.Join(options.ContextOnlyModelRoles, ","), "comma-separated roles of -model-roles asked to judge from the records and whole photos, with no faces to compare")
 	flag.BoolVar(&options.AskAgain, "ask-again", options.AskAgain, "ask about groups a model already answered, as well")
 	flag.IntVar(&options.Limit, "limit", options.Limit, "ask about at most this many groups, the most photos first")
 	flag.StringVar(&options.GroupID, "group", options.GroupID, "ask about this one face group only")
@@ -49,8 +47,8 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	options.Models = facepasses.SplitModelList(*models)
-	options.ContextOnlyModels = facepasses.SplitModelList(*contextOnlyModels)
+	options.ModelRoles = facepasses.SplitRoleList(*modelRoles)
+	options.ContextOnlyModelRoles = facepasses.SplitRoleList(*contextOnlyModelRoles)
 	options.BridgeURL = access.BridgeURL
 	options.PhotoStoreURL = access.StoreURL(recordsaccess.PhotosPath)
 	options.ModelStoreURL = access.StoreURL(recordsaccess.ModelsPath)

@@ -22,17 +22,17 @@ import (
 // on, and even then runs only for the owners named in
 // photos.face_passes.owner_principal_ids.
 const (
-	SettingLocationsGeonamesDirectory           = "locations.geonames_directory"
-	SettingPhotosFacePassesOwnerPrincipalIDs    = "photos.face_passes.owner_principal_ids"
-	SettingPhotosFacePassesInterval             = "photos.face_passes.interval"
-	SettingPhotosFaceGroupingEnabled            = "photos.face_grouping.enabled"
-	SettingPhotosPeopleMatchingEnabled          = "photos.people_matching.enabled"
-	SettingPhotosPeopleMatchingModelCheckLimit  = "photos.people_matching.model_check_limit"
-	SettingPhotosPeopleMatchingModelCheckRole   = "photos.people_matching.model_check_role"
-	SettingPhotosFaceGroupGuessingEnabled       = "photos.face_group_guessing.enabled"
-	SettingPhotosFaceGroupGuessingModels        = "photos.face_group_guessing.models"
-	SettingPhotosFaceGroupGuessingContextModels = "photos.face_group_guessing.context_only_models"
-	SettingPhotosFaceGroupGuessingLimit         = "photos.face_group_guessing.limit"
+	SettingLocationsGeonamesDirectory          = "locations.geonames_directory"
+	SettingPhotosFacePassesOwnerPrincipalIDs   = "photos.face_passes.owner_principal_ids"
+	SettingPhotosFacePassesInterval            = "photos.face_passes.interval"
+	SettingPhotosFaceGroupingEnabled           = "photos.face_grouping.enabled"
+	SettingPhotosPeopleMatchingEnabled         = "photos.people_matching.enabled"
+	SettingPhotosPeopleMatchingModelCheckLimit = "photos.people_matching.model_check_limit"
+	SettingPhotosPeopleMatchingModelCheckRole  = "photos.people_matching.model_check_role"
+	SettingPhotosFaceGroupGuessingEnabled      = "photos.face_group_guessing.enabled"
+	SettingPhotosFaceGroupGuessingRoles        = "photos.face_group_guessing.model_roles"
+	SettingPhotosFaceGroupGuessingContextRoles = "photos.face_group_guessing.context_only_model_roles"
+	SettingPhotosFaceGroupGuessingLimit        = "photos.face_group_guessing.limit"
 )
 
 // photosAndLocationsSettingDefinitions declares the settings above.
@@ -56,17 +56,17 @@ func photosAndLocationsSettingDefinitions() []servicesettings.Definition {
 		{Key: SettingPhotosFaceGroupingEnabled, EnvironmentVariable: "LLMBRIDGE_PHOTOS_FACE_GROUPING_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
 			Description: "Group the faces nobody has named into groups of one person each, and guess a group's person from the groups people decided, as photo-group-faces does. It reads and writes only photo-store and calls no model. Off by default, while the standalone photo-store's scheduler job still runs the command. Read at start."},
 		{Key: SettingPhotosPeopleMatchingEnabled, EnvironmentVariable: "LLMBRIDGE_PHOTOS_PEOPLE_MATCHING_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
-			Description: "Propose who is in each photo from its faces and its context (the chat it was sent in, through multichat with auth-store's multichat token; message-store; journal-store and people-store in this server), as photo-match-people does, then show up to photos.people_matching.model_check_limit suggestions to a model that can see. Off by default. Read at start."},
+			Description: "Propose who is in each photo from its faces and its context (the chat it was sent in, through multichat with auth-store's multichat token; message-store; journal-store and people-store in this server), as photo-match-people does, then show up to photos.people_matching.model_check_limit photos with suggestions to a model that can see. Off by default. Read at start."},
 		{Key: SettingPhotosPeopleMatchingModelCheckLimit, EnvironmentVariable: "LLMBRIDGE_PHOTOS_PEOPLE_MATCHING_MODEL_CHECK_LIMIT", Kind: behavior, ValueType: integer, Default: "0",
-			Description: "How many suggestions people matching shows a model per owner per round, surest first; each is one model call with images. 0 asks no model. Read at start."},
+			Description: "How many photos with suggestions people matching shows a model per owner per round, the surest suggestions first; each photo is one model call with images. 0 asks no model. Read at start."},
 		{Key: SettingPhotosPeopleMatchingModelCheckRole, EnvironmentVariable: "LLMBRIDGE_PHOTOS_PEOPLE_MATCHING_MODEL_CHECK_ROLE", Kind: behavior, ValueType: text, Default: facepasses.DefaultModelCheckRole,
-			Description: "The model-store role the model check asks through this server's POST /oneshot; its models must see images. Read at start."},
+			Description: "The model-store role the photo check asks through this server's POST /oneshot; its models must see images and compare faces. Read at start."},
 		{Key: SettingPhotosFaceGroupGuessingEnabled, EnvironmentVariable: "LLMBRIDGE_PHOTOS_FACE_GROUP_GUESSING_ENABLED", Kind: behavior, ValueType: boolean, Default: "false",
-			Description: "Ask each model in photos.face_group_guessing.models who an open face group is, as photo-guess-face-groups does, through this server's POST /instances/{id}/oneshot. Each answer is a guess a person decides on; it is never a link. Off by default. Read at start."},
-		{Key: SettingPhotosFaceGroupGuessingModels, EnvironmentVariable: "LLMBRIDGE_PHOTOS_FACE_GROUP_GUESSING_MODELS", Kind: behavior, ValueType: list, Default: strings.Join(facepasses.DefaultGuessModels(), ","),
-			Description: "The model-store ids face group guessing asks, each on its own. Read at start."},
-		{Key: SettingPhotosFaceGroupGuessingContextModels, EnvironmentVariable: "LLMBRIDGE_PHOTOS_FACE_GROUP_GUESSING_CONTEXT_ONLY_MODELS", Kind: behavior, ValueType: list, Default: strings.Join(facepasses.DefaultContextOnlyModels(), ","),
-			Description: "The models of photos.face_group_guessing.models that judge from the records and the whole photos only, with no faces to compare. Each must be in that list. Read at start."},
+			Description: "Ask the model of each role in photos.face_group_guessing.model_roles who an open face group is, as photo-guess-face-groups does, through this server's POST /oneshot. Each answer is a guess a person decides on; it is never a link. Off by default. Read at start."},
+		{Key: SettingPhotosFaceGroupGuessingRoles, EnvironmentVariable: "LLMBRIDGE_PHOTOS_FACE_GROUP_GUESSING_MODEL_ROLES", Kind: behavior, ValueType: list, Default: strings.Join(facepasses.DefaultGuessModelRoles(), ","),
+			Description: "The model-store roles face group guessing asks, each on its own. Read at start."},
+		{Key: SettingPhotosFaceGroupGuessingContextRoles, EnvironmentVariable: "LLMBRIDGE_PHOTOS_FACE_GROUP_GUESSING_CONTEXT_ONLY_MODEL_ROLES", Kind: behavior, ValueType: list, Default: strings.Join(facepasses.DefaultContextOnlyModelRoles(), ","),
+			Description: "The roles of photos.face_group_guessing.model_roles whose models judge from the records and the whole photos only, with no faces to compare. Each must be in that list. Read at start."},
 		{Key: SettingPhotosFaceGroupGuessingLimit, EnvironmentVariable: "LLMBRIDGE_PHOTOS_FACE_GROUP_GUESSING_LIMIT", Kind: behavior, ValueType: integer, Default: fmt.Sprint(facepasses.DefaultGuessLimit),
 			Description: "How many open groups face group guessing asks about per owner per round, the most photos first. Read at start."},
 	}

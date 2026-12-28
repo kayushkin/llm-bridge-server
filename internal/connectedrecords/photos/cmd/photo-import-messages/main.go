@@ -12,8 +12,9 @@
 // journal-store transcript of the day it was sent, found by its Discord
 // message id or file name; -chats=false skips multichat's own chats. Each photo's
 // source is the message it came in (its message_ ref), and its date is when
-// it was sent (date_source message). Running it again changes nothing that
-// did not change.
+// it was sent (date_source message). A run fetches only the chat images of
+// messages photo-store has no photo from, so running it again is quick and
+// changes nothing.
 //
 //	LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN=… LLM_BRIDGE_RECORDS_OWNER_PRINCIPAL_ID=principal_000001 photo-import-messages -max-members 8 -discord-archive <archive>/discord -dry-run
 package main
@@ -63,6 +64,39 @@ type loggedMessage struct {
 type multichat struct {
 	base, token string
 	client      *http.Client
+	// imported are the message refs photo-store already has a photo from.
+	imported map[string]bool
+}
+
+// importedMessages reads which messages photo-store already has a photo from.
+func importedMessages(storeURL string, client *http.Client) (map[string]bool, error) {
+	const page = 1000
+	imported := map[string]bool{}
+	for offset := 0; ; offset += page {
+		target := fmt.Sprintf("%s/sightings?source_machine=%s&limit=%d&offset=%d", strings.TrimRight(storeURL, "/"), url.QueryEscape(multichatMachine), page, offset)
+		response, err := client.Get(target)
+		if err != nil {
+			return nil, fmt.Errorf("photo-store sightings: %w", err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if response.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("photo-store GET /sightings: %d %s", response.StatusCode, bytes.TrimSpace(body))
+		}
+		var found []photos.Sighting
+		if err := json.Unmarshal(body, &found); err != nil {
+			return nil, err
+		}
+		for _, sighting := range found {
+			imported[sighting.SourcePath] = true
+		}
+		if len(found) < page {
+			return imported, nil
+		}
+	}
 }
 
 func (m multichat) get(path string, query url.Values) ([]byte, error) {
@@ -154,6 +188,10 @@ func main() {
 	journal := journalcitation.Store{Base: access.StoreURL(recordsaccess.JournalPath), Client: &http.Client{Timeout: time.Minute}}
 	messages := messagecitation.Store{Base: access.StoreURL(recordsaccess.MessagesPath), Client: &http.Client{Timeout: time.Minute}}
 	storeURL := access.StoreURL(recordsaccess.PhotosPath)
+	if chat.imported, err = importedMessages(storeURL, &http.Client{Timeout: time.Minute}); err != nil {
+		fmt.Fprintf(os.Stderr, "photo-import-messages: %v\n", err)
+		os.Exit(1)
+	}
 	sources := sources{chats: *chats, rooms: rooms, archive: *archive, directMessages: *directMessages, facebookMessages: *facebookMessages}
 	if err := run(chat, journal, messages, *maxMembers, sources, storeURL, *dryRun, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "photo-import-messages: %v\n", err)
@@ -250,6 +288,10 @@ func addRoomImages(chat multichat, in *importbatch.Batch, roomID string, folderF
 	}
 	for _, message := range messages {
 		if !strings.HasPrefix(message.MediaMimetype, "image/") || message.MediaURL == "" {
+			continue
+		}
+		if chat.imported[message.Ref] {
+			in.Report["photo-store already has it"]++
 			continue
 		}
 		original, err := chat.media(message.MediaURL)

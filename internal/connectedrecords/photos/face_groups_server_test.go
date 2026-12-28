@@ -137,3 +137,22 @@ func TestANamedGroupNamedAsSomeoneElseMovesItsFaces(t *testing.T) {
 		}
 	}
 }
+
+func TestNamingAGroupConfirmsAPersonRejectedOnAnotherFaceOfThePhoto(t *testing.T) {
+	service := newTestService(t)
+	service.call(http.MethodPost, "/imports", ImportRequest{Photos: []ImportPhoto{photoOf("a", 100)}}, nil)
+	service.call(http.MethodPost, "/face-scans", FaceScan{PhotoID: "photo_000001", Model: "test-model", Faces: []ScannedFace{
+		{Box: FaceBox{Left: 0.1, Top: 0.1, Right: 0.3, Bottom: 0.4}, DetectionScore: 0.9, EmbeddingFloat32Base64: embeddingOf(1, 0)},
+		{Box: FaceBox{Left: 0.5, Top: 0.1, Right: 0.7, Bottom: 0.4}, DetectionScore: 0.9, EmbeddingFloat32Base64: embeddingOf(0, 1)}}}, nil)
+	var link PhotoPerson
+	service.call(http.MethodPost, "/photo-people", PhotoPersonProposal{PhotoID: "photo_000001", PersonID: "person_000001", FaceID: "face_000001", Status: "suggested", ProposedBy: "matcher"}, &link)
+	rejected, operator := "rejected", "operator"
+	service.call(http.MethodPatch, "/photo-people/"+link.ID, PhotoPersonDecision{Status: &rejected, DecidedBy: &operator}, nil)
+	var group FaceGroup
+	service.call(http.MethodPost, "/face-groups", NewFaceGroup{Model: "test-model", MadeBy: "grouper", Members: []NewFaceGroupMember{{FaceID: "face_000002", Similarity: 0.9}}}, &group)
+	var result FaceGroupDecisionResult
+	if status, body := service.call(http.MethodPost, "/face-groups/"+group.ID+"/decision", FaceGroupDecision{Status: "named", PersonID: "person_000001",
+		DecidedBy: "operator"}, &result); status != http.StatusOK || result.Confirmed != 1 || result.KeptRejected != 0 {
+		t.Fatalf("naming the group = %d %s, want the person confirmed on the face named", status, body)
+	}
+}

@@ -389,8 +389,10 @@ func keepPhotoPersonRevision(ctx context.Context, tx *sql.Tx, link PhotoPerson, 
 
 // ProposePhotoPerson answers POST /photo-people. It creates a link on a photo
 // in scope, owned by the photo's owner, or moves an existing suggestion up to
-// what the proposal says; it never changes a rejected or confirmed link, and
-// answers it as it stands, with created false. The person must be one the
+// what the proposal says; it never changes a confirmed link, and answers it as
+// it stands, with created false. A rejection holds for the face it named: a
+// proposal of the same person on another face of the photo makes the link a
+// suggestion again, and never more than that. The person must be one the
 // photo's owner keeps in people-store.
 func (s *Store) ProposePhotoPerson(ctx context.Context, scope ownership.Scope, proposal PhotoPersonProposal) (PhotoPerson, bool, error) {
 	if !personIDPattern.MatchString(proposal.PersonID) {
@@ -427,7 +429,7 @@ func (s *Store) ProposePhotoPerson(ctx context.Context, scope ownership.Scope, p
 		if _, _, _, err := photoOwner(ctx, tx, ownership.OwnedBy(owner), photoSeq, proposal.PhotoID, true); err != nil {
 			return err
 		}
-		link, created, err = proposePhotoPersonInTransaction(ctx, tx, owner, photoSeq, proposal, now())
+		link, created, err = proposePhotoPersonInTransaction(ctx, tx, owner, photoSeq, proposal, PhotoPersonSuggested, now())
 		return err
 	})
 	if err != nil {
@@ -438,8 +440,11 @@ func (s *Store) ProposePhotoPerson(ctx context.Context, scope ownership.Scope, p
 
 // proposePhotoPersonInTransaction is ProposePhotoPerson's work inside a
 // transaction the caller commits, for a proposal already validated on a
-// photo of ownerPrincipalID's.
-func proposePhotoPersonInTransaction(ctx context.Context, tx *sql.Tx, ownerPrincipalID string, photoSeq int64, proposal PhotoPersonProposal, at int64) (PhotoPerson, bool, error) {
+// photo of ownerPrincipalID's. When the person was rejected on another face of
+// the photo, the link takes the status afterAnotherFaceWasRejected: suggested
+// for a matcher's word, confirmed for a person's.
+func proposePhotoPersonInTransaction(ctx context.Context, tx *sql.Tx, ownerPrincipalID string, photoSeq int64, proposal PhotoPersonProposal,
+	afterAnotherFaceWasRejected string, at int64) (PhotoPerson, bool, error) {
 	if err := checkFaceOnPhoto(ctx, tx, ownerPrincipalID, proposal.FaceID, photoSeq); err != nil {
 		return PhotoPerson{}, false, err
 	}
@@ -479,8 +484,29 @@ func proposePhotoPersonInTransaction(ctx context.Context, tx *sql.Tx, ownerPrinc
 		}
 		return existing, false, nil
 	}
-	if existing.Status != PhotoPersonSuggested {
+	if existing.Status == PhotoPersonRejected {
+		stands, err := rejectionStandsAgainst(ctx, tx, existing, proposal.FaceID)
+		if err != nil {
+			return PhotoPerson{}, false, err
+		}
+		if stands {
+			return existing, false, nil
+		}
+		if proposal.Status = afterAnotherFaceWasRejected; proposal.Status == PhotoPersonSuggested {
+			decidedBy = ""
+		}
+	} else if existing.Status != PhotoPersonSuggested {
 		return existing, false, nil
+	} else if proposal.FaceID != existing.FaceID && afterAnotherFaceWasRejected == PhotoPersonSuggested {
+		// A matcher may move a suggestion to another face, though not to one
+		// the person was rejected on.
+		before, err := wasRejectedOnFace(ctx, tx, existing, proposal.FaceID)
+		if err != nil {
+			return PhotoPerson{}, false, err
+		}
+		if before {
+			return existing, false, nil
+		}
 	}
 	if err := keepPhotoPersonRevision(ctx, tx, existing, at); err != nil {
 		return PhotoPerson{}, false, err
@@ -497,6 +523,33 @@ func proposePhotoPersonInTransaction(ctx context.Context, tx *sql.Tx, ownerPrinc
 		return PhotoPerson{}, false, err
 	}
 	return updated, false, nil
+}
+
+// rejectionStandsAgainst says whether a rejected link answers a proposal of
+// the same person on a face. Saying a face is not someone says nothing about
+// the other faces on the photo, so a rejection that named a face stands
+// against that face, against any face the person was rejected on before, and
+// against a proposal that names none. One that named no face says the person
+// is not in the photo.
+func rejectionStandsAgainst(ctx context.Context, tx *sql.Tx, rejected PhotoPerson, faceID string) (bool, error) {
+	if faceID == "" || rejected.FaceID == "" || rejected.FaceID == faceID {
+		return true, nil
+	}
+	return wasRejectedOnFace(ctx, tx, rejected, faceID)
+}
+
+// wasRejectedOnFace says whether a link's revisions hold a rejection of the
+// person on a face, or one that named no face and so said they are not in the
+// photo.
+func wasRejectedOnFace(ctx context.Context, tx *sql.Tx, link PhotoPerson, faceID string) (bool, error) {
+	if faceID == "" {
+		return false, nil
+	}
+	var before bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM photo_person_revisions
+		WHERE photo_person_seq = $1 AND row_json->>'status' = $2 AND row_json->>'face_id' IN ($3, ''))`,
+		mustRecordNumber(PhotoPersonIDPrefix, link.ID), PhotoPersonRejected, faceID).Scan(&before)
+	return before, err
 }
 
 // DecidePhotoPerson answers PATCH /photo-people/{id}: a person confirming or

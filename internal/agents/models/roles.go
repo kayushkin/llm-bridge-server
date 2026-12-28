@@ -58,6 +58,16 @@ import (
 //	            It holds one model and no fallback: a review another model
 //	            wrote would be signed with a name the operator did not pick.
 //
+//	photo-people-reader — the model photo-store's face passes show whole
+//	            photos and known faces, to say who is in a photo and who a
+//	            group of faces is. The operator asked on 2026-11-06 for the
+//	            strongest models that see, by name; the role keeps the check
+//	            from moving when default does. Its models must compare faces.
+//
+//	photo-records-reader — the second model asked who a group of faces is,
+//	            from the chats, captions and scenes alone, with no faces to
+//	            compare.
+//
 // A role holds an ordered list of models: the first is the one callers use,
 // and the rest are the fallbacks a caller tries, in order, when a call to the
 // one before fails. model_roles keeps the first model, so a reader that knows
@@ -81,6 +91,9 @@ const (
 	RoleTransactionCategorizer       = "transaction-categorizer"
 	RoleTransactionSecondCategorizer = "transaction-second-categorizer"
 
+	RolePhotoPeopleReader  = "photo-people-reader"
+	RolePhotoRecordsReader = "photo-records-reader"
+
 	RoleTimeEntryReviewer = "time-entry-reviewer"
 	RoleOrchestrator      = "orchestrator"
 )
@@ -88,7 +101,7 @@ const (
 // CanonicalRoles is the single definition of the valid role set. Iterate this
 // rather than hardcoding the names anywhere else. The tiers come first, from
 // most to least capable, then the roles that name one job.
-var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RoleTransactionCategorizer, RoleTransactionSecondCategorizer, RoleTimeEntryReviewer, RoleAccountChatBest, RoleOrchestrator}
+var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RolePhotoPeopleReader, RolePhotoRecordsReader, RoleTransactionCategorizer, RoleTransactionSecondCategorizer, RoleTimeEntryReviewer, RoleAccountChatBest, RoleOrchestrator}
 
 // ErrUnknownRole is returned when a role name is not in CanonicalRoles.
 var ErrUnknownRole = errors.New("unknown role")

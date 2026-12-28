@@ -215,3 +215,57 @@ func TestAnImportThatChangesTheThumbnailRetiresItsFacesAndTheSameThumbnailDoesNo
 		t.Errorf("a new thumbnail retired %d faces, left pending %v and faces %+v; want 1 retired, the photo pending and no faces", result.FacesRetired, pending, faces)
 	}
 }
+
+// A person saying a face is not someone says nothing about the photo's other
+// faces: a mother is often on the photo whose child a matcher took for her.
+func TestARejectionHoldsForItsFaceAndNotForTheOthersOnThePhoto(t *testing.T) {
+	service := newTestService(t)
+	service.call(http.MethodPost, "/imports", ImportRequest{Photos: []ImportPhoto{photoOf("p", 100), photoOf("q", 200)}}, nil)
+	service.call(http.MethodPost, "/face-scans", FaceScan{PhotoID: "photo_000001", Model: "test-model", Faces: []ScannedFace{
+		{Box: FaceBox{Left: 0.1, Top: 0.1, Right: 0.3, Bottom: 0.4}, DetectionScore: 0.9, EmbeddingFloat32Base64: embeddingOf(1, 0)},
+		{Box: FaceBox{Left: 0.5, Top: 0.1, Right: 0.7, Bottom: 0.4}, DetectionScore: 0.9, EmbeddingFloat32Base64: embeddingOf(0, 1)}}}, nil)
+	propose := func(photoID, faceID, status string) PhotoPerson {
+		t.Helper()
+		proposal := PhotoPersonProposal{PhotoID: photoID, PersonID: "person_000001", FaceID: faceID, Status: status, Confidence: 0.6, ProposedBy: "matcher"}
+		if status == PhotoPersonConfirmed {
+			proposal.DecidedBy = "matcher"
+		}
+		var link PhotoPerson
+		if status, body := service.call(http.MethodPost, "/photo-people", proposal, &link); status != http.StatusOK && status != http.StatusCreated {
+			t.Fatalf("POST /photo-people = %d %s", status, body)
+		}
+		return link
+	}
+	rejected, operator := PhotoPersonRejected, "operator"
+	reject := func(id string) {
+		t.Helper()
+		service.call(http.MethodPatch, "/photo-people/"+id, PhotoPersonDecision{Status: &rejected, DecidedBy: &operator}, nil)
+	}
+
+	link := propose("photo_000001", "face_000001", PhotoPersonSuggested)
+	reject(link.ID)
+	if again := propose("photo_000001", "face_000001", PhotoPersonConfirmed); again.Status != PhotoPersonRejected {
+		t.Errorf("the rejected face proposed again = %+v, want still rejected", again)
+	}
+	if nameless := propose("photo_000001", "", PhotoPersonSuggested); nameless.Status != PhotoPersonRejected {
+		t.Errorf("a proposal with no face = %+v, want still rejected", nameless)
+	}
+	if other := propose("photo_000001", "face_000002", PhotoPersonConfirmed); other.Status != PhotoPersonSuggested || other.FaceID != "face_000002" || other.DecidedBy != "" {
+		t.Errorf("another face = %+v, want suggested on it, for a person to confirm", other)
+	}
+	if back := propose("photo_000001", "face_000001", PhotoPersonConfirmed); back.Status != PhotoPersonSuggested || back.FaceID != "face_000002" {
+		t.Errorf("the suggestion moved back to the rejected face = %+v, want it left on the other", back)
+	}
+	reject(link.ID)
+	if first := propose("photo_000001", "face_000001", PhotoPersonSuggested); first.Status != PhotoPersonRejected {
+		t.Errorf("with both faces rejected, the first proposed again = %+v, want rejected", first)
+	}
+
+	nowhere := propose("photo_000002", "", PhotoPersonSuggested)
+	reject(nowhere.ID)
+	service.call(http.MethodPost, "/face-scans", FaceScan{PhotoID: "photo_000002", Model: "test-model", Faces: []ScannedFace{
+		{Box: FaceBox{Left: 0.1, Top: 0.1, Right: 0.3, Bottom: 0.4}, DetectionScore: 0.9, EmbeddingFloat32Base64: embeddingOf(1, 0)}}}, nil)
+	if later := propose("photo_000002", "face_000003", PhotoPersonConfirmed); later.Status != PhotoPersonRejected {
+		t.Errorf("someone rejected from the whole photo = %+v, want still rejected", later)
+	}
+}

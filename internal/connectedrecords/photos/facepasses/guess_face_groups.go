@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -81,16 +80,15 @@ type guesserConfig struct {
 }
 
 type guesser struct {
-	web       photocontext.Client
-	config    guesserConfig
-	reader    *photocontext.Reader
-	operator  string
-	instances map[string]string // model id → bridge instance id
-	links     []photos.PhotoPerson
-	photos    map[string]photos.Photo
-	persons   map[string]person
-	messages  map[string]photoMessage // photo id → its message
-	// contextOnly are models asked without faces to compare.
+	web      photocontext.Client
+	config   guesserConfig
+	reader   *photocontext.Reader
+	operator string
+	links    []photos.PhotoPerson
+	photos   map[string]photos.Photo
+	persons  map[string]person
+	messages *messageReader
+	// contextOnly are roles asked without faces to compare.
 	contextOnly map[string]bool
 	mutex       sync.Mutex
 }
@@ -99,6 +97,7 @@ type person struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
 	HowMet      string `json:"how_met"`
+	Birthday    string `json:"birthday"`
 }
 
 // GuessFaceGroups asks models that can see who each open face group is, and
@@ -108,15 +107,13 @@ type person struct {
 // description, and the people a matcher already suggested on its faces. The
 // model sees a sample of the group's faces, a few whole photos with the face
 // boxed, and a confirmed face of each candidate who has one; a model in
-// ContextOnlyModels sees no faces to compare.
+// ContextOnlyModelRoles sees no faces to compare.
 //
-// Each model in Models answers on its own, so two models that agree are
-// worth more than one. A model is called through llm-bridge-server's
-// POST /instances/{id}/oneshot on the instance the bridge's
-// oneshot.instance_by_provider setting names for the model's provider in
-// model-store. A group is asked again only when it gained faces after the
-// model's last guess, unless AskAgain. Five failed model calls in a row stop
-// the run.
+// The model of each role in ModelRoles answers on its own, so two models that
+// agree are worth more than one. It is called through llm-bridge-server's
+// POST /oneshot. A group is asked again when it gained faces after the
+// model's last guess, when a role moves to another model, or with AskAgain.
+// Five failed model calls in a row stop the run.
 func GuessFaceGroups(ctx context.Context, options GuessFaceGroupsOptions) error {
 	if err := checkPlumbing(options.HTTPClient, options.Output, options.DiagnosticOutput); err != nil {
 		return err
@@ -133,65 +130,34 @@ func GuessFaceGroups(ctx context.Context, options GuessFaceGroupsOptions) error 
 			JournalURL: trimURL(options.JournalStoreURL), PeopleURL: trimURL(options.PeopleStoreURL),
 			Messages: messagecitation.Store{Base: options.MessageStoreURL, Client: options.HTTPClient}}}
 	contextOnly := map[string]bool{}
-	for _, model := range options.ContextOnlyModels {
-		contextOnly[model] = true
+	for _, role := range options.ContextOnlyModelRoles {
+		contextOnly[role] = true
 	}
 	web := newClient(options.HTTPClient, options.DiagnosticOutput)
-	return guessFaceGroups(ctx, web, options.Output, config, options.Operator, options.Models, contextOnly, options.AskAgain, options.Limit, options.GroupID, options.DryRun)
+	return guessFaceGroups(ctx, web, options.Output, config, options.Operator, options.ModelRoles, contextOnly, options.AskAgain, options.Limit, options.GroupID, options.DryRun)
 }
 
-// instancesFor finds the bridge instance that calls each model: the model's
-// provider in model-store, then that provider's instance in the bridge's
-// oneshot.instance_by_provider setting.
-func instancesFor(ctx context.Context, web photocontext.Client, config guesserConfig, models []string) (map[string]string, error) {
-	var catalog []struct {
-		ID       string `json:"id"`
-		Provider string `json:"provider"`
+// modelsOf answers the model each role names in model-store, which signs its
+// guesses.
+func modelsOf(ctx context.Context, web photocontext.Client, config guesserConfig, roles []string) (map[string]string, error) {
+	var assigned struct {
+		Roles map[string]string `json:"roles"`
 	}
-	if err := web.GetJSON(ctx, config.modelStoreURL+"/api/models", nil, &catalog); err != nil {
-		return nil, fmt.Errorf("model-store models: %w", err)
+	if err := web.GetJSON(ctx, config.modelStoreURL+"/api/roles", nil, &assigned); err != nil {
+		return nil, fmt.Errorf("model-store roles: %w", err)
 	}
-	providerOf := map[string]string{}
-	for _, model := range catalog {
-		providerOf[model.ID] = model.Provider
-	}
-	var bridgeSettings struct {
-		Settings []struct {
-			Key   string `json:"key"`
-			Value string `json:"value"`
-		} `json:"settings"`
-	}
-	if err := web.GetJSON(ctx, config.bridgeURL+"/settings", nil, &bridgeSettings); err != nil {
-		return nil, fmt.Errorf("llm-bridge-server settings: %w", err)
-	}
-	instanceOf := map[string]string{}
-	for _, setting := range bridgeSettings.Settings {
-		if setting.Key != "oneshot.instance_by_provider" {
-			continue
+	named := map[string]string{}
+	for _, role := range roles {
+		if assigned.Roles[role] == "" {
+			return nil, fmt.Errorf("model-store names no model for the role %q", role)
 		}
-		for _, pair := range strings.Split(setting.Value, ",") {
-			if provider, instance, found := strings.Cut(strings.TrimSpace(pair), ":"); found {
-				instanceOf[provider] = instance
-			}
-		}
+		named[role] = assigned.Roles[role]
 	}
-	instances := map[string]string{}
-	for _, model := range models {
-		provider, known := providerOf[model]
-		if !known {
-			return nil, fmt.Errorf("model-store has no model %q", model)
-		}
-		instance, configured := instanceOf[provider]
-		if !configured {
-			return nil, fmt.Errorf("the bridge's oneshot.instance_by_provider names no instance for %s, the provider of %s", provider, model)
-		}
-		instances[model] = instance
-	}
-	return instances, nil
+	return named, nil
 }
 
-func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Writer, config guesserConfig, operator string, models []string, contextOnly map[string]bool, askAgain bool, limit int, onlyGroup string, dryRun bool) error {
-	instances, err := instancesFor(ctx, web, config, models)
+func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Writer, config guesserConfig, operator string, roles []string, contextOnly map[string]bool, askAgain bool, limit int, onlyGroup string, dryRun bool) error {
+	modelOf, err := modelsOf(ctx, web, config, roles)
 	if err != nil {
 		return err
 	}
@@ -207,9 +173,9 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 	if err != nil {
 		return err
 	}
-	g := &guesser{web: web, config: config, reader: reader, operator: operator, instances: instances, links: links,
+	g := &guesser{web: web, config: config, reader: reader, operator: operator, links: links,
 		photos: map[string]photos.Photo{}, persons: map[string]person{},
-		messages: map[string]photoMessage{}, contextOnly: contextOnly}
+		messages: newMessageReader(web, config.messageStoreURL, config.multichatURL, config.multichatToken), contextOnly: contextOnly}
 	for _, photo := range photoList {
 		g.photos[photo.ID] = photo
 	}
@@ -229,9 +195,9 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 			return fmt.Errorf("face group %s: %w", listed.ID, err)
 		}
 		waiting := []string{}
-		for _, model := range models {
-			if askAgain || !answeredSinceLastChange(group, model) {
-				waiting = append(waiting, model)
+		for _, role := range roles {
+			if askAgain || !answeredSinceLastChange(group, modelOf[role]) {
+				waiting = append(waiting, role)
 			}
 		}
 		if len(waiting) == 0 {
@@ -239,8 +205,8 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 		}
 		asked++
 		questions := map[bool]question{}
-		for _, model := range waiting {
-			withFaces := !g.contextOnly[model]
+		for _, role := range waiting {
+			withFaces := !g.contextOnly[role]
 			if _, built := questions[withFaces]; built {
 				continue
 			}
@@ -251,16 +217,16 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 			questions[withFaces] = built
 		}
 		type answer struct {
-			model string
+			role  string
 			guess photos.FaceGroupGuessProposal
 			err   error
 		}
 		answers := make(chan answer, len(waiting))
-		for _, model := range waiting {
-			go func(model string) {
-				guess, err := g.ask(ctx, model, questions[!g.contextOnly[model]])
-				answers <- answer{model, guess, err}
-			}(model)
+		for _, role := range waiting {
+			go func(role string) {
+				guess, err := g.ask(ctx, role, questions[!g.contextOnly[role]])
+				answers <- answer{role, guess, err}
+			}(role)
 		}
 		for range waiting {
 			each := <-answers
@@ -270,7 +236,7 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 				return ctx.Err()
 			}
 			if each.err != nil {
-				fmt.Fprintf(web.Diagnostics, "%s: %s asking %s: %v\n", guesserName, group.ID, each.model, each.err)
+				fmt.Fprintf(web.Diagnostics, "%s: %s asking %s: %v\n", guesserName, group.ID, each.role, each.err)
 				failedInARow++
 				if failedInARow >= 5 {
 					return fmt.Errorf("five model calls failed in a row; the last: %w", each.err)
@@ -278,7 +244,7 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 				continue
 			}
 			failedInARow = 0
-			fmt.Fprintf(output, "%s (%d photos): %s says %q at %.2f: %s\n", group.ID, group.PhotoCount, each.model, each.guess.PersonID, each.guess.Confidence, firstLine(each.guess.Evidence))
+			fmt.Fprintf(output, "%s (%d photos): %s says %q at %.2f: %s\n", group.ID, group.PhotoCount, each.guess.ProposedBy, each.guess.PersonID, each.guess.Confidence, firstLine(each.guess.Evidence))
 			if dryRun {
 				continue
 			}
@@ -337,121 +303,6 @@ func (g *guesser) personByID(ctx context.Context, id string) (person, error) {
 	}
 	g.persons[id] = found
 	return found, nil
-}
-
-// photoMessage is the chat message a photo came in and the messages sent
-// around it, read from message-store.
-type photoMessage struct {
-	sender, caption string
-	around          []string
-}
-
-var fileNameLike = regexp.MustCompile(`(?i)^[^\s]+\.(jpe?g|png|gif|webp|heic|mp4|mov)$`)
-
-func (g *guesser) messageOf(ctx context.Context, photo photos.Photo) (photoMessage, error) {
-	g.mutex.Lock()
-	cached, seen := g.messages[photo.ID]
-	g.mutex.Unlock()
-	if seen {
-		return cached, nil
-	}
-	found, err := g.readMessageOf(ctx, photo)
-	if err != nil {
-		return photoMessage{}, err
-	}
-	g.mutex.Lock()
-	g.messages[photo.ID] = found
-	g.mutex.Unlock()
-	return found, nil
-}
-
-func (g *guesser) readMessageOf(ctx context.Context, photo photos.Photo) (photoMessage, error) {
-	messageID := ""
-	switch {
-	case strings.HasPrefix(photo.SourcePath, "chat_message_"):
-		messageID = photo.SourcePath
-	case strings.HasPrefix(photo.SourcePath, "message_"):
-		var logged struct {
-			Messages []struct {
-				DiscordMessageID string `json:"discord_message_id"`
-			} `json:"messages"`
-		}
-		err := g.web.GetJSON(ctx, g.config.multichatURL+"/message-log/"+url.PathEscape(photo.SourcePath), map[string]string{"Authorization": "Bearer " + g.config.multichatToken}, &logged)
-		if err == photocontext.ErrNotFound || (err == nil && (len(logged.Messages) == 0 || logged.Messages[0].DiscordMessageID == "")) {
-			return photoMessage{}, nil
-		}
-		if err != nil {
-			return photoMessage{}, fmt.Errorf("multichat %s: %w", photo.SourcePath, err)
-		}
-		var found struct {
-			Messages []struct {
-				ID string `json:"id"`
-			} `json:"messages"`
-		}
-		if err := g.web.GetJSON(ctx, g.config.messageStoreURL+"/messages?"+url.Values{"source": {"discord"}, "source_ref": {logged.Messages[0].DiscordMessageID}}.Encode(), nil, &found); err != nil {
-			return photoMessage{}, fmt.Errorf("message-store discord %s: %w", logged.Messages[0].DiscordMessageID, err)
-		}
-		if len(found.Messages) == 0 {
-			return photoMessage{}, nil
-		}
-		messageID = found.Messages[0].ID
-	default:
-		return photoMessage{}, nil
-	}
-	type stored struct {
-		ID             string `json:"id"`
-		ConversationID string `json:"conversation_id"`
-		Body           string `json:"body"`
-		SentAt         int64  `json:"sent_at"`
-		SenderName     string `json:"sender_name"`
-		SenderPersonID string `json:"sender_person_id"`
-	}
-	var message stored
-	if err := g.web.GetJSON(ctx, g.config.messageStoreURL+"/messages/"+url.PathEscape(messageID), nil, &message); err == photocontext.ErrNotFound {
-		return photoMessage{}, nil
-	} else if err != nil {
-		return photoMessage{}, fmt.Errorf("message-store %s: %w", messageID, err)
-	}
-	result := photoMessage{sender: message.SenderName}
-	if message.SenderPersonID != "" {
-		result.sender = fmt.Sprintf("%s (%s)", message.SenderName, message.SenderPersonID)
-	}
-	if body := strings.TrimSpace(message.Body); body != "" && !fileNameLike.MatchString(body) {
-		result.caption = body
-	}
-	var around struct {
-		Messages []stored `json:"messages"`
-	}
-	query := url.Values{"conversation": {message.ConversationID}, "after": {fmt.Sprint(message.SentAt - messageWindowMillis)},
-		"before": {fmt.Sprint(message.SentAt + messageWindowMillis)}, "order": {"oldest"}, "limit": {"40"}}
-	if err := g.web.GetJSON(ctx, g.config.messageStoreURL+"/messages?"+query.Encode(), nil, &around); err != nil {
-		return photoMessage{}, fmt.Errorf("message-store around %s: %w", messageID, err)
-	}
-	// The messages closest in time to the photo's, its own left out.
-	sort.SliceStable(around.Messages, func(i, j int) bool {
-		return abs(around.Messages[i].SentAt-message.SentAt) < abs(around.Messages[j].SentAt-message.SentAt)
-	})
-	for _, each := range around.Messages {
-		if len(result.around) >= messagesAroundAPhoto {
-			break
-		}
-		body := strings.TrimSpace(each.Body)
-		if each.ID == message.ID || body == "" || fileNameLike.MatchString(body) {
-			continue
-		}
-		if len(body) > 200 {
-			body = body[:200] + "…"
-		}
-		result.around = append(result.around, fmt.Sprintf("%s: %s", each.SenderName, body))
-	}
-	return result, nil
-}
-
-func abs(value int64) int64 {
-	if value < 0 {
-		return -value
-	}
-	return value
 }
 
 // spread picks up to count items evenly from a list.
@@ -643,7 +494,7 @@ func (g *guesser) question(ctx context.Context, group photos.FaceGroup, withFace
 	unknownPosters := map[string]int{}
 	for _, member := range spread(byTime, photosDescribed) {
 		photo := g.photos[member.PhotoID]
-		message, err := g.messageOf(ctx, photo)
+		message, err := g.messages.messageOf(ctx, photo)
 		if err != nil {
 			return question{}, err
 		}
@@ -787,38 +638,17 @@ func (g *guesser) boxedPhoto(ctx context.Context, member photos.FaceGroupMember)
 	return encoded.Bytes(), nil
 }
 
-// ask puts one group's question to one model and turns its answer into a
+// ask puts one group's question to a role's model and turns its answer into a
 // guess.
-func (g *guesser) ask(ctx context.Context, model string, q question) (photos.FaceGroupGuessProposal, error) {
+func (g *guesser) ask(ctx context.Context, role string, q question) (photos.FaceGroupGuessProposal, error) {
 	system := systemPrompt
 	if !q.withFaces {
 		system = contextOnlySystemPrompt
 	}
-	body, err := json.Marshal(msg.OneShotRequest{Prompt: q.prompt, SystemPrompt: system, Model: model, Caller: guesserName,
+	reply, err := askByRole(ctx, g.web, g.config.bridgeURL, msg.OneShotRequest{Prompt: q.prompt, SystemPrompt: system, ModelRole: role, Caller: guesserName,
 		Schema: json.RawMessage(guessSchema), Images: q.images})
 	if err != nil {
 		return photos.FaceGroupGuessProposal{}, err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, g.config.bridgeURL+"/instances/"+url.PathEscape(g.instances[model])+"/oneshot", bytes.NewReader(body))
-	if err != nil {
-		return photos.FaceGroupGuessProposal{}, err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := g.web.Do(request)
-	if err != nil {
-		return photos.FaceGroupGuessProposal{}, err
-	}
-	defer response.Body.Close()
-	answer, err := io.ReadAll(response.Body)
-	if err != nil {
-		return photos.FaceGroupGuessProposal{}, err
-	}
-	if response.StatusCode != http.StatusOK {
-		return photos.FaceGroupGuessProposal{}, fmt.Errorf("oneshot on %s: %d %s", g.instances[model], response.StatusCode, bytes.TrimSpace(answer))
-	}
-	var reply msg.OneShotResponse
-	if err := json.Unmarshal(answer, &reply); err != nil {
-		return photos.FaceGroupGuessProposal{}, fmt.Errorf("oneshot reply: %w", err)
 	}
 	var parsed struct {
 		PersonID   string  `json:"person_id"`
@@ -841,5 +671,5 @@ func (g *guesser) ask(ctx context.Context, model string, q question) (photos.Fac
 		evidence += "\n\nContext: " + q.tally + "."
 	}
 	return photos.FaceGroupGuessProposal{PersonID: parsed.PersonID, Confidence: min(max(parsed.Confidence, 0), 1),
-		Evidence: evidence, ProposedBy: model}, nil
+		Evidence: evidence, ProposedBy: reply.Model}, nil
 }

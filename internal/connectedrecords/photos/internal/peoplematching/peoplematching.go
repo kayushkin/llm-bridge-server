@@ -1,8 +1,9 @@
-// Package peoplematching decides who is in a photo from two kinds of
+// Package peoplematching decides who is in a photo from three kinds of
 // evidence: how close a face is to the faces already confirmed as a person,
-// and who the photo's context names (the chat it was sent in, the transcript
-// that cites it). It decides only; reading the stores and writing the links
-// is the command's job.
+// who the photo's context names (the chat it was sent in, the transcript that
+// cites it), and who was confirmed on other photos of the same occasion. It
+// decides only; reading the stores and writing the links is the command's
+// job.
 package peoplematching
 
 import (
@@ -18,10 +19,18 @@ import (
 // faces of two people below 0.3.
 const (
 	// ConfirmSimilarity is how close a face must be to a person's confirmed
-	// faces to be confirmed, and only when the context names them too.
+	// faces to be confirmed, and only when the context names them or they were
+	// there.
 	ConfirmSimilarity = 0.5
 	// SuggestSimilarity is how close a face must be to be suggested.
 	SuggestSimilarity = 0.42
+	// SuggestSimilarityWhenPresent is how close a face must be to be suggested
+	// as someone confirmed on other photos of the same occasion. Measured on
+	// 2026-12-28: from 0.35 to 0.42, 14 of 3,812 faces a person had marked as
+	// nobody they know came this close to someone who was there, and 146 of
+	// 3,505 undecided ones did, so about nine in ten such faces are that
+	// person; under 0.35 strangers are a third of them.
+	SuggestSimilarityWhenPresent = 0.35
 	// ClusterSimilarity is how close two faces must be to count as the same
 	// person when gathering a person's faces from their chats.
 	ClusterSimilarity = 0.5
@@ -54,11 +63,20 @@ func DecodeEmbedding(encoded string) ([]float32, error) {
 
 // Similarity is the cosine similarity of two normalized embeddings.
 func Similarity(a, b []float32) float64 {
-	var sum float64
-	for index := range a {
-		sum += float64(a[index]) * float64(b[index])
+	// Four sums at once: a run compares hundreds of millions of values.
+	var first, second, third, fourth float64
+	b = b[:len(a)]
+	index := 0
+	for ; index+4 <= len(a); index += 4 {
+		first += float64(a[index]) * float64(b[index])
+		second += float64(a[index+1]) * float64(b[index+1])
+		third += float64(a[index+2]) * float64(b[index+2])
+		fourth += float64(a[index+3]) * float64(b[index+3])
 	}
-	return sum
+	for ; index < len(a); index++ {
+		first += float64(a[index]) * float64(b[index])
+	}
+	return first + second + third + fourth
 }
 
 // PersonScore is how close a face is to one person's confirmed faces: the
@@ -74,18 +92,26 @@ type PersonScore struct {
 func ScorePeople(face Face, references map[string][]Face) []PersonScore {
 	scores := []PersonScore{}
 	for personID, faces := range references {
-		var similarities []float64
+		closest := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+		compared := 0
 		for _, reference := range faces {
 			if reference.ID == face.ID {
 				continue
 			}
-			similarities = append(similarities, Similarity(face.Embedding, reference.Embedding))
+			compared++
+			similarity := Similarity(face.Embedding, reference.Embedding)
+			for place := range closest {
+				if similarity > closest[place] {
+					copy(closest[place+1:], closest[place:])
+					closest[place] = similarity
+					break
+				}
+			}
 		}
-		if len(similarities) == 0 {
+		if compared == 0 {
 			continue
 		}
-		sort.Sort(sort.Reverse(sort.Float64Slice(similarities)))
-		top := similarities[:min(3, len(similarities))]
+		top := closest[:min(3, compared)]
 		var sum float64
 		for _, value := range top {
 			sum += value
@@ -102,13 +128,24 @@ type Verdict struct {
 	Status     string // "confirmed", "suggested" or "" for nothing
 	Similarity float64
 	InContext  bool
+	// Present says the person is confirmed on other photos of the occasion.
+	Present bool
 }
 
-// Decide turns a face's scores and its photo's context into a verdict:
+// Around is what a photo's surroundings say about who may be in it.
+type Around struct {
+	// Named are the people its chat or transcript names.
+	Named map[string]bool
+	// Present are the people confirmed on other photos of the same occasion.
+	Present map[string]bool
+}
+
+// Decide turns a face's scores and what is around its photo into a verdict:
 // confirmed when the face is close to a person's confirmed faces, clearly
-// closer than to anyone else, and the context names that person; suggested
-// when it is close enough to be worth a look; otherwise nothing.
-func Decide(scores []PersonScore, context map[string]bool) Verdict {
+// closer than to anyone else, and the context names that person or they were
+// there; suggested when it is close enough to be worth a look, which takes
+// less for someone who was there; otherwise nothing.
+func Decide(scores []PersonScore, around Around) Verdict {
 	if len(scores) == 0 {
 		return Verdict{}
 	}
@@ -117,14 +154,14 @@ func Decide(scores []PersonScore, context map[string]bool) Verdict {
 	if len(scores) > 1 {
 		margin = best.Similarity - scores[1].Similarity
 	}
-	verdict := Verdict{PersonID: best.PersonID, Similarity: best.Similarity, InContext: context[best.PersonID]}
+	verdict := Verdict{PersonID: best.PersonID, Similarity: best.Similarity,
+		InContext: around.Named[best.PersonID], Present: around.Present[best.PersonID]}
 	switch {
-	case best.Similarity >= ConfirmSimilarity && margin >= MinimumMargin && verdict.InContext:
+	case margin < MinimumMargin:
+	case best.Similarity >= ConfirmSimilarity && (verdict.InContext || verdict.Present):
 		verdict.Status = "confirmed"
-	case best.Similarity >= SuggestSimilarity && margin >= MinimumMargin:
+	case best.Similarity >= SuggestSimilarity, best.Similarity >= SuggestSimilarityWhenPresent && verdict.Present:
 		verdict.Status = "suggested"
-	default:
-		verdict.Status = ""
 	}
 	return verdict
 }

@@ -133,7 +133,7 @@ func backgroundWorkProgramSettingDefinitions() []servicesettings.Definition {
 		backgroundWorkSetting(SettingBackgroundWorkMatrixBackupDirectory, text, "The folder the Matrix stack update writes its backups into before it updates (MATRIX_BACKUP_DIR)."),
 		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesPython, text, "The Python interpreter, with the face libraries installed, that runs the face finder."),
 		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesThreads, integer, "How many threads the face finder uses (--threads)."),
-		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesModelChecks, integer, "The most faces photo-match-people asks a model to check each run (-model-check)."),
+		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesModelChecks, integer, "The most photos with undecided people photo-match-people shows a model each run (-model-check)."),
 		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesGuessLimit, integer, "The most face groups photo-guess-face-groups asks a model about each run (-limit)."),
 		backgroundWorkSetting(SettingBackgroundWorkMultichatImportWindow, duration, "How far back each multichat message import reads (-window)."),
 		backgroundWorkSetting(SettingBackgroundWorkMultichatImportServers, list, "The Discord servers whose channels the multichat message import keeps, comma-separated server ids (one -discord-server each)."),
