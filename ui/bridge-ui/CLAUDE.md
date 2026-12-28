@@ -71,6 +71,16 @@ The ones that exist: `bundleDraft.ts`, `hookDraft.ts`, `kanbanBoardSettings.ts`,
 
 The chat sidebar, the session header, `StatusDot` and the shell bar use it; every other page still has the browser's own `title`. When converting one, **replace `title`, never keep both** (two labels show), and give a control with no text of its own an `aria-label`: `title` was its name for a screen reader and `data-tooltip` is not. An `<option>` keeps `title`: the browser draws a select's list, and no element of ours is under the pointer there.
 
+## A control that opens a page is an `AddressedButton`
+
+**A row, tile or button that opens a record or a page is `components/AddressedButton.tsx`, never a `<button>` or a clickable `<div>`**, so a middle click, Ctrl or Cmd click and the browser's link menu open it in a new tab. A plain click runs `onPress` in place; `href` is the address, and null draws a plain `<button>`. dash uses the same component for its own pages.
+
+- **The address comes from one place per kind**: `useSessionAddress` and `useProjectAddress` in `components/chat/`, `usePrincipalAddress`, `chatAddresses.ts` for the chat's own views, and `useThisPageAddress` for a row that opens its record by a query parameter of the page it is on. Never build one in a component.
+- **A control whose plain click does something else** (unfolds a card, turns a tab) but is about something with an address passes `role="button"`; Space then presses it.
+- **A row that holds other controls** cannot be a link itself. Its name is the link, stretched over the row with `::after { position: absolute; inset: 0 }`, and the other controls are raised above it with `z-index`. `.bk-card-link` is the worked example.
+- **Styling**: `:where(a.bc-addressed-button)` gives the link the browser's button defaults at no specificity, so a class written for a button draws the same. A selector keyed on the tag says `:is(button, .bc-addressed-button)`.
+- **In a test**, the control has the role `link`, unless it passes `role="button"`.
+
 ## What a chat runs on, and how it changes
 
 A chat stays one chat when its harness, machine or model changes, and the transcript says so with a line: `Handoff → CC@opus-4.6 on laptop` (the machine only when it changed), `Model → CC@opus-4.6`, and `Forked to CC@opus-4.6` with the fork's chip. The lines are chat-core `system` entries with `runChange`; `transcriptRows.ts` makes each a row of kind `runChange`, or a line inside the reply it falls in, and `RunChangeLine` (`TurnList.tsx`) draws both. Every rule that needs no React is in `src/sessionHandoff.ts`: `runsOnLabel` (a harness's short name and the model's `short_name` in model-store, else its id), `runChangeNotice`, what the picker offers and what its button says. A reply is named after the harness that wrote it (`harnessOfSpans`), never after the one the chat runs on now.
