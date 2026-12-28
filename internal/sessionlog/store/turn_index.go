@@ -512,6 +512,42 @@ func (s *Store) TurnWindow(sessionID string, limitTurns int, beforeEventID int64
 	return turns, more, nil
 }
 
+// ErrNoTurn says a session has no turn where one was asked for.
+var ErrNoTurn = errors.New("no such turn")
+
+// TurnBefore returns the turn just older than one of a session's turns, or ErrNoTurn.
+func (s *Store) TurnBefore(sessionID string, turnSeq int64) (StoredTurn, error) {
+	rows, err := s.reader.Query(
+		`SELECT `+storedTurnColumns+` FROM turns WHERE session_id = $1 AND turn_seq < $2 ORDER BY turn_seq DESC LIMIT 1`,
+		sessionID, turnSeq,
+	)
+	if err != nil {
+		return StoredTurn{}, err
+	}
+	turns, err := scanStoredTurns(rows)
+	if err != nil {
+		return StoredTurn{}, err
+	}
+	if len(turns) == 0 {
+		return StoredTurn{}, ErrNoTurn
+	}
+	return turns[0], nil
+}
+
+// NewestStoredEntryBefore returns the event of the newest stored entry in the turns
+// older than one of a session's turns, or 0 when they hold none.
+func (s *Store) NewestStoredEntryBefore(sessionID string, turnSeq int64) (int64, error) {
+	var eventID int64
+	err := s.reader.QueryRow(
+		`SELECT event_id FROM turn_entries WHERE session_id = $1 AND turn_seq < $2 ORDER BY turn_seq DESC, event_id DESC LIMIT 1`,
+		sessionID, turnSeq,
+	).Scan(&eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return eventID, err
+}
+
 // NewestTurns returns up to `limit` of a session's newest turns, newest first.
 func (s *Store) NewestTurns(sessionID string, limit int) ([]StoredTurn, error) {
 	rows, err := s.reader.Query(

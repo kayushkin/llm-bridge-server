@@ -58,17 +58,28 @@ func TestRecentBundleAsksForPreviews(t *testing.T) {
 		t.Fatalf("seed session: %v", err)
 	}
 	w := httptest.NewRecorder()
-	asInternalService(srv).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/recent-bundle?n=5&turns=30", nil))
+	asInternalService(srv).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/recent-bundle?n=5&turns=30&entries=100", nil))
 	var sawBundle bool
 	for _, uri := range logStore.requests {
 		if strings.HasPrefix(uri, "/api/v1/sessions/bundle?") {
 			sawBundle = true
-			if !strings.Contains(uri, "payload=preview") {
-				t.Fatalf("bundle request without previews: %s", uri)
+			if !strings.Contains(uri, "payload=preview") || !strings.Contains(uri, "entries=100") {
+				t.Fatalf("bundle request without previews or without its bound: %s", uri)
 			}
 		}
 	}
 	if !sawBundle {
 		t.Fatalf("no bundle request reached log-store: %v (status %d %s)", logStore.requests, w.Code, w.Body.String())
+	}
+}
+
+func TestRecentBundleRefusesABoundItCannotRead(t *testing.T) {
+	srv, _ := serverWithLogStore(t, newCaptureLogStore(t, `{}`).URL)
+	for _, query := range []string{"entries=0", "entries=many", "turns=-1"} {
+		w := httptest.NewRecorder()
+		asInternalService(srv).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/recent-bundle?"+query, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", query, w.Code)
+		}
 	}
 }

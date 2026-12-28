@@ -253,6 +253,12 @@ type TurnModel struct {
 	Validator Validator        `json:"validator"`
 	More      bool             `json:"more"`
 
+	// PrecedingEntryEventID is the event of the newest entry older than this page,
+	// present on a reading page with More. A client that already holds older turns
+	// has every entry between them and this page only if it holds that one; without
+	// it a page and a cached copy could sit side by side with turns missing between.
+	PrecedingEntryEventID int64 `json:"precedingEntryEventId,omitempty"`
+
 	// Aggregates carries session cost/context state computed from the events on
 	// this page. Nil (omitted) when no api_spend_total or context-bearing usage
 	// event is present in the window — legacy/no-cost sessions are unaffected.
@@ -473,6 +479,12 @@ type codexItemNotification struct {
 	} `json:"item"`
 }
 
+// carriesCodexMessagePhase says a Codex event is one of the two whose `raw` names a
+// message's phase.
+func carriesCodexMessagePhase(system *msg.SystemEvent) bool {
+	return system != nil && (system.Subtype == "item_started" || system.Subtype == "agent_message_complete")
+}
+
 type codexMessageKey struct {
 	turnID, itemID string
 }
@@ -492,7 +504,7 @@ func (p codexMessagePhases) observe(ev *msg.Event, entry Entry, textDelta bool) 
 			p.firstText[key] = entry.ID
 		}
 	}
-	if ev.System == nil || (ev.System.Subtype != "item_started" && ev.System.Subtype != "agent_message_complete") || len(ev.Raw) == 0 {
+	if !carriesCodexMessagePhase(ev.System) || len(ev.Raw) == 0 {
 		return
 	}
 	var notification codexItemNotification

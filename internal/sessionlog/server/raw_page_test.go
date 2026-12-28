@@ -17,7 +17,7 @@ func TestRawPage_ChoosesTheSameTurnsAsTheReadingPage(t *testing.T) {
 		ingestJSON(t, s, "both", "system", map[string]any{}) // no turn_id: carried into turn
 		ingestJSON(t, s, "both", "result", map[string]any{"turn_id": turn, "result": map[string]any{"text": "a" + turn}})
 	}
-	reading, err := srv.storedTail("both", 2, 0, payloadFull)
+	reading, err := srv.storedTail("both", pageBounds{turns: 2}, payloadFull)
 	if err != nil {
 		t.Fatal(err)
 	}

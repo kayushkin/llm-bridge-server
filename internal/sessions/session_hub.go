@@ -40,7 +40,8 @@ const (
 )
 
 // SessionListEvent is one frame on the global session-list SSE stream.
-// Type is either "upsert" (Session populated) or "delete" (SessionID populated).
+// Type is either "upsert" (Session populated, see listedSession) or "delete"
+// (SessionID populated).
 type SessionListEvent struct {
 	Type      string         `json:"type"`
 	Session   *store.Session `json:"session,omitempty"`
@@ -145,7 +146,16 @@ func (h *SessionHub) OnSessionChanged(bridgeID string) {
 	if err != nil || sess == nil {
 		return
 	}
-	h.PublishOwnedBy(SessionListEvent{Type: "upsert", Session: sess}, sess.PrincipalID)
+	h.PublishOwnedBy(SessionListEvent{Type: "upsert", Session: listedSession(*sess)}, sess.PrincipalID)
+}
+
+// listedSession is a session as the list stream sends it: without Info, which no list
+// shows and GET /sessions/{id} answers. The harness reports it once a turn, and until
+// 2026-12-28 every change of state or spend sent it again to every open page: 19.5 of
+// each frame's 21 KB, four frames a second.
+func listedSession(session store.Session) *store.Session {
+	session.Info = nil
+	return &session
 }
 
 // OnSignalsChanged announces that a session's open questions have moved:

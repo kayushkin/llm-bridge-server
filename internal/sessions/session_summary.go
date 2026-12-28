@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -265,7 +266,11 @@ func (s *Service) serveSessionsValidators(w http.ResponseWriter, r *http.Request
 }
 
 // HandleRecentBundle warms the N most-recent sessions in one round trip:
-// GET /sessions/recent-bundle?n=20&turns=30 → { [id]: { summary, model } }.
+// GET /sessions/recent-bundle?n=20&turns=30&entries=100 → { [id]: { summary, model } }.
+//
+// `entries` bounds each model as it bounds a messages page. A session whose newest
+// prompt alone is longer than that comes with a null model: warming it would cost every
+// page load what only opening it should.
 //
 // bridge-server owns the summaries (bridge.db); the materialized turn models
 // come from log-store. The two are assembled here into one response and
@@ -279,11 +284,10 @@ func (s *Service) HandleRecentBundle(w http.ResponseWriter, r *http.Request) {
 			n = x
 		}
 	}
-	turns := 30
-	if v := r.URL.Query().Get("turns"); v != "" {
-		if x, err := strconv.Atoi(v); err == nil && x > 0 {
-			turns = x
-		}
+	pageBounds, err := pageBoundsFromQuery(r.URL.Query())
+	if err != nil {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_page_bounds", err.Error())
+		return
 	}
 
 	// Unfiltered on purpose: the recent-bundle warms whatever the user is most
@@ -308,7 +312,7 @@ func (s *Service) HandleRecentBundle(w http.ResponseWriter, r *http.Request) {
 	if len(rows) > 0 {
 		scopeRev = rows[0].Cursor
 	}
-	cacheKey := fmt.Sprintf("bundle|rev=%s|n=%d|turns=%d|count=%d|owned_by_principal_id=%s", scopeRev, n, turns, len(rows), ownedByPrincipalID)
+	cacheKey := fmt.Sprintf("bundle|rev=%s|n=%d|%s|count=%d|owned_by_principal_id=%s", scopeRev, n, pageBounds.Encode(), len(rows), ownedByPrincipalID)
 	if body, ok := s.ResponseCache.Get(cacheKey); ok {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(body)
@@ -347,7 +351,7 @@ func (s *Service) HandleRecentBundle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch materialized tails from log-store, decoding the response streaming.
-	models, err := s.fetchBundleModels(r.Context(), ids, turns)
+	models, err := s.fetchBundleModels(r.Context(), ids, pageBounds)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("log-store bundle: %v", err), http.StatusBadGateway)
 		return
@@ -371,24 +375,41 @@ func (s *Service) HandleRecentBundle(w http.ResponseWriter, r *http.Request) {
 	w.Write(body)
 }
 
+// pageBoundsFromQuery reads what bounds each of a bundle's pages, `turns` and
+// `entries`, in the form the session log takes them.
+func pageBoundsFromQuery(query url.Values) (url.Values, error) {
+	bounds := url.Values{"turns": {"30"}}
+	for _, name := range []string{"turns", "entries"} {
+		value := query.Get(name)
+		if value == "" {
+			continue
+		}
+		if n, err := strconv.Atoi(value); err != nil || n <= 0 {
+			return nil, fmt.Errorf("%s must be a positive integer, got %q", name, value)
+		}
+		bounds.Set(name, value)
+	}
+	return bounds, nil
+}
+
 // fetchBundleModels calls log-store's bundle endpoint and returns each session's
 // raw TurnModel JSON, decoded streaming from the response body (no full-body
 // buffer + re-marshal). A missing id maps to a null model.
-func (s *Service) fetchBundleModels(ctx context.Context, ids []string, turns int) (map[string]json.RawMessage, error) {
+func (s *Service) fetchBundleModels(ctx context.Context, ids []string, pageBounds url.Values) (map[string]json.RawMessage, error) {
 	// The ids here come off the store, not off the inbound request — but that
 	// is not a reason to concatenate them. HandleCreateSession honors a
 	// caller-minted `session_id` without constraining its characters, so an id
 	// carrying `&` is STORED and then rides every later recent-bundle call,
 	// including bundles covering sessions the caller has nothing to do with.
 	q := url.Values{
-		"ids":   {strings.Join(ids, ",")},
-		"turns": {strconv.Itoa(turns)},
+		"ids": {strings.Join(ids, ",")},
 		// The bundle is chat-core's cold-boot page, read exactly like /messages is:
 		// tool payloads as 2 KB previews, a full entry one request away. Without it
 		// the 20-session bundle carried every tool output whole — 4.1 MB measured
 		// 2026-09-16 — while the same sessions' /messages pages did not.
 		"payload": {"preview"},
 	}
+	maps.Copy(q, pageBounds)
 	target := logStoreBaseURL + "/api/v1/sessions/bundle?" + q.Encode()
 	resp, err := s.getFromLogStore(ctx, target)
 	if err != nil {

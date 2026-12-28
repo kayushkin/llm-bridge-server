@@ -69,9 +69,11 @@ Two paths decide; the uniqueness makes them safe together:
   service. Each `upsert` updates its copy and the worker checks every active
   rule against that session within moments.
 - **The sweep**, every `RULE_STORE_SWEEP_INTERVAL` (1m): rules with an
-  `updated_before` condition, against every session in the states their
-  `field_in state` condition names (all sessions if none). Rules without a time
-  condition are not swept.
+  `updated_before` condition, against every session they could still match.
+  One query per rule picks those: the sessions its `field_in` and
+  `field_not_in` conditions allow and that this revision has not decided about
+  in their present state episode. Evaluation then decides each one. Rules
+  without a time condition are not swept.
 
 Frames other than `hello`, `upsert` and `delete` change no session row: `signal` (a session's questions or notifications changed) is ignored, and a type rule-store has never seen is skipped and counted under `reactor.unknown_frames` in `/health` — never a reason to drop the feed, which would reconnect into the same frame and loop.
 

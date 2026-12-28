@@ -211,24 +211,29 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := 30
+	bounds := pageBounds{turns: defaultPageTurns}
 	if limitStr != "" {
 		if n, err := strconv.Atoi(limitStr); err == nil && n > 0 {
-			limit = n
+			bounds.turns = n
 		}
 	}
-	var before int64
 	if beforeStr != "" {
 		if n, err := strconv.ParseInt(beforeStr, 10, 64); err == nil && n > 0 {
-			before = n
+			bounds.before = n
 		}
 	}
+	maximumEntries, err := parseMaximumEntries(q)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	bounds.maximumEntries = maximumEntries
 	mode, err := parsePayloadMode(q.Get("payload"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	model, err := s.storedTail(id, limit, before, mode)
+	model, err := s.storedTail(id, bounds, mode)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -378,17 +383,27 @@ func (s *Server) handleValidators(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleBundle returns a materialized tail TurnModel for each requested session
-// in one response: GET /api/v1/sessions/bundle?ids=a,b,c&turns=30 →
+// in one response: GET /api/v1/sessions/bundle?ids=a,b,c&turns=30&entries=100 →
 // { [id]: TurnModel }. llm-bridge-server assembles the summary+model recent
 // bundle on top of this.
+//
+// With `entries`, a session whose newest prompt alone is longer than that has no
+// model in the answer. The bundle warms pages before anyone asks for them, so one
+// long session must not make every page load wait: opening it fetches its own page.
 func (s *Server) handleBundle(w http.ResponseWriter, r *http.Request) {
 	ids := splitIDs(r.URL.Query().Get("ids"))
-	turns := 30
+	bounds := pageBounds{turns: defaultPageTurns}
 	if t := r.URL.Query().Get("turns"); t != "" {
 		if n, err := strconv.Atoi(t); err == nil && n > 0 {
-			turns = n
+			bounds.turns = n
 		}
 	}
+	maximumEntries, err := parseMaximumEntries(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	bounds.maximumEntries = maximumEntries
 	mode, err := parsePayloadMode(r.URL.Query().Get("payload"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -396,11 +411,15 @@ func (s *Server) handleBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make(map[string]TurnModel, len(ids))
 	for _, id := range ids {
-		// Projected for the same reason `/messages` is, and it matters more here: the
-		// bundle is the COLD-BOOT payload and it multiplies by the session count.
-		// Measured 2026-08-25, `recent-bundle?n=20&turns=30` was 29.1 MB in a single
-		// response before this.
-		model, err := s.storedTail(id, turns, 0, mode)
+		page, err := s.choosePage(id, bounds)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if maximumEntries > 0 && page.entries > maximumEntries {
+			continue
+		}
+		model, err := s.readPage(page, mode)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

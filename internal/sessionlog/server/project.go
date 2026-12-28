@@ -41,6 +41,8 @@ type SourceGroups map[string][]string
 // duplicate entries dropped, `turn.entryIds` pruned to match, and a `sourceGroups`
 // index carrying what the dropped entries were needed for.
 //
+// OTel tool results that say nothing (isEmptyOTelToolResult) are dropped too.
+//
 // The input is not mutated: `Entries` and `Turns` are rebuilt. Callers hand this a
 // freshly materialized model, but a projection that quietly edited its argument would
 // be a trap for the next caller that does not.
@@ -61,7 +63,7 @@ func projectForReading(m TurnModel) TurnModel {
 
 	kept := make(map[string]Entry, len(m.Entries))
 	for id, e := range m.Entries {
-		if e.Duplicate {
+		if e.Duplicate || isEmptyOTelToolResult(e) {
 			continue
 		}
 		e.Raw = nil
@@ -93,6 +95,14 @@ func projectForReading(m TurnModel) TurnModel {
 		m.SourceGroups = groups
 	}
 	return m
+}
+
+// isEmptyOTelToolResult reports the OTel notice that some tool finished: no tool id
+// and no output, so nothing can pair it with its call and no view has anything to
+// draw. The harness's own result carries both. On 2026-12-28 these were 26,223 of
+// the 69,000 entries of twenty busy sessions' pages.
+func isEmptyOTelToolResult(e Entry) bool {
+	return e.Source == sourceOTel && e.Kind == "tool_result" && e.ToolID == "" && string(e.ToolResult) == `""`
 }
 
 func containsString(haystack []string, needle string) bool {

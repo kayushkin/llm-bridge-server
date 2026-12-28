@@ -21,7 +21,7 @@ import (
 //     is what makes a rule fire seconds after a session changes instead of on
 //     the next 5-minute tick.
 //   - The sweep. Every sweep_interval, rules with an updated_before condition
-//     are checked against every session in the states they name, because no
+//     are checked against every session they could still match, because no
 //     frame arrives when a session merely gets older. Rules without a time
 //     condition are not swept: nothing about them changes between frames,
 //     except kanban-store's side, which sends no feed yet (see CONTRACT.md).
@@ -324,7 +324,7 @@ func (r *Reactor) Seed(ctx context.Context) error {
 	return nil
 }
 
-// Sweep checks active rules against every session in the states they name.
+// Sweep checks active rules against every session they could still match.
 // The caller holds r.sweeping. With onlyTimeRules it checks only rules that have an updated_before
 // condition, which are the only ones time alone can change.
 func (r *Reactor) Sweep(ctx context.Context, onlyTimeRules bool) error {
@@ -342,7 +342,7 @@ func (r *Reactor) Sweep(ctx context.Context, onlyTimeRules bool) error {
 			continue
 		}
 		rulesChecked++
-		subjects, err := r.store.SubjectsInStates(SubjectTypeSession, statesNamedBy(rule.Revision.Definition))
+		subjects, err := r.store.UndecidedSubjects(SubjectTypeSession, rule.Revision)
 		if err != nil {
 			return err
 		}
@@ -362,7 +362,7 @@ func (r *Reactor) Sweep(ctx context.Context, onlyTimeRules bool) error {
 	if !onlyTimeRules {
 		what = "every rule"
 	}
-	r.activity.add(Activity{Kind: ActivitySweep, Message: fmt.Sprintf("swept %s: %d rules against %d sessions in %s, %d new runs",
+	r.activity.add(Activity{Kind: ActivitySweep, Message: fmt.Sprintf("swept %s: %d rules against %d undecided sessions in %s, %d new runs",
 		what, rulesChecked, sessionsChecked, r.clock().Sub(started).Round(time.Millisecond), newRuns)})
 	return nil
 }
@@ -388,7 +388,7 @@ func (r *Reactor) CheckRuleInBackground(ctx context.Context, ruleID string) {
 			if rule.Rule.ID != ruleID {
 				continue
 			}
-			subjects, err := r.store.SubjectsInStates(SubjectTypeSession, statesNamedBy(rule.Revision.Definition))
+			subjects, err := r.store.UndecidedSubjects(SubjectTypeSession, rule.Revision)
 			if err != nil {
 				r.fail(fmt.Errorf("check newly activated rule %s: %w", ruleID, err))
 				return
@@ -399,7 +399,7 @@ func (r *Reactor) CheckRuleInBackground(ctx context.Context, ruleID string) {
 				}
 				r.decide(ctx, rule, subject, CauseSweep)
 			}
-			log.Printf("checked newly activated rule %s against %d sessions", ruleID, len(subjects))
+			log.Printf("checked newly activated rule %s against %d undecided sessions", ruleID, len(subjects))
 		}
 	}()
 }

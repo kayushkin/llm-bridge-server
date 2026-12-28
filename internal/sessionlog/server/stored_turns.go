@@ -32,7 +32,7 @@ import (
 // ⚠️ BUMP IT whenever turnmodel.go, project.go, dedup.go or this file changes what a built
 // turn contains. TestMaterializerVersionTracksTheRules fails until you do: it
 // fingerprints those files and compares against materializerRulesFingerprint.
-const materializerVersion = 10
+const materializerVersion = 11
 
 // toolPayloadPreviewBytes is the most of any one tool string a preview page carries.
 const toolPayloadPreviewBytes = 2048
@@ -57,62 +57,6 @@ func parsePayloadMode(raw string) (payloadMode, error) {
 		return payloadPreview, nil
 	}
 	return 0, fmt.Errorf("payload must be full or preview, got %q", raw)
-}
-
-// storedTail returns the projected page of a session's newest turns — or of the
-// turns older than the one holding `before` — read from stored turns, building any
-// that are missing or stale first.
-func (s *Server) storedTail(sessionID string, limit int, before int64, mode payloadMode) (TurnModel, error) {
-	if err := s.store.BuildTurnIndex(sessionID); err != nil {
-		return TurnModel{}, fmt.Errorf("index turns of %s: %w", sessionID, err)
-	}
-	window, more, err := s.store.TurnWindow(sessionID, limit, before)
-	if err != nil {
-		return TurnModel{}, fmt.Errorf("choose turns of %s: %w", sessionID, err)
-	}
-
-	model := TurnModel{SessionID: sessionID, Turns: []Turn{}, Entries: map[string]Entry{}, More: more}
-	if len(window) > 0 {
-		pairing, err := s.sessionPairing(sessionID)
-		if err != nil {
-			return TurnModel{}, err
-		}
-		for i, turn := range window {
-			if !turn.NeedsMaterializing(materializerVersion, pairing.fingerprint(turn.Seq)) {
-				continue
-			}
-			built, err := s.materializeStoredTurn(sessionID, turn, pairing)
-			if err != nil {
-				return TurnModel{}, err
-			}
-			window[i].TurnJSON = built.TurnJSON
-			window[i].SourceGroupsJSON = built.SourceGroupsJSON
-			window[i].AggregateSourcesJSON = built.AggregateSourcesJSON
-		}
-
-		stored, err := s.store.StoredEntries(sessionID, window[0].Seq, window[len(window)-1].Seq)
-		if err != nil {
-			return TurnModel{}, fmt.Errorf("read stored entries of %s: %w", sessionID, err)
-		}
-		if err := assembleStoredPage(&model, window, stored); err != nil {
-			return TurnModel{}, fmt.Errorf("assemble page of %s: %w", sessionID, err)
-		}
-		switch mode {
-		case payloadFull:
-			if err := s.expandToolPayloads(sessionID, model.Entries); err != nil {
-				return TurnModel{}, err
-			}
-		case payloadPreview:
-			// The stored entries already are previews.
-		}
-	}
-
-	validators, err := s.store.Validators([]string{sessionID})
-	if err != nil {
-		return TurnModel{}, fmt.Errorf("validator for %s: %w", sessionID, err)
-	}
-	model.Validator = toWireValidator(validators[sessionID])
-	return model, nil
 }
 
 // assembleStoredPage turns stored turn and entry rows into a projected TurnModel.

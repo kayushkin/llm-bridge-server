@@ -1174,10 +1174,18 @@ func (s *Service) overBudgetSendAnswer(bridgeID string) (sessionanswer.Answer, b
 	return sessionanswer.JSON(http.StatusPaymentRequired, overBudgetRefusalBody(spendUSD, maxBudgetUSD)), true
 }
 
+// HandleSessionEvents is a session's event stream: what the reader missed, then each
+// event as it happens. With payload=preview the events come as a chat draws them
+// (sessionlogserver.PreviewEvent).
 func (s *Service) HandleSessionEvents(w http.ResponseWriter, r *http.Request) {
 	bridgeID := r.PathValue("id")
 	if _, err := s.Store.GetSession(bridgeID); err != nil {
 		httpjson.WriteSessionReadError(w, bridgeID, err)
+		return
+	}
+	previews, err := streamsPreviews(r)
+	if err != nil {
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_payload", err.Error())
 		return
 	}
 
@@ -1216,43 +1224,19 @@ func (s *Service) HandleSessionEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lastEventID := r.Header.Get("Last-Event-ID")
 	var lastRowID int
-	if lastEventID != "" {
+	if lastEventID := r.Header.Get("Last-Event-ID"); lastEventID != "" {
 		fmt.Sscanf(lastEventID, "%d", &lastRowID)
 	}
-
-	// A cursor numbered by the store the session log replaced names no
-	// event here, so the stream starts as a new connection does, with the
-	// current turn.
-	if s.Harness.SessionEvents().StreamCursorFromEarlierNumbering(int64(lastRowID)) {
-		lastRowID = 0
+	stored, err := s.storedEventsToReplay(bridgeID, lastRowID)
+	if err != nil {
+		// Nothing is sent yet, so the reader sees the failure and connects again.
+		s.Harness.Unsubscribe(bridgeID, events)
+		http.Error(w, "read stored events: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
-
-	replayedIDs := make(map[int]bool)
-	if lastRowID > 0 {
-		if stored, err := s.Harness.SessionEvents().ListEventsSinceID(bridgeID, lastRowID); err == nil {
-			for _, ev := range stored {
-				var parsed msg.Event
-				if json.Unmarshal(ev.Data, &parsed) == nil {
-					fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.RowID, parsed.Type, ev.Data)
-					replayedIDs[ev.RowID] = true
-				}
-			}
-			flusher.Flush()
-		}
-	} else {
-		if stored, err := s.Harness.SessionEvents().ListCurrentTurnEventsWithIDs(bridgeID); err == nil && len(stored) > 0 {
-			for _, ev := range stored {
-				var parsed msg.Event
-				if json.Unmarshal(ev.Data, &parsed) == nil {
-					fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.RowID, parsed.Type, ev.Data)
-					replayedIDs[ev.RowID] = true
-				}
-			}
-			flusher.Flush()
-		}
-	}
+	stream := &sessionEventStream{response: w, flusher: flusher, sessionID: bridgeID, previews: previews, replayed: map[int64]bool{}}
+	stream.replay(stored)
 
 	keepalive := time.NewTicker(serversentevents.SseKeepaliveInterval)
 	defer keepalive.Stop()
@@ -1285,13 +1269,7 @@ func (s *Service) HandleSessionEvents(w http.ResponseWriter, r *http.Request) {
 				flusher.Flush()
 				return
 			}
-			if replayedIDs[int(stored.RowID)] {
-				delete(replayedIDs, int(stored.RowID))
-				continue
-			}
-			data, _ := json.Marshal(stored.Event)
-			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", stored.RowID, stored.Event.Type, data)
-			flusher.Flush()
+			stream.sendLive(stored)
 		}
 	}
 }

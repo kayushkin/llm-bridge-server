@@ -126,7 +126,7 @@ func TestStoredTail_FullPayloadMatchesBuildingFromEvents(t *testing.T) {
 	want := projectForReading(fromEvents)
 
 	for pass := 0; pass < 2; pass++ { // first read builds the turns, second reads them back
-		got, err := srv.storedTail("conv", 30, 0, payloadFull)
+		got, err := srv.storedTail("conv", pageBounds{turns: 30}, payloadFull)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +140,7 @@ func TestStoredTail_PreviewShortensToolPayloadsAndEntryRouteExpandsThem(t *testi
 	srv, s := newTestServer(t)
 	bigID := seedConversation(t, s, "conv")
 
-	page, err := srv.storedTail("conv", 30, 0, payloadPreview)
+	page, err := srv.storedTail("conv", pageBounds{turns: 30}, payloadPreview)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,12 +196,12 @@ func TestStoredTail_PairsAnEchoThatLandedInAnotherTurn(t *testing.T) {
 	srv, s := newTestServer(t)
 	prompt := ingestJSON(t, s, "echo", "user_message", map[string]any{"turn_id": "t1", "result": map[string]any{"text": "fix it"}})
 	ingestJSON(t, s, "echo", "result", map[string]any{"turn_id": "t1", "result": map[string]any{"text": "fixed"}})
-	if _, err := srv.storedTail("echo", 30, 0, payloadFull); err != nil { // builds t1 with no twin yet
+	if _, err := srv.storedTail("echo", pageBounds{turns: 30}, payloadFull); err != nil { // builds t1 with no twin yet
 		t.Fatal(err)
 	}
 	echo := ingestJSON(t, s, "echo", "user_message", map[string]any{"turn_id": "echo-turn", "result": map[string]any{"text": "fix it"}, "extensions": map[string]any{"source": "otel"}})
 
-	page, err := srv.storedTail("echo", 30, 0, payloadFull)
+	page, err := srv.storedTail("echo", pageBounds{turns: 30}, payloadFull)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,11 +229,11 @@ func TestStoredTail_PairsAnEchoThatLandedInAnotherTurn(t *testing.T) {
 func TestStoredTail_RebuildsATurnThatGrew(t *testing.T) {
 	srv, s := newTestServer(t)
 	ingestJSON(t, s, "live", "user_message", map[string]any{"turn_id": "t", "result": map[string]any{"text": "go"}})
-	if _, err := srv.storedTail("live", 30, 0, payloadFull); err != nil {
+	if _, err := srv.storedTail("live", pageBounds{turns: 30}, payloadFull); err != nil {
 		t.Fatal(err)
 	}
 	ingestJSON(t, s, "live", "result", map[string]any{"turn_id": "t", "result": map[string]any{"text": "done"}})
-	page, err := srv.storedTail("live", 30, 0, payloadFull)
+	page, err := srv.storedTail("live", pageBounds{turns: 30}, payloadFull)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,8 +273,8 @@ func TestTurnMaterializer_BuildsTurnsWhenTheyEnd(t *testing.T) {
 // turn holds, bump materializerVersion in stored_turns.go so every stored turn is
 // rebuilt on its next read. Either way, then update both constants below.
 const (
-	fingerprintedMaterializerVersion = 10
-	materializerRulesFingerprint     = "4dcedccdecb65c8517b293c8a386797ffcd46783ce8cc0a2019fdce667ec1295"
+	fingerprintedMaterializerVersion = 11
+	materializerRulesFingerprint     = "7dde3bf77606dd75ff7df19684244d245da705155b080d294389d8f57f65e9f6"
 )
 
 func TestMaterializerVersionTracksTheRules(t *testing.T) {
@@ -310,7 +310,7 @@ func TestStoredTail_TotalUSDIsTheSessionCostEstimate(t *testing.T) {
 	ingestJSON(t, s, "costed", "session_cost", map[string]any{"turn_id": "t", "session_cost": map[string]any{"total_usd": 1.25, "api_spend_usd": 1.00, "turn_result_usd": 1.25}})
 	ingestJSON(t, s, "costed", "result", map[string]any{"turn_id": "t", "result": map[string]any{"text": "done"}})
 
-	page, err := srv.storedTail("costed", 30, 0, payloadPreview)
+	page, err := srv.storedTail("costed", pageBounds{turns: 30}, payloadPreview)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestStoredTail_TotalUSDIsTheSessionCostEstimate(t *testing.T) {
 
 	ingestJSON(t, s, "legacy", "user_message", map[string]any{"turn_id": "t", "result": map[string]any{"text": "go"}})
 	ingestJSON(t, s, "legacy", "api_spend_total", map[string]any{"turn_id": "t", "api_spend_total": map[string]any{"total_usd": 2.00}})
-	legacy, err := srv.storedTail("legacy", 30, 0, payloadPreview)
+	legacy, err := srv.storedTail("legacy", pageBounds{turns: 30}, payloadPreview)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestStoredTail_TotalUSDIsTheSessionCostEstimate(t *testing.T) {
 	ingestJSON(t, s, "acu-billed", "user_message", map[string]any{"turn_id": "t", "result": map[string]any{"text": "go"}})
 	ingestJSON(t, s, "acu-billed", "session_cost", map[string]any{"turn_id": "t", "session_cost": map[string]any{"total_acu": 0.445}})
 	ingestJSON(t, s, "acu-billed", "result", map[string]any{"turn_id": "t", "result": map[string]any{"text": "done"}})
-	acuPage, err := srv.storedTail("acu-billed", 30, 0, payloadPreview)
+	acuPage, err := srv.storedTail("acu-billed", pageBounds{turns: 30}, payloadPreview)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestStoredTail_CarriesTheAutoCompactThreshold(t *testing.T) {
 	}}})
 
 	for pass := 0; pass < 2; pass++ { // first read builds the turn, second reads it back
-		page, err := srv.storedTail("compacting", 30, 0, payloadPreview)
+		page, err := srv.storedTail("compacting", pageBounds{turns: 30}, payloadPreview)
 		if err != nil {
 			t.Fatal(err)
 		}
