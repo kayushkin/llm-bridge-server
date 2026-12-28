@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge/msg"
@@ -75,41 +76,48 @@ func (s *Store) GetSessionFile(sessionID, fileID string) (SessionFile, error) {
 const sessionFileColumns = `file_id, session_id, filename, media_type, size_bytes, shared_by, path, source_path, generation,
 	COALESCE(width_pixels, 0), COALESCE(height_pixels, 0), created_at`
 
-// PictureSize is how large a picture is as a browser draws it.
-type PictureSize struct {
+// IsPictureOrVideo says whether a browser draws a file of this type at a size
+// of its own, which the server reads from the file.
+func IsPictureOrVideo(mediaType string) bool {
+	return strings.HasPrefix(mediaType, "image/") || strings.HasPrefix(mediaType, "video/")
+}
+
+// MediaSize is how large a picture or a video is as a browser draws it.
+type MediaSize struct {
 	WidthPixels, HeightPixels int
 }
 
-// PictureSizesOfSessionFiles answers the size of each named file whose size
-// is known. A file that is no picture, or was never measured, is left out.
-func (s *Store) PictureSizesOfSessionFiles(fileIDs []string) (map[string]PictureSize, error) {
+// MediaSizesOfSessionFiles answers the size of each named file whose size
+// is known. A file that is neither a picture nor a video, or was never
+// measured, is left out.
+func (s *Store) MediaSizesOfSessionFiles(fileIDs []string) (map[string]MediaSize, error) {
 	rows, err := s.db.Query(
 		`SELECT file_id, width_pixels, height_pixels FROM session_files
 		 WHERE file_id = ANY($1) AND width_pixels > 0 AND height_pixels > 0`, fileIDs)
 	if err != nil {
-		return nil, fmt.Errorf("read picture sizes: %w", err)
+		return nil, fmt.Errorf("read media sizes: %w", err)
 	}
 	defer rows.Close()
-	sizes := map[string]PictureSize{}
+	sizes := map[string]MediaSize{}
 	for rows.Next() {
 		var fileID string
-		var size PictureSize
+		var size MediaSize
 		if err := rows.Scan(&fileID, &size.WidthPixels, &size.HeightPixels); err != nil {
-			return nil, fmt.Errorf("read picture sizes: %w", err)
+			return nil, fmt.Errorf("read media sizes: %w", err)
 		}
 		sizes[fileID] = size
 	}
 	return sizes, rows.Err()
 }
 
-// SessionPicturesNotMeasured lists the pictures nobody has read the size of,
+// SessionMediaNotMeasured lists the pictures and videos nobody has read the size of,
 // the newest first: those shared before the server kept it.
-func (s *Store) SessionPicturesNotMeasured() ([]SessionFile, error) {
+func (s *Store) SessionMediaNotMeasured() ([]SessionFile, error) {
 	rows, err := s.db.Query(
 		`SELECT ` + sessionFileColumns + ` FROM session_files
-		 WHERE width_pixels IS NULL AND media_type LIKE 'image/%' ORDER BY created_at DESC`)
+		 WHERE width_pixels IS NULL AND (media_type LIKE 'image/%' OR media_type LIKE 'video/%') ORDER BY created_at DESC`)
 	if err != nil {
-		return nil, fmt.Errorf("list pictures not measured: %w", err)
+		return nil, fmt.Errorf("list pictures and videos not measured: %w", err)
 	}
 	defer rows.Close()
 	files := []SessionFile{}
@@ -123,13 +131,13 @@ func (s *Store) SessionPicturesNotMeasured() ([]SessionFile, error) {
 	return files, rows.Err()
 }
 
-// SetSessionFilePictureSize records the size read from a file, or a zero size
+// SetSessionFileMediaSize records the size read from a file, or a zero size
 // for one that cannot be told, which keeps it from being read again.
-func (s *Store) SetSessionFilePictureSize(fileID string, size PictureSize) error {
+func (s *Store) SetSessionFileMediaSize(fileID string, size MediaSize) error {
 	if _, err := s.db.Exec(
 		`UPDATE session_files SET width_pixels = $2, height_pixels = $3 WHERE file_id = $1`,
 		fileID, size.WidthPixels, size.HeightPixels); err != nil {
-		return fmt.Errorf("record the picture size of %s: %w", fileID, err)
+		return fmt.Errorf("record the size of %s: %w", fileID, err)
 	}
 	return nil
 }

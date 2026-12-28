@@ -2,39 +2,38 @@ package server
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 )
 
-// PictureSizesReader answers the size of each named session file whose size is
+// MediaSizesReader answers the size of each named session file whose size is
 // known, leaving out the rest.
-type PictureSizesReader func(fileIDs []string) (map[string]store.PictureSize, error)
+type MediaSizesReader func(fileIDs []string) (map[string]store.MediaSize, error)
 
-// SetPictureSizes names where the size of a shared picture is read. An event
+// SetMediaSizes names where the size of a shared picture or video is read. An event
 // written before the server kept it holds none, and events are never changed,
 // so a page adds it as it is read. main calls it once, before anything is
-// served; without it such a picture goes out without its size.
-func (s *Server) SetPictureSizes(read PictureSizesReader) { s.pictureSizes = read }
+// served; without it such a file goes out without its size.
+func (s *Server) SetMediaSizes(read MediaSizesReader) { s.mediaSizes = read }
 
-// addPictureSizes gives every shared picture among entries that says no size
+// addMediaSizes gives every shared picture and video among entries that says no size
 // the one the server has since read from the file.
-func (s *Server) addPictureSizes(entries map[string]Entry) error {
-	if s.pictureSizes == nil {
+func (s *Server) addMediaSizes(entries map[string]Entry) error {
+	if s.mediaSizes == nil {
 		return nil
 	}
 	var fileIDs []string
 	for _, entry := range entries {
-		if file := entry.SessionFile; file != nil && file.WidthPixels == 0 && strings.HasPrefix(file.MediaType, "image/") {
+		if file := entry.SessionFile; file != nil && file.WidthPixels == 0 && store.IsPictureOrVideo(file.MediaType) {
 			fileIDs = append(fileIDs, file.FileID)
 		}
 	}
 	if len(fileIDs) == 0 {
 		return nil
 	}
-	sizes, err := s.pictureSizes(fileIDs)
+	sizes, err := s.mediaSizes(fileIDs)
 	if err != nil {
-		return fmt.Errorf("sizes of the shared pictures: %w", err)
+		return fmt.Errorf("sizes of the shared pictures and videos: %w", err)
 	}
 	for id, entry := range entries {
 		if entry.SessionFile == nil {

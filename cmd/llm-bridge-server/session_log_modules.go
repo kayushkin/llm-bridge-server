@@ -62,7 +62,7 @@ func enableSessionLog(ctx context.Context, cfg *config.Config, srv *server.Serve
 		return nil, err
 	}
 	logServer := sessionlogserver.New(sessionLogStore)
-	logServer.SetPictureSizes(bridge.PictureSizesOfSessionFiles)
+	logServer.SetMediaSizes(bridge.MediaSizesOfSessionFiles)
 	srv.EnableSessionLog(logServer, logServer)
 	log.Printf("postgres: log-store open, served at /session-log/ and as the session event log")
 	singleCopy, err := sessionlog.OpenSingleCopy(ctx, bridge, logServer)
@@ -106,8 +106,8 @@ func startSessionLogPasses(settings *servicesettings.Registry, srv *server.Serve
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		if err := srv.MeasureStoredSessionPictures(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("[session-files] ERROR: reading the size of stored pictures STOPPED: %v", err)
+		if err := srv.MeasureStoredSessionMedia(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("[session-files] ERROR: reading the size of stored pictures and videos STOPPED: %v", err)
 		}
 	}()
 	finished := make(chan struct{})

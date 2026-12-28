@@ -197,11 +197,11 @@ func (s *Service) ShareFileIntoSession(session *store.Session, content io.Reader
 		return failed(http.StatusInternalServerError, "session_files_directory", err.Error())
 	}
 
-	var picture store.PictureSize
-	if isPicture(stored.ContentType) {
-		// The picture is shared whether or not its size can be told; without one
-		// the page guesses its place.
-		if picture, err = pictureSizeAt(agentPath); err != nil {
+	var size store.MediaSize
+	if store.IsPictureOrVideo(stored.ContentType) {
+		// The file is shared whether or not its size can be told; without one the
+		// page guesses its place.
+		if size, err = mediaSizeAt(agentPath, stored.ContentType); err != nil {
 			log.Printf("[session-files] %s (%s): %v", stored.ID, stored.ContentType, err)
 		}
 	}
@@ -216,8 +216,8 @@ func (s *Service) ShareFileIntoSession(session *store.Session, content io.Reader
 		Path:         agentPath,
 		SourcePath:   origin.SourcePath,
 		Generation:   origin.Generation,
-		WidthPixels:  picture.WidthPixels,
-		HeightPixels: picture.HeightPixels,
+		WidthPixels:  size.WidthPixels,
+		HeightPixels: size.HeightPixels,
 		CreatedAt:    time.Now().UTC(),
 	}
 	if err := s.Store.InsertSessionFile(record); err != nil {

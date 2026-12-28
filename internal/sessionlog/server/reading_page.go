@@ -200,7 +200,7 @@ func (s *Server) readPage(page chosenPage, mode payloadMode) (TurnModel, error) 
 				return TurnModel{}, err
 			}
 		}
-		if err := s.addPictureSizes(model.Entries); err != nil {
+		if err := s.addMediaSizes(model.Entries); err != nil {
 			return TurnModel{}, fmt.Errorf("page of %s: %w", page.sessionID, err)
 		}
 	}
