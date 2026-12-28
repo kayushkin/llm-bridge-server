@@ -615,7 +615,7 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 	if err != nil {
 		return report, err
 	}
-	personMessageCounts, err := filer.Store.PersonMessageCounts()
+	personMessageCounts, err := filer.Store.PersonMessageCounts(ctx, time.Time{}, time.Time{})
 	if err != nil {
 		return report, err
 	}

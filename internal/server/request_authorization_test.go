@@ -641,7 +641,7 @@ func TestGatedServerRefusesAnonymousOperatorAndUnclassifiedRequests(t *testing.T
 			t.Errorf("principal %s %s = %d %s, want 403 operator route", route.method, route.path, response.Code, response.Body.String())
 		}
 	}
-	for _, path := range []string{"/sessions/search", "/sessions/aggregates"} {
+	for _, path := range []string{"/sessions/deep-search", "/sessions/aggregates"} {
 		if response := gated.requestAs(t, cookie, "GET", path, nil); response.Code != http.StatusForbidden {
 			t.Errorf("principal GET %s = %d, want 403", path, response.Code)
 		}

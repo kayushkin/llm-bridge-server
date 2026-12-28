@@ -32,7 +32,7 @@ func New(s *store.Store) *Server {
 	srv := &Server{store: s, mux: http.NewServeMux()}
 	srv.materializer = newTurnMaterializer(srv)
 	srv.mux.HandleFunc("POST /api/v1/events", srv.handleIngestEvent)
-	srv.mux.HandleFunc("GET /api/v1/sessions/search", srv.handleSearch)
+	srv.mux.HandleFunc("GET /api/v1/sessions/deep-search", srv.handleDeepSearch)
 	srv.mux.HandleFunc("GET /api/v1/sessions/aggregates", srv.handleAggregates)
 	srv.mux.HandleFunc("GET /api/v1/sessions/{id}/messages", srv.handleMessages)
 	// The unprojected model, for the Raw pane and for audit. Its own route rather
@@ -508,49 +508,51 @@ func parseTypes(r *http.Request) []string {
 	return out
 }
 
-// handleSearch returns session IDs whose events contain the query substring.
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	if q == "" {
-		writeJSON(w, []store.SearchHit{})
+const (
+	defaultDeepSearchTimeLimit = 20 * time.Second
+	maximumDeepSearchTimeLimit = 2 * time.Minute
+)
+
+// handleDeepSearch answers which sessions' events hold q, read newest first
+// until time_limit_seconds (20 when not given, 120 at most) runs out.
+func (s *Server) handleDeepSearch(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	search := store.DeepSearch{Text: query.Get("q"), Limit: 100, TimeLimit: defaultDeepSearchTimeLimit}
+	if search.Text == "" {
+		http.Error(w, `{"error":"q is required"}`, http.StatusBadRequest)
 		return
 	}
-	limit := 100
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 {
-			limit = n
+	for parameter, set := range map[string]func(int){
+		"limit":              func(value int) { search.Limit = value },
+		"time_limit_seconds": func(value int) { search.TimeLimit = min(time.Duration(value)*time.Second, maximumDeepSearchTimeLimit) },
+	} {
+		if written := query.Get(parameter); written != "" {
+			value, err := strconv.Atoi(written)
+			if err != nil || value < 1 {
+				http.Error(w, `{"error":"`+parameter+` must be a positive whole number"}`, http.StatusBadRequest)
+				return
+			}
+			set(value)
 		}
 	}
-	// Optional RFC3339 window. A malformed bound is a 400, never a silently
-	// unbounded scan: the caller asked for a window precisely because the
-	// unbounded scan takes ~50s on this host, and handing them that scan in
-	// place of an error would look like a hang.
-	var since, until time.Time
-	if v := r.URL.Query().Get("since"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			http.Error(w, `{"error":"since must be RFC3339"}`, http.StatusBadRequest)
-			return
+	// A malformed bound is a 400, never a search of everything: the caller
+	// asked for a window because everything takes minutes.
+	for parameter, bound := range map[string]*time.Time{"since": &search.Since, "until": &search.Until} {
+		if written := query.Get(parameter); written != "" {
+			parsed, err := time.Parse(time.RFC3339, written)
+			if err != nil {
+				http.Error(w, `{"error":"`+parameter+` must be RFC3339"}`, http.StatusBadRequest)
+				return
+			}
+			*bound = parsed
 		}
-		since = t
 	}
-	if v := r.URL.Query().Get("until"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			http.Error(w, `{"error":"until must be RFC3339"}`, http.StatusBadRequest)
-			return
-		}
-		until = t
-	}
-	hits, err := s.store.SearchSessionsInWindow(r.Context(), q, limit, since, until)
+	result, err := s.store.DeepSearch(r.Context(), search)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if hits == nil {
-		hits = []store.SearchHit{}
-	}
-	writeJSON(w, hits)
+	writeJSON(w, result)
 }
 
 // handleSessionsByHarnessID answers whether log-store already holds a

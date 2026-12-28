@@ -90,7 +90,8 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /sessions/validators":            {routeGroupSessions, "Cheap check of which cached sessions changed"},
 	"POST /sessions/validators":           {routeGroupSessions, "The same, with the ids in the body"},
 	"GET /session-events":                 {routeGroupSessions, "SSE stream of changes to the session list; a row comes without the session's `info`"},
-	"GET /sessions/search":                {routeGroupSessions, "Full-text search, answered by log-store"},
+	"GET /sessions/search":                {routeGroupSessions, "Chats whose name, goal or messages from the person hold the words, best first, with date, project, repo, machine and harness filters; answered from an index"},
+	"GET /sessions/deep-search":           {routeGroupSessions, "Every session whose log holds the text, replies and tool output included; reads the log newest first until its time limit"},
 	"GET /sessions/aggregates":            {routeGroupSessions, "Totals across sessions, answered by log-store"},
 	"GET /sessions/discover":              {routeGroupSessions, "Import sessions the harness CLIs have on this host's disk"},
 	"POST /sessions/subagent-end-repairs": {routeGroupSessions, "One-time repair: write the end a subagent's parent reported onto a row left in error or idle; `{\"write\":false}` lists what it would change"},
@@ -99,6 +100,7 @@ var routeDescriptions = map[string]routeDescription{
 
 	// One session.
 	"GET /sessions/{id}":                                      {routeGroupOneSession, "The session record"},
+	"GET /sessions/{id}/continuations":                        {routeGroupOneSession, "The earlier chats this one continues, by fork, button or a name in a message, and the later ones that continue it"},
 	"GET /sessions/{id}/message-queue":                        {routeGroupOneSession, "Read the editable queue of follow-up messages"},
 	"POST /sessions/{id}/message-queue":                       {routeGroupOneSession, "Add, edit, reorder, remove, pause, resume or send a queued message"},
 	"POST /sessions/{id}/side-question":                       {routeGroupOneSession, "Ask a separate question about the recent conversation without starting a turn"},

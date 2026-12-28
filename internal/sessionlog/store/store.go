@@ -8,13 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
-	"github.com/kayushkin/llm-bridge/msg"
 )
 
 //go:embed migrations/*.sql
@@ -392,136 +390,6 @@ func injectEventID(data []byte, rowID int64) json.RawMessage {
 	return out
 }
 
-// SearchSessions returns session IDs with events whose raw data contains query.
-// Match count is the number of matching events per session.
-//
-// Each hit reports both ids it has. session_id is log-store's own key and is
-// whatever the writer handed it — for a third of this host's sessions that is
-// a bridge_id llm-bridge-server has since deleted as a phantom, so taking it
-// straight to GET /sessions/{id} yields a 404 for a live session.
-// harness_session_id is the harness-native id from the session's events, and
-// it is what the gateway keys its own unique index on. A consumer that 404s
-// on the first should retry on the second before calling a hit unrenderable.
-func (s *Store) SearchSessions(ctx context.Context, query string, limit int) ([]SearchHit, error) {
-	return s.SearchSessionsInWindow(ctx, query, limit, time.Time{}, time.Time{})
-}
-
-// SearchSessionsInWindow is SearchSessions bounded to events created inside
-// [since, until); a zero time leaves that side unbounded.
-//
-// The bound exists because the unwindowed scan is a raw LIKE over EVERY event
-// blob — measured 2026-09-01 at 47–56s against 2.3M events / 5.9GB, which is
-// unusable for any interactive caller. Most interactive questions are about a
-// MOMENT ("who committed this on Aug 22"), and the events table is append-only
-// with ids monotonic in created_at, so a time window translates to an id range
-// found by binary search over ~21 point reads — no created_at index needed,
-// and the LIKE then scans only the slice inside the range (the same query,
-// windowed to a day, answers in ~1s).
-//
-// Monotonicity is real, not assumed: id is the SQLite rowid handed out at
-// INSERT and created_at is stamped by the same INSERT's CURRENT_TIMESTAMP, so
-// a later row can never carry an earlier created_at beyond same-second ties —
-// and the binary search treats ties conservatively (>= on the left bound).
-//
-// The search ends when ctx does. An unbounded one reads the whole table for
-// minutes, so one whose caller has gone would hold a connection of the read
-// pool, and the disk, for nobody.
-func (s *Store) SearchSessionsInWindow(ctx context.Context, query string, limit int, since, until time.Time) ([]SearchHit, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	idConditions := ""
-	args := []any{query}
-	nextArgument := func(value any) string {
-		args = append(args, value)
-		return "$" + strconv.Itoa(len(args))
-	}
-	if !since.IsZero() {
-		lo, ok, err := s.firstEventIDAtOrAfter(ctx, since)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return []SearchHit{}, nil // every event predates the window
-		}
-		idConditions += " AND id >= " + nextArgument(lo)
-	}
-	if !until.IsZero() {
-		hi, ok, err := s.firstEventIDAtOrAfter(ctx, until)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			idConditions += " AND id < " + nextArgument(hi)
-		}
-		// No event at or after `until` means the window's right edge is past
-		// the end of the table — unbounded on that side, correctly.
-	}
-	idConditions += injectedUserMessageExclusion(nextArgument)
-	limitArgument := nextArgument(limit)
-	// The join sits outside the LIMIT, not inside it, so the projection is
-	// looked up at most `limit` times rather than once per matched group.
-	//
-	// ILIKE with no escape character is SQLite's LIKE: case is ignored, % and
-	// _ in the query match as wildcards, and a backslash is an ordinary
-	// character. (SQLite folds only ASCII letters; ILIKE folds every letter.)
-	//
-	// LEFT JOIN, not JOIN: a session with events but no projection row must
-	// still appear as a hit with an empty harness id, exactly as it did
-	// before this column existed. An inner join would silently drop it.
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT hit.session_id, hit.match_count, COALESCE(s.harness_session_id, '')
-		 FROM (
-			SELECT session_id, COUNT(*) AS match_count, MAX(id) AS last_event_id
-			FROM events
-			WHERE data::text ILIKE '%' || $1 || '%' ESCAPE ''`+idConditions+`
-			GROUP BY session_id
-			ORDER BY last_event_id DESC
-			LIMIT `+limitArgument+`
-		 ) hit
-		 LEFT JOIN sessions s ON s.session_id = hit.session_id
-		 ORDER BY hit.last_event_id DESC`,
-		args...,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var hits []SearchHit
-	for rows.Next() {
-		var h SearchHit
-		if err := rows.Scan(&h.SessionID, &h.MatchCount, &h.HarnessSessionID); err != nil {
-			return nil, err
-		}
-		hits = append(hits, h)
-	}
-	return hits, rows.Err()
-}
-
-// injectedUserMessageExclusion leaves out of a search the user messages that
-// are not what a person wrote: Codex writes the environment, the AGENTS.md
-// instructions it loaded and similar markers into a conversation as user
-// messages, and an imported Codex session stores each as a user_message
-// event. A raw match on those would find nearly every Codex session for any
-// word the instructions happen to contain. The list of how such a message
-// begins is llm-bridge's (msg.CodexInjectedTextPrefixes), the same one the
-// harness wrapper and the server use, so the three agree on what counts.
-//
-// The condition is appended after the match, so Postgres reads the event's
-// JSON only for rows whose raw text already matched. nextArgument adds a value
-// to the query and answers its placeholder.
-func injectedUserMessageExclusion(nextArgument func(any) string) string {
-	prefixes := msg.CodexInjectedTextPrefixes()
-	if len(prefixes) == 0 {
-		return ""
-	}
-	tests := make([]string, len(prefixes))
-	for i, prefix := range prefixes {
-		tests[i] = "starts_with(ltrim(COALESCE(data->'result'->>'text', ''), E' \\t\\n\\r'), " + nextArgument(prefix) + ")"
-	}
-	return " AND NOT (type = 'user_message' AND (" + strings.Join(tests, " OR ") + "))"
-}
-
 // firstEventIDAtOrAfter finds the smallest event id whose created_at is at or
 // after t, by binary search over the id space — ~21 point reads against the
 // primary key instead of a full scan against the unindexed created_at column.
@@ -575,17 +443,6 @@ func (s *Store) firstEventIDAtOrAfter(ctx context.Context, t time.Time) (int64, 
 		}
 	}
 	return hi, true, nil
-}
-
-// SearchHit is a single session match from SearchSessions.
-type SearchHit struct {
-	SessionID  string `json:"session_id"`
-	MatchCount int    `json:"match_count"`
-	// HarnessSessionID is the harness-native id (a Claude Code UUID, a Codex
-	// thread_id) taken from the session's own events. Empty when the events
-	// name none. It is the key that resolves a hit against llm-bridge-server
-	// when session_id does not.
-	HarnessSessionID string `json:"harness_session_id"`
 }
 
 // HeldSession names one log-store session that already holds a transcript,

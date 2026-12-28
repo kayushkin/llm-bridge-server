@@ -21,7 +21,7 @@ log-store (github.com/kayushkin/log-store) and runs inside the bridge, as the
   `ListEvents` and `SessionsHoldingHarnessSessionID`, the same methods the HTTP
   client in `client/` offers; the bridge's session routes (`/sessions/{id}/messages`,
   `/messages/raw`, `/entries/{eventId}`, `/entries/{eventId}/images/{index}`,
-  `/sessions/search`, `/sessions/aggregates`, `/sessions/validators`,
+  `/sessions/deep-search`, `/sessions/aggregates`, `/sessions/validators`,
   `/sessions/recent-bundle`) answer from its handler in process.
 - **Its own routes** are mounted at `/session-log/` with the same paths behind the
   prefix (`/session-log/api/v1/events`, `/session-log/health`, …), operator only:
@@ -49,7 +49,7 @@ The standalone service's command, unit, deploy script and settings
 | `GET` | `/api/v1/sessions/validators?ids=` | `{maxEventId, eventCount, updatedAt}` per session, from the turn index |
 | `GET` | `/api/v1/sessions/{id}/events?after=N&types=` | Raw events with row id > N, `event_id` spliced in |
 | `GET` | `/api/v1/sessions/{id}/turn-state` | Whether a turn is in flight |
-| `GET` | `/api/v1/sessions/search?q=&since=&until=&limit=` | Sessions whose events contain `q`, case ignored (`ILIKE`, `%` and `_` as wildcards, as SQLite's `LIKE`); `since`/`until` (RFC 3339) bound it to a window of events |
+| `GET` | `/api/v1/sessions/deep-search?q=&since=&until=&limit=&time_limit_seconds=` | Sessions whose events contain `q`, case ignored, read newest first until the log's start, `since` or the time limit (20 s; 120 at most): `{hits, complete, read_back_to}`, where `complete` is false when the time ran out and `read_back_to` is how far back it got. Finding a chat is `GET /sessions/search`, which reads an index (`internal/sessions/chatsearch`) |
 | `GET` | `/api/v1/sessions/aggregates?since=` | Per-session turn, duration and token totals from two records: the result events' input, output, cache read and cache write tokens (the main conversation's finished turns), and `api_call_usage`, the `api_call` events summed per `query_source` (every model call the harness reported, a subagent's included). With no `since`: every session's whole-life totals, and no cost — a session's whole-life cost is llm-bridge-server's `spend_usd`. With `since` (an RFC 3339 time): only the sessions that used anything from the clock hour holding that time on, with what each did from then on and `session_cost_usd`, how much its `session_cost` total grew in the window, and `session_acu`, how much its `total_acu` grew, for a harness that bills in ACUs; 400 for a `since` that does not parse |
 | `GET` | `/api/v1/sessions/by-harness-id?harness_session_id=` | Sessions holding a harness session id |
 | `GET` | `/health` | `{"status": "ok"}` plus forwarder state |

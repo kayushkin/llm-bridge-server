@@ -130,6 +130,12 @@ type SessionSummaryFilter struct {
 	// lets it know WHICH rows have children without a count column existing.
 	ManagerSessionIDs []string
 
+	// ActiveIn narrows to the sessions active in a window, and
+	// WithoutOneShots leaves out one-shot model calls. Chat search sets them;
+	// the sidebar has no chip for either.
+	ActiveIn        *SessionActivityWindow
+	WithoutOneShots bool
+
 	// OwnedByPrincipalID narrows to the sessions started as one principal.
 	// It is not a chip axis either: it is set by the server from the caller's
 	// identity request authorization verified, never from the
@@ -167,10 +173,41 @@ func (f SessionSummaryFilter) axes() []summaryFilterAxis {
 	}
 }
 
+// SessionActivityWindow is the sessions a person started or wrote in inside
+// [Since, Until), a zero time leaving that side open. A session no person ever
+// wrote in, a scheduled job's say, counts by its whole life. A chat does not:
+// archiving one from May changes its updated_at to today.
+type SessionActivityWindow struct {
+	Since, Until time.Time
+	// Written is the sessions a person ever wrote in, and WrittenInWindow
+	// those they wrote in inside the window.
+	Written, WrittenInWindow []string
+}
+
+func (window SessionActivityWindow) condition(args *queryArguments) string {
+	started, lived := []string{"true"}, []string{"true"}
+	if !window.Since.IsZero() {
+		since := args.add(window.Since)
+		started, lived = append(started, `created_at >= `+since), append(lived, `updated_at >= `+since)
+	}
+	if !window.Until.IsZero() {
+		until := args.add(window.Until)
+		started, lived = append(started, `created_at < `+until), append(lived, `created_at < `+until)
+	}
+	heldBy := func(sessionIDs []string) string {
+		return summarySessionIDExpression + ` = ANY(COALESCE(` + args.add(sessionIDs) + `::text[], '{}'))`
+	}
+	return `(` + heldBy(window.WrittenInWindow) + ` OR (` + strings.Join(started, " AND ") + `)
+		OR (NOT ` + heldBy(window.Written) + ` AND ` + strings.Join(lived, " AND ") + `))`
+}
+
 // IsEmpty reports whether the filter constrains nothing, so a caller can tell an
 // unfiltered listing from a filtered one without reaching into the axes.
 func (f SessionSummaryFilter) IsEmpty() bool {
 	if len(f.SessionIDs) > 0 || len(f.ManagerSessionIDs) > 0 || f.OwnedByPrincipalID != "" || f.OwnedThroughPeerPrincipalID != "" {
+		return false
+	}
+	if f.ActiveIn != nil || f.WithoutOneShots {
 		return false
 	}
 	for _, axis := range f.axes() {
@@ -220,6 +257,10 @@ func (f SessionSummaryFilter) CacheKey() string {
 	b.WriteString("owned_through_peer_principal_id=")
 	b.WriteString(f.OwnedThroughPeerPrincipalID)
 	b.WriteByte(';')
+	if window := f.ActiveIn; window != nil {
+		fmt.Fprintf(&b, "active_in=%d..%d,%q,%q;", window.Since.UnixMicro(), window.Until.UnixMicro(), window.Written, window.WrittenInWindow)
+	}
+	fmt.Fprintf(&b, "without_one_shots=%t;", f.WithoutOneShots)
 	return b.String()
 }
 
@@ -335,6 +376,12 @@ func sessionSummariesQuery(limit int, before string, filter SessionSummaryFilter
 		// scan of every session: 0.12s a call on 65,000 rows, from a sidebar
 		// that asks several times a second.
 		conds = append(conds, `manager_session_id <> '' AND manager_session_id = ANY(`+args.add(filter.ManagerSessionIDs)+`)`)
+	}
+	if filter.ActiveIn != nil {
+		conds = append(conds, filter.ActiveIn.condition(&args))
+	}
+	if filter.WithoutOneShots {
+		conds = append(conds, `purpose <> 'oneshot'`)
 	}
 	if filter.OwnedByPrincipalID != "" {
 		conds = append(conds, `principal_id = `+args.add(filter.OwnedByPrincipalID))

@@ -141,7 +141,7 @@ func TestRoutesDoNotCollide(t *testing.T) {
 		"/api/v1/sessions/br_held/messages?limit=30",
 		"/api/v1/sessions/br_held/events?after=0",
 		"/api/v1/sessions/br_held/turn-state",
-		"/api/v1/sessions/search?q=hello",
+		"/api/v1/sessions/deep-search?q=hello",
 		"/api/v1/sessions/by-harness-id?harness_session_id=cc-uuid-held",
 	} {
 		rec := httptest.NewRecorder()

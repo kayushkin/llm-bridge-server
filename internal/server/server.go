@@ -65,6 +65,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator"
 	"github.com/kayushkin/llm-bridge-server/internal/references"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/briefs"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/chatsearch"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/continuations"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/goalruns"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/snapshots"
@@ -281,18 +283,22 @@ type Server struct {
 	chatLinkService *chatlinks.Service
 	// grantChecker answers what a principal's grants allow; it reads
 	// grantStore and principalLookupCache as they are when it is asked.
-	grantChecker     *grantcheck.Checker
-	briefService     *briefs.Service
-	goalRunService   *goalruns.Service
-	operationRoutes  *operationroutes.Service
-	machineRoutes    *machineroutes.Service
-	messageSenders   *messagesender.Senders
-	modelCredentials *modelcredentials.Service
-	oneShot          *oneshot.Service
-	sessionActions   *sessionactions.Service
-	signals          *signals.Service
-	peers            *peers.Service
-	login            *login.Service
+	grantChecker *grantcheck.Checker
+	briefService *briefs.Service
+	// chatSearch finds chats by name, goal and message; continuationService
+	// says which earlier chats a chat continues.
+	chatSearch          *chatsearch.Service
+	continuationService *continuations.Service
+	goalRunService      *goalruns.Service
+	operationRoutes     *operationroutes.Service
+	machineRoutes       *machineroutes.Service
+	messageSenders      *messagesender.Senders
+	modelCredentials    *modelcredentials.Service
+	oneShot             *oneshot.Service
+	sessionActions      *sessionactions.Service
+	signals             *signals.Service
+	peers               *peers.Service
+	login               *login.Service
 	// workerPrograms runs the worker programs' background work tasks and
 	// names the principal each acts as. See background_work_worker_programs.go.
 	workerPrograms         *workerprograms.Programs
@@ -521,6 +527,8 @@ func (s *Server) routes() {
 	// is still live. See signal_answer.go.
 
 	s.briefService.Mount(s.mux)
+	s.chatSearch.Mount(s.mux)
+	s.continuationService.Mount(s.mux)
 	s.goalRunService.Mount(s.mux)
 
 	// Operations: asynchronous work with a durable receipt. See operations.go

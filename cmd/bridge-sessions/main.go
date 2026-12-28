@@ -1,9 +1,15 @@
 // Command bridge-sessions finds and reads past sessions on the llm-bridge-server
 // that started the calling agent, read-only:
 //
-//	bridge-sessions search "<text>" [--limit N] [--harness codex]
+//	bridge-sessions search ["<text>"] [--since DAY] [--until DAY] [--project P] [--repo R] [--machine M] [--harness codex] [--all] [--limit N]
+//	bridge-sessions deep-search "<text>" [--since DAY] [--until DAY] [--time-limit SECONDS] [--limit N]
 //	bridge-sessions list [--limit N] [--harness codex]
 //	bridge-sessions show <session id> [--last N]
+//
+// search looks through the name, the goal and the person's messages of every
+// chat, best match first, and answers at once. deep-search reads whole
+// transcripts, replies and tool output included, newest first until its time
+// limit.
 //
 // It signs in the way bridge-agent does: LLMBRIDGE_SERVICE_TOKEN when the
 // environment holds one (an internal service), otherwise the session posting
@@ -44,7 +50,8 @@ func main() {
 
 func usage() error {
 	return errors.New(`usage:
-  bridge-sessions search "<text>" [--limit N] [--harness codex]
+  bridge-sessions search ["<text>"] [--since DAY] [--until DAY] [--project P] [--repo R] [--machine M] [--harness codex] [--all] [--limit N]
+  bridge-sessions deep-search "<text>" [--since DAY] [--until DAY] [--time-limit SECONDS] [--limit N]
   bridge-sessions list [--limit N] [--harness codex]
   bridge-sessions show <session id> [--last N]`)
 }
@@ -59,6 +66,7 @@ func run(arguments []string, out io.Writer) error {
 	limit := flags.Int("limit", 20, "most sessions to print")
 	harness := flags.String("harness", "", "only sessions of this harness (claude_code, codex, …)")
 	last := flags.Int("last", 0, "show: only the last N turns (0: all)")
+	narrow := searchFlagsOf(flags)
 	positional, err := parseInterspersed(flags, rest)
 	if err != nil {
 		return err
@@ -73,10 +81,23 @@ func run(arguments []string, out io.Writer) error {
 	}
 	switch command {
 	case "search":
+		if len(positional) > 1 {
+			return usage()
+		}
+		query, err := narrow.searchQuery(strings.Join(positional, ""), *harness, *limit, zone)
+		if err != nil {
+			return err
+		}
+		return search(client, out, zone, query)
+	case "deep-search":
 		if len(positional) != 1 || strings.TrimSpace(positional[0]) == "" {
 			return usage()
 		}
-		return search(client, out, zone, positional[0], *limit, *harness)
+		query, err := narrow.deepSearchQuery(positional[0], *limit, zone)
+		if err != nil {
+			return err
+		}
+		return deepSearch(client, out, zone, query)
 	case "list":
 		if len(positional) != 0 {
 			return usage()
@@ -219,44 +240,6 @@ func list(c *client, out io.Writer, zone *time.Location, limit int, harness stri
 	}
 	if printed == 0 {
 		fmt.Fprintln(out, "no sessions")
-	}
-	return nil
-}
-
-type searchHit struct {
-	SessionID  string `json:"session_id"`
-	MatchCount int    `json:"match_count"`
-}
-
-func search(c *client, out io.Writer, zone *time.Location, text string, limit int, harness string) error {
-	var hits []searchHit
-	fetch := limit
-	if harness != "" {
-		fetch = limit * 10
-	}
-	if err := c.get("/sessions/search?limit="+fmt.Sprint(fetch)+"&q="+url.QueryEscape(text), &hits); err != nil {
-		return err
-	}
-	printed := 0
-	for _, hit := range hits {
-		var s session
-		if err := c.get("/sessions/"+url.PathEscape(hit.SessionID), &s); err != nil {
-			// log-store keeps sessions the bridge no longer has; say so rather
-			// than drop the hit.
-			fmt.Fprintf(out, "%s  (%d matches; the server has no session by this id: %v)\n", hit.SessionID, hit.MatchCount, err)
-			continue
-		}
-		if harness != "" && s.Harness != harness {
-			continue
-		}
-		printSession(out, zone, s, hit.MatchCount)
-		printed++
-		if printed == limit {
-			break
-		}
-	}
-	if len(hits) == 0 {
-		fmt.Fprintln(out, "no sessions match")
 	}
 	return nil
 }

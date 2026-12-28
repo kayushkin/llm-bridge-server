@@ -22,7 +22,7 @@ func (s *Service) Mount(mux httproutes.Mux, touchingKeepAwake func(http.HandlerF
 	mux.HandleFunc("GET /sessions/recent-bundle", s.HandleRecentBundle)
 	mux.HandleFunc("GET /sessions/validators", s.HandleSessionsValidators)
 	mux.HandleFunc("POST /sessions/validators", s.HandleSessionsValidatorsLookup)
-	mux.HandleFunc("GET /sessions/search", s.HandleSearchSessions)
+	mux.HandleFunc("GET /sessions/deep-search", s.HandleDeepSearchSessions)
 	mux.HandleFunc("GET /sessions/discover", s.HandleDiscoverSessions)
 	mux.HandleFunc("POST /sessions/subagent-end-repairs", s.HandleRepairSubagentEnds)
 	mux.HandleFunc("POST /sessions", touchingKeepAwake(s.HandleCreateSession))

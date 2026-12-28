@@ -79,9 +79,10 @@ func (s *Server) RunProjectStoreSessionFiler(ctx context.Context, interval time.
 }
 
 // RunProjectStorePersonResponses waits interval, then runs a pass of the
-// recorder of a person's responses and of their summarizer when isOn answers
-// true, until ctx ends; main passes projects.person_responses.enabled as
-// isOn, read before each pass. A pass that fails is logged and the next one
+// recorder of a person's responses and of their summarizer, and records the
+// earlier chats those responses name, when isOn answers true, until ctx ends;
+// main passes projects.person_responses.enabled as isOn, read before each
+// pass. A pass that fails is logged and the next one
 // reads on from where the last write ended.
 func (s *Server) RunProjectStorePersonResponses(ctx context.Context, interval time.Duration, isOn func() bool) {
 	for {
@@ -103,6 +104,7 @@ func (s *Server) RunProjectStorePersonResponses(ctx context.Context, interval ti
 			log.Printf("[project-store person responses] ERROR: the pass failed: %v", err)
 			continue
 		}
+		s.recordNamedChats(ctx, handlers.Store)
 		recorder, summarizer := report.Recorder, report.Summarizer
 		if recorder.Recorded > 0 || summarizer.Pending > 0 || !recorder.CaughtUp {
 			log.Printf("[project-store person responses] pass: read events %d to %d of %d, %d user messages, %d recorded; %d summarized, %d kept whole, %d with no reply, %d failed, %d waiting for a model role",

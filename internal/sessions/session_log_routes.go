@@ -61,9 +61,11 @@ func (s *Service) serveLogStoreMount(w http.ResponseWriter, r *http.Request) {
 	http.StripPrefix("/session-log", module.Handler).ServeHTTP(w, r)
 }
 
-// HandleSearchSessions proxies /sessions/search to log-store's /api/v1/sessions/search.
-func (s *Service) HandleSearchSessions(w http.ResponseWriter, r *http.Request) {
-	target := logStoreBaseURL + "/api/v1/sessions/search"
+// HandleDeepSearchSessions proxies /sessions/deep-search to log-store's
+// /api/v1/sessions/deep-search, which reads the text of every event.
+// /sessions/search is chat search (chatsearch).
+func (s *Service) HandleDeepSearchSessions(w http.ResponseWriter, r *http.Request) {
+	target := logStoreBaseURL + "/api/v1/sessions/deep-search"
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}

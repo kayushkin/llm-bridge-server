@@ -16,8 +16,9 @@ package server
 //     session only when the agent's session manages it (GET also the agent's
 //     own session); anything else is 404, the answer for a missing session.
 //   - GET /instances, which a start needs, reads as the session's principal.
-//   - GET /sessions, GET /sessions/search, GET /sessions/{id} and its
-//     /messages read as the session's principal (serveSessionReadingAgent),
+//   - GET /sessions, GET /sessions/search and /sessions/deep-search, and
+//     GET /sessions/{id} with its /messages and /continuations read as the
+//     session's principal (serveSessionReadingAgent),
 //     so an agent can find and read past sessions on its own server.
 //
 // The routes that take this are marked by sessionAgentAccess on their rule in

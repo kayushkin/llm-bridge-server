@@ -220,6 +220,7 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 			Title: "Record what people say in their chats",
 			Description: "Every projects.person_responses.interval, reads the session log on from where the last pass stopped, keeps each message a person wrote in a chat of their own, " +
 				"and has a model summarize each long reply such a message answered, so each chat's project context can carry them; " +
+				"chat search looks through these messages, and an earlier chat that one names becomes a chat this one continues; " +
 				"switched off, nothing is read, and the next pass reads what was missed.",
 			Group:             backgroundwork.GroupProjectsAndWork,
 			Kind:              backgroundwork.KindContinuous,

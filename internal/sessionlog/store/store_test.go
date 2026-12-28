@@ -363,15 +363,15 @@ func TestSessionIDs(t *testing.T) {
 	}
 }
 
-func TestSearchSessions(t *testing.T) {
+func TestDeepSearch(t *testing.T) {
 	s := newTestStore(t)
 	s.StoreEvent(context.Background(), "s1", "user_message", []byte(`{"text":"needle here"}`))
 	s.StoreEvent(context.Background(), "s1", "assistant", []byte(`{"text":"needle again"}`))
 	s.StoreEvent(context.Background(), "s2", "user_message", []byte(`{"text":"unrelated"}`))
 
-	hits, err := s.SearchSessions(context.Background(), "needle", 10)
+	hits, err := s.deepSearchAll("needle", time.Time{}, time.Time{})
 	if err != nil {
-		t.Fatalf("SearchSessions: %v", err)
+		t.Fatalf("deep search: %v", err)
 	}
 	if len(hits) != 1 {
 		t.Fatalf("got %d hits, want 1", len(hits))
@@ -384,7 +384,7 @@ func TestSearchSessions(t *testing.T) {
 	}
 
 	// No match → empty.
-	none, err := s.SearchSessions(context.Background(), "haystack", 10)
+	none, err := s.deepSearchAll("haystack", time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +626,7 @@ func harnessEvent(harnessSessionID, text string) []byte {
 // session_id is whatever the writer handed it, and on the live host a third of
 // those are bridge ids llm-bridge-server has since deleted; the harness id from
 // the events is what still matches a real session row.
-func TestSearchSessionsReportsHarnessSessionID(t *testing.T) {
+func TestADeepSearchReportsHarnessSessionID(t *testing.T) {
 	s := newTestStore(t)
 	s.StoreEvent(context.Background(), "br_phantom", "user_message", harnessEvent("cc-uuid-1", "needle here"))
 	s.StoreEvent(context.Background(), "br_phantom", "assistant", harnessEvent("cc-uuid-1", "needle again"))
@@ -634,9 +634,9 @@ func TestSearchSessionsReportsHarnessSessionID(t *testing.T) {
 	// host's 11,640. It must still come back as a hit, just without the id.
 	s.StoreEvent(context.Background(), "no_harness_id", "user_message", []byte(`{"text":"needle too"}`))
 
-	hits, err := s.SearchSessions(context.Background(), "needle", 10)
+	hits, err := s.deepSearchAll("needle", time.Time{}, time.Time{})
 	if err != nil {
-		t.Fatalf("SearchSessions: %v", err)
+		t.Fatalf("deep search: %v", err)
 	}
 	got := map[string]SearchHit{}
 	for _, h := range hits {
@@ -672,9 +672,9 @@ func TestHarnessSessionIDTracksLatest(t *testing.T) {
 	s.StoreEvent(context.Background(), "br_1", "user_message", harnessEvent("cc-uuid-first", "needle"))
 	s.StoreEvent(context.Background(), "br_1", "result", harnessEvent("cc-uuid-second", "needle"))
 
-	hits, err := s.SearchSessions(context.Background(), "needle", 10)
+	hits, err := s.deepSearchAll("needle", time.Time{}, time.Time{})
 	if err != nil {
-		t.Fatalf("SearchSessions: %v", err)
+		t.Fatalf("deep search: %v", err)
 	}
 	if len(hits) != 1 {
 		t.Fatalf("got %d hits, want 1", len(hits))
@@ -684,9 +684,9 @@ func TestHarnessSessionIDTracksLatest(t *testing.T) {
 	}
 	// An event that names no id must not blank out the one already recorded.
 	s.StoreEvent(context.Background(), "br_1", "assistant", []byte(`{"text":"needle, no harness id"}`))
-	hits, err = s.SearchSessions(context.Background(), "needle", 10)
+	hits, err = s.deepSearchAll("needle", time.Time{}, time.Time{})
 	if err != nil {
-		t.Fatalf("SearchSessions: %v", err)
+		t.Fatalf("deep search: %v", err)
 	}
 	if hits[0].HarnessSessionID != "cc-uuid-second" {
 		t.Errorf("harness id = %q after an id-less event, want cc-uuid-second", hits[0].HarnessSessionID)
@@ -782,7 +782,7 @@ func TestSessionsHoldingHarnessSessionIDFollowsTheLatestID(t *testing.T) {
 // A Codex session imported from disk stores the AGENTS.md instructions Codex
 // loaded as a user_message event. A search must find what the person and the
 // agent said, never a word that only those instructions contain.
-func TestSearchSessionsSkipsUserMessagesCodexInjected(t *testing.T) {
+func TestADeepSearchSkipsUserMessagesCodexInjected(t *testing.T) {
 	s := newTestStore(t)
 	injected := `{"type":"user_message","harness":"codex","result":{"text":"# AGENTS.md instructions\n\n<INSTRUCTIONS>\nask about acmewidgets first\n</INSTRUCTIONS>"}}`
 	environment := `{"type":"user_message","harness":"codex","result":{"text":"  <environment_context>\n<cwd>/work/acmewidgets</cwd>\n</environment_context>"}}`
@@ -810,9 +810,9 @@ func TestSearchSessionsSkipsUserMessagesCodexInjected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hits, err := s.SearchSessions(context.Background(), "acmewidgets", 10)
+	hits, err := s.deepSearchAll("acmewidgets", time.Time{}, time.Time{})
 	if err != nil {
-		t.Fatalf("SearchSessions: %v", err)
+		t.Fatalf("deep search: %v", err)
 	}
 	got := map[string]int{}
 	for _, hit := range hits {

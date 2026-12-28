@@ -55,6 +55,7 @@ func TestAPrincipallessSessionsAgentReadsEverySessionAndDrivesNone(t *testing.T)
 		"/sessions/br_neighbor",
 		"/sessions/br_neighbor/messages",
 		"/sessions/search?q=anything",
+		"/sessions/deep-search?q=anything",
 	} {
 		if code := servedWithPostingToken(t, srv, token, http.MethodGet, path, nil).Code; !authorizationPassed(code) {
 			t.Errorf("GET %s: %d, want past authorization", path, code)
@@ -119,7 +120,7 @@ func TestAStaleOrEndedPostingTokenReadsNoSession(t *testing.T) {
 }
 
 // A session with a principal reads as that principal: its own sessions, no
-// one else's, and no search, which cannot be narrowed to one principal. An
+// one else's, and no deep search, which cannot be narrowed to one principal. An
 // administrator reads everything. A session started through a connected
 // server that is not an administrator reads as that server's mapped user,
 // never as a local administrator.
@@ -159,9 +160,9 @@ func TestASessionsAgentReadsAsItsSessionsPrincipal(t *testing.T) {
 			t.Errorf("GET %s as an ordinary principal's agent: %d, want 404", path, code)
 		}
 	}
-	recorder := servedWithPostingToken(t, srv, ordinaryToken, http.MethodGet, "/sessions/search?q=x", nil)
+	recorder := servedWithPostingToken(t, srv, ordinaryToken, http.MethodGet, "/sessions/deep-search?q=x", nil)
 	if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "route_not_available_to_principals") {
-		t.Errorf("search as an ordinary principal's agent: %d %s, want 403 route_not_available_to_principals", recorder.Code, recorder.Body)
+		t.Errorf("deep search as an ordinary principal's agent: %d %s, want 403 route_not_available_to_principals", recorder.Code, recorder.Body)
 	}
 
 	administratorToken := currentPostingTokenFor(t, srv, "br_administrators")
@@ -169,8 +170,8 @@ func TestASessionsAgentReadsAsItsSessionsPrincipal(t *testing.T) {
 	if !listed["br_ordinary_agent"] || !listed["br_through_peer"] {
 		t.Errorf("an administrator's agent listed %v, want every session", listed)
 	}
-	if code := servedWithPostingToken(t, srv, administratorToken, http.MethodGet, "/sessions/search?q=x", nil).Code; !authorizationPassed(code) {
-		t.Errorf("search as an administrator's agent: %d, want past authorization", code)
+	if code := servedWithPostingToken(t, srv, administratorToken, http.MethodGet, "/sessions/deep-search?q=x", nil).Code; !authorizationPassed(code) {
+		t.Errorf("deep search as an administrator's agent: %d, want past authorization", code)
 	}
 
 	peerToken := currentPostingTokenFor(t, srv, "br_through_peer")
@@ -179,9 +180,9 @@ func TestASessionsAgentReadsAsItsSessionsPrincipal(t *testing.T) {
 			t.Errorf("GET %s as the agent of a session a non-administrator peer started: %d, want 404", path, code)
 		}
 	}
-	recorder = servedWithPostingToken(t, srv, peerToken, http.MethodGet, "/sessions/search?q=x", nil)
+	recorder = servedWithPostingToken(t, srv, peerToken, http.MethodGet, "/sessions/deep-search?q=x", nil)
 	if recorder.Code != http.StatusForbidden {
-		t.Errorf("search as the agent of a peer-started session: %d %s, want 403", recorder.Code, recorder.Body)
+		t.Errorf("deep search as the agent of a peer-started session: %d %s, want 403", recorder.Code, recorder.Body)
 	}
 }
 

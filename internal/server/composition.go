@@ -37,6 +37,8 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/sessionactions"
 	"github.com/kayushkin/llm-bridge-server/internal/sessionlog"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/briefs"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/chatsearch"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/continuations"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/goalruns"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/permissiongate"
@@ -205,6 +207,8 @@ func (s *Server) composeServices() {
 		TurnClassifier: s.turnClassifierForBriefs,
 		Sessions:       s.sessions,
 	}}
+	s.chatSearch = &chatsearch.Service{Store: s.store, Messages: s.personMessages, Places: chatSearchPlaces{s}}
+	s.continuationService = &continuations.Service{Store: s.store}
 	s.goalRunService = &goalruns.Service{Dependencies: goalruns.Dependencies{
 		Harness:       s.harness,
 		Store:         s.store,

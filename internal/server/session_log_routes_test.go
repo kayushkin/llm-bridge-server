@@ -79,8 +79,8 @@ func TestTheBridgeWritesAndReadsTheSessionLogInProcess(t *testing.T) {
 	if !strings.Contains(read("/sessions/"+sessionID+"/entries/"+int64Text(firstEntry)), "zebra-quartz") {
 		t.Errorf("the entry does not hold the user's message")
 	}
-	if !strings.Contains(read("/sessions/search?q=zebra-quartz"), sessionID) {
-		t.Errorf("search does not find the session")
+	if !strings.Contains(read("/sessions/deep-search?q=zebra-quartz"), sessionID) {
+		t.Errorf("the deep search does not find the session")
 	}
 	if !strings.Contains(read("/sessions/aggregates"), `"input_tokens":7`) {
 		t.Errorf("aggregates do not carry the result's tokens")
