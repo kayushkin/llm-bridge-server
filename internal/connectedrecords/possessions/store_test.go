@@ -212,6 +212,34 @@ func TestAMergeMovesPhotosKindAndLinksOntoTheKeptPossession(t *testing.T) {
 	}
 }
 
+func TestLinkingTheCoverPhotoAgainKeepsItTheCover(t *testing.T) {
+	store := possessionstest.OpenTestStore(t)
+	ctx := context.Background()
+	made, err := store.CreatePossession(ctx, possessionstest.Fields(t, `{"name":"grey hoodie","photos":[{"photo_id":"photo_000001"},{"photo_id":"photo_000002"}]}`), "principal_000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := made["id"].(string)
+	// A second reading of the same photo links it again, with its own box.
+	left, top, right, bottom := 0.1, 0.1, 0.5, 0.5
+	again, err := store.LinkPhoto(ctx, id, possessions.PhotoLink{PhotoID: "photo_000001", BoxLeft: &left, BoxTop: &top, BoxRight: &right, BoxBottom: &bottom, LinkedBy: "picture_match"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again["cover_photo_id"] != "photo_000001" {
+		t.Fatalf("cover after linking the cover again = %v, want photo_000001 still", again["cover_photo_id"])
+	}
+	// Another photo linked again does not take the cover, unless it is named.
+	other, err := store.LinkPhoto(ctx, id, possessions.PhotoLink{PhotoID: "photo_000002", LinkedBy: "picture_match"})
+	if err != nil || other["cover_photo_id"] != "photo_000001" {
+		t.Fatalf("cover after linking another photo again = %v, %v", other["cover_photo_id"], err)
+	}
+	named, err := store.LinkPhoto(ctx, id, possessions.PhotoLink{PhotoID: "photo_000002", IsCover: true, LinkedBy: "principal_000001"})
+	if err != nil || named["cover_photo_id"] != "photo_000002" {
+		t.Fatalf("cover after naming another = %v, %v", named["cover_photo_id"], err)
+	}
+}
+
 func TestEveryKindCanBeMade(t *testing.T) {
 	store := possessionstest.OpenTestStore(t)
 	ctx := context.Background()

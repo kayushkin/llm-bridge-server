@@ -256,13 +256,14 @@ func (s *Store) LinkPhotoInTransaction(ctx context.Context, transaction *Databas
 	if err := s.checkReference(ctx, transaction, ReferencePhoto, link.PhotoID); err != nil {
 		return err
 	}
-	var coverCount int
-	if err := transaction.QueryRow(`SELECT COUNT(*) FROM possession_photos WHERE possession_id = ? AND is_cover = 1`, possessionID).Scan(&coverCount); err != nil {
+	var otherCovers int
+	if err := transaction.QueryRow(`SELECT COUNT(*) FROM possession_photos WHERE possession_id = ? AND photo_id <> ? AND is_cover = 1`, possessionID, link.PhotoID).Scan(&otherCovers); err != nil {
 		return err
 	}
-	// The first photo is the cover until another is chosen, so a chip
-	// always has a picture to draw.
-	isCover := link.IsCover || coverCount == 0
+	// The first photo is the cover until another is chosen, so a chip always
+	// has a picture to draw and the readers always have one to compare. The
+	// cover linked again, as a second reading of its photo does, stays it.
+	isCover := link.IsCover || otherCovers == 0
 	if isCover {
 		if _, err := transaction.Exec(`UPDATE possession_photos SET is_cover = 0 WHERE possession_id = ?`, possessionID); err != nil {
 			return err
