@@ -915,9 +915,9 @@
   background: color-mix(in srgb, var(--text) 22%, transparent);
 }
 .effortBars i[data-filled] { background: var(--text); }
-/* Persistent mode is on: the session works on by itself and spends while nobody
-   writes, so it earns the accent color. */
-.modelChipPersistent {
+/* Persistent mode is on, or a speed above standard: the session spends more than its
+   model and effort say, so the mark earns the accent color. */
+.modelChipMark {
   color: var(--accent);
   font-size: 0.95rem;
   font-weight: 700;
@@ -1084,7 +1084,13 @@
   color: var(--text-dim);
   cursor: default;
 }
-.persistentSwitchNote { font-size: 0.68rem; }
+.speedPicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-dim);
+}
+.settingNote { font-size: 0.68rem; }
 .detailsSectionLabel {
   width: 100%;
   font-size: 0.62rem;

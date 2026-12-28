@@ -62,7 +62,7 @@ describe('modelsForHarness — filters by the harness providers', () => {
   });
 
   it("keeps to the harness's own list, in its order, when its program gives one", () => {
-    const offered = (id: string) => ({ id, name: id, efforts: [], supportsPersistent: false });
+    const offered = (id: string) => ({ id, name: id, efforts: [], supportsPersistent: false, serviceTiers: [] });
     const listed: HarnessMeta[] = [
       {
         ...HARNESSES[0]!,

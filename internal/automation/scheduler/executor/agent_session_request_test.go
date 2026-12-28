@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -39,7 +40,11 @@ func (bridge *recordingBridge) CreateSession(ctx context.Context, request msg.Cr
 	if bridge.refuseCreate != nil {
 		return nil, bridge.refuseCreate
 	}
-	return &msg.ManagedSession{SessionID: request.SessionID}, nil
+	created := &msg.ManagedSession{SessionID: request.SessionID, Harness: request.Harness, HarnessConfig: request.HarnessConfig}
+	if created.Harness == "" {
+		created.Harness, created.HarnessConfig = msg.HarnessClaudeCode, json.RawMessage(`{"model":"claude-test"}`)
+	}
+	return created, nil
 }
 
 func (bridge *recordingBridge) SendMessage(ctx context.Context, sessionID string, request msg.SendMessageRequest) error {
@@ -181,10 +186,13 @@ func TestAJobsOwnPrincipalWinsOverTheSetting(t *testing.T) {
 	}
 }
 
-func TestScheduledJobDefaultsToCodex(t *testing.T) {
+// The bridge knows which subscription has room, so a job that names no
+// orchestrator names no harness either, and its run says what the bridge chose.
+func TestAJobWithNoOrchestratorLeavesTheHarnessToTheBridge(t *testing.T) {
 	bridge := &recordingBridge{}
 	result := recordingExecutor(bridge, "principal_000001").Run(AgentRun{Prompt: "work", ModelRole: "balanced"})
-	if result.Status != runstatus.Success || len(bridge.creates) != 1 || bridge.creates[0].Harness != msg.HarnessCodex || bridge.creates[0].InstanceID != "inst-codex" {
+	if result.Status != runstatus.Success || len(bridge.creates) != 1 || bridge.creates[0].Harness != "" || bridge.creates[0].InstanceID != "" ||
+		harnessConfigModel(t, &bridge.creates[0]) != "balanced" || !strings.Contains(result.Output, "role=balanced from the job's model_role, harness=claude_code, model=claude-test") {
 		t.Fatalf("result %+v, creates %+v", result, bridge.creates)
 	}
 }

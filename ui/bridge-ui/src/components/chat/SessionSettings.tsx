@@ -14,7 +14,7 @@ import {
 import type { NewSessionTarget } from './useNewSessionTarget'
 import { shownSettingValue, type PendingSettingPick } from './sessionSettingPick'
 import { chipModelSetting, effortBarsFilled } from '../../sessionHeader'
-import { PERSISTENT_MODE_EXPLANATION, effortLabel, effortLevelsFor, persistentModeSwitch } from '../../harnessModels'
+import { PERSISTENT_MODE_EXPLANATION, effortLabel, effortLevelsFor, persistentModeSwitch, speedExplanation, speedPicker } from '../../harnessModels'
 import { LineIcon } from './LineIcon'
 import styles from './Chat.module.css'
 import { SessionHandoffPanel } from './SessionHandoff'
@@ -39,8 +39,8 @@ type SessionControls = ReturnType<typeof useSessionControls>
  *  - `SessionSettingsInline` is the same three as plain controls, for the phone's
  *    chrome sheet, where the header is not drawn.
  *  - `SessionSettingsPanel` is what sits inside the header's details dropdown: effort,
- *    persistent mode, Fork and the handoff picker. Each is used once in a while, so it
- *    costs one click.
+ *    speed, persistent mode, Fork and the handoff picker. Each is used once in a while,
+ *    so it costs one click.
  *
  *  Everything is still gated on the harness's own capability set (`GET /harnesses`),
  *  never a per-harness list written here — a harness that does not advertise `model`
@@ -55,7 +55,7 @@ type SessionControls = ReturnType<typeof useSessionControls>
  *  call of the hook in either place would give one of them a flag that can never go
  *  true. `Chat` owns the single instance and hands it to every consumer.
  *
- *  The gate is SPLIT, not one flag. Model, effort and persistent mode are PRE-START
+ *  The gate is SPLIT, not one flag. Model, effort, speed and persistent mode are PRE-START
  *  settings: they are what a chat is worth choosing before it exists, and a user who has
  *  to send a message first has already spent a turn on the wrong model. So they resolve for a
  *  pending pane as well as a live session. Compact and Fork do not — neither means
@@ -86,7 +86,7 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   const { session: managed } = useManagedSession(id)
   const { info } = useSessionInfo(id)
 
-  // Model, effort & persistent mode are LIVE changes on an existing session (POST /config via setConfig).
+  // Model, effort, speed & persistent mode are LIVE changes on an existing session (POST /config via setConfig).
   // The selects show the session's saved harnessConfig. A pick is held only while its
   // request is out, and only on the session it was made on (`shownSettingValue`); when the
   // server answers, chat-core has put what it saved into that harnessConfig, so dropping
@@ -96,9 +96,11 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   const configuredModel = managed?.harnessConfig?.model ?? ''
   const configuredEffort = managed?.harnessConfig?.effort ?? ''
   const configuredPersistent = managed?.harnessConfig?.persistent === true
+  const configuredServiceTier = managed?.harnessConfig?.serviceTier ?? ''
   const [modelPick, setModelPick] = useState<PendingSettingPick<string> | null>(null)
   const [effortPick, setEffortPick] = useState<PendingSettingPick<string> | null>(null)
   const [persistentPick, setPersistentPick] = useState<PendingSettingPick<boolean> | null>(null)
+  const [serviceTierPick, setServiceTierPick] = useState<PendingSettingPick<string> | null>(null)
   const model = shownSettingValue(modelPick, id, configuredModel)
   const effort = shownSettingValue(effortPick, id, configuredEffort)
 
@@ -113,6 +115,7 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   const persistent = isPending
     ? pending?.persistent === true
     : shownSettingValue(persistentPick, id, configuredPersistent)
+  const serviceTier = isPending ? pending?.serviceTier ?? '' : shownSettingValue(serviceTierPick, id, configuredServiceTier)
   // The level the harness says it runs at (SessionInfo.effort). With nothing chosen it
   // names the default the harness picked — Claude Code's differs by model. A pending
   // pane has no harness yet to ask, so it has none.
@@ -123,8 +126,9 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   const listedModels = harnessRow?.modelList?.models
   const settingsModel = modelValue || (isPending ? '' : matchRunningModel(models, runningModel).value)
   const effortLevels = effortLevelsFor(listedModels, settingsModel)
-  // A terminal session runs the harness's own screen, which the mode does not reach.
+  // A terminal session runs the harness's own screen, which neither setting reaches.
   const persistentSwitch = summary?.mode === 'pty' ? null : persistentModeSwitch(listedModels, settingsModel)
+  const speeds = summary?.mode === 'pty' ? null : speedPicker(listedModels, settingsModel)
 
   // A deliberate pick is also the user telling us what they want next time, so it is
   // written back as the harness's saved default — MERGED over the record already stored,
@@ -142,7 +146,12 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
   const chooseModel = (next: string) => {
     if (isPending) {
       const keepsPersistent = persistentModeSwitch(listedModels, next)?.unavailableBecause === null
-      patchPending({ model: next, ...(persistent && !keepsPersistent ? { persistent: false } : {}) })
+      const keepsSpeed = speedPicker(listedModels, next)?.tiers.some((tier) => tier.id === serviceTier)
+      patchPending({
+        model: next,
+        ...(persistent && !keepsPersistent ? { persistent: false } : {}),
+        ...(serviceTier && !keepsSpeed ? { serviceTier: '' } : {}),
+      })
       remember({ model: next })
       return
     }
@@ -183,6 +192,19 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
       .catch(() => {})
       .finally(() => setPersistentPick((current) => (current === pick ? null : current)))
   }
+  // Nor is a speed: a faster one costs more, so each chat asks for its own.
+  const chooseServiceTier = (next: string) => {
+    if (isPending) {
+      patchPending({ serviceTier: next })
+      return
+    }
+    if (!id) return
+    const pick = { sessionId: id, value: next }
+    setServiceTierPick(pick)
+    void setConfig({ serviceTier: next })
+      .catch(() => {})
+      .finally(() => setServiceTierPick((current) => (current === pick ? null : current)))
+  }
 
   return {
     forkedFromSessionId: managed?.sessionId === id ? managed?.forkedFromSessionId : undefined,
@@ -196,9 +218,14 @@ export function useSessionSettings(newTarget: NewSessionTarget, controls: Sessio
     persistent,
     /** Null where the harness has no persistent mode. */
     persistentSwitch,
+    /** The id of the speed chosen, empty at standard. */
+    serviceTier,
+    /** Null where the harness has only standard speed. */
+    speeds,
     chooseModel,
     chooseEffort,
     choosePersistent,
+    chooseServiceTier,
     isPending,
     acceptsChanges,
     /** What the harness reports it is actually RUNNING, which is not the same question as
@@ -400,7 +427,7 @@ export function SessionControlError({ error }: { error: string | null }) {
 
 /** The model and the effort level as one chip on the desktop top bar: an icon, the
  *  model's short name, one bar per effort level its model takes, filled up to the level
- *  in force, and an ∞ while persistent mode is on.
+ *  in force, a » at a speed above standard, and an ∞ while persistent mode is on.
  *
  *  The whole chip is the model picker. A native `<select>` lies over it, invisible, so
  *  a click anywhere on the chip opens the browser's own list and the control keeps the
@@ -411,11 +438,11 @@ export function SessionControlError({ error }: { error: string | null }) {
  *  names both. See `ModelPicker` for why the short name is never the model's full
  *  label.
  *
- *  The bars and the ∞ only show their settings; both are changed in the ⋯ menu. No
+ *  The bars, the » and the ∞ only show their settings, all changed in the ⋯ menu. No
  *  bars are drawn for a level that is not known (`effortBarsFilled`). A harness with
  *  neither a model list nor a known effort level gets no chip. */
 export function ModelChip({ settings }: { settings: Settings }) {
-  const { capabilities, models, modelValue, chooseModel, runningModel, effortValue, reportedEffort, effortLevels, persistent, anySettings } = settings
+  const { capabilities, models, modelValue, chooseModel, runningModel, effortValue, reportedEffort, effortLevels, persistent, serviceTier, speeds, anySettings } = settings
   if (!anySettings) return null
 
   const canPickModel = capabilities.has('model') && models.length > 0
@@ -431,7 +458,9 @@ export function ModelChip({ settings }: { settings: Settings }) {
   })
   const effort = shown.effort
   const barsFilled = effortBarsFilled(effort, effortLevels)
-  if (!canPickModel && barsFilled === null && !persistent) return null
+  if (!canPickModel && barsFilled === null && !persistent && !serviceTier) return null
+  const speed = speeds?.tiers.find((tier) => tier.id === serviceTier)
+  const speedName = speed?.name ?? serviceTier
 
   const name = shown.name
   const placeholder = running.short ? `auto (${running.short})` : 'Model'
@@ -442,7 +471,8 @@ export function ModelChip({ settings }: { settings: Settings }) {
       ? `Model — ${pickedName}`
       : 'Model'
   const effortTitle = `\nEffort: ${effortLabel(effort)}${effortValue ? '' : ' (harness default)'}${shown.effortDiffers ? ` — picked ${effortLabel(effortValue)}, which the harness refused or has not applied` : ''}`
-  const title = `${modelTitle}${barsFilled === null ? '' : effortTitle}${persistent ? `\nPersistent mode is on. ${PERSISTENT_MODE_EXPLANATION}` : ''}`
+  const speedTitle = serviceTier ? `\nSpeed: ${speedName}.${speed ? ` ${speedExplanation(speed)}` : ''}` : ''
+  const title = `${modelTitle}${barsFilled === null ? '' : effortTitle}${speedTitle}${persistent ? `\nPersistent mode is on. ${PERSISTENT_MODE_EXPLANATION}` : ''}`
   const differs = shown.modelDiffers || shown.effortDiffers
 
   return (
@@ -458,7 +488,8 @@ export function ModelChip({ settings }: { settings: Settings }) {
           ))}
         </span>
       )}
-      {persistent && <span className={`bc-header-persistent ${styles.modelChipPersistent}`} role="img" aria-label="Persistent mode is on">∞</span>}
+      {serviceTier && <span className={`bc-header-speed ${styles.modelChipMark}`} role="img" aria-label={`Speed ${speedName}`}>»</span>}
+      {persistent && <span className={`bc-header-persistent ${styles.modelChipMark}`} role="img" aria-label="Persistent mode is on">∞</span>}
       {canPickModel && (
         <select
           className={styles.modelChipSelect}
@@ -476,14 +507,14 @@ export function ModelChip({ settings }: { settings: Settings }) {
 }
 
 /** The overflow cluster, rendered inside the header's details dropdown: reasoning effort,
- *  persistent mode and Fork.
+ *  speed, persistent mode and Fork.
  *
  *  All are set-once settings. Effort is picked when a chat starts and rarely touched
  *  again, and Fork is a thing done deliberately rather than in passing — none earns a
  *  permanent slot on a row that has to stay one line wide.
  *
- *  Effort and persistent mode keep the pre-start half of the gate (they are pending-pane
- *  settings like model), Fork keeps the live half. */
+ *  Effort, speed and persistent mode keep the pre-start half of the gate (they are
+ *  pending-pane settings like model), Fork keeps the live half. */
 export function SessionSettingsPanel({
   settings,
   controls,
@@ -500,6 +531,9 @@ export function SessionSettingsPanel({
     persistent,
     persistentSwitch,
     choosePersistent,
+    serviceTier,
+    speeds,
+    chooseServiceTier,
     acceptsChanges,
     anySettings,
     isPending,
@@ -514,10 +548,11 @@ export function SessionSettingsPanel({
   const showEffort = capabilities.has('effort') && effortLevels.length > 0
   const showFork = acceptsChanges && capabilities.has('fork')
   const showMode = acceptsChanges && supportsPty
-  if (!showEffort && !persistentSwitch && !showFork && !showMode && !acceptsChanges) return null
+  if (!showEffort && !speeds && !persistentSwitch && !showFork && !showMode && !acceptsChanges) return null
 
   const isPty = sessionMode === 'pty'
   const nextMode: 'events' | 'pty' = isPty ? 'events' : 'pty'
+  const speed = speeds?.tiers.find((tier) => tier.id === serviceTier)
 
   return (
     <div className={styles.detailsSection}>
@@ -545,6 +580,25 @@ export function SessionSettingsPanel({
           ))}
         </select>
       )}
+      {speeds && (
+        <span className={styles.speedPicker} title={speeds.unavailableBecause ?? 'Speed'}>
+          <select
+            className="bc-ctrl-select"
+            value={serviceTier}
+            onChange={(e) => chooseServiceTier(e.target.value)}
+            disabled={speeds.unavailableBecause !== null && !serviceTier}
+            aria-label="Speed"
+          >
+            <option value="">Standard speed</option>
+            {speeds.tiers.map((tier) => (
+              <option key={tier.id} value={tier.id} title={speedExplanation(tier)}>{tier.name}{tier.outsidePlan ? ' (paid from credits)' : ''}</option>
+            ))}
+            {/* A speed the model lacks: the server puts it back to standard at the next change. */}
+            {serviceTier && !speed && <option value={serviceTier}>{serviceTier}</option>}
+          </select>
+          {speeds.unavailableBecause && <span className={styles.settingNote}>{speeds.unavailableBecause}</span>}
+        </span>
+      )}
       {persistentSwitch && (
         <label
           className={`bc-ctrl-btn ${styles.persistentSwitch}`}
@@ -559,7 +613,7 @@ export function SessionSettingsPanel({
             onChange={(e) => choosePersistent(e.target.checked)}
           />
           Persistent
-          {persistentSwitch.unavailableBecause && <span className={styles.persistentSwitchNote}>{persistentSwitch.unavailableBecause}</span>}
+          {persistentSwitch.unavailableBecause && <span className={styles.settingNote}>{persistentSwitch.unavailableBecause}</span>}
         </label>
       )}
       {showFork && (
@@ -610,6 +664,11 @@ export function SessionSettingsPanel({
         >
           {switchingMode ? 'Switching…' : `Mode: ${isPty ? 'pty' : 'events'}`}
         </button>
+      )}
+      {speed && (
+        <p className={styles.detailsSectionNote}>
+          {speed.name}: {speedExplanation(speed)}{isPending ? '' : ' A change applies from your next message.'}
+        </p>
       )}
       {persistentSwitch && persistent && (
         <p className={styles.detailsSectionNote}>

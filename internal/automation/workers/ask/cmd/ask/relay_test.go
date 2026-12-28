@@ -32,6 +32,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/bridgestores"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/sessionstarts"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // ---------------------------------------------------------------- fixtures
@@ -88,11 +89,12 @@ const oneLocalCodex = `[
 
 func baseConfig(bridgeURL string) askConfig {
 	return askConfig{
-		from:      "approval-proposer",
-		bridgeURL: bridgeURL,
-		question:  "Approve the update?",
-		now:       time.Date(2026, 8, 8, 12, 0, 0, 123456789, time.UTC),
-		heraldModelRole: func() (string, string, error) {
+		from:         "approval-proposer",
+		bridgeURL:    bridgeURL,
+		instanceName: "box",
+		question:     "Approve the update?",
+		now:          time.Date(2026, 8, 8, 12, 0, 0, 123456789, time.UTC),
+		heraldModelRole: func(msg.Harness) (string, string, error) {
 			return "default", "gpt-test", nil
 		},
 		sessionPrincipalID: testSessionPrincipalID,
@@ -387,8 +389,8 @@ func TestResolveInstance_ByNameWhenTheNameIsUnique(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveInstance: %v", err)
 	}
-	if got != "inst-b" {
-		t.Errorf("resolved %q, want inst-b", got)
+	if got.ID != "inst-b" {
+		t.Errorf("resolved %q, want inst-b", got.ID)
 	}
 }
 
@@ -402,13 +404,13 @@ func TestResolveInstance_RefusesAnAmbiguousName(t *testing.T) {
 
 	got, err := resolveInstance(srv.URL, "box")
 	if err == nil {
-		t.Fatalf("resolveInstance picked %q from two instances sharing a name", got)
+		t.Fatalf("resolveInstance picked %q from two instances sharing a name", got.ID)
 	}
 	if !strings.Contains(err.Error(), "unique") {
 		t.Errorf("error %q does not explain that the name must be unique", err)
 	}
-	if got != "" {
-		t.Errorf("returned instance id %q alongside the error", got)
+	if got.ID != "" {
+		t.Errorf("returned instance %+v alongside the error", got)
 	}
 }
 
@@ -424,70 +426,35 @@ func TestResolveInstance_ReportsAnUnknownName(t *testing.T) {
 	}
 }
 
-func TestResolveInstance_WithNoNamePicksTheOneEnabledLocalCodexInstance(t *testing.T) {
-	// Every other row is here to be rejected, each for a different reason.
-	srv := newInstanceServer(t, 200, `[
-	  {"id":"wrong-harness","name":"a","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}},
-	  {"id":"disabled","name":"b","harness_type":"codex","enabled":false,"machine":{"transport":"local"}},
-	  {"id":"remote","name":"c","harness_type":"codex","enabled":true,"machine":{"transport":"ssh"}},
-	  {"id":"no-machine","name":"d","harness_type":"codex","enabled":true},
-	  {"id":"the-one","name":"e","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}
-	]`)
-
-	got, err := resolveInstance(srv.URL, "")
-	if err != nil {
-		t.Fatalf("resolveInstance: %v", err)
+// With no -instance ask reads no instances and names no harness: the bridge
+// chooses both.
+func TestRunAsk_WithNoInstanceLeavesTheHarnessToTheBridge(t *testing.T) {
+	srv := newInstanceServer(t, 500, "nobody should ask for the instances")
+	c := newStarter()
+	cfg := baseConfig(srv.URL)
+	cfg.instanceName = ""
+	askedFor := msg.Harness("nothing")
+	cfg.heraldModelRole = func(harness msg.Harness) (string, string, error) {
+		askedFor = harness
+		return "default", "", nil
 	}
-	if got != "the-one" {
-		t.Errorf("resolved %q, want the-one — the only enabled local codex row", got)
+	if _, err := runAsk(cfg, c.start, io.Discard); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// Each rejection reason gets its own fixture. One payload holding all four and
-// a single assertion would stay green with three of the four gates deleted,
-// because the remaining one still rejects everything else in the list.
-func TestResolveInstance_EachRejectionReasonOnItsOwn(t *testing.T) {
-	cases := []struct {
-		reason  string
-		payload string
-	}{
-		{"a different harness type", `[{"id":"x","name":"a","harness_type":"claude_code","enabled":true,"machine":{"transport":"local"}}]`},
-		{"disabled", `[{"id":"x","name":"a","harness_type":"codex","enabled":false,"machine":{"transport":"local"}}]`},
-		{"a remote machine", `[{"id":"x","name":"a","harness_type":"codex","enabled":true,"machine":{"transport":"ssh"}}]`},
-		{"no machine at all", `[{"id":"x","name":"a","harness_type":"codex","enabled":true}]`},
+	if create := c.turns[0].Create; askedFor != "" || create.Harness != "" || create.InstanceID != "" || string(create.HarnessConfig) != `{"model":"default"}` {
+		t.Fatalf("asked for the role on %q and created %+v", askedFor, create)
 	}
-	for _, tc := range cases {
-		srv := newInstanceServer(t, 200, tc.payload)
-		got, err := resolveInstance(srv.URL, "")
-		if err == nil {
-			t.Errorf("%s: resolved %q, want a refusal", tc.reason, got)
-			continue
-		}
-		if !strings.Contains(err.Error(), "no enabled local codex instance") {
-			t.Errorf("%s: error %q does not say what it looked for", tc.reason, err)
-		}
-	}
-}
-
-func TestResolveInstance_RefusesTwoLocalCodexInstances(t *testing.T) {
-	srv := newInstanceServer(t, 200, `[
-	  {"id":"inst-a","name":"a","harness_type":"codex","enabled":true,"machine":{"transport":"local"}},
-	  {"id":"inst-b","name":"b","harness_type":"codex","enabled":true,"machine":{"transport":"local"}}
-	]`)
-
-	got, err := resolveInstance(srv.URL, "")
-	if err == nil {
-		t.Fatalf("resolveInstance picked %q from two candidates", got)
-	}
-	if !strings.Contains(err.Error(), "--instance") {
-		t.Errorf("error %q does not tell the caller how to disambiguate", err)
+	cfg.dryRun = true
+	var said strings.Builder
+	if _, err := runAsk(cfg, c.start, &said); err != nil || strings.Count(said.String(), chosenByTheBridge) != 2 {
+		t.Fatalf("a dry run said %q, %v", said.String(), err)
 	}
 }
 
 func TestResolveInstance_ANonOKStatusIsReportedWithItsBody(t *testing.T) {
 	srv := newInstanceServer(t, 500, "instance store unavailable")
 
-	_, err := resolveInstance(srv.URL, "")
+	_, err := resolveInstance(srv.URL, "box")
 	if err == nil {
 		t.Fatal("resolveInstance accepted an HTTP 500")
 	}
@@ -503,7 +470,7 @@ func TestResolveInstance_ANonOKStatusIsReportedWithItsBody(t *testing.T) {
 func TestResolveInstance_AnUndecodableBodyIsReportedAsSuch(t *testing.T) {
 	srv := newInstanceServer(t, 200, `{"not":"an array"}`)
 
-	_, err := resolveInstance(srv.URL, "")
+	_, err := resolveInstance(srv.URL, "box")
 	if err == nil {
 		t.Fatal("resolveInstance accepted a body it could not decode")
 	}
@@ -517,7 +484,7 @@ func TestResolveInstance_AnUnreachableServerIsReported(t *testing.T) {
 	url := srv.URL
 	srv.Close() // nothing is listening now
 
-	if _, err := resolveInstance(url, ""); err == nil {
+	if _, err := resolveInstance(url, "box"); err == nil {
 		t.Fatal("resolveInstance reported success against a closed server")
 	}
 }
@@ -568,6 +535,7 @@ func TestBuildPrompt_OnReplyInstructionAppearsOnlyWhenOneWasGiven(t *testing.T) 
 // the morning digest's session instead of opening a second one.
 func reuseConfig(bridgeURL string) askConfig {
 	cfg := baseConfig(bridgeURL)
+	cfg.instanceName = ""
 	cfg.reuseSession = "herald-1754654400000000000"
 	return cfg
 }
@@ -793,7 +761,7 @@ func TestRunAsk_AnUnusableModelRoleStartsNothing(t *testing.T) {
 	srv := newInstanceServer(t, 200, oneLocalCodex)
 	c := newStarter()
 	cfg := baseConfig(srv.URL)
-	cfg.heraldModelRole = func() (string, string, error) {
+	cfg.heraldModelRole = func(msg.Harness) (string, string, error) {
 		return "", "", fmt.Errorf("role \"balanced\" starts a session on claude-test, and harness codex runs only openai models")
 	}
 	_, err := runAsk(cfg, c.start, io.Discard)
@@ -809,8 +777,8 @@ func TestRunAsk_AnUnusableModelRoleStartsNothing(t *testing.T) {
 	}
 }
 
-// readHeraldModelRole reads the scheduler's setting and checks it against
-// codex with model-store and the bridge, all three at their paths under
+// readHeraldModelRole reads the scheduler's setting and checks it against a
+// named instance's harness with model-store and the bridge, all three at their paths under
 // the one bridge address.
 func TestReadHeraldModelRole(t *testing.T) {
 	role := "default"
@@ -818,10 +786,10 @@ func TestReadHeraldModelRole(t *testing.T) {
 		switch r.URL.Path {
 		case "/scheduler/settings":
 			fmt.Fprintf(w, `{"service":"scheduler","settings":[{"key":"herald_model_role","value_type":"model_role","value":%q}]}`, role)
-		case "/models/api/roles/default":
-			fmt.Fprint(w, `{"id":"gpt-test","provider":"openai"}`)
-		case "/models/api/roles/balanced":
-			fmt.Fprint(w, `{"id":"claude-test","provider":"anthropic"}`)
+		case "/models/api/roles/default/models":
+			fmt.Fprint(w, `[{"id":"gpt-test","provider":"openai"}]`)
+		case "/models/api/roles/balanced/models":
+			fmt.Fprint(w, `[{"id":"claude-test","provider":"anthropic"}]`)
 		case "/harnesses":
 			fmt.Fprint(w, `[{"name":"codex","supported_providers":["openai"]}]`)
 		default:
@@ -832,13 +800,16 @@ func TestReadHeraldModelRole(t *testing.T) {
 	defer bridge.Close()
 	checker := sessionmodelrole.New(bridgestores.ModelsURL(bridge.URL), bridge.URL)
 
-	gotRole, gotModel, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker)
+	gotRole, gotModel, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker, msg.HarnessCodex)
 	if err != nil || gotRole != "default" || gotModel != "gpt-test" {
 		t.Fatalf("got %q %q %v, want default gpt-test", gotRole, gotModel, err)
 	}
 	role = "balanced"
-	if _, _, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker); err == nil || !strings.Contains(err.Error(), "herald_model_role") {
+	if _, _, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker, msg.HarnessCodex); err == nil || !strings.Contains(err.Error(), "herald_model_role") {
 		t.Errorf("err = %v, want a refusal naming the setting", err)
+	}
+	if gotRole, gotModel, err = readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker, ""); err != nil || gotRole != "balanced" || gotModel != "" {
+		t.Errorf("with no harness yet: %q %q %v, want the role alone", gotRole, gotModel, err)
 	}
 }
 
@@ -857,7 +828,7 @@ func TestReadHeraldModelRole_AnUnreadableSettingStopsBeforeTheCheck(t *testing.T
 	defer bridge.Close()
 	checker := sessionmodelrole.New(bridgestores.ModelsURL(bridge.URL), bridge.URL)
 
-	_, _, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker)
+	_, _, err := readHeraldModelRole(context.Background(), bridgestores.SchedulerURL(bridge.URL), checker, msg.HarnessCodex)
 	if err == nil || !strings.Contains(err.Error(), "scheduler is starting") {
 		t.Errorf("err = %v, want the scheduler's answer", err)
 	}

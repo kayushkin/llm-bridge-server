@@ -122,10 +122,10 @@ func modelListChanges(before, after msg.HarnessModelList) []string {
 	for _, model := range after.Models {
 		previous, offered := before.Model(model.ID)
 		if !offered {
-			changes = append(changes, fmt.Sprintf("New: %s, with efforts %s.", model.ID, effortsInWords(model)))
+			changes = append(changes, fmt.Sprintf("New: %s, with efforts %s.", model.ID, settingsInWords(model)))
 			continue
 		}
-		if was, is := effortsInWords(previous), effortsInWords(model); was != is {
+		if was, is := settingsInWords(previous), settingsInWords(model); was != is {
 			changes = append(changes, fmt.Sprintf("%s takes %s now, and took %s.", model.ID, is, was))
 		}
 	}
@@ -137,13 +137,18 @@ func modelListChanges(before, after msg.HarnessModelList) []string {
 	return changes
 }
 
-func effortsInWords(model msg.HarnessModel) string {
+// settingsInWords is what the model takes: its efforts, persistent mode and
+// speeds.
+func settingsInWords(model msg.HarnessModel) string {
 	var efforts []string
 	for _, effort := range model.Efforts {
 		efforts = append(efforts, effort.Value)
 	}
 	if model.SupportsPersistent {
 		efforts = append(efforts, "persistent mode")
+	}
+	for _, tier := range model.ServiceTiers {
+		efforts = append(efforts, tier.Name+" speed")
 	}
 	if len(efforts) == 0 {
 		return "none"
@@ -152,8 +157,8 @@ func effortsInWords(model msg.HarnessModel) string {
 }
 
 // ReadMissingModelLists reads the list of every installed harness that can
-// give one and has none stored, so a new server's pickers do not wait for the
-// first scheduled run. It logs what it could not read; that run says it again.
+// give one and has none stored, or has one from before lists held service
+// tiers, so the pickers do not wait for the next scheduled run. It logs what it could not read; that run says it again.
 func (harnesses *Harnesses) ReadMissingModelLists(ctx context.Context) {
 	stored, err := harnesses.dependencies.ModelLists.HarnessModelLists()
 	if err != nil {
@@ -161,7 +166,8 @@ func (harnesses *Harnesses) ReadMissingModelLists(ctx context.Context) {
 		return
 	}
 	for _, h := range harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityListModels) {
-		if _, read := stored[h]; read || !harnesses.dependencies.WrapperInstalled(h) {
+		list, read := stored[h]
+		if read && !saysNothingAboutServiceTiers(list) || !harnesses.dependencies.WrapperInstalled(h) {
 			continue
 		}
 		output, err := harnesses.refreshModelList(ctx, h)
@@ -170,6 +176,12 @@ func (harnesses *Harnesses) ReadMissingModelLists(ctx context.Context) {
 		}
 		log.Printf("[harness-models] %s", strings.TrimSpace(output))
 	}
+}
+
+// saysNothingAboutServiceTiers is a list a wrapper gave before it knew of
+// them. One that does gives a model without any an empty list.
+func saysNothingAboutServiceTiers(list msg.HarnessModelList) bool {
+	return slices.ContainsFunc(list.Models, func(model msg.HarnessModel) bool { return model.ServiceTiers == nil })
 }
 
 // askWrapperForModels runs the harness's wrapper with -models.

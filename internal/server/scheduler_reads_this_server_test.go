@@ -41,7 +41,10 @@ func TestTheSchedulerReadsThisServerInProcess(t *testing.T) {
 	if model, err := checker.Check("default", msg.HarnessMock); err != nil || model.ID != "mock-model" {
 		t.Errorf("the default role on the mock harness = %+v, %v", model, err)
 	}
-	if _, err := checker.Check("default", msg.HarnessClaudeCode); err == nil || !strings.Contains(err.Error(), "runs only") {
-		t.Errorf("a mock model on claude_code = %v, want the provider refusal", err)
+	if model, err := checker.Check("default", msg.HarnessClaudeCode); err != nil || model.ID != "mock-claude-model" {
+		t.Errorf("the default role on claude_code = %+v, %v; want its first Anthropic model", model, err)
+	}
+	if _, err := checker.Check("efficient", msg.HarnessClaudeCode); err == nil || !strings.Contains(err.Error(), "runs only") {
+		t.Errorf("a role with only a mock model on claude_code = %v, want the provider refusal", err)
 	}
 }

@@ -15,7 +15,7 @@ import {
   type SessionRunChange,
 } from '@kayushkin/chat-core'
 import { useBridgeConfig } from './context'
-import { persistentModeSwitch, type ListedModel } from './harnessModels'
+import { persistentModeSwitch, speedPicker, type ListedModel } from './harnessModels'
 import { formatLocalDateTime } from './subscriptionLimits'
 
 // ── Names ───────────────────────────────────────────────────────────────────
@@ -237,16 +237,25 @@ export function handoffButtonText(current: SessionRunsOn, option: SessionHandoff
   return `Hand off to ${runsOnLabel({ ...option.runs_on, model }, names)}${onAnotherMachine(option.runs_on, current)}`
 }
 
-/** Whether a pick ends the chat's persistent mode: another harness starts without it, and
- *  the same one keeps it only on a model that has it. */
-export function endsPersistentMode(current: SessionRunsOn, option: SessionHandoffOption, model: string, listedModels: readonly ListedModel[] | undefined): boolean {
-  return option.runs_on.harness !== current.harness || persistentModeSwitch(listedModels, model)?.unavailableBecause !== null
+/** The settings a chat has on that a handoff may end. */
+export interface SettingsAtStake {
+  persistent?: boolean
+  serviceTier?: string
+}
+
+/** What a pick ends, a sentence for each: another harness starts without persistent mode
+ *  and at standard speed, and the same one keeps them only on a model that has them. */
+export function settingsEndedByHandoff(chat: SettingsAtStake, current: SessionRunsOn, option: SessionHandoffOption, model: string, listedModels: readonly ListedModel[] | undefined): string[] {
+  const anotherHarness = option.runs_on.harness !== current.harness
+  const ended: string[] = []
+  if (chat.persistent && (anotherHarness || persistentModeSwitch(listedModels, model)?.unavailableBecause !== null)) ended.push('Persistent mode goes off.')
+  if (chat.serviceTier && (anotherHarness || !speedPicker(listedModels, model)?.tiers.some((tier) => tier.id === chat.serviceTier))) ended.push('The speed goes back to standard.')
+  return ended
 }
 
 /** What the reader should know about a pick before pressing the button. */
-export function handoffConsequence(current: SessionRunsOn, option: SessionHandoffOption, persistentModeEnds: boolean): string {
-  const consequence = whoCarriesOn(current, option)
-  return persistentModeEnds ? `${consequence} Persistent mode goes off.` : consequence
+export function handoffConsequence(current: SessionRunsOn, option: SessionHandoffOption, settingsEnded: readonly string[]): string {
+  return [whoCarriesOn(current, option), ...settingsEnded].join(' ')
 }
 
 function whoCarriesOn(current: SessionRunsOn, option: SessionHandoffOption): string {

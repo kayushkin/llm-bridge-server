@@ -38,7 +38,12 @@ const (
 	// KeyPersistent is true while the session runs in persistent mode
 	// (msg.EffortPersistent), and absent otherwise. Only the session sets it:
 	// no bundle and no harness default does, and a fork starts without it.
-	KeyPersistent    = "persistent"
+	KeyPersistent = "persistent"
+	// KeyServiceTier is the speed the session runs at: the id of one of its
+	// model's service tiers (msg.HarnessModelServiceTier), and absent at
+	// standard speed. Only the session sets it, as with persistent mode, and a
+	// fork starts at standard speed.
+	KeyServiceTier   = "service_tier"
 	KeyDisabledTools = "disabled_tools"
 	// KeySettingLayers maps a setting (msg.EffectiveSettingKey) to
 	// the layer (msg.EffectiveConfigLayer) that decided the value pinned on the

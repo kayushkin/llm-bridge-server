@@ -168,7 +168,7 @@ func backgroundWorkProgramSettingDefinitions() []servicesettings.Definition {
 		backgroundWorkModelRole(SettingBackgroundWorkAutoworkerCodexModelRole, workermodelroles.DefaultAutoworkerCodex, true,
 			"The role autoworker's Codex lane starts its worker sessions on. The codex harness runs only OpenAI models."),
 		backgroundWorkModelRole(SettingBackgroundWorkKanbanDispatcherModelRole, workermodelroles.DefaultKanbanDispatcher, true,
-			"The role kanban-dispatcher starts a session on for a board's Backlog card. It outranks the model of the bundle the board gives the card; a card whose instance's harness cannot run the role's first model is not dispatched."),
+			"The role kanban-dispatcher starts a session on for a board's Backlog card. It outranks the model of the bundle the board gives the card; a card whose instance's harness can run none of the role's models is not dispatched."),
 		backgroundWorkModelRole(SettingBackgroundWorkDemoWorkerModelRole, workermodelroles.DefaultDemoWorker, true,
 			"The role demo-worker starts its dispatch and review sessions on. It outranks the model of the bundle the board names."),
 	}
@@ -179,7 +179,7 @@ func backgroundWorkProgramSettingDefinitions() []servicesettings.Definition {
 func backgroundWorkModelRole(key, defaultRole string, startsSessions bool, description string) servicesettings.Definition {
 	how := " A model-store role: its models are tried in order, one call after another. Read by the program each time it starts, so a change applies to the next run."
 	if startsSessions {
-		how = " A model-store role: the session runs on the role's first model, with no fallback to the rest, and is not started when its harness cannot run that model. Read when each session is started."
+		how = " A model-store role: the session runs on the first of the role's models that its harness can run and stays on it, and is not started when there is none. Read when each session is started."
 	}
 	return servicesettings.Definition{
 		Key: key, EnvironmentVariable: backgroundWorkSettingVariable(key),

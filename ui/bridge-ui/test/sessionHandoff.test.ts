@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { SessionHandoffOption, SessionHandoffOptions, SessionRunsOn } from '@kayushkin/llm-bridge-types'
 import {
   handoffButtonText,
-  endsPersistentMode,
   handoffConsequence,
   handoffMachines,
   handoffOptionDetail,
@@ -15,6 +14,7 @@ import {
   readHandoffOptionsAnswer,
   runChangeNotice,
   runsOnLabel,
+  settingsEndedByHandoff,
   turnRefusedForUsageLimit,
   usageLimitText,
   type RunsOnNames,
@@ -168,17 +168,24 @@ describe('what the picker lists', () => {
   it('says on the button and under it what will happen', () => {
     expect(handoffButtonText(serverClaude, option(serverClaude, { is_current_instance: true }), 'claude-opus-4-6', names)).toBe('Switch to opus-4.6')
     expect(handoffButtonText(serverClaude, option(laptopCodex), 'gpt-6-astra', names)).toBe('Hand off to Codex@gpt-6-astra on laptop')
-    expect(handoffConsequence(serverClaude, option(serverCodex), false)).toContain('same folder')
-    expect(handoffConsequence(serverClaude, option(laptopCodex), false)).toContain('stay on server')
-    expect(handoffConsequence(serverCodex, option(laptopClaude, { carries_on_earlier_conversation: true }), false)).toContain('carries on the conversation it left')
+    expect(handoffConsequence(serverClaude, option(serverCodex), [])).toContain('same folder')
+    expect(handoffConsequence(serverClaude, option(laptopCodex), [])).toContain('stay on server')
+    expect(handoffConsequence(serverCodex, option(laptopClaude, { carries_on_earlier_conversation: true }), [])).toContain('carries on the conversation it left')
   })
 
-  it('says when persistent mode ends: on another harness, and on a model without it', () => {
-    const listed = [{ id: 'gpt-6-astra', name: 'Astra', efforts: [], supportsPersistent: true }, { id: 'gpt-6-luna', name: 'Luna', efforts: [], supportsPersistent: false }]
-    expect(endsPersistentMode(serverCodex, option(serverClaude), 'claude-fable-5-2', undefined)).toBe(true)
-    expect(endsPersistentMode(serverCodex, option(serverCodex, { is_current_instance: true }), 'gpt-6-luna', listed)).toBe(true)
-    expect(endsPersistentMode(serverCodex, option(laptopCodex), 'gpt-6-astra', listed)).toBe(false)
-    expect(handoffConsequence(serverCodex, option(serverClaude), true)).toContain('Persistent mode goes off.')
+  it('says which settings end: on another harness, and on a model without them', () => {
+    const tiers = [{ id: 'priority', name: 'Fast', outsidePlan: false }]
+    const listed = [
+      { id: 'gpt-6-astra', name: 'Astra', efforts: [], supportsPersistent: true, serviceTiers: tiers },
+      { id: 'gpt-6-luna', name: 'Luna', efforts: [], supportsPersistent: false, serviceTiers: [] },
+    ]
+    const chat = { persistent: true, serviceTier: 'priority' }
+    const both = ['Persistent mode goes off.', 'The speed goes back to standard.']
+    expect(settingsEndedByHandoff(chat, serverCodex, option(serverClaude), 'claude-fable-5-2', undefined)).toEqual(both)
+    expect(settingsEndedByHandoff(chat, serverCodex, option(serverCodex, { is_current_instance: true }), 'gpt-6-luna', listed)).toEqual(both)
+    expect(settingsEndedByHandoff(chat, serverCodex, option(laptopCodex), 'gpt-6-astra', listed)).toEqual([])
+    expect(settingsEndedByHandoff({}, serverCodex, option(serverClaude), 'claude-fable-5-2', undefined)).toEqual([])
+    expect(handoffConsequence(serverCodex, option(serverClaude), both)).toMatch(/\. Persistent mode goes off\. The speed goes back to standard\.$/)
   })
 })
 

@@ -174,9 +174,12 @@ autoworker lane records a shortfall, naming the role, the model and the harness.
 | `agent_job_model_role` (`SCHEDULER_AGENT_JOB_MODEL_ROLE`) | `default` | `claude-opus-5-5` | every `type: agent` job that names no `model_role`, read when the job runs |
 | `herald_model_role` (`SCHEDULER_HERALD_MODEL_ROLE`) | `default` | `claude-opus-5-5` | `ask`'s new `herald-…` sessions; a reused `-session` keeps its model |
 
-New agent jobs with no `orchestrator` and new alerts from `ask` use Codex.
-Set the `default` role to a model Codex can run. The job's `agent` field
-names an agent profile. The `orchestrator` field selects the harness.
+An agent job with no `orchestrator`, and a new alert from `ask` with no
+`-instance`, start on the first model of their role whose subscription is not
+used up, on that model's harness; the run's output names both. The job's
+`agent` field names an agent profile. Its `orchestrator` field fixes the
+harness, and the session then runs on the first model of the role which that
+harness can run.
 
 An agent job's own `model_role` field (POST and PATCH) outranks
 `agent_job_model_role`. It is checked against
@@ -190,7 +193,7 @@ model that session was created on.
 kanban-dispatcher and demo-worker take their instance and bundle from the
 board. The role is the session's own choice, so it outranks a model the bundle
 names; on 2026-09-30 no bundle in bundle-store named one. A card whose
-instance's harness cannot run the role's first model is not dispatched.
+instance's harness can run none of the role's models is not dispatched.
 
 The twelve job binaries under `internal/automation/workers` (`ask`,
 `autoworker`, `email-classifier`, `reminder-coordinator` and the rest) serve no

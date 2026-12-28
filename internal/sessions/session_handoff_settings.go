@@ -17,11 +17,11 @@ import (
 
 // The settings a session keeps when it is handed off. On another instance of
 // the same harness it keeps all of them, and with another model there its
-// effort and persistent mode follow that model (settings_for_model.go).
+// effort, persistent mode and speed follow that model (settings_for_model.go).
 // Another harness has its own models, efforts and tools, so there the session
 // keeps its permission mode and its spend ceiling and takes the rest as a new
-// session would, with persistent mode off, which the chat is told. A setting that
-// cannot be carried over and cannot be decided afresh refuses the handoff:
+// session would, with persistent mode off and at standard speed, which the chat
+// is told. A setting that cannot be carried over and cannot be decided afresh refuses the handoff:
 // the session must not lose a restriction nobody knows it lost.
 
 // permissionModeKey is the harness_config key of the permission mode, which
@@ -36,7 +36,7 @@ const permissionModeOfOlderRows = "default"
 // harness gets from its bundle, the harness's defaults and tool-store.
 var harnessConfigKeysDecidedAfresh = []string{
 	harnessconfig.KeyModel, harnessconfig.KeyModelSelection, harnessconfig.KeySettingLayers,
-	harnessconfig.KeyEffort, harnessconfig.KeyPersistent, harnessconfig.KeyDisabledTools, harnessconfig.KeyDisabledToolsByLayer,
+	harnessconfig.KeyEffort, harnessconfig.KeyPersistent, harnessconfig.KeyServiceTier, harnessconfig.KeyDisabledTools, harnessconfig.KeyDisabledToolsByLayer,
 }
 
 // sessionAsItWouldRunOn is the session with the harness and the settings it
@@ -50,7 +50,7 @@ func (s *Service) sessionAsItWouldRunOn(ctx context.Context, session *store.Sess
 		if model == "" {
 			return &next, nil
 		}
-		selection, err := s.selectionFromRequested(model, msg.ModelSelectedBySession)
+		selection, err := s.selectionFromRequested(next.Harness, model, msg.ModelSelectedBySession)
 		if err != nil {
 			return nil, refuseHandoff(http.StatusBadRequest, "model_unresolvable", "%v", err)
 		}

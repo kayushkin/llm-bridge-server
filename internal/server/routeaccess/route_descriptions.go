@@ -144,7 +144,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /sessions/{id}/handoff-options":                      {routeGroupOneSession, "Every instance this session could be handed off to: why not, load, usage limits"},
 	"POST /sessions/{id}/handoff":                             {routeGroupOneSession, "Move this session to another harness, machine or model, keeping its chat"},
 	"POST /sessions/{id}/rename":                              {routeGroupOneSession, "Set the title"},
-	"POST /sessions/{id}/config":                              {routeGroupOneSession, "Change model, effort, persistent mode, budget or disabled tools"},
+	"POST /sessions/{id}/config":                              {routeGroupOneSession, "Change model, effort, persistent mode, speed, budget or disabled tools"},
 	"POST /sessions/{id}/mark-done":                           {routeGroupOneSession, "Mark done, archive and dismiss open signals, or reopen"},
 	"PUT /sessions/{id}/folder":                               {routeGroupOneSession, "Move into a folder"},
 	"PUT /sessions/{id}/starter":                              {routeGroupOneSession, "Record which service started a session as another principal, for a session created before starters were recorded; the service must hold `can_start_sessions_as` on that principal"},

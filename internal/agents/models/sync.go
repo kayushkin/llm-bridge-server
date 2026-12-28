@@ -142,18 +142,20 @@ func (s *Store) syncAnthropic(apiKey string) (*SyncResult, error) {
 	return result, nil
 }
 
+// guessAnthropicCost is a new model's price before anyone records its real one:
+// what the newest model of its line cost on 2026-12-28, per million tokens.
 func guessAnthropicCost(id string) (input, output float64) {
 	switch {
 	case strings.Contains(id, "fable"):
-		return 10.0, 50.0
+		return 8.0, 40.0
 	case strings.Contains(id, "opus"):
-		return 5.0, 25.0
+		return 4.0, 20.0
 	case strings.Contains(id, "sonnet"):
-		return 3.0, 15.0
+		return 2.0, 10.0
 	case strings.Contains(id, "haiku"):
-		return 1.0, 5.0
+		return 0.10, 0.50
 	default:
-		return 3.0, 15.0
+		return 2.0, 10.0
 	}
 }
 

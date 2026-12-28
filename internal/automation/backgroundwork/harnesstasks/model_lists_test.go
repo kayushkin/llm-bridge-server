@@ -64,11 +64,13 @@ func TestReadingAModelListKeepsItAndSaysWhatChanged(t *testing.T) {
 		t.Fatalf("the first read answered %q, %v", output, err)
 	}
 
-	offered = []msg.HarnessModel{modelForTest("arrives", false, "low"), modelForTest("stays", true, "low", "high", "ultra")}
+	stays := modelForTest("stays", true, "low", "high", "ultra")
+	stays.ServiceTiers = []msg.HarnessModelServiceTier{{ID: "priority", Name: "Fast"}}
+	offered = []msg.HarnessModel{modelForTest("arrives", false, "low"), stays}
 	if output, err = harnesses.refreshModelList(t.Context(), msg.HarnessCodex); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"New: arrives, with efforts low.", "stays takes low, high, ultra, persistent mode now, and took low, high.", "Gone: leaves."} {
+	for _, want := range []string{"New: arrives, with efforts low.", "stays takes low, high, ultra, persistent mode, Fast speed now, and took low, high.", "Gone: leaves."} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output lacks %q:\n%s", want, output)
 		}
@@ -113,6 +115,21 @@ func TestAStartReadsOnlyTheListsThatAreMissing(t *testing.T) {
 	}
 	if len(records.lists[msg.HarnessClaudeCode].Models) != 1 {
 		t.Error("the missing list was not kept")
+	}
+
+	// A list from before the wrappers named service tiers is read again.
+	model := modelForTest("a", false)
+	for _, test := range []struct {
+		tiers []msg.HarnessModelServiceTier
+		asked int
+	}{{nil, 1}, {[]msg.HarnessModelServiceTier{}, 0}, {[]msg.HarnessModelServiceTier{{ID: "fast", Name: "Fast"}}, 0}} {
+		asked, model.ServiceTiers = nil, test.tiers
+		records.lists[msg.HarnessCodex] = msg.HarnessModelList{Harness: msg.HarnessCodex, Models: []msg.HarnessModel{model}}
+		delete(records.lists, msg.HarnessClaudeCode)
+		harnesses.ReadMissingModelLists(t.Context())
+		if len(asked) != test.asked+1 {
+			t.Errorf("tiers %v: a start asked %v", test.tiers, asked)
+		}
 	}
 }
 

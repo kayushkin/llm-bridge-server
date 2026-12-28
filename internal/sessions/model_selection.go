@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/harnessconfig"
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/bundles"
@@ -29,6 +30,10 @@ import (
 //     the caller — so it outranks a default chosen for the machine.
 //  3. the per-harness default in bridge-prefs (what dash /settings edits).
 //  4. the registry's own `default` role.
+//
+// A role at any layer is the first model in its list that the session's
+// harness can run (Store.ResolveRoleForProviders), so one role serves Claude
+// Code and Codex alike.
 //
 // There is deliberately no fifth tier. The old behavior — pass nothing and
 // let the harness fall back to whatever its account default happened to be —
@@ -88,24 +93,24 @@ func (s *Service) resolveModelSelectionWithBundle(sess *store.Session, bundle *b
 			return msg.ModelSelection{}, fmt.Errorf("resolve model for %s: harness_config.model is not a string: %w", sess.SessionID, err)
 		}
 		if requested != "" {
-			return s.selectionFromRequested(requested, msg.ModelSelectedBySession)
+			return s.selectionFromRequested(sess.Harness, requested, msg.ModelSelectedBySession)
 		}
 	}
 
 	// 2. The session's bundle.
 	if bundle != nil && bundle.Model != "" {
-		return s.selectionFromRequested(bundle.Model, msg.ModelSelectedByBundle)
+		return s.selectionFromRequested(sess.Harness, bundle.Model, msg.ModelSelectedByBundle)
 	}
 
 	// 3. The per-harness default in bridge-prefs.
 	if s.BridgePrefs != nil {
 		if defaults, ok := s.BridgePrefs.Get().Defaults[string(sess.Harness)]; ok && defaults.Model != "" {
-			return s.selectionFromRequested(defaults.Model, msg.ModelSelectedByPrefs)
+			return s.selectionFromRequested(sess.Harness, defaults.Model, msg.ModelSelectedByPrefs)
 		}
 	}
 
 	// 4. The registry's own default role — the floor.
-	m, err := s.ModelStore().ResolveRole(models.RoleDefault)
+	m, err := s.ModelStore().ResolveRoleForProviders(models.RoleDefault, harnesscatalog.HarnessSupportedProviders[sess.Harness])
 	if err != nil {
 		return msg.ModelSelection{}, fmt.Errorf("resolve model for %s: no session override, no bundle model, no bridge-prefs default for harness %q, and the registry's default role cannot answer: %w", sess.SessionID, sess.Harness, err)
 	}
@@ -117,14 +122,15 @@ func (s *Service) resolveModelSelectionWithBundle(sess *store.Session, bundle *b
 }
 
 // selectionFromRequested resolves what a layer asked for — a registry id, an
-// alias, or a canonical role name — through model-store, attributing the
-// result to that layer. Anything the registry cannot resolve is an error.
-func (s *Service) selectionFromRequested(requested string, selectedBy msg.ModelSelectedBy) (msg.ModelSelection, error) {
+// alias, or a canonical role name — through model-store for a session on
+// sessionHarness, attributing the result to that layer. Anything the registry
+// cannot resolve is an error.
+func (s *Service) selectionFromRequested(sessionHarness msg.Harness, requested string, selectedBy msg.ModelSelectedBy) (msg.ModelSelection, error) {
 	if s.ModelStore() == nil {
 		return msg.ModelSelection{}, fmt.Errorf("resolve %q: model-store is not configured, and the registry is the only source of a model", requested)
 	}
 	if models.IsCanonicalRole(requested) {
-		m, err := s.ModelStore().ResolveRole(requested)
+		m, err := s.ModelStore().ResolveRoleForProviders(requested, harnesscatalog.HarnessSupportedProviders[sessionHarness])
 		if err != nil {
 			return msg.ModelSelection{}, fmt.Errorf("%s names role %q: %w", selectedBy, requested, err)
 		}

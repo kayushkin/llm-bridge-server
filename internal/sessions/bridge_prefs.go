@@ -12,7 +12,6 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 
-	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -154,8 +153,14 @@ func (s *BridgePrefsStore) set(prefs BridgePrefs) {
 func (s *Service) HandleGetBridgePrefs(w http.ResponseWriter, r *http.Request) {
 	prefs := s.BridgePrefs.Get()
 	if prefs.LastHarness == "" && prefs.LastInstanceID == "" {
-		prefs.LastHarness = string(config.DefaultSessionHarness)
-		prefs.NewChatPlacement = msg.NewChatPlacementFirstMessage
+		// Nobody has started a chat yet. With no harness to name, the page
+		// offers the ones it finds and the person picks.
+		if decided, err := s.DefaultHarness(r.Context()); err != nil {
+			log.Printf("[bridge-prefs] ERROR no harness to offer for the first chat: %v", err)
+		} else {
+			prefs.LastHarness = string(decided)
+			prefs.NewChatPlacement = msg.NewChatPlacementFirstMessage
+		}
 	}
 	httpjson.WriteJSON(w, prefs)
 }

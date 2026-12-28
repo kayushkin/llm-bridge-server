@@ -50,3 +50,15 @@ func TestCodexPricingPreservesKnownCostsAndLeavesUnknownModelsUnpriced(t *testin
 		}
 	}
 }
+
+func TestCodexCostFollowsTheServiceTier(t *testing.T) {
+	manager := &Manager{}
+	manager.SetModelListPrice(func(string) (float64, float64, bool) { return 1, 2, true })
+	for tier, want := range map[string]float64{"": 3, "priority": 6, "warp": 0} {
+		call := &msg.APICallEvent{Model: "sample", InputTokens: 1000000, OutputTokens: 1000000, ServiceTier: tier}
+		manager.priceCodexCall(&msg.Event{Type: msg.EventAPICall, Harness: msg.HarnessCodex, APICall: call})
+		if call.CostUSD != want {
+			t.Errorf("a call at tier %q costs %v, want %v", tier, call.CostUSD, want)
+		}
+	}
+}

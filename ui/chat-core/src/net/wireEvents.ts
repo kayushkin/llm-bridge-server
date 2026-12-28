@@ -282,6 +282,8 @@ export interface HarnessConfigWire {
   effort?: string;
   /** True while the session runs in persistent mode, absent otherwise. */
   persistent?: boolean;
+  /** The id of the service tier the session runs at, absent at standard speed. */
+  service_tier?: string;
   [k: string]: unknown;
 }
 
@@ -337,6 +339,8 @@ export interface HarnessModelWire {
   efforts?: { value: string; description?: string }[];
   default_effort?: string;
   supports_persistent?: boolean;
+  /** Null in a list read before the wrappers named them. */
+  service_tiers?: { id: string; name: string; description?: string; outside_plan?: boolean }[] | null;
   context_window?: number;
 }
 

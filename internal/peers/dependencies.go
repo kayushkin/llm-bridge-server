@@ -14,6 +14,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/sessionactions"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
+	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
 
@@ -38,6 +39,9 @@ type Dependencies struct {
 	// Orchestrator is the orchestrator in this server, which approved
 	// requests and patches are handed to while orchestrator.enabled is on.
 	Orchestrator Orchestrator
+	// DefaultHarness is the harness this server starts a session on when
+	// nobody named one.
+	DefaultHarness func(ctx context.Context) (msg.Harness, error)
 }
 
 // Orchestrator is the orchestrator in this server as an approved request or

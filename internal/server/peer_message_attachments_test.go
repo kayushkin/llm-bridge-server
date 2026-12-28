@@ -209,6 +209,7 @@ func TestAutomaticPatchUsesLocalCodexModelPreference(t *testing.T) {
 	server := accepting.server
 	placing := mustSessionOn(t, accepting, "br_placing")
 	server.peers.Orchestrator = &orchestratorTakingPlacements{sessionID: placing}
+	codexOnAnotherMachineIsTheDefault(t, server)
 	if err := server.settings.Set(config.SettingOrchestratorEnabled, "true"); err != nil {
 		t.Fatal(err)
 	}

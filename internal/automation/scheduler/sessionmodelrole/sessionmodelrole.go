@@ -10,12 +10,11 @@
 // the role is a scheduler setting or a job field.
 //
 // llm-bridge-server takes the role in harness_config.model, resolves it to the
-// role's FIRST model, and records that the session chose it. It does not try
-// the role's later models, and at create it does not check that the harness
-// can run the model: a role whose first model is an OpenAI model would be
-// pinned on a claude_code session and fail only when the harness spawned. So
-// Check asks model-store what the role resolves to and llm-bridge-server which
-// providers the harness runs, and refuses the pair before any session exists.
+// first model in the role's list that the session's harness can run, and
+// records that the session chose it. A role none of whose models the harness
+// can run cannot start a session on it. Check asks model-store for the role's
+// list and llm-bridge-server which providers the harness runs, and refuses such
+// a pair before any session exists.
 package sessionmodelrole
 
 import (
@@ -68,20 +67,20 @@ func New(modelStoreURL, bridgeURL string) Checker {
 }
 
 // Check returns the model a session on harness would start on if it asked for
-// role: the role's first model, as llm-bridge-server resolves it. It fails when
-// either service cannot answer, when model-store has no such role, when the
-// bridge does not know the harness, and when the harness cannot run the
-// model's provider.
+// role: the first model in the role's list whose provider the harness runs, as
+// llm-bridge-server resolves it. It fails when either service cannot answer,
+// when model-store has no such role, when the bridge does not know the harness,
+// and when the harness can run none of the role's models.
 func (checker Checker) Check(role string, harness msg.Harness) (Model, error) {
 	return checkRole(checker, role, harness)
 }
 
-// RoleSources answers what a check needs: the role's first model, and the
+// RoleSources answers what a check needs: the role's models, and the
 // providers a harness runs. Checker reads them over HTTP; llm-bridge-server
 // answers them in process for the scheduler inside it.
 type RoleSources interface {
-	// FirstModelOfRole is the role's first model.
-	FirstModelOfRole(role string) (Model, error)
+	// ModelsOfRole is the role's models, in the order to try them.
+	ModelsOfRole(role string) ([]Model, error)
 	// ProvidersOfHarness is the providers harness runs, nil for any. A
 	// harness the bridge does not know is an error.
 	ProvidersOfHarness(harness msg.Harness) ([]string, error)
@@ -105,41 +104,45 @@ func checkRole(sources RoleSources, role string, harness msg.Harness) (Model, er
 	if role == "" {
 		return Model{}, fmt.Errorf("no model role to start a %s session on", harness)
 	}
-	model, err := sources.FirstModelOfRole(role)
+	models, err := sources.ModelsOfRole(role)
 	if err != nil {
 		return Model{}, err
 	}
-	if model.ID == "" || model.Provider == "" {
-		return Model{}, fmt.Errorf("resolve model role %q: model-store has a model with no id or no provider: %+v", role, model)
+	if len(models) == 0 {
+		return Model{}, fmt.Errorf("resolve model role %q: it lists no models in model-store", role)
 	}
 	providers, err := sources.ProvidersOfHarness(harness)
 	if err != nil {
 		return Model{}, err
 	}
-	// The bridge sends no list for a harness that runs any provider.
-	if providers != nil && !slices.Contains(providers, model.Provider) {
-		return Model{}, fmt.Errorf("role %q starts a session on %s, a %s model, and harness %s runs only %s models; name a role whose first model it can run, or change the role's models in model-store",
-			role, model.ID, model.Provider, harness, strings.Join(providers, ", "))
+	var listed []string
+	for _, model := range models {
+		if model.ID == "" || model.Provider == "" {
+			return Model{}, fmt.Errorf("resolve model role %q: model-store has a model with no id or no provider: %+v", role, model)
+		}
+		// The bridge sends no list for a harness that runs any provider.
+		if providers == nil || slices.Contains(providers, model.Provider) {
+			return model, nil
+		}
+		listed = append(listed, fmt.Sprintf("%s (%s)", model.ID, model.Provider))
 	}
-	return model, nil
+	return Model{}, fmt.Errorf("role %q lists %s, and harness %s runs only %s models; name a role with a model it can run, or add one to the role in model-store",
+		role, strings.Join(listed, ", "), harness, strings.Join(providers, ", "))
 }
 
-// FirstModelOfRole reads model-store's GET /api/roles/{role}, the role's
-// first model.
-func (checker Checker) FirstModelOfRole(role string) (Model, error) {
-	address := strings.TrimRight(checker.ModelStoreURL, "/") + "/api/roles/" + url.PathEscape(role)
+// ModelsOfRole reads model-store's GET /api/roles/{role}/models, every model
+// of the role in the order to try them.
+func (checker Checker) ModelsOfRole(role string) ([]Model, error) {
+	address := strings.TrimRight(checker.ModelStoreURL, "/") + "/api/roles/" + url.PathEscape(role) + "/models"
 	body, err := checker.get(address)
 	if err != nil {
-		return Model{}, fmt.Errorf("resolve model role %q with model-store: %w", role, err)
+		return nil, fmt.Errorf("resolve model role %q with model-store: %w", role, err)
 	}
-	var model Model
-	if err := json.Unmarshal(body, &model); err != nil {
-		return Model{}, fmt.Errorf("resolve model role %q: decode GET %s: %w", role, address, err)
+	var models []Model
+	if err := json.Unmarshal(body, &models); err != nil {
+		return nil, fmt.Errorf("resolve model role %q: decode GET %s: %w", role, address, err)
 	}
-	if model.ID == "" || model.Provider == "" {
-		return Model{}, fmt.Errorf("resolve model role %q: model-store answered a model with no id or no provider: %s", role, strings.TrimSpace(string(body)))
-	}
-	return model, nil
+	return models, nil
 }
 
 // ProvidersOfHarness reads the providers llm-bridge-server's GET /harnesses

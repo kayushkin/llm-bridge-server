@@ -16,6 +16,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/peers"
 
+	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -321,6 +322,23 @@ func bearerJSONRequest(t *testing.T, server *peerTestServer, token, method, path
 	return serve(server.server, request)
 }
 
+// codexOnAnotherMachineIsTheDefault gives server one Codex instance, on a
+// machine of its own, and puts the OpenAI model first in the default role, so a
+// session that names no harness would run there.
+func codexOnAnotherMachineIsTheDefault(t *testing.T, server *Server) {
+	t.Helper()
+	if err := server.harnessStore.CreateMachine(&msg.Machine{ID: "m_codex_elsewhere", Name: "codex-elsewhere", Transport: msg.TransportRunner}); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.harnessStore.CreateInstance(&msg.Instance{ID: "codex-elsewhere", MachineID: "m_codex_elsewhere", Name: "codex-elsewhere", HarnessType: msg.HarnessCodex, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.modelStore.SetRoleModels(models.RoleDefault, []string{"mock-gpt-model"}); err != nil {
+		t.Fatal(err)
+	}
+	server.oneShotRouter.InstanceByProvider = func() map[string]string { return map[string]string{"openai": "codex-elsewhere"} }
+}
+
 // TestOnAServerWithAnOrchestratorItPlacesWhatAnAdministratorApproved hands an
 // approved request to a fake orchestrator, which is asked to place it, and
 // checks that only the session it was handed to (or an administrator) can
@@ -334,6 +352,7 @@ func TestOnAServerWithAnOrchestratorItPlacesWhatAnAdministratorApproved(t *testi
 
 	orchestrator := &orchestratorTakingPlacements{sessionID: placingSession}
 	accepting.server.peers.Orchestrator = orchestrator
+	codexOnAnotherMachineIsTheDefault(t, accepting.server)
 	if err := accepting.server.settings.Set(config.SettingOrchestratorEnabled, "true"); err != nil {
 		t.Fatal(err)
 	}

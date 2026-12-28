@@ -122,15 +122,19 @@ func (s *Service) snapshotSessionDefaultsIntoSession(ctx context.Context, sess *
 		layers[msg.EffectiveSettingEffort] = msg.EffectiveLayerHarnessDefault
 	}
 
-	// persistent mode: only the creator turns it on. The model has the last
-	// word on both: persistent mode it does not have is refused, and an effort
-	// it does not take, whoever chose it, goes down to the closest it does.
-	settings, err := s.settleEffortAndPersistentMode(sess, cfg)
+	// persistent mode and speed: only the creator chooses them. The model has
+	// the last word on all three: a persistent mode or a service tier it does
+	// not have is refused, and an effort it does not take, whoever chose it,
+	// goes down to the closest it does.
+	settings, err := s.settleSettingsTheModelTakes(sess, cfg)
 	if err != nil {
 		return err
 	}
 	if settings.persistent {
 		layers[msg.EffectiveSettingPersistent] = msg.EffectiveLayerSession
+	}
+	if settings.serviceTier != "" {
+		layers[msg.EffectiveSettingServiceTier] = msg.EffectiveLayerSession
 	}
 
 	// spend ceiling: a column, not a harness_config key
@@ -234,10 +238,10 @@ func (s *Service) snapshotSessionDefaultsIntoSession(ctx context.Context, sess *
 	return nil
 }
 
-// settleEffortAndPersistentMode makes the effort and the persistent mode in
-// cfg, the session's settings while they are being decided, ones the model in
-// it takes.
-func (s *Service) settleEffortAndPersistentMode(sess *store.Session, cfg map[string]json.RawMessage) (modelSettings, error) {
+// settleSettingsTheModelTakes makes the effort, the persistent mode and the
+// service tier in cfg, the session's settings while they are being decided,
+// ones the model in it takes.
+func (s *Service) settleSettingsTheModelTakes(sess *store.Session, cfg map[string]json.RawMessage) (modelSettings, error) {
 	deciding := *sess
 	if err := harnessconfig.Replace(&deciding, cfg); err != nil {
 		return modelSettings{}, err
@@ -249,7 +253,10 @@ func (s *Service) settleEffortAndPersistentMode(sess *store.Session, cfg map[str
 	if !settings.persistent {
 		delete(cfg, harnessconfig.KeyPersistent)
 	}
-	if settings.effort == "" && !settings.persistent {
+	if settings.serviceTier == "" {
+		delete(cfg, harnessconfig.KeyServiceTier)
+	}
+	if settings.effort == "" && !settings.persistent && settings.serviceTier == "" {
 		return settings, nil
 	}
 	offer, err := s.offerForModelOf(&deciding)
@@ -257,9 +264,9 @@ func (s *Service) settleEffortAndPersistentMode(sess *store.Session, cfg map[str
 		return modelSettings{}, err
 	}
 	if settings.effort == msg.EffortPersistent {
-		return modelSettings{}, offer.checkAskedFor(settings.effort, false)
+		return modelSettings{}, offer.checkAskedFor(settings.effort, false, "")
 	}
-	if err := offer.checkAskedFor("", settings.persistent); err != nil {
+	if err := offer.checkAskedFor("", settings.persistent, settings.serviceTier); err != nil {
 		return modelSettings{}, err
 	}
 	if settings.effort != "" && !offer.takesEffort(settings.effort) {

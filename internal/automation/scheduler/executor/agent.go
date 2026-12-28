@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,10 +23,12 @@ import (
 // the run's status is the turn's outcome rather than the fact that a message
 // was sent (agent_session_outcome.go).
 //
-// For the first turn (empty SessionID) the executor looks up the first enabled
-// harness instance matching the job's orchestrator in llm-bridge-server's
-// instances and builds a CreateSessionRequest naming the model-store role the
-// session runs on: the job's model_role, or the agent_job_model_role setting.
+// For the first turn (empty SessionID) the executor builds a
+// CreateSessionRequest naming the model-store role the session runs on: the
+// job's model_role, or the agent_job_model_role setting. A job that names an
+// orchestrator starts on the first enabled instance of that harness. One that
+// names none leaves the harness to llm-bridge-server, which starts it on the
+// first model of the role whose subscription is not used up.
 // The session runs as the principal scheduler.agent_job_principal_id names, so
 // its agent holds that principal's token for the operator routes its prompt
 // calls (the workspace in notes, issues).
@@ -98,8 +101,6 @@ func NewAgentExecutor(bridge Bridge, notesURL, sessionPrincipalID string, defaul
 // canonical llm-bridge harness kind. Preserve an explicit choice.
 func orchestratorHarness(orchestrator string) msg.Harness {
 	switch orchestrator {
-	case "":
-		return config.DefaultSessionHarness
 	case "claude-code", "claude_code":
 		return msg.HarnessClaudeCode
 	case "codex":
@@ -214,9 +215,6 @@ func (e *AgentExecutor) Run(run AgentRun) Result {
 	orchestrator := run.Orchestrator
 	sessionID := run.SessionID
 
-	if orchestrator == "" {
-		orchestrator = string(config.DefaultSessionHarness)
-	}
 	sessionPrincipalID := run.SessionPrincipalID
 	if sessionPrincipalID == "" {
 		sessionPrincipalID = e.sessionPrincipalID
@@ -239,15 +237,26 @@ func (e *AgentExecutor) Run(run AgentRun) Result {
 	ctx := context.Background()
 	var started string
 	if sessionID == "" {
-		// First turn: look up an instance and create the session.
+		// First turn: create the session.
 		create, startsOn, err := e.newSessionRequest(agent, orchestrator, run.ModelRole, sessionPrincipalID)
 		if err != nil {
 			return Result{Status: runstatus.Error, Output: err.Error()}
 		}
-		sessionID = fmt.Sprintf("scheduler-%s-%d", orchestrator, sentAt.UTC().UnixNano())
+		sessionID = fmt.Sprintf("scheduler-%d", sentAt.UTC().UnixNano())
+		if orchestrator != "" {
+			sessionID = fmt.Sprintf("scheduler-%s-%d", orchestrator, sentAt.UTC().UnixNano())
+		}
 		create.SessionID = sessionID
-		if _, err := e.bridge.CreateSession(ctx, *create); err != nil {
-			return Result{Status: runstatus.Error, Output: fmt.Sprintf("creating session %s: %v", sessionID, err)}
+		created, err := e.bridge.CreateSession(ctx, *create)
+		if err != nil {
+			return Result{Status: runstatus.Error, Output: fmt.Sprintf("creating session %s%s: %v", sessionID, startsOn, err)}
+		}
+		if create.Harness == "" {
+			chosen, err := harnessAndModelChosenFor(created)
+			if err != nil {
+				return Result{Status: runstatus.Error, Output: fmt.Sprintf("created session %s: %v", sessionID, err)}
+			}
+			startsOn += chosen
 		}
 		started = fmt.Sprintf("created session %s as %s%s", sessionID, describePrincipal(create.PrincipalID), startsOn)
 	} else {
@@ -274,10 +283,23 @@ func describePrincipal(principalID string) string {
 	return principalID
 }
 
+// harnessAndModelChosenFor says, for a run's output, which harness and model
+// llm-bridge-server started a session on when the job named no orchestrator.
+func harnessAndModelChosenFor(session *msg.ManagedSession) (string, error) {
+	var settings struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(session.HarnessConfig, &settings); err != nil {
+		return "", fmt.Errorf("read the model it started on from its harness_config: %w", err)
+	}
+	return fmt.Sprintf(", harness=%s, model=%s", session.Harness, settings.Model), nil
+}
+
 // newSessionRequest builds the create request for a job's first turn: the
-// first enabled instance of the orchestrator's harness, and the model role the
-// session runs on, checked against what that harness can run. The second value
-// says which role and model, for the run's output.
+// model role the session runs on and, when the job names an orchestrator, the
+// first enabled instance of that harness, once the role is known to list a
+// model the harness runs. The second value says which role, and which model
+// when that is already settled, for the run's output.
 func (e *AgentExecutor) newSessionRequest(agent, orchestrator, jobModelRole, sessionPrincipalID string) (*msg.CreateSessionRequest, string, error) {
 	if e.defaultModelRole == nil || e.modelRoles == nil {
 		return nil, "", fmt.Errorf("the agent executor has no model role to start a session on")
@@ -289,18 +311,8 @@ func (e *AgentExecutor) newSessionRequest(agent, orchestrator, jobModelRole, ses
 	if role == "" {
 		return nil, "", fmt.Errorf("no model role: the job names none and the agent_job_model_role setting is empty")
 	}
-	h := orchestratorHarness(orchestrator)
-	model, err := e.modelRoles.Check(role, h)
-	if err != nil {
-		return nil, "", fmt.Errorf("model role %q from %s: %w", role, from, err)
-	}
-	instanceID, err := e.firstEnabledInstance(h)
-	if err != nil {
-		return nil, "", err
-	}
+	startsOn := fmt.Sprintf(" role=%s from %s", role, from)
 	create := &msg.CreateSessionRequest{
-		Harness:     h,
-		InstanceID:  instanceID,
 		AgentID:     agent,
 		Purpose:     "scheduled-task",
 		Origin:      AgentSessionOrigin,
@@ -310,5 +322,17 @@ func (e *AgentExecutor) newSessionRequest(agent, orchestrator, jobModelRole, ses
 	if err := sessionmodelrole.SetModelRole(create, role); err != nil {
 		return nil, "", err
 	}
-	return create, fmt.Sprintf(" role=%s from %s, model=%s", role, from, model.ID), nil
+	if orchestrator == "" {
+		return create, startsOn, nil
+	}
+	create.Harness = orchestratorHarness(orchestrator)
+	model, err := e.modelRoles.Check(role, create.Harness)
+	if err != nil {
+		return nil, "", fmt.Errorf("model role %q from %s: %w", role, from, err)
+	}
+	create.InstanceID, err = e.firstEnabledInstance(create.Harness)
+	if err != nil {
+		return nil, "", err
+	}
+	return create, startsOn + ", model=" + model.ID, nil
 }

@@ -187,6 +187,7 @@ export type {
   HarnessMeta,
   HarnessModel,
   HarnessModelEffort,
+  HarnessModelServiceTier,
   HarnessModelList,
   PendingHook,
   HookResolveInput,

@@ -490,6 +490,9 @@ describe('ApiClient.setConfig — camelCase → snake_case body, only provided f
     // Persistent mode turned off is said, not left out.
     await api.setConfig('br_1', { persistent: false });
     expect(JSON.parse(String(seen[2]!.init?.body))).toEqual({ persistent: false });
+    // So is a speed set back to standard.
+    await api.setConfig('br_1', { serviceTier: '' });
+    expect(JSON.parse(String(seen[3]!.init?.body))).toEqual({ service_tier: '' });
   });
 
   it('throws loud on a non-2xx', async () => {
@@ -554,6 +557,7 @@ describe('ApiClient.getHarnesses — snake_case HarnessInfo → camelCase Harnes
               efforts: [{ value: 'low' }, { value: 'high', description: 'Thinks longer' }],
               default_effort: 'high',
               supports_persistent: true,
+              service_tiers: [{ id: 'fast', name: 'Fast', description: '2x speed', outside_plan: true }, { id: 'priority', name: 'Priority' }],
               context_window: 200_000,
             },
             { id: 'haiku', name: 'Haiku' },
@@ -590,9 +594,10 @@ describe('ApiClient.getHarnesses — snake_case HarnessInfo → camelCase Harnes
             efforts: [{ value: 'low' }, { value: 'high', description: 'Thinks longer' }],
             defaultEffort: 'high',
             supportsPersistent: true,
+            serviceTiers: [{ id: 'fast', name: 'Fast', description: '2x speed', outsidePlan: true }, { id: 'priority', name: 'Priority', outsidePlan: false }],
             contextWindow: 200_000,
           },
-          { id: 'haiku', name: 'Haiku', efforts: [], supportsPersistent: false },
+          { id: 'haiku', name: 'Haiku', efforts: [], supportsPersistent: false, serviceTiers: [] },
         ],
       },
     });

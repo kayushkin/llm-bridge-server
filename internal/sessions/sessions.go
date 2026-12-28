@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -37,7 +38,6 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/bundles"
 	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
-	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -332,6 +332,20 @@ type sessionCreation struct {
 	// managerSessionReachable says whether the creator may name parent as the
 	// new session's manager. Nil for a creator that reaches every session.
 	managerSessionReachable func(ctx context.Context, parent *store.Session) (bool, error)
+	// agentOfSessionID is the session whose agent asked, or empty when a
+	// person or a service did.
+	agentOfSessionID string
+}
+
+// agentAskingOf is the session whose agent sent the request, with the
+// session's own token or as one starting a delegate, or empty when a person
+// or a service sent it.
+func agentAskingOf(r *http.Request) string {
+	caller, ok := requestcaller.FromRequest(r)
+	if !ok {
+		return ""
+	}
+	return cmp.Or(caller.SessionAgentTokenOfSessionID, caller.DelegatingAgentOfSessionID)
 }
 
 // sessionCreationOfRequest reads who a POST /sessions acts as and settles the
@@ -339,6 +353,7 @@ type sessionCreation struct {
 // the refusal, when that caller may not create the session it asks for.
 func (s *Service) sessionCreationOfRequest(w http.ResponseWriter, r *http.Request, req *CreateSessionRequest) (sessionCreation, bool) {
 	var creation sessionCreation
+	creation.agentOfSessionID = agentAskingOf(r)
 	// A session's agent starts a delegate under its own session, as that
 	// session's principal (delegate_sessions.go).
 	if caller, ok := requestcaller.FromRequest(r); ok && caller.DelegatingAgentOfSessionID != "" {
@@ -449,18 +464,23 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 		creatorSubject.ThroughPeerPrincipalID = creation.peerOrigin.PeerPrincipalID
 	}
 
-	if req.Harness == "" {
-		req.Harness = config.DefaultSessionHarness
-		if req.InstanceID != "" {
-			if s.HarnessStore() == nil {
-				return nil, sessionanswer.PlainText(http.StatusServiceUnavailable, "harness-store not configured")
-			}
-			instance, err := s.HarnessStore().GetInstance(req.InstanceID)
-			if err != nil {
-				return nil, sessionanswer.PlainText(http.StatusBadRequest, fmt.Sprintf("read instance %s: %v", req.InstanceID, err))
-			}
-			req.Harness = instance.HarnessType
+	switch {
+	case req.Harness != "":
+	case req.InstanceID != "":
+		if s.HarnessStore() == nil {
+			return nil, sessionanswer.PlainText(http.StatusServiceUnavailable, "harness-store not configured")
 		}
+		instance, err := s.HarnessStore().GetInstance(req.InstanceID)
+		if err != nil {
+			return nil, sessionanswer.PlainText(http.StatusBadRequest, fmt.Sprintf("read instance %s: %v", req.InstanceID, err))
+		}
+		req.Harness = instance.HarnessType
+	default:
+		harness, err := s.harnessForNewSession(ctx, &store.Session{BundleID: req.BundleID, HarnessConfig: req.HarnessConfig})
+		if err != nil {
+			return nil, sessionanswer.JSONError(http.StatusUnprocessableEntity, "harness_undecided", err.Error())
+		}
+		req.Harness = harness
 	}
 	h := req.Harness
 	if !harnesscatalog.IsValidHarness(h) {
@@ -744,6 +764,12 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 		}
 		body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": err.Error()}})
 		return nil, sessionanswer.PlainText(http.StatusUnprocessableEntity, string(body))
+	}
+	switch err := s.checkAgentMayChooseSpeed(creation.agentOfSessionID, sess); {
+	case errors.Is(err, errPersonChoosesPaidSpeed):
+		return nil, sessionanswer.JSONError(http.StatusForbidden, "person_chooses_paid_speed", err.Error())
+	case err != nil:
+		return nil, sessionanswer.PlainText(http.StatusInternalServerError, err.Error())
 	}
 
 	// The origin goes in before the session does, so no session started for a
@@ -1472,10 +1498,11 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 	if origin == "" {
 		origin = parent.Origin
 	}
-	// All of the parent's settings but persistent mode. That is a choice for
-	// the work the parent is on, and a fork made to ask one question would
-	// otherwise work on for hours.
-	forkedConfig, err := harnessConfigWithoutPersistentMode(parent)
+	// All of the parent's settings but persistent mode and its speed. Those
+	// are choices for the work the parent is on: a fork made to ask one
+	// question would otherwise work on for hours, or at a speed that costs
+	// more than the question is worth.
+	forkedConfig, err := harnessConfigForFork(parent)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1555,7 +1582,7 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 // it as silence. A budget-only fast path that swallowed it would drop the tool
 // change on exactly the sessions the escape hatch exists to revive.
 func CarriesHarnessConfig(req ConfigSessionRequest) bool {
-	return req.Model != "" || req.Effort != "" || req.DisabledTools != nil || req.Persistent != nil
+	return req.Model != "" || req.Effort != "" || req.DisabledTools != nil || req.Persistent != nil || req.ServiceTier != nil
 }
 
 func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
@@ -1639,7 +1666,7 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var selection *msg.ModelSelection
 	if req.Model != "" {
-		resolved, err := s.selectionFromRequested(req.Model, msg.ModelSelectedBySession)
+		resolved, err := s.selectionFromRequested(sess.Harness, req.Model, msg.ModelSelectedBySession)
 		if err != nil {
 			body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "model_unresolvable", "message": err.Error()}})
 			http.Error(w, string(body), http.StatusBadRequest)
@@ -1673,6 +1700,16 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if req.ServiceTier != nil {
+		switch err := s.checkAgentMayChooseSpeed(agentAskingOf(r), sess); {
+		case errors.Is(err, errPersonChoosesPaidSpeed):
+			httpjson.WriteJSONError(w, http.StatusForbidden, "person_chooses_paid_speed", err.Error())
+			return
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 
 	// Persisted on BOTH branches, and BEFORE forwarding. This used to persist
 	// only when there was no live process: a model set on a running session
@@ -1705,8 +1742,8 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 // mergeHarnessConfig folds the harness-facing fields of a config request into a
 // session's stored `harness_config` blob, leaving every other key alone.
 //
-// Only the four fields `CarriesHarnessConfig` recognizes are written, and only
-// when set — `max_budget` is server state persisted separately, and an unset
+// Only the fields `CarriesHarnessConfig` recognizes are written, and only when
+// set — `max_budget` is server state persisted separately, and an unset
 // field means "leave this as it is" rather than "clear it".
 func mergeHarnessConfig(current json.RawMessage, req ConfigSessionRequest) (json.RawMessage, error) {
 	cfg := map[string]json.RawMessage{}
@@ -1746,6 +1783,16 @@ func mergeHarnessConfig(current json.RawMessage, req ConfigSessionRequest) (json
 			delete(cfg, harnessconfig.KeyPersistent)
 		}
 		if err := markSettingChosenOnSession(cfg, msg.EffectiveSettingPersistent); err != nil {
+			return nil, err
+		}
+	}
+	if req.ServiceTier != nil {
+		if *req.ServiceTier == "" {
+			delete(cfg, harnessconfig.KeyServiceTier)
+		} else if err := set(harnessconfig.KeyServiceTier, *req.ServiceTier); err != nil {
+			return nil, err
+		}
+		if err := markSettingChosenOnSession(cfg, msg.EffectiveSettingServiceTier); err != nil {
 			return nil, err
 		}
 	}

@@ -47,6 +47,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/snapshots"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/toolfiles"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuereads"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // composeServices builds the packages split out of this server from its
@@ -172,6 +173,7 @@ func (s *Server) composeServices() {
 		Server:          s,
 		SessionStarters: s.login,
 		Orchestrator:    orchestratorForPeers{server: s},
+		DefaultHarness:  func(ctx context.Context) (msg.Harness, error) { return s.sessions.DefaultHarness(ctx) },
 	}}
 	s.operationRoutes = &operationroutes.Service{Dependencies: operationroutes.Dependencies{
 		GrantChecker:   s.grantChecker,

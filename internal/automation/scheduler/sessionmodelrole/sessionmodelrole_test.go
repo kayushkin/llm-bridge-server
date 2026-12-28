@@ -10,26 +10,29 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
-// stubServices serves model-store's GET /api/roles/{role} and
+// stubServices serves model-store's GET /api/roles/{role}/models and
 // llm-bridge-server's GET /harnesses from one server, with the shapes the live
 // services answer.
 func stubServices(t *testing.T) *httptest.Server {
 	t.Helper()
-	firstModels := map[string]Model{
-		"default":  {ID: "claude-opus-test", Provider: "anthropic"},
-		"balanced": {ID: "gpt-test", Provider: "openai"},
+	opus, gpt := Model{ID: "claude-opus-test", Provider: "anthropic"}, Model{ID: "gpt-test", Provider: "openai"}
+	modelsOfRoles := map[string][]Model{
+		"/api/roles/default/models":   {opus},
+		"/api/roles/balanced/models":  {gpt},
+		"/api/roles/best/models":      {opus, gpt},
+		"/api/roles/efficient/models": {},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/harnesses":
 			w.Write([]byte(`[{"name":"claude_code","supported_providers":["anthropic"]},{"name":"codex","supported_providers":["openai"]},{"name":"openclaw","supported_providers":null}]`))
 		case strings.HasPrefix(r.URL.Path, "/api/roles/"):
-			model, ok := firstModels[strings.TrimPrefix(r.URL.Path, "/api/roles/")]
+			models, ok := modelsOfRoles[r.URL.Path]
 			if !ok {
 				http.Error(w, `{"error":"unknown role"}`, http.StatusNotFound)
 				return
 			}
-			json.NewEncoder(w).Encode(model)
+			json.NewEncoder(w).Encode(models)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			http.Error(w, "unexpected", http.StatusInternalServerError)
@@ -39,7 +42,7 @@ func stubServices(t *testing.T) *httptest.Server {
 	return server
 }
 
-func TestCheckReturnsTheRolesFirstModelWhenTheHarnessRunsIt(t *testing.T) {
+func TestCheckReturnsTheFirstModelOfTheRoleThatTheHarnessRuns(t *testing.T) {
 	server := stubServices(t)
 	model, err := New(server.URL, server.URL).Check("default", msg.HarnessClaudeCode)
 	if err != nil {
@@ -53,6 +56,11 @@ func TestCheckReturnsTheRolesFirstModelWhenTheHarnessRunsIt(t *testing.T) {
 	}
 	if _, err := New(server.URL, server.URL).Check("balanced", msg.HarnessOpenClaw); err != nil {
 		t.Errorf("a harness that runs any provider was refused: %v", err)
+	}
+	for harness, want := range map[msg.Harness]string{msg.HarnessClaudeCode: "claude-opus-test", msg.HarnessCodex: "gpt-test", msg.HarnessOpenClaw: "claude-opus-test"} {
+		if model, err := New(server.URL, server.URL).Check("best", harness); err != nil || model.ID != want {
+			t.Errorf("best, which lists two makers' models, starts %s on %+v, %v; want %s", harness, model, err, want)
+		}
 	}
 }
 
@@ -71,9 +79,10 @@ func TestCheckRefusesWhatItCannotResolve(t *testing.T) {
 		harness msg.Harness
 		want    string
 	}{
-		"unknown role":    {"cheapest", msg.HarnessClaudeCode, "404"},
-		"empty role":      {"", msg.HarnessClaudeCode, "no model role"},
-		"unknown harness": {"default", msg.Harness("nonesuch"), "does not know harness"},
+		"unknown role":        {"cheapest", msg.HarnessClaudeCode, "404"},
+		"role with no models": {"efficient", msg.HarnessClaudeCode, "lists no models"},
+		"empty role":          {"", msg.HarnessClaudeCode, "no model role"},
+		"unknown harness":     {"default", msg.Harness("nonesuch"), "does not know harness"},
 	} {
 		if _, err := New(server.URL, server.URL).Check(testCase.role, testCase.harness); err == nil || !strings.Contains(err.Error(), testCase.want) {
 			t.Errorf("%s: err = %v, want one containing %q", name, err, testCase.want)

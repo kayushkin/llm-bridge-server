@@ -122,7 +122,11 @@ func (request codexRepair) priceHistory(tx *sql.Tx, provider string, input, outp
 			}
 			repeats++
 		} else {
-			running += modelpricing.CodexCallUSD(&call, input, output)
+			cost, known := modelpricing.CodexCallUSD(&call, input, output)
+			if !known {
+				return nil, fmt.Errorf("event %d ran at service tier %q, whose price nobody recorded", id, call.ServiceTier)
+			}
+			running += cost
 		}
 		prices = append(prices, running)
 		previous = call

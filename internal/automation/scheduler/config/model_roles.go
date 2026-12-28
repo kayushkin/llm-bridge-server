@@ -45,13 +45,13 @@ const (
 var ModelRoleSettingKeys = []string{SettingAgentJobModelRole, SettingHeraldModelRole}
 
 // sessionModelRoleDefinition declares the role a session this repo starts runs
-// on. A session is not a one-shot call: llm-bridge-server pins it to the role's
-// FIRST model and never tries the rest, and the session's harness must be able
-// to run that model, which is checked before the session is created.
+// on. A session is not a one-shot call: llm-bridge-server pins it to the first
+// model of the role that its harness can run and never tries another. With no
+// harness named it chooses one whose subscription is not used up.
 func sessionModelRoleDefinition(key, variable, defaultRole, description string) servicesettings.Definition {
 	return servicesettings.Definition{Key: key, EnvironmentVariable: variable, Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeModelRole,
 		Default: defaultRole, Required: true, Editable: true,
-		Description: description + " A model-store role (best, default, balanced, efficient): the session runs on the role's first model, with no fallback to the rest, and is not started when its harness cannot run that model. Read when each session is started, so a change applies to the next one."}
+		Description: description + " A model-store role (best, default, balanced, efficient): the session runs on the first of the role's models that its harness can run and stays on it, and is not started when there is none. With no harness named, the first model whose subscription is not used up decides it. Read when each session is started, so a change applies to the next one."}
 }
 
 func modelRoleDefinitions() []servicesettings.Definition {

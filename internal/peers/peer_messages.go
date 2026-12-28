@@ -1082,7 +1082,7 @@ func (s *Service) HandlePlacePeerMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if strings.HasPrefix(placedBy, "session:") {
-		if err := s.selectAutomaticPeerInstance(message.Kind, &placement); err != nil {
+		if err := s.selectAutomaticPeerInstance(r.Context(), message.Kind, &placement); err != nil {
 			httpjson.WriteJSONError(w, http.StatusConflict, "automatic_placement_failed", err.Error())
 			return
 		}
@@ -1119,21 +1119,27 @@ func (s *Service) HandlePlacePeerMessage(w http.ResponseWriter, r *http.Request)
 	s.writePeerMessage(w, message.ID)
 }
 
-// Automatic patches use the default harness and its configured model on the
-// chosen machine. Other requests may need a specific harness, but an old
-// orchestrator prompt must not send them to Claude Code and spend credits.
-func (s *Service) selectAutomaticPeerInstance(kind msg.PeerMessageKind, placement *msg.PeerMessagePlaceRequest) error {
+// A patch the orchestrator places starts on the harness this server gives work
+// nobody chose one for, on the machine the orchestrator chose. That harness
+// follows the subscriptions, and may have changed since the placement brief
+// named it. Another request may need a specific harness, so it starts on the
+// instance the orchestrator chose.
+func (s *Service) selectAutomaticPeerInstance(ctx context.Context, kind msg.PeerMessageKind, placement *msg.PeerMessagePlaceRequest) error {
+	if kind != msg.PeerMessageKindPatch {
+		return nil
+	}
 	chosen, err := s.HarnessStore().GetInstance(placement.InstanceID)
 	if err != nil {
 		return err
 	}
-	if kind != msg.PeerMessageKindPatch && chosen.HarnessType != msg.HarnessClaudeCode {
+	harness, err := s.DefaultHarness(ctx)
+	if err != nil {
+		return err
+	}
+	if chosen.HarnessType == harness && chosen.Enabled {
 		return nil
 	}
-	if chosen.HarnessType == config.DefaultSessionHarness && chosen.Enabled {
-		return nil
-	}
-	instances, err := s.HarnessStore().ListInstancesByHarness(config.DefaultSessionHarness)
+	instances, err := s.HarnessStore().ListInstancesByHarness(harness)
 	if err != nil {
 		return err
 	}
@@ -1144,7 +1150,7 @@ func (s *Service) selectAutomaticPeerInstance(kind msg.PeerMessageKind, placemen
 			return nil
 		}
 	}
-	return fmt.Errorf("no enabled %s instance on machine %s for automatic placement", config.DefaultSessionHarness, chosen.MachineID)
+	return fmt.Errorf("no enabled %s instance on machine %s for automatic placement", harness, chosen.MachineID)
 }
 
 // CheckPeerMessageMayStartOn refuses an instance a message's session cannot
@@ -1276,10 +1282,11 @@ That starts the session as its own chat on that instance, with the first message
 
 // PeerPlacementPrompt is the bridge brief the orchestrator is sent to place
 // an approved request or patch, quoting the first message of its session.
-func PeerPlacementPrompt(message store.PeerMessage, connection store.PeerConnection, firstMessage, firstMessageTitle string) string {
+// harness is the one to place it on unless an operator chose another.
+func PeerPlacementPrompt(message store.PeerMessage, connection store.PeerConnection, harness msg.Harness, firstMessage, firstMessageTitle string) string {
 	fence := peerTextFenceTag()
 	frame := fmt.Sprintf(peerPlacementFrame, message.Kind, message.ID, MarkdownCodeSpan(otherServerLabel(connection)), connection.ID, message.Kind,
-		message.DecidedBy, config.DefaultSessionHarness, message.ID, msg.BridgeBriefQuoteEnd("message", fence))
+		message.DecidedBy, harness, message.ID, msg.BridgeBriefQuoteEnd("message", fence))
 	return msg.BridgeBrief{
 		Kind:  msg.BridgeBriefKindPeerPlacement,
 		From:  peerBriefFrom,
@@ -1303,9 +1310,13 @@ func (s *Service) askOrchestratorToPlacePeerMessage(ctx context.Context, message
 	if s.Orchestrator == nil {
 		return "", http.StatusConflict, "orchestrator_unreachable", "this server was built with no orchestrator to hand the message to"
 	}
+	harness, err := s.DefaultHarness(ctx)
+	if err != nil {
+		return "", http.StatusConflict, "harness_undecided", err.Error()
+	}
 	callContext, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	sessionID, err := s.Orchestrator.SendToHomeSession(callContext, PeerPlacementPrompt(message, connection, firstMessage, firstMessageTitle))
+	sessionID, err := s.Orchestrator.SendToHomeSession(callContext, PeerPlacementPrompt(message, connection, harness, firstMessage, firstMessageTitle))
 	if err != nil {
 		return "", http.StatusConflict, "orchestrator_refused", "the orchestrator did not take it: " + err.Error()
 	}

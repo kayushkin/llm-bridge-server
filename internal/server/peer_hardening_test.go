@@ -233,7 +233,7 @@ func TestPlacementQuotesTheFirstMessageWholeInItsOwnFence(t *testing.T) {
 	message := store.PeerMessage{ID: "peer_message_000001", RemoteMessageID: "peer_message_000009", CreatedAt: time.Now(), Kind: msg.PeerMessageKindRequest}
 	connection := store.PeerConnection{PeerConnection: msg.PeerConnection{ID: "peer_connection_000001", DisplayName: "laptop"}}
 	first := peers.FramedPeerRequestPrompt(message, connection, msg.PeerMessageBody{Title: "t", Prompt: "do it"})
-	placement := peers.PeerPlacementPrompt(message, connection, first, "t")
+	placement := peers.PeerPlacementPrompt(message, connection, msg.HarnessCodex, first, "t")
 	fence := regexp.MustCompile(`^<bridge-brief kind="peer-placement" from="llm-bridge-server" title="Place: t" fence="([0-9a-f]{16})">\n`).FindStringSubmatch(placement)
 	if fence == nil {
 		t.Fatalf("the placement should open as a placement brief naming its fence:\n%s", placement)

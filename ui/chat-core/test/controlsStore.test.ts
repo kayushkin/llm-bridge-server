@@ -26,6 +26,14 @@ describe('openPending — carries the pre-start model/effort', () => {
     expect(actions.patchPending({ effort: 'high' })?.persistent).toBe(true);
   });
 
+  it('stores a speed, and an empty one is standard and says nothing', () => {
+    const { actions } = createChatStore().getState();
+    const pending = actions.openPending({ harness: 'codex', serviceTier: 'priority' });
+    expect(pendingSessionConfig(pending)).toEqual({ serviceTier: 'priority' });
+    expect(pendingSessionConfig(actions.patchPending({ serviceTier: '' }))).toBeNull();
+    expect(pendingSessionConfig(actions.patchPending({ serviceTier: 'priority' }))).toEqual({ serviceTier: 'priority' });
+  });
+
   it('omits model/effort when not chosen', () => {
     const store = createChatStore();
     store.getState().actions.openPending({ harness: 'claudecode' });

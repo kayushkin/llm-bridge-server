@@ -103,9 +103,8 @@ type providerSpec struct {
 	WeekdayOnly bool          // if true, safe window only applies Mon–Fri
 	Cooldown    time.Duration // minimum time between fires
 	// ModelRoleSetting is the llm-bridge-server setting holding the model-store role
-	// this lane's sessions run on. One per lane, because a lane's harness runs
-	// one provider's models: a role whose first model is an OpenAI model cannot
-	// start a claude_code session, and the other way round.
+	// this lane's sessions run on. A lane's harness runs one provider's models,
+	// so its role must list one of them.
 	ModelRoleSetting string
 }
 

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // Roles are global, purpose-named pointers into the model registry. They exist
@@ -24,9 +26,9 @@ import (
 //
 //	turn-end-signal — llm-bridge-server's turn-end classifier, which turns a
 //	            finished turn's last message into question cards. Chosen by
-//	            eval-store eval_run_000010 (claude-haiku-5-5 accepted on 12 of
-//	            13 cases, gpt-5.6-terra on 10), while terra stays first in
-//	            balanced for the classification jobs it did better at.
+//	            eval-store eval_run_000017 on 2026-12-28: both judges accepted
+//	            claude-sonnet-5-6 on 12 of 13 cases, gpt-6.1-terra on 11 at a
+//	            third of the cost, and claude-haiku-5-5 on 6.
 //
 // A role may also name a job whose model the operator chose by name:
 //
@@ -52,9 +54,7 @@ import (
 //
 //	time-entry-reviewer — the model time-ledger-store asks, for each time
 //	            entry with its sources and evidence, whether the operator did
-//	            it. The operator chose claude-opus-5-5 by name on 2026-11-07,
-//	            and on 2026-12-21 pointed the review at the default role
-//	            instead (background_work.time_ledger_review.model_role).
+//	            it. The operator picks this model by name.
 //	            It holds one model and no fallback: a review another model
 //	            wrote would be signed with a name the operator did not pick.
 //
@@ -73,8 +73,12 @@ import (
 //
 // A role holds an ordered list of models: the first is the one callers use,
 // and the rest are the fallbacks a caller tries, in order, when a call to the
-// one before fails. model_roles keeps the first model, so a reader that knows
-// only ResolveRole keeps working; model_role_fallbacks keeps the rest.
+// one before fails. A session is not a call: it starts on one model and stays
+// on it, the first in the list that its harness can run. So a tier that lists
+// models of more than one maker serves every harness.
+//
+// model_roles keeps the first model, so a reader that knows only ResolveRole
+// keeps working; model_role_fallbacks keeps the rest.
 //
 // The set is fixed and defined ONCE here. Nothing else may carry its own copy;
 // a role outside this set is rejected at write time so a typo cannot create a
@@ -311,4 +315,35 @@ func (s *Store) ResolveRole(role string) (*Model, error) {
 		return nil, err
 	}
 	return s.ResolveModel(modelID)
+}
+
+// ResolveRoleForProviders returns the first model in the role's list that one
+// of the providers serves: the model a session starts on when it asks for the
+// role on a harness that runs only those providers' models. nil means any
+// provider, and then it is the role's first model.
+func (s *Store) ResolveRoleForProviders(role string, providers []string) (*Model, error) {
+	list, err := s.RoleModels(role)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("%w: %q", errRoleNotAssigned, role)
+	}
+	for _, model := range list {
+		if providers == nil || slices.Contains(providers, model.Provider) {
+			return model, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: role %q lists %s, and this harness runs only models of %s", ErrNoModelOfProviders, role, modelIDsInWords(list), strings.Join(providers, ", "))
+}
+
+// ErrNoModelOfProviders is a role none of whose models a harness can run.
+var ErrNoModelOfProviders = errors.New("no model of the role runs on this harness")
+
+func modelIDsInWords(list []*Model) string {
+	ids := make([]string, len(list))
+	for i, model := range list {
+		ids[i] = model.ID
+	}
+	return strings.Join(ids, ", ")
 }

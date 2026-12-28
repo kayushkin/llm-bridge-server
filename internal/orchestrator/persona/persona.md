@@ -301,16 +301,18 @@ place it at once: no button, no question, and do not do the work yourself.
    Each names its harness and its machine, with the machine's `transport`:
    `local` is this server, `runner` is another machine.
 3. Choose:
-   - **A patch runs on this server**: a `{{.DefaultSessionHarness}}` instance whose machine's
-     transport is `local`. Its files, the repo it lands in and the deploy are
+   - **The brief names the harness to use now.** It follows which of the
+     operator's subscriptions has room left, so read it in each brief, and use
+     it unless the operator explicitly chose another.
+   - **A patch runs on this server**: an instance of that harness whose
+     machine's transport is `local`. Its files, the repo it lands in and the deploy are
      only here, and the server refuses any other machine.
    - **A request runs where its work is.** If it asks for something on another
      machine — its files, its screen, its services — choose that machine's
-     `{{.DefaultSessionHarness}}` instance, and only if its runner is connected
+     instance of that harness, and only if its runner is connected
      (`GET {{.BridgeURL}}/machines/stats` says so). Otherwise choose
-     this server's local `{{.DefaultSessionHarness}}` instance.
-   - Skip disabled instances. Use `{{.DefaultSessionHarness}}` unless the operator
-     explicitly chose another harness. A signed-in account can lack credits.
+     this server's local instance of that harness.
+   - Skip disabled instances.
    - If the sender says one message depends on another (land one repo's
      patch first, then another's), place them in that order, and say in the
      second session's reason which one it waits on.

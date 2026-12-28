@@ -106,9 +106,9 @@ This prints a single-use passphrase. `llm-bridge-runner` on the other machine tr
 
 ## Use it
 
-A session runs on an enabled *instance* of its harness, so a machine and an instance must exist first (`POST /machines`, then `POST /instances` with `name`, `harness_type` and `machine_id`). If a request names only an instance, the bridge uses its harness. With neither, it chooses Codex. The chat keeps an explicit target until another is selected.
+A session runs on an enabled *instance* of its harness, so a machine and an instance must exist first (`POST /machines`, then `POST /instances` with `name`, `harness_type` and `machine_id`). If a request names only an instance, the bridge uses its harness. With neither, it takes the harness of the first model of the role the request names, or of the `default` role, whose subscription is not used up. The chat keeps an explicit target until another is selected.
 
-The orchestrator places approved patches on local Codex. Each new patch session takes the Codex model from `bridge-prefs.defaults.codex.model`. If the selected machine has no enabled Codex instance, the patch stays approved for another placement. Administrators can still place a patch directly on a different local harness. For other requests the bridge redirects automatic Claude Code placements to Codex on the selected machine.
+The orchestrator places approved patches on this server, on the harness a session with none named takes. Each new patch session takes that harness's model from `bridge-prefs.defaults`. If the selected machine has no enabled instance of it, the patch stays approved for another placement. Administrators can still place a patch directly on a different local harness. Another request starts on the instance the orchestrator chose for it.
 
 If Claude Code refuses a new chat's first text message for lack of credits, the bridge hands the chat off to an eligible Codex instance on the same machine, once, and sends the message there. This is the only handoff the server makes without someone deciding on it.
 
@@ -331,7 +331,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sessions/{id}/chat-links/{link_id}` | One chat link and its log of messages both ways | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/chat-links/{link_id}/end` | End a chat link; what the person sends after is not kept | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/compact` | Compact the context | owner |
-| `POST` | `/sessions/{id}/config` | Change model, effort, persistent mode, budget or disabled tools | owner |
+| `POST` | `/sessions/{id}/config` | Change model, effort, persistent mode, speed, budget or disabled tools | owner |
 | `GET` | `/sessions/{id}/continuations` | The earlier chats this one continues, by fork, button or a name in a message, and the later ones that continue it | owner |
 | `GET` | `/sessions/{id}/effective-config` | Every setting the session runs with, and which layer decided it | owner |
 | `GET` | `/sessions/{id}/entries/{eventId}` | One history entry with its tool input and output in full | owner |

@@ -56,6 +56,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,7 +79,6 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/storedmodelroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/textcut"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/workers/shared/workersettings"
-	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge/msg"
 	"github.com/kayushkin/llm-bridge/servicesettings"
 )
@@ -118,9 +118,11 @@ type askConfig struct {
 	// session as that principal.
 	sessionRunsAsCallingPrincipal bool
 	// heraldModelRole returns the model-store role a new herald session starts
-	// on, already checked against what codex can run, and the model it
-	// resolves to. It is called only when a new session is opened.
-	heraldModelRole func() (role, model string, err error)
+	// on and, for a session on a named instance, the model it resolves to on
+	// that instance's harness, once that is known to run one of the role's
+	// models. The model is empty when harness is: the bridge then chooses both.
+	// It is called only when a new session is opened.
+	heraldModelRole func(harness msg.Harness) (role, model string, err error)
 }
 
 // turnStarter starts or continues a session with one turn. It is the seam a
@@ -134,7 +136,7 @@ func main() {
 		log.Fatal(err)
 	}
 	var (
-		instanceName = flag.String("instance", "", "Harness instance NAME to host the session. Empty = resolve the local machine's codex instance.")
+		instanceName = flag.String("instance", "", "Harness instance NAME to host the session. Empty = the bridge starts it on its own machine, on the first model of herald_model_role whose subscription is not used up.")
 		from         = flag.String("from", defaultFromTag, "Originating agent — sets the message's Agent (sender) tag. Use the real agent name, e.g. approval-proposer. Must already be one line of nothing but text: a name carrying control, bidi or line-breaking characters is refused, not rewritten, because ask will not invent an attribution.")
 		title        = flag.String("title", "", "Session display name. Put on one line with control characters removed, but kept at whatever length you give it. Defaults to a truncated form of the question.")
 		onReply      = flag.String("on-reply", "", "Instruction for what the agent should do once the user replies. Empty = just relay the alert; no action expected.")
@@ -168,10 +170,10 @@ func main() {
 		question:     strings.TrimSpace(strings.Join(flag.Args(), " ")),
 		dryRun:       *dryRun,
 		now:          time.Now().UTC(),
-		heraldModelRole: func() (string, string, error) {
+		heraldModelRole: func(harness msg.Harness) (string, string, error) {
 			return readHeraldModelRole(context.Background(),
 				bridgestores.SchedulerURL(*bridgeURL),
-				sessionmodelrole.New(bridgestores.ModelsURL(*bridgeURL), *bridgeURL))
+				sessionmodelrole.New(bridgestores.ModelsURL(*bridgeURL), *bridgeURL), harness)
 		},
 	}
 	// Only a new session runs as someone; a dry run starts nothing.
@@ -271,14 +273,20 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 		return cfg.reuseSession, nil
 	}
 
-	instanceID, err := resolveInstance(cfg.bridgeURL, cfg.instanceName)
-	if err != nil {
-		return "", fmt.Errorf("resolve instance: %w", err)
+	// With no -instance the bridge starts the session on its own machine, on
+	// the harness of the first model of the role whose subscription is not used
+	// up.
+	var instance instanceView
+	if cfg.instanceName != "" {
+		var err error
+		if instance, err = resolveInstance(cfg.bridgeURL, cfg.instanceName); err != nil {
+			return "", fmt.Errorf("resolve instance: %w", err)
+		}
 	}
 	if cfg.heraldModelRole == nil {
-		return "", fmt.Errorf("no herald model role reader: a new session would run on whatever the bridge's codex default is")
+		return "", fmt.Errorf("no herald model role reader: a new session would run on whatever model the bridge's preferences name")
 	}
-	modelRole, model, err := cfg.heraldModelRole()
+	modelRole, model, err := cfg.heraldModelRole(msg.Harness(instance.HarnessType))
 	if err != nil {
 		return "", fmt.Errorf("herald model role: %w", err)
 	}
@@ -293,7 +301,7 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 
 	if cfg.dryRun {
 		fmt.Fprintf(out, "instance: %s\nrole:     %s (%s)\nfrom:     %s\nsession:  %s<ns>\ndisplay:  %s\n\n--- prompt ---\n%s\n",
-			instanceID, modelRole, model, cfg.from, heraldSessionPrefix, displayName, prompt)
+			cmp.Or(instance.ID, chosenByTheBridge), modelRole, cmp.Or(model, chosenByTheBridge), cfg.from, heraldSessionPrefix, displayName, prompt)
 		return "", nil
 	}
 
@@ -303,8 +311,8 @@ func runAsk(cfg askConfig, start turnStarter, out io.Writer) (string, error) {
 	sessionID := fmt.Sprintf("%s%d", heraldSessionPrefix, cfg.now.UnixNano())
 	create := &msg.CreateSessionRequest{
 		PrincipalID: cfg.sessionPrincipalID,
-		Harness:     config.DefaultSessionHarness,
-		InstanceID:  instanceID,
+		Harness:     msg.Harness(instance.HarnessType),
+		InstanceID:  instance.ID,
 		DisplayName: displayName,
 		Purpose:     heraldPurpose,
 		// herald is unattended for the relay turn (no human resolves a tool
@@ -352,15 +360,22 @@ func exitStatusOf(err error) int {
 	return 1
 }
 
-// readHeraldModelRole reads the herald_model_role setting from the scheduler
-// and checks that codex can run the model it resolves to. It returns the
-// role and that model.
-func readHeraldModelRole(ctx context.Context, schedulerURL string, checker sessionmodelrole.Checker) (string, string, error) {
+// chosenByTheBridge is what a dry run says of what -instance left open.
+const chosenByTheBridge = "chosen by the bridge when the session starts"
+
+// readHeraldModelRole reads the herald_model_role setting from the scheduler.
+// For a session on a named instance it also checks that the instance's harness
+// can run the role, and returns the model it would start on. With no harness
+// the model is empty: the bridge chooses both.
+func readHeraldModelRole(ctx context.Context, schedulerURL string, checker sessionmodelrole.Checker, harness msg.Harness) (string, string, error) {
 	role, err := storedmodelroles.ReadModelRole(ctx, schedulerURL, schedulerconfig.SettingHeraldModelRole)
 	if err != nil {
 		return "", "", err
 	}
-	model, err := checker.Check(role, config.DefaultSessionHarness)
+	if harness == "" {
+		return role, "", nil
+	}
+	model, err := checker.Check(role, harness)
 	if err != nil {
 		return "", "", fmt.Errorf("%s %q: %w", schedulerconfig.SettingHeraldModelRole, role, err)
 	}
@@ -399,61 +414,37 @@ type instanceView struct {
 	} `json:"machine"`
 }
 
-// resolveInstance returns the instance id to host the session. With a name, it
-// resolves by display name (must be unique). Without a name, it resolves the
-// local machine's single enabled codex instance — one instance per
-// machine is the rule, so there should be exactly one. Fails loudly on zero or
-// ambiguous matches so a question never silently routes to the wrong agent.
-func resolveInstance(bridgeURL, name string) (string, error) {
+// resolveInstance returns the instance with this display name. It fails on
+// zero or several matches, so a question never goes to the wrong agent without
+// anyone being told.
+func resolveInstance(bridgeURL, name string) (instanceView, error) {
 	url := strings.TrimRight(bridgeURL, "/") + "/instances"
 	resp, err := http.Get(url)
 	if err != nil {
-		return "", err
+		return instanceView{}, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET /instances: HTTP %s — %s", resp.Status, strings.TrimSpace(string(body)))
+		return instanceView{}, fmt.Errorf("GET /instances: HTTP %s — %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 	var instances []instanceView
 	if err := json.Unmarshal(body, &instances); err != nil {
-		return "", fmt.Errorf("decode instances: %w", err)
+		return instanceView{}, fmt.Errorf("decode instances: %w", err)
 	}
-
-	var matches []string
-	if name != "" {
-		for _, i := range instances {
-			if i.Name == name {
-				matches = append(matches, i.ID)
-			}
+	var matches []instanceView
+	for _, instance := range instances {
+		if instance.Name == name {
+			matches = append(matches, instance)
 		}
-		switch len(matches) {
-		case 0:
-			return "", fmt.Errorf("no instance named %q", name)
-		case 1:
-			return matches[0], nil
-		default:
-			return "", fmt.Errorf("%d instances named %q — name must be unique", len(matches), name)
-		}
-	}
-
-	// No name: the local machine's codex instance.
-	for _, i := range instances {
-		if i.HarnessType != string(config.DefaultSessionHarness) || !i.Enabled {
-			continue
-		}
-		if i.Machine == nil || i.Machine.Transport != "local" {
-			continue
-		}
-		matches = append(matches, i.ID)
 	}
 	switch len(matches) {
 	case 0:
-		return "", fmt.Errorf("no enabled local codex instance found (pass --instance <name>)")
+		return instanceView{}, fmt.Errorf("no instance named %q", name)
 	case 1:
 		return matches[0], nil
 	default:
-		return "", fmt.Errorf("%d local codex instances — pass --instance <name> to disambiguate", len(matches))
+		return instanceView{}, fmt.Errorf("%d instances named %q — name must be unique", len(matches), name)
 	}
 }
 

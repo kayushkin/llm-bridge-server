@@ -327,3 +327,30 @@ func TestUsageStoreLimitsReadsAFullFreshWindowAndIgnoresAStaleOne(t *testing.T) 
 		t.Error("a usage-store that cannot answer read as no limit instead of an error")
 	}
 }
+
+func TestASessionStartsOnTheFirstModelWhosePlanHasRoom(t *testing.T) {
+	router, _ := balancedRouter(t, answerText)
+	starts := func(requested, model string, harness msg.Harness) {
+		t.Helper()
+		candidate, instance, err := router.ChooseForSession(t.Context(), requested)
+		if err != nil || candidate.ModelID != model || instance.HarnessType != harness {
+			t.Fatalf("a session on %s starts on %+v, %+v, %v; want %s on %s", requested, candidate, instance, err, model, harness)
+		}
+	}
+	const terra, haiku = "gpt-5.6-terra", "claude-haiku-4-5-20251001"
+	starts("balanced", terra, msg.HarnessCodex)
+	starts(haiku, haiku, msg.HarnessClaudeCode)
+	router.Limits = fakeLimits{"codex": "weekly limit at 100%"}
+	starts("balanced", haiku, msg.HarnessClaudeCode)
+	starts(terra, terra, msg.HarnessCodex)
+	router.Limits = fakeLimits{"codex": "weekly limit at 100%", "anthropic": "seven_day at 100%"}
+	starts("balanced", terra, msg.HarnessCodex)
+	router.Limits = nil
+	router.Instances.(fakeInstances)["inst-codex-local"].Enabled = false
+	starts("balanced", haiku, msg.HarnessClaudeCode)
+
+	router.InstanceByProvider = func() map[string]string { return map[string]string{"openai": "inst-codex-local"} }
+	if _, _, err := router.ChooseForSession(t.Context(), "balanced"); err == nil || !strings.Contains(err.Error(), "inst-codex-local is disabled") || !strings.Contains(err.Error(), "no instance configured for provider anthropic") {
+		t.Fatalf("with no instance to start on: %v", err)
+	}
+}

@@ -450,13 +450,13 @@ func TestTheSchedulerWithRunsOnWiresTheAgentExecutor(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(runs) == 1 && runs[0].Status != "running" {
-			// The test server has no model registry, so the executor stops on
-			// the first thing it reads: the job's model role, through the
-			// stored settings the boot handed it.
+			// The test server has no model registry, so no session can start,
+			// and the run says which role it asked for: the one in the stored
+			// settings the boot handed the executor.
 			if !strings.Contains(runs[0].Output, schedulerconfig.SettingAgentJobModelRole) {
 				t.Fatalf("the agent job's run = %s %q; want the agent executor's failure reading %s", runs[0].Status, runs[0].Output, schedulerconfig.SettingAgentJobModelRole)
 			}
-			if !strings.Contains(runs[0].Output, `"`+storedAgentJobModelRole+`"`) {
+			if !strings.Contains(runs[0].Output, "role="+storedAgentJobModelRole) {
 				t.Fatalf("the agent job's run = %s %q; want the stored role %q, so the boot attached the stored settings", runs[0].Status, runs[0].Output, storedAgentJobModelRole)
 			}
 			return

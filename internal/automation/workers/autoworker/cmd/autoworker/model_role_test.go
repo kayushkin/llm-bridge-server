@@ -49,8 +49,8 @@ func TestReadLaneModelRoleReadsTheLanesSettingAndChecksItsHarness(t *testing.T) 
 		case "/settings":
 			fmt.Fprintf(w, `{"service":"scheduler","settings":[{"key":%q,"value_type":"model_role","value":"default"},{"key":%q,"value_type":"model_role","value":"default"}]}`,
 				workermodelroles.AutoworkerAnthropic, workermodelroles.AutoworkerCodex)
-		case "/api/roles/default":
-			fmt.Fprint(w, `{"id":"claude-test","provider":"anthropic"}`)
+		case "/api/roles/default/models":
+			fmt.Fprint(w, `[{"id":"claude-test","provider":"anthropic"}]`)
 		case "/harnesses":
 			fmt.Fprint(w, `[{"name":"claude_code","supported_providers":["anthropic"]},{"name":"codex","supported_providers":["openai"]}]`)
 		default:

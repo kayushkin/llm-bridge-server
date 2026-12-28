@@ -28,5 +28,10 @@ func (m *Manager) priceCodexCall(event *msg.Event) {
 		log.Printf("[harness] cannot price Codex call on %s: no list price for model %q", event.BridgeSessionID, call.Model)
 		return
 	}
-	call.CostUSD = modelpricing.CodexCallUSD(call, input, output)
+	cost, known := modelpricing.CodexCallUSD(call, input, output)
+	if !known {
+		log.Printf("[harness] cannot price Codex call on %s: no price for service tier %q", event.BridgeSessionID, call.ServiceTier)
+		return
+	}
+	call.CostUSD = cost
 }

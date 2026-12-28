@@ -28,6 +28,16 @@ func testModelStore(t *testing.T) *models.Store {
 			t.Fatalf("seed model %s: %v", id, err)
 		}
 	}
+	// The default role lists a model of each maker too, as the real one does, so
+	// a session on a harness that runs only that maker's models can start.
+	for provider, id := range map[string]string{"anthropic": "mock-claude-model", "openai": "mock-gpt-model"} {
+		if err := mds.AddProvider(models.Provider{ID: provider, Name: provider}); err != nil {
+			t.Fatalf("seed provider: %v", err)
+		}
+		if err := mds.AddModel(models.Model{ID: id, Provider: provider, Name: id, MaxTokens: 1000, Enabled: true}); err != nil {
+			t.Fatalf("seed model %s: %v", id, err)
+		}
+	}
 	if err := mds.AddAlias("mock-model-alt", "alt"); err != nil {
 		t.Fatalf("seed alias: %v", err)
 	}
@@ -35,7 +45,7 @@ func testModelStore(t *testing.T) *models.Store {
 	if err := mds.AddAlias("mock-model", "opus"); err != nil {
 		t.Fatalf("seed alias: %v", err)
 	}
-	if err := mds.SetRole(models.RoleDefault, "mock-model"); err != nil {
+	if err := mds.SetRoleModels(models.RoleDefault, []string{"mock-model", "mock-claude-model", "mock-gpt-model"}); err != nil {
 		t.Fatalf("seed default role: %v", err)
 	}
 	if err := mds.SetRole(models.RoleEfficient, "mock-model-alt"); err != nil {

@@ -672,6 +672,7 @@ export interface SessionPermissionState {
  *   - `permissionModeCustom` — raw approval/sandbox knobs for the "custom" mode.
  *   - `model` / `effort` — the per-harness defaults snapshotted at session create.
  *   - `persistent` — persistent mode, turned on for this session only.
+ *   - `serviceTier` — the speed, chosen for this session only.
  *  Absent fields stay absent; nothing is invented. */
 export interface HarnessConfig {
   permissionMode?: string;
@@ -682,6 +683,9 @@ export interface HarnessConfig {
   /** True while the session runs in persistent mode (`SessionConfig.persistent`). The
    *  `effort` beside it is the one the session goes back to when the mode is turned off. */
   persistent?: boolean;
+  /** The id of the service tier the session runs at (`HarnessModel.serviceTiers`), absent
+   *  at standard speed. */
+  serviceTier?: string;
   [k: string]: unknown;
 }
 
@@ -778,7 +782,20 @@ export interface HarnessModel {
   defaultEffort?: string;
   /** Whether it has persistent mode (`SessionConfig.persistent`). */
   supportsPersistent: boolean;
+  /** The speeds it has besides standard, empty for none. */
+  serviceTiers: HarnessModelServiceTier[];
   contextWindow?: number;
+}
+
+/** A speed a model has besides standard (camelCase of `msg.HarnessModelServiceTier`). */
+export interface HarnessModelServiceTier {
+  /** What `SessionConfig.serviceTier` takes. */
+  id: string;
+  name: string;
+  /** What the harness's program says about it, such as how fast it is. */
+  description?: string;
+  /** True when the login's plan does not cover it, so every call at it is paid for. */
+  outsidePlan: boolean;
 }
 
 export interface HarnessModelEffort {
@@ -810,19 +827,25 @@ export interface ModelOption {
 
 /** The per-session runtime knobs applied via `POST /sessions/{id}/config`. camelCase
  *  here; mapped to the snake_case wire body (`model` / `effort` / `persistent` /
- *  `max_budget` / `disabled_tools`) by `ApiClient.setConfig`. `model` / `effort` /
- *  `persistent` are the controls-bar pre-start settings (applied right after create) and
- *  can also be changed on a live session; absent fields are omitted from the request
- *  (never sent as null).
+ *  `service_tier` / `max_budget` / `disabled_tools`) by `ApiClient.setConfig`. `model` /
+ *  `effort` / `persistent` / `serviceTier` are the controls-bar pre-start settings (applied
+ *  right after create) and can also be changed on a live session; absent fields are omitted
+ *  from the request (never sent as null).
  *
  *  `persistent` turns persistent mode on or off: the agent keeps working toward the goal
  *  by itself, resting between checks, until it is done or stopped. Only some models have
  *  it (`HarnessModel.supportsPersistent`), and the server refuses `true` on any other. It
+ *  applies from the next turn.
+ *
+ *  `serviceTier` is the speed: the id of one of the model's `serviceTiers`, or an empty
+ *  string for standard. A faster one uses more of the plan, or is paid for apart from it
+ *  (`HarnessModelServiceTier.outsidePlan`). The server refuses one the model lacks. It
  *  applies from the next turn. */
 export interface SessionConfig {
   model?: string;
   effort?: string;
   persistent?: boolean;
+  serviceTier?: string;
   maxBudget?: number;
   disabledTools?: string[];
 }

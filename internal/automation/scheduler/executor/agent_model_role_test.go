@@ -97,7 +97,7 @@ func TestNewSessionRequestNamesTheRole(t *testing.T) {
 	}
 }
 
-// A role whose first model the harness cannot run starts no session: the run
+// A role with no model the harness can run starts no session: the run
 // fails with the reason, before any instance is asked for.
 func TestNewSessionRequestRefusesAModelTheHarnessCannotRun(t *testing.T) {
 	executor := NewAgentExecutor(nil, "http://notes.test", "", func() string { return "default" }, &stubModelRoles{})

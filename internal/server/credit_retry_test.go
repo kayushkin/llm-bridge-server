@@ -31,6 +31,7 @@ func TestCreditRefusalRetriesOnceOnCodexInTheSameChat(t *testing.T) {
 	if err := srv.modelStore.SetRole(models.RoleDefault, "test-codex"); err != nil {
 		t.Fatal(err)
 	}
+	srv.oneShotRouter.InstanceByProvider = func() map[string]string { return map[string]string{"openai": "codex-here"} }
 	request := msg.CreateSessionRequest{Type: msg.SessionTypeInteractive, Purpose: msg.PurposeChat, Origin: "peer-message"}
 	automatic := postCreateSession(t, srv, request)
 	if automatic.Harness != msg.HarnessCodex || automatic.InstanceID != "codex-here" {

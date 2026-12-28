@@ -19,7 +19,6 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 
-	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	issuesmodel "github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/model"
@@ -126,6 +125,21 @@ func (s *Service) EffectiveConfigFor(ctx context.Context, sess *store.Session, s
 		if persistent {
 			setting.Value, setting.Layer, setting.Record = true, msg.EffectiveLayerSession, "harness_config.persistent"
 			setting.Detail = "turned on for the session at create or by POST /sessions/{id}/config; its turns run at the model's persistent effort in place of the effort above"
+		}
+		add(setting)
+	}
+
+	{
+		setting := msg.EffectiveSetting{Key: msg.EffectiveSettingServiceTier, Value: "", Layer: msg.EffectiveLayerNone, Detail: "standard speed, as it is until somebody chooses another for this session"}
+		var serviceTier string
+		if raw, ok := cfg[harnessconfig.KeyServiceTier]; ok {
+			if err := json.Unmarshal(raw, &serviceTier); err != nil {
+				warn("harness_config.service_tier is unreadable: %v", err)
+			}
+		}
+		if serviceTier != "" {
+			setting.Value, setting.Layer, setting.Record = serviceTier, msg.EffectiveLayerSession, "harness_config.service_tier"
+			setting.Detail = "chosen for the session at create or by POST /sessions/{id}/config; the id of one of its model's service tiers"
 		}
 		add(setting)
 	}
@@ -636,7 +650,12 @@ func (s *Service) HandleDryRunEffectiveConfig(w http.ResponseWriter, r *http.Req
 		subject.Harness = inst.HarnessType
 	}
 	if subject.Harness == "" {
-		subject.Harness = config.DefaultSessionHarness
+		decided, err := s.harnessForNewSession(ctx, &store.Session{BundleID: subject.BundleID})
+		if err != nil {
+			httpjson.WriteJSONError(w, http.StatusUnprocessableEntity, "harness_undecided", err.Error())
+			return
+		}
+		subject.Harness = decided
 	}
 	if !harnesscatalog.IsValidHarness(subject.Harness) {
 		httpjson.WriteJSONError(w, http.StatusBadRequest, "invalid_harness", "unknown harness")

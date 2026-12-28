@@ -6,12 +6,15 @@ import {
   listedModelsOf,
   persistentModeSwitch,
   registryModelsFor,
+  speedExplanation,
+  speedPicker,
   type ListedModel,
 } from '../src/harnessModels'
 import type { HarnessInfo } from '../src/types'
 
-const model = (id: string, efforts: string[], supportsPersistent = false): ListedModel =>
-  ({ id, name: id.toUpperCase(), efforts: efforts.map(value => ({ value })), supportsPersistent })
+const fast = { id: 'priority', name: 'Fast', description: '2x speed, increased usage', outsidePlan: false }
+const model = (id: string, efforts: string[], supportsPersistent = false, serviceTiers = [] as ListedModel['serviceTiers']): ListedModel =>
+  ({ id, name: id.toUpperCase(), efforts: efforts.map(value => ({ value })), supportsPersistent, serviceTiers })
 
 const listed = [
   model('astra', ['low', 'high', 'max', 'ultra'], true),
@@ -57,15 +60,35 @@ describe('the persistent mode switch', () => {
   })
 })
 
+describe('the speed picker', () => {
+  const models = [model('astra', [], false, [fast]), model('sol', [], false, [fast]), model('terra', [], false, [fast]), model('haiku', [])]
+
+  it('offers the speeds the model has, and says which models have one where it has none', () => {
+    expect(speedPicker(models, 'astra')).toEqual({ tiers: [fast], unavailableBecause: null })
+    expect(speedPicker(models, 'haiku')).toEqual({ tiers: [], unavailableBecause: 'Only on ASTRA, SOL and TERRA' })
+  })
+
+  it('is not there where no model has one, or nobody knows', () => {
+    expect(speedPicker(listed, 'astra')).toBeNull()
+    expect(speedPicker(undefined, 'astra')).toBeNull()
+  })
+
+  it('says what a speed does, and who pays when the plan does not', () => {
+    expect(speedExplanation(fast)).toBe('2x speed, increased usage.')
+    expect(speedExplanation({ ...fast, outsidePlan: true })).toMatch(/^2x speed, increased usage\. .*paid from usage credits\.$/)
+    expect(speedExplanation({ id: 'x', name: 'X', outsidePlan: false })).toBe('')
+  })
+})
+
 describe('the models a harness can be put on', () => {
   const registry = [{ id: 'gpt-old', provider: 'openai' }, { id: 'terra', provider: 'openai' }, { id: 'opus', provider: 'anthropic' }, { id: 'astra', provider: 'openai' }]
 
   it('are the ones its program lists, in its order', () => {
-    const listing = { ...harness, model_list: { harness: 'codex', program_version: '1', models: [{ id: 'astra', name: 'Astra', supports_persistent: true }, { id: 'terra', name: 'Terra', efforts: [{ value: 'low' }] }] } } as HarnessInfo
+    const listing = { ...harness, model_list: { harness: 'codex', program_version: '1', models: [{ id: 'astra', name: 'Astra', supports_persistent: true, service_tiers: [{ id: 'fast', name: 'Fast', outside_plan: true }] }, { id: 'terra', name: 'Terra', efforts: [{ value: 'low' }] }] } } as HarnessInfo
     expect(registryModelsFor(listing, registry).map(({ id }) => id)).toEqual(['astra', 'terra'])
     expect(listedModelsOf(listing)).toEqual([
-      { id: 'astra', name: 'Astra', efforts: [], supportsPersistent: true },
-      { id: 'terra', name: 'Terra', efforts: [{ value: 'low' }], supportsPersistent: false },
+      { id: 'astra', name: 'Astra', efforts: [], supportsPersistent: true, serviceTiers: [{ id: 'fast', name: 'Fast', outsidePlan: true }] },
+      { id: 'terra', name: 'Terra', efforts: [{ value: 'low' }], supportsPersistent: false, serviceTiers: [] },
     ])
   })
 

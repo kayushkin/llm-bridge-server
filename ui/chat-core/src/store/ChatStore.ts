@@ -122,6 +122,8 @@ export interface NewSessionOpts {
   effort?: string;
   /** Start the chat in persistent mode (`SessionConfig.persistent`). */
   persistent?: boolean;
+  /** Start the chat at this speed (`SessionConfig.serviceTier`). */
+  serviceTier?: string;
   /** ⚠️ ZERO IS A REAL VALUE and means NO CEILING on the server — never fold it in
    *  with absent. Absent means "the server decides"; 0 means "do not stop me". */
   maxBudget?: number;
@@ -1323,6 +1325,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           ...(opts?.model ? { model: opts.model } : {}),
           ...(opts?.effort ? { effort: opts.effort } : {}),
           ...(opts?.persistent ? { persistent: true } : {}),
+          ...(opts?.serviceTier ? { serviceTier: opts.serviceTier } : {}),
           ...(opts?.maxBudget !== undefined ? { maxBudget: opts.maxBudget } : {}),
           ...(opts?.disabledTools !== undefined ? { disabledTools: opts.disabledTools } : {}),
         };
@@ -1341,7 +1344,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         // an empty string CLEARS. `openPending` folds '' into "never mentioned" because
         // its caller resolves saved defaults and has no reason to pass a blank; a select
         // does, every time the user picks the placeholder row back.
-        const setOrDelete = (key: 'instanceId' | 'harness' | 'model' | 'effort') => {
+        const setOrDelete = (key: 'instanceId' | 'harness' | 'model' | 'effort' | 'serviceTier') => {
           const value = patch[key];
           if (value === undefined) return;
           if (value) next[key] = value;
@@ -1354,6 +1357,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         setOrDelete('harness');
         setOrDelete('model');
         setOrDelete('effort');
+        setOrDelete('serviceTier');
         if (patch.persistent) next.persistent = true;
         else if (patch.persistent === false) delete next.persistent;
         if (patch.maxBudget !== undefined) next.maxBudget = patch.maxBudget;

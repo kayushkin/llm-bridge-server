@@ -179,6 +179,54 @@ func (router *Router) Resolve(requested string) (Route, error) {
 	return Route{Requested: requested, Candidates: []Candidate{{ModelID: model.ID, Provider: model.Provider}}}, nil
 }
 
+// ChooseForSession answers where a session starts when its creator named what
+// it should run on, a role, a model id or an alias, and no harness: the first
+// of those models that has an enabled instance and whose subscription is not
+// used up. When every subscription is, it is the first with an enabled
+// instance, whose harness then says so in the session. The instance shows the
+// harness; which machine of that harness's takes the session is placement's to
+// decide.
+func (router *Router) ChooseForSession(ctx context.Context, requested string) (Candidate, *msg.Instance, error) {
+	route, err := router.Resolve(requested)
+	if err != nil {
+		return Candidate{}, nil, err
+	}
+	if router.Instances == nil {
+		return Candidate{}, nil, errors.New("this server has no harness-store, so it has no instances to start a session on")
+	}
+	var usedUp *msg.Instance
+	var usedUpCandidate Candidate
+	var reasons []string
+	for _, candidate := range route.Candidates {
+		instanceID := router.InstanceByProvider()[candidate.Provider]
+		if instanceID == "" {
+			reasons = append(reasons, fmt.Sprintf("%s: no instance configured for provider %s (oneshot.instance_by_provider)", candidate.ModelID, candidate.Provider))
+			continue
+		}
+		instance, err := router.Instances.GetInstance(instanceID)
+		if err != nil {
+			reasons = append(reasons, fmt.Sprintf("%s: instance %s: %v", candidate.ModelID, instanceID, err))
+			continue
+		}
+		if !instance.Enabled {
+			reasons = append(reasons, fmt.Sprintf("%s: instance %s is disabled", candidate.ModelID, instanceID))
+			continue
+		}
+		reason := router.exhaustedLimit(ctx, instance)
+		if reason == "" {
+			return candidate, instance, nil
+		}
+		router.Logf("[oneshot] %s: a new session does not start on %s: %s", route.Describe(), candidate.ModelID, reason)
+		if usedUp == nil {
+			usedUp, usedUpCandidate = instance, candidate
+		}
+	}
+	if usedUp != nil {
+		return usedUpCandidate, usedUp, nil
+	}
+	return Candidate{}, nil, fmt.Errorf("no harness can start a session on %s: %s", route.Describe(), strings.Join(reasons, "; "))
+}
+
 // RunRole resolves request.ModelRole and runs the request on its route.
 func (router *Router) RunRole(ctx context.Context, request msg.OneShotRequest) (msg.OneShotResponse, error) {
 	if request.Model != "" {

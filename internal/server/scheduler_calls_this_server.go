@@ -86,15 +86,19 @@ func (calls schedulerCallsThisServer) Session(sessionID string) (*msg.ManagedSes
 // errModelStoreOff is a read of model-store on a server built without one.
 var errModelStoreOff = errors.New("this server was built without a model registry")
 
-func (calls schedulerCallsThisServer) FirstModelOfRole(role string) (sessionmodelrole.Model, error) {
+func (calls schedulerCallsThisServer) ModelsOfRole(role string) ([]sessionmodelrole.Model, error) {
 	if calls.server.modelStore == nil {
-		return sessionmodelrole.Model{}, fmt.Errorf("resolve model role %q with model-store: %w", role, errModelStoreOff)
+		return nil, fmt.Errorf("resolve model role %q with model-store: %w", role, errModelStoreOff)
 	}
-	model, err := calls.server.modelStore.ResolveRole(role)
+	listed, err := calls.server.modelStore.RoleModels(role)
 	if err != nil {
-		return sessionmodelrole.Model{}, fmt.Errorf("resolve model role %q with model-store: %w", role, err)
+		return nil, fmt.Errorf("resolve model role %q with model-store: %w", role, err)
 	}
-	return sessionmodelrole.Model{ID: model.ID, Provider: model.Provider}, nil
+	answer := make([]sessionmodelrole.Model, len(listed))
+	for i, model := range listed {
+		answer[i] = sessionmodelrole.Model{ID: model.ID, Provider: model.Provider}
+	}
+	return answer, nil
 }
 
 func (calls schedulerCallsThisServer) ProvidersOfHarness(harness msg.Harness) ([]string, error) {
