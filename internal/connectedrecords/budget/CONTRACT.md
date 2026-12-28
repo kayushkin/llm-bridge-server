@@ -238,7 +238,10 @@ another account, interest included; paying a credit card is never a bill. A
 new bill is `suggested` only while it is still being paid; a known one keeps
 the operator's decision, has its payments, usual amount (median of the last
 three) and dates refreshed, goes `ended` when confirmed and unpaid past its
-next due date plus grace, and back to `confirmed` when paid again. Answers
+next due date plus grace, and back to `confirmed` when paid again. **Unpaid is
+judged by the last day the paying account is known through** (its newest row,
+or its bank's last sync), never by today, so a bill does not end because no
+bank file has come in; an account with `closed_on` is known through today. Answers
 `{suggested, updated, ended, resumed}`.
 
 | Route | Does |

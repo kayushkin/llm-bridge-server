@@ -266,6 +266,38 @@ type DetectResult struct {
 	Resumed   int `json:"resumed"`   // ended bills paid again
 }
 
+// payingAccountKnownThrough is the last day the books can say a payment was
+// not made: the newest row of the account that made this one, or its bank's
+// last sync, and never past today. A bank file that ends in November says
+// nothing about December's rent, so a bill is judged by this day and not by
+// today. A closed account gets no more rows, and is known through today.
+func payingAccountKnownThrough(q queryer, transactionID string, today time.Time) (time.Time, error) {
+	var closedOn, newestRow string
+	var lastSyncedAt int64
+	err := q.QueryRow(`SELECT a.closed_on,
+			(SELECT MAX(t.occurred_on) FROM transactions t JOIN postings tp ON tp.transaction_id = t.id WHERE tp.account_id = a.id AND t.status != 'void'),
+			COALESCE((SELECT MAX(i.last_synced_at) FROM plaid_accounts pa JOIN plaid_items i ON i.id = pa.plaid_item_id WHERE pa.account_id = a.id), 0)
+		FROM postings p JOIN accounts a ON a.id = p.account_id
+		WHERE p.transaction_id = $1 ORDER BY p.amount_cents, p.seq LIMIT 1`, transactionID).Scan(&closedOn, &newestRow, &lastSyncedAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the account that paid %s: %w", transactionID, err)
+	}
+	if closedOn != "" {
+		return today, nil
+	}
+	known, err := parseDay(newestRow)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if synced := time.Unix(lastSyncedAt, 0).UTC().Truncate(24 * time.Hour); lastSyncedAt != 0 && synced.After(known) {
+		known = synced
+	}
+	if known.After(today) {
+		known = today
+	}
+	return known, nil
+}
+
 // DetectRecurringBills groups payments, finds the ones with a steady rhythm
 // and records them. A new one is suggested only while it is still being paid.
 // A known bill keeps the operator's decision; its payments, usual amount and
@@ -337,7 +369,11 @@ func (s *Ledger) DetectRecurringBills() (DetectResult, error) {
 		}
 		last := payments[len(payments)-1].occurredOn
 		next := addCadence(last, spec, dayOfMonth)
-		stillPaid := !today.After(next.AddDate(0, 0, spec.graceDays))
+		knownThrough, err := payingAccountKnownThrough(tx, payments[len(payments)-1].transactionID, today)
+		if err != nil {
+			return result, err
+		}
+		stillPaid := !knownThrough.After(next.AddDate(0, 0, spec.graceDays))
 		name := payments[len(payments)-1].payeeName
 		if name == "" {
 			name = strings.TrimPrefix(key, "text:")
@@ -348,7 +384,7 @@ func (s *Ledger) DetectRecurringBills() (DetectResult, error) {
 		}
 
 		var id, status string
-		err := tx.QueryRow(`SELECT id, status FROM recurring_bills WHERE match_key = $1`, key).Scan(&id, &status)
+		err = tx.QueryRow(`SELECT id, status FROM recurring_bills WHERE match_key = $1`, key).Scan(&id, &status)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if !stillPaid {

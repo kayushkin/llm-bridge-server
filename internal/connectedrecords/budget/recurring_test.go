@@ -85,8 +85,16 @@ func TestBillsAreFoundByRhythmAndWaitForTheOperator(t *testing.T) {
 	if err != nil || totals.Bills != 1 || totals.ExpectedPerMonthCents != 9520 || totals.ExpectedPerYearCents != 9520*12 || totals.PaidLastSixMonthsCents != 28660 {
 		t.Fatalf("totals = %+v, %v", totals, err)
 	}
-	// Run again later with no new payment: the confirmed bill has stopped.
+	// Two months later with nothing new from the bank, nobody knows whether it
+	// was paid: it stays confirmed.
 	s.now = func() time.Time { return time.Date(2027, 1, 20, 12, 0, 0, 0, time.UTC) }
+	silent, err := s.DetectRecurringBills()
+	if err != nil || silent.Ended != 0 {
+		t.Fatalf("detect with no later rows = %+v, %v; want nothing ended", silent, err)
+	}
+	// Later rows on the account, and no payment among them: it has stopped.
+	mustImport(t, s, "wells_fargo_csv", checking.ID, wellsFargoHeader+
+		`"01/18/2027","PURCHASE AUTHORIZED ON 01/18 SNACK BAR S123456792","-2.25","","Posted"`+"\n")
 	again, err := s.DetectRecurringBills()
 	if err != nil || again.Ended != 1 {
 		t.Fatalf("second detect = %+v, %v; want the bill ended", again, err)
@@ -146,5 +154,44 @@ func TestTheOperatorCanNameABillTheRhythmTestMissed(t *testing.T) {
 	again, _ := s.GetRecurringBill(bill.ID)
 	if again.Status != "confirmed" || again.ExpectedCents != 5200 || again.Name != "Servers" {
 		t.Fatalf("after detect: %+v", again)
+	}
+}
+
+func TestABillEndsWhenTheAccountShowsItUnpaidNotWhenTheBankFilesStop(t *testing.T) {
+	s := openTestStore(t)
+	at := func(year int, month time.Month, day int) func() time.Time {
+		return func() time.Time { return time.Date(year, month, day, 12, 0, 0, 0, time.UTC) }
+	}
+	s.now = at(2026, 11, 4)
+	checking := mustAccount(t, s, AccountInput{Name: "Checking", Kind: "checking"})
+	mustImport(t, s, "wells_fargo_csv", checking.ID, wellsFargoHeader+
+		`"09/01/2026","PROPERTY CO RENT","-1000.00","","Posted"`+"\n"+
+		`"10/01/2026","PROPERTY CO RENT","-1000.00","","Posted"`+"\n"+
+		`"11/01/2026","PROPERTY CO RENT","-1000.00","","Posted"`+"\n")
+	detect := func() DetectResult {
+		t.Helper()
+		result, err := s.DetectRecurringBills()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	detect()
+	bills, _ := s.ListRecurringBills("suggested")
+	if len(bills) != 1 {
+		t.Fatalf("bills = %+v", bills)
+	}
+	confirmed := "confirmed"
+	if _, err := s.PatchRecurringBill(bills[0].ID, RecurringBillPatch{Status: &confirmed, DecidedBy: "a test"}); err != nil {
+		t.Fatal(err)
+	}
+	s.now = at(2027, 3, 1)
+	if result := detect(); result.Ended != 0 {
+		t.Fatalf("four months with no bank file ended the rent: %+v", result)
+	}
+	// A later file with other rows and no rent: now the books show it stopped.
+	mustImport(t, s, "wells_fargo_csv", checking.ID, wellsFargoHeader+`"02/20/2027","GROCER","-10.00","","Posted"`+"\n")
+	if result := detect(); result.Ended != 1 {
+		t.Fatalf("a file through February with no rent since November = %+v, want the bill ended", result)
 	}
 }
