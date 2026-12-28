@@ -117,7 +117,8 @@ export function useTurns(sessionId: string | null, view?: 'turns' | 'raw'): {
 // append() shows the user text instantly and reconciles the message id after POST.
 // Creating the real session is lazy on first send for a pending pane.
 //
-// `send()` returns void and cannot throw, but it is no longer silent. It used to drop
+// `send()` resolves with null when the message went, or with why it did not, and it
+// never throws. It used to drop
 // every failure — a `.finally()` with no `.catch` on the send path and a bare
 // `.catch(() => {})` on the create path — so a refused message stayed on screen looking
 // sent, the typed text was gone, and the spend-ceiling 402 was discarded before anything
@@ -160,12 +161,15 @@ export function useTurns(sessionId: string | null, view?: 'turns' | 'raw'): {
 // leaves the process registered, so an interrupted session is not resumable — it is
 // idle, and sending to it continues it.
 // With fork, the new child receives uploads and the message. The parent keeps running.
+// With keepDraft, the text did not come from the message box (it was spoken, say), so
+// the send leaves what is typed there alone.
 export interface ComposerSendOptions {
   fork?: boolean;
   prepareMessage?: (sessionId: string) => Promise<string>;
+  keepDraft?: boolean;
 }
 export function useComposer(sessionId: string | null): {
-  send: (text: string, options?: ComposerSendOptions) => Promise<void>;
+  send: (text: string, options?: ComposerSendOptions) => Promise<string | null>;
   draft: string;
   setDraft: (t: string) => void;
   sending: boolean;
