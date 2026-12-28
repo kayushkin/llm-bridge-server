@@ -358,7 +358,12 @@
    the element's own box. The element holds the picture and draws none of it itself
    (`background-size: 0 0`). Moving a layer costs the page nothing: the browser's compositor
    does it. Animating `background-position` instead restyles and repaints the page on every
-   frame, all day, for every working row in the sidebar. */
+   frame, all day, for every working row in the sidebar.
+
+   The `::before` holds the strip twenty times over, so the animation starts again once in
+   twenty loops. React listens for `animationiteration` on every page, and Chrome then wakes
+   the page each time an animation starts again: a dozen half-second loops did that about
+   thirty times a second, which cost as much as the repainting. */
 [data-theme="zine"] .bc-status-slot { font-family: 'Space Mono', monospace; border-top: 2px dashed var(--zine-ink); }
 [data-theme="zine"] .bc-status-mascot {
   position: relative;
@@ -375,10 +380,12 @@
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
-  width: calc(100% * var(--zine-strip-frames));
+  width: calc(100% * 20 * var(--zine-strip-frames));
   background: inherit;
-  background-size: 100% 100%;
-  animation: zineStripSlide var(--zine-strip-loop) steps(var(--zine-strip-frames)) infinite;
+  background-position: 0 0;
+  background-repeat: repeat-x;
+  background-size: calc(100% / 20) 100%;
+  animation: zineStripSlide calc(20 * var(--zine-strip-loop)) steps(calc(20 * var(--zine-strip-frames))) infinite;
 }
 @keyframes zineStripSlide { to { transform: translateX(-100%); } }
 [data-theme="zine"] .bc-status-slot[data-mood="thinking"] .bc-status-mascot { background-image: url('./zine/crab-mini-thinking-frames.png'); --zine-strip-frames: 6; --zine-strip-loop: 1.5s; }
@@ -714,23 +721,23 @@
 }
 [data-theme="zine"] .bc-session-item-selected .bc-session-label { font-weight: 800; }
 /* working: a barber-pole stripe down the left edge, drawn on its own layer so it
-   shows on the selected sticker too. The layer is one stripe taller than the row, which
-   clips it, and slides down by that stripe: see the status row's crab for why it slides
-   rather than moving its background. */
+   shows on the selected sticker too. The layer is twenty stripes taller than the row, which
+   clips it, and slides down by those twenty: see the status row's crab for why it slides
+   rather than moving its background, and why by twenty. */
 [data-theme="zine"] .bc-session-row-grid { position: relative; }
 [data-theme="zine"] .bc-session-row-grid:has(.bc-status-dot-model_generating, .bc-status-dot-tool_running, .bc-status-dot-running, .bc-status-dot-starting, .bc-status-dot-compacting, .bc-status-dot-background_tasks_running) { overflow-y: clip; }
 [data-theme="zine"] .bc-session-row-grid:has(.bc-status-dot-model_generating, .bc-status-dot-tool_running, .bc-status-dot-running, .bc-status-dot-starting, .bc-status-dot-compacting, .bc-status-dot-background_tasks_running)::after {
   content: '';
   position: absolute;
   left: 0;
-  top: -22.6px;
+  top: calc(-20 * 22.6px);
   bottom: 0;
   width: 4px;
   background: repeating-linear-gradient(-45deg, var(--zine-orange) 0 4px, var(--zine-pink) 4px 8px) 0 0 / 4px 22.6px;
-  animation: zineStripe 0.8s linear infinite;
+  animation: zineStripe calc(20 * 0.8s) linear infinite;
   pointer-events: none;
 }
-@keyframes zineStripe { to { transform: translateY(22.6px); } }
+@keyframes zineStripe { to { transform: translateY(calc(20 * 22.6px)); } }
 /* waiting on you: a pink halftone wash */
 [data-theme="zine"] .bc-session-row-grid:has(button[aria-haspopup="dialog"]) {
   background-image: radial-gradient(circle, color-mix(in srgb, var(--zine-pink) 45%, transparent) 1px, transparent 1.4px);
@@ -941,12 +948,14 @@
   display: block;
   position: absolute;
   inset: 0 auto 0 0;
-  width: calc(100% * var(--zine-status-frames));
+  width: calc(100% * 20 * var(--zine-status-frames));
   height: 100%;
   border-radius: 0;
   background: inherit;
-  background-size: 100% 100%;
-  animation: zineStripSlide var(--zine-status-loop) steps(var(--zine-status-frames)) infinite;
+  background-position: 0 0;
+  background-repeat: repeat-x;
+  background-size: calc(100% / 20) 100%;
+  animation: zineStripSlide calc(20 * var(--zine-status-loop)) steps(calc(20 * var(--zine-status-frames))) infinite;
 }
 [data-theme="zine"] .bc-status-dot-idle { background-image: url('./zine/status-idle.png'); }
 [data-theme="zine"] .bc-status-dot-completed { background-image: url('./zine/status-done.png'); }
