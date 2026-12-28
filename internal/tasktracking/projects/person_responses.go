@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 )
@@ -322,6 +323,44 @@ func (store *Store) PersonResponses(filter PersonResponseFilter) ([]PersonRespon
 		return nil, err
 	}
 	return scanPersonResponses(rows)
+}
+
+// A message opens a test when the same person sent it, word for word, as the
+// only message of at least this many other chats, each within this long of it.
+// A person asks the same thing again now and then; only a test run says one
+// sentence in five new chats in two days.
+const (
+	repeatedMessageMinimumOtherChats = 4
+	repeatedMessageWindow            = 48 * time.Hour
+)
+
+// ChatsRepeatingOneMessage lists the chats that are runs of a test, by session
+// id, with how many other chats hold the same single message. Capitals and the
+// space around a message do not tell two apart.
+func (store *Store) ChatsRepeatingOneMessage() (map[string]int64, error) {
+	rows, err := store.database.Query(`WITH single_message_chats AS (
+			SELECT session_id, min(sender_principal_id) AS sender_principal_id, min(sent_at) AS sent_at, min(lower(btrim(text, E' \t\r\n'))) AS message
+			FROM person_responses GROUP BY session_id HAVING count(*) = 1
+		), repeats AS (
+			SELECT session_id, count(*) OVER (PARTITION BY sender_principal_id, message ORDER BY sent_at
+				RANGE BETWEEN $1::bigint PRECEDING AND $1::bigint FOLLOWING) - 1 AS other_chats
+			FROM single_message_chats WHERE message <> ''
+		)
+		SELECT session_id, other_chats FROM repeats WHERE other_chats >= $2`, int64(repeatedMessageWindow/time.Second), repeatedMessageMinimumOtherChats)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	otherChats := map[string]int64{}
+	for rows.Next() {
+		var sessionID string
+		var count int64
+		if err := rows.Scan(&sessionID, &count); err != nil {
+			return nil, err
+		}
+		otherChats[sessionID] = count
+	}
+	return otherChats, rows.Err()
 }
 
 // PersonResponseCounts is how many responses there are of each summary kind.

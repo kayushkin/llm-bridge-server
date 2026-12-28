@@ -518,6 +518,50 @@ func TestEveryChatIsJudgedAgainInPassesThatCarryOn(t *testing.T) {
 	c.do("POST", "/session-filings/run", `{"judged_before":0}`, http.StatusBadRequest)
 }
 
+func TestAChatThatRepeatsOneMessageInFiveChatsIsATestAndIsNotFiled(t *testing.T) {
+	bridge := &fakeBridge{verdicts: map[string]string{}}
+	for index := range 5 {
+		name := fmt.Sprintf("sky %d", index)
+		bridge.chats = append(bridge.chats, fakeChat{id: fmt.Sprintf("br_sky_%d", index), name: name, updatedAgo: 2 * time.Hour})
+		bridge.verdicts[name] = `{"project_id":"project_000002","confidence":0.9,"why":"A question."}`
+	}
+	bridge.chats = append(bridge.chats, fakeChat{id: "br_longer", name: "longer", updatedAgo: 2 * time.Hour, messages: []string{"Why is the sky blue?", "And at sunset?"}})
+	bridge.verdicts["longer"] = `{"project_id":"project_000002","confidence":0.9,"why":"A question."}`
+	c, _ := newSessionFilerClient(t, bridge)
+
+	// Four chats that ask one thing are a person asking again.
+	for index := range 4 {
+		bridge.writeMessages(t, fmt.Sprintf("br_sky_%d", index), "Why is the sky blue?")
+	}
+	c.do("POST", "/session-filings/run", `{}`, http.StatusOK)
+	for index := range 4 {
+		if links := linksOfSession(c, fmt.Sprintf("br_sky_%d", index)); len(links) != 1 {
+			t.Errorf("chat %d of four that ask one thing has links %v, want the filer's", index, links)
+		}
+	}
+	calls := len(bridge.modelCalls)
+
+	// The fifth shows the run for what it is, the four before it too.
+	bridge.writeMessages(t, "br_sky_4", " why is the sky blue?\n")
+	c.do("POST", "/session-filings/run", `{}`, http.StatusOK)
+	filings := filingsBySession(t, c, "")
+	for index := range 5 {
+		sessionID := fmt.Sprintf("br_sky_%d", index)
+		if filings[sessionID]["status"] != SessionFilingNothingToFile || len(linksOfSession(c, sessionID)) != 0 {
+			t.Errorf("run %d of the test = %v with links %v", index, filings[sessionID], linksOfSession(c, sessionID))
+		}
+	}
+	if filings["br_longer"]["status"] != SessionFilingFiled {
+		t.Errorf("the chat that went on after the question = %v", filings["br_longer"])
+	}
+	if len(bridge.modelCalls) != calls {
+		t.Errorf("a repeated message took %d model calls, want none", len(bridge.modelCalls)-calls)
+	}
+	if report := c.do("POST", "/session-filings/run", `{}`, http.StatusOK); len(report["judged"].([]any)) != 0 {
+		t.Errorf("the next pass judged %v again", report["judged"])
+	}
+}
+
 func TestAnAreaTakesNoChats(t *testing.T) {
 	bridge := &fakeBridge{
 		projectIDsTheModelMayPick: ",project_000001,project_000006,project_000005",

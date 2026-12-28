@@ -121,7 +121,9 @@ one, never from the chat's name alone. A filing records:
   true when its odds were under the server's
   `projects.session_filer.unsure_below_confidence`. `proposed`: no project covers
   the chat, and a person decides. `nothing_to_file`: a test message, a bare
-  greeting, or a chat no person wrote in. `left_as_filed`: someone else had filed
+  greeting, a chat no person wrote in, or one run of a test, which is a chat whose
+  only message is also the only message of four or more other chats from the same
+  two days (found without a model). `left_as_filed`: someone else had filed
   the chat, so the filer recorded its own pick and the kind and changed no link.
   `accepted` and `dismissed` are a person's decisions, and `superseded` is a
   proposal a later judgment or a direct filing replaced.

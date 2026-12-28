@@ -251,6 +251,9 @@ type sessionToFile struct {
 	// MessageCount how many the person wrote in all.
 	Messages     []string
 	MessageCount int64
+	// OtherChatsWithItsOnlyMessage is above 0 for a chat that is one run of a
+	// test: how many other chats hold the same single message.
+	OtherChatsWithItsOnlyMessage int64
 }
 
 const sessionFilerSystemPrompt = `You file one chat between a person and their AI assistants. You are shown the homes a chat can be filed under, grouped by area, and then the chat: what the person wrote in it, and its goal when one is known.
@@ -619,6 +622,10 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 	if err != nil {
 		return report, err
 	}
+	repeatingOneMessage, err := filer.Store.ChatsRepeatingOneMessage()
+	if err != nil {
+		return report, err
+	}
 	briefs, err := filer.Owners.sessionBriefsChangedSince(ctx, since)
 	if err != nil {
 		return report, err
@@ -673,7 +680,10 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 		messageCount := personMessageCounts[sessionID]
 		// A person's word on a chat stands, however old it is.
 		decided := filing.Status == SessionFilingAccepted || filing.Status == SessionFilingDismissed
-		judgeWhatever := judged && !decided && filing.CreatedAt < request.JudgedBefore
+		// The first chats of a test run were filed before there were enough of
+		// them to show what they are.
+		filedATest := repeatingOneMessage[sessionID] > 0 && (filing.Status == SessionFilingFiled || filing.Status == SessionFilingProposed)
+		judgeWhatever := judged && !decided && (filing.CreatedAt < request.JudgedBefore || filedATest)
 		if judged && !judgeWhatever && !judgedAgain(filing, brief, hasBrief, messageCount, newestProjectCreatedAt) {
 			report.AlreadyJudged[filing.Status]++
 			continue
@@ -708,7 +718,7 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 			report.WaitingForABrief++
 			continue
 		}
-		session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceNone}
+		session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceNone, OtherChatsWithItsOnlyMessage: repeatingOneMessage[sessionID]}
 		if hasBrief {
 			session.Evidence, session.Goal, session.CurrentStep = SessionFilingEvidenceBrief, brief.Brief.OverallGoal, brief.Brief.CurrentStep
 		}
@@ -783,6 +793,11 @@ func (filer *SessionFiler) judge(ctx context.Context, session sessionToFile, hom
 	if session.Evidence == SessionFilingEvidenceNone {
 		return filer.Store.RecordSessionFiling(SessionFiling{SessionID: session.Session.SessionID, SessionLabel: session.Session.DisplayName, Evidence: SessionFilingEvidenceNone,
 			Status: SessionFilingNothingToFile, Why: "No person wrote in it and it has no brief.", CreatedBy: SessionFilerName})
+	}
+	if session.OtherChatsWithItsOnlyMessage > 0 {
+		return filer.Store.RecordSessionFiling(SessionFiling{SessionID: session.Session.SessionID, SessionLabel: session.Session.DisplayName, Evidence: session.Evidence,
+			Goal: session.Goal, PersonMessageCount: session.MessageCount, Status: SessionFilingNothingToFile, CreatedBy: SessionFilerName,
+			Why: fmt.Sprintf("A test: its only message is also the only message of %d other chats from the same two days.", session.OtherChatsWithItsOnlyMessage)})
 	}
 	if err := ctx.Err(); err != nil {
 		return SessionFiling{}, err
