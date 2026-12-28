@@ -172,9 +172,10 @@ func (s *Service) runningSessionsByMachine() (map[string][]string, error) {
 }
 
 // sessionsOnMachine names the sessions the readings measured and the ones
-// with a harness process there now, with what each used on average over all
-// the readings, heaviest first. A session measured in half of them counts for
-// half: the machine carried it half the time.
+// with a harness process there now, with what each used on average over the
+// readings that measured sessions, heaviest first. A session in half of those
+// counts for half: the machine carried it half the time. A reading that did not
+// measure them, from a runner older than the measuring, says nothing about any.
 func (s *Service) sessionsOnMachine(readings []msg.MachineStats, measured bool, running []string) ([]msg.MachineLoadSession, error) {
 	type usage struct {
 		cores  float64
@@ -184,7 +185,11 @@ func (s *Service) sessionsOnMachine(readings []msg.MachineStats, measured bool, 
 	for _, sessionID := range running {
 		used[sessionID] = &usage{}
 	}
+	measuredReadings := 0
 	for _, reading := range readings {
+		if reading.Sessions != nil {
+			measuredReadings++
+		}
 		for _, session := range reading.Sessions {
 			total := used[session.SessionID]
 			if total == nil {
@@ -208,7 +213,7 @@ func (s *Service) sessionsOnMachine(readings []msg.MachineStats, measured bool, 
 		}
 		row := msg.MachineLoadSession{SessionID: sessionID, DisplayName: session.DisplayName, Harness: session.Harness, State: msg.SessionState(session.State)}
 		if measured {
-			cores, memory := total.cores/float64(len(readings)), total.memory/uint64(len(readings))
+			cores, memory := total.cores/float64(measuredReadings), total.memory/uint64(measuredReadings)
 			row.CPUCoresUsed, row.MemoryBytes = &cores, &memory
 		}
 		sessions = append(sessions, row)

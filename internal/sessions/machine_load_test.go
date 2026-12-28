@@ -13,8 +13,9 @@ import (
 func pointerTo[Value any](value Value) *Value { return &value }
 
 // A session that used a machine for half of the window counts for half of
-// what it used, a deleted session is left out, and one with a process and no
-// reading yet is still named.
+// what it used, a deleted session is left out, one with a process and no
+// reading yet is still named, and a reading from before the runner measured
+// sessions does not count as one where they used nothing.
 func TestSessionsOnMachineAveragesOverTheWholeWindowHeaviestFirst(t *testing.T) {
 	bridgeStore := storetest.New(t)
 	for _, session := range []*store.Session{
@@ -28,6 +29,7 @@ func TestSessionsOnMachineAveragesOverTheWholeWindowHeaviestFirst(t *testing.T) 
 	}
 	service := &Service{Dependencies: Dependencies{Store: bridgeStore}}
 	readings := []msg.MachineStats{
+		{Sessions: nil},
 		{Sessions: []msg.MachineSessionUsage{
 			{SessionID: "br_chat", CPUCoresUsed: pointerTo(0.5), MemoryBytes: 200},
 			{SessionID: "br_deleted", CPUCoresUsed: pointerTo(9.0), MemoryBytes: 900},
