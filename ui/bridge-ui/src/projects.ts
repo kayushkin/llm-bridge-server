@@ -38,6 +38,11 @@ export interface SessionFilingListAnswer {
   session_filings: SessionFiling[]
 }
 
+/** `GET /session-filings/sessions-with-nothing-to-file` */
+export interface SessionsWithNothingToFileAnswer {
+  session_ids: string[]
+}
+
 /** `POST /session-filings/{id}/accept` */
 export interface AcceptedSessionFilingAnswer {
   session_filing: SessionFiling
@@ -147,13 +152,24 @@ export function suggestionDecisionPath(base: string, suggestionId: string, decis
 /** project-store's status for a filing that waits on a person. */
 export const PROPOSED_SESSION_FILING_STATUS = 'proposed'
 
-/** project-store's evidence kind for a chat judged from its name alone. */
+/** project-store's evidence kind for a chat judged from its name alone. The
+ *  filer stopped judging from names on 2026-12-28; older filings still say it. */
 export const NAME_SESSION_FILING_EVIDENCE = 'name'
 
-/** The filings of the session filer that wait for a person: chats it was not
- *  sure enough of to file by itself. */
+/** project-store's evidence kind for a chat judged from its first message, as
+ *  it was sent. The filer judges it again from the whole chat within minutes. */
+export const FIRST_MESSAGE_SESSION_FILING_EVIDENCE = 'first_message'
+
+/** The filings of the session filer that wait for a person: chats no project
+ *  covers. */
 export function proposedSessionFilingsPath(base: string): string {
   return `${base}/session-filings?status=${PROPOSED_SESSION_FILING_STATUS}`
+}
+
+/** The chats the filer found nothing to file in: tests, bare greetings, and
+ *  chats nobody wrote in. */
+export function sessionsWithNothingToFilePath(base: string): string {
+  return `${base}/session-filings/sessions-with-nothing-to-file`
 }
 
 /** The body of a dismissal: who decided to leave the chat unfiled. */
@@ -175,7 +191,7 @@ export function acceptSessionFilingBody(decidedBy: string, projectId: string | n
 /** The filer's odds for the project it proposes, as "70%"; null when it
  *  proposes none. */
 export function sessionFilingOdds(filing: Pick<SessionFiling, 'project_id' | 'confidence'>): string | null {
-  return filing.project_id ? `${Math.round(filing.confidence * 100)}%` : null
+  return filing.project_id ? oddsText(filing.confidence) : null
 }
 
 /** The waiting filings in the order to decide them: those that propose a
@@ -235,6 +251,99 @@ export function sessionFilingProposal(filing: SessionFiling, projectsById: Reado
   return { filing, project, projectName, odds, summary }
 }
 
+/** The odds of a judgment as "55%". */
+function oddsText(confidence: number): string {
+  return `${Math.round(confidence * 100)}%`
+}
+
+/** A filing the session filer made at low odds and nobody has decided on: the
+ *  chat sits under its best guess, for a person to confirm or move. */
+export interface SessionFilingGuess {
+  filingId: string
+  sessionId: string
+  /** The chat's name when it was filed. */
+  sessionLabel: string
+  /** The project the filer filed the chat under. */
+  project: Project
+  /** "Parent › Child". */
+  projectName: string
+  /** The filer's odds, "55%". */
+  odds: string
+  /** The project the filer would have picked next; null when it named none, or
+   *  one that takes no chats or is no longer in the list. */
+  runnerUp: Project | null
+  runnerUpName: string
+  /** The filer's reason. */
+  why: string
+  /** One sentence for a hover label: the guess, its odds and why. */
+  summary: string
+}
+
+/**
+ * The guess among one session's filings, or null when none is one.
+ *
+ * project-store marks a filing `unsure` only while it is the filer's own and
+ * nobody has decided on it, so confirming or moving a chat ends its guess. A
+ * chat judged from its first message alone is left out: the filer judges it
+ * again from the whole chat within minutes, and asking a person first would
+ * waste the question.
+ */
+export function sessionFilingGuess(
+  filings: readonly Link[],
+  projectsById: ReadonlyMap<string, Project>,
+): SessionFilingGuess | null {
+  for (const link of filings) {
+    const judgment = link.session_judgment
+    if (!judgment?.unsure || judgment.evidence === FIRST_MESSAGE_SESSION_FILING_EVIDENCE) continue
+    const project = projectsById.get(link.project_id)
+    if (!project) continue
+    const named = projectsById.get(judgment.runner_up_project_id)
+    const runnerUp = named && named.takes_chats && named.id !== project.id ? named : null
+    const projectName = projectPathName(project, projectsById)
+    const runnerUpName = runnerUp ? projectPathName(runnerUp, projectsById) : ''
+    const odds = oddsText(judgment.confidence)
+    return {
+      filingId: judgment.session_filing_id,
+      sessionId: link.entity_ref,
+      sessionLabel: link.label,
+      project,
+      projectName,
+      odds,
+      runnerUp,
+      runnerUpName,
+      why: link.note,
+      summary:
+        `The session filer guessed ${projectName}, at ${odds} odds.` +
+        (runnerUp ? ` Its next pick was ${runnerUpName}.` : '') +
+        (link.note ? ` ${link.note}` : ''),
+    }
+  }
+  return null
+}
+
+/** Every guess among the filed sessions, the least sure first and then the
+ *  newest filing first, which is the order to decide them in. */
+export function sessionFilingGuesses(links: readonly Link[], projectsById: ReadonlyMap<string, Project>): SessionFilingGuess[] {
+  return [...links]
+    .sort(
+      (a, b) =>
+        (a.session_judgment?.confidence ?? 0) - (b.session_judgment?.confidence ?? 0) ||
+        b.created_at - a.created_at ||
+        b.id - a.id,
+    )
+    .flatMap((link) => {
+      const guess = sessionFilingGuess([link], projectsById)
+      return guess ? [guess] : []
+    })
+}
+
+/** What a chat was for, as the filer judged it, in words: "find out" for
+ *  `find_out`. '' when no filing names a kind. */
+export function chatKindText(filings: readonly Link[]): string {
+  const kind = filings.find((link) => link.session_judgment?.chat_kind)?.session_judgment?.chat_kind ?? ''
+  return kind.replace(/_/g, ' ')
+}
+
 /** The route for one linked note or issue: a todo is an issue, under the
  *  host's issues base path; any other type is a note, under its notes base
  *  path. The item's own `type` decides, never the link. */
@@ -258,9 +367,14 @@ export interface ProjectTreeRow {
   depth: number
 }
 
-/** The landing page's two sections, each in tree order. */
+/** The landing page's sections, each in tree order. */
 export interface ProjectSections {
+  /** Each area and everything under it. An area is a project that takes no
+   *  chats: it groups others. */
+  areas: ProjectTreeRow[]
+  /** Projects that sit under no area. */
   projects: ProjectTreeRow[]
+  /** Streams that sit under no area. */
   streams: ProjectTreeRow[]
 }
 
@@ -302,21 +416,24 @@ export function projectTree(projects: readonly Project[]): ProjectTreeRow[] {
   return out
 }
 
-/** Split the tree by the kind of each top-level project: a stream and
- *  everything under it go to the streams section. */
+/** Split the tree by each top-level project: an area goes to the areas with
+ *  everything under it, a stream to the streams, any other to the projects. */
 export function projectSections(projects: readonly Project[]): ProjectSections {
-  const sections: ProjectSections = { projects: [], streams: [] }
-  let rootIsStream = false
+  const sections: ProjectSections = { areas: [], projects: [], streams: [] }
+  let section = sections.projects
   for (const row of projectTree(projects)) {
-    if (row.depth === 0) rootIsStream = row.project.kind === STREAM_KIND
-    ;(rootIsStream ? sections.streams : sections.projects).push(row)
+    if (row.depth === 0) {
+      section = !row.project.takes_chats ? sections.areas : row.project.kind === STREAM_KIND ? sections.streams : sections.projects
+    }
+    section.push(row)
   }
   return sections
 }
 
-/** A project's name with its ancestors', "LLM bridge platform › Access and gating". */
-export function projectPathName(project: Project, projectsById: ReadonlyMap<string, Project>): string {
-  const names = [project.name]
+/** The names of what a project sits under, outermost first: "Games › Raid
+ *  game" for a part of the raid game. '' for a top-level project. */
+export function projectParentPathName(project: Project, projectsById: ReadonlyMap<string, Project>): string {
+  const names: string[] = []
   const seen = new Set([project.id])
   let parent = projectsById.get(project.parent_id)
   while (parent && !seen.has(parent.id)) {
@@ -325,6 +442,12 @@ export function projectPathName(project: Project, projectsById: ReadonlyMap<stri
     parent = projectsById.get(parent.parent_id)
   }
   return names.join(' › ')
+}
+
+/** A project's name with its ancestors', "LLM bridge platform › Access and gating". */
+export function projectPathName(project: Project, projectsById: ReadonlyMap<string, Project>): string {
+  const parents = projectParentPathName(project, projectsById)
+  return parents ? `${parents} › ${project.name}` : project.name
 }
 
 // ---------------------------------------------------------------------------
@@ -359,13 +482,19 @@ export function sessionsFiledByProject(links: readonly Link[]): Map<string, stri
 
 /** One group of the sidebar when it is grouped by project. */
 export interface SessionProjectGroup {
-  /** The collapse key: the project id, `NOT_FILED_GROUP_KEY` or
-   *  `BACKGROUND_GROUP_KEY`. */
+  /** The fold key: the project id, `NOT_FILED_GROUP_KEY`,
+   *  `BACKGROUND_GROUP_KEY` or `NOTHING_TO_FILE_GROUP_KEY`. */
   key: string
-  /** The project, or null for the "Not filed" and "Background" groups. */
+  /** The project, or null for the groups that hold no project. */
   project: Project | null
-  /** "Parent › Child", "Not filed" or "Background". */
-  label: string
+  /** The project's own name, "Not filed", "Background" or "Tests and greetings". */
+  name: string
+  /** What the project sits under, "Games › Raid game"; '' at the top level and
+   *  for a group that holds no project. */
+  parentPathName: string
+  /** What the header says on hover: which project it is and what belongs there,
+   *  or why these sessions are under none. */
+  description: string
   sessions: SessionSummary[]
 }
 
@@ -373,7 +502,7 @@ export const NOT_FILED_LABEL = 'Not filed'
 export const NOT_FILED_GROUP_KEY = ''
 /** What the "Not filed" header says on hover. */
 export const NOT_FILED_DESCRIPTION =
-  'Chats the project filer has not filed yet: it is still waiting for a brief, or it left a proposal for you to decide'
+  'Chats under no project yet: the filer has still to read them, or it found no project that covers them'
 
 export const BACKGROUND_LABEL = 'Background'
 /** No project id is this: project-store's are `project_` and six digits. */
@@ -381,6 +510,21 @@ export const BACKGROUND_GROUP_KEY = 'background'
 /** What the "Background" header says on hover. */
 export const BACKGROUND_DESCRIPTION =
   'Sessions the project filer leaves alone: scheduled jobs, workers, heralds, voice and anything else that is not a chat. File one by hand from its header'
+
+export const NOTHING_TO_FILE_LABEL = 'Tests and greetings'
+/** No project id is this either. */
+export const NOTHING_TO_FILE_GROUP_KEY = 'nothing_to_file'
+/** What the "Tests and greetings" header says on hover. */
+export const NOTHING_TO_FILE_DESCRIPTION =
+  'Chats with nothing to file: test messages, bare greetings, and chats nobody wrote in'
+
+/** Whether a project group is folded. Every group starts open but "Tests and
+ *  greetings", which starts folded; `keysToggledByHand` holds the groups a
+ *  person has turned from how they start. */
+export function projectGroupIsFolded(key: string, keysToggledByHand: ReadonlySet<string>): boolean {
+  const startsFolded = key === NOTHING_TO_FILE_GROUP_KEY
+  return keysToggledByHand.has(key) !== startsFolded
+}
 
 /** What a session carries that decides its place under the projects. */
 export type SessionProjectSubject = Pick<SessionSummary, 'sessionId' | 'managerSessionId' | 'type' | 'purpose'>
@@ -419,6 +563,9 @@ export type SessionProjectPlace =
   /** A chat the filer files, which it has not filed yet; or a session started
    *  under such a chat, which waits with it. */
   | { kind: 'not_filed' }
+  /** A chat the filer read and found nothing to file in, or a session started
+   *  under one. */
+  | { kind: 'nothing_to_file' }
   /** A session the filer never files, with nothing above it filed. */
   | { kind: 'background' }
 
@@ -441,9 +588,11 @@ export type SessionProjectPlace =
  * not count as a filing.
  *
  * With nothing filed on the way up, the session at the top decides between
- * the two groups that hold no project: a chat the filer files is "not filed",
- * and so is everything started under it, since they wait on the same filing;
- * anything else is "background" (`projectFilerFilesSession`). A walk that
+ * the groups that hold no project: a chat the filer files is "not filed", or
+ * "nothing to file" when the filer read it and found no aim in it
+ * (`sessionIdsWithNothingToFile`), and so is everything started under it, since
+ * they wait on the same filing; anything else is "background"
+ * (`projectFilerFilesSession`). A walk that
  * stopped short of the top is background too: the session is one the filer
  * never files, and what started it cannot be read.
  */
@@ -451,6 +600,7 @@ export function sessionProjectPlace(
   session: SessionProjectSubject,
   filings: ReadonlyMap<string, readonly Link[]>,
   projectsById: ReadonlyMap<string, Project>,
+  sessionIdsWithNothingToFile: ReadonlySet<string>,
   sessionById: (sessionId: string) => SessionProjectSubject | undefined,
 ): SessionProjectPlace {
   const projectIdsOf = (sessionId: string): string[] =>
@@ -470,7 +620,8 @@ export function sessionProjectPlace(
     if (!startedBy) break
     current = startedBy
   }
-  return projectFilerFilesSession(current) ? { kind: 'not_filed' } : { kind: 'background' }
+  if (!projectFilerFilesSession(current)) return { kind: 'background' }
+  return { kind: sessionIdsWithNothingToFile.has(current.sessionId) ? 'nothing_to_file' : 'not_filed' }
 }
 
 /**
@@ -481,11 +632,13 @@ export function sessionProjectPlace(
  * group. A session filed under two projects appears in both. A session another
  * session started sits under the project of the session that started it
  * (`sessionProjectPlace`; `sessionById` is every loaded session, filtered out
- * of the list or not). After the projects come the two groups that hold no
+ * of the list or not). After the projects come the groups that hold no
  * project (`sessionProjectPlace`): "Not filed", the chats the session filer
  * files that are filed nowhere — or only under a project the list of projects
- * does not hold, such as an archived one — and last "Background", the sessions
- * the filer never files, so that "Not filed" holds only what waits on a filing.
+ * does not hold, such as an archived one — then "Background", the sessions the
+ * filer never files, and last "Tests and greetings", the chats it read and
+ * found nothing to file in, so that "Not filed" holds only what waits on a
+ * filing.
  *
  * The project that was worked in most recently comes first: groups are ordered
  * by the newest `orderStampOf` among their sessions on screen, so the order
@@ -500,22 +653,22 @@ export function groupSessionsByProject(
   sessions: readonly SessionSummary[],
   links: readonly Link[],
   projects: readonly Project[],
+  sessionIdsWithNothingToFile: ReadonlySet<string>,
   orderStampOf: (session: SessionSummary) => string,
   sessionById: (sessionId: string) => SessionSummary | undefined,
 ): SessionProjectGroup[] {
   const projectsById = new Map(projects.map((p) => [p.id, p]))
   const filings = sessionFilings(links)
   const byProject = new Map<string, SessionSummary[]>()
-  const notFiled: SessionSummary[] = []
-  const background: SessionSummary[] = []
+  const underNoProject = { not_filed: [] as SessionSummary[], background: [] as SessionSummary[], nothing_to_file: [] as SessionSummary[] }
   const seen = new Set<string>()
   for (const session of sessions) {
     // The flat list can hold a row twice only by mistake; one group row each.
     if (seen.has(session.sessionId)) continue
     seen.add(session.sessionId)
-    const place = sessionProjectPlace(session, filings, projectsById, sessionById)
+    const place = sessionProjectPlace(session, filings, projectsById, sessionIdsWithNothingToFile, sessionById)
     if (place.kind !== 'projects') {
-      ;(place.kind === 'background' ? background : notFiled).push(session)
+      underNoProject[place.kind].push(session)
       continue
     }
     for (const id of place.projectIds) {
@@ -535,17 +688,25 @@ export function groupSessionsByProject(
       const stamp = orderStampOf(session)
       if (stamp > newestOrderStamp) newestOrderStamp = stamp
     }
-    groups.push({ key: project.id, project, label: projectPathName(project, projectsById), sessions: list, newestOrderStamp })
+    groups.push({
+      key: project.id,
+      project,
+      name: project.name,
+      parentPathName: projectParentPathName(project, projectsById),
+      description: `${projectPathName(project, projectsById)} (${project.id})${project.chat_scope ? `. ${project.chat_scope}` : ''}`,
+      sessions: list,
+      newestOrderStamp,
+    })
   }
   // `sort` is stable, so equal stamps stay in tree order.
   groups.sort((a, b) => (a.newestOrderStamp < b.newestOrderStamp ? 1 : a.newestOrderStamp > b.newestOrderStamp ? -1 : 0))
-  const ordered: SessionProjectGroup[] = groups.map(({ key, project, label, sessions: list }) => ({ key, project, label, sessions: list }))
-  if (notFiled.length > 0) {
-    ordered.push({ key: NOT_FILED_GROUP_KEY, project: null, label: NOT_FILED_LABEL, sessions: notFiled })
+  const ordered: SessionProjectGroup[] = groups.map(({ newestOrderStamp: _newestOrderStamp, ...group }) => group)
+  const withNoProject = (key: string, name: string, description: string, list: SessionSummary[]): void => {
+    if (list.length > 0) ordered.push({ key, project: null, name, parentPathName: '', description, sessions: list })
   }
-  if (background.length > 0) {
-    ordered.push({ key: BACKGROUND_GROUP_KEY, project: null, label: BACKGROUND_LABEL, sessions: background })
-  }
+  withNoProject(NOT_FILED_GROUP_KEY, NOT_FILED_LABEL, NOT_FILED_DESCRIPTION, underNoProject.not_filed)
+  withNoProject(BACKGROUND_GROUP_KEY, BACKGROUND_LABEL, BACKGROUND_DESCRIPTION, underNoProject.background)
+  withNoProject(NOTHING_TO_FILE_GROUP_KEY, NOTHING_TO_FILE_LABEL, NOTHING_TO_FILE_DESCRIPTION, underNoProject.nothing_to_file)
   return ordered
 }
 

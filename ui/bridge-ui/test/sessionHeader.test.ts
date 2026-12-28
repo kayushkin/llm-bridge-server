@@ -107,8 +107,8 @@ describe('effort', () => {
 })
 
 describe('projectPickerRows', () => {
-  const project = (id: string, name: string, parent_id = ''): Project =>
-    ({ id, name, parent_id, kind: 'project' }) as Project
+  const project = (id: string, name: string, parent_id = '', takes_chats = true): Project =>
+    ({ id, name, parent_id, kind: 'project', takes_chats }) as Project
   const tree = projectTree([
     project('project_000001', 'Platform'),
     project('project_000002', 'Access', 'project_000001'),
@@ -132,6 +132,18 @@ describe('projectPickerRows', () => {
       ['Platform › Access', 0],
     ])
     expect(projectPickerRows(tree, filed, 'PLATFORM').map((row) => row.name)).toEqual(['Platform', 'Platform › Access'])
+  })
+
+  it('finds what sits under an area by the area\'s name, and never the area itself', () => {
+    const withArea = projectTree([
+      project('project_000004', 'Games', '', false),
+      project('project_000005', 'Raid', 'project_000004'),
+      project('project_000006', 'Chess', 'project_000004'),
+    ])
+    expect(projectPickerRows(withArea, filed, 'games').map((row) => row.name)).toEqual(['Games › Chess', 'Games › Raid'])
+    expect(projectPickerRows(withArea, filed, '').map((row) => [row.name, row.project.takes_chats])).toEqual([
+      ['Games', false], ['Chess', true], ['Raid', true],
+    ])
   })
 
   it('lists nothing for a search no project matches', () => {

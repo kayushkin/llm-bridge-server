@@ -136,7 +136,9 @@ export function chipModelSetting(input: {
 // The project picker
 // ---------------------------------------------------------------------------
 
-/** One row of the project picker's list. */
+/** One row of the project picker's list. A project that takes no chats is an
+ *  area: the picker draws it as a heading over what sits under it, and it
+ *  cannot be picked. */
 export interface ProjectPickerRow {
   project: Project
   /** How far the row is indented under its parent; 0 while searching, since a
@@ -150,8 +152,9 @@ export interface ProjectPickerRow {
 }
 
 /** The picker's rows for what is typed in its search box. With nothing typed
- *  it is the whole tree in tree order. With a search it is every project
- *  whose path name holds each typed word, in tree order, flat. */
+ *  it is the whole tree in tree order. With a search it is every project that
+ *  takes chats and whose path name holds each typed word, in tree order, flat:
+ *  an area's name finds everything under it. */
 export function projectPickerRows(
   tree: readonly ProjectTreeRow[],
   sessionIdsByProject: ReadonlyMap<string, readonly string[]>,
@@ -164,6 +167,7 @@ export function projectPickerRows(
   }
   const projectsById = new Map(tree.map(({ project }) => [project.id, project]))
   return tree.flatMap(({ project }) => {
+    if (!project.takes_chats) return []
     const name = projectPathName(project, projectsById)
     const haystack = name.toLowerCase()
     return words.every((word) => haystack.includes(word))

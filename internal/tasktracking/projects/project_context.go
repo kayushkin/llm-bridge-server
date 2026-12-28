@@ -2,6 +2,7 @@ package projects
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,7 +18,9 @@ import (
 // Only the person the chat runs as is read, and only what that person wrote:
 // one person's words never reach another person's chat. A chat that runs as
 // no principal gets nothing. Only chats filed under the project itself are
-// read, not those under its sub-projects.
+// read, not those under its sub-projects. An area gives no context, and an
+// unsure filing neither gives nor receives any until a person confirms it or a
+// later judgment is sure: a wrong guess would tell a chat about other work.
 
 // projectContextMessageCharacters is the most of one message the context
 // shows; a longer one, a pasted log most often, ends with a line saying how
@@ -58,13 +61,22 @@ func (store *Store) ProjectContextForSession(sessionID, principalID string, maxi
 	if err != nil {
 		return context, err
 	}
-	var parts []string
-	share := maximumCharacters / max(1, len(links))
+	var projects []Project
 	for _, link := range links {
+		if link.unsure() {
+			continue
+		}
 		project, err := store.Project(link.ProjectID)
 		if err != nil {
 			return context, err
 		}
+		if project.TakesChats {
+			projects = append(projects, project)
+		}
+	}
+	var parts []string
+	share := maximumCharacters / max(1, len(projects))
+	for _, project := range projects {
 		text, shown, err := store.projectContextPart(project, sessionID, principalID, share)
 		if err != nil {
 			return context, err
@@ -94,16 +106,19 @@ func (store *Store) projectContextPart(project Project, sessionID, principalID s
 	if err != nil {
 		return "", shown, err
 	}
-	if len(responses) == 0 {
-		return "", shown, nil
-	}
 	links, err := store.Links(LinkFilter{ProjectID: project.ID, EntityType: EntitySession})
 	if err != nil {
 		return "", shown, err
 	}
 	labels := map[string]string{}
+	unsure := map[string]bool{}
 	for _, link := range links {
 		labels[link.EntityRef] = link.Label
+		unsure[link.EntityRef] = link.unsure()
+	}
+	responses = slices.DeleteFunc(responses, func(response PersonResponse) bool { return unsure[response.SessionID] })
+	if len(responses) == 0 {
+		return "", shown, nil
 	}
 
 	heading := fmt.Sprintf("## %s (%s)\n\n", project.Name, project.ID)

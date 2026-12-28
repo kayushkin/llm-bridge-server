@@ -324,6 +324,26 @@ func (store *Store) PersonResponses(filter PersonResponseFilter) ([]PersonRespon
 	return scanPersonResponses(rows)
 }
 
+// PersonMessageCounts is how many messages each chat's person has written in
+// it, by session id; a chat with none is absent.
+func (store *Store) PersonMessageCounts() (map[string]int64, error) {
+	rows, err := store.database.Query(`SELECT session_id, count(*) FROM person_responses GROUP BY session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int64{}
+	for rows.Next() {
+		var sessionID string
+		var count int64
+		if err := rows.Scan(&sessionID, &count); err != nil {
+			return nil, err
+		}
+		counts[sessionID] = count
+	}
+	return counts, rows.Err()
+}
+
 // PersonResponseCounts is how many responses there are of each summary kind.
 func (store *Store) PersonResponseCounts() (map[string]int, error) {
 	rows, err := store.database.Query(`SELECT summary_kind, count(*) FROM person_responses GROUP BY summary_kind`)

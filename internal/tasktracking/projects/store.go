@@ -100,10 +100,16 @@ type Project struct {
 	Stage    string `json:"stage"`
 	// SpendTargetShare is nil when nobody set a target.
 	SpendTargetShare *float64 `json:"spend_target_share"`
-	CreatedBy        string   `json:"created_by"`
-	CreatedAt        int64    `json:"created_at"`
-	UpdatedAt        int64    `json:"updated_at"`
-	ArchivedAt       int64    `json:"archived_at"`
+	// TakesChats is false for an area: a project that groups others. No chat
+	// is filed under it and it gives no chat any project context.
+	TakesChats bool `json:"takes_chats"`
+	// ChatScope is what a chat must be about to be filed here, as the session
+	// filer is told it; "" has the filer told Goal instead.
+	ChatScope  string `json:"chat_scope"`
+	CreatedBy  string `json:"created_by"`
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
+	ArchivedAt int64  `json:"archived_at"`
 }
 
 // Link is one thing a project owns.
@@ -116,6 +122,29 @@ type Link struct {
 	Note       string `json:"note"`
 	CreatedBy  string `json:"created_by"`
 	CreatedAt  int64  `json:"created_at"`
+	// SessionJudgment is what the session filer last concluded about the
+	// session; absent on a link to anything else and on a session it never judged.
+	SessionJudgment *LinkedSessionJudgment `json:"session_judgment,omitempty"`
+}
+
+// unsure says the link is a guess of the session filer's nobody has decided on.
+func (link Link) unsure() bool {
+	return link.SessionJudgment != nil && link.SessionJudgment.Unsure
+}
+
+// LinkedSessionJudgment is the part of a session's newest filing its link
+// carries, so a list of filed chats shows each one's kind and which filings
+// are guesses without reading every filing.
+type LinkedSessionJudgment struct {
+	SessionFilingID string  `json:"session_filing_id"`
+	Evidence        string  `json:"evidence"`
+	Confidence      float64 `json:"confidence"`
+	// Unsure: this link is the filer's own, made at low odds, and nobody has
+	// decided on it since.
+	Unsure bool `json:"unsure"`
+	// RunnerUpProjectID is the home the model would have picked next; "" for none.
+	RunnerUpProjectID string `json:"runner_up_project_id"`
+	ChatKind          string `json:"chat_kind"`
 }
 
 // Change is one recorded change to a project's field.
@@ -146,7 +175,7 @@ func (store *Store) inTransaction(work func(transaction *sql.Tx) error) error {
 	return postgresstorage.InTransaction(context.Background(), store.database, work)
 }
 
-const projectColumns = `number, name, kind, parent_number, goal, done_when, stage, spend_target_share, created_by, created_at, updated_at, archived_at`
+const projectColumns = `number, name, kind, parent_number, goal, done_when, stage, spend_target_share, takes_chats, chat_scope, created_by, created_at, updated_at, archived_at`
 
 type scanner interface{ Scan(...any) error }
 
@@ -160,7 +189,7 @@ func scanProject(row scanner) (Project, error) {
 	var parent sql.NullInt64
 	var share sql.NullFloat64
 	err := row.Scan(&number, &project.Name, &project.Kind, &parent, &project.Goal, &project.DoneWhen, &project.Stage,
-		&share, &project.CreatedBy, &project.CreatedAt, &project.UpdatedAt, &project.ArchivedAt)
+		&share, &project.TakesChats, &project.ChatScope, &project.CreatedBy, &project.CreatedAt, &project.UpdatedAt, &project.ArchivedAt)
 	if err != nil {
 		return Project{}, err
 	}
@@ -182,6 +211,8 @@ type ProjectFields struct {
 	DoneWhen         *string
 	Stage            *string
 	SpendTargetShare **float64
+	TakesChats       *bool
+	ChatScope        *string
 }
 
 func (store *Store) validate(transaction *sql.Tx, projectID string, fields ProjectFields) error {
@@ -256,13 +287,20 @@ func (store *Store) CreateProject(fields ProjectFields, createdBy string) (Proje
 		if fields.DoneWhen != nil {
 			doneWhen = *fields.DoneWhen
 		}
+		takesChats, chatScope := true, ""
+		if fields.TakesChats != nil {
+			takesChats = *fields.TakesChats
+		}
+		if fields.ChatScope != nil {
+			chatScope = strings.TrimSpace(*fields.ChatScope)
+		}
 		var share sql.NullFloat64
 		if fields.SpendTargetShare != nil && *fields.SpendTargetShare != nil {
 			share = sql.NullFloat64{Float64: **fields.SpendTargetShare, Valid: true}
 		}
-		return transaction.QueryRow(`INSERT INTO projects (name, kind, parent_number, goal, done_when, stage, spend_target_share, created_by, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING number`,
-			strings.TrimSpace(*fields.Name), *fields.Kind, parent, goal, doneWhen, *fields.Stage, share, createdBy, now, now).Scan(&number)
+		return transaction.QueryRow(`INSERT INTO projects (name, kind, parent_number, goal, done_when, stage, spend_target_share, takes_chats, chat_scope, created_by, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING number`,
+			strings.TrimSpace(*fields.Name), *fields.Kind, parent, goal, doneWhen, *fields.Stage, share, takesChats, chatScope, createdBy, now, now).Scan(&number)
 	})
 	if err != nil {
 		return Project{}, err
@@ -395,12 +433,12 @@ func (store *Store) UpdateProject(id string, fields ProjectFields, archived *boo
 			next    *string
 		}
 		for _, field := range []textField{{"name", current.Name, fields.Name}, {"kind", current.Kind, fields.Kind}, {"goal", current.Goal, fields.Goal},
-			{"done_when", current.DoneWhen, fields.DoneWhen}, {"stage", current.Stage, fields.Stage}} {
+			{"done_when", current.DoneWhen, fields.DoneWhen}, {"stage", current.Stage, fields.Stage}, {"chat_scope", current.ChatScope, fields.ChatScope}} {
 			if field.next == nil {
 				continue
 			}
 			next := *field.next
-			if field.name == "name" {
+			if field.name == "name" || field.name == "chat_scope" {
 				next = strings.TrimSpace(next)
 			}
 			if err := record(field.name, field.name, field.current, next, next); err != nil {
@@ -422,6 +460,11 @@ func (store *Store) UpdateProject(id string, fields ProjectFields, archived *boo
 				value = **fields.SpendTargetShare
 			}
 			if err := record("spend_target_share", "spend_target_share", formatShare(current.SpendTargetShare), formatShare(*fields.SpendTargetShare), value); err != nil {
+				return err
+			}
+		}
+		if fields.TakesChats != nil {
+			if err := record("takes_chats", "takes_chats", strconv.FormatBool(current.TakesChats), strconv.FormatBool(*fields.TakesChats), *fields.TakesChats); err != nil {
 				return err
 			}
 		}
@@ -489,6 +532,29 @@ func scanLink(row scanner) (Link, error) {
 	return link, nil
 }
 
+// refuseChatUnderAnArea refuses to file a session under a project that takes
+// no chats. It locks the project's row for the transaction it runs in, so the
+// project cannot stop taking chats between this check and the link.
+func refuseChatUnderAnArea(handle queryer, projectID string) error {
+	number, err := projectNumberOf(projectID)
+	if err != nil {
+		return err
+	}
+	var name string
+	var takesChats bool
+	err = handle.QueryRow(`SELECT name, takes_chats FROM projects WHERE number = $1 FOR SHARE`, number).Scan(&name, &takesChats)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: project %q does not exist, so nothing can be filed under it", ErrInvalid, projectID)
+	}
+	if err != nil {
+		return err
+	}
+	if !takesChats {
+		return fmt.Errorf("%w: %s (%s) groups other projects and takes no chats; file the chat under one of them", ErrInvalid, projectID, name)
+	}
+	return nil
+}
+
 // insertLink writes a link unless the project owns the entity already, and
 // says whether it wrote one. It never fails on the duplicate, so it leaves a
 // transaction it runs in usable.
@@ -516,7 +582,18 @@ func (store *Store) AddLink(link Link) (Link, error) {
 		return Link{}, err
 	}
 	link.CreatedAt = store.now().Unix()
-	created, inserted, err := insertLink(store.database, link)
+	var created Link
+	var inserted bool
+	err := store.inTransaction(func(transaction *sql.Tx) error {
+		if link.EntityType == EntitySession {
+			if err := refuseChatUnderAnArea(transaction, link.ProjectID); err != nil {
+				return err
+			}
+		}
+		var err error
+		created, inserted, err = insertLink(transaction, link)
+		return err
+	})
 	if err != nil {
 		return Link{}, err
 	}
@@ -551,6 +628,33 @@ type LinkFilter struct {
 	EntityRef  string
 }
 
+// linkWithJudgmentQuery reads links, a session's with what its newest filing
+// says of it.
+const linkWithJudgmentQuery = `SELECT project_links.id, project_links.project_number, entity_type, entity_ref, label, note, project_links.created_by, project_links.created_at,
+	newest.number, newest.evidence, newest.confidence, newest.unsure AND newest.status = '` + SessionFilingFiled + `' AND newest.link_id = project_links.id,
+	newest.runner_up_project_number, newest.chat_kind
+	FROM project_links LEFT JOIN LATERAL (SELECT number, evidence, confidence, unsure, status, link_id, runner_up_project_number, chat_kind FROM session_filings
+		WHERE session_id = project_links.entity_ref AND project_links.entity_type = '` + EntitySession + `' ORDER BY number DESC LIMIT 1) newest ON true`
+
+func scanLinkWithJudgment(row scanner) (Link, error) {
+	var link Link
+	var projectNumber int64
+	var filingNumber, runnerUp sql.NullInt64
+	var evidence, chatKind sql.NullString
+	var confidence sql.NullFloat64
+	var unsure sql.NullBool
+	if err := row.Scan(&link.ID, &projectNumber, &link.EntityType, &link.EntityRef, &link.Label, &link.Note, &link.CreatedBy, &link.CreatedAt,
+		&filingNumber, &evidence, &confidence, &unsure, &runnerUp, &chatKind); err != nil {
+		return Link{}, err
+	}
+	link.ProjectID = formatProjectID(projectNumber)
+	if filingNumber.Valid {
+		link.SessionJudgment = &LinkedSessionJudgment{SessionFilingID: postgresstorage.FormatRecordID(SessionFilingIDPrefix, filingNumber.Int64),
+			Evidence: evidence.String, Confidence: confidence.Float64, Unsure: unsure.Bool, RunnerUpProjectID: projectIDOf(runnerUp), ChatKind: chatKind.String}
+	}
+	return link, nil
+}
+
 // Links lists links, oldest first.
 func (store *Store) Links(filter LinkFilter) ([]Link, error) {
 	var conditions []string
@@ -572,18 +676,18 @@ func (store *Store) Links(filter LinkFilter) ([]Link, error) {
 	if filter.EntityRef != "" {
 		conditions = append(conditions, "entity_ref = "+placeholder(filter.EntityRef))
 	}
-	query := `SELECT ` + linkColumns + ` FROM project_links`
+	query := linkWithJudgmentQuery
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
-	rows, err := store.database.Query(query+" ORDER BY id", arguments...)
+	rows, err := store.database.Query(query+" ORDER BY project_links.id", arguments...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	links := []Link{}
 	for rows.Next() {
-		link, err := scanLink(rows)
+		link, err := scanLinkWithJudgment(rows)
 		if err != nil {
 			return nil, err
 		}

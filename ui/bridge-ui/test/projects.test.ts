@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionSummary } from '@kayushkin/chat-core'
-import type { Link, Project, Rollup, SessionFiling } from '@kayushkin/project-store-types'
+import type { Link, LinkedSessionJudgment, Project, Rollup, SessionFiling } from '@kayushkin/project-store-types'
 import {
   acceptSessionFilingBody,
   proposedSessionFilingsPath,
@@ -8,7 +8,13 @@ import {
   sessionFilingOdds,
   sessionFilingsToDecide,
   NOT_FILED_LABEL,
+  NOTHING_TO_FILE_GROUP_KEY,
   cardsByWorkState,
+  chatKindText,
+  projectGroupIsFolded,
+  sessionFilingGuess,
+  sessionFilingGuesses,
+  sessionsWithNothingToFilePath,
   entityTypeHeading,
   filedSessionSpend,
   groupSessionsByProject,
@@ -49,7 +55,7 @@ import type { ActivityEvent, Commit, LinkedNote } from '@kayushkin/project-store
 function project(id: string, name: string, extra: Partial<Project> = {}): Project {
   return {
     id, name, kind: 'project', parent_id: '', goal: '', done_when: '', stage: 'building',
-    created_by: 'test', created_at: 100, updated_at: 100, archived_at: 0, ...extra,
+    takes_chats: true, chat_scope: '', created_by: 'test', created_at: 100, updated_at: 100, archived_at: 0, ...extra,
   }
 }
 
@@ -102,6 +108,18 @@ describe('projectTree — nesting', () => {
     ])
   })
 
+  it('puts an area apart with everything under it, whatever kind the area is', () => {
+    const games = project('project_000030', 'Games', { kind: 'stream', takes_chats: false })
+    const raid = project('project_000018', 'Raid game', { parent_id: 'project_000030', takes_chats: false })
+    const combat = project('project_000031', 'Combat', { parent_id: 'project_000018' })
+    const sections = projectSections([...ALL, combat, raid, games])
+    expect(sections.areas.map((r) => [r.project.id, r.depth])).toEqual([
+      ['project_000030', 0], ['project_000018', 1], ['project_000031', 2],
+    ])
+    expect(sections.streams.map((r) => r.project.id)).toEqual(['project_000015'])
+    expect(sections.projects.map((r) => r.project.id)).not.toContain('project_000030')
+  })
+
   it('splits streams from projects by the top-level project kind', () => {
     const sections = projectSections(ALL)
     expect(sections.projects.map((r) => r.project.id)).toEqual([
@@ -127,6 +145,9 @@ describe('groupSessionsByProject — the sidebar', () => {
     link('project_000002', 'repo', '15'), // not a session
   ]
 
+  /** The chats with nothing to file, when there are none. */
+  const NONE: ReadonlySet<string> = new Set()
+
   /** The stamp the sidebar orders a row by, as chat-core hands it over. */
   const stampFrom = (stamps: Record<string, string>) => (s: SessionSummary) => stamps[s.sessionId] ?? s.updatedAt
 
@@ -141,15 +162,15 @@ describe('groupSessionsByProject — the sidebar', () => {
       session('br_2'),
       session('br_5'),
     ]
-    const groups = groupSessionsByProject(sessions, links, ALL, stampFrom({
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, stampFrom({
       br_1: '2026-09-28T12:00:00Z', // Access and gating: the newest
       br_2: '2026-09-28T11:00:00Z', // Discord signups
       br_3: '2026-09-28T09:00:00Z', // LLM bridge platform, and Discord signups
       br_4: '2026-09-28T13:00:00Z', // not filed, and newer than every project
       br_5: '2026-09-28T08:00:00Z',
     }), among(sessions))
-    expect(groups.map((g) => [g.key, g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
-      ['project_000004', 'LLM bridge platform › Access and gating', ['br_1']],
+    expect(groups.map((g) => [g.key, g.name, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['project_000004', 'Access and gating', ['br_1']],
       ['project_000002', 'Discord signups', ['br_3', 'br_2']],
       ['project_000003', 'LLM bridge platform', ['br_3']],
       ['', NOT_FILED_LABEL, ['br_4', 'br_5']],
@@ -159,7 +180,7 @@ describe('groupSessionsByProject — the sidebar', () => {
   it('ranks a project by its newest session wherever that session sits in the group', () => {
     // The list comes folder by folder, so a project's newest session can be its last row.
     const sessions = [session('br_2'), session('br_1'), session('br_3')]
-    const groups = groupSessionsByProject(sessions, links, ALL, stampFrom({
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, stampFrom({
       br_1: '2026-09-28T10:00:00Z', // Access and gating
       br_2: '2026-09-28T09:00:00Z', // Discord signups
       br_3: '2026-09-28T11:00:00Z', // Discord signups and LLM bridge platform
@@ -171,7 +192,7 @@ describe('groupSessionsByProject — the sidebar', () => {
   it('orders by the stamp it is handed and not by updatedAt, so a running session does not move its project', () => {
     // br_1 runs a long turn: the server moves its updatedAt on every event, and its stamp stays.
     const sessions = [session('br_2'), session('br_1', { updatedAt: '2026-09-28T15:00:00Z' })]
-    const groups = groupSessionsByProject(sessions, links, ALL, stampFrom({
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, stampFrom({
       br_1: '2026-09-28T10:00:00Z',
       br_2: '2026-09-28T11:00:00Z',
     }), among(sessions))
@@ -180,12 +201,12 @@ describe('groupSessionsByProject — the sidebar', () => {
 
   it('keeps the project tree order between projects whose newest stamps are equal', () => {
     const sessions = [session('br_1'), session('br_2'), session('br_3')]
-    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, (s) => s.updatedAt, among(sessions))
     expect(groups.map((g) => g.key)).toEqual(['project_000002', 'project_000003', 'project_000004'])
   })
 
   it('draws no group for a project with no session on screen, and no Not filed when all are filed', () => {
-    const groups = groupSessionsByProject([session('br_1')], links, ALL, (s) => s.updatedAt, among([session('br_1')]))
+    const groups = groupSessionsByProject([session('br_1')], links, ALL, NONE, (s) => s.updatedAt, among([session('br_1')]))
     expect(groups.map((g) => g.key)).toEqual(['project_000004'])
   })
 
@@ -194,7 +215,7 @@ describe('groupSessionsByProject — the sidebar', () => {
     const delegate = session('br_1_delegate', { type: 'autonomous', purpose: 'delegate', managerSessionId: 'br_1' })
     const subagent = session('br_1_subagent', { type: 'system', purpose: 'subagent', managerSessionId: 'br_1_delegate' })
     const sessions = [delegate, subagent, chat]
-    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, (s) => s.updatedAt, among(sessions))
     expect(groups.map((g) => [g.key, g.sessions.map((s) => s.sessionId)])).toEqual([
       ['project_000004', ['br_1_delegate', 'br_1_subagent', 'br_1']],
     ])
@@ -202,7 +223,7 @@ describe('groupSessionsByProject — the sidebar', () => {
 
   it('places a spawned session by its starter\'s id alone, with the starter filtered out of the list and not loaded', () => {
     const delegate = session('br_2_delegate', { type: 'autonomous', purpose: 'delegate', managerSessionId: 'br_2' })
-    const groups = groupSessionsByProject([delegate], links, ALL, (s) => s.updatedAt, () => undefined)
+    const groups = groupSessionsByProject([delegate], links, ALL, NONE, (s) => s.updatedAt, () => undefined)
     expect(groups.map((g) => g.key)).toEqual(['project_000002'])
   })
 
@@ -210,7 +231,7 @@ describe('groupSessionsByProject — the sidebar', () => {
     const own = session('br_2', { managerSessionId: 'br_1' }) // filed under Discord itself
     const under = session('br_3_delegate', { managerSessionId: 'br_3' }) // br_3 is filed under two projects
     const sessions = [own, under]
-    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, (s) => s.updatedAt, among(sessions))
     expect(groups.map((g) => [g.key, g.sessions.map((s) => s.sessionId)])).toEqual([
       ['project_000002', ['br_2', 'br_3_delegate']],
       ['project_000003', ['br_3_delegate']],
@@ -226,8 +247,8 @@ describe('groupSessionsByProject — the sidebar', () => {
     const ringA = session('br_ring_a', { managerSessionId: 'br_ring_b' })
     const ringB = session('br_ring_b', { managerSessionId: 'br_ring_a' })
     const sessions = [unfiledChat, delegate, deep, ringA, ringB]
-    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
-    expect(groups.map((g) => [g.key, g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, (s) => s.updatedAt, among(sessions))
+    expect(groups.map((g) => [g.key, g.name, g.sessions.map((s) => s.sessionId)])).toEqual([
       ['', 'Not filed', ['br_4', 'br_4_delegate']],
       ['background', 'Background', ['br_deep', 'br_ring_a', 'br_ring_b']],
     ])
@@ -243,17 +264,51 @@ describe('groupSessionsByProject — the sidebar', () => {
       session('br_1'), // filed under Access and gating
       session('br_5'), // a chat filed only under a project the list does not hold
     ]
-    const groups = groupSessionsByProject(sessions, links, ALL, (s) => s.updatedAt, among(sessions))
-    expect(groups.map((g) => [g.label, g.sessions.map((s) => s.sessionId)])).toEqual([
-      ['LLM bridge platform › Access and gating', ['br_1']],
+    const groups = groupSessionsByProject(sessions, links, ALL, NONE, (s) => s.updatedAt, among(sessions))
+    expect(groups.map((g) => [g.name, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['Access and gating', ['br_1']],
       ['Not filed', ['br_voice', 'br_4', 'br_5']],
       ['Background', ['br_job', 'br_herald', 'br_job_subagent']],
     ])
   })
 
+  it('names a group by its project, with what it sits under and what belongs there apart', () => {
+    const scoped = [PLATFORM, { ...ACCESS, chat_scope: 'Who may use what.' }]
+    const [group] = groupSessionsByProject([session('br_1')], links, scoped, NONE, (s) => s.updatedAt, () => undefined)
+    expect([group.name, group.parentPathName, group.description]).toEqual([
+      'Access and gating', 'LLM bridge platform', 'LLM bridge platform › Access and gating (project_000004). Who may use what.',
+    ])
+  })
+
+  it('puts a chat with nothing to file, and what it started, in a last group of its own', () => {
+    const sessions = [
+      session('br_test'),
+      session('br_test_delegate', { type: 'autonomous', purpose: 'delegate', managerSessionId: 'br_test' }),
+      session('br_4'),
+      session('br_1'),
+      session('br_job', { type: 'autonomous', purpose: 'autoworker' }),
+    ]
+    // A filing outranks it: a person filed br_1 after the filer found nothing in it.
+    const nothing = new Set(['br_test', 'br_1', 'br_job'])
+    const groups = groupSessionsByProject(sessions, links, ALL, nothing, (s) => s.updatedAt, among(sessions))
+    expect(groups.map((g) => [g.key, g.name, g.sessions.map((s) => s.sessionId)])).toEqual([
+      ['project_000004', 'Access and gating', ['br_1']],
+      ['', 'Not filed', ['br_4']],
+      ['background', 'Background', ['br_job']],
+      [NOTHING_TO_FILE_GROUP_KEY, 'Tests and greetings', ['br_test', 'br_test_delegate']],
+    ])
+  })
+
+  it('starts every group open but the tests, and a click turns either', () => {
+    expect(projectGroupIsFolded('project_000004', new Set())).toBe(false)
+    expect(projectGroupIsFolded('project_000004', new Set(['project_000004']))).toBe(true)
+    expect(projectGroupIsFolded(NOTHING_TO_FILE_GROUP_KEY, new Set())).toBe(true)
+    expect(projectGroupIsFolded(NOTHING_TO_FILE_GROUP_KEY, new Set([NOTHING_TO_FILE_GROUP_KEY]))).toBe(false)
+  })
+
   it('files a background session under a project when a person filed it by hand', () => {
     const job = session('br_2', { type: 'autonomous', purpose: 'scheduled-task' }) // br_2 is filed under Discord
-    const groups = groupSessionsByProject([job], links, ALL, (s) => s.updatedAt, among([job]))
+    const groups = groupSessionsByProject([job], links, ALL, NONE, (s) => s.updatedAt, among([job]))
     expect(groups.map((g) => g.key)).toEqual(['project_000002'])
   })
 
@@ -269,15 +324,15 @@ describe('groupSessionsByProject — the sidebar', () => {
   it('says which session\'s filing placed a session', () => {
     const filings = sessionFilings(links)
     const byId = new Map(ALL.map((p) => [p.id, p]))
-    expect(sessionProjectPlace(session('br_1'), filings, byId, () => undefined)).toEqual({
+    expect(sessionProjectPlace(session('br_1'), filings, byId, NONE, () => undefined)).toEqual({
       kind: 'projects', projectIds: ['project_000004'], filedSessionId: 'br_1',
     })
-    expect(sessionProjectPlace(session('br_x', { managerSessionId: 'br_1' }), filings, byId, () => undefined)).toEqual({
+    expect(sessionProjectPlace(session('br_x', { managerSessionId: 'br_1' }), filings, byId, NONE, () => undefined)).toEqual({
       kind: 'projects', projectIds: ['project_000004'], filedSessionId: 'br_1',
     })
     // Filed only under a project the list does not hold: no filing.
-    expect(sessionProjectPlace(session('br_5'), filings, byId, () => undefined)).toEqual({ kind: 'not_filed' })
-    expect(sessionProjectPlace(session('br_job', { type: 'autonomous', purpose: 'autoworker' }), filings, byId, () => undefined)).toEqual({ kind: 'background' })
+    expect(sessionProjectPlace(session('br_5'), filings, byId, NONE, () => undefined)).toEqual({ kind: 'not_filed' })
+    expect(sessionProjectPlace(session('br_job', { type: 'autonomous', purpose: 'autoworker' }), filings, byId, NONE, () => undefined)).toEqual({ kind: 'background' })
   })
 
   it('reads the session links once for every project', () => {
@@ -486,9 +541,13 @@ describe('session filings — what the filer left for a person', () => {
     session_label: id,
     evidence: 'brief',
     goal: '',
+    person_message_count: 2,
     repo_store_ids: [],
     project_id: projectId,
     confidence,
+    unsure: false,
+    runner_up_project_id: '',
+    chat_kind: '',
     why: '',
     model: 'model-test',
     status: 'proposed',
@@ -502,6 +561,7 @@ describe('session filings — what the filer left for a person', () => {
 
   it('asks project-store for the proposed filings and names the decision routes', () => {
     expect(proposedSessionFilingsPath('/api/projects')).toBe('/api/projects/session-filings?status=proposed')
+    expect(sessionsWithNothingToFilePath('/api/projects')).toBe('/api/projects/session-filings/sessions-with-nothing-to-file')
     expect(sessionFilingDecisionPath('/api/projects', 'session_filing_000007', 'accept')).toBe(
       '/api/projects/session-filings/session_filing_000007/accept',
     )
@@ -553,6 +613,63 @@ describe('session filings — what the filer left for a person', () => {
     expect(archived.project).toBeNull()
     expect(archived.odds).toBeNull()
     expect(archived.summary).toBe('The session filer suggested project_000099, which is no longer among the projects.')
+  })
+
+  const guessLink = (sessionId: string, projectId: string, judgment: Partial<LinkedSessionJudgment> = {}): Link => ({
+    ...link(projectId, 'session', sessionId),
+    note: 'It changes the grant gate.',
+    session_judgment: {
+      session_filing_id: `filing_of_${sessionId}`, evidence: 'messages', confidence: 0.55, unsure: true,
+      runner_up_project_id: 'project_000005', chat_kind: 'find_out', ...judgment,
+    },
+  })
+
+  it('reads a guess from the link that files the chat, with the next pick to move it to', () => {
+    const byId = new Map(ALL.map((p) => [p.id, p]))
+    const guess = sessionFilingGuess([guessLink('br_1', 'project_000004')], byId)
+    expect(guess).toMatchObject({
+      filingId: 'filing_of_br_1', sessionId: 'br_1', project: ACCESS, odds: '55%', runnerUp: SESSIONS,
+      projectName: 'LLM bridge platform › Access and gating', runnerUpName: 'LLM bridge platform › Sessions and status',
+    })
+    expect(guess?.summary).toBe(
+      'The session filer guessed LLM bridge platform › Access and gating, at 55% odds. ' +
+        'Its next pick was LLM bridge platform › Sessions and status. It changes the grant gate.',
+    )
+  })
+
+  it('asks about nothing the filer was sure of, somebody else filed, or will judge again in minutes', () => {
+    const byId = new Map(ALL.map((p) => [p.id, p]))
+    expect(sessionFilingGuess([guessLink('br_1', 'project_000004', { unsure: false })], byId)).toBeNull()
+    expect(sessionFilingGuess([link('project_000004', 'session', 'br_1')], byId)).toBeNull()
+    expect(sessionFilingGuess([guessLink('br_1', 'project_000004', { evidence: 'first_message' })], byId)).toBeNull()
+  })
+
+  it('offers no next pick that names an area, the same project or none', () => {
+    const area = { ...SESSIONS, takes_chats: false }
+    const byId = new Map([PLATFORM, ACCESS, area].map((p) => [p.id, p]))
+    for (const runnerUp of ['', 'project_000004', 'project_000005', 'project_000099']) {
+      const guess = sessionFilingGuess([guessLink('br_1', 'project_000004', { runner_up_project_id: runnerUp })], byId)
+      expect([runnerUp, guess?.runnerUp, guess?.runnerUpName]).toEqual([runnerUp, null, ''])
+    }
+  })
+
+  it('lists the guesses least sure first', () => {
+    const byId = new Map(ALL.map((p) => [p.id, p]))
+    const guesses = sessionFilingGuesses(
+      [
+        guessLink('br_1', 'project_000004', { confidence: 0.6 }),
+        guessLink('br_2', 'project_000002', { confidence: 0.35 }),
+        guessLink('br_3', 'project_000002', { confidence: 0.95, unsure: false }),
+        link('project_000002', 'session', 'br_4'),
+      ],
+      byId,
+    )
+    expect(guesses.map((g) => [g.sessionId, g.odds])).toEqual([['br_2', '35%'], ['br_1', '60%']])
+  })
+
+  it('says what kind of chat it was in words, and nothing when no filing names one', () => {
+    expect(chatKindText([guessLink('br_1', 'project_000004')])).toBe('find out')
+    expect(chatKindText([link('project_000004', 'session', 'br_1')])).toBe('')
   })
 
   it('shows odds only for a filing that proposes a project', () => {

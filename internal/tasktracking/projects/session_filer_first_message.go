@@ -68,17 +68,20 @@ func (filer *SessionFiler) FileSessionFromFirstMessage(ctx context.Context, sess
 	if reason := sessionFilerSkipReason(record); reason != "" {
 		return FirstMessageFiling{Skipped: reason}, nil
 	}
-	repoNames := map[int64]string{}
-	projects, projectsByRepo, err := filer.projectsForTheModel(ctx, repoNames)
+	homes, err := filer.homesForTheModel()
 	if err != nil {
 		return FirstMessageFiling{}, err
 	}
-	session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceFirstMessage, FirstMessage: firstCharacters(firstMessage, FirstMessageFilingMaximumCharacters)}
-	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(projects, session, repoNames, projectsByRepo), sessionFilerOutputSchema(projects), modelRole)
+	if len(homes) == 0 {
+		return FirstMessageFiling{Skipped: "there is no project that takes chats"}, nil
+	}
+	session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceFirstMessage, MessageCount: 1,
+		Messages: []string{firstCharacters(firstMessage, FirstMessageFilingMaximumCharacters)}}
+	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(homes, session, nil), sessionFilerOutputSchema(homes), modelRole)
 	if err != nil {
 		return FirstMessageFiling{}, err
 	}
-	filing, err := filer.filingFromVerdict(session, verdict, model, projects)
+	filing, err := filer.filingFromVerdict(session, verdict, model, homes)
 	if err != nil {
 		return FirstMessageFiling{}, err
 	}

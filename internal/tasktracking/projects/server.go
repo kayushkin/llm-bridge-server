@@ -34,7 +34,7 @@ func (handlers *Handlers) Health(writer http.ResponseWriter, _ *http.Request) {
 // a caller must not hardcode.
 func (handlers *Handlers) Vocabulary(writer http.ResponseWriter, _ *http.Request) {
 	writeJSON(writer, http.StatusOK, map[string]any{"kinds": Kinds, "stages": Stages, "activity_kinds": ActivityKinds, "suggestion_statuses": SuggestionStatuses,
-		"session_filing_statuses": SessionFilingStatuses, "session_filing_evidence_kinds": SessionFilingEvidenceKinds, "default_stage": DefaultStage, "entity_types": EntityTypes,
+		"session_filing_statuses": SessionFilingStatuses, "session_filing_evidence_kinds": SessionFilingEvidenceKinds, "chat_kinds": ChatKinds, "default_stage": DefaultStage, "entity_types": EntityTypes,
 		"goal_states": GoalStates, "default_goal_state": DefaultGoalState, "goal_link_entity_types": GoalLinkEntityTypes,
 		"decider_kinds": DeciderKinds, "decision_states": DecisionStates, "decision_source_types": DecisionSourceTypes})
 }
@@ -79,6 +79,7 @@ func RegisterHandlers(mux *http.ServeMux, handlers *Handlers) {
 	mux.HandleFunc("GET /decisions/{decision_id}", handlers.GetDecision)
 	mux.HandleFunc("POST /decisions/{decision_id}/reverse", handlers.ReverseDecision)
 	mux.HandleFunc("GET /session-filings", handlers.ListSessionFilings)
+	mux.HandleFunc("GET /session-filings/sessions-with-nothing-to-file", handlers.ListSessionsWithNothingToFile)
 	mux.HandleFunc("POST /session-filings/run", handlers.RunSessionFiler)
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/accept", handlers.AcceptSessionFiling)
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/dismiss", handlers.DismissSessionFiling)
@@ -139,13 +140,13 @@ func stringField(fields map[string]json.RawMessage, name string) (*string, error
 	return &value, nil
 }
 
-var projectFieldNames = []string{"name", "kind", "parent_id", "goal", "done_when", "stage", "spend_target_share"}
+var projectFieldNames = []string{"name", "kind", "parent_id", "goal", "done_when", "stage", "spend_target_share", "takes_chats", "chat_scope"}
 
 func projectFieldsOf(fields map[string]json.RawMessage) (ProjectFields, error) {
 	var result ProjectFields
 	var err error
 	for name, target := range map[string]**string{"name": &result.Name, "kind": &result.Kind, "parent_id": &result.ParentID,
-		"goal": &result.Goal, "done_when": &result.DoneWhen, "stage": &result.Stage} {
+		"goal": &result.Goal, "done_when": &result.DoneWhen, "stage": &result.Stage, "chat_scope": &result.ChatScope} {
 		if *target, err = stringField(fields, name); err != nil {
 			return result, err
 		}
@@ -156,6 +157,11 @@ func projectFieldsOf(fields map[string]json.RawMessage) (ProjectFields, error) {
 			return result, fmt.Errorf("%w: spend_target_share must be a number from 0 to 1, or null", ErrInvalid)
 		}
 		result.SpendTargetShare = &share
+	}
+	if raw, present := fields["takes_chats"]; present {
+		if err := json.Unmarshal(raw, &result.TakesChats); err != nil || result.TakesChats == nil {
+			return result, fmt.Errorf("%w: takes_chats must be true or false", ErrInvalid)
+		}
 	}
 	return result, nil
 }

@@ -204,14 +204,14 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 		{
 			Key:   "session_filer",
 			Title: "File chats under projects",
-			Description: "Every projects.session_filer.interval, one model call per chat that changed files it under the project it belongs to, or leaves a proposal for a person when it is not sure; " +
+			Description: "Every projects.session_filer.interval, one model call per chat that changed files it under the project it belongs to, marked unsure when the odds are low, and records what kind of chat it is; " +
 				"switched off, chats stay unfiled until a pass runs.",
 			Group:             backgroundwork.GroupProjectsAndWork,
 			Kind:              backgroundwork.KindContinuous,
 			SwitchedBy:        backgroundwork.SwitchedBySetting,
 			EnabledSettingKey: config.SettingProjectsSessionFilerEnabled,
 			SettingKeys: []string{config.SettingProjectsSessionFilerEnabled, config.SettingProjectsSessionFilerInterval, config.SettingProjectsSessionFilerModelRole,
-				config.SettingProjectsSessionFilerMinimumConfidence, config.SettingOneShotInstanceByProvider},
+				config.SettingProjectsSessionFilerUnsureBelowConfidence, config.SettingOneShotInstanceByProvider},
 			Problem: problemWhenEmpty(config.SettingProjectsSessionFilerModelRole,
 				config.SettingProjectsSessionFilerModelRole+" is empty, so a pass has no model to judge with."),
 		},
@@ -244,7 +244,7 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 			Kind:              backgroundwork.KindContinuous,
 			SwitchedBy:        backgroundwork.SwitchedByModelRole,
 			EnabledSettingKey: config.SettingProjectsFirstMessageFilerModelRole,
-			SettingKeys:       []string{config.SettingProjectsFirstMessageFilerModelRole, config.SettingProjectsSessionFilerMinimumConfidence, config.SettingOneShotInstanceByProvider},
+			SettingKeys:       []string{config.SettingProjectsFirstMessageFilerModelRole, config.SettingProjectsSessionFilerUnsureBelowConfidence, config.SettingOneShotInstanceByProvider},
 		},
 		{
 			Key:   "rules_reactor",

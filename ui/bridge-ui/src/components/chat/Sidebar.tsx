@@ -42,14 +42,14 @@ import { showSessionInSidebar, sidebarSessionGroups } from './sidebarSessions'
 import { isArchivedFolder } from './bridgeAdapters'
 import {
   loadCollapsedFolders,
-  loadCollapsedProjectGroups,
+  loadProjectGroupsToggledByHand,
   loadGroupByProject,
   loadGroupByServer,
   loadHideArchived,
   loadHideSubagents,
   loadServerTab,
   saveCollapsedFolders,
-  saveCollapsedProjectGroups,
+  saveProjectGroupsToggledByHand,
   saveGroupByProject,
   saveGroupByServer,
   saveHideArchived,
@@ -59,17 +59,16 @@ import {
 } from './sidebarPersistence'
 import { useProjectStore } from '../../useProjectStore'
 import {
-  BACKGROUND_DESCRIPTION,
-  BACKGROUND_GROUP_KEY,
-  NOT_FILED_DESCRIPTION,
   NOT_FILED_GROUP_KEY,
   groupSessionsByProject,
+  projectGroupIsFolded,
   projectTree,
   proposedFilingBySession,
+  sessionFilingGuesses,
   sessionFilingProposal,
   type SessionFilingProposal,
 } from '../../projects'
-import { SessionFilingProposalLine } from './SessionFilingProposal'
+import { SessionFilingGuessLine, SessionFilingProposalLine } from './SessionFilingProposal'
 import { SessionQuestionMarker } from './QuestionMarkers'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 import {
@@ -424,18 +423,26 @@ export default function Sidebar({
     saveGroupByProject(next)
     setGroupByProjectState(next)
   }, [groupByProject])
-  const [collapsedProjectGroups, setCollapsedProjectGroups] = useState<Set<string>>(loadCollapsedProjectGroups)
+  const [projectGroupsToggledByHand, setProjectGroupsToggledByHand] = useState<Set<string>>(loadProjectGroupsToggledByHand)
   useEffect(() => {
-    saveCollapsedProjectGroups(collapsedProjectGroups)
-  }, [collapsedProjectGroups])
+    saveProjectGroupsToggledByHand(projectGroupsToggledByHand)
+  }, [projectGroupsToggledByHand])
   const toggleProjectGroupCollapsed = useCallback((key: string) => {
-    setCollapsedProjectGroups((prev) => {
+    setProjectGroupsToggledByHand((prev) => {
       const next = new Set(prev)
       if (next.has(key)) next.delete(key)
       else next.add(key)
       return next
     })
   }, [])
+  // The chats with nothing to file, whose group starts folded, but never the open one:
+  // the chat on screen keeps its row in sight.
+  const sessionIdsToPutAway = useMemo(() => {
+    if (!activeId || !projectStore.sessionIdsWithNothingToFile.has(activeId)) return projectStore.sessionIdsWithNothingToFile
+    const others = new Set(projectStore.sessionIdsWithNothingToFile)
+    others.delete(activeId)
+    return others
+  }, [projectStore.sessionIdsWithNothingToFile, activeId])
   // Null when the list is grouped by folder. Until project-store has answered — or
   // when it failed, which the sidebar says in words below the toggle — the list keeps
   // its folders rather than showing every session as "Not filed".
@@ -445,14 +452,17 @@ export default function Sidebar({
       groups.flatMap((g) => g.sessions),
       projectStore.sessionLinks,
       projectStore.projects,
+      sessionIdsToPutAway,
       orderStampOf,
       (sessionId) => loadedSessionsById.get(sessionId),
     )
-  }, [groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf, loadedSessionsById])
+  }, [sessionIdsToPutAway, groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf, loadedSessionsById])
 
-  // The session filer's waiting proposals, by the chat each is for, drawn as a line
-  // under that chat's row in "Not filed" with File and ✕ (`SessionFilingProposal.tsx`).
-  // Only there: a chat with a filing of its own has nothing left to decide.
+  // What the session filer left open, drawn as a line under the chat's row
+  // (`SessionFilingProposal.tsx`): in "Not filed", the chats no project covers, with a
+  // list to pick from; under a project, the filer's guesses, each with its next pick and
+  // a way to say the guess is right. Only on a chat's row in the group the filing is
+  // about, and never in the Archive folder, where nobody is sorting.
   const filingProposalBySession = useMemo(() => {
     const projectsById = new Map(projectStore.projects.map((p) => [p.id, p]))
     const proposals = new Map<string, SessionFilingProposal>()
@@ -461,6 +471,10 @@ export default function Sidebar({
     }
     return proposals
   }, [projectStore.proposedFilings, projectStore.projects])
+  const filingGuessBySession = useMemo(() => {
+    const projectsById = new Map(projectStore.projects.map((p) => [p.id, p]))
+    return new Map(sessionFilingGuesses(projectStore.sessionLinks, projectsById).map((guess) => [guess.sessionId, guess]))
+  }, [projectStore.sessionLinks, projectStore.projects])
   const projectTreeRows = useMemo(() => projectTree(projectStore.projects), [projectStore.projects])
   const decideSessionFiling = projectStore.decideSessionFiling
 
@@ -494,10 +508,10 @@ export default function Sidebar({
     })
   }, [])
   const expandProjectGroup = useCallback((key: string) => {
-    setCollapsedProjectGroups((prev) => {
-      if (!prev.has(key)) return prev
+    setProjectGroupsToggledByHand((prev) => {
+      if (!projectGroupIsFolded(key, prev)) return prev
       const next = new Set(prev)
-      next.delete(key)
+      if (!next.delete(key)) next.add(key)
       return next
     })
   }, [])
@@ -1012,7 +1026,7 @@ export default function Sidebar({
     // A session's row, and under it the sessions it spawned when its caret is open.
     // `keyPrefix` scopes the keys: grouped by project, one session can sit under two
     // projects, and every row goes into ONE flat array of siblings.
-    const pushSessionRows = (s: SessionSummary, keyPrefix: string, inNotFiledGroup = false): void => {
+    const pushSessionRows = (s: SessionSummary, keyPrefix: string, projectGroupKey: string | null = null): void => {
       const subagents = subagentsOf(s.sessionId)
       const listing = subagentListing(subagents, { hideArchived, hideSubagents })
       const caret = subagentCaret(listing)
@@ -1048,9 +1062,23 @@ export default function Sidebar({
           onDismissQuestion={closeQuestionPanel}
         />,
       )
-      // The filer's waiting proposal for this chat, as a line of its own under the
-      // row: a row is one grid line of four columns, and buttons do not nest.
-      const filingProposal = inNotFiledGroup ? filingProposalBySession.get(s.sessionId) : undefined
+      // What the filer left open about this chat, as a line of its own under the row: a
+      // row is one grid line of four columns, and buttons do not nest.
+      const asksAboutFiling = projectGroupKey !== null && s.folderName !== ARCHIVE_FOLDER
+      const filingProposal =
+        asksAboutFiling && projectGroupKey === NOT_FILED_GROUP_KEY ? filingProposalBySession.get(s.sessionId) : undefined
+      const filingGuess = asksAboutFiling ? filingGuessBySession.get(s.sessionId) : undefined
+      if (filingGuess && filingGuess.project.id === projectGroupKey) {
+        out.push(
+          <SessionFilingGuessLine
+            key={`${keyPrefix}${s.sessionId}:filing-guess`}
+            guess={filingGuess}
+            sessionName={s.displayName || s.sessionId}
+            projectTreeRows={projectTreeRows}
+            decide={decideSessionFiling}
+          />,
+        )
+      }
       if (filingProposal) {
         out.push(
           <SessionFilingProposalLine
@@ -1104,21 +1132,17 @@ export default function Sidebar({
     if (projectGroups) {
       for (const pg of projectGroups) {
         const groupKey = `p:${pg.key}`
-        const collapsed = collapsedProjectGroups.has(pg.key)
+        const collapsed = projectGroupIsFolded(pg.key, projectGroupsToggledByHand)
+        const pathName = pg.parentPathName ? `${pg.parentPathName} › ${pg.name}` : pg.name
         const waitingSessions = waitingSessionsByGroup.get(groupKey) ?? []
         const onlyWaiting = waitingSessions.length > 0 && groupsShowingOnlyWaiting.has(groupKey)
         out.push(
           <SidebarGroupHeader
             key={groupKey}
-            label={pg.label}
-            icon={pg.project ? '▦' : pg.key === BACKGROUND_GROUP_KEY ? '◦' : '·'}
-            hoverLabel={
-              pg.project
-                ? `${pg.label} (${pg.project.id})`
-                : pg.key === BACKGROUND_GROUP_KEY
-                  ? BACKGROUND_DESCRIPTION
-                  : NOT_FILED_DESCRIPTION
-            }
+            label={pg.name}
+            parentPathName={pg.parentPathName}
+            icon={pg.project ? '▦' : pg.key === NOT_FILED_GROUP_KEY ? '·' : '◦'}
+            hoverLabel={pg.description}
             projectId={pg.project?.id}
             collapsed={collapsed}
             sessionCount={pg.sessions.length}
@@ -1132,9 +1156,9 @@ export default function Sidebar({
                 href={chatProjectAddress(routes.chat, pg.project.id)}
                 className={styles.projectGroupOpen}
                 onPress={() => onOpenProjects(pg.project?.id ?? null)}
-                {...tooltip(`Open ${pg.label}`)}
+                {...tooltip(`Open ${pathName}`)}
                 {...{ [GROUP_HEADER_OWN_CONTROL_ATTRIBUTE]: '' }}
-                aria-label={`Open project ${pg.label}`}
+                aria-label={`Open project ${pathName}`}
               >
                 ↗
               </AddressedButton>
@@ -1143,7 +1167,7 @@ export default function Sidebar({
         )
         if (collapsed) continue
         for (const s of onlyWaiting ? waitingSessions : pg.sessions) {
-          pushSessionRows(s, `p:${pg.key}:`, pg.key === NOT_FILED_GROUP_KEY)
+          pushSessionRows(s, `p:${pg.key}:`, pg.key)
         }
         if (onlyWaiting) pushHiddenSessionsNote(`pn:${pg.key}`, groupKey, pg.sessions.length, waitingSessions.length)
       }
@@ -1230,11 +1254,12 @@ export default function Sidebar({
     openConnectedServerSession,
     onOpenConnectedServerSession,
     projectsOpen,
-    collapsedProjectGroups,
+    projectGroupsToggledByHand,
     toggleProjectGroupCollapsed,
     onOpenProjects,
     routes.chat,
     filingProposalBySession,
+    filingGuessBySession,
     projectTreeRows,
     decideSessionFiling,
   ])
@@ -1611,6 +1636,13 @@ export default function Sidebar({
         <div className={styles.projectStoreErrorRow}>
           <span className={styles.groupByProjectError} {...tooltip(projectStore.error)}>
             project-store did not answer, so the list shows folders: {projectStore.error}
+          </span>
+        </div>
+      )}
+      {projectGroups && !mergedListOn && projectStore.notFiledReadsError && (
+        <div className={styles.projectStoreErrorRow}>
+          <span className={styles.groupByProjectError} {...tooltip(projectStore.notFiledReadsError)}>
+            What the session filer filed nowhere may be out of date: {projectStore.notFiledReadsError}
           </span>
         </div>
       )}

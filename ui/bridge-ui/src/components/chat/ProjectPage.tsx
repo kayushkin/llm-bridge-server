@@ -182,7 +182,7 @@ function Panel({ title, count, actions, children }: { title: string; count?: num
 }
 
 // ---------------------------------------------------------------------------
-// Goal, done when, stage
+// Goal, done when, stage, and which chats belong here
 // ---------------------------------------------------------------------------
 
 function ProjectPurpose({
@@ -201,6 +201,8 @@ function ProjectPurpose({
   const [goal, setGoal] = useState(project.goal)
   const [doneWhen, setDoneWhen] = useState(project.done_when)
   const [stage, setStage] = useState(project.stage)
+  const [chatScope, setChatScope] = useState(project.chat_scope)
+  const [takesChats, setTakesChats] = useState(project.takes_chats)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -209,7 +211,9 @@ function ProjectPurpose({
     setGoal(project.goal)
     setDoneWhen(project.done_when)
     setStage(project.stage)
-  }, [editing, project.goal, project.done_when, project.stage])
+    setChatScope(project.chat_scope)
+    setTakesChats(project.takes_chats)
+  }, [editing, project.goal, project.done_when, project.stage, project.chat_scope, project.takes_chats])
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
@@ -217,10 +221,12 @@ function ProjectPurpose({
     // Send only what changed: project-store records every field it is sent
     // that differs, and an unchanged one would be noise in nothing, but
     // sending less says plainly what this edit was.
-    const body: Record<string, string> = { changed_by: PROJECTS_PAGE_AUTHOR }
+    const body: Record<string, string | boolean> = { changed_by: PROJECTS_PAGE_AUTHOR }
     if (goal !== project.goal) body.goal = goal
     if (doneWhen !== project.done_when) body.done_when = doneWhen
     if (stage !== project.stage) body.stage = stage
+    if (chatScope !== project.chat_scope) body.chat_scope = chatScope
+    if (takesChats !== project.takes_chats) body.takes_chats = takesChats
     setSaving(true)
     setError(null)
     try {
@@ -253,6 +259,16 @@ function ProjectPurpose({
           <span className={styles.directionLabel}>Done when</span>
           <p>{project.done_when || <span className={styles.muted}>Not set: say what done looks like, so progress can be judged.</span>}</p>
         </div>
+        <div className={styles.directionFinish}>
+          <span className={styles.directionLabel}>Chats that belong here</span>
+          <p>
+            {project.takes_chats ? (
+              project.chat_scope || <span className={styles.muted}>Not set: the session filer goes by the goal.</span>
+            ) : (
+              <span className={styles.muted}>None: this is an area. It groups the projects under it and takes no chats of its own.</span>
+            )}
+          </p>
+        </div>
         <div className={styles.directionFoot}>
           {rollup && <StepProgressBar rollup={rollup} />}
           {now && (
@@ -274,6 +290,15 @@ function ProjectPurpose({
       <label className={styles.field}>
         <span className={styles.fieldLabel}>Done when</span>
         <textarea name="done_when" className={styles.textInput} rows={2} value={doneWhen} onChange={(e) => setDoneWhen(e.target.value)} />
+      </label>
+      <label className={styles.field}>
+        <span className={styles.fieldLabel}>Chats that belong here, which the session filer reads</span>
+        <textarea name="chat_scope" className={styles.textInput} rows={2} value={chatScope} disabled={!takesChats}
+          onChange={(e) => setChatScope(e.target.value)} />
+      </label>
+      <label className={styles.checkboxField}>
+        <input name="takes_chats" type="checkbox" checked={takesChats} onChange={(e) => setTakesChats(e.target.checked)} />
+        Takes chats. Off makes it an area, which only groups the projects under it.
       </label>
       {stages && (
         <label className={styles.field}>

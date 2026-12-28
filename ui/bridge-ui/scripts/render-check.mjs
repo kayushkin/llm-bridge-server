@@ -69,6 +69,7 @@ import { SessionActionEntry, SessionActionInText, SessionActionsContext } from '
 import { BridgeMachines, HistoryCharts, MachineStrip } from '../src/components/machines/BridgeMachines.tsx'
 import { machineStatsOverviewPoll, peerConnectionsPoll, serverDescriptionPoll } from '../src/useMachineStats.ts'
 import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
+import { SessionFilingGuessLine, SessionFilingNote } from '../src/components/chat/SessionFilingProposal.tsx'
 import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
 import { SessionUsage, ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
 import { SubagentNotice } from '../src/components/chat/SubagentComposerNotice.tsx'
@@ -2504,32 +2505,66 @@ async function machinesChecks() {
 
 console.log('SessionsToFileList — the chats the session filer left for a person')
 {
-  const project = (id, name, parentId = '') => ({
+  const project = (id, name, parentId = '', takesChats = true) => ({
     id, name, kind: 'project', parent_id: parentId, goal: '', done_when: '', stage: 'building', spend_target_share: null,
-    created_by: '', created_at: 1, updated_at: 1, archived_at: 0,
+    takes_chats: takesChats, chat_scope: '', created_by: '', created_at: 1, updated_at: 1, archived_at: 0,
   })
   const filing = (id, projectId, confidence, goal) => ({
-    id, session_id: `br_${id}`, session_label: `chat ${id}`, evidence: goal ? 'brief' : 'name', goal, repo_store_ids: [],
+    id, session_id: `br_${id}`, session_label: `chat ${id}`, evidence: goal ? 'messages_and_brief' : 'messages', goal,
+    person_message_count: 1, repo_store_ids: [], unsure: false, runner_up_project_id: '', chat_kind: '',
     project_id: projectId, confidence, why: `why ${id}`, model: 'model-test', status: 'proposed', link_id: 0, filed_project_id: '',
     created_by: 'project-store session filer', created_at: 1, decided_by: '', decided_at: 0,
   })
+  const projects = [project('project_000001', 'Bridge', '', false), project('project_000002', 'Sidebar', 'project_000001'), project('project_000003', 'Header', 'project_000001')]
+  const guess = {
+    filingId: 'session_filing_000003', sessionId: 'br_guess', sessionLabel: 'chat guess', project: projects[1], projectName: 'Bridge › Sidebar',
+    odds: '55%', runnerUp: projects[2], runnerUpName: 'Bridge › Header', why: 'why the guess',
+    summary: 'The session filer guessed Bridge › Sidebar, at 55% odds.',
+  }
   const props = {
-    projects: [project('project_000001', 'Bridge'), project('project_000002', 'Sidebar', 'project_000001')],
+    projects, guesses: [guess],
     filings: [filing('session_filing_000001', 'project_000002', 0.7, 'Fix the sidebar counts.'), filing('session_filing_000002', '', 0, '')],
     busyFilingId: null, error: null, onSelectSession: () => {}, onFile: () => {}, onLeaveUnfiled: () => {},
   }
   const html = renderToStaticMarkup(h(SessionsToFileList, props))
-  const rows = html.split('data-session-filing-id=').slice(1)
-  check('the heading counts the waiting chats', html.includes('Sessions to file') && />2</.test(html), html.slice(0, 400))
+  const [guessRow, ...rows] = html.split('data-session-filing-id=').slice(1)
+  check('the heading counts the guesses and the chats with no project', html.includes('Sessions to file') && />3</.test(html), html.slice(0, 400))
+  check('a guess comes first, says where the chat is and at what odds, and can be kept or moved in one click',
+    guessRow.includes('Filed under Bridge › Sidebar, at 55% odds.') && guessRow.includes('why the guess') &&
+      guessRow.includes('>Right<') && guessRow.includes('Move to Header') && guessRow.includes('Another project…'), guessRow)
+  check('an area heads the list of projects and cannot be picked',
+    /<option[^>]*disabled[^>]*value="project_000001"|<option[^>]*value="project_000001"[^>]*disabled/.test(guessRow) &&
+      !/<option[^>]*(disabled[^>]*value="project_000003"|value="project_000003"[^>]*disabled)/.test(guessRow), guessRow)
   check('a filing that proposes a project offers it by its full name with the odds, and another project',
     rows[0].includes('File under Bridge › Sidebar (70%)') && rows[0].includes('Another project…') && rows[0].includes('Fix the sidebar counts.') &&
       rows[0].includes('why session_filing_000001') && rows[0].includes('br_session_filing_000001 · session_filing_000001 · model-test'), rows[0])
-  check('a filing that proposes none offers only the picker, and says it was judged from a name',
-    !rows[1].includes('File under Bridge') && rows[1].includes('File under project…') && rows[1].includes('judged from its name'), rows[1])
+  check('a filing that proposes none offers only the picker',
+    !rows[1].includes('File under Bridge') && rows[1].includes('File under project…'), rows[1])
   check('every row can be left unfiled', rows.every(row => row.includes('Leave unfiled')), html)
   const waiting = renderToStaticMarkup(h(SessionsToFileList, { ...props, busyFilingId: 'session_filing_000001', error: 'project-store said no' }))
   check('while a decision is sent every button waits, and a refusal is shown word for word',
     !/<button(?![^>]*disabled)[^>]*class="bc-ctrl-btn"/.test(waiting) && waiting.includes('project-store said no'), waiting)
+}
+
+console.log('SessionFilingGuessLine and SessionFilingNote — a guess on the chat\'s own row and header')
+{
+  const project = (id, name, takesChats) => ({ id, name, parent_id: '', takes_chats: takesChats })
+  const guess = {
+    filingId: 'session_filing_000003', sessionId: 'br_guess', sessionLabel: 'chat guess', project: project('project_000002', 'Sidebar', true),
+    projectName: 'Bridge › Sidebar', odds: '55%', runnerUp: project('project_000003', 'Header', true), runnerUpName: 'Bridge › Header',
+    why: 'why the guess', summary: 'The session filer guessed Bridge › Sidebar, at 55% odds.',
+  }
+  const rows = [{ project: project('project_000001', 'Bridge', false), depth: 0 }, { project: guess.project, depth: 1 }]
+  const props = { guess, sessionName: 'chat guess', projectTreeRows: rows, decide: async () => {} }
+  const line = renderToStaticMarkup(h(SessionFilingGuessLine, props))
+  check('the line says how sure the filer was, and offers its next pick, any other project, and yes',
+    line.includes('Unsure 55%') && line.includes('→ Header') && line.includes('Move chat guess to Bridge › Header') &&
+      line.includes('Move…') && line.includes('chat guess belongs under Bridge › Sidebar'), line)
+  const alone = renderToStaticMarkup(h(SessionFilingGuessLine, { ...props, guess: { ...guess, runnerUp: null, runnerUpName: '' } }))
+  check('with no next pick the line has no button for one', !alone.includes('→') && alone.includes('Move…'), alone)
+  const note = renderToStaticMarkup(h(SessionFilingNote, { filing: { guess }, decide: async () => {}, decidedBy: 'test', onDecided: () => {} }))
+  check('the header asks whether the guess is right and says why it was made',
+    note.includes('Is it right?') && note.includes('why the guess') && note.includes('Yes, keep it here') && note.includes('Move to Header'), note)
 }
 
 console.log('Every file shared into a chat carries its reference chip')

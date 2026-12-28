@@ -11,12 +11,12 @@ with a field the route does not take is 400. Times are unix seconds.
 | `GET` | `/health` | `{"status":"ok"}` |
 | `GET` | `/vocabulary` | `{"kinds":[…],"stages":[…],"default_stage":…,"entity_types":[{"type","service","meaning"}],"goal_states":[…],"default_goal_state":…,"goal_link_entity_types":[{"type","service","meaning"}],…}` |
 | `GET` | `/projects` | `{"projects":[…]}` by name. Query: `q` (name, goal or id), `kind`, `parent_id`, `include_archived=true` |
-| `POST` | `/projects` | `name` (required), `kind` (`project` default, or `stream`), `parent_id`, `goal`, `done_when`, `stage` (`idea` default), `spend_target_share` (0–1 or null), `created_by`. **201** |
+| `POST` | `/projects` | `name` (required), `kind` (`project` default, or `stream`), `parent_id`, `goal`, `done_when`, `stage` (`idea` default), `spend_target_share` (0–1 or null), `takes_chats` (true default; false makes it an area), `chat_scope`, `created_by`. **201** |
 | `GET` | `/projects/{id}` | One project |
 | `PATCH` | `/projects/{id}` | Any of the create fields but `created_by`, plus `archived` (true/false) and `changed_by`. `parent_id` `""` makes it top level; one that would make the project its own ancestor is 400. Every change is recorded |
 | `GET` | `/projects/{id}/changes` | `{"changes":[{"field","old_value","new_value","changed_by","changed_at"}]}`, oldest first |
 | `GET` | `/projects/{id}/links` | `{"links":[…]}` what the project owns; `?entity_type=` narrows |
-| `POST` | `/projects/{id}/links` | `{"entity_type":…,"entity_ref":…,"note":…,"created_by":…}`. The ref is checked with its own store first: **400** when that store has no such thing, **502** when it cannot answer, **409** when the project already owns it. `label` is that store's name for it, kept for display |
+| `POST` | `/projects/{id}/links` | `{"entity_type":…,"entity_ref":…,"note":…,"created_by":…}`. The ref is checked with its own store first: **400** when that store has no such thing, **502** when it cannot answer, **409** when the project already owns it. A `session` under an area is **400**. `label` is that store's name for it, kept for display |
 | `DELETE` | `/projects/{id}/links/{link_id}` | **204** |
 | `GET` | `/links?entity_type=…&entity_ref=…` | Reverse lookup: which projects own this. `entity_type` is required; without `entity_ref` it lists every link of that type (every filed session, to group sessions by project in one call) |
 | `GET` | `/projects/{id}/rollup` | Worked out on request: `project`, `children`, `links`, `cards` (every card kanban-store links to the project: `card_id`, `title`, noteboard `status`, kanban `work_state`), `cards_by_work_state` (open cards only; `unmapped` when the card's column has no state), `repos` (each owned repo's `name` as repo-store has it now, not the link's label, then its `unmerged_branches` and `recent_commits` — the default branch's last 14 days, at most 50 — from work-graph-store, `latest_deploy` from repo-store's ledger and `open_pull_requests` from repo-store), `notes` (every note link's noteboard item: open todos, the project's next steps, first and most urgent first, then the rest newest first), `missing_note_ids` (note links whose item noteboard no longer has), `suggestions` (proposed, undecided) and `goals` (the project's `proposed` and `open` goals, parents before their children, each `{"goal","links","open_todos","done_todos","missing_note_ids"}`: the todos its note links name, counted by noteboard's status in the same noteboard call that reads the project's notes; an archived todo counts as neither), `decisions` (the newest 10 that stand, chosen as `GET /decisions?project_id=` chooses) and `recent_decisions_by_decider_kind` (the last 14 days' decisions, reversed ones too, counted by decider). A store that cannot answer fails the whole call |
@@ -42,10 +42,11 @@ with a field the route does not take is 400. Times are unix seconds.
 | `POST` | `/decisions/capture/run` | `{"since_days"}`, optional (default the last 48 hours; at most 365 days): one pass that records each question signal answered and each loose end a person answered in this server as a `person` decision citing it, once. **200** with `since`, `answered_signals`, `answered_loose_ends`, `already_recorded` and `recorded`; **502** when the signals or briefs cannot be read; **409** while another pass runs |
 | `GET` | `/decisions/{id}` | One decision |
 | `POST` | `/decisions/{id}/reverse` | `{"reversed_by","because"}`, both required: marks a decision `reversed`; it stays on the log. **409** when already reversed |
-| `GET` | `/session-filings` | `{"session_filings":[…]}` newest first: what the session filer concluded about each chat it judged. Query: `status` (`filed`, `proposed`, `accepted`, `dismissed`, `superseded`, `nothing_to_file`), `session_id`, `project_id` (the project picked or filed under), `limit`. `?status=proposed` is what waits for a person |
-| `POST` | `/session-filings/run` | `{"since_days","limit"}`, both optional: one filing pass over the chats llm-bridge-server changed in the window (default the last 48 hours; at most 365 days), judging at most `limit` sessions (default 20). **200** with a report: `since`, `chat_sessions`, `filed_by_others`, `already_judged` (by status), `skipped` (by reason), `waiting_for_a_brief`, `judged` (the filings made), `failed` and `remaining`. **502** with the same report when it could not judge some session; **409** while another pass runs |
-| `POST` | `/session-filings/{id}/accept` | `{"decided_by","project_id"}`: files the session of a `proposed` filing. `project_id` defaults to the one proposed and is required when none was. **200** `{"session_filing","link"}`; **409** when already decided |
-| `POST` | `/session-filings/{id}/dismiss` | `{"decided_by"}`: leaves the session unfiled; the filer does not ask again unless its goal changes. **200**; **409** when already decided |
+| `GET` | `/session-filings` | `{"session_filings":[…]}` newest first: what the session filer concluded about each chat it judged. Query: `status` (`filed`, `proposed`, `accepted`, `dismissed`, `superseded`, `nothing_to_file`, `left_as_filed`), `session_id`, `project_id` (the project picked or filed under), `limit`. `?status=proposed` is the chats no project covers |
+| `GET` | `/session-filings/sessions-with-nothing-to-file` | `{"session_ids":[…]}`: the chats whose newest filing is `nothing_to_file`, but not one judged from its first message alone |
+| `POST` | `/session-filings/run` | `{"since_days","limit","judged_before"}`, all optional: one filing pass over the chats llm-bridge-server changed in the window (default the last 48 hours; at most 365 days), judging at most `limit` sessions (default 20), two at once; with `judged_before` (unix seconds) also every chat whose newest filing is older. **200** with a report: `since`, `chat_sessions`, `filed_by_others`, `already_judged` (by status), `skipped` (by reason), `waiting_for_a_brief`, `judged` (the filings made), `failed` and `remaining`. **502** with the same report when it could not judge some session; **409** while another pass runs |
+| `POST` | `/session-filings/{id}/accept` | `{"decided_by","project_id"}`: files the session of a `proposed` filing, or confirms or moves the session of a `filed` one, as a person's decision. `project_id` defaults to the one the filing picked and is required when it picked none; an area is 400. **200** `{"session_filing","link"}`; **409** when already decided, judged again since, or moved since |
+| `POST` | `/session-filings/{id}/dismiss` | `{"decided_by"}`: leaves the session unfiled, removing the filer's own link; the filer does not ask again unless its goal changes. **200**; **409** as for accept |
 | `GET` | `/person-responses` | `{"person_responses":[…],"summary_kinds":{kind: count},"reader":{"read_through_event_id","first_sender_stamped_event_id","updated_at"}}`, newest first: the messages people wrote in their own chats. Query: `session_id`, `project_id` (the chats filed under it), `sender_principal_id`, `summary_kind`, `before_event_id` (to page), `limit` (1–1000, default 100) |
 | `POST` | `/person-responses/run` | `{"read_again_from_event_id"}`, optional: one recording pass over the session log, then one summary pass; with the field, the recorder first moves back to that event and reads the log again from there, recording only what it had not (400 for an event past where it has read). **200** `{"recorder":{…},"summarizer":{…}}`; **502** with the same report when a summary call failed; **409** while a pass runs |
 | `GET` | `/sessions/{session_id}/context` | `{"session_id","principal_id","enabled","context":{"text","projects":[{"project_id","project_name","chats","messages","left_out"}]}}`: the project context the chat is given at its harness's next start |
@@ -89,30 +90,70 @@ usually a todo that is a step toward it, or to a session working on it. One
 thing may serve several goals. A goal link does not file its session or note
 under the project; that is still a project link.
 
+## Areas
+
+An **area** is a project with `takes_chats` false: it groups others and takes no
+chats of its own. A session link to one is 400, the filer never offers it, and it
+gives no chat any project context. It can own everything else a project can. A
+project's `chat_scope` is what a chat must be about to be filed there, as the
+filer is told it; empty, the filer is told the `goal`, which is often narrower
+than the chats that belong with it.
+
 ## Session filings
 
 The session filer files chats by itself: a link whose `created_by` is
 `project-store session filer` is one it made, and its `note` ends with the id of
-the filing (`session_filing_000001`) that holds the evidence. A filing records
-`evidence` (`brief`: the chat's brief from llm-bridge-server; `name`: the chat has
-no brief, so its name, folder and repos; `none`), the `goal` judged, the
-`repo_store_ids` the session moved refs in, the `project_id` the model picked
-(`""` when none fits), its `confidence` from 0 to 1, `why`, the `model`, and
-`status`. The filer files a pick at or above its minimum confidence (the server's
-`projects.session_filer.minimum_confidence`) as `filed`; anything else is
-`proposed` and waits for accept or dismiss. `nothing_to_file` is a chat with no
-aim: a test message, or one with no name and no brief. A session someone else
-filed is never judged, and filing a session through `POST /projects/{id}/links`
-closes its waiting proposal as `superseded`.
+the filing (`session_filing_000001`) that holds the evidence. It judges a chat
+from what the person wrote in it, with llm-bridge-server's brief when there is
+one, never from the chat's name alone. A filing records:
+
+- `evidence`: `messages`, `messages_and_brief`, `brief` (no message recorded as a
+  person's), `first_message`, or `none`; `name` only on filings from before the
+  filer read messages. `person_message_count` is how many the person had written.
+- the `goal` judged and the `repo_store_ids` the session moved refs in.
+- the `project_id` the model picked (`""` when none covers the chat), its
+  `confidence` from 0 to 1, the `runner_up_project_id` it would have picked next,
+  `why`, and the `model`.
+- `chat_kind`: what the person wanted done, one of `build`, `fix`, `ask`,
+  `find_out`, `operate`, `decide`, `errand` and `create` (`chat_kinds` of
+  `GET /vocabulary` says what each means).
+- `status`. `filed`: the chat went under the best guess at once, and `unsure` is
+  true when its odds were under the server's
+  `projects.session_filer.unsure_below_confidence`. `proposed`: no project covers
+  the chat, and a person decides. `nothing_to_file`: a test message, a bare
+  greeting, or a chat no person wrote in. `left_as_filed`: someone else had filed
+  the chat, so the filer recorded its own pick and the kind and changed no link.
+  `accepted` and `dismissed` are a person's decisions, and `superseded` is a
+  proposal a later judgment or a direct filing replaced.
+
+The filer's own link always says what its newest judgment says: when it files the
+chat elsewhere, or finds no home or nothing to file, its earlier link goes. A link
+anyone else made stands. A person decides on a `proposed` or `filed` filing with
+`/accept` (with `project_id` to move it; the link is theirs from then on) or
+`/dismiss` (the filer's link goes). A decided filing, one judged again since and
+one whose link is gone are 409. The filer never judges a decided chat again
+because time passed, only when its goal changes.
+
+Each session link in `GET /links` and `GET /projects/{id}/links` carries
+`session_judgment`, from the session's newest filing: the filing's id, evidence,
+confidence, runner-up and `chat_kind`, and `unsure`, true while that very link is
+a guess nobody has decided on. `GET /session-filings/sessions-with-nothing-to-file`
+lists the ids of the chats to fold away; one judged from its first message alone
+is not among them.
+
+A chat is judged again when its goal changes, when it was judged without a brief
+and has one now, when the filing was a guess or found nothing and the person has
+since written as much again, and, for a proposal, when a project is made.
+`POST /session-filings/run {"since_days","limit","judged_before"}` with
+`judged_before` (unix seconds) judges again every chat in the window whose newest
+filing is older; the same call repeated carries on where the last pass stopped.
 
 A chat is also filed **from its first message** (`evidence` `first_message`),
 before its harness first starts: llm-bridge-server asks for it when the first
 message of a chat arrives, waits at most 12 seconds, and starts the harness
 either way. The call names the server's `projects.first_message_filer.model_role`
-(empty switches it off) and the same minimum confidence. A chat filed or judged
-already is left alone. The passes judge such a chat again once its brief is
-written, and when the filer files a chat under another project, its own earlier
-link to the first goes; a link anyone else made stands.
+(empty switches it off). A chat filed or judged already is left alone. The passes
+judge such a chat again once its brief is written.
 
 ## A person's responses and a chat's project context
 
@@ -147,7 +188,8 @@ A chat's **project context** is what the person it runs as wrote in the other
 chats filed under each project the chat is filed under (the project itself,
 not its sub-projects), oldest first, each message after what it answered,
 grouped by chat. One person's words never reach another person's chat, and a
-chat that runs as no principal gets none. A message over 6,000 characters is cut
+chat that runs as no principal gets none. An area gives none, and an `unsure`
+filing neither gives nor receives any until it is confirmed or judged again. A message over 6,000 characters is cut
 with a note saying so, and when the whole is over the server's
 `projects.context.maximum_characters`, the oldest messages are left out and the
 context says how many. llm-bridge-server adds it to the chat's system prompt at

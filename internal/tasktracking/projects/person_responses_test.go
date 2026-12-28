@@ -472,6 +472,44 @@ func TestProjectContextIsThePersonsOwnWordsFromTheProjectsOtherChats(t *testing.
 		t.Errorf("a short context: %+v\n%s", short.Projects, short.Text)
 	}
 
+	// An unsure filing neither gives a project's context nor receives it.
+	guess := func(sessionID string, unsure bool) {
+		t.Helper()
+		if _, err := store.RecordSessionFiling(SessionFiling{SessionID: sessionID, Evidence: SessionFilingEvidenceMessages, ProjectID: library.ID, Confidence: 0.5,
+			Unsure: unsure, ChatKind: ChatKindAsk, Status: SessionFilingFiled, CreatedBy: SessionFilerName}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bridge.sessions["br_guess"] = personChat("br_guess", "principal_000001")
+	bridge.write(conversationStep{sessionID: "br_guess", user: "words in a chat filed by a guess", sender: "principal_000001"})
+	if _, err := responses.Recorder.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	guess("br_guess", true)
+	if given, err := responses.ContextForSession("br_this", "principal_000001"); err != nil || strings.Contains(given.Text, "filed by a guess") {
+		t.Errorf("a guess gave context: %+v, %v", given, err)
+	}
+	if received, err := responses.ContextForSession("br_guess", "principal_000001"); err != nil || received.Text != "" {
+		t.Errorf("a guess received context: %+v, %v", received, err)
+	}
+	guess("br_guess", false)
+	if given, err := responses.ContextForSession("br_this", "principal_000001"); err != nil || !strings.Contains(given.Text, "filed by a guess") {
+		t.Errorf("a sure filing gave no context: %+v, %v", given, err)
+	}
+	if received, err := responses.ContextForSession("br_guess", "principal_000001"); err != nil || !strings.Contains(received.Text, "yes, deploy it") {
+		t.Errorf("a sure filing received no context: %+v, %v", received, err)
+	}
+	// An area gives none, whatever is still filed under it.
+	if _, err := store.UpdateProject(library.ID, ProjectFields{TakesChats: pointerTo(false)}, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if area, err := responses.ContextForSession("br_this", "principal_000001"); err != nil || area.Text != "" {
+		t.Errorf("an area gave context: %+v, %v", area, err)
+	}
+	if _, err := store.UpdateProject(library.ID, ProjectFields{TakesChats: pointerTo(true)}, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+
 	responses.ContextEnabled = func() bool { return false }
 	if off, err := responses.ContextForSession("br_this", "principal_000001"); err != nil || off.Text != "" {
 		t.Errorf("the context while it is switched off: %+v, %v; want none", off, err)
@@ -492,7 +530,7 @@ func TestFirstMessageFilingAndALaterFilingElsewhere(t *testing.T) {
 	}}
 	store := newTestStore(t)
 	owners := &Owners{Bridge: bridge}
-	filer := &SessionFiler{Store: store, Owners: owners, ModelRole: "balanced", MinimumConfidence: 0.85, Window: time.Hour, SessionsPerPass: 1,
+	filer := &SessionFiler{Store: store, Owners: owners, ModelRole: "balanced", UnsureBelowConfidence: 0.85, Window: time.Hour, SessionsPerPass: 1,
 		FirstMessageModelRole: func() string { return "efficient" }}
 	library, err := store.CreateProject(ProjectFields{Name: pointerTo("Library"), Goal: pointerTo("The film library.")}, "test")
 	if err != nil {
@@ -510,7 +548,7 @@ func TestFirstMessageFilingAndALaterFilingElsewhere(t *testing.T) {
 		if !strings.Contains(request.Prompt, "```\nPut the Grinch on in the library\n```") || !strings.Contains(request.Prompt, "has just begun") {
 			return msg.OneShotResponse{}, fmt.Errorf("the first message is not in the prompt:\n%s", request.Prompt)
 		}
-		parsed, _ := json.Marshal(sessionFilerVerdict{ProjectID: pick, Confidence: 0.9, Why: "It asks for a film from the library."})
+		parsed, _ := json.Marshal(sessionFilerVerdict{ProjectID: pick, Confidence: 0.9, ChatKind: ChatKindErrand, Why: "It asks for a film from the library."})
 		return msg.OneShotResponse{Model: "gpt-made-up", Parsed: parsed}, nil
 	}
 
@@ -550,8 +588,8 @@ func TestFirstMessageFilingAndALaterFilingElsewhere(t *testing.T) {
 		Status: SessionFilingFiled, CreatedBy: SessionFilerName}); err != nil {
 		t.Fatal(err)
 	}
-	if links, err := store.Links(LinkFilter{EntityType: EntitySession, EntityRef: "br_by_hand"}); err != nil || len(links) != 2 {
-		t.Errorf("links of a chat a person filed: %+v, %v; want theirs and the filer's", links, err)
+	if links, err := store.Links(LinkFilter{EntityType: EntitySession, EntityRef: "br_by_hand"}); err != nil || len(links) != 1 || links[0].ProjectID != library.ID {
+		t.Errorf("links of a chat a person filed: %+v, %v; want theirs alone", links, err)
 	}
 }
 

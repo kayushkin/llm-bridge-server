@@ -184,6 +184,7 @@ func (s *Server) registerProjectStoreRoutes() {
 	s.mux.HandleFunc("GET /projects/decisions/{decision_id}", s.projectStoreRoute((*projects.Handlers).GetDecision))
 	s.mux.HandleFunc("POST /projects/decisions/{decision_id}/reverse", s.projectStoreRoute((*projects.Handlers).ReverseDecision))
 	s.mux.HandleFunc("GET /projects/session-filings", s.projectStoreRoute((*projects.Handlers).ListSessionFilings))
+	s.mux.HandleFunc("GET /projects/session-filings/sessions-with-nothing-to-file", s.projectStoreRoute((*projects.Handlers).ListSessionsWithNothingToFile))
 	s.mux.HandleFunc("POST /projects/session-filings/run", s.projectStoreRoute((*projects.Handlers).RunSessionFiler))
 	s.mux.HandleFunc("POST /projects/session-filings/{session_filing_id}/accept", s.projectStoreRoute((*projects.Handlers).AcceptSessionFiling))
 	s.mux.HandleFunc("POST /projects/session-filings/{session_filing_id}/dismiss", s.projectStoreRoute((*projects.Handlers).DismissSessionFiling))

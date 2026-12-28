@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,12 +16,14 @@ import (
 )
 
 // The session filer files chat sessions under projects. A pass lists the
-// chats llm-bridge-server changed in a window, leaves alone the ones a person
-// or another agent filed and the ones it already judged whose goal has not
-// changed since, and for each of the rest asks a model which project the chat
-// belongs to, from the chat's brief (its goal and current step) and the repos
-// it moved refs in. A pick the model is sure enough of becomes a link; anything
-// else becomes a proposal a person decides. The filer never makes a project.
+// chats llm-bridge-server changed in a window, leaves alone the ones it already
+// judged and has no reason to judge again, and for each of the rest asks a
+// model which project the chat belongs to and what kind of chat it is, from
+// what the person wrote in it, with the chat's brief when there is one. The
+// pick becomes a link at once, marked unsure when the odds are low, so a chat
+// is found where it most likely belongs and one click moves it. A chat no
+// project covers becomes a proposal a person decides. A chat someone else
+// filed is judged for its kind alone. The filer never makes a project.
 //
 // Nothing tells this service that a brief was written, so a scheduler job
 // runs a pass every few minutes; a backfill is the same pass over a longer
@@ -34,7 +36,8 @@ const SessionFilerName = "project-store session filer"
 const SessionFilerCaller = "project-store-session-filer"
 
 // sessionFilerConcurrentModelCalls is how many sessions one pass judges at once.
-const sessionFilerConcurrentModelCalls = 4
+// Two leaves the providers' limits room for the person's own chats.
+const sessionFilerConcurrentModelCalls = 2
 
 // sessionFilerSummaryPageSize is how many chats one page of the bridge's list holds.
 const sessionFilerSummaryPageSize = 500
@@ -57,13 +60,13 @@ type SessionFiler struct {
 	// ModelRole is the model-store role asked, through llm-bridge-server's
 	// one-shot router. Empty refuses every pass.
 	ModelRole string
-	// MinimumConfidence is the lowest odds at which the filer files a session
-	// by itself; below it the pick is a proposal.
-	MinimumConfidence float64
+	// UnsureBelowConfidence is the odds under which a filing is marked unsure,
+	// for a person to confirm or move.
+	UnsureBelowConfidence float64
 	// QuietBeforeFilingWithoutABrief is how long a chat with no brief must
-	// have been unchanged before it is judged from its name alone. A chat
-	// gets its brief when its first turn ends, so a shorter wait would judge
-	// chats whose brief is about to be written.
+	// have been unchanged before it is judged without one. A chat gets its
+	// brief when its first turn ends, so a shorter wait would judge chats
+	// whose brief is about to be written.
 	QuietBeforeFilingWithoutABrief time.Duration
 	// Window is how far back a pass looks when the caller names no window.
 	Window time.Duration
@@ -84,8 +87,8 @@ type SessionFiler struct {
 // service at start instead of filing nothing, or everything, later.
 func (filer *SessionFiler) Validate() error {
 	switch {
-	case filer.MinimumConfidence <= 0 || filer.MinimumConfidence > 1:
-		return fmt.Errorf("the session filer's minimum confidence is %v; it must be above 0 and at most 1", filer.MinimumConfidence)
+	case filer.UnsureBelowConfidence <= 0 || filer.UnsureBelowConfidence > 1:
+		return fmt.Errorf("the session filer marks filings unsure below odds of %v; it must be above 0 and at most 1", filer.UnsureBelowConfidence)
 	case filer.Window <= 0:
 		return fmt.Errorf("the session filer's window is %s; it must be longer than nothing", filer.Window)
 	case filer.SessionsPerPass < 1:
@@ -102,6 +105,11 @@ type SessionFilerRunRequest struct {
 	SinceDays int
 	// Limit is the most sessions the pass judges; 0 means the filer's own.
 	Limit int
+	// JudgedBefore, unix seconds, has the pass judge again every chat in its
+	// window whose newest filing is older, whatever that filing said, except
+	// one a person decided. Repeating the same call carries on where the last
+	// stopped, so a whole history is judged again in passes. 0 means none.
+	JudgedBefore int64
 }
 
 // chatSessionsChangedSince lists the chats llm-bridge-server changed since
@@ -204,13 +212,18 @@ func sessionFilerSkipReason(session BridgeSession) string {
 	return ""
 }
 
-// judgedAgain says whether a judged session is to be judged again. Three
+// judgedAgain says whether a judged session is to be judged again. Four
 // things bring one back: its brief records a changed goal after the filing;
-// the filer judged it from its name, nobody has decided on that since, and it
-// now has a brief; or its proposal still waits and a project has been made
-// since, which may be the one it belongs to.
-func judgedAgain(filing SessionFiling, brief msg.SessionBriefView, hasBrief bool, newestProjectCreatedAt int64) bool {
+// the filer judged it without a brief, nobody has decided on that since, and it
+// now has one; the filing was a guess or found nothing, and the person has
+// since written as much again as it was judged on; or no project covered it and
+// one has been made since, which may be the one it belongs to.
+func judgedAgain(filing SessionFiling, brief msg.SessionBriefView, hasBrief bool, personMessageCount, newestProjectCreatedAt int64) bool {
 	if filing.Status == SessionFilingProposed && filing.CreatedAt < newestProjectCreatedAt {
+		return true
+	}
+	guessed := filing.Status == SessionFilingProposed || filing.Status == SessionFilingNothingToFile || (filing.Status == SessionFilingFiled && filing.Unsure)
+	if guessed && personMessageCount > 0 && personMessageCount >= 2*filing.PersonMessageCount {
 		return true
 	}
 	if !hasBrief {
@@ -221,14 +234,9 @@ func judgedAgain(filing SessionFiling, brief msg.SessionBriefView, hasBrief bool
 			return true
 		}
 	}
-	undecided := filing.Status == SessionFilingFiled || filing.Status == SessionFilingProposed || filing.Status == SessionFilingNothingToFile
-	return undecided && filing.Evidence != SessionFilingEvidenceBrief
-}
-
-// sessionFilerProject is a project as the model is shown it.
-type sessionFilerProject struct {
-	Project   Project
-	RepoNames []string
+	undecided := guessed || filing.Status == SessionFilingFiled || filing.Status == SessionFilingLeftAsFiled
+	readABrief := filing.Evidence == SessionFilingEvidenceBrief || filing.Evidence == SessionFilingEvidenceMessagesAndBrief
+	return undecided && !readABrief
 }
 
 // sessionToFile is everything the model is shown about one chat.
@@ -239,110 +247,161 @@ type sessionToFile struct {
 	CurrentStep string
 	Evidence    string
 	Repos       []SessionRepo
-	// FirstMessage is the chat's first message, when that is the evidence.
-	FirstMessage string
+	// Messages are the person's messages the model is shown, oldest first, and
+	// MessageCount how many the person wrote in all.
+	Messages     []string
+	MessageCount int64
 }
 
-const sessionFilerSystemPrompt = `You file one chat between a person and an AI assistant under the project it belongs to. You are shown the person's projects, each with its id, what it is for and the repos it owns, and what is known about the chat: its goal, where it stands, its name, the folder it ran in and the repos it changed.
+const sessionFilerSystemPrompt = `You file one chat between a person and their AI assistants. You are shown the homes a chat can be filed under, grouped by area, and then the chat: what the person wrote in it, and its goal when one is known.
 
-A project is a piece of work: one thing being built or kept running. A chat belongs to it when the chat does that work: it changes the project's code or data, plans or reviews it, fixes or operates what it built, or uses what it built for the purpose it was built for. Sharing a subject with a project is not belonging to it: a general question about government budgets does not belong to a project that tracks the person's own money, and a question about a film does not belong to a project that builds a film library.
+project_id is the one home the chat belongs to. Judge from what the person wanted, not from which repo or machine was touched. When a chat works on one thing in order to serve another (a slow machine because a game's builds fill it), file it under what the person was after. The chat's name was often made from its first message alone, so trust the person's own words over it. Sharing a subject with a home is not belonging to it: its description says what it takes.
 
-A stream never finishes and takes whatever its description says it takes. When a stream's description covers the chat, the chat belongs to that stream as it would to a project: a stream for questions and errands that are not software takes a general question, a health question or a shopping comparison.
+Give your best guess even when you are not sure, and say how sure you are in confidence: the odds, from 0 to 1, that the person would file the chat there. An unsure guess is marked for the person to check, so an honest 0.4 is more use to them than an empty answer or an inflated 0.8. Answer with an empty project_id, and confidence 0, only when no home covers the chat at all. Never answer with an id that is not in the list.
 
-Pick the one project or stream the chat belongs to.
-- Prefer the most specific: a sub-project over its parent when the chat is about that part, and a project over a stream when the chat does the project's work.
-- The goal decides. The repos the chat changed support it: a repo only one project owns is strong evidence, a repo several own is weak, and a chat often changes a shared repo for the sake of another project.
-- Never pick a project for being the nearest of a poor lot. When the chat is real work that no project or stream covers, or too little is known to tell, answer with an empty project_id: the person will decide, and may need a new project. Never answer with an id that is not in the list.
+runner_up_project_id is the home you would pick if project_id were wrong, or empty when no other comes close.
 
-nothing_to_file is true only when the chat has no aim at all: a test message ("reply with ok"), a greeting with nothing after it, or a chat that never got to a request. Then project_id is empty. A chat with any real question or task is never nothing_to_file.
+nothing_to_file is true only when the chat has no aim at all: a test message ("reply with ok"), a greeting with nothing after it, or a chat that never got to a request. Then project_id is empty. A chat with any real question or task is never nothing_to_file, however short.
 
-confidence is the odds, from 0 to 1, that the person would file this chat under that project if asked:
-- 0.95: the goal names the project's own work outright, and the repos agree or there are none.
-- 0.9: the goal is plainly this project's work though it does not name it, and nothing points elsewhere.
-- 0.7: it probably belongs here, but another project, or none, is a real possibility.
-- 0.5: two fit about equally and this is the likelier, or the fit rests on a shared subject more than on the project's work.
-- 0.3 or less: a guess.
-When the goal is not known, the name and the repos are all there is. A name that states the work plainly, backed by repos that one project owns, can still earn 0.9; a vague name with no repos cannot.
-With an empty project_id, confidence is 0.
+why is one plain sentence naming the evidence.`
 
-why is one plain sentence naming the evidence, or what is missing.`
+// chatKindDescription is the kinds of chat as the model is told them.
+func chatKindDescription() string {
+	var parts []string
+	for _, info := range ChatKinds {
+		parts = append(parts, info.Kind+" ("+info.Meaning+")")
+	}
+	return "What the person wanted done: " + strings.Join(parts, "; ") + "."
+}
 
-func sessionFilerOutputSchema(projects []sessionFilerProject) json.RawMessage {
+func sessionFilerOutputSchema(homes []sessionFilerHome) json.RawMessage {
 	ids := []string{""}
-	for _, project := range projects {
-		ids = append(ids, project.Project.ID)
+	for _, home := range homes {
+		ids = append(ids, home.Project.ID)
+	}
+	var kinds []string
+	for _, info := range ChatKinds {
+		kinds = append(kinds, info.Kind)
 	}
 	schema, _ := json.Marshal(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"project_id":      map[string]any{"type": "string", "enum": ids, "description": "The id of the project the chat belongs to, or empty when none fits."},
-			"nothing_to_file": map[string]any{"type": "boolean", "description": "True only for a chat with no aim at all: a test message, a bare greeting."},
-			"confidence":      map[string]any{"type": "number", "minimum": 0, "maximum": 1},
-			"why":             map[string]any{"type": "string", "description": "One sentence naming the evidence."},
+			"project_id":           map[string]any{"type": "string", "enum": ids, "description": "The id of the home the chat belongs to; empty only when none covers it."},
+			"runner_up_project_id": map[string]any{"type": "string", "enum": ids, "description": "The home to pick if project_id were wrong; empty when no other comes close."},
+			"nothing_to_file":      map[string]any{"type": "boolean", "description": "True only for a chat with no aim at all: a test message, a bare greeting."},
+			"confidence":           map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "The odds the person would file the chat under project_id."},
+			"chat_kind":            map[string]any{"type": "string", "enum": kinds, "description": chatKindDescription()},
+			"why":                  map[string]any{"type": "string", "description": "One sentence naming the evidence."},
 		},
-		"required": []string{"project_id", "nothing_to_file", "confidence", "why"},
+		"required": []string{"project_id", "runner_up_project_id", "nothing_to_file", "confidence", "chat_kind", "why"},
 	})
 	return schema
 }
 
-// sessionFilerPrompt lays out the projects and the chat for the model.
-func sessionFilerPrompt(projects []sessionFilerProject, session sessionToFile, repoNames map[int64]string, projectsByRepo map[int64][]Project) string {
+// sessionFilerPrompt lays out the homes and the chat for the model.
+func sessionFilerPrompt(homes []sessionFilerHome, session sessionToFile, repoNames map[int64]string) string {
 	var prompt strings.Builder
-	names := map[string]string{}
-	for _, project := range projects {
-		names[project.Project.ID] = project.Project.Name
+	prompt.WriteString("# Homes\n")
+	area := "\x00"
+	for _, home := range homes {
+		if home.Area != area {
+			area = home.Area
+			heading := area
+			if heading == "" {
+				heading = "In no area"
+			}
+			fmt.Fprintf(&prompt, "\n## %s\n\n", heading)
+		}
+		fmt.Fprintf(&prompt, "- %s: %s.", home.Project.ID, home.Project.Name)
+		if home.PartOf != "" {
+			fmt.Fprintf(&prompt, " A part of %s.", home.PartOf)
+		}
+		scope := home.Project.ChatScope
+		if scope == "" {
+			scope = home.Project.Goal
+		}
+		if scope != "" {
+			prompt.WriteString(" " + oneLine(scope))
+		}
+		prompt.WriteString("\n")
 	}
-	prompt.WriteString("## Projects\n\n")
-	for _, entry := range projects {
-		project := entry.Project
-		fmt.Fprintf(&prompt, "- %s %q (%s, stage %s", project.ID, project.Name, project.Kind, project.Stage)
-		if project.ParentID != "" {
-			fmt.Fprintf(&prompt, ", part of %s %q", project.ParentID, names[project.ParentID])
-		}
-		prompt.WriteString(")\n")
-		if project.Goal != "" {
-			fmt.Fprintf(&prompt, "  For: %s\n", project.Goal)
-		}
-		if len(entry.RepoNames) > 0 {
-			fmt.Fprintf(&prompt, "  Repos: %s\n", strings.Join(entry.RepoNames, ", "))
-		}
-	}
-	prompt.WriteString("\n## The chat\n\n")
+	prompt.WriteString("\n# The chat\n\n")
 	fmt.Fprintf(&prompt, "Name: %s\n", session.Session.DisplayName)
-	if session.Evidence == SessionFilingEvidenceBrief {
+	if session.Goal != "" {
 		fmt.Fprintf(&prompt, "Goal: %s\n", session.Goal)
-		if session.CurrentStep != "" {
-			fmt.Fprintf(&prompt, "Where it stands: %s\n", session.CurrentStep)
-		}
-	} else if session.Evidence == SessionFilingEvidenceFirstMessage {
-		prompt.WriteString("Goal: not known yet. The chat has just begun, and its first message, at the end, is all that says what it is about.\n")
-	} else {
-		prompt.WriteString("Goal: not known. No brief was written for this chat, so its name is all that says what it was about.\n")
 	}
-	if session.Session.WorkingDirectory != "" {
-		fmt.Fprintf(&prompt, "Folder it ran in: %s\n", session.Session.WorkingDirectory)
+	if session.CurrentStep != "" {
+		fmt.Fprintf(&prompt, "Where it stands: %s\n", session.CurrentStep)
 	}
-	if len(session.Repos) == 0 {
-		prompt.WriteString("Repos it changed: none recorded.\n")
-	} else {
-		prompt.WriteString("Repos it changed, the most changed first:\n")
+	if len(session.Repos) > 0 {
+		var names []string
 		for _, repo := range session.Repos {
-			var owners []string
-			for _, project := range projectsByRepo[repo.RepoStoreID] {
-				owners = append(owners, fmt.Sprintf("%s %q", project.ID, project.Name))
-			}
-			owned := "no project owns it"
-			if len(owners) > 0 {
-				owned = "owned by " + strings.Join(owners, ", ")
-			}
-			fmt.Fprintf(&prompt, "- %s: %d ref moves; %s\n", repoNames[repo.RepoStoreID], repo.RefUpdates, owned)
+			names = append(names, repoNames[repo.RepoStoreID])
 		}
+		fmt.Fprintf(&prompt, "Repos it changed, the most changed first: %s\n", strings.Join(names, ", "))
 	}
-	if session.Evidence == SessionFilingEvidenceFirstMessage {
-		prompt.WriteString("\n## The chat's first message, as the person wrote it\n\n")
-		prompt.WriteString(fencedText(session.FirstMessage))
+	switch {
+	case session.Evidence == SessionFilingEvidenceFirstMessage:
+		prompt.WriteString("\nThe chat has just begun. Its first message, as the person wrote it:\n\n")
+	case len(session.Messages) == 0:
+		prompt.WriteString("\nNo message in it was recorded as the person's own.\n")
+	case int64(len(session.Messages)) == session.MessageCount:
+		prompt.WriteString("\nEvery message the person wrote in it, oldest first:\n\n")
+	default:
+		fmt.Fprintf(&prompt, "\n%d of the %d messages the person wrote in it, oldest first, the first and the last among them:\n\n", len(session.Messages), session.MessageCount)
+	}
+	for _, message := range session.Messages {
+		prompt.WriteString(fencedText(message))
 	}
 	return prompt.String()
+}
+
+// How much of what the person wrote the model is shown: the opening message
+// says the most about what a chat is for, and a spread of the rest shows where
+// it went. A study of 1,128 chats read this much and two models agreed on the
+// home of nine in ten.
+const (
+	filedMessagesShown            = 12
+	filedOpeningMessageCharacters = 1500
+	filedLaterMessageCharacters   = 350
+	filedCodeBlockCharacters      = 300
+)
+
+var (
+	pastedContentBlock = regexp.MustCompile(`(?s)<pasted_content.*?</pasted_content>`)
+	fencedCodeBlock    = regexp.MustCompile("(?s)```.*?```")
+)
+
+// messagesForTheFiler picks and shortens what the model is shown of the
+// person's messages: the first, the last and an even spread between them.
+func messagesForTheFiler(responses []PersonResponse) []string {
+	shown := responses
+	if len(responses) > filedMessagesShown {
+		shown = []PersonResponse{responses[0]}
+		rest := responses[1:]
+		for index := range filedMessagesShown - 1 {
+			shown = append(shown, rest[index*(len(rest)-1)/(filedMessagesShown-2)])
+		}
+	}
+	messages := make([]string, 0, len(shown))
+	for index, response := range shown {
+		limit := filedLaterMessageCharacters
+		if index == 0 {
+			limit = filedOpeningMessageCharacters
+		}
+		text := pastedContentBlock.ReplaceAllString(response.Text, "[pasted text]")
+		text = fencedCodeBlock.ReplaceAllStringFunc(text, func(block string) string { return shortened(block, filedCodeBlockCharacters) })
+		messages = append(messages, shortened(strings.TrimSpace(text), limit))
+	}
+	return messages
+}
+
+// shortened is text cut to at most limit characters, saying so when it was.
+func shortened(text string, limit int) string {
+	if cut := firstCharacters(text, limit); cut != text {
+		return cut + " …[cut]"
+	}
+	return text
 }
 
 // fencedText is text in a code fence longer than any run of backticks in it,
@@ -363,10 +422,12 @@ func fencedText(text string) string {
 
 // sessionFilerVerdict is the model's answer.
 type sessionFilerVerdict struct {
-	ProjectID     string  `json:"project_id"`
-	NothingToFile bool    `json:"nothing_to_file"`
-	Confidence    float64 `json:"confidence"`
-	Why           string  `json:"why"`
+	ProjectID         string  `json:"project_id"`
+	RunnerUpProjectID string  `json:"runner_up_project_id"`
+	NothingToFile     bool    `json:"nothing_to_file"`
+	Confidence        float64 `json:"confidence"`
+	ChatKind          string  `json:"chat_kind"`
+	Why               string  `json:"why"`
 }
 
 // askWhichProject makes the one model call for a session.
@@ -393,12 +454,13 @@ func (filer *SessionFiler) askWhichProject(ctx context.Context, prompt string, s
 }
 
 // filingFromVerdict turns the model's answer into the filing to record. A
-// project the model was not shown, or odds outside 0 to 1, is an error: the
-// filer never files under, or proposes, a project that does not exist.
-func (filer *SessionFiler) filingFromVerdict(session sessionToFile, verdict sessionFilerVerdict, model string, projects []sessionFilerProject) (SessionFiling, error) {
+// project the model was not shown, a kind that is not one, or odds outside 0
+// to 1, is an error: the filer never files under a project that does not exist.
+func (filer *SessionFiler) filingFromVerdict(session sessionToFile, verdict sessionFilerVerdict, model string, homes []sessionFilerHome) (SessionFiling, error) {
 	filing := SessionFiling{SessionID: session.Session.SessionID, SessionLabel: session.Session.DisplayName, Evidence: session.Evidence,
-		Goal: session.Goal, ProjectID: strings.TrimSpace(verdict.ProjectID), Confidence: verdict.Confidence, Why: strings.TrimSpace(verdict.Why),
-		Model: model, CreatedBy: SessionFilerName, RepoStoreIDs: []int64{}}
+		Goal: session.Goal, PersonMessageCount: session.MessageCount, ProjectID: strings.TrimSpace(verdict.ProjectID),
+		RunnerUpProjectID: strings.TrimSpace(verdict.RunnerUpProjectID), Confidence: verdict.Confidence, ChatKind: verdict.ChatKind,
+		Why: strings.TrimSpace(verdict.Why), Model: model, CreatedBy: SessionFilerName, RepoStoreIDs: []int64{}}
 	for _, repo := range session.Repos {
 		filing.RepoStoreIDs = append(filing.RepoStoreIDs, repo.RepoStoreID)
 	}
@@ -406,80 +468,85 @@ func (filer *SessionFiler) filingFromVerdict(session sessionToFile, verdict sess
 		return SessionFiling{}, fmt.Errorf("%w: the model (%s) gave odds of %v, which is not between 0 and 1", ErrOwnerUnavailable, model, verdict.Confidence)
 	}
 	if verdict.NothingToFile {
-		filing.ProjectID, filing.Confidence, filing.Status = "", 0, SessionFilingNothingToFile
+		filing.ProjectID, filing.RunnerUpProjectID, filing.ChatKind, filing.Confidence, filing.Status = "", "", "", 0, SessionFilingNothingToFile
 		return filing, nil
+	}
+	if !chatKindKnown(filing.ChatKind) {
+		return SessionFiling{}, fmt.Errorf("%w: the model (%s) called it a %q chat, which is not a kind it was shown", ErrOwnerUnavailable, model, filing.ChatKind)
+	}
+	for _, picked := range []string{filing.ProjectID, filing.RunnerUpProjectID} {
+		shown := picked == ""
+		for _, home := range homes {
+			shown = shown || home.Project.ID == picked
+		}
+		if !shown {
+			return SessionFiling{}, fmt.Errorf("%w: the model (%s) picked %q, which is not a project it was shown", ErrOwnerUnavailable, model, picked)
+		}
+	}
+	if filing.RunnerUpProjectID == filing.ProjectID {
+		filing.RunnerUpProjectID = ""
 	}
 	if filing.ProjectID == "" {
 		filing.Confidence = 0
 		filing.Status = SessionFilingProposed
 		return filing, nil
 	}
-	shown := false
-	for _, project := range projects {
-		shown = shown || project.Project.ID == filing.ProjectID
-	}
-	if !shown {
-		return SessionFiling{}, fmt.Errorf("%w: the model (%s) picked %q, which is not a project it was shown", ErrOwnerUnavailable, model, filing.ProjectID)
-	}
-	filing.Status = SessionFilingProposed
-	if filing.Confidence >= filer.MinimumConfidence {
-		filing.Status = SessionFilingFiled
-	}
+	filing.Status = SessionFilingFiled
+	filing.Unsure = filing.Confidence < filer.UnsureBelowConfidence
 	return filing, nil
 }
 
-// projectsForTheModel lists the live projects, each parent before its
-// children, with the names repo-store has for the repos each owns, and which
-// projects own each repo.
-func (filer *SessionFiler) projectsForTheModel(ctx context.Context, repoNames map[int64]string) ([]sessionFilerProject, map[int64][]Project, error) {
+// sessionFilerHome is a project a chat can be filed under, as the model is
+// shown it.
+type sessionFilerHome struct {
+	Project Project
+	// Area names the areas it sits in, the outermost first; "" for none.
+	Area string
+	// PartOf names the project it is a part of, when that one takes chats too.
+	PartOf string
+}
+
+// homesForTheModel lists the live projects that take chats: those in no area,
+// then each area's, every project before its own parts and every area's own
+// homes before the areas inside it.
+func (filer *SessionFiler) homesForTheModel() ([]sessionFilerHome, error) {
 	projects, err := filer.Store.Projects(ProjectFilter{})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	repoLinks, err := filer.Store.Links(LinkFilter{EntityType: EntityRepo})
-	if err != nil {
-		return nil, nil, err
+	live := map[string]bool{}
+	for _, project := range projects {
+		live[project.ID] = true
 	}
-	byID := map[string]Project{}
 	children := map[string][]Project{}
 	for _, project := range projects {
-		byID[project.ID] = project
-	}
-	for _, project := range projects {
 		parent := project.ParentID
-		if _, live := byID[parent]; !live {
+		if !live[parent] {
 			parent = ""
 		}
 		children[parent] = append(children[parent], project)
 	}
-	reposOf := map[string][]string{}
-	projectsByRepo := map[int64][]Project{}
-	for _, link := range repoLinks {
-		project, live := byID[link.ProjectID]
-		if !live {
-			continue
-		}
-		repoStoreID, err := strconv.ParseInt(link.EntityRef, 10, 64)
-		if err != nil {
-			return nil, nil, fmt.Errorf("repo link %d of %s: %q is not a repo-store id", link.ID, link.ProjectID, link.EntityRef)
-		}
-		name, err := filer.repoName(ctx, repoStoreID, repoNames)
-		if err != nil {
-			return nil, nil, err
-		}
-		reposOf[project.ID] = append(reposOf[project.ID], name)
-		projectsByRepo[repoStoreID] = append(projectsByRepo[repoStoreID], project)
-	}
-	var ordered []sessionFilerProject
-	var walk func(parentID string)
-	walk = func(parentID string) {
+	var homes []sessionFilerHome
+	var walk func(parentID, area, partOf string)
+	walk = func(parentID, area, partOf string) {
 		for _, project := range children[parentID] {
-			ordered = append(ordered, sessionFilerProject{Project: project, RepoNames: reposOf[project.ID]})
-			walk(project.ID)
+			if project.TakesChats {
+				homes = append(homes, sessionFilerHome{Project: project, Area: area, PartOf: partOf})
+				walk(project.ID, area, project.Name)
+			}
+		}
+		for _, project := range children[parentID] {
+			if !project.TakesChats {
+				inside := project.Name
+				if area != "" {
+					inside = area + " › " + project.Name
+				}
+				walk(project.ID, inside, "")
+			}
 		}
 	}
-	walk("")
-	return ordered, projectsByRepo, nil
+	walk("", "", "")
+	return homes, nil
 }
 
 // repoName reads a repo's name from repo-store once a pass. A repo repo-store
@@ -509,6 +576,9 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 	}
 	if request.Limit < 0 {
 		return SessionFilerReport{}, fmt.Errorf("%w: limit must be a positive whole number", ErrInvalid)
+	}
+	if request.JudgedBefore < 0 {
+		return SessionFilerReport{}, fmt.Errorf("%w: judged_before must be a time in unix seconds", ErrInvalid)
 	}
 	if !filer.running.TryLock() {
 		return SessionFilerReport{}, fmt.Errorf("%w: a filing pass is already running", ErrConflict)
@@ -545,19 +615,24 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 	if err != nil {
 		return report, err
 	}
+	personMessageCounts, err := filer.Store.PersonMessageCounts()
+	if err != nil {
+		return report, err
+	}
 	briefs, err := filer.Owners.sessionBriefsChangedSince(ctx, since)
 	if err != nil {
 		return report, err
 	}
-	repoNames := map[int64]string{}
-
-	projects, projectsByRepo, err := filer.projectsForTheModel(ctx, repoNames)
+	homes, err := filer.homesForTheModel()
 	if err != nil {
 		return report, err
 	}
+	if len(homes) == 0 {
+		return report, fmt.Errorf("%w: there is no project that takes chats, so no chat can be filed", ErrInvalid)
+	}
 	var newestProjectCreatedAt int64
-	for _, project := range projects {
-		newestProjectCreatedAt = max(newestProjectCreatedAt, project.Project.CreatedAt)
+	for _, home := range homes {
+		newestProjectCreatedAt = max(newestProjectCreatedAt, home.Project.CreatedAt)
 	}
 
 	// The sessions to look at: the chats changed in the window, then, from
@@ -568,6 +643,9 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 	for _, chat := range chats {
 		sessionIDs = append(sessionIDs, chat.SessionID)
 		inWindow[chat.SessionID] = true
+		if filedByOthers[chat.SessionID] {
+			report.FiledByOthers++
+		}
 	}
 	var waitingOnANewProject []string
 	for sessionID, filing := range latest {
@@ -582,20 +660,21 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 	if err != nil {
 		return report, err
 	}
-	// Which of them need judging: unfiled by anyone else, and either never
-	// judged or due to be judged again.
+	// Which of them need judging: never judged, or due to be judged again.
 	var toJudge []sessionToFile
 	earliestCreated := now
-	for _, sessionID := range sessionIDs {
-		if filedByOthers[sessionID] {
-			if inWindow[sessionID] {
-				report.FiledByOthers++
-			}
-			continue
+	for index, sessionID := range sessionIDs {
+		if len(toJudge) == limit {
+			report.Remaining = len(sessionIDs) - index
+			break
 		}
 		brief, hasBrief := briefs[sessionID]
 		filing, judged := latest[sessionID]
-		if judged && !judgedAgain(filing, brief, hasBrief, newestProjectCreatedAt) {
+		messageCount := personMessageCounts[sessionID]
+		// A person's word on a chat stands, however old it is.
+		decided := filing.Status == SessionFilingAccepted || filing.Status == SessionFilingDismissed
+		judgeWhatever := judged && !decided && filing.CreatedAt < request.JudgedBefore
+		if judged && !judgeWhatever && !judgedAgain(filing, brief, hasBrief, messageCount, newestProjectCreatedAt) {
 			report.AlreadyJudged[filing.Status]++
 			continue
 		}
@@ -620,29 +699,34 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 				continue
 			}
 			hasBrief = brief.Brief != nil
-			if judged && !judgedAgain(filing, brief, hasBrief, newestProjectCreatedAt) {
+			if judged && !judgeWhatever && !judgedAgain(filing, brief, hasBrief, messageCount, newestProjectCreatedAt) {
 				report.AlreadyJudged[filing.Status]++
 				continue
 			}
 		}
-		session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceName}
-		switch {
-		case hasBrief:
-			session.Evidence, session.Goal, session.CurrentStep = SessionFilingEvidenceBrief, brief.Brief.OverallGoal, brief.Brief.CurrentStep
-		case now.Sub(record.UpdatedAt) < filer.QuietBeforeFilingWithoutABrief:
+		if !hasBrief && now.Sub(record.UpdatedAt) < filer.QuietBeforeFilingWithoutABrief {
 			report.WaitingForABrief++
 			continue
-		case strings.TrimSpace(record.DisplayName) == "":
-			session.Evidence = SessionFilingEvidenceNone
+		}
+		session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceNone}
+		if hasBrief {
+			session.Evidence, session.Goal, session.CurrentStep = SessionFilingEvidenceBrief, brief.Brief.OverallGoal, brief.Brief.CurrentStep
+		}
+		if messageCount > 0 {
+			responses, err := filer.Store.PersonResponses(PersonResponseFilter{SessionID: sessionID})
+			if err != nil {
+				return report, err
+			}
+			session.Messages, session.MessageCount = messagesForTheFiler(responses), int64(len(responses))
+			session.Evidence = SessionFilingEvidenceMessages
+			if hasBrief {
+				session.Evidence = SessionFilingEvidenceMessagesAndBrief
+			}
 		}
 		if record.CreatedAt.Before(earliestCreated) {
 			earliestCreated = record.CreatedAt
 		}
 		toJudge = append(toJudge, session)
-	}
-	if len(toJudge) > limit {
-		report.Remaining = len(toJudge) - limit
-		toJudge = toJudge[:limit]
 	}
 	if len(toJudge) == 0 {
 		return report, nil
@@ -653,6 +737,7 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 	if err != nil {
 		return report, err
 	}
+	repoNames := map[int64]string{}
 	for index := range toJudge {
 		toJudge[index].Repos = sessionRepos[toJudge[index].Session.SessionID]
 		for _, repo := range toJudge[index].Repos {
@@ -661,7 +746,7 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 			}
 		}
 	}
-	schema := sessionFilerOutputSchema(projects)
+	schema := sessionFilerOutputSchema(homes)
 
 	type outcome struct {
 		filing SessionFiling
@@ -676,7 +761,7 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 			defer workers.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			outcomes[index].filing, outcomes[index].err = filer.judge(ctx, toJudge[index], projects, repoNames, projectsByRepo, schema)
+			outcomes[index].filing, outcomes[index].err = filer.judge(ctx, toJudge[index], homes, repoNames, schema)
 		}(index)
 	}
 	workers.Wait()
@@ -691,20 +776,19 @@ func (filer *SessionFiler) Run(ctx context.Context, request SessionFilerRunReque
 }
 
 // judge decides one session and records the filing.
-func (filer *SessionFiler) judge(ctx context.Context, session sessionToFile, projects []sessionFilerProject, repoNames map[int64]string,
-	projectsByRepo map[int64][]Project, schema json.RawMessage) (SessionFiling, error) {
+func (filer *SessionFiler) judge(ctx context.Context, session sessionToFile, homes []sessionFilerHome, repoNames map[int64]string, schema json.RawMessage) (SessionFiling, error) {
 	if session.Evidence == SessionFilingEvidenceNone {
-		return filer.Store.RecordSessionFiling(SessionFiling{SessionID: session.Session.SessionID, Evidence: SessionFilingEvidenceNone,
-			Status: SessionFilingNothingToFile, Why: "The chat has no name and no brief: nothing was said in it.", CreatedBy: SessionFilerName})
+		return filer.Store.RecordSessionFiling(SessionFiling{SessionID: session.Session.SessionID, SessionLabel: session.Session.DisplayName, Evidence: SessionFilingEvidenceNone,
+			Status: SessionFilingNothingToFile, Why: "No person wrote in it and it has no brief.", CreatedBy: SessionFilerName})
 	}
 	if err := ctx.Err(); err != nil {
 		return SessionFiling{}, err
 	}
-	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(projects, session, repoNames, projectsByRepo), schema, filer.ModelRole)
+	verdict, model, err := filer.askWhichProject(ctx, sessionFilerPrompt(homes, session, repoNames), schema, filer.ModelRole)
 	if err != nil {
 		return SessionFiling{}, err
 	}
-	filing, err := filer.filingFromVerdict(session, verdict, model, projects)
+	filing, err := filer.filingFromVerdict(session, verdict, model, homes)
 	if err != nil {
 		return SessionFiling{}, err
 	}
@@ -712,7 +796,7 @@ func (filer *SessionFiler) judge(ctx context.Context, session sessionToFile, pro
 }
 
 func (handlers *Handlers) RunSessionFiler(writer http.ResponseWriter, request *http.Request) {
-	fields, err := decodeFields(request, "since_days", "limit")
+	fields, err := decodeFields(request, "since_days", "limit", "judged_before")
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -725,6 +809,12 @@ func (handlers *Handlers) RunSessionFiler(writer http.ResponseWriter, request *h
 		}
 		if err := json.Unmarshal(raw, target); err != nil || *target < 1 {
 			writeError(writer, fmt.Errorf("%w: %s must be a positive whole number", ErrInvalid, name))
+			return
+		}
+	}
+	if raw, present := fields["judged_before"]; present {
+		if err := json.Unmarshal(raw, &run.JudgedBefore); err != nil || run.JudgedBefore < 1 {
+			writeError(writer, fmt.Errorf("%w: judged_before must be a time in unix seconds", ErrInvalid))
 			return
 		}
 	}

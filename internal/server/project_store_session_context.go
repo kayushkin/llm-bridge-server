@@ -39,7 +39,7 @@ func (projectStore projectStoreSessionContext) FileSessionFromFirstMessage(ctx c
 	case projects.SessionFilingFiled:
 		return fmt.Sprintf("filed under %s at odds %.2f by %s (%s): %s", filing.ProjectID, filing.Confidence, filing.Model, filing.ID, filing.Why), nil
 	case projects.SessionFilingProposed:
-		return fmt.Sprintf("not filed: %s proposes %q at odds %.2f, for a person to decide (%s): %s", filing.Model, filing.ProjectID, filing.Confidence, filing.ID, filing.Why), nil
+		return fmt.Sprintf("not filed: %s found no project that covers it, so a person decides (%s): %s", filing.Model, filing.ID, filing.Why), nil
 	}
 	return fmt.Sprintf("not filed: %s judged it %s (%s): %s", filing.Model, filing.Status, filing.ID, filing.Why), nil
 }

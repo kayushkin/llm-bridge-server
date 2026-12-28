@@ -859,9 +859,10 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/projects/projects/{id}/suggestions` | Ask a model for up to five next steps, superseding the undecided ones | operator |
 | `GET` | `/projects/rollups` | Every live project's rollup at once, as last worked out; `fresh=true` works them out again first | operator |
 | `GET` | `/projects/session-filings` | What the session filer concluded about each chat, newest first; `status`, `session_id`, `project_id`, `limit` | operator |
-| `POST` | `/projects/session-filings/run` | One filing pass over the chats changed in the window; 502 with the report when some session could not be judged, 409 while a pass runs | operator |
-| `POST` | `/projects/session-filings/{session_filing_id}/accept` | File the session of a proposed filing; 409 when already decided | operator |
-| `POST` | `/projects/session-filings/{session_filing_id}/dismiss` | Leave a proposed filing's session unfiled; 409 when already decided | operator |
+| `POST` | `/projects/session-filings/run` | One filing pass over the chats changed in the window; `judged_before` judges again every one judged earlier; 502 with the report when some session could not be judged, 409 while a pass runs | operator |
+| `GET` | `/projects/session-filings/sessions-with-nothing-to-file` | The ids of the chats whose newest filing found nothing to file: tests, bare greetings, chats no person wrote in | operator |
+| `POST` | `/projects/session-filings/{session_filing_id}/accept` | Confirm where the filer filed a session, move it, or file a proposal's, as a person's decision; 409 when already decided | operator |
+| `POST` | `/projects/session-filings/{session_filing_id}/dismiss` | Leave a session unfiled, removing the filer's own link; 409 when already decided | operator |
 | `GET` | `/projects/sessions/{session_id}/context` | The project context a chat is given at its harness's next start: what the person it runs as wrote in the other chats of its projects | operator |
 | `POST` | `/projects/suggestions/{suggestion_id}/accept` | Make a suggestion a next step; 409 when already decided | operator |
 | `POST` | `/projects/suggestions/{suggestion_id}/dismiss` | Dismiss a suggestion; 409 when already decided | operator |

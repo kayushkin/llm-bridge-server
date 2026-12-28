@@ -60,10 +60,17 @@ not kept across a restart; the start's refresh fills it.
 `POST /projects/session-filings/run` runs one pass, as before. With
 `projects.session_filer.enabled` on (off by default) the server also runs
 a pass every `projects.session_filer.interval` (default 5m), logging each
-pass and every session it could not judge. Its role, minimum confidence, wait
-before filing without a brief, window and sessions per pass are the
-`project_store.session_filer.*` settings, and the suggestions' role is
+pass and every session it could not judge. Its role, the odds under which it
+marks a filing unsure, wait before filing without a brief, window and sessions
+per pass are the `projects.session_filer.*` settings, and the suggestions' role is
 `projects.suggestion_model_role`; all are read at start.
+
+The model is shown the projects that take chats, grouped by area, each with its
+`chat_scope` or else its goal, and at most twelve of the person's messages: the
+first, the last and an even spread between (`messagesForTheFiler`). To judge the
+whole history again after the projects change, call the route with `since_days`
+365 and `judged_before` the time you start, and repeat the same call until it
+judges none; two calls run at once, so a thousand chats take most of an hour.
 
 ## A person's responses and the project context
 

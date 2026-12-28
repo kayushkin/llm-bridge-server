@@ -100,6 +100,9 @@
   padding: 0; font: inherit; font-weight: 700; color: var(--text); background: none; border: none; cursor: pointer; text-align: left;
 }
 .tableProjectName:hover { color: var(--accent); text-decoration: underline; }
+/* An area heads the rows under it: the same row, its name set as a heading. */
+.projectTable tr[data-area] td { background: var(--bg); }
+.projectTable tr[data-area] .tableProjectName { font-weight: 700; }
 .sortButton { padding: 0; font: inherit; color: var(--text); background: none; border: none; cursor: pointer; }
 .sortButton[aria-pressed='true'] { color: var(--accent); }
 .attention { display: inline-flex; flex-wrap: nowrap; gap: 4px; }
@@ -141,6 +144,7 @@
 .purposeForm { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; max-width: 720px; }
 .field { display: flex; flex-direction: column; gap: 2px; }
 .fieldLabel { font-size: 0.8em; color: var(--text-muted); }
+.checkboxField { display: flex; align-items: center; gap: 6px; font-size: 0.85em; }
 .textInput {
   font: inherit; font-size: 0.9em; padding: 5px 8px; border-radius: 6px;
   color: var(--text); background: var(--bg); border: 1px solid var(--border);

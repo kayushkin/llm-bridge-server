@@ -263,10 +263,12 @@ export function saveHideSubagents(on: boolean): void {
   }
 }
 
-/** The collapsed project groups, by project id, with '' for "Not filed". A record of
- *  its own rather than a share of the folder record: a folder may be named anything,
- *  so one key space could fold a folder and a project together. */
-export function loadCollapsedProjectGroups(): Set<string> {
+/** The project groups a person has turned from how they start, by project id, with
+ *  '' for "Not filed": folded, for every group but the one that starts folded
+ *  (`projectGroupIsFolded` in `projects.ts`). A record of its own rather than a share
+ *  of the folder record: a folder may be named anything, so one key space could fold a
+ *  folder and a project together. */
+export function loadProjectGroupsToggledByHand(): Set<string> {
   const store = storage()
   if (!store) return new Set()
   try {
@@ -282,17 +284,17 @@ export function loadCollapsedProjectGroups(): Set<string> {
   }
 }
 
-export function saveCollapsedProjectGroups(collapsed: ReadonlySet<string>): void {
+export function saveProjectGroupsToggledByHand(toggled: ReadonlySet<string>): void {
   const store = storage()
   if (!store) return
   try {
-    if (collapsed.size === 0) {
+    if (toggled.size === 0) {
       store.removeItem(PROJECT_GROUP_COLLAPSED_KEY)
       return
     }
     store.setItem(
       PROJECT_GROUP_COLLAPSED_KEY,
-      JSON.stringify([...collapsed].slice(-MAX_PERSISTED_COLLAPSED_FOLDERS)),
+      JSON.stringify([...toggled].slice(-MAX_PERSISTED_COLLAPSED_FOLDERS)),
     )
   } catch {
     // As above.

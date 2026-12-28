@@ -180,7 +180,7 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		Store:                          projectStore,
 		Owners:                         owners,
 		ModelRole:                      settings.String(config.SettingProjectsSessionFilerModelRole),
-		MinimumConfidence:              settings.Decimal(config.SettingProjectsSessionFilerMinimumConfidence),
+		UnsureBelowConfidence:          settings.Decimal(config.SettingProjectsSessionFilerUnsureBelowConfidence),
 		QuietBeforeFilingWithoutABrief: settings.Duration(config.SettingProjectsSessionFilerQuietBeforeFilingWithoutABrief),
 		Window:                         settings.Duration(config.SettingProjectsSessionFilerWindow),
 		SessionsPerPass:                settings.Integer(config.SettingProjectsSessionFilerSessionsPerPass),

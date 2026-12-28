@@ -2608,7 +2608,11 @@
    waits on a filing decision reads apart from one nobody has looked at. */
 .projectPickerToggle[data-filing-proposed] { color: var(--accent); }
 
-/* The filer's proposal at the top of the header's project list. */
+/* The filer filed it as a guess: the question mark after the name says it, and
+   the accent sets it apart from a filing somebody stands behind. */
+.projectPickerToggle[data-filing-guessed] { color: var(--accent); }
+
+/* What the filer left open, at the top of the header's project list. */
 .projectProposal {
   flex: none;
   margin-bottom: 6px;
@@ -2627,9 +2631,9 @@
   margin-top: 6px;
 }
 
-/* The filer's proposal under a chat's row in the sidebar's "Not filed" group:
-   indented to the row's name, one line, the project's name cut with an ellipsis
-   before the buttons are. */
+/* What the filer left open, under a chat's row in the sidebar: indented to the
+   row's name, one line, the project's name cut with an ellipsis before the
+   buttons are. */
 .filingProposal {
   display: flex;
   align-items: center;
@@ -2679,6 +2683,15 @@
   color: inherit;
   font: inherit;
 }
+/* A guess's next pick: a button that reads as where the chat would go. */
+.filingGuessMove {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filingGuessSelect { flex: none; width: 5.2em; }
 .filingProposalError {
   flex: 0 1 auto;
   min-width: 0;
@@ -2778,6 +2791,20 @@
   border-top: 1px dashed var(--border);
   border-radius: 0 0 6px 6px;
   color: var(--text-muted);
+}
+/* An area in the list: a heading over the projects that sit under it. */
+.projectPickerHeading {
+  padding: 6px 8px 2px;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.projectPickerKind {
+  flex: none;
+  padding: 6px 8px 2px;
+  color: var(--text-dim);
+  font-size: 0.75rem;
 }
 .projectPickerEmpty {
   padding: 4px 8px;

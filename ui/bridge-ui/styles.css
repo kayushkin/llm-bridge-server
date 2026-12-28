@@ -370,6 +370,19 @@
 .bc-folder-chevron { width: 10px; color: var(--text-dim); font-size: 0.8em; }
 .bc-folder-icon { font-size: 0.9em; }
 .bc-folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What a project group sits under, after its name. When both do not fit, this gives
+   way first. */
+.bc-folder-name-with-parent { flex: 0 1 auto; }
+.bc-folder-parent {
+  flex: 1 1000 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: 0.9em;
+  font-weight: 400;
+}
 .bc-folder-count {
   padding: 1px 6px;
   border-radius: 8px;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { JSX, ReactNode, RefObject } from 'react'
 import { useChatContext, useOpenSignalsByAttention, type SessionSummary, type SignalRequest, readErrorBody } from '@kayushkin/chat-core'
-import type { Project, RepoRollup, Rollup, RollupsAnswer } from '@kayushkin/project-store-types'
+import type { Link, Project, RepoRollup, Rollup, RollupsAnswer } from '@kayushkin/project-store-types'
 import { useBridgeConfig } from '../../context'
 import { formatAgeCompact, formatCost } from '../../utils'
 import { useProjectStore } from '../../useProjectStore'
@@ -51,8 +51,8 @@ import styles from './ProjectsView.module.css'
 
 // The projects, opened in the chat's workspace in place of the thread, as the
 // work graph is (`?view=projects`, and `&project=` for one project's page).
-// The landing page is a table with a row per project, sub-projects under their
-// parent and streams apart; a row opens the project's page. project-store
+// The landing page is a table with a row per project: each area with its
+// projects under it, then what sits under no area; a row opens the project's page. project-store
 // keeps every project's rollup worked out ahead (`GET /rollups`), so the
 // landing draws the whole table from one answer at once, then asks for a
 // fresh set and changes each cell where it stands, marking what changed. No
@@ -304,6 +304,7 @@ export function ProjectsView({ projectId, onOpenProject, onSelectSession, onClos
         ) : (
           <Landing
             projects={projects}
+            sessionLinks={sessionLinks}
             rollups={rollups}
             filedByProject={filedByProject}
             summaries={summaries}
@@ -373,6 +374,7 @@ function ProjectsHeader({
 
 function Landing({
   projects,
+  sessionLinks,
   rollups,
   filedByProject,
   summaries,
@@ -385,6 +387,7 @@ function Landing({
   reloadSignal,
 }: {
   projects: Project[]
+  sessionLinks: Link[]
   rollups: ReadonlyMap<string, RollupSlot>
   filedByProject: ReadonlyMap<string, string[]>
   summaries: ReadonlyMap<string, SessionSummary>
@@ -422,7 +425,8 @@ function Landing({
           </button>
         ))}
       </div>
-      <SessionsToFile projects={projects} onSelectSession={onSelectSession} onChanged={onChanged} reloadSignal={reloadSignal} />
+      <SessionsToFile projects={projects} sessionLinks={sessionLinks} onSelectSession={onSelectSession} onChanged={onChanged}
+        reloadSignal={reloadSignal} />
       {view === 'timeline' && <ProjectTimeline projects={projects} onOpenProject={onOpenProject} />}
       {view === 'stages' && (
         <StageBoard projects={projects} stages={vocabulary?.stages ?? null} rollups={rollups} attentionOf={attentionOf}
@@ -453,8 +457,8 @@ interface TableRow {
   sectionStart: 'Projects' | 'Streams' | null
 }
 
-/** The rows in the order chosen. The tree is the project tree, projects then
- *  streams; another order is worked out when it is chosen, or when the first
+/** The rows in the order chosen. The tree is the project tree: the areas, each
+ *  heading its own, then the projects and the streams under no area; another order is worked out when it is chosen, or when the first
  *  rollups arrive, and then held, so a number that changes moves no row. */
 function useTableRows(
   projects: Project[],
@@ -474,7 +478,11 @@ function useTableRows(
     if (sort === 'tree') {
       const withSection = (rows: ProjectTreeRow[], heading: TableRow['sectionStart']): TableRow[] =>
         rows.map((row, index) => ({ project: row.project, depth: row.depth, sectionStart: index === 0 ? heading : null }))
-      return [...withSection(sections.projects, 'Projects'), ...withSection(sections.streams, 'Streams')]
+      return [
+        ...withSection(sections.areas, null),
+        ...withSection(sections.projects, 'Projects'),
+        ...withSection(sections.streams, 'Streams'),
+      ]
     }
     const byId = new Map(projects.map((p) => [p.id, p]))
     return frozen.ids.flatMap((id) => {
@@ -689,7 +697,7 @@ function ProjectTableRow({
   const cell = (value: string | null, content: ReactNode, placeholderWidth: number) =>
     rollup ? <Changing value={value}>{content}</Changing> : slot?.error ? null : <Placeholder width={placeholderWidth} />
   return (
-    <tr data-project-id={project.id}>
+    <tr data-project-id={project.id} data-area={project.takes_chats ? undefined : ''}>
       <td className={styles.cellName} title={[pathName, project.goal].filter(Boolean).join(' — ')}>
         {depth > 0 && <span className={styles.tableIndent} style={{ width: depth * 16 }} aria-hidden>↳</span>}
         <AddressedButton href={projectAddress(project.id)} className={styles.tableProjectName} onPress={onOpen}>{project.name}</AddressedButton>

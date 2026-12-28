@@ -14,9 +14,11 @@ import {
   sessionFilingDecisionPath,
   sessionLinksPath,
   sessionMovePlan,
+  sessionsWithNothingToFilePath,
   type LinkListAnswer,
   type ProjectListAnswer,
   type SessionFilingListAnswer,
+  type SessionsWithNothingToFileAnswer,
 } from './projects'
 
 // The projects and every filed session, read once and shared by the sidebar's
@@ -26,10 +28,14 @@ import {
 // many components read it. A filing re-reads at once, so the sidebar moves the
 // session as soon as project-store has it.
 //
-// The same read brings the session filer's waiting proposals (`GET
-// /session-filings?status=proposed`), which the sidebar draws on a chat's row and
-// the header in its project list. They fail apart from the rest: a store that
-// cannot answer for them still groups the sidebar, and says why they are missing.
+// Every filed session's link carries what the session filer last concluded about
+// it (`session_judgment`), so a guess needs no read of its own. What the filer
+// filed nowhere comes beside it: the chats no project covers (`GET
+// /session-filings?status=proposed`), which the sidebar and the header ask the
+// person about, and the chats with nothing to file (`GET
+// /session-filings/sessions-with-nothing-to-file`). These two fail apart from the
+// rest: a store that cannot answer for them still groups the sidebar, which says
+// why they are missing.
 
 const POLL_INTERVAL_MS = 60_000
 
@@ -41,18 +47,22 @@ export const FILED_BY = 'bridge-ui session header'
 export interface ProjectStoreState {
   projects: Project[]
   sessionLinks: Link[]
-  /** The session filer's filings that wait on a person. */
+  /** The session filer's filings that wait on a person: chats no project covers. */
   proposedFilings: SessionFiling[]
+  /** The chats the filer read and found nothing to file in. */
+  sessionIdsWithNothingToFile: ReadonlySet<string>
   /** The store's refusal verbatim, or the network failure. */
   error: string | null
-  /** The same for the waiting proposals alone; they are then the last ones read. */
-  proposedFilingsError: string | null
+  /** The same for the two reads of what is filed nowhere; each then keeps the
+   *  last answer it had. */
+  notFiledReadsError: string | null
   /** False until the first answer, so a reader can tell "none" from "not yet". */
   loaded: boolean
 }
 
 const NOT_LOADED: ProjectStoreState = {
-  projects: [], sessionLinks: [], proposedFilings: [], error: null, proposedFilingsError: null, loaded: false,
+  projects: [], sessionLinks: [], proposedFilings: [], sessionIdsWithNothingToFile: new Set(),
+  error: null, notFiledReadsError: null, loaded: false,
 }
 
 function messageOf(error: unknown): string {
@@ -104,13 +114,16 @@ class ProjectStoreReader {
   refresh = (): Promise<void> => {
     if (this.inFlight) return this.inFlight
     this.inFlight = (async () => {
-      // Started beside the other two and settled by itself, so its failure is its own.
-      const proposals = this.fetchFn(proposedSessionFilingsPath(this.base))
-        .then((r) => readJSON<SessionFilingListAnswer>(r, 'project-store waiting session filings'))
-        .then(
-          (answer) => ({ proposedFilings: answer.session_filings, proposedFilingsError: null }),
-          (error: unknown) => ({ proposedFilings: this.state.proposedFilings, proposedFilingsError: messageOf(error) }),
-        )
+      // Started beside the other two and settled by themselves, so their failures
+      // are their own.
+      const whatIsFiledNowhere = Promise.allSettled([
+        this.fetchFn(proposedSessionFilingsPath(this.base)).then((r) =>
+          readJSON<SessionFilingListAnswer>(r, 'project-store waiting session filings'),
+        ),
+        this.fetchFn(sessionsWithNothingToFilePath(this.base)).then((r) =>
+          readJSON<SessionsWithNothingToFileAnswer>(r, 'project-store sessions with nothing to file'),
+        ),
+      ])
       try {
         const [projects, links] = await Promise.all([
           this.fetchFn(projectsPath(this.base)).then((r) => readJSON<ProjectListAnswer>(r, 'project-store projects')),
@@ -121,7 +134,14 @@ class ProjectStoreReader {
         this.state = { ...this.state, error: messageOf(error), loaded: true }
       }
       try {
-        this.state = { ...this.state, ...(await proposals) }
+        const [proposed, nothingToFile] = await whatIsFiledNowhere
+        const failures = [proposed, nothingToFile].flatMap((read) => (read.status === 'rejected' ? [messageOf(read.reason)] : []))
+        this.state = {
+          ...this.state,
+          ...(proposed.status === 'fulfilled' && { proposedFilings: proposed.value.session_filings }),
+          ...(nothingToFile.status === 'fulfilled' && { sessionIdsWithNothingToFile: new Set(nothingToFile.value.session_ids) }),
+          notFiledReadsError: failures.length > 0 ? failures.join('; ') : null,
+        }
       } finally {
         this.inFlight = null
       }
@@ -157,9 +177,10 @@ class ProjectStoreReader {
     }
   }
 
-  /** Decide a waiting filing: accept files the session under `projectId`, or
-   *  under the project the filing proposes when null; dismiss leaves it
-   *  unfiled. project-store records `decidedBy`. A refusal is thrown verbatim,
+  /** Decide a filing the filer left open, a proposal or a guess: accept files
+   *  the session under `projectId`, or under the project the filing picked when
+   *  null, which confirms a guess; dismiss leaves it unfiled, taking a guess
+   *  out. project-store records `decidedBy`. A refusal is thrown verbatim,
    *  and the store is read again either way, since a refusal usually means
    *  someone else decided it first. */
   decideSessionFiling = async (
