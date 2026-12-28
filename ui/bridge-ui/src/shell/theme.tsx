@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useBeforePaintEffect } from '../useBeforePaintEffect'
 
 /** The three looks bridge-ui styles. `zine` is the risograph-print theme
  *  (zine.css: cream paper, navy ink, orange and pink, the crab mascot); `light`
@@ -37,6 +38,18 @@ export function bridgeThemeOfStoredChoice(storedChoice: string | null): BridgeTh
   return isBridgeTheme(storedChoice) ? storedChoice : DEFAULT_BRIDGE_THEME
 }
 
+/** Fetches the page's font faces for Latin text before any text needs them. A browser
+ *  asks for a face only once a letter is drawn in it, so the first chat a page opened
+ *  was drawn in a stand-in font and every line moved when the real one came. Only the
+ *  zine look has faces of its own (zine.css). */
+async function loadLatinFontFaces(): Promise<void> {
+  const latin = [...document.fonts].filter((face) => face.unicodeRange.toUpperCase().startsWith('U+0-FF'))
+  const loads = await Promise.allSettled(latin.map((face) => face.load()))
+  for (const load of loads) {
+    if (load.status === 'rejected') console.error('bridge-ui: a font did not load, so its text stays in a stand-in font', load.reason)
+  }
+}
+
 export interface BridgeThemeProviderProps {
   /** The localStorage key that remembers a person's choice. Each host names
    *  its own, so two hosts on one origin do not share a choice by accident. */
@@ -51,8 +64,9 @@ export interface BridgeThemeProviderProps {
 export function BridgeThemeProvider({ storageKey, children }: BridgeThemeProviderProps) {
   const [theme, setTheme] = useState<BridgeTheme>(() => bridgeThemeOfStoredChoice(localStorage.getItem(storageKey)))
 
-  useEffect(() => {
+  useBeforePaintEffect(() => {
     document.documentElement.dataset.theme = theme
+    if (theme === 'zine') void loadLatinFontFaces()
   }, [theme])
 
   const chooseTheme = (chosen: BridgeTheme) => {
