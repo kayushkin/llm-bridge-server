@@ -260,8 +260,15 @@ func matchPeople(ctx context.Context, web photocontext.Client, output io.Writer,
 	}
 
 	// First: match every undecided face against the people already confirmed.
-	known := references()
 	occasions := occasion.New(storedPhotos, currentLinks)
+	known, covered := references(), 0
+	for personID, faces := range known {
+		known[personID] = peoplematching.FacesThatShowTheirOwner(faces, occasions.Same)
+		covered += len(faces) - len(known[personID])
+	}
+	if covered > 0 {
+		fmt.Fprintf(output, "%s too covered to find anyone by\n", countOf(covered, "confirmed face"))
+	}
 	for _, face := range undecided {
 		around := peoplematching.Around{Named: map[string]bool{}, Present: map[string]bool{}}
 		for personID := range contextOf[face.PhotoID] {

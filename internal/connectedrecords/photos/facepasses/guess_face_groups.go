@@ -185,80 +185,110 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 	} else if err := web.GetJSON(ctx, fmt.Sprintf("%s/face-groups?status=open&limit=%d", config.storeURL, 1000), nil, &groups); err != nil {
 		return fmt.Errorf("open face groups: %w", err)
 	}
-	asked, written, failedInARow := 0, 0, 0
+	run := &guessRun{guesser: g, output: output, roles: roles, modelOf: modelOf, askAgain: askAgain, dryRun: dryRun}
 	for _, listed := range groups {
-		if asked >= limit {
+		if run.asked >= limit {
 			break
 		}
-		var group photos.FaceGroup
-		if err := web.GetJSON(ctx, config.storeURL+"/face-groups/"+url.PathEscape(listed.ID), nil, &group); err != nil {
-			return fmt.Errorf("face group %s: %w", listed.ID, err)
-		}
-		waiting := []string{}
-		for _, role := range roles {
-			if askAgain || !answeredSinceLastChange(group, modelOf[role]) {
-				waiting = append(waiting, role)
-			}
-		}
-		if len(waiting) == 0 {
-			continue
-		}
-		asked++
-		questions := map[bool]question{}
-		for _, role := range waiting {
-			withFaces := !g.contextOnly[role]
-			if _, built := questions[withFaces]; built {
-				continue
-			}
-			built, err := g.question(ctx, group, withFaces)
-			if err != nil {
-				return fmt.Errorf("%s: %w", group.ID, err)
-			}
-			questions[withFaces] = built
-		}
-		type answer struct {
-			role  string
-			guess photos.FaceGroupGuessProposal
-			err   error
-		}
-		answers := make(chan answer, len(waiting))
-		for _, role := range waiting {
-			go func(role string) {
-				guess, err := g.ask(ctx, role, questions[!g.contextOnly[role]])
-				answers <- answer{role, guess, err}
-			}(role)
-		}
-		for range waiting {
-			each := <-answers
-			if each.err != nil && ctx.Err() != nil {
-				// The run was stopped, not the model. The other answers
-				// still drain into the buffered channel.
-				return ctx.Err()
-			}
-			if each.err != nil {
-				fmt.Fprintf(web.Diagnostics, "%s: %s asking %s: %v\n", guesserName, group.ID, each.role, each.err)
-				failedInARow++
-				if failedInARow >= 5 {
-					return fmt.Errorf("five model calls failed in a row; the last: %w", each.err)
-				}
-				continue
-			}
-			failedInARow = 0
-			fmt.Fprintf(output, "%s (%d photos): %s says %q at %.2f: %s\n", group.ID, group.PhotoCount, each.guess.ProposedBy, each.guess.PersonID, each.guess.Confidence, firstLine(each.guess.Evidence))
-			if dryRun {
-				continue
-			}
-			status, body, err := web.PostJSON(ctx, config.storeURL+"/face-groups/"+url.PathEscape(group.ID)+"/guesses", each.guess)
-			if err != nil {
-				return err
-			}
-			if status != http.StatusCreated {
-				return fmt.Errorf("POST guess on %s: %d %s", group.ID, status, bytes.TrimSpace(body))
-			}
-			written++
+		if err := run.guessGroup(ctx, listed.ID); err != nil {
+			return err
 		}
 	}
-	fmt.Fprintf(output, "asked about %d groups; wrote %d guesses\n", asked, written)
+	fmt.Fprintf(output, "asked about %d groups; wrote %d guesses\n", run.asked, run.written)
+	return nil
+}
+
+// guessRun is one pass over the open groups.
+type guessRun struct {
+	*guesser
+	output           io.Writer
+	roles            []string
+	modelOf          map[string]string // role → model id
+	askAgain, dryRun bool
+
+	asked, written, failedInARow int
+}
+
+// guessGroup asks each role's model who a group is, unless it answered since
+// the group last changed, and keeps the answers as guesses.
+func (run *guessRun) guessGroup(ctx context.Context, groupID string) error {
+	var group photos.FaceGroup
+	if err := run.web.GetJSON(ctx, run.config.storeURL+"/face-groups/"+url.PathEscape(groupID), nil, &group); err != nil {
+		return fmt.Errorf("face group %s: %w", groupID, err)
+	}
+	waiting := []string{}
+	for _, role := range run.roles {
+		if run.askAgain || !answeredSinceLastChange(group, run.modelOf[role]) {
+			waiting = append(waiting, role)
+		}
+	}
+	if len(waiting) == 0 {
+		return nil
+	}
+	run.asked++
+	questions := map[bool]question{}
+	for _, role := range waiting {
+		withFaces := !run.contextOnly[role]
+		if _, built := questions[withFaces]; built {
+			continue
+		}
+		built, err := run.question(ctx, group, withFaces)
+		if err != nil {
+			return fmt.Errorf("%s: %w", group.ID, err)
+		}
+		questions[withFaces] = built
+	}
+	answers := make(chan roleAnswer, len(waiting))
+	for _, role := range waiting {
+		go func(role string) {
+			guess, err := run.ask(ctx, role, questions[!run.contextOnly[role]])
+			answers <- roleAnswer{role, guess, err}
+		}(role)
+	}
+	for range waiting {
+		if err := run.keep(ctx, group, <-answers); err != nil {
+			// The other answers still drain into the buffered channel.
+			return err
+		}
+	}
+	return nil
+}
+
+// roleAnswer is what one role's model said about a group.
+type roleAnswer struct {
+	role  string
+	guess photos.FaceGroupGuessProposal
+	err   error
+}
+
+// keep writes one model's answer to its group. A failed call is reported and
+// passed over until five fail in a row.
+func (run *guessRun) keep(ctx context.Context, group photos.FaceGroup, answer roleAnswer) error {
+	if answer.err != nil {
+		if ctx.Err() != nil {
+			// The run was stopped, not the model.
+			return ctx.Err()
+		}
+		fmt.Fprintf(run.web.Diagnostics, "%s: %s asking %s: %v\n", guesserName, group.ID, answer.role, answer.err)
+		run.failedInARow++
+		if run.failedInARow >= 5 {
+			return fmt.Errorf("five model calls failed in a row; the last: %w", answer.err)
+		}
+		return nil
+	}
+	run.failedInARow = 0
+	fmt.Fprintf(run.output, "%s (%d photos): %s says %q at %.2f: %s\n", group.ID, group.PhotoCount, answer.guess.ProposedBy, answer.guess.PersonID, answer.guess.Confidence, firstLine(answer.guess.Evidence))
+	if run.dryRun {
+		return nil
+	}
+	status, body, err := run.web.PostJSON(ctx, run.config.storeURL+"/face-groups/"+url.PathEscape(group.ID)+"/guesses", answer.guess)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusCreated {
+		return fmt.Errorf("POST guess on %s: %d %s", group.ID, status, bytes.TrimSpace(body))
+	}
+	run.written++
 	return nil
 }
 

@@ -484,29 +484,18 @@ func proposePhotoPersonInTransaction(ctx context.Context, tx *sql.Tx, ownerPrinc
 		}
 		return existing, false, nil
 	}
-	if existing.Status == PhotoPersonRejected {
-		stands, err := rejectionStandsAgainst(ctx, tx, existing, proposal.FaceID)
-		if err != nil {
-			return PhotoPerson{}, false, err
-		}
-		if stands {
-			return existing, false, nil
-		}
-		if proposal.Status = afterAnotherFaceWasRejected; proposal.Status == PhotoPersonSuggested {
-			decidedBy = ""
-		}
-	} else if existing.Status != PhotoPersonSuggested {
+	takes, err := linkTakesProposal(ctx, tx, existing, proposal, afterAnotherFaceWasRejected)
+	if err != nil {
+		return PhotoPerson{}, false, err
+	}
+	if !takes {
 		return existing, false, nil
-	} else if proposal.FaceID != existing.FaceID && afterAnotherFaceWasRejected == PhotoPersonSuggested {
-		// A matcher may move a suggestion to another face, though not to one
-		// the person was rejected on.
-		before, err := wasRejectedOnFace(ctx, tx, existing, proposal.FaceID)
-		if err != nil {
-			return PhotoPerson{}, false, err
-		}
-		if before {
-			return existing, false, nil
-		}
+	}
+	if existing.Status == PhotoPersonRejected {
+		proposal.Status = afterAnotherFaceWasRejected
+	}
+	if proposal.Status == PhotoPersonSuggested {
+		decidedBy = ""
 	}
 	if err := keepPhotoPersonRevision(ctx, tx, existing, at); err != nil {
 		return PhotoPerson{}, false, err
@@ -523,6 +512,26 @@ func proposePhotoPersonInTransaction(ctx context.Context, tx *sql.Tx, ownerPrinc
 		return PhotoPerson{}, false, err
 	}
 	return updated, false, nil
+}
+
+// linkTakesProposal says whether a proposal may change an existing link. A
+// confirmed link stays as it is. A rejected one takes only the person on
+// another face, never on one they were rejected on. A suggested one takes any
+// proposal, except that a matcher's (afterAnotherFaceWasRejected suggested) may
+// not move it to a face the person was rejected on.
+func linkTakesProposal(ctx context.Context, tx *sql.Tx, existing PhotoPerson, proposal PhotoPersonProposal, afterAnotherFaceWasRejected string) (bool, error) {
+	switch existing.Status {
+	case PhotoPersonRejected:
+		stands, err := rejectionStandsAgainst(ctx, tx, existing, proposal.FaceID)
+		return !stands, err
+	case PhotoPersonSuggested:
+		if proposal.FaceID == existing.FaceID || afterAnotherFaceWasRejected != PhotoPersonSuggested {
+			return true, nil
+		}
+		before, err := wasRejectedOnFace(ctx, tx, existing, proposal.FaceID)
+		return !before, err
+	}
+	return false, nil
 }
 
 // rejectionStandsAgainst says whether a rejected link answers a proposal of

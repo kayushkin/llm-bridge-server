@@ -2,6 +2,7 @@ package facepasses
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -67,7 +68,7 @@ func (r *messageReader) read(ctx context.Context, photo photos.Photo) (photoMess
 			} `json:"messages"`
 		}
 		err := r.web.GetJSON(ctx, r.multichatURL+"/message-log/"+url.PathEscape(photo.SourcePath), map[string]string{"Authorization": "Bearer " + r.multichatToken}, &logged)
-		if err == photocontext.ErrNotFound || (err == nil && (len(logged.Messages) == 0 || logged.Messages[0].DiscordMessageID == "")) {
+		if errors.Is(err, photocontext.ErrNotFound) || (err == nil && (len(logged.Messages) == 0 || logged.Messages[0].DiscordMessageID == "")) {
 			return photoMessage{}, nil
 		}
 		if err != nil {
@@ -97,7 +98,7 @@ func (r *messageReader) read(ctx context.Context, photo photos.Photo) (photoMess
 		SenderPersonID string `json:"sender_person_id"`
 	}
 	var message stored
-	if err := r.web.GetJSON(ctx, r.messageStoreURL+"/messages/"+url.PathEscape(messageID), nil, &message); err == photocontext.ErrNotFound {
+	if err := r.web.GetJSON(ctx, r.messageStoreURL+"/messages/"+url.PathEscape(messageID), nil, &message); errors.Is(err, photocontext.ErrNotFound) {
 		return photoMessage{}, nil
 	} else if err != nil {
 		return photoMessage{}, fmt.Errorf("message-store %s: %w", messageID, err)

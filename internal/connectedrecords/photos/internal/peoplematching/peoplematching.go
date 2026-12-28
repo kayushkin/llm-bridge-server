@@ -36,6 +36,16 @@ const (
 	ClusterSimilarity = 0.5
 	// MinimumMargin is how far the best person must lead the next one.
 	MinimumMargin = 0.08
+	// LikenessToOwner is how close a confirmed face must be to its person's
+	// faces from other occasions to help find them. Measured on 2026-12-28:
+	// a face in a riding helmet and goggles came no closer than 0.18 to its
+	// owner's others, and drawings, a motorbike and a man behind a camera
+	// matched it above 0.42; masked faces and childhood photos of the same
+	// person came to 0.27 and more.
+	LikenessToOwner = 0.25
+	// FacesToCompareWithOwner is how many faces from other occasions a person
+	// needs before one of theirs is judged against them.
+	FacesToCompareWithOwner = 10
 	// ClusterMinimumPhotos is how many of a person's chat photos must share a
 	// face before it is suggested as theirs.
 	ClusterMinimumPhotos = 3
@@ -120,6 +130,35 @@ func ScorePeople(face Face, references map[string][]Face) []PersonScore {
 	}
 	sort.Slice(scores, func(i, j int) bool { return scores[i].Similarity > scores[j].Similarity })
 	return scores
+}
+
+// FacesThatShowTheirOwner leaves out of a person's confirmed faces the ones
+// too covered to look like anyone: a helmet or a mask matches other helmets
+// and masks, whoever wears them. A face stays when three of the person's
+// faces from other occasions are like it, and when the person has too few of
+// those to judge by. sameOccasion says whether two photos were taken on one
+// occasion, where the same helmet would vouch for itself.
+func FacesThatShowTheirOwner(faces []Face, sameOccasion func(photoID, otherPhotoID string) bool) []Face {
+	kept := make([]Face, 0, len(faces))
+	for _, face := range faces {
+		compared, alike := 0, 0
+		for _, other := range faces {
+			if other.PhotoID == face.PhotoID || sameOccasion(face.PhotoID, other.PhotoID) {
+				continue
+			}
+			compared++
+			if Similarity(face.Embedding, other.Embedding) >= LikenessToOwner {
+				alike++
+			}
+			if alike == 3 {
+				break
+			}
+		}
+		if alike == 3 || compared < FacesToCompareWithOwner {
+			kept = append(kept, face)
+		}
+	}
+	return kept
 }
 
 // Verdict is what to propose for one face.

@@ -125,15 +125,19 @@ func newPhotoChecker(ctx context.Context, web photocontext.Client, config matche
 	if err != nil {
 		return nil, err
 	}
+	c.occasions = occasion.New(storedPhotos, links)
+	confirmed := map[string][]peoplematching.Face{}
 	for _, link := range links {
 		c.linksOfPhoto[link.PhotoID] = append(c.linksOfPhoto[link.PhotoID], link)
-		if link.Status == photos.PhotoPersonConfirmed && link.FaceID != "" {
-			if _, known := c.faces[link.FaceID]; known {
-				c.confirmedFaces[link.PersonID] = append(c.confirmedFaces[link.PersonID], link.FaceID)
-			}
+		if face, known := c.faces[link.FaceID]; known && link.Status == photos.PhotoPersonConfirmed {
+			confirmed[link.PersonID] = append(confirmed[link.PersonID], peoplematching.Face{ID: face.ID, PhotoID: face.PhotoID, Embedding: c.embeddings[face.ID]})
 		}
 	}
-	c.occasions = occasion.New(storedPhotos, links)
+	for personID, faces := range confirmed {
+		for _, face := range peoplematching.FacesThatShowTheirOwner(faces, c.occasions.Same) {
+			c.confirmedFaces[personID] = append(c.confirmedFaces[personID], face.ID)
+		}
+	}
 	c.strangers, err = facesOfStrangers(ctx, web, config.storeURL)
 	return c, err
 }
@@ -215,6 +219,9 @@ type hidden struct {
 	personID   string // the person whose name is cut from the description
 }
 
+// question builds one photo's question: the photo with its faces numbered,
+// the undecided ones enlarged, what the archive knows about it, and each
+// candidate with pictures of them.
 func (c *photoChecker) question(ctx context.Context, photoID string, candidates []photos.PhotoPerson, hide hidden) (photoQuestion, error) {
 	photo := c.photos[photoID]
 	q := photoQuestion{photoID: photoID, candidates: candidates}
@@ -222,111 +229,158 @@ func (c *photoChecker) question(ctx context.Context, photoID string, candidates 
 	if err != nil {
 		return q, err
 	}
-
+	candidateFace := map[string]bool{}
+	for _, candidate := range candidates {
+		candidateFace[candidate.FaceID] = true
+	}
+	q.numbered = numberFaces(c.facesOfPhoto[photoID], candidateFace)
+	if err := q.addImage(numberedPhoto(picture, q.numbered)); err != nil {
+		return q, err
+	}
 	confirmedAs := map[string]string{} // face id → person id
 	for _, link := range c.linksOfPhoto[photoID] {
 		if link.Status == photos.PhotoPersonConfirmed && link.FaceID != "" && link.ID != hide.linkID {
 			confirmedAs[link.FaceID] = link.PersonID
 		}
 	}
-	candidateFace := map[string]bool{}
-	for _, candidate := range candidates {
-		candidateFace[candidate.FaceID] = true
-	}
-	for _, face := range c.facesOfPhoto[photoID] {
-		if face.Box.Right-face.Box.Left >= smallestNumberedFace || candidateFace[face.ID] {
-			q.numbered = append(q.numbered, numberedFace{len(q.numbered) + 1, face})
-		}
-	}
-	if len(q.numbered) > numberedFacesPerPhoto {
-		// The widest faces, and the ones a candidate was proposed for.
-		sort.SliceStable(q.numbered, func(i, j int) bool {
-			a, b := q.numbered[i].face, q.numbered[j].face
-			if candidateFace[a.ID] != candidateFace[b.ID] {
-				return candidateFace[a.ID]
-			}
-			return a.Box.Right-a.Box.Left > b.Box.Right-b.Box.Left
-		})
-		q.numbered = q.numbered[:numberedFacesPerPhoto]
-		sort.SliceStable(q.numbered, func(i, j int) bool { return q.numbered[i].face.Box.Left < q.numbered[j].face.Box.Left })
-		for index := range q.numbered {
-			q.numbered[index].number = index + 1
-		}
-	}
-	add := func(picture image.Image) error {
-		encoded, err := jpegImage(picture)
-		if err == nil {
-			q.images = append(q.images, encoded)
-		}
-		return err
-	}
-	if err := add(numberedPhoto(picture, q.numbered)); err != nil {
-		return q, err
-	}
 
 	var prompt strings.Builder
 	fmt.Fprintf(&prompt, "Image 1 is the photo, %s. ", takenPhrase(photo))
-	var undecided []numberedFace
-	for _, each := range q.numbered {
-		if confirmedAs[each.face.ID] == "" && (!c.strangers[each.face.ID] || each.face.ID == hide.strangerID) {
-			undecided = append(undecided, each)
-		}
-	}
-	sort.SliceStable(undecided, func(i, j int) bool {
-		a, b := undecided[i].face, undecided[j].face
-		if candidateFace[a.ID] != candidateFace[b.ID] {
-			return candidateFace[a.ID]
-		}
-		return a.Box.Right-a.Box.Left > b.Box.Right-b.Box.Left
-	})
-	undecided = undecided[:min(len(undecided), facesCutPerPhoto)]
-	tiles := []tile{}
-	for _, each := range undecided {
-		if face := faceCut(picture, each.face.Box); face != nil {
-			tiles = append(tiles, tile{face, fmt.Sprintf("box %d", each.number)})
-		}
-	}
+	tiles := c.undecidedFaces(picture, q.numbered, confirmedAs, candidateFace, hide)
 	if len(tiles) > 0 {
-		if err := add(sheet(tiles, faceTileHeight)); err != nil {
+		if err := q.addImage(sheet(tiles, faceTileHeight)); err != nil {
 			return q, err
 		}
 		fmt.Fprintf(&prompt, "Image %d shows its undecided faces enlarged.", len(q.images))
 	}
 	prompt.WriteString("\n")
-	for _, each := range q.numbered {
+	if err := c.describeSettledFaces(ctx, &prompt, q.numbered, confirmedAs, hide); err != nil {
+		return q, err
+	}
+	if err := c.describeRecords(ctx, &prompt, photo, hide); err != nil {
+		return q, err
+	}
+	prompt.WriteString("\nCandidates:\n")
+	for _, candidate := range candidates {
+		if err := c.describeCandidate(ctx, &prompt, photo, candidate, &q, hide); err != nil {
+			return q, err
+		}
+	}
+	prompt.WriteString("\nWhich of these candidates are in the photo, and which box is each?")
+	q.prompt = prompt.String()
+	return q, nil
+}
+
+func (q *photoQuestion) addImage(picture image.Image) error {
+	encoded, err := jpegImage(picture)
+	if err != nil {
+		return err
+	}
+	q.images = append(q.images, encoded)
+	return nil
+}
+
+func widthOfFace(face photos.Face) float64 { return face.Box.Right - face.Box.Left }
+
+// candidatesThenWidest puts the faces a candidate was proposed for first, and
+// then the widest.
+func candidatesThenWidest(faces []numberedFace, candidateFace map[string]bool) {
+	sort.SliceStable(faces, func(i, j int) bool {
+		a, b := faces[i].face, faces[j].face
+		if candidateFace[a.ID] != candidateFace[b.ID] {
+			return candidateFace[a.ID]
+		}
+		return widthOfFace(a) > widthOfFace(b)
+	})
+}
+
+// numberFaces numbers a photo's faces from the left, leaving out the tiny
+// ones and, on a crowded photo, all but the widest. A face a candidate was
+// proposed for always gets a number.
+func numberFaces(faces []photos.Face, candidateFace map[string]bool) []numberedFace {
+	numbered := []numberedFace{}
+	for _, face := range faces {
+		if widthOfFace(face) >= smallestNumberedFace || candidateFace[face.ID] {
+			numbered = append(numbered, numberedFace{len(numbered) + 1, face})
+		}
+	}
+	if len(numbered) <= numberedFacesPerPhoto {
+		return numbered
+	}
+	candidatesThenWidest(numbered, candidateFace)
+	numbered = numbered[:numberedFacesPerPhoto]
+	sort.SliceStable(numbered, func(i, j int) bool { return numbered[i].face.Box.Left < numbered[j].face.Box.Left })
+	for index := range numbered {
+		numbered[index].number = index + 1
+	}
+	return numbered
+}
+
+// undecidedFaces cuts out the numbered faces nobody is confirmed on.
+func (c *photoChecker) undecidedFaces(picture image.Image, numbered []numberedFace, confirmedAs map[string]string, candidateFace map[string]bool, hide hidden) []tile {
+	undecided := []numberedFace{}
+	for _, each := range numbered {
+		if confirmedAs[each.face.ID] == "" && !c.shownAsStranger(each.face.ID, hide) {
+			undecided = append(undecided, each)
+		}
+	}
+	candidatesThenWidest(undecided, candidateFace)
+	tiles := []tile{}
+	for _, each := range undecided[:min(len(undecided), facesCutPerPhoto)] {
+		if face := faceCut(picture, each.face.Box); face != nil {
+			tiles = append(tiles, tile{face, fmt.Sprintf("box %d", each.number)})
+		}
+	}
+	return tiles
+}
+
+// shownAsStranger says whether a question tells the model that a face is of
+// nobody the owner knows.
+func (c *photoChecker) shownAsStranger(faceID string, hide hidden) bool {
+	return c.strangers[faceID] && faceID != hide.strangerID
+}
+
+// describeSettledFaces says who the boxes already decided are.
+func (c *photoChecker) describeSettledFaces(ctx context.Context, prompt *strings.Builder, numbered []numberedFace, confirmedAs map[string]string, hide hidden) error {
+	for _, each := range numbered {
 		switch {
 		case confirmedAs[each.face.ID] != "":
 			known, err := c.personByID(ctx, confirmedAs[each.face.ID])
 			if err != nil {
-				return q, err
+				return err
 			}
-			fmt.Fprintf(&prompt, "Box %d is already confirmed as %s.\n", each.number, known.DisplayName)
-		case c.strangers[each.face.ID] && each.face.ID != hide.strangerID:
-			fmt.Fprintf(&prompt, "The owner put box %d in a group of faces of nobody they know.\n", each.number)
+			fmt.Fprintf(prompt, "Box %d is already confirmed as %s.\n", each.number, known.DisplayName)
+		case c.shownAsStranger(each.face.ID, hide):
+			fmt.Fprintf(prompt, "The owner put box %d in a group of faces of nobody they know.\n", each.number)
 		}
 	}
+	return nil
+}
 
+// describeRecords writes what the archive knows about a photo: its folder,
+// the message it was sent in, its description and who was there that day.
+func (c *photoChecker) describeRecords(ctx context.Context, prompt *strings.Builder, photo photos.Photo, hide hidden) error {
 	prompt.WriteString("\nWhat the archive knows about it:\n")
 	if photo.Folder != "" {
-		fmt.Fprintf(&prompt, "- Folder: %s\n", photo.Folder)
+		fmt.Fprintf(prompt, "- Folder: %s\n", photo.Folder)
 	}
 	message, err := c.messages.messageOf(ctx, photo)
 	if err != nil {
-		return q, err
+		return err
 	}
 	if message.sender != "" {
-		fmt.Fprintf(&prompt, "- Sent by %s\n", message.sender)
+		fmt.Fprintf(prompt, "- Sent by %s\n", message.sender)
 	}
 	if message.caption != "" {
-		fmt.Fprintf(&prompt, "- Caption: %q\n", oneLine(message.caption, 300))
+		fmt.Fprintf(prompt, "- Caption: %q\n", oneLine(message.caption, 300))
 	}
 	if len(message.around) > 0 {
-		fmt.Fprintf(&prompt, "- Messages around it: %s\n", strings.Join(message.around, " | "))
+		fmt.Fprintf(prompt, "- Messages around it: %s\n", strings.Join(message.around, " | "))
 	}
 	if description := describedFor(photo.Description, hide.personID); description != "" {
-		fmt.Fprintf(&prompt, "- An earlier description, whose names can be wrong: %s\n", oneLine(description, 600))
+		fmt.Fprintf(prompt, "- An earlier description, whose names can be wrong: %s\n", oneLine(description, 600))
 	}
-	present := c.occasions.People(photoID)
+	present := c.occasions.People(photo.ID)
 	there := make([]string, 0, len(present))
 	for personID := range present {
 		there = append(there, personID)
@@ -337,36 +391,23 @@ func (c *photoChecker) question(ctx context.Context, photoID string, candidates 
 		}
 		return there[i] < there[j]
 	})
-	for index, personID := range there[:min(len(there), 12)] {
+	named := []string{}
+	for _, personID := range there[:min(len(there), 12)] {
 		known, err := c.personByID(ctx, personID)
 		if err != nil {
-			return q, err
+			return err
 		}
-		if index == 0 {
-			prompt.WriteString("- Confirmed on other photos taken within six hours: ")
-		} else {
-			prompt.WriteString(", ")
-		}
-		fmt.Fprintf(&prompt, "%s (%s)", known.DisplayName, countOf(present[personID], "photo"))
+		named = append(named, fmt.Sprintf("%s (%s)", known.DisplayName, countOf(present[personID], "photo")))
 	}
-	if len(there) > 0 {
-		prompt.WriteString("\n")
+	if len(named) > 0 {
+		fmt.Fprintf(prompt, "- Confirmed on other photos taken within six hours: %s\n", strings.Join(named, ", "))
 	}
-
-	prompt.WriteString("\nCandidates:\n")
-	for _, candidate := range candidates {
-		if err := c.describeCandidate(ctx, &prompt, photo, candidate, q.numbered, hide, add, func() int { return len(q.images) }); err != nil {
-			return q, err
-		}
-	}
-	prompt.WriteString("\nWhich of these candidates are in the photo, and which box is each?")
-	q.prompt = prompt.String()
-	return q, nil
+	return nil
 }
 
 // describeCandidate writes one candidate's line and adds the picture of them.
 func (c *photoChecker) describeCandidate(ctx context.Context, prompt *strings.Builder, photo photos.Photo, candidate photos.PhotoPerson,
-	numbered []numberedFace, hide hidden, add func(image.Image) error, imageCount func() int) error {
+	q *photoQuestion, hide hidden) error {
 	known, err := c.personByID(ctx, candidate.PersonID)
 	if err != nil {
 		return err
@@ -382,7 +423,7 @@ func (c *photoChecker) describeCandidate(ctx context.Context, prompt *strings.Bu
 		fmt.Fprintf(prompt, "; how the owner knows them: %s", oneLine(known.HowMet, 160))
 	}
 	proposedFor := ""
-	for _, each := range numbered {
+	for _, each := range q.numbered {
 		if each.face.ID == candidate.FaceID {
 			proposedFor = fmt.Sprintf("; proposed for box %d", each.number)
 		}
@@ -401,7 +442,7 @@ func (c *photoChecker) describeCandidate(ctx context.Context, prompt *strings.Bu
 			tiles = append(tiles, tile{figure, "same day"})
 		}
 	}
-	for _, faceID := range c.knownFaces(photo, candidate, hide) {
+	for _, faceID := range c.knownFaces(photo, candidate) {
 		face, err := c.cutOf(ctx, faceID, faceCut)
 		if err != nil {
 			return err
@@ -411,10 +452,10 @@ func (c *photoChecker) describeCandidate(ctx context.Context, prompt *strings.Bu
 		}
 	}
 	if len(tiles) > 0 {
-		if err := add(sheet(tiles, faceTileHeight)); err != nil {
+		if err := q.addImage(sheet(tiles, faceTileHeight)); err != nil {
 			return err
 		}
-		fmt.Fprintf(prompt, " Image %d shows them.", imageCount())
+		fmt.Fprintf(prompt, " Image %d shows them.", len(q.images))
 	}
 	prompt.WriteString("\n")
 	return nil
@@ -443,15 +484,12 @@ func (c *photoChecker) sameDayFaces(photoID, personID string) []string {
 	return faces[:min(len(faces), sameDayFigures)]
 }
 
-func (c *photoChecker) widthOf(faceID string) float64 {
-	box := c.faces[faceID].Box
-	return box.Right - box.Left
-}
+func (c *photoChecker) widthOf(faceID string) float64 { return widthOfFace(c.faces[faceID]) }
 
 // knownFaces picks confirmed faces of a candidate from other photos: the two
 // most like the face in question, so the model sees them at that age and
 // angle, and then clear ones closest in time.
-func (c *photoChecker) knownFaces(photo photos.Photo, candidate photos.PhotoPerson, hide hidden) []string {
+func (c *photoChecker) knownFaces(photo photos.Photo, candidate photos.PhotoPerson) []string {
 	var clear, all []string
 	for _, faceID := range c.confirmedFaces[candidate.PersonID] {
 		face := c.faces[faceID]
@@ -657,19 +695,35 @@ func checkPhotos(ctx context.Context, web photocontext.Client, config matcherCon
 	if options.EvaluateModelCheck {
 		return checker.evaluate(ctx, options)
 	}
-	type work struct {
-		photoID    string
-		candidates []photos.PhotoPerson
-	}
-	queue, waiting := []work{}, 0
-	for photoID := range checker.linksOfPhoto {
-		if slices.Contains(checker.photos[photoID].Tags, privateDocumentTag) {
+	queue, waiting := checker.photosToAskAbout(options.AskAgain)
+	left := max(0, len(queue)-options.ModelCheck)
+	queue = queue[:len(queue)-left]
+	run := &photoCheckRun{photoChecker: checker, sureEnough: options.SureEnough, dryRun: options.DryRun, outcome: map[string]int{}}
+	err = inParallel(ctx, len(queue), options.ModelCheckParallel, checker.web.Diagnostics, func(ctx context.Context, index int) error {
+		return run.check(ctx, queue[index])
+	})
+	fmt.Fprintf(checker.output, "photo check: asked about %d photos; confirmed %d people, rejected %d, left %d suggested and %d rejected as they were; %d wait for a first confirmed face; %d photos left for another run\n",
+		run.outcome["photos"], run.outcome[photos.PhotoPersonConfirmed], run.outcome[photos.PhotoPersonRejected], run.outcome["left suggested"], run.outcome["left rejected"], waiting, left)
+	return err
+}
+
+// photoToAsk is a photo with the links the check may ask about.
+type photoToAsk struct {
+	photoID    string
+	candidates []photos.PhotoPerson
+}
+
+// photosToAskAbout answers the photos holding undecided people, the surest
+// suggestions first, and how many links wait for a first confirmed face.
+func (c *photoChecker) photosToAskAbout(askAgain bool) (queue []photoToAsk, waiting int) {
+	for photoID := range c.linksOfPhoto {
+		if slices.Contains(c.photos[photoID].Tags, privateDocumentTag) {
 			continue
 		}
-		undecided, waits := checker.undecidedOn(photoID, options.AskAgain)
+		undecided, waits := c.undecidedOn(photoID, askAgain)
 		waiting += waits
 		if len(undecided) > 0 {
-			queue = append(queue, work{photoID, undecided})
+			queue = append(queue, photoToAsk{photoID, undecided})
 		}
 	}
 	sort.Slice(queue, func(i, j int) bool {
@@ -678,62 +732,70 @@ func checkPhotos(ctx context.Context, web photocontext.Client, config matcherCon
 		}
 		return queue[i].photoID < queue[j].photoID
 	})
-	left := max(0, len(queue)-options.ModelCheck)
-	queue = queue[:len(queue)-left]
-	outcome := map[string]int{}
-	var tally sync.Mutex
-	count := func(what string) {
-		tally.Lock()
-		outcome[what]++
-		tally.Unlock()
+	return queue, waiting
+}
+
+// photoCheckRun is one pass of the check, several photos at a time.
+type photoCheckRun struct {
+	*photoChecker
+	sureEnough float64
+	dryRun     bool
+
+	tally   sync.Mutex
+	outcome map[string]int
+}
+
+func (run *photoCheckRun) count(what string) {
+	run.tally.Lock()
+	defer run.tally.Unlock()
+	run.outcome[what]++
+}
+
+// check asks about one photo and writes what the answer settles.
+func (run *photoCheckRun) check(ctx context.Context, each photoToAsk) error {
+	q, err := run.question(ctx, each.photoID, each.candidates, hidden{})
+	if err != nil {
+		return fmt.Errorf("%s: %w", each.photoID, err)
 	}
-	err = inParallel(ctx, len(queue), options.ModelCheckParallel, checker.web.Diagnostics, func(ctx context.Context, index int) error {
-		each := queue[index]
-		q, err := checker.question(ctx, each.photoID, each.candidates, hidden{})
-		if err != nil {
-			return fmt.Errorf("%s: %w", each.photoID, err)
+	answers, model, err := run.ask(ctx, q)
+	if err != nil {
+		return modelCallError{fmt.Errorf("%s: %w", each.photoID, err)}
+	}
+	run.count("photos")
+	for _, link := range each.candidates {
+		answer, given := answers[link.PersonID]
+		if !given {
+			answer = photoAnswer{InPhoto: "cannot_tell", Reason: "the model left them out of its answer."}
 		}
-		answers, model, err := checker.ask(ctx, q)
-		if err != nil {
-			return modelCallError{fmt.Errorf("%s: %w", each.photoID, err)}
+		if err := run.write(ctx, q, link, answer, model); err != nil {
+			return err
 		}
-		count("photos")
-		for _, link := range each.candidates {
-			answer, given := answers[link.PersonID]
-			if !given {
-				answer = photoAnswer{InPhoto: "cannot_tell", Reason: "the model left them out of its answer."}
-			}
-			status, faceID, held := checker.settle(q, link, answer, options.SureEnough)
-			evidence := evidenceWith(link.Evidence, model, answer, held)
-			change := photos.PhotoPersonDecision{Evidence: &evidence}
-			what := "left " + link.Status
-			if status != "" && status != link.Status {
-				decidedBy := fmt.Sprintf("%s: %s looked at the whole photo", photoCheckerName, model)
-				change.Status, change.DecidedBy, change.FaceID, what = &status, &decidedBy, &faceID, status
-			}
-			count(what)
-			if options.DryRun {
-				fmt.Fprintf(checker.output, "%s %s %s: %s; %s at %.2f (%s)\n", link.ID, link.PhotoID, link.PersonID, what, answer.InPhoto, answer.Confidence, answer.Reason)
-				continue
-			}
-			if status == photos.PhotoPersonConfirmed && faceID != "" && faceID != link.FaceID && link.Status == photos.PhotoPersonSuggested {
-				// The model found them in another box. A proposal, unlike a
-				// PATCH, is refused for a face they were rejected on.
-				if err := checker.proposeOnAnotherFace(ctx, link, photos.PhotoPersonProposal{PhotoID: link.PhotoID, PersonID: link.PersonID, FaceID: faceID,
-					Status: status, Confidence: answer.Confidence, Evidence: evidence, ProposedBy: link.ProposedBy, DecidedBy: *change.DecidedBy}); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := patchLink(ctx, checker.web, checker.storeURL, link.ID, change); err != nil {
-				return err
-			}
-		}
+	}
+	return nil
+}
+
+// write puts the answer about one candidate on their link.
+func (run *photoCheckRun) write(ctx context.Context, q photoQuestion, link photos.PhotoPerson, answer photoAnswer, model string) error {
+	status, faceID, held := run.settle(q, link, answer, run.sureEnough)
+	evidence := evidenceWith(link.Evidence, model, answer, held)
+	change := photos.PhotoPersonDecision{Evidence: &evidence}
+	decidedBy := fmt.Sprintf("%s: %s looked at the whole photo", photoCheckerName, model)
+	what := "left " + link.Status
+	if status != "" && status != link.Status {
+		change.Status, change.DecidedBy, change.FaceID, what = &status, &decidedBy, &faceID, status
+	}
+	run.count(what)
+	if run.dryRun {
+		fmt.Fprintf(run.output, "%s %s %s: %s; %s at %.2f (%s)\n", link.ID, link.PhotoID, link.PersonID, what, answer.InPhoto, answer.Confidence, answer.Reason)
 		return nil
-	})
-	fmt.Fprintf(checker.output, "photo check: asked about %d photos; confirmed %d people, rejected %d, left %d suggested and %d rejected as they were; %d wait for a first confirmed face; %d photos left for another run\n",
-		outcome["photos"], outcome[photos.PhotoPersonConfirmed], outcome[photos.PhotoPersonRejected], outcome["left suggested"], outcome["left rejected"], waiting, left)
-	return err
+	}
+	if status == photos.PhotoPersonConfirmed && faceID != "" && faceID != link.FaceID && link.Status == photos.PhotoPersonSuggested {
+		// The model found them in another box. A proposal, unlike a PATCH, is
+		// refused for a face they were rejected on.
+		return run.proposeOnAnotherFace(ctx, link, photos.PhotoPersonProposal{PhotoID: link.PhotoID, PersonID: link.PersonID, FaceID: faceID,
+			Status: status, Confidence: answer.Confidence, Evidence: evidence, ProposedBy: link.ProposedBy, DecidedBy: decidedBy})
+	}
+	return patchLink(ctx, run.web, run.storeURL, link.ID, change)
 }
 
 // proposeOnAnotherFace confirms a suggested link on another face than the one
@@ -918,8 +980,8 @@ func patchLink(ctx context.Context, web photocontext.Client, storeURL, id string
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		answer, _ := io.ReadAll(response.Body)
-		return fmt.Errorf("PATCH /photo-people/%s: %d %s", id, response.StatusCode, bytes.TrimSpace(answer))
+		answer, err := io.ReadAll(response.Body)
+		return errors.Join(fmt.Errorf("PATCH /photo-people/%s: %d %s", id, response.StatusCode, bytes.TrimSpace(answer)), err)
 	}
 	return nil
 }

@@ -39,6 +39,9 @@ func TestAPersonIsThereWhenConfirmedOnAnotherPhotoOfTheSameHours(t *testing.T) {
 	if index.Photos("photo_000003", "person_000001") != 1 {
 		t.Error("a photo counted its own confirmed link as another photo of the occasion")
 	}
+	if !index.Same("photo_000001", "photo_000003") || index.Same("photo_000001", "photo_000004") || index.Same("photo_000001", "photo_000005") {
+		t.Error("only photos taken within the window, with times worth trusting, share an occasion")
+	}
 	if len(index.People("photo_000005")) != 0 {
 		t.Error("a photo dated by its file's modification time was placed on an occasion")
 	}

@@ -63,6 +63,14 @@ func New(storedPhotos []photos.Photo, links []photos.PhotoPerson) *Index {
 	return index
 }
 
+// Same says whether two photos were taken on one occasion. A photo with no
+// time worth trusting shares an occasion with none.
+func (index *Index) Same(photoID, otherPhotoID string) bool {
+	takenAt, trusted := index.takenAt[photoID]
+	other, otherTrusted := index.takenAt[otherPhotoID]
+	return trusted && otherTrusted && distance(takenAt, other) <= int64(Window/time.Second)
+}
+
 // around is a person's appearances within Window of a photo, the photo itself
 // left out.
 func (index *Index) around(photoID, personID string) []appearance {

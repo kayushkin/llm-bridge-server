@@ -64,11 +64,11 @@ func (c *photoChecker) knownCases() map[string][]knownCase {
 			switch link.Status {
 			case photos.PhotoPersonConfirmed:
 				if likeness < hardestLikeness {
-					shown.kind, shown.inIt = "confirmed by a person", true
+					shown.kind, shown.inIt = caseConfirmed, true
 					add(shown)
 				}
 			case photos.PhotoPersonRejected:
-				shown.kind = "rejected by a person"
+				shown.kind = caseRejected
 				add(shown)
 			}
 		}
@@ -87,7 +87,7 @@ func (c *photoChecker) knownCases() map[string][]knownCase {
 		if len(scores) == 0 || scores[0].Similarity < 0.25 || linked[face.PhotoID+"|"+scores[0].PersonID] || scores[0].References < 4 {
 			continue
 		}
-		add(knownCase{kind: "a stranger's nearest look-alike", weight: scores[0].Similarity,
+		add(knownCase{kind: caseStranger, weight: scores[0].Similarity,
 			link: photos.PhotoPerson{ID: "stranger " + faceID, PhotoID: face.PhotoID, PersonID: scores[0].PersonID, FaceID: faceID, Status: photos.PhotoPersonSuggested},
 			hide: hidden{linkID: "stranger " + faceID, strangerID: faceID, personID: scores[0].PersonID}})
 	}
@@ -106,87 +106,111 @@ func (c *photoChecker) knownCases() map[string][]knownCase {
 // decision hidden, and reports how often it is right at each confidence. It
 // writes nothing.
 func (c *photoChecker) evaluate(ctx context.Context, options MatchPeopleOptions) error {
-	kinds := []string{"confirmed by a person", "rejected by a person", "a stranger's nearest look-alike"}
+	chosen := c.casesToAsk(options.ModelCheck)
+	var mutex sync.Mutex
+	all := []judgedCase{}
+	err := inParallel(ctx, len(chosen), options.ModelCheckParallel, c.web.Diagnostics, func(ctx context.Context, index int) error {
+		judged, err := c.judge(ctx, chosen[index])
+		if err != nil {
+			return err
+		}
+		mutex.Lock()
+		defer mutex.Unlock()
+		all = append(all, judged)
+		return nil
+	})
+	c.report(all)
+	return err
+}
+
+const (
+	caseConfirmed = "confirmed by a person"
+	caseRejected  = "rejected by a person"
+	caseStranger  = "a stranger's nearest look-alike"
+)
+
+var caseKinds = []string{caseConfirmed, caseRejected, caseStranger}
+
+// casesToAsk picks count cases: half with the answer yes, and a quarter of
+// each kind with the answer no.
+func (c *photoChecker) casesToAsk(count int) []knownCase {
 	byKind := c.knownCases()
+	share := map[string]int{caseConfirmed: count / 2, caseRejected: count / 4, caseStranger: count / 4}
 	chosen := []knownCase{}
-	for index, kind := range kinds {
-		// Half the questions have the answer yes, and a quarter each no.
-		share := options.ModelCheck / 2
-		if index > 0 {
-			share = options.ModelCheck / 4
-		}
+	for _, kind := range caseKinds {
 		picked := byKind[kind]
-		if kind == "a stranger's nearest look-alike" {
+		if kind == caseStranger {
 			// The closest look-alikes are the ones a matcher proposes.
-			picked = picked[:min(len(picked), 4*share)]
+			picked = picked[:min(len(picked), 4*share[kind])]
 		}
-		picked = spread(picked, share)
+		picked = spread(picked, share[kind])
 		fmt.Fprintf(c.output, "%s: %d of %d\n", kind, len(picked), len(byKind[kind]))
 		chosen = append(chosen, picked...)
 	}
-	type judged struct {
-		knownCase
-		answer photoAnswer
-		held   string
+	return chosen
+}
+
+// judgedCase is a known case with the model's answer.
+type judgedCase struct {
+	knownCase
+	answer photoAnswer
+	// held says why the answer would not be written as a confirmation.
+	held string
+}
+
+const inPhotoAsAnotherFace = "yes, as another face"
+
+// judge asks about one case and prints the answer when it is wrong.
+func (c *photoChecker) judge(ctx context.Context, each knownCase) (judgedCase, error) {
+	q, err := c.question(ctx, each.link.PhotoID, []photos.PhotoPerson{each.link}, each.hide)
+	if err != nil {
+		return judgedCase{}, fmt.Errorf("%s: %w", each.link.PhotoID, err)
 	}
-	var mutex sync.Mutex
-	all := []judged{}
-	err := inParallel(ctx, len(chosen), options.ModelCheckParallel, c.web.Diagnostics, func(ctx context.Context, index int) error {
-		each := chosen[index]
-		q, err := c.question(ctx, each.link.PhotoID, []photos.PhotoPerson{each.link}, each.hide)
-		if err != nil {
-			return fmt.Errorf("%s: %w", each.link.PhotoID, err)
-		}
-		answers, _, err := c.ask(ctx, q)
-		if err != nil {
-			return modelCallError{fmt.Errorf("%s: %w", each.link.PhotoID, err)}
-		}
-		answer := answers[each.link.PersonID]
-		// Whether the confirmation would stand up to the other checks, told
-		// apart from the model's own answer.
-		held := ""
-		if answer.InPhoto == "yes" && c.closenessOfBox(q, answer.Face, each.link.PersonID) < contradictingSimilarity {
-			held = "held back: unlike"
-		}
-		// A rejection says which face is not them; finding them in another box
-		// does not contradict it.
-		if !each.inIt && answer.InPhoto == "yes" && boxOf(q, each.link.FaceID) != answer.Face {
-			answer.InPhoto = "yes, as another face"
-		}
-		if right := map[bool]string{true: "yes", false: "no"}[each.inIt]; answer.InPhoto != right {
-			fmt.Fprintf(c.output, "%s, %s on %s (%s, likeness %.2f): said %s at %.2f %s %s\n", each.kind, each.link.PersonID, each.link.PhotoID, each.link.FaceID, each.weight,
-				answer.InPhoto, answer.Confidence, held, answer.Reason)
-		}
-		mutex.Lock()
-		all = append(all, judged{each, answer, held})
-		mutex.Unlock()
-		return nil
-	})
+	answers, _, err := c.ask(ctx, q)
+	if err != nil {
+		return judgedCase{}, modelCallError{fmt.Errorf("%s: %w", each.link.PhotoID, err)}
+	}
+	judged := judgedCase{knownCase: each, answer: answers[each.link.PersonID]}
+	saidYes := judged.answer.InPhoto == "yes"
+	if saidYes && c.closenessOfBox(q, judged.answer.Face, each.link.PersonID) < contradictingSimilarity {
+		judged.held = "held back: unlike"
+	}
+	// A rejection says which face is not them; finding them in another box
+	// does not contradict it.
+	if !each.inIt && saidYes && boxOf(q, each.link.FaceID) != judged.answer.Face {
+		judged.answer.InPhoto = inPhotoAsAnotherFace
+	}
+	right := "no"
+	if each.inIt {
+		right = "yes"
+	}
+	if judged.answer.InPhoto != right {
+		fmt.Fprintf(c.output, "%s, %s on %s (%s, likeness %.2f): said %s at %.2f %s %s\n", each.kind, each.link.PersonID, each.link.PhotoID, each.link.FaceID, each.weight,
+			judged.answer.InPhoto, judged.answer.Confidence, judged.held, judged.answer.Reason)
+	}
+	return judged, nil
+}
+
+// report prints, for each bar of confidence, how many of each kind of case
+// the model answered yes and no.
+func (c *photoChecker) report(all []judgedCase) {
 	for _, sure := range []float64{0, 0.7, 0.8, 0.85, 0.9, 0.95} {
 		fmt.Fprintf(c.output, "at %.2f or surer:", sure)
-		for _, kind := range kinds {
-			total, yes, elsewhere, no := 0, 0, 0, 0
+		for _, kind := range caseKinds {
+			total, said := 0, map[string]int{}
 			for _, each := range all {
 				if each.kind != kind {
 					continue
 				}
 				total++
 				if each.answer.Confidence >= sure && each.held == "" {
-					switch each.answer.InPhoto {
-					case "yes":
-						yes++
-					case "yes, as another face":
-						elsewhere++
-					case "no":
-						no++
-					}
+					said[each.answer.InPhoto]++
 				}
 			}
-			fmt.Fprintf(c.output, " | %s: %d yes, %d as another face, %d no of %d", kind, yes, elsewhere, no, total)
+			fmt.Fprintf(c.output, " | %s: %d yes, %d as another face, %d no of %d", kind, said["yes"], said[inPhotoAsAnotherFace], said["no"], total)
 		}
 		fmt.Fprintln(c.output)
 	}
-	return err
 }
 
 // boxOf is the number of the box around a face, -1 when it has none.

@@ -1,7 +1,9 @@
 package peoplematching
 
 import (
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -87,5 +89,26 @@ func TestSeedFacesPicksThePersonOnEachPhoto(t *testing.T) {
 	}
 	if len(ids) != 3 || ids[0] != "face_1" || ids[1] != "face_4" || ids[2] != "face_5" {
 		t.Errorf("seeds = %v, want face_1, face_4, face_5", ids)
+	}
+}
+
+func TestACoveredFaceDoesNotShowItsOwner(t *testing.T) {
+	// Twelve ordinary faces on twelve days, and a helmet worn on one day.
+	faces := []Face{}
+	for day := range 12 {
+		faces = append(faces, unit(fmt.Sprintf("face_%d", day), fmt.Sprintf("photo_%d", day), float64(day)))
+	}
+	helmets := []Face{unit("helmet_1", "ride_1", 95), unit("helmet_2", "ride_2", 95), unit("helmet_3", "ride_3", 96), unit("helmet_4", "ride_4", 96)}
+	sameOccasion := func(photoID, otherPhotoID string) bool {
+		return strings.HasPrefix(photoID, "ride_") && strings.HasPrefix(otherPhotoID, "ride_")
+	}
+	kept := FacesThatShowTheirOwner(append(append([]Face{}, faces...), helmets...), sameOccasion)
+	if len(kept) != len(faces) {
+		t.Errorf("kept %d faces, want the %d ordinary ones: helmets of one day vouch only for each other", len(kept), len(faces))
+	}
+	// With nine other faces there is too little to judge the helmets by.
+	few := append(append([]Face{}, faces[:9]...), helmets...)
+	if kept := FacesThatShowTheirOwner(few, sameOccasion); len(kept) != len(few) {
+		t.Errorf("kept %d of %d faces of someone with few faces, want them all", len(kept), len(few))
 	}
 }
