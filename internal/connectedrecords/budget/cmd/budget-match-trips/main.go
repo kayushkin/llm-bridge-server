@@ -30,7 +30,7 @@ func settingDefinitions() []servicesettings.Definition {
 		{Key: "timezone", EnvironmentVariable: "BUDGET_TRIPS_TIMEZONE", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString, Required: true,
 			Description: "The operator's time zone (an IANA name); a journey's start and end times become the local days the bank dates charges by."},
 		{Key: "home_markers", EnvironmentVariable: "BUDGET_TRIPS_HOME_MARKERS", Kind: msg.ServiceSettingKindBehavior, ValueType: msg.ServiceSettingValueTypeString, Required: true,
-			Description: "Comma-separated text that marks a charge as made at home (a city and state as the bank prints them); such charges are never suggested for a trip."},
+			Description: "Comma-separated text that marks a charge as made at home (a city and state as the bank prints them); such charges are never suggested for a trip. A marker matches anywhere in the text and cannot hold a comma: write \"CITY\", not \"CITY, ST\"."},
 	}...)
 }
 
