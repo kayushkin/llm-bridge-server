@@ -62,11 +62,15 @@ export interface WireEventData {
     };
   };
   thinking?: { text?: string; subtype?: string };
-  tool_call?: { tool_id?: string; name?: string; input?: unknown };
+  /** On a stream of previews (`payload=preview`) a long input or output is shortened as
+   *  a page's is: `*_truncated` says so and `*_bytes` is the size of the whole. */
+  tool_call?: { tool_id?: string; name?: string; input?: unknown; input_truncated?: boolean; input_bytes?: number };
   tool_result?: {
     tool_id?: string;
     name?: string;
     output?: unknown;
+    output_truncated?: boolean;
+    output_bytes?: number;
     is_error?: boolean;
     /** The result's non-text blocks — `ToolResultEvent.Content`, canonical content
      *  blocks. Only images are read. */

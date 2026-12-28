@@ -4,7 +4,7 @@ import { DEFAULT_LIST_CACHE_LIMIT, enforceCacheBound } from '../cache/evict.js';
 import type { ChatStoreApi } from '../store/ChatStore.js';
 import type { Validator } from '../net/types.js';
 import type { WireEvent } from '../net/wireEvents.js';
-import { connectListSSE, connectSessionSSE } from './sse.js';
+import { connectListSSE, connectSessionSSE, type StreamPayload } from './sse.js';
 import { clearOpenSignalsCache } from '../react/signals.js';
 import { announceSignalsChanged } from '../store/signalResolve.js';
 import { changesWhatTheSessionRunsOn } from '../store/sessionHandoff.js';
@@ -56,6 +56,7 @@ export class SyncEngine {
   private listAbort: AbortController | null = null;
   private activeAbort: AbortController | null = null;
   private activeStreamId: string | null = null;
+  private activeStreamPayload: StreamPayload = 'preview';
   private validatorRefresh: { controller: AbortController; done: Promise<void> } | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   /** Whether the list stream has ever said hello. Distinguishes the first connect
@@ -101,6 +102,11 @@ export class SyncEngine {
         lastActive = state.activeId;
         this.attachActive(lastActive);
         void this.revalidateActive(lastActive);
+      } else if (lastActive && this.streamPayloadFor(lastActive) !== this.activeStreamPayload) {
+        // The Raw view was opened on the chat being streamed: its new rows need `raw`.
+        // Events already queued are applied first, and the new stream resumes after them.
+        this.detachActive();
+        this.attachActive(lastActive);
       }
     });
 
@@ -245,14 +251,27 @@ export class SyncEngine {
   private attachActive(sessionId: string | null): void {
     if (this.activeStreamId === sessionId) return;
     this.cancelValidatorRefresh();
-    this.activeAbort?.abort();
-    this.activeAbort = null;
+    this.detachActive();
     this.activeStreamId = sessionId;
     if (!sessionId) return;
-    void this.runActiveStream(sessionId);
+    this.activeStreamPayload = this.streamPayloadFor(sessionId);
+    void this.runActiveStream(sessionId, this.activeStreamPayload);
   }
 
-  private async runActiveStream(sessionId: string): Promise<void> {
+  /** End the active chat's stream, keeping its resume cursor. */
+  private detachActive(): void {
+    this.activeAbort?.abort();
+    this.activeAbort = null;
+    this.activeStreamId = null;
+  }
+
+  /** The Raw view draws each event as it was stored; every other view draws what a page
+   *  carries. */
+  private streamPayloadFor(sessionId: string): StreamPayload {
+    return this.store.getState().rawTurnsLoaded.has(sessionId) ? 'full' : 'preview';
+  }
+
+  private async runActiveStream(sessionId: string, payload: StreamPayload): Promise<void> {
     let delay = 1000;
     const abort = new AbortController();
     this.activeAbort = abort;
@@ -264,11 +283,12 @@ export class SyncEngine {
           this.api.fetchFor(),
           this.api.basePath,
           sessionId,
+          payload,
           lastEventId,
           abort.signal,
         );
         for await (const ev of stream) {
-          if (!this.running || this.activeStreamId !== sessionId) return;
+          if (!this.running || this.activeStreamId !== sessionId || abort.signal.aborted) return;
           delay = 1000;
           // The resume cursor is the STREAM's own id line (llm-bridge-server's
           // row ids) — the only space the server's Last-Event-ID understands.
@@ -282,7 +302,7 @@ export class SyncEngine {
       } catch {
         if (abort.signal.aborted || this.activeStreamId !== sessionId) return;
       }
-      if (!this.running || this.activeStreamId !== sessionId) return;
+      if (!this.running || this.activeStreamId !== sessionId || abort.signal.aborted) return;
       await sleep(delay);
       delay = Math.min(delay * 2, 30000);
     }

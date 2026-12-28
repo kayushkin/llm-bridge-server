@@ -3,6 +3,7 @@ import type { SessionCache } from '../cache/SessionCache.js';
 import { enforceCacheBound } from '../cache/evict.js';
 import type { ChatStoreApi, FilterState } from '../store/ChatStore.js';
 import type { SessionSummaryFilterAxes } from '../net/types.js';
+import { olderPageCursor } from '../reduce/TurnReducer.js';
 
 /** Narrow a `FilterState` to the six axes the summary endpoint understands.
  *
@@ -190,13 +191,14 @@ export class Prefetcher {
     const bundleP = this.api
       .getRecentBundle({ n: this.recentN, turns: this.turnsPerBundle })
       .then((bundle) => {
-        for (const id of Object.keys(bundle)) {
-          const entry = bundle[id];
-          if (!entry) continue;
-          actions.upsertSession(entry.summary);
-          actions.setTurns(id, entry.model);
-          void this.cache.putSummary(entry.summary);
-          void this.cache.putTurns(entry.model);
+        const entries = Object.values(bundle);
+        // One store update for the rows: each one makes every open list sort again.
+        actions.mergeSessions(entries.map((entry) => entry.summary));
+        for (const { summary, model } of entries) {
+          void this.cache.putSummary(summary);
+          if (!model) continue; // too long to warm; opening the chat fetches its page
+          actions.setTurns(summary.sessionId, model);
+          void this.cache.putTurns(model);
         }
         return bundle;
       })
@@ -316,7 +318,30 @@ export class Prefetcher {
     }
   }
 
-  /** Hover/idle hint: warm a cold session so the next click is a Map read.
+  private readonly olderTurnsInFlight = new Set<string>();
+
+  /** Fetch the page of turns older than the ones held for a chat and put it in front of
+   *  them. Safe to call on every scroll event: it does nothing while a page for that chat
+   *  is on its way, or when nothing older is known to exist. A failure is reported and
+   *  leaves `more` as it was, so the next call tries again. */
+  async loadOlderTurns(sessionId: string): Promise<void> {
+    const model = this.store.getState().turnsBySession.get(sessionId);
+    if (!model?.more || this.olderTurnsInFlight.has(sessionId)) return;
+    const before = olderPageCursor(model);
+    if (before === null) return;
+    this.olderTurnsInFlight.add(sessionId);
+    try {
+      const page = await this.api.getMessages(sessionId, { limit: this.turnsPerBundle, before });
+      this.store.getState().actions.prependOlder(sessionId, page.model);
+    } catch (err) {
+      console.error('chat-core: older turns page failed', err);
+    } finally {
+      this.olderTurnsInFlight.delete(sessionId);
+    }
+  }
+
+  /** Fetch a cold session's page into the store and the cache: on a hover, so the next
+   *  click is a Map read, and on the click itself.
    *  No-op if already warm or a fetch is already in flight. */
   prefetch(sessionId: string): void {
     if (!sessionId) return;

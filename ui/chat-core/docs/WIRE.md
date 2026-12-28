@@ -42,9 +42,11 @@ repeated singular parameter). Same `SummaryResponse`, same server-side response 
 present-but-empty id lists are a 400 exactly as on the GET, and unknown fields are a 400
 (strict decoder). No conditional-GET ride on this encoding — the one thing given up.
 
-### `GET /sessions/recent-bundle?n=20&turns=30`
+### `GET /sessions/recent-bundle?n=20&turns=30&entries=200`
 The N most-recent sessions, each with summary + last `turns` turns materialized, in ONE
-response. → `RecentBundleResponse` `{ [sessionId]: { summary, model } }`.
+response. → `RecentBundleResponse` `{ [sessionId]: { summary, model } }`. `entries` bounds each
+model as it bounds a page (below); `model` is null for a session whose newest prompt alone is
+longer, and its page is fetched when it is opened.
 Server-assembled and response-cached (keyed by the max updatedAt across the N), invalidated
 by the store mutation Notifier.
 
@@ -57,10 +59,13 @@ HTTP/2 connection-kill cliff (~11.5 KB of URL). `GET /sessions/validators?ids=a,
 still exists and answers identically; the client no longer sends it. Absent/empty ids
 → `{}` on both encodings (never a 400 — an empty check has an obviously right answer).
 
-### `GET /sessions/{id}/messages?limit=30&before=<eventId>`
+### `GET /sessions/{id}/messages?limit=30&entries=400&before=<eventId>`
 Materialized tail (or a page older than `before`). → `MessagesResponse { model }`.
 `model.more=true` if older turns remain. Never unbounded — default returns the last `limit`
-turns only.
+turns only. `entries` ends the page sooner, at the last whole turn that fits in so many
+entries; the newest turn always comes whole. `model.precedingEntryEventId` is the newest entry
+before the page: held history that stops short of it has turns missing in between, and
+`mergeMaterializedPage` drops it (scrolling up loads it again).
 
 ### `GET /sessions/search?q=<text>`
 Full-text content search across session transcripts. → `SearchResponse`
@@ -352,11 +357,15 @@ one transcript read left beside a status line is the harness's in-progress todo
 
 ## SSE
 - `GET /session-events` — one global stream of list deltas (`hello`/`upsert`/`delete`/`signal`).
+  An upsert's session carries no `info`; `GET /sessions/{id}` and the chat's own stream do.
   The client sends `Last-Event-ID` on a reconnect. The `hello` answers with `resume`:
   `replayed` (the missed frames follow), `gap` (more were missed than the server's 512-frame
   buffer holds) or `none`. On anything but `replayed` after a reconnect, the client re-reads
   every row it holds (`SyncEngine.refreshHeldSessions`) — a lost upsert is otherwise a session
   whose status stays wrong until its next change.
-- `GET /sessions/{id}/events` — per-session stream for the ACTIVE session only; resumes via
-  `Last-Event-ID`. Warm-but-inactive sessions are refreshed via validator sweeps, not live
+- `GET /sessions/{id}/events?payload=preview` — per-session stream for the ACTIVE session only; resumes via
+  `Last-Event-ID`. A preview has no `raw`, tool payloads shortened as a page's are
+  (`input_truncated`/`output_truncated`, whole at `GET /sessions/{id}/entries/{eventId}`), images
+  without their bytes, and no events a chat draws nothing for. The Raw view asks for `payload=full`,
+  every event as stored. Warm-but-inactive sessions are refreshed via validator sweeps, not live
   streams. Their STATUS needs neither: it rides the list stream.

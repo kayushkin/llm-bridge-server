@@ -64,9 +64,9 @@ function engine() {
   return { store, engine: new SyncEngine({ store, api, cache }) };
 }
 
-/** The `Last-Event-ID` the stream was opened with (4th argument). */
+/** The `Last-Event-ID` the stream was opened with (5th argument). */
 function resumePointSent(): unknown {
-  return connectSessionSSE.mock.calls.at(-1)?.[3];
+  return connectSessionSSE.mock.calls.at(-1)?.[4];
 }
 
 let running: { stop: () => void } | null = null;

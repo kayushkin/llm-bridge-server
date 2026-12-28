@@ -292,14 +292,14 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | Method | Route | What it does | Who may call |
 |---|---|---|---|
 | `GET` | `/effective-config` | Every setting a session would get, and which layer decides it, before it exists | operator |
-| `GET` | `/session-events` | SSE stream of changes to the session list | principal, own sessions only |
+| `GET` | `/session-events` | SSE stream of changes to the session list; a row comes without the session's `info` | principal, own sessions only |
 | `*` | `/session-log/` | log-store's own routes (`/session-log/api/v1/…`, `/session-log/health`), answered in this process, for callers written against the standalone service | operator |
 | `GET` | `/sessions` | List sessions | principal, own sessions only |
 | `POST` | `/sessions` | Create a session; `auto_start` starts it | principal, as itself |
 | `GET` | `/sessions/aggregates` | Totals across sessions, answered by log-store | operator |
 | `GET` | `/sessions/discover` | Import sessions the harness CLIs have on this host's disk | operator |
 | `GET` | `/sessions/principals` | Who the sessions you may see were started as, with names and counts | principal, own sessions only |
-| `GET` | `/sessions/recent-bundle` | Recent sessions, to warm the chat page | principal, own sessions only |
+| `GET` | `/sessions/recent-bundle` | Recent sessions, to warm the chat page: `n` of them, each with its last `turns` prompts, or as many as fit in `entries` entries | principal, own sessions only |
 | `GET` | `/sessions/search` | Full-text search, answered by log-store | operator |
 | `POST` | `/sessions/subagent-end-repairs` | One-time repair: write the end a subagent's parent reported onto a row left in error or idle; `{"write":false}` lists what it would change | operator |
 | `GET` | `/sessions/summary` | The chat sidebar's list, projected small | principal, own sessions only |
@@ -334,7 +334,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sessions/{id}/effective-config` | Every setting the session runs with, and which layer decided it | owner |
 | `GET` | `/sessions/{id}/entries/{eventId}` | One history entry with its tool input and output in full | owner |
 | `GET` | `/sessions/{id}/entries/{eventId}/images/{index}` | One image a tool result carries, relayed from log-store | owner |
-| `GET` | `/sessions/{id}/events` | SSE stream of `msg.Event`; replays the current turn and honors `Last-Event-ID` | owner |
+| `GET` | `/sessions/{id}/events` | SSE stream of `msg.Event`; replays the current turn and honors `Last-Event-ID`. `payload=preview` leaves out what a chat does not draw | owner |
 | `GET` | `/sessions/{id}/files` | Files shared into the session | owner |
 | `POST` | `/sessions/{id}/files` | Share a file into the session (its owner, or its own agent with LLM_BRIDGE_SESSION_POSTING_TOKEN) | owner, or the session's own agent |
 | `GET` | `/sessions/{id}/files-named-by-tools` | Files on disk that the session's tool calls and their output named | owner |
@@ -354,7 +354,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/sessions/{id}/mark-done` | Mark done, archive and dismiss open signals, or reopen | owner |
 | `GET` | `/sessions/{id}/message-queue` | Read the editable queue of follow-up messages | owner |
 | `POST` | `/sessions/{id}/message-queue` | Add, edit, reorder, remove, pause, resume or send a queued message | owner |
-| `GET` | `/sessions/{id}/messages` | History, projected by log-store for reading | owner |
+| `GET` | `/sessions/{id}/messages` | History, projected by log-store for reading: the last `limit` prompts, or as many as fit in `entries` entries | owner |
 | `GET` | `/sessions/{id}/messages/raw` | History with nothing left out, about ten times larger | owner |
 | `POST` | `/sessions/{id}/mode` | Switch between events mode and pty mode | owner |
 | `PUT` | `/sessions/{id}/permission-mode` | `ask`, `auto` or `bypass` for this session | operator |

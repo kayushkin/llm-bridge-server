@@ -59,10 +59,10 @@ function engineFor(cached: Validator | null) {
   return { store, engine, sid };
 }
 
-/** The 4th argument of the most recent `connectSessionSSE` call. */
+/** The 5th argument of the most recent `connectSessionSSE` call. */
 function lastEventIdArgument(): unknown {
   const call = connectSessionSSE.mock.calls.at(-1);
-  return call?.[3];
+  return call?.[4];
 }
 
 let running: { stop: () => void } | null = null;

@@ -210,17 +210,23 @@ function stampedAsPage(entry: Entry): Entry {
   return { ...entry, origin: 'page', ...(toolResultImages ? { toolResultImages } : {}) };
 }
 
-/** A live tool result's images, with their bytes. A block held by URL rather than
+/** A live tool result's images: with their bytes from a stream of whole events, and by
+ *  the event that holds them from a stream of previews. A block held by URL rather than
  *  base64 is not drawn: the browser would fetch a URL a tool chose, from the
  *  dashboard's origin. */
 function liveToolResultImages(
   content: NonNullable<WireEvent['data']['tool_result']>['content'],
+  eventId: number,
 ): ToolResultImage[] {
   const images: ToolResultImage[] = [];
   (content ?? []).forEach((block, index) => {
     const source = block.image_block?.source;
-    if (block.type !== 'image' || source?.kind !== 'base64' || !source.data) return;
-    images.push({ index, mediaType: source.media_type ?? '', base64Data: source.data });
+    if (block.type !== 'image' || source?.kind !== 'base64') return;
+    images.push({
+      index,
+      mediaType: source.media_type ?? '',
+      ...(source.data ? { base64Data: source.data } : { eventId }),
+    });
   });
   return images;
 }
@@ -245,10 +251,13 @@ function userPromptKey(turnId: string, text: string): string {
  *  the held object can be reused and row memos keep hitting. The compared scalars are
  *  sufficient: a materialized entry is a pure function of its stored event rows (same
  *  id + same eventId ⇒ same payload) plus the annotation passes, whose outputs are
- *  exactly the annotation fields compared here. Object-typed fields (raw, toolInput,
- *  toolResult, usage) derive from the same stored event and need no deep compare. */
+ *  exactly the annotation fields compared here. Object-typed fields (toolInput,
+ *  toolResult, usage) derive from the same stored event and need no deep compare. `raw`
+ *  is the exception: only the Raw view's page carries it, so an entry held without it is
+ *  not the same as that page's copy, and keeping it drew Raw rows with nothing in them. */
 function sameMaterializedEntry(held: Entry, incoming: Entry): boolean {
   return (
+    (held.raw !== undefined || incoming.raw === undefined) &&
     held.eventId === incoming.eventId &&
     held.kind === incoming.kind &&
     held.role === incoming.role &&
@@ -294,7 +303,8 @@ function sameMaterializedEntry(held: Entry, incoming: Entry): boolean {
  *  - an OPTIMISTIC user row is superseded when the page reports the real prompt
  *    (client request id, else normalized text);
  *  - a page entry (`origin: 'page'`) not in this page is
- *    off-window history and stays; one in the page takes the page's version,
+ *    off-window history and stays, unless turns between it and the page are missing
+ *    (`heldHistoryOlderThan`); one in the page takes the page's version,
  *    reusing the held object when the content is unchanged so memos keep hitting.
  *
  * ORDER never crosses the id spaces either: prior materialized-only turns, and
@@ -407,7 +417,7 @@ export function mergeMaterializedPage(
   };
 
   // --- Partition the held entries. ---
-  const keptHeldIds: string[] = [];
+  let keptHeldIds: string[] = [];
   const coveredFragments = new Set<string>();
   const liveHeldIds = new Set<string>(); // survivors that were live-folded (or optimistic)
   for (const id of Object.keys(prior.model.entries)) {
@@ -458,6 +468,12 @@ export function mergeMaterializedPage(
       keptHeldIds.push(id);
       liveHeldIds.add(id);
     }
+  }
+
+  const history = heldHistoryOlderThan(incoming, keptHeldIds.map((id) => prior.model.entries[id]!));
+  if (history.missesTurnsBeforePage) {
+    const dropped = new Set(history.entries.map((entry) => entry.id));
+    keptHeldIds = keptHeldIds.filter((id) => !dropped.has(id));
   }
 
   // --- Entries: the page's (identity-reusing), plus the kept. ---
@@ -519,7 +535,11 @@ export function mergeMaterializedPage(
     prior.model.sourceGroups || incoming.sourceGroups
       ? { ...(prior.model.sourceGroups ?? {}), ...(incoming.sourceGroups ?? {}) }
       : undefined;
-  const model: TurnModel = { ...incoming, turns, entries, ...(sourceGroups ? { sourceGroups } : {}) };
+  // A page says whether anything is older than IT. With history held in front of the page,
+  // what is older than that history is what the page that delivered it said.
+  const holdsPagedHistory = !history.missesTurnsBeforePage && history.entries.some((entry) => !isLiveEntry(entry));
+  const more = holdsPagedHistory && incoming.precedingEntryEventId !== undefined ? prior.model.more : incoming.more;
+  const model: TurnModel = { ...incoming, turns, entries, more, ...(sourceGroups ? { sourceGroups } : {}) };
 
   // --- Stream-space bookkeeping carries over; page ids never enter it. ---
   const turnIndex = new Map<string, number>();
@@ -532,6 +552,31 @@ export function mergeMaterializedPage(
   const seenEventIds = new Set(prior.seenEventIds);
 
   return { sessionId: incoming.sessionId, model, turnIndex, entryEventIds, seenEventIds };
+}
+
+/** The held entries older than a page, and whether the session has turns between them and
+ *  the page that nobody holds.
+ *
+ *  A page ends after so many entries, so a chat left closed for an hour can have moved on
+ *  by more than one page. Its cached turns would then sit straight above the new page as
+ *  if nothing came between, with no way to load what did. The page names the newest entry
+ *  before it; held history that stops short of that entry is dropped, and scrolling up
+ *  loads it again from the page back. */
+function heldHistoryOlderThan(
+  page: TurnModel,
+  held: Entry[],
+): { entries: Entry[]; missesTurnsBeforePage: boolean } {
+  let pageStart = Number.POSITIVE_INFINITY;
+  for (const entry of Object.values(page.entries)) pageStart = Math.min(pageStart, entry.eventId);
+  const entries = held.filter(
+    (entry) => entry.eventId < pageStart && !(entry.raw as { optimistic?: boolean } | undefined)?.optimistic,
+  );
+  const newestBeforePage = page.precedingEntryEventId;
+  return {
+    entries,
+    missesTurnsBeforePage:
+      newestBeforePage !== undefined && entries.length > 0 && !entries.some((entry) => entry.eventId >= newestBeforePage),
+  };
 }
 
 /** Reseed a tail from a merged model while KEEPING the fold history of every entry
@@ -703,7 +748,12 @@ function applyPayload(prev: Entry, ev: WireEvent): Entry {
       break;
     case 'tool_call':
       next.toolName = raw.tool_call?.name ?? prev.toolName;
-      next.toolInput = raw.tool_call?.input ?? prev.toolInput;
+      if (raw.tool_call?.input !== undefined) {
+        next.toolInput = raw.tool_call.input;
+        next.toolInputTruncated = raw.tool_call.input_truncated;
+        next.toolInputBytes = raw.tool_call.input_bytes;
+        next.toolInputEventId = raw.tool_call.input_truncated ? eventIdOf(ev) : undefined;
+      }
       // Promoted off `raw` so the two paths agree. log-store carries `toolId` on the
       // materialized page; without the same field here a live-folded entry and the
       // page copy of the SAME tool call would disagree about its id, and pairing
@@ -712,11 +762,16 @@ function applyPayload(prev: Entry, ev: WireEvent): Entry {
       break;
     case 'tool_result':
       next.toolName = raw.tool_result?.name ?? prev.toolName;
-      next.toolResult = raw.tool_result?.output ?? prev.toolResult;
+      if (raw.tool_result?.output !== undefined) {
+        next.toolResult = raw.tool_result.output;
+        next.toolResultTruncated = raw.tool_result.output_truncated;
+        next.toolResultBytes = raw.tool_result.output_bytes;
+        next.toolResultEventId = raw.tool_result.output_truncated ? eventIdOf(ev) : undefined;
+      }
       next.toolId = raw.tool_result?.tool_id ?? prev.toolId;
       if (raw.tool_result?.is_error !== undefined) next.toolError = raw.tool_result.is_error;
       {
-        const images = liveToolResultImages(raw.tool_result?.content);
+        const images = liveToolResultImages(raw.tool_result?.content, eventIdOf(ev));
         if (images.length > 0) next.toolResultImages = images;
       }
       break;

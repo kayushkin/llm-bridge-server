@@ -64,7 +64,7 @@ import {
   type SessionCost,
 } from '../store/selectors.js';
 import { useChatContext } from './context.js';
-import { olderPageCursor } from '../reduce/TurnReducer.js';
+import { wholeToolPayloads } from '../net/wholeToolPayloads.js';
 
 // All hooks read via Zustand selector subscriptions so only components whose
 // slice changed re-render. select() / filter changes / newSession / archive
@@ -186,13 +186,6 @@ export function useActiveSession(): {
       // Starting the fetch first costs nothing — both happen in this one tick, and
       // `setTurnsLoading` is what the stream reads.
       const state = store.getState();
-      const fetchTail = (): void => {
-        actions.setTurnsLoading(nextId, true);
-        void api
-          .getMessages(nextId, { limit: 30 })
-          .then((resp) => actions.setTurns(nextId, resp.model))
-          .catch(() => actions.setTurnsLoading(nextId, false));
-      };
       if (!state.turnsBySession.has(nextId) && !state.turnsLoading.has(nextId)) {
         // JOIN a hover prefetch rather than racing it. Hovering a sidebar row and then
         // clicking it is how a session is normally opened, and the two paths guarded on
@@ -207,10 +200,10 @@ export function useActiveSession(): {
         const warming = prefetcher.warming(nextId);
         if (warming) {
           void warming.catch(() => {
-            if (store.getState().activeId === nextId) fetchTail();
+            if (store.getState().activeId === nextId) prefetcher.prefetch(nextId);
           });
         } else {
-          fetchTail();
+          prefetcher.prefetch(nextId);
         }
       }
       // Now the active id, with the store already saying whether a page is coming.
@@ -297,7 +290,7 @@ export function useTurns(
   more: boolean;
   loadOlder: () => void;
 } {
-  const { store, api } = useChatContext();
+  const { store, api, prefetcher } = useChatContext();
   const actions = useActions();
   const model = useStore(store, (s) => turnsFor(s, sessionId));
   const loading = useStore(store, (s) => (sessionId ? s.turnsLoading.has(sessionId) : false));
@@ -326,16 +319,16 @@ export function useTurns(
       ? state.rawTurnsLoaded.has(sessionId)
       : state.turnsBySession.has(sessionId);
     if (haveEnough) return;
+    if (!wantRaw) {
+      prefetcher.prefetch(sessionId);
+      return;
+    }
     actions.setTurnsLoading(sessionId, true);
-    const page = wantRaw
-      ? api.getMessagesRaw(sessionId, { limit: 30 })
-      : api.getMessages(sessionId, { limit: 30 });
-    void page
-      .then((resp) =>
-        actions.setTurns(sessionId, resp.model, { raw: wantRaw }),
-      )
+    void api
+      .getMessagesRaw(sessionId, { limit: 30 })
+      .then((resp) => actions.setTurns(sessionId, resp.model, { raw: true }))
       .catch(() => actions.setTurnsLoading(sessionId, false));
-  }, [sessionId, store, api, actions, view]);
+  }, [sessionId, store, api, actions, prefetcher, view]);
 
   const turns = model?.turns ?? EMPTY_TURNS;
   const entries = model?.entries ?? EMPTY_ENTRIES;
@@ -348,14 +341,8 @@ export function useTurns(
   const sourcesFor = useCallback((entryId: string) => sourcesForEntry(model, entryId), [model]);
 
   const loadOlder = useCallback(() => {
-    if (!sessionId || !model || !model.more) return;
-    const before = olderPageCursor(model);
-    if (before === null) return;
-    void api
-      .getMessages(sessionId, { limit: 30, before })
-      .then((resp) => actions.prependOlder(sessionId, resp.model))
-      .catch(() => {});
-  }, [sessionId, model, api, actions]);
+    if (sessionId) void prefetcher.loadOlderTurns(sessionId);
+  }, [sessionId, prefetcher]);
 
   return { turns, entries, sourceGroups, visibleEntryIds, sourcesFor, loading, more, loadOlder };
 }
@@ -1510,9 +1497,9 @@ const EMPTY_ENTRIES: Record<string, Entry> = {};
 
 /** An entry as drawn, with a way to load its tool input and output in full.
  *
- *  A page's entries carry tool payloads shortened to 2 KB (`toolResultTruncated`,
- *  `toolInputTruncated`); a live-stream entry never does. `shortened` says whether the
- *  entry being shown is still a preview, `loadFull` fetches the whole entry once, and a
+ *  Entries carry tool payloads shortened to 2 KB (`toolResultTruncated`,
+ *  `toolInputTruncated`), off a page and off the stream alike. `shortened` says whether the
+ *  entry being shown is still a preview, `loadFull` fetches the whole of it once, and a
  *  failed fetch is reported in `error` rather than swallowed — a card must be able to
  *  say "could not load the full output" instead of quietly showing the preview as if it
  *  were everything. */
@@ -1527,7 +1514,7 @@ export function useFullEntry(
   loadFull: () => void;
 } {
   const { api } = useChatContext();
-  const [full, setFull] = useState<Entry | null>(null);
+  const [full, setFull] = useState<Partial<Entry> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const key = `${sessionId ?? ''}:${entry.id}`;
@@ -1542,27 +1529,28 @@ export function useFullEntry(
     }
   }, [key]);
 
+  const shown = useMemo(() => (full ? { ...entry, ...full } : entry), [entry, full]);
+  const shortened = shown.toolInputTruncated === true || shown.toolResultTruncated === true;
+
   const loadFull = useCallback(() => {
-    if (!sessionId || loading || full) return;
+    if (!sessionId || loading || !shortened) return;
     setLoading(true);
     setError(null);
     const requestedKey = key;
-    api
-      .getEntry(sessionId, entry.eventId)
-      .then((e) => {
+    wholeToolPayloads(api, sessionId, shown)
+      .then((payloads) => {
         loadedKey.current = requestedKey;
-        setFull(e);
+        setFull((held) => ({ ...held, ...payloads }));
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => setLoading(false));
-  }, [api, sessionId, entry.eventId, key, loading, full]);
+  }, [api, sessionId, shown, shortened, key, loading]);
 
-  const shown = full ?? entry;
   return {
     entry: shown,
-    shortened: !full && (entry.toolInputTruncated === true || entry.toolResultTruncated === true),
+    shortened,
     loading,
     error,
     loadFull,

@@ -450,7 +450,7 @@ export class ApiClient {
 
   /** The N most-recent sessions, each with summary + materialized turns, in one trip. */
   getRecentBundle(opts?: { n?: number; turns?: number }): Promise<RecentBundleResponse> {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ entries: String(ApiClient.WARMED_CHAT_ENTRIES) });
     if (opts?.n != null) params.set('n', String(opts.n));
     if (opts?.turns != null) params.set('turns', String(opts.turns));
     const qs = params.toString();
@@ -550,6 +550,15 @@ export class ApiClient {
   /** The server's own default turn count for the bounded shape, mirrored here
    *  so a caller that names no limit still asks for the same window. */
   static readonly DEFAULT_MESSAGE_TURNS = 30;
+
+  /** The most entries a chat's page holds, beyond its newest prompt. Over twenty busy
+   *  chats on 2026-12-28 this was five prompts and 285 KB a page, against 3.3 MB for
+   *  thirty prompts; scrolling up loads the rest. */
+  static readonly PAGE_ENTRIES = 400;
+
+  /** The same for each chat the start-up bundle warms. Nobody has asked for those yet, so
+   *  they are smaller, and a chat whose newest prompt alone is longer is left out. */
+  static readonly WARMED_CHAT_ENTRIES = 200;
 
   /**
    * Materialized tail (or a page older than `before`) for one session.
@@ -1256,12 +1265,15 @@ function messagePageQuery(opts?: { limit?: number; before?: string | number }): 
   return params.toString();
 }
 
-/** The reading page's query: bounded as every page is, with tool payloads shortened.
+/** The reading page's query: bounded as every page is, and by entries as well, because
+ *  thirty prompts of a session that works by itself were up to 8,359 entries and 7.3 MB
+ *  (2026-12-28). The server ends a page at a prompt and always sends the newest prompt
+ *  whole. Tool payloads come shortened.
  *
  *  A page used to carry every tool's whole input and output. One grep result on
  *  br_1789409869293194266 was 620 KB of an 884 KB page, and the Turns view draws no
  *  tool output at all; with previews that page is 80 KB. A shortened entry says so
  *  (`toolResultTruncated`), and `getEntry` fetches it whole when someone opens it. */
 function readingPageQuery(opts?: { limit?: number; before?: string | number }): string {
-  return `${messagePageQuery(opts)}&payload=preview`;
+  return `${messagePageQuery(opts)}&payload=preview&entries=${ApiClient.PAGE_ENTRIES}`;
 }

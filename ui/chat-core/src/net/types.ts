@@ -156,11 +156,11 @@ export interface EntryUsage {
 /** One image of a tool result. `index` is its position in `ToolResultEvent.Content`.
  *
  *  Its bytes are in one of two places, and exactly one of these is set:
- *   - `base64Data` on a LIVE-folded entry, which holds the whole event;
- *   - `eventId` on a PAGE entry: log-store's row id of the tool_result event, which
- *     `ApiClient.toolResultImageUrl` turns into the image route. A page lists images
- *     without their bytes, because a screenshot is ~100 KB of base64 and the page is
- *     what `raw` was dropped from to keep small. It is stamped here rather than read
+ *   - `base64Data` on an entry folded from a stream of whole events (Raw view);
+ *   - `eventId` on every other: log-store's row id of the tool_result event, which
+ *     `ApiClient.toolResultImageUrl` turns into the image route. A page and a stream of
+ *     previews list images without their bytes, because a screenshot is ~100 KB of
+ *     base64 and both are kept small. It is stamped here rather than read
  *     off the entry because a call and its result merge into one row, and the row's
  *     own `eventId` is then no longer the result's. */
 export interface ToolResultImage {
@@ -377,11 +377,16 @@ export interface Entry {
    *  (`payload=preview`): `toolInput` / `toolResult` hold at most 2 KB of each string,
    *  the matching `*Truncated` is true when a longer original exists, and `*Bytes` is
    *  the original's size. `ApiClient.getEntry` returns the entry with both in full.
-   *  Absent on live-stream entries, which always carry the whole payload. */
+   *  The chat stream shortens the same way and by the same rule. */
   toolInputBytes?: number;
   toolInputTruncated?: boolean;
   toolResultBytes?: number;
   toolResultTruncated?: boolean;
+  /** Live-folded entries only: the event that holds the whole of a shortened input or
+   *  result. A live call and its result are one entry, so the entry's own `eventId`
+   *  names only the later of the two. */
+  toolInputEventId?: number;
+  toolResultEventId?: number;
   /** tool entries only: the source event carried no tool_id, so this entry can
    *  never be paired with its counterpart — a call here will never receive a
    *  result, and a result here will never find its call. OTel-derived tool
@@ -549,6 +554,10 @@ export interface TurnModel {
   entries: Record<string, Entry>; // id -> Entry (all sources, all copies)
   validator: Validator;
   more: boolean; // true if older turns exist beyond this page (paginate with `before`)
+  /** The event of the newest entry older than this page, on a page with `more`. Held
+   *  older turns run up to the page only if one of their entries is this one or later;
+   *  see `mergeMaterializedPage`. Absent from a server older than 2026-12-28. */
+  precedingEntryEventId?: number;
   /** Cost/context roll-up for the loaded page; undefined when the materializer has not
    *  attached one (spend/context events outside the page). Read via the cost/context hooks. */
   aggregates?: TurnAggregates;
@@ -892,7 +901,9 @@ export type RecentBundleResponse = Record<
   string,
   {
     summary: SessionSummary;
-    model: TurnModel;
+    /** Null for a chat too long to warm: its newest prompt alone passes the bundle's
+     *  bound, so its page is fetched when it is opened. */
+    model: TurnModel | null;
     /** Where to resume this session's event stream — see `StreamResumePoint`. Optional
      *  for the same reason it is on `MessagesResponse`: an older server does not send
      *  one, and a client without one connects without a resume point. */

@@ -50,19 +50,25 @@ async function* readFrames(
   }
 }
 
+/** What a chat stream carries. `preview` is what a chat draws: events without `raw`, tool
+ *  payloads shortened as a page's are, images by reference. `full` is every event as it
+ *  was stored, for the Raw view. A server older than 2026-12-28 sends `full` either way. */
+export type StreamPayload = 'preview' | 'full';
+
 /** Connect a per-session event stream. Resumes from `lastEventId` via the
  *  `Last-Event-ID` header so a reconnect misses nothing. */
 export async function* connectSessionSSE(
   fetchFn: typeof fetch,
   basePath: string,
   sessionId: string,
+  payload: StreamPayload,
   lastEventId?: string,
   signal?: AbortSignal,
 ): AsyncGenerator<WireEvent> {
   const headers: Record<string, string> = { Accept: 'text/event-stream' };
   if (lastEventId) headers['Last-Event-ID'] = lastEventId;
 
-  const res = await fetchFn(`${basePath}/sessions/${sessionId}/events`, { headers, signal, cache: 'no-store' });
+  const res = await fetchFn(`${basePath}/sessions/${sessionId}/events?payload=${payload}`, { headers, signal, cache: 'no-store' });
   if (!res.ok) throw new Error(`SSE connect failed: ${res.status} ${res.statusText}`);
   if (!res.body) throw new Error('No response body');
 
