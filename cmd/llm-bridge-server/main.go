@@ -344,10 +344,11 @@ func main() {
 
 	// Everything this server does on its own, which the scheduler runs as
 	// built-in jobs and GET /background-work describes.
-	harnessTasks, err := harnesstasks.New(harnesstasks.Dependencies{Store: st, Settings: cfg.Settings})
+	harnessTasks, err := harnesstasks.New(harnesstasks.Dependencies{Store: st, Settings: cfg.Settings, ModelLists: st, RegisteredModelIDs: mds.ModelIDs})
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
+	go harnessTasks.ReadMissingModelLists(context.Background())
 	repositories := srv.RepositoriesForBackgroundWork()
 	backgroundWork, err := servertasks.NewRegistry(servertasks.Dependencies{
 		Repositories:           repositories,

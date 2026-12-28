@@ -204,7 +204,21 @@ updater keeps. Nothing lists them by hand.
   release. Claude Code's updater was `harness_cli_update` until 2026-12-11,
   which updated Claude Code and Codex together through
   `update-harness-clis.sh`; its job became `harness_update_claude_code` by
-  `FormerKeys`, with its id, schedule, switch and runs.
+  `FormerKeys`, with its id, schedule, switch and runs. A run also reads the
+  harness's model list again, below.
+- `harness_models_<harness>`, one per harness with the capability
+  `list_models` (Claude Code and Codex): what its program offers to run on.
+  It asks the harness's wrapper (`<wrapper> -models`, a
+  `msg.HarnessModelList`) for each model, the efforts it takes, lowest first,
+  and whether it has persistent mode, and records the answer in
+  `harness_model_lists` (bridge_core). Every 6 hours by default, at 35 and 40
+  minutes past; the server also asks at start for a harness it holds no list
+  of. The run's output says what changed since the last one. `GET /harnesses`
+  carries the list as `model_list`, which every picker of a model or an effort
+  draws from, and `internal/sessions/settings_for_model.go` holds a session's
+  settings to it. A run fails, after recording the list, when the program
+  offers a model the model registry does not have, naming it: a session cannot
+  be put on that model until the registry's sync adds it.
 
 Each harness's head in the view (`backgroundwork.HarnessView`) carries the
 catalog's label, emoji and tint, the program, the installed version read at

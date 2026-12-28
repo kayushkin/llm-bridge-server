@@ -1,8 +1,9 @@
 // Package harnesstasks is the background work of the Harnesses group: above
 // the harnesses, the watcher that reads the session files of runs made
 // outside the bridge; and for each harness, the switch that lets that watcher
-// read the harness's files, and an updater that keeps the harness's
-// command-line program at its newest release. Which harnesses get a section is
+// read the harness's files, an updater that keeps the harness's command-line
+// program at its newest release, and a reader of the models and efforts that
+// program offers (model_lists.go). Which harnesses get a section is
 // read from harnesscatalog's capabilities and this package's table of
 // programs, never listed. The contract is "Harnesses" in ../README.md.
 package harnesstasks
@@ -47,6 +48,13 @@ type Dependencies struct {
 	WrapperInstalled func(msg.Harness) bool
 	// Shell runs a fixed script in a login shell. Nil runs bash -l.
 	Shell Shell
+	// ModelLists keeps what each harness's program offers.
+	ModelLists ModelListRecords
+	// RegisteredModelIDs is every model id in the model registry.
+	RegisteredModelIDs func() (map[string]bool, error)
+	// ReadModelList asks a harness for its models. Nil runs its wrapper with
+	// -models.
+	ReadModelList func(ctx context.Context, h msg.Harness) (msg.HarnessModelList, error)
 }
 
 // manifestTimeout bounds one read of a release manifest.
@@ -86,6 +94,10 @@ func New(dependencies Dependencies) (*Harnesses, error) {
 		return nil, errors.New("harnesstasks: nothing records what the updaters saw")
 	case dependencies.Settings == nil:
 		return nil, errors.New("harnesstasks: no settings registry")
+	case dependencies.ModelLists == nil:
+		return nil, errors.New("harnesstasks: nothing keeps the harnesses' model lists")
+	case dependencies.RegisteredModelIDs == nil:
+		return nil, errors.New("harnesstasks: no model registry to check the harnesses' models against")
 	}
 	if dependencies.HTTPClient == nil {
 		dependencies.HTTPClient = &http.Client{Timeout: manifestTimeout}
@@ -102,18 +114,22 @@ func New(dependencies Dependencies) (*Harnesses, error) {
 	if dependencies.Shell == nil {
 		dependencies.Shell = loginShell{}
 	}
+	if dependencies.ReadModelList == nil {
+		dependencies.ReadModelList = askWrapperForModels
+	}
 	return &Harnesses{dependencies: dependencies, installed: map[msg.Harness]installedVersionRead{}}, nil
 }
 
 // HarnessesWithSections answers the harnesses the group has a section for,
 // in msg.AllHarnesses order: every harness whose wrapper reports changed
-// sessions, and every harness whose program an updater keeps.
+// sessions, whose program an updater keeps, or that lists its models.
 func HarnessesWithSections() []msg.Harness {
 	reportsChanges := harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityReportChangedSessions)
+	listsModels := harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityListModels)
 	var sections []msg.Harness
 	for _, h := range msg.AllHarnesses {
 		_, updated := commandLinePrograms[h]
-		if updated || slices.Contains(reportsChanges, h) {
+		if updated || slices.Contains(reportsChanges, h) || slices.Contains(listsModels, h) {
 			sections = append(sections, h)
 		}
 	}
@@ -153,7 +169,7 @@ const (
 )
 
 // Tasks answers the group's tasks in page order: the watcher, then each
-// harness's switch and updater.
+// harness's switch, updater and model-list reader.
 func (harnesses *Harnesses) Tasks() []backgroundwork.Task {
 	settings := harnesses.dependencies.Settings
 	tasks := []backgroundwork.Task{{
@@ -174,7 +190,8 @@ func (harnesses *Harnesses) Tasks() []backgroundwork.Task {
 		},
 	}}
 	reportsChanges := harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityReportChangedSessions)
-	updaters := 0
+	listsModels := harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityListModels)
+	updaters, modelLists := 0, 0
 	for _, h := range HarnessesWithSections() {
 		if slices.Contains(reportsChanges, h) {
 			tasks = append(tasks, harnesses.sessionFileSyncTask(h))
@@ -182,6 +199,10 @@ func (harnesses *Harnesses) Tasks() []backgroundwork.Task {
 		if program, found := commandLinePrograms[h]; found {
 			tasks = append(tasks, harnesses.updaterTask(h, program, updaters))
 			updaters++
+		}
+		if slices.Contains(listsModels, h) {
+			tasks = append(tasks, harnesses.modelListTask(h, modelLists))
+			modelLists++
 		}
 	}
 	return tasks

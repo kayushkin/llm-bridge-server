@@ -95,7 +95,12 @@ func newHarnesses(t *testing.T, shell Shell, records VersionRecords, now func() 
 	t.Helper()
 	harnesses, err := New(Dependencies{
 		Store: records, Settings: testSettings(t, nil), Shell: shell, Now: now,
-		WrapperInstalled: func(h msg.Harness) bool { return h != msg.HarnessDevin },
+		WrapperInstalled:   func(h msg.Harness) bool { return h != msg.HarnessDevin },
+		ModelLists:         &recordedModelLists{},
+		RegisteredModelIDs: func() (map[string]bool, error) { return map[string]bool{"known": true}, nil },
+		ReadModelList: func(_ context.Context, h msg.Harness) (msg.HarnessModelList, error) {
+			return msg.HarnessModelList{Harness: h, ProgramVersion: "1.0", Models: []msg.HarnessModel{{ID: "known", Name: "Known"}}}, nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -161,10 +166,16 @@ func TestTheTasksRegisterWithTheirSwitchesAndFormerKeys(t *testing.T) {
 	if !slices.Equal(claudeCode.FormerKeys, []string{"harness_cli_update"}) {
 		t.Errorf("Claude Code's updater former keys = %v, want harness_cli_update", claudeCode.FormerKeys)
 	}
+	for _, h := range harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityListModels) {
+		reader, found := registry.Task(ModelListTaskKey(h))
+		if !found || reader.Kind != backgroundwork.KindScheduled || reader.Harness != h || !reader.DefaultEnabled {
+			t.Errorf("model list reader of %s = %+v, want a scheduled task that starts on", h, reader)
+		}
+	}
 	schedules := map[string]bool{}
 	for _, task := range registry.ScheduledTasks() {
 		if schedules[task.DefaultSchedule] {
-			t.Errorf("two updaters start at %q", task.DefaultSchedule)
+			t.Errorf("two tasks start at %q", task.DefaultSchedule)
 		}
 		schedules[task.DefaultSchedule] = true
 	}
@@ -187,7 +198,7 @@ func TestTheUpdaterInstallsTheNewestReleaseAndRecordsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update = %v\n%s", err, output)
 	}
-	for _, want := range []string{"changed 1 package", "claude: 2.1.300 -> 2.1.341 (newest 2.1.341)"} {
+	for _, want := range []string{"changed 1 package", "claude: 2.1.300 -> 2.1.341 (newest 2.1.341)", "Claude Code 1.0 offers 1 models"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output lacks %q:\n%s", want, output)
 		}

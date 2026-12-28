@@ -32,6 +32,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/store/storetest"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 // The tests below boot the scheduler the way main does, through
@@ -140,7 +141,11 @@ func (shellThatRunsNothing) Run(context.Context, string) (string, error) {
 // GET /background-work reads beside the scheduler, with no principals.
 func (boot *schedulerBoot) backgroundWork(t *testing.T) backgroundworkroutes.Dependencies {
 	t.Helper()
-	harnessTasks, err := harnesstasks.New(harnesstasks.Dependencies{Store: boot.bridgeStore, Settings: boot.cfg.Settings, Shell: shellThatRunsNothing{}})
+	harnessTasks, err := harnesstasks.New(harnesstasks.Dependencies{Store: boot.bridgeStore, Settings: boot.cfg.Settings, Shell: shellThatRunsNothing{},
+		ModelLists: boot.bridgeStore, RegisteredModelIDs: func() (map[string]bool, error) { return map[string]bool{}, nil },
+		ReadModelList: func(context.Context, msg.Harness) (msg.HarnessModelList, error) {
+			return msg.HarnessModelList{}, errors.New("a test runs no wrapper")
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}

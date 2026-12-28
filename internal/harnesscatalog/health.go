@@ -318,6 +318,10 @@ const (
 	// with the sessions whose files changed after a time, cheaply enough to
 	// ask every few seconds.
 	CapabilityReportChangedSessions = "report_changed_sessions"
+	// CapabilityListModels: the wrapper answers -models with the models the
+	// harness's program offers and their efforts. harnesstasks keeps a task
+	// for each such harness that reads the list and stores it.
+	CapabilityListModels = "list_models"
 )
 
 // HarnessesWithCapability answers the harnesses whose row in
@@ -333,8 +337,8 @@ func HarnessesWithCapability(capability string) []msg.Harness {
 }
 
 var HarnessCapabilities = map[msg.Harness][]string{
-	msg.HarnessClaudeCode: {"compact", "fork", "model", "effort", "tools", "system_prompt", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
-	msg.HarnessCodex:      {"compact", "fork", "model", "effort", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
+	msg.HarnessClaudeCode: {"compact", "fork", "model", "effort", "tools", "system_prompt", CapabilityDiscoverSessions, CapabilityReportChangedSessions, CapabilityListModels},
+	msg.HarnessCodex:      {"compact", "fork", "model", "effort", CapabilityDiscoverSessions, CapabilityReportChangedSessions, CapabilityListModels},
 	msg.HarnessOpenClaw:   {},
 	msg.HarnessInber:      {"compact", "fork", "model", "effort", "tools"},
 	msg.HarnessHermes:     {"model", CapabilityDiscoverSessions},
@@ -431,7 +435,28 @@ func (s *Service) HandleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) HandleHarnesses(w http.ResponseWriter, r *http.Request) {
-	httpjson.WriteJSON(w, s.DiscoverHarnesses())
+	harnesses, err := s.harnessesWithModelLists()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	httpjson.WriteJSON(w, harnesses)
+}
+
+// harnessesWithModelLists is DiscoverHarnesses with what each harness's
+// program last said it offers.
+func (s *Service) harnessesWithModelLists() ([]HarnessStatus, error) {
+	lists, err := s.Store.HarnessModelLists()
+	if err != nil {
+		return nil, err
+	}
+	harnesses := s.DiscoverHarnesses()
+	for index := range harnesses {
+		if list, read := lists[msg.Harness(harnesses[index].Name)]; read {
+			harnesses[index].ModelList = &list
+		}
+	}
+	return harnesses, nil
 }
 
 // HandleHarnessCapabilities returns the capability summary for a single
@@ -444,7 +469,12 @@ func (s *Service) HandleHarnessCapabilities(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "unknown harness", http.StatusNotFound)
 		return
 	}
-	for _, info := range s.DiscoverHarnesses() {
+	harnesses, err := s.harnessesWithModelLists()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for _, info := range harnesses {
 		if info.Name == string(name) {
 			httpjson.WriteJSON(w, info)
 			return

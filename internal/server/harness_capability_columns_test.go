@@ -189,6 +189,8 @@ func TestCapabilityNamesAreConsumed(t *testing.T) {
 		// external activity watcher reads the other (internal/sessions).
 		harnesscatalog.CapabilityDiscoverSessions:      true,
 		harnesscatalog.CapabilityReportChangedSessions: true,
+		// harnesstasks makes a task for each harness that has it.
+		harnesscatalog.CapabilityListModels: true,
 	}
 	for h, caps := range harnesscatalog.HarnessCapabilities {
 		for _, c := range caps {

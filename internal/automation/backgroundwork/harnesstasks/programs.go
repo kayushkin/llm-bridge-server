@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
+	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -223,6 +225,16 @@ func (harnesses *Harnesses) update(ctx context.Context, h msg.Harness, program c
 		return output.String(), afterErr
 	}
 	fmt.Fprintf(&output, "%s: %s -> %s (newest %s)\n", program.command(), shownVersion(before), after, newest)
+	// The program says what it offers from its own release on, so a new one is
+	// asked at once. The task that reads the list on its own schedule is the
+	// one that fails when it cannot be read.
+	if slices.Contains(harnesscatalog.HarnessesWithCapability(harnesscatalog.CapabilityListModels), h) {
+		listed, listErr := harnesses.refreshModelList(ctx, h)
+		output.WriteString(listed)
+		if listErr != nil {
+			fmt.Fprintf(&output, "Reading its models: %v\n", listErr)
+		}
+	}
 	if after != newest {
 		return output.String(), fmt.Errorf("%s is %s after the update, not the newest release %s", program.command(), after, newest)
 	}
