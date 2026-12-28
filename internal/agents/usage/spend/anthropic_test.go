@@ -1,6 +1,7 @@
 package spend
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -30,7 +31,7 @@ func sonnet(apiKeyID string, outputTokens int64) rawUsageResult {
 func TestDailyFromBuckets_WellFormedUTCBucketKeepsItsDay(t *testing.T) {
 	daily, err := dailyFromBuckets([]rawUsageBucket{
 		bucket("2026-08-01T00:00:00Z", sonnet("apikey_a", 1_000_000)),
-	}, 1700000000, nil)
+	}, 1700000000, sonnetPrice, nil)
 	if err != nil {
 		t.Fatalf("well-formed bucket rejected: %v", err)
 	}
@@ -57,7 +58,7 @@ func TestDailyFromBuckets_WellFormedUTCBucketKeepsItsDay(t *testing.T) {
 func TestDailyFromBuckets_MissingStartingAtIsRefusedNotPanicked(t *testing.T) {
 	_, err := dailyFromBuckets([]rawUsageBucket{
 		bucket("", sonnet("apikey_a", 1_000_000)),
-	}, 1700000000, nil)
+	}, 1700000000, sonnetPrice, nil)
 	if err == nil {
 		t.Fatal("empty starting_at accepted; want an error")
 	}
@@ -73,7 +74,7 @@ func TestDailyFromBuckets_ShortStartingAtIsRefusedNotPanicked(t *testing.T) {
 	for _, short := range []string{"2", "2026", "2026-08", "2026-08-0"} {
 		if _, err := dailyFromBuckets([]rawUsageBucket{
 			bucket(short, sonnet("apikey_a", 1_000_000)),
-		}, 1700000000, nil); err == nil {
+		}, 1700000000, sonnetPrice, nil); err == nil {
 			t.Errorf("starting_at %q accepted; want an error", short)
 		}
 	}
@@ -93,7 +94,7 @@ func TestDailyFromBuckets_LongButUnparseableStartingAtIsRefused(t *testing.T) {
 	} {
 		got, err := dailyFromBuckets([]rawUsageBucket{
 			bucket(bad, sonnet("apikey_a", 1_000_000)),
-		}, 1700000000, nil)
+		}, 1700000000, sonnetPrice, nil)
 		if err == nil {
 			t.Errorf("starting_at %q accepted, produced Date %q; want an error", bad, got[0].Date)
 		}
@@ -107,7 +108,7 @@ func TestDailyFromBuckets_LongButUnparseableStartingAtIsRefused(t *testing.T) {
 func TestDailyFromBuckets_OffsetTimestampIsNormalizedToItsUTCDay(t *testing.T) {
 	daily, err := dailyFromBuckets([]rawUsageBucket{
 		bucket("2026-08-01T23:30:00-08:00", sonnet("apikey_a", 1_000_000)),
-	}, 1700000000, nil)
+	}, 1700000000, sonnetPrice, nil)
 	if err != nil {
 		t.Fatalf("offset timestamp rejected: %v", err)
 	}
@@ -126,7 +127,7 @@ func TestDailyFromBuckets_PartitionsOneBucketPerAPIKey(t *testing.T) {
 			sonnet("apikey_a", 1_000_000),
 		),
 		bucket("2026-08-02T00:00:00Z"),
-	}, 1700000000, nil)
+	}, 1700000000, sonnetPrice, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -156,11 +157,33 @@ func TestDailyFromBuckets_OneBadBucketDiscardsTheWholeBatch(t *testing.T) {
 		bucket("2026-08-01T00:00:00Z", sonnet("apikey_a", 1_000_000)),
 		bucket("", sonnet("apikey_a", 1_000_000)),
 		bucket("2026-08-03T00:00:00Z", sonnet("apikey_a", 1_000_000)),
-	}, 1700000000, nil)
+	}, 1700000000, sonnetPrice, nil)
 	if err == nil {
 		t.Fatal("batch containing a malformed bucket accepted; want an error")
 	}
 	if daily != nil {
 		t.Errorf("rows returned alongside the error: %+v", daily)
+	}
+}
+
+// sonnetPrice prices every model at $3 and $15 per million tokens.
+func sonnetPrice(string) (Pricing, error) {
+	return Pricing{InputUSDPerMTok: 3, OutputUSDPerMTok: 15}, nil
+}
+
+func TestAModelWithNoPriceCountsAsNothingAndIsReported(t *testing.T) {
+	var reported []string
+	daily, err := dailyFromBuckets([]rawUsageBucket{
+		bucket("2026-08-01T00:00:00Z", sonnet("apikey_a", 1_000_000)),
+	}, 1700000000, func(string) (Pricing, error) { return Pricing{}, errors.New("no price") },
+		func(model string, err error) { reported = append(reported, model+": "+err.Error()) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(daily) != 1 || daily[0].TotalUSD != 0 {
+		t.Errorf("rows = %+v, want one that cost nothing", daily)
+	}
+	if len(reported) != 1 || !strings.HasSuffix(reported[0], ": no price") {
+		t.Errorf("reported %q, want the model once with the reason", reported)
 	}
 }

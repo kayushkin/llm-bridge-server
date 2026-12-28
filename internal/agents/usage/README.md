@@ -151,8 +151,9 @@ The settings are llm-bridge-server's, `usage.*` in
   start the server lists auth-store's Anthropic credentials (`auth_store.url`,
   `auth_store.token`), resolves each `api_key` one and takes the first whose key
   starts `sk-ant-admin`; every resolve shows in auth-store's audit trail. It
-  reads every `usage.spend_refresh.interval` (1h). A model missing from
-  `spend/pricing.go` is priced at $0 and logged.
+  reads every `usage.spend_refresh.interval` (1h). Tokens are
+  priced at the model registry's rates (`/models/`), whatever day they were
+  used on; a model with none there counts as $0 and is logged.
 
 ## Snapshot rows
 

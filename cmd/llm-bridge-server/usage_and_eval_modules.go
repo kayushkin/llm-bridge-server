@@ -16,6 +16,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/devin"
 	usagestorehttpapi "github.com/kayushkin/llm-bridge-server/internal/agents/usage/httpapi"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/limitsrefresh"
+	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/spend"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/spendrefresh"
 	"github.com/kayushkin/llm-bridge-server/internal/authstoreclient"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
@@ -32,6 +33,20 @@ const limitsStaleAfterIdleIntervals = 3
 // limitsRefreshCheckEvery is how often the limits refresher looks for a
 // provider whose next read is due, as the standalone usage-store did.
 const limitsRefreshCheckEvery = 15 * time.Second
+
+// registryPriceOf reads a model's rates from the model registry.
+func registryPriceOf(registry *models.Store) spend.PriceOf {
+	return func(id string) (spend.Pricing, error) {
+		model, err := registry.ResolveModel(id)
+		if err != nil {
+			return spend.Pricing{}, err
+		}
+		if model.InputCost <= 0 || model.OutputCost <= 0 {
+			return spend.Pricing{}, fmt.Errorf("the registry has no price for %s", model.ID)
+		}
+		return spend.Pricing{InputUSDPerMTok: model.InputCost, OutputUSDPerMTok: model.OutputCost}, nil
+	}
+}
 
 // modelStoreTokenUsage answers usage-store's GET /api/usage from model-store's
 // old daily usage rows.
@@ -149,7 +164,7 @@ func enableUsageAndEvalStores(ctx context.Context, cfg *config.Config, srv *serv
 		spendRefreshProblem = "auth_store.token is not set, so this server cannot find the Anthropic admin key and reads no spend; set it and restart"
 		log.Printf("usage-store: spend collection is off: %s", spendRefreshProblem)
 	} else {
-		collector, err := spendrefresh.DiscoverAnthropicCollector(ctx, authstoreclient.New(cfg.AuthStoreURL, cfg.AuthStoreToken, "usage-store"))
+		collector, err := spendrefresh.DiscoverAnthropicCollector(ctx, authstoreclient.New(cfg.AuthStoreURL, cfg.AuthStoreToken, "usage-store"), registryPriceOf(models))
 		switch {
 		case err != nil:
 			spendRefreshProblem = fmt.Sprintf("looking for the Anthropic admin key at start failed: %v; restart to look again", err)

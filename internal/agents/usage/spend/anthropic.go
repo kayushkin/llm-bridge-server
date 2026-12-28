@@ -45,14 +45,17 @@ type AnthropicResult struct {
 type AnthropicKeyCollector struct {
 	APIKeyFn   func() (string, error)
 	HTTPClient *http.Client
-	// Logger receives one line per unknown model, so the user notices when a
-	// new model needs adding to the pricing table.
-	OnUnknownModel func(model string)
+	// PriceOf answers each model's rates.
+	PriceOf PriceOf
+	// OnUnpricedModel is told of each model PriceOf has no rates for, whose
+	// tokens count as $0.
+	OnUnpricedModel func(model string, err error)
 }
 
-func NewAnthropicKey(apiKeyFn func() (string, error)) *AnthropicKeyCollector {
+func NewAnthropicKey(apiKeyFn func() (string, error), priceOf PriceOf) *AnthropicKeyCollector {
 	return &AnthropicKeyCollector{
 		APIKeyFn:   apiKeyFn,
+		PriceOf:    priceOf,
 		HTTPClient: &http.Client{Timeout: 60 * time.Second},
 	}
 }
@@ -136,7 +139,7 @@ func (c *AnthropicKeyCollector) Fetch() (*AnthropicResult, error) {
 		})
 	}
 
-	daily, err := dailyFromBuckets(buckets, now, c.OnUnknownModel)
+	daily, err := dailyFromBuckets(buckets, now, c.PriceOf, c.OnUnpricedModel)
 	if err != nil {
 		return nil, fmt.Errorf("usage_report: %w", err)
 	}
@@ -167,7 +170,7 @@ func bucketDate(startingAt string) (string, error) {
 
 // dailyFromBuckets partitions usage_report buckets into one cost row per
 // (api key, day). Buckets where a key had no token activity yield no row.
-func dailyFromBuckets(buckets []rawUsageBucket, fetchedAt int64, onUnknownModel func(string)) ([]usage.DailySpend, error) {
+func dailyFromBuckets(buckets []rawUsageBucket, fetchedAt int64, priceOf PriceOf, onUnpriced func(string, error)) ([]usage.DailySpend, error) {
 	daily := make([]usage.DailySpend, 0, len(buckets))
 	for _, b := range buckets {
 		date, err := bucketDate(b.StartingAt)
@@ -176,7 +179,7 @@ func dailyFromBuckets(buckets []rawUsageBucket, fetchedAt int64, onUnknownModel 
 		}
 		perKey := map[string]float64{}
 		for _, r := range b.Results {
-			perKey[r.APIKeyID] += costFromTokens(r, onUnknownModel)
+			perKey[r.APIKeyID] += costFromTokens(r, priceOf, onUnpriced)
 		}
 		for apiKeyID, cost := range perKey {
 			daily = append(daily, usage.DailySpend{
@@ -344,13 +347,13 @@ func (c *AnthropicKeyCollector) fetchUsage(start, end time.Time) ([]rawUsageBuck
 	return all, rawByKey, nil
 }
 
-// costFromTokens applies pricing × per-model multipliers. Unknown models tally
-// $0 and trigger onUnknown so the gap is visible.
-func costFromTokens(r rawUsageResult, onUnknown func(string)) float64 {
-	p, ok := LookupAnthropic(r.Model)
-	if !ok {
-		if onUnknown != nil {
-			onUnknown(r.Model)
+// costFromTokens applies the model's rates to its tokens. A model with no
+// recorded rates counts as $0 and goes to onUnpriced, so the gap is visible.
+func costFromTokens(r rawUsageResult, priceOf PriceOf, onUnpriced func(string, error)) float64 {
+	p, err := priceOf(r.Model)
+	if err != nil {
+		if onUnpriced != nil {
+			onUnpriced(r.Model, err)
 		}
 		return 0
 	}

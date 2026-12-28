@@ -5,8 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/kayushkin/llm-bridge-server/internal/agents/usage/spend"
 	"github.com/kayushkin/llm-bridge-server/internal/authstoreclient"
 )
+
+func noPrices(string) (spend.Pricing, error) { return spend.Pricing{}, errors.New("no prices here") }
 
 type fakeAuthStore struct {
 	credentials []authstoreclient.Credential
@@ -37,7 +40,7 @@ func TestDiscoveryTakesTheFirstAnthropicKeyThatIsAnAdminKey(t *testing.T) {
 		},
 		keys: map[string]string{"cred_plain": "sk-ant-api03-made-up", "cred_admin": "sk-ant-admin01-made-up", "cred_openai": "sk-admin-made-up"},
 	}
-	collector, err := DiscoverAnthropicCollector(context.Background(), authStore)
+	collector, err := DiscoverAnthropicCollector(context.Background(), authStore, noPrices)
 	if err != nil || collector == nil {
 		t.Fatalf("want a collector, got %v, %v", collector, err)
 	}
@@ -59,7 +62,7 @@ func TestDiscoveryTakesTheFirstAnthropicKeyThatIsAnAdminKey(t *testing.T) {
 func TestDiscoveryWithNoAdminKeyIsNoCollector(t *testing.T) {
 	authStore := &fakeAuthStore{credentials: []authstoreclient.Credential{{ID: "cred_plain", Provider: "anthropic", AuthType: "api_key"}},
 		keys: map[string]string{"cred_plain": "sk-ant-api03-made-up"}}
-	collector, err := DiscoverAnthropicCollector(context.Background(), authStore)
+	collector, err := DiscoverAnthropicCollector(context.Background(), authStore, noPrices)
 	if err != nil || collector != nil {
 		t.Fatalf("want no collector and no error, got %v, %v", collector, err)
 	}

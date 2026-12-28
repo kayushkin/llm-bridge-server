@@ -28,8 +28,9 @@ const anthropicAdminKeyPrefix = "sk-ant-admin"
 // auth-store until one holds an admin key, and returns a collector that
 // resolves that credential again on every fetch, so a rotated key is picked up.
 // Every resolve shows in auth-store's audit trail on purpose. It returns nil
-// and no error when auth-store holds no admin key.
-func DiscoverAnthropicCollector(ctx context.Context, authStore AuthStore) (*spend.AnthropicKeyCollector, error) {
+// and no error when auth-store holds no admin key. priceOf gives the collector
+// each model's rates.
+func DiscoverAnthropicCollector(ctx context.Context, authStore AuthStore, priceOf spend.PriceOf) (*spend.AnthropicKeyCollector, error) {
 	credentials, err := authStore.List(ctx, authstoreclient.ListFilter{Provider: "anthropic"})
 	if err != nil {
 		return nil, fmt.Errorf("listing auth-store's credentials: %w", err)
@@ -62,9 +63,9 @@ func DiscoverAnthropicCollector(ctx context.Context, authStore AuthStore) (*spen
 			return "", fmt.Errorf("credential %s has no api_key (auth_type=%s)", adminCredentialID, resolved.AuthType)
 		}
 		return resolved.APIKey, nil
-	})
-	collector.OnUnknownModel = func(model string) {
-		log.Printf("[spend] unknown anthropic model %q (priced as $0; add to spend/pricing.go)", model)
+	}, priceOf)
+	collector.OnUnpricedModel = func(model string, err error) {
+		log.Printf("[spend] ERROR: anthropic model %q counts as $0: %v; add it to the model registry with its prices", model, err)
 	}
 	return collector, nil
 }
