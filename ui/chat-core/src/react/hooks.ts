@@ -431,12 +431,14 @@ export interface ComposerSendOptions {
   /** Create a child before preparing files or sending anything. */
   fork?: boolean;
   prepareMessage?: (sessionId: string) => Promise<string>;
+  /** The text did not come from the message box, so what is typed there stays. */
+  keepDraft?: boolean;
 }
 
 export function useComposer(sessionId: string | null): {
-  /** Resolves when the send has finished, failed or not; it never rejects, because a
-   *  failure is reported in `error`. */
-  send: (text: string, options?: ComposerSendOptions) => Promise<void>;
+  /** Resolves when the send has finished: null when the message went, or why it did
+   *  not, which `error` then says too. It never rejects. */
+  send: (text: string, options?: ComposerSendOptions) => Promise<string | null>;
   draft: string;
   setDraft: (t: string) => void;
   sending: boolean;
@@ -524,23 +526,25 @@ export function useComposer(sessionId: string | null): {
    *  it on disk to reappear in the NEXT new chat. When `createSession` itself failed
    *  there is no session id, the pane is still pending, and `key` is right. */
   const failSend = useCallback(
-    (targetSessionId: string | null, clientId: string | null, text: string, thrown: unknown) => {
+    (targetSessionId: string | null, clientId: string | null, text: string, thrown: unknown): string => {
       if (targetSessionId && clientId) actions.dropOptimisticUser(targetSessionId, clientId);
       const restoreKey = targetSessionId ?? key;
       if ((store.getState().drafts.get(restoreKey) ?? '') === '') actions.setDraft(restoreKey, text);
       const halt = targetSessionId ? budgetHaltFromRefusal(targetSessionId, thrown) : null;
       if (halt) actions.setBudgetHalt(halt);
-      setError(thrown instanceof Error ? thrown.message : String(thrown));
+      const problem = thrown instanceof Error ? thrown.message : String(thrown);
+      setError(problem);
+      return problem;
     },
     [actions, store, key],
   );
 
   const send = useCallback(
-    async (text: string, options?: ComposerSendOptions): Promise<void> => {
+    async (text: string, options?: ComposerSendOptions): Promise<string | null> => {
       const trimmed = text.trim();
       const prepareMessage = options?.prepareMessage;
-      if (!trimmed && !prepareMessage) return;
-      actions.setDraft(key, '');
+      if (!trimmed && !prepareMessage) return null;
+      if (!options?.keepDraft) actions.setDraft(key, '');
       setError(null);
 
       let targetId: string | null = sessionId;
@@ -597,7 +601,7 @@ export function useComposer(sessionId: string | null): {
           }
         }
         const message = prepareMessage ? (await prepareMessage(targetId)).trim() : trimmed;
-        if (!message) return;
+        if (!message) return null;
         // Optimistic: show the user's text instantly, then POST + reconcile.
         clientId = `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         actions.appendOptimisticUser(targetId, message, clientId);
@@ -615,8 +619,9 @@ export function useComposer(sessionId: string | null): {
         } finally {
           actions.setSending(targetId, false);
         }
+        return null;
       } catch (e: unknown) {
-        failSend(targetId, clientId, trimmed, e);
+        return failSend(targetId, clientId, trimmed, e);
       }
     },
     [actions, api, store, sessionId, key, failSend],
