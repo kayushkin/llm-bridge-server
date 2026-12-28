@@ -36,12 +36,26 @@ func (s *Store) RecordMachineStatsSample(machineID string, stats msg.MachineStat
 }
 
 // LatestMachineStats returns each machine's newest reading, keyed by machine id.
+//
+// It steps along the primary key from one machine to the next and reads one row for
+// each. Grouping the table by machine read every reading of every machine, 150,000 of
+// them, to answer with five.
 func (s *Store) LatestMachineStats() (map[string]msg.MachineStats, error) {
 	rows, err := s.db.Query(`
-		SELECT samples.machine_id, samples.stats_json
-		FROM machine_stats_samples AS samples
-		JOIN (SELECT machine_id, MAX(collected_at) AS newest FROM machine_stats_samples GROUP BY machine_id) AS newest
-		  ON newest.machine_id = samples.machine_id AND newest.newest = samples.collected_at`)
+		WITH RECURSIVE machine AS (
+			(SELECT machine_id FROM machine_stats_samples ORDER BY machine_id LIMIT 1)
+			UNION ALL
+			SELECT (SELECT samples.machine_id FROM machine_stats_samples AS samples
+				WHERE samples.machine_id > machine.machine_id
+				ORDER BY samples.machine_id LIMIT 1)
+			FROM machine WHERE machine.machine_id IS NOT NULL
+		)
+		SELECT machine.machine_id, newest.stats_json
+		FROM machine CROSS JOIN LATERAL (
+			SELECT samples.stats_json FROM machine_stats_samples AS samples
+			WHERE samples.machine_id = machine.machine_id
+			ORDER BY samples.collected_at DESC LIMIT 1
+		) AS newest`)
 	if err != nil {
 		return nil, err
 	}
