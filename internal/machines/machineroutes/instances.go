@@ -119,19 +119,13 @@ func (s *Service) HandleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("machine_id not found: %s", req.MachineID), http.StatusBadRequest)
 		return
 	}
-	maxSessions := req.MaxConcurrentSessions
-	if maxSessions == 0 {
-		maxSessions = 1
-	}
-
 	inst := &msg.Instance{
-		ID:                    fmt.Sprintf("inst_%d", time.Now().UnixNano()),
-		HarnessType:           msg.Harness(req.HarnessType),
-		Name:                  req.Name,
-		MachineID:             req.MachineID,
-		WorkingDir:            req.WorkingDir,
-		MaxConcurrentSessions: maxSessions,
-		Enabled:               true,
+		ID:          fmt.Sprintf("inst_%d", time.Now().UnixNano()),
+		HarnessType: msg.Harness(req.HarnessType),
+		Name:        req.Name,
+		MachineID:   req.MachineID,
+		WorkingDir:  req.WorkingDir,
+		Enabled:     true,
 	}
 	if err := s.HarnessStore().CreateInstance(inst); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -172,9 +166,6 @@ func (s *Service) HandleUpdateInstance(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.WorkingDir != "" {
 		existing.WorkingDir = req.WorkingDir
-	}
-	if req.MaxConcurrentSessions != 0 {
-		existing.MaxConcurrentSessions = req.MaxConcurrentSessions
 	}
 
 	if err := s.HarnessStore().UpdateInstance(existing); err != nil {

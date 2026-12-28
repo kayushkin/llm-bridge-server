@@ -37,7 +37,8 @@ func sessionHandoffID(number int64) string {
 }
 
 const sessionHandoffColumns = `number, session_id, from_runs_on, to_runs_on, cause, from_harness_session_id, from_working_dir,
-	to_working_dir, resumed_harness_session_id, through_event_id, carried_context, requested_by_principal_id, created_at`
+	to_working_dir, resumed_harness_session_id, through_event_id, carried_context, requested_by_principal_id,
+	requested_by_agent_of_session_id, reason, created_at`
 
 func scanSessionHandoff(row interface{ Scan(...any) error }) (SessionHandoffRecord, error) {
 	var (
@@ -48,7 +49,7 @@ func scanSessionHandoff(row interface{ Scan(...any) error }) (SessionHandoffReco
 	)
 	if err := row.Scan(&number, &record.SessionID, &from, &to, &cause, &record.FromHarnessSessionID, &record.FromWorkingDir,
 		&record.ToWorkingDir, &record.ResumedHarnessSessionID, &record.ThroughEventID, &record.CarriedContext,
-		&record.RequestedByPrincipalID, &record.CreatedAt); err != nil {
+		&record.RequestedByPrincipalID, &record.RequestedByAgentOfSessionID, &record.Reason, &record.CreatedAt); err != nil {
 		return SessionHandoffRecord{}, err
 	}
 	record.ID = sessionHandoffID(number)
@@ -119,10 +120,11 @@ func (s *Store) HandOffSession(previous, next *Session, placement msg.SessionPla
 	}
 	stored, err := scanSessionHandoff(tx.QueryRow(`INSERT INTO session_handoffs (session_id, from_runs_on, to_runs_on, cause,
 		from_harness_session_id, from_working_dir, to_working_dir, resumed_harness_session_id, through_event_id, carried_context,
-		requested_by_principal_id, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING `+sessionHandoffColumns,
+		requested_by_principal_id, requested_by_agent_of_session_id, reason, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING `+sessionHandoffColumns,
 		handoff.SessionID, string(from), string(to), string(handoff.Cause), previous.HarnessSessionID, handoff.FromWorkingDir,
-		handoff.ToWorkingDir, next.HarnessSessionID, handoff.ThroughEventID, handoff.CarriedContext, handoff.RequestedByPrincipalID, now))
+		handoff.ToWorkingDir, next.HarnessSessionID, handoff.ThroughEventID, handoff.CarriedContext, handoff.RequestedByPrincipalID,
+		handoff.RequestedByAgentOfSessionID, handoff.Reason, now))
 	if err != nil {
 		return SessionHandoffRecord{}, fmt.Errorf("record the handoff of session %s: %w", handoff.SessionID, err)
 	}

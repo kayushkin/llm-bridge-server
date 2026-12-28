@@ -61,6 +61,8 @@ func (s *Server) registerOrchestratorRoutes() {
 	s.mux.HandleFunc("POST /orchestrator/home-session/messages", s.orchestratorRoute((*orchestrator.Service).HandleHomeSessionMessage))
 	s.mux.HandleFunc("POST /orchestrator/sweeps", s.orchestratorRoute((*orchestrator.Service).HandleRunSweep))
 	s.mux.HandleFunc("GET /orchestrator/sweeps", s.orchestratorRoute((*orchestrator.Service).HandleListSweeps))
+	s.mux.HandleFunc("POST /orchestrator/machine-watch", s.orchestratorRoute((*orchestrator.Service).HandleWatchMachines))
+	s.mux.HandleFunc("GET /orchestrator/machine-busy-spells", s.orchestratorRoute((*orchestrator.Service).HandleListMachineBusySpells))
 	s.mux.HandleFunc("GET /orchestrator/leftovers", s.orchestratorRoute((*orchestrator.Service).HandleListLeftovers))
 	s.mux.HandleFunc("POST /orchestrator/leftovers/{id}/dismiss", s.orchestratorRoute((*orchestrator.Service).HandleDismissLeftover))
 	s.mux.HandleFunc("GET /orchestrator/input-health", s.orchestratorRoute((*orchestrator.Service).HandleInputHealth))

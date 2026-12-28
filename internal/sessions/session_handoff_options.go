@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
+	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -66,6 +68,10 @@ func (s *Service) handoffOptions(ctx context.Context, session *store.Session) (m
 	if err != nil {
 		return msg.SessionHandoffOptions{}, err
 	}
+	files, err := s.filesOfSessionByMachine(session, current)
+	if err != nil {
+		return msg.SessionHandoffOptions{}, err
+	}
 	runs := runsOnHarness{service: s, session: session, byHarness: map[msg.Harness]runOnHarness{}}
 	for _, listed := range instances {
 		isCurrent := listed.ID == session.InstanceID
@@ -80,10 +86,43 @@ func (s *Service) handoffOptions(ctx context.Context, session *store.Session) (m
 		if err != nil {
 			return msg.SessionHandoffOptions{}, err
 		}
+		if option.UnavailableBecause == "" {
+			if option.Files, err = files(instance.MachineID); err != nil {
+				return msg.SessionHandoffOptions{}, err
+			}
+		}
 		option.UsageLimitReached = s.usageLimitReachedFor(ctx, option.RunsOn, current, answer.UsageLimit)
 		answer.Options = append(answer.Options, option)
 	}
 	return answer, nil
+}
+
+// filesOfSessionByMachine says what of the session's folder is on each
+// machine, as planConversationAndFolder would find it, asking once a machine.
+func (s *Service) filesOfSessionByMachine(session *store.Session, current msg.SessionRunsOn) (func(machineID string) (msg.SessionHandoffFiles, error), error) {
+	instance, err := s.HarnessStore().GetInstanceWithMachine(session.InstanceID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("read instance %s: %w", session.InstanceID, err)
+	}
+	folder, _ := harness.WorkingDirForSession(session, instance)
+	known := map[string]msg.SessionHandoffFiles{current.MachineID: msg.SessionHandoffFilesSame}
+	return func(machineID string) (msg.SessionHandoffFiles, error) {
+		if files, asked := known[machineID]; asked {
+			return files, nil
+		}
+		files := msg.SessionHandoffFilesAbsent
+		if folder != "" && current.MachineID != "" {
+			_, matches, err := s.MachineRoutes.MatchingRepositoryFolder(current.MachineID, folder, machineID)
+			if err != nil {
+				return "", fmt.Errorf("find the folder on %s that matches %s: %w", machineID, folder, err)
+			}
+			if matches {
+				files = msg.SessionHandoffFilesMatchingFolder
+			}
+		}
+		known[machineID] = files
+		return files, nil
+	}, nil
 }
 
 // dispatchGrantsOfSession is where the session's principal may run, nil for a

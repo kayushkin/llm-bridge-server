@@ -60,6 +60,16 @@ describe('the line a change leaves in the chat', () => {
     expect(sameMachine.detail).toBe('Before: CC@fable-5.2 on server, which had reached its usage limit')
   })
 
+  it('says who moved the chat and why, when an agent did', () => {
+    const moved = runChangeNotice({
+      subtype: 'session_handed_off', text: '',
+      change: { from: serverClaude, to: laptopClaude, cause: 'requested', reason: 'Its builds keep server busy.', requested_by_agent_of_session_id: 'br_9' },
+    }, names)
+    expect(moved).toMatchObject({ reason: 'Its builds keep server busy.', movedBySessionId: 'br_9' })
+    const byAPerson = runChangeNotice({ subtype: 'session_handed_off', text: '', change: { from: serverClaude, to: laptopClaude, cause: 'requested' } }, names)
+    expect(byAPerson).toMatchObject({ reason: null, movedBySessionId: null })
+  })
+
   it('says a model change as one', () => {
     const notice = runChangeNotice({ subtype: 'session_model_changed', text: '', change: { from: serverClaude, to: { ...serverClaude, model: 'claude-opus-4-6' } } }, names)
     expect(notice.text).toBe('Model → CC@opus-4.6')

@@ -13,30 +13,27 @@ func (s *Store) CreateInstance(inst *msg.Instance) error {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	inst.CreatedAt = now
 	inst.UpdatedAt = now
-	if inst.MaxConcurrentSessions == 0 {
-		inst.MaxConcurrentSessions = 1
-	}
 	_, err := s.db.Exec(`
-		INSERT INTO instances (id, harness_type, name, machine_id, working_dir, max_concurrent_sessions, enabled, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		INSERT INTO instances (id, harness_type, name, machine_id, working_dir, enabled, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		inst.ID, inst.HarnessType, inst.Name, inst.MachineID, inst.WorkingDir,
-		inst.MaxConcurrentSessions, inst.Enabled, inst.CreatedAt, inst.UpdatedAt,
+		inst.Enabled, inst.CreatedAt, inst.UpdatedAt,
 	)
 	return err
 }
 
 // instanceRowCols is the SELECT clause used by every instance query so
 // scanning stays consistent.
-const instanceRowCols = `id, harness_type, name, machine_id, working_dir, max_concurrent_sessions, enabled, created_at, updated_at`
+const instanceRowCols = `id, harness_type, name, machine_id, working_dir, enabled, created_at, updated_at`
 
 // instanceRowColsOfInstancesTable is instanceRowCols named by table, for a
 // query that joins machines.
 const instanceRowColsOfInstancesTable = `instances.id, instances.harness_type, instances.name, instances.machine_id, instances.working_dir,
-	instances.max_concurrent_sessions, instances.enabled, instances.created_at, instances.updated_at`
+	instances.enabled, instances.created_at, instances.updated_at`
 
 func instanceScanDestinations(inst *msg.Instance) []any {
 	return []any{&inst.ID, &inst.HarnessType, &inst.Name, &inst.MachineID, &inst.WorkingDir,
-		&inst.MaxConcurrentSessions, &inst.Enabled, &inst.CreatedAt, &inst.UpdatedAt}
+		&inst.Enabled, &inst.CreatedAt, &inst.UpdatedAt}
 }
 
 func finishScannedInstance(inst *msg.Instance) {
@@ -122,10 +119,10 @@ func (s *Store) ListInstancesByMachine(machineID string) ([]msg.Instance, error)
 func (s *Store) UpdateInstance(inst *msg.Instance) error {
 	inst.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
 	res, err := s.db.Exec(`
-		UPDATE instances SET harness_type=$1, name=$2, machine_id=$3, working_dir=$4, max_concurrent_sessions=$5, enabled=$6, updated_at=$7
-		WHERE id=$8`,
+		UPDATE instances SET harness_type=$1, name=$2, machine_id=$3, working_dir=$4, enabled=$5, updated_at=$6
+		WHERE id=$7`,
 		inst.HarnessType, inst.Name, inst.MachineID, inst.WorkingDir,
-		inst.MaxConcurrentSessions, inst.Enabled, inst.UpdatedAt, inst.ID,
+		inst.Enabled, inst.UpdatedAt, inst.ID,
 	)
 	if err != nil {
 		return err

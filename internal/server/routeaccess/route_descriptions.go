@@ -201,6 +201,7 @@ var routeDescriptions = map[string]routeDescription{
 	"GET /machines/harnesses":                              {routeGroupMachines, "For every machine, the harnesses whose wrapper it has, and whether its runner is connected"},
 	"POST /machines/{id}/harnesses/{harness}/instance":     {routeGroupMachines, "The instance to start that harness on that machine, made when the machine has the wrapper and no instance"},
 	"GET /machines/stats":                                  {routeGroupMachines, "Every machine with its newest health reading: CPU, memory, drives, batteries, uptime"},
+	"GET /machines/load":                                   {routeGroupMachines, "How loaded each machine was over the last `?minutes=` (default 5), what makes it busy, and what each session there used of it"},
 	"GET /machines/{id}/stats/history":                     {routeGroupMachines, "A machine's health readings over a time range, grouped into steps"},
 	"GET /machines/repository-copies":                      {routeGroupMachines, "Every machine's git work trees under its repos folder, as it last reported: branch, commits not pushed, uncommitted files, and the repo-store repo each matches"},
 	"GET /machines/{id}/disk-usage":                        {routeGroupMachines, "A runner machine's drives, its scans, its deletion in progress and its recorded deletions"},

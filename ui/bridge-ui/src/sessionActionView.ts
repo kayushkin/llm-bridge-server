@@ -23,10 +23,11 @@ export const SESSION_ACTION_TYPE_LABEL: Record<SessionActionType, string> = {
   new_session_and_send: 'Start a new session and send',
   send_to_session: 'Send a message to another session',
   stop_session: 'Stop another session',
+  hand_off_session: 'Move another session to another machine, harness or model',
 }
 
 /** The other session a button acts on, and what it does to it, for the line beside the
- *  button: "Sends to" or "Stops", then the session as a chip. Null for an action that
+ *  button: "Sends to", "Stops" or "Moves", then the session as a chip. Null for an action that
  *  names no target. */
 export function sessionActionTarget(action: SessionAction): { verb: string; sessionId: string } | null {
   const sessionId = action.offer.target_session_id
@@ -36,6 +37,8 @@ export function sessionActionTarget(action: SessionAction): { verb: string; sess
       return { verb: 'Sends to', sessionId }
     case 'stop_session':
       return { verb: 'Stops', sessionId }
+    case 'hand_off_session':
+      return { verb: 'Moves', sessionId }
     default:
       return null
   }

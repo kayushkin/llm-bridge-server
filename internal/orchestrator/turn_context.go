@@ -22,7 +22,7 @@ import (
 // order it reads them. The module also holds convo_current and
 // convo_summary from the one-shot runs, and sweeps, the part that showed the
 // sweep sessions' reports until 2026-12-07; nothing records those any more.
-var liveContextParts = []string{"agents", "tasks", "leftovers"}
+var liveContextParts = []string{"agents", "tasks", "leftovers", "machines"}
 
 // turnSessionsPerCategory is how many sessions of each kind the agents part
 // is assembled from. RenderForTurn holds the part to its budget and counts
@@ -36,9 +36,9 @@ func (s *Service) inlineBytes() int {
 
 // partBudgets is each part's share of what a turn takes; the rest is the
 // heading, the input health lines and each part's own heading line.
-func (s *Service) partBudgets() (agents, tasks, leftovers int) {
+func (s *Service) partBudgets() (agents, tasks, leftovers, machines int) {
 	inline := s.inlineBytes()
-	return inline * 55 / 100, inline * 15 / 100, inline * 15 / 100
+	return inline * 46 / 100, inline * 13 / 100, inline * 12 / 100, inline * 14 / 100
 }
 
 // contextParts computes the current value of each live context part,
@@ -55,11 +55,12 @@ func (s *Service) contextParts(ctx context.Context, note string, ranOrchestrator
 	agents := changes.Part{Name: "agents", Title: "Agent info (sessions, one line each)"}
 	tasks := changes.Part{Name: "tasks", Title: "Task info (open todos: counts and the top ten)"}
 	leftovers := changes.Part{Name: "leftovers", Title: "Leftovers (what finished sessions left unlanded)"}
-	agentsBudget, tasksBudget, leftoversBudget := s.partBudgets()
+	machines := changes.Part{Name: "machines", Title: "Machines and subscriptions (how loaded each machine is, by which sessions, and how much of each subscription is used)"}
+	agentsBudget, tasksBudget, leftoversBudget, machinesBudget := s.partBudgets()
 	readAt := time.Now()
 
-	// The three reads do not depend on each other, and this runs before
-	// every home session turn, so they run at once.
+	// The reads do not depend on each other, and this runs before every home
+	// session turn, so they run at once.
 	var (
 		wait        sync.WaitGroup
 		sessions    []bridgeclient.Session
@@ -68,13 +69,17 @@ func (s *Service) contextParts(ctx context.Context, note string, ranOrchestrator
 		openTodos   []todos.Todo
 		todosErr    error
 	)
-	wait.Add(3)
+	wait.Add(4)
 	go func() {
 		defer wait.Done()
 		sessions, sessionsErr = s.bridge.SessionsChangedSince(ctx, agentsummary.Options{}.WindowStart(time.Now()))
 	}()
 	go func() { defer wait.Done(); peers = agentsummary.ReadPeers(ctx, s.bridge) }()
 	go func() { defer wait.Done(); openTodos, todosErr = s.todos.Todos(ctx) }()
+	go func() {
+		defer wait.Done()
+		machines.Content, machines.Err = s.machinesPart(ctx, machinesBudget, readAt)
+	}()
 	wait.Wait()
 	s.recordInput(ctx, inputSessions, sessionsErr, "", readAt)
 	s.recordInput(ctx, inputPeers, peers.Err, "", readAt)
@@ -94,7 +99,7 @@ func (s *Service) contextParts(ctx context.Context, note string, ranOrchestrator
 		leftovers.Content = renderLeftovers(open, len(dismissed), leftoversBudget, s.callForTheHomeSession("/leftovers"))
 	}
 
-	parts := []changes.Part{agents, tasks, leftovers}
+	parts := []changes.Part{agents, tasks, leftovers, machines}
 	for _, part := range parts {
 		if part.Err != nil {
 			log.Printf("[orchestrator] context part %s: %v", part.Name, part.Err)

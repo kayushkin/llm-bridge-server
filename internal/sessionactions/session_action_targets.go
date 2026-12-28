@@ -1,7 +1,8 @@
 package sessionactions
 
 // The session actions that act on another session: send_to_session sends it a
-// message and stop_session stops it. They exist for an agent that manages
+// message, stop_session stops it and hand_off_session moves it to another
+// harness, machine or model. They exist for an agent that manages
 // other sessions from its own, such as producer's orchestrator, so the person
 // can approve the next step in one of them with a press.
 //
@@ -18,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/internal/textutil"
@@ -29,7 +31,7 @@ import (
 // sessionActionTypeActsOnAnotherSession says whether an action type names a
 // target session.
 func sessionActionTypeActsOnAnotherSession(actionType msg.SessionActionType) bool {
-	return actionType == msg.SessionActionSendToSession || actionType == msg.SessionActionStopSession
+	return actionType == msg.SessionActionSendToSession || actionType == msg.SessionActionStopSession || actionType == msg.SessionActionHandOffSession
 }
 
 // targetSessionOfAction reads the session an offer names and holds it to the
@@ -101,8 +103,8 @@ func (s *Service) sessionPrincipalMayReachTarget(ctx context.Context, session, t
 	return owner.IsAdministrator && peer.IsAdministrator, nil
 }
 
-// describeTargetSessionAction writes Command for a send_to_session or
-// stop_session: the target's id and name, and the message.
+// describeTargetSessionAction writes Command for an action on another
+// session: the target's id and name, and what is done to it.
 func (s *Service) describeTargetSessionAction(ctx context.Context, session *store.Session, offer msg.SessionActionOffer) (string, *sessionActionRefusal) {
 	target, refusal := s.targetSessionOfAction(ctx, session, offer)
 	if refusal != nil {
@@ -110,6 +112,9 @@ func (s *Service) describeTargetSessionAction(ctx context.Context, session *stor
 	}
 	if offer.Type == msg.SessionActionStopSession {
 		return fmt.Sprintf("stop session %s (%q, now %s): kill its harness process and mark it aborted", target.SessionID, target.DisplayName, target.State), nil
+	}
+	if offer.Type == msg.SessionActionHandOffSession {
+		return s.describeHandOffSessionAction(target, offer)
 	}
 	return fmt.Sprintf("send session %s (%q) this message, as if the person had typed it there:\n%s%s",
 		target.SessionID, target.DisplayName, offer.Message, describeSessionActionMessageInputs(offer.Inputs)), nil
@@ -133,6 +138,49 @@ func (s *Service) stopSessionAction(offer msg.SessionActionOffer) SessionActionO
 		return SessionActionOutcome{ResultSessionID: offer.TargetSessionID, Err: fmt.Errorf("stop of %s failed: %w", offer.TargetSessionID, err)}
 	}
 	return SessionActionOutcome{Output: s.describeTargetSessionStateAfter("Stopped", offer.TargetSessionID), ResultSessionID: offer.TargetSessionID}
+}
+
+// describeHandOffSessionAction says where the target would go. Whether it can
+// is asked when the button is pressed: a target in the middle of a turn now
+// may be done by then.
+func (s *Service) describeHandOffSessionAction(target *store.Session, offer msg.SessionActionOffer) (string, *sessionActionRefusal) {
+	if offer.InstanceID == "" && offer.Model == "" {
+		return "", &sessionActionRefusal{http.StatusBadRequest, "invalid_session_action_offer", "a hand_off_session names an instance_id, a model, or both"}
+	}
+	var changes []string
+	if offer.InstanceID != "" {
+		instance, err := s.HarnessStore().GetInstanceWithMachine(offer.InstanceID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", &sessionActionRefusal{http.StatusNotFound, "instance_not_found", fmt.Sprintf("instance %s does not exist", offer.InstanceID)}
+		}
+		if err != nil {
+			return "", &sessionActionRefusal{http.StatusInternalServerError, "read_instance", fmt.Sprintf("instance %s could not be read: %v", offer.InstanceID, err)}
+		}
+		changes = append(changes, fmt.Sprintf("to %s on %s (instance %s)", instance.HarnessType, instance.Machine.Name, instance.ID))
+	}
+	if offer.Model != "" {
+		changes = append(changes, "with model "+offer.Model)
+	}
+	described := fmt.Sprintf("hand session %s (%q, now %s) off %s; it keeps its chat, and its next message starts there",
+		target.SessionID, target.DisplayName, target.State, strings.Join(changes, " "))
+	if offer.Message != "" {
+		described += "; reason: " + offer.Message
+	}
+	return described, nil
+}
+
+// handOffSessionAction moves the target the way POST /sessions/{id}/handoff
+// does, as the person who pressed the button.
+func (s *Service) handOffSessionAction(session *store.Session, offer msg.SessionActionOffer) SessionActionOutcome {
+	outcome := SessionActionOutcome{ResultSessionID: offer.TargetSessionID}
+	answer := s.Sessions.HandOffSession(context.Background(), offer.TargetSessionID,
+		msg.HandoffSessionRequest{InstanceID: offer.InstanceID, Model: offer.Model, Reason: offer.Message}, session.PrincipalID)
+	if !answer.Sent() {
+		outcome.Err = fmt.Errorf("the handoff of %s was refused (%d): %s", offer.TargetSessionID, answer.Status, answer.Body)
+		return outcome
+	}
+	outcome.Output = s.describeTargetSessionStateAfter("Handed off", offer.TargetSessionID)
+	return outcome
 }
 
 // describeTargetSessionStateAfter is the output of a run that worked: what it

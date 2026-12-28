@@ -111,12 +111,11 @@ func (refusal *InstanceOfHarnessRefusal) Error() string { return refusal.Message
 // both make it, so an instance made by either looks the same.
 func newDefaultInstance(machine *msg.Machine, harnessName msg.Harness) *msg.Instance {
 	return &msg.Instance{
-		ID:                    fmt.Sprintf("inst_%d", time.Now().UnixNano()),
-		HarnessType:           harnessName,
-		Name:                  fmt.Sprintf("%s/%s", machine.Name, harnessName),
-		MachineID:             machine.ID,
-		MaxConcurrentSessions: 1,
-		Enabled:               true,
+		ID:          fmt.Sprintf("inst_%d", time.Now().UnixNano()),
+		HarnessType: harnessName,
+		Name:        fmt.Sprintf("%s/%s", machine.Name, harnessName),
+		MachineID:   machine.ID,
+		Enabled:     true,
 	}
 }
 

@@ -158,13 +158,7 @@ func peerBlock(group Group) renderBlock {
 	return block
 }
 
-func isWorking(state string) bool {
-	switch state {
-	case "running", "tool_running", "starting":
-		return true
-	}
-	return false
-}
+func isWorking(state string) bool { return msg.SessionState(state).IsActive() }
 
 func openLooseEnds(view *msg.SessionBriefView) []msg.LooseEnd {
 	if view == nil {

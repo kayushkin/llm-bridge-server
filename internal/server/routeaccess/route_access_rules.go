@@ -571,6 +571,7 @@ var RouteAccessRules = map[string]RouteAccessRule{
 	"GET /machines/harnesses":                              operatorRoute("machine registry"),
 	"POST /machines/{id}/harnesses/{harness}/instance":     operatorRoute("adds an instance to a machine"),
 	"GET /machines/stats":                                  operatorRoute("machine health readings"),
+	"GET /machines/load":                                   operatorRoute("machine health readings, and what every session uses"),
 	"GET /machines/{id}/stats/history":                     operatorRoute("machine health readings"),
 	"GET /machines/repository-copies":                      operatorRoute("every machine's copies of the operator's repositories"),
 	"GET /machines/{id}/disk-usage":                        operatorRoute("what fills a machine's drives"),

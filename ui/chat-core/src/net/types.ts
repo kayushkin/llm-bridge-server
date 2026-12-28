@@ -228,6 +228,10 @@ export interface SessionRunChange {
   handoff_id?: string;
   cause?: string;
   forked_session_id?: string;
+  /** Why it was handed off, in the words of whoever asked. */
+  reason?: string;
+  /** The session whose agent asked for it; absent when a person did. */
+  requested_by_agent_of_session_id?: string;
 }
 
 /** What a session action does when a person confirms it — `msg.SessionActionType`. */
@@ -241,7 +245,8 @@ export type SessionActionType =
   | 'fork_and_send'
   | 'new_session_and_send'
   | 'send_to_session'
-  | 'stop_session';
+  | 'stop_session'
+  | 'hand_off_session';
 
 /** How the chat draws an action's output — `msg.SessionActionResultFormat`. */
 export type SessionActionResultFormat = 'text' | 'markdown';
@@ -272,8 +277,10 @@ export interface SessionActionOffer {
   result_format?: SessionActionResultFormat;
   model?: string;
   maximum_cost_usd?: number;
-  /** The other session a send_to_session or stop_session acts on. */
+  /** The other session a send_to_session, stop_session or hand_off_session acts on. */
   target_session_id?: string;
+  /** Where a hand_off_session moves its target: a harness on a machine. */
+  instance_id?: string;
   /** Text boxes the button shows (run_command and send_to_session). */
   inputs?: SessionActionInput[];
 }

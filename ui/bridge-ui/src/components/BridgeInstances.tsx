@@ -36,7 +36,6 @@ type InstanceFormState = {
   harness_type: string
   machine_id: string
   working_dir: string
-  max_concurrent_sessions: number
 }
 
 const emptyInstanceForm = (defaultMachineID = ''): InstanceFormState => ({
@@ -44,7 +43,6 @@ const emptyInstanceForm = (defaultMachineID = ''): InstanceFormState => ({
   harness_type: 'claude_code',
   machine_id: defaultMachineID,
   working_dir: '',
-  max_concurrent_sessions: 1,
 })
 
 export function BridgeInstances() {
@@ -140,7 +138,6 @@ export function BridgeInstances() {
       harness_type: i.harness_type,
       machine_id: i.machine_id ?? '',
       working_dir: i.working_dir ?? '',
-      max_concurrent_sessions: i.max_concurrent_sessions,
     })
     setEditInstanceId(i.id)
     setShowInstanceForm(true)
@@ -295,7 +292,6 @@ export function BridgeInstances() {
               </select>
             </label>
             <label><span>Working Dir</span><input value={instanceForm.working_dir} onChange={e => setInstanceForm(f => ({ ...f, working_dir: e.target.value }))} placeholder="(uses machine default)" /></label>
-            <label><span>Max Sessions</span><input type="number" value={instanceForm.max_concurrent_sessions} onChange={e => setInstanceForm(f => ({ ...f, max_concurrent_sessions: parseInt(e.target.value) || 1 }))} min={1} /></label>
           </div>
           <div className="bi-form-actions">
             <button className="bi-save-btn" onClick={submitInstance}>{editInstanceId ? 'Update' : 'Create'}</button>
@@ -333,7 +329,7 @@ export function BridgeInstances() {
                     {item.working_dir && <span>{item.working_dir}</span>}
                   </div>
                   <div className="bi-card-stats">
-                    <span>Sessions: {status?.active_sessions ?? 0} / {item.max_concurrent_sessions}</span>
+                    <span>Sessions: {status?.active_sessions ?? 0}</span>
                     <span>Credentials: {creds.length}</span>
                   </div>
 

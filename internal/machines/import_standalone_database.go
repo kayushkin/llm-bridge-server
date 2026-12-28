@@ -51,7 +51,7 @@ var standaloneTables = []standaloneTable{
 	}},
 	{name: "instances", orderBy: "id", columns: []standaloneColumn{
 		column("id", text), column("harness_type", text), column("name", text), column("machine_id", text),
-		column("working_dir", text), column("max_concurrent_sessions", integer), column("enabled", boolean),
+		column("working_dir", text), column("enabled", boolean),
 		column("created_at", timestamp), column("updated_at", timestamp),
 	}},
 	{name: "instance_credentials", orderBy: "instance_id, credential_id", columns: []standaloneColumn{
@@ -65,6 +65,10 @@ var standaloneTables = []standaloneTable{
 // schema and dropped from the one fresh files get. A file without it takes
 // the module's default.
 var columnsAStoreMayLack = map[string]map[string]bool{"instance_credentials": {"max_concurrent": true}}
+
+// columnsTheModuleDropped are columns every file has and the module no longer
+// keeps. An import reads past them, since nothing they held was ever used.
+var columnsTheModuleDropped = map[string][]string{"instances": {"max_concurrent_sessions"}}
 
 // ImportCounts says how many rows of each table an import copied.
 type ImportCounts struct {
@@ -109,6 +113,7 @@ func ImportStandaloneDatabase(ctx context.Context, db *sql.DB, sqlitePath string
 			kept = append(kept, column)
 			names = append(names, column.sqliteName)
 		}
+		names = append(names, columnsTheModuleDropped[table.name]...)
 		if err := standalonesqlite.CheckColumns(ctx, source, "harness-store", table.name, names); err != nil {
 			return counts, fmt.Errorf("%s: %w", sqlitePath, err)
 		}

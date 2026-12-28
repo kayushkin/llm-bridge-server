@@ -299,6 +299,8 @@ func (s *Service) performSessionAction(session *store.Session, action store.Sess
 		return s.sendToSessionAction(offer, inputValues)
 	case msg.SessionActionStopSession:
 		return s.stopSessionAction(offer)
+	case msg.SessionActionHandOffSession:
+		return s.handOffSessionAction(session, offer)
 	}
 	return SessionActionOutcome{Err: fmt.Errorf("unknown action type %q", offer.Type)}
 }
@@ -383,6 +385,7 @@ var sessionActionFieldsByType = map[msg.SessionActionType]sessionActionFieldUse{
 	msg.SessionActionNewSessionAndSend: {required: []string{"message"}},
 	msg.SessionActionSendToSession:     {required: []string{"target_session_id", "message"}, optional: []string{"inputs"}},
 	msg.SessionActionStopSession:       {required: []string{"target_session_id"}},
+	msg.SessionActionHandOffSession:    {required: []string{"target_session_id"}, optional: []string{"instance_id", "model", "message"}},
 }
 
 type sessionActionOfferField struct {
@@ -402,6 +405,7 @@ func sessionActionOfferFields(offer msg.SessionActionOffer) []sessionActionOffer
 		{"maximum_cost_usd", offer.MaximumCostUSD > 0},
 		{"inputs", len(offer.Inputs) > 0},
 		{"target_session_id", strings.TrimSpace(offer.TargetSessionID) != ""},
+		{"instance_id", offer.InstanceID != ""},
 	}
 }
 
@@ -478,7 +482,7 @@ func (s *Service) describeSessionAction(ctx context.Context, session *store.Sess
 		return fmt.Sprintf("start a new session named %q as a new chat starts — %s harness, instance %s, principal %s, the instance's working directory and default settings, none of session %s's history — and send it this message: %s",
 			offer.Label, session.Harness, textutil.OrNone(session.InstanceID), textutil.OrNone(session.PrincipalID),
 			session.SessionID, offer.Message), nil
-	case msg.SessionActionSendToSession, msg.SessionActionStopSession:
+	case msg.SessionActionSendToSession, msg.SessionActionStopSession, msg.SessionActionHandOffSession:
 		return s.describeTargetSessionAction(ctx, session, offer)
 	}
 	return "", &sessionActionRefusal{http.StatusBadRequest, "invalid_session_action_offer", fmt.Sprintf("type %q is not an action type", offer.Type)}

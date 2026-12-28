@@ -42,11 +42,11 @@ func (s *Store) InsertSessionAction(action *SessionAction) error {
 	var rowID int64
 	if err := s.db.QueryRow(
 		`INSERT INTO session_actions (session_id, label, type, repo_id, scheduler_job_id, message, shell_command, working_directory,
-		 result_format, model, maximum_cost_usd, command, state, offered_at, review, inputs, target_session_id, report_success)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+		 result_format, model, maximum_cost_usd, command, state, offered_at, review, inputs, target_session_id, report_success, instance_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id`,
 		action.SessionID, offer.Label, string(offer.Type), offer.RepoID, offer.SchedulerJobID, offer.Message, offer.ShellCommand,
 		offer.WorkingDirectory, string(offer.ResultFormat), offer.Model, offer.MaximumCostUSD,
-		action.Command, string(action.State), action.OfferedAt.UTC(), review, inputs, offer.TargetSessionID, offer.ReportSuccess,
+		action.Command, string(action.State), action.OfferedAt.UTC(), review, inputs, offer.TargetSessionID, offer.ReportSuccess, offer.InstanceID,
 	).Scan(&rowID); err != nil {
 		return fmt.Errorf("insert session action for %s: %w", action.SessionID, err)
 	}
@@ -229,7 +229,7 @@ func (s *Store) MarkRunningSessionActionsOutcomeUnknown(explanation string, now 
 
 const sessionActionSelect = `SELECT id, session_id, label, type, repo_id, scheduler_job_id, message, shell_command, working_directory,
 	result_format, model, maximum_cost_usd, command, state, offered_at, run_by_principal_id, started_at, finished_at, output, error,
-	result_session_id, review, cost_usd, inputs, target_session_id, report_success, withdrawn_at, withdrawn_reason FROM session_actions`
+	result_session_id, review, cost_usd, inputs, target_session_id, report_success, instance_id, withdrawn_at, withdrawn_reason FROM session_actions`
 
 func sessionActionIDOf(rowID int64) string {
 	return fmt.Sprintf("%s%06d", sessionActionIDPrefix, rowID)
@@ -258,7 +258,7 @@ func scanSessionAction(scanner sessionActionScanner) (SessionAction, error) {
 	if err := scanner.Scan(&rowID, &action.SessionID, &action.Offer.Label, &actionType, &action.Offer.RepoID, &action.Offer.SchedulerJobID,
 		&action.Offer.Message, &action.Offer.ShellCommand, &action.Offer.WorkingDirectory, &resultFormat, &action.Offer.Model,
 		&action.Offer.MaximumCostUSD, &action.Command, &state, &offeredAt, &action.RunByPrincipalID, &startedAt, &finishedAt,
-		&action.Output, &action.Error, &action.ResultSessionID, &review, &action.CostUSD, &inputs, &action.Offer.TargetSessionID, &reportSuccess,
+		&action.Output, &action.Error, &action.ResultSessionID, &review, &action.CostUSD, &inputs, &action.Offer.TargetSessionID, &reportSuccess, &action.Offer.InstanceID,
 		&withdrawnAt, &action.WithdrawnReason); err != nil {
 		return SessionAction{}, err
 	}

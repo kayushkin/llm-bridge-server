@@ -12,6 +12,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/postgresstorage"
 	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
+	"github.com/kayushkin/llm-bridge/msg"
 )
 
 func newTestStore(t *testing.T) (*Store, *sql.DB) {
@@ -617,5 +618,53 @@ func TestTheImportRefusesAFieldItDoesNotKnow(t *testing.T) {
 	}
 	if held != 0 {
 		t.Fatal("a refused import left rows behind")
+	}
+}
+
+// A machine that dips and is busy again within half an hour is in one spell;
+// after that it is in a new one.
+func TestABusyMachineKeepsOneSpellUntilItHasBeenCalmAWhile(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	const calmFor = 30 * time.Minute
+	began := time.Date(2026, 12, 27, 18, 0, 0, 0, time.UTC)
+	desk := func(because string) []BusyMachine {
+		return []BusyMachine{{MachineID: "m_desk", MachineName: "desk", Busy: msg.MachineBusy{Resource: msg.MachineResourceCPU, Because: because}}}
+	}
+	look := func(busy []BusyMachine, at time.Time) []MachineBusySpell {
+		t.Helper()
+		spells, err := store.RecordBusyMachines(ctx, busy, calmFor, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spells
+	}
+	first := look(desk("91%"), began)
+	if len(first) != 1 || first[0].ID != "machine_busy_spell_000001" || !first[0].RaisedAt.IsZero() {
+		t.Fatalf("first look: %+v", first)
+	}
+	if err := store.NoteMachineBusySpellNotRaised(ctx, first[0].ID, "no session runs there"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkMachineBusySpellRaised(ctx, first[0].ID, "message-1", began.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	look(nil, began.Add(10*time.Minute))
+	again := look(desk("97%"), began.Add(25*time.Minute))
+	if len(again) != 1 || again[0].ID != first[0].ID || again[0].Because != "97%" || !again[0].StartedAt.Equal(began) ||
+		again[0].RaisedMessageID != "message-1" || again[0].NotRaisedBecause != "" {
+		t.Fatalf("busy again within half an hour: %+v", again)
+	}
+	look(nil, began.Add(55*time.Minute))
+	later := look(desk("88%"), began.Add(60*time.Minute))
+	if len(later) != 1 || later[0].ID == first[0].ID || !later[0].RaisedAt.IsZero() {
+		t.Fatalf("busy after a long calm: %+v", later)
+	}
+	spells, err := store.MachineBusySpells(ctx, 10)
+	if err != nil || len(spells) != 2 || spells[0].ID != later[0].ID || !spells[1].EndedAt.Equal(began.Add(25*time.Minute)) || !spells[0].EndedAt.IsZero() {
+		t.Fatalf("spells: %+v %v", spells, err)
+	}
+	if err := store.NoteMachineBusySpellNotRaised(ctx, "machine_busy_spell_000099", "x"); err == nil {
+		t.Error("a spell that does not exist was updated")
 	}
 }

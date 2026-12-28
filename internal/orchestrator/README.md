@@ -1,6 +1,6 @@
 # The orchestrator
 
-One agent that knows the state of every session, todo and card on this server, dispatches workers, and interrupts sparingly. Its persona is in `persona/persona.md`. Until 2026-12 it was a service of its own, orchestratord, on port 8310; it now runs in this server, switched by the stored setting `orchestrator.enabled` (off by default). While the switch is off, every route under `/orchestrator/` answers 503 `orchestrator_off`, the sweep does nothing, and an approved request or patch from a connected server needs an instance a person names.
+One agent that knows the state of every session, todo and card on this server, dispatches workers, and interrupts sparingly. Its persona is in `persona/persona.md`. Until 2026-12 it was a service of its own, orchestratord, on port 8310; it now runs in this server, switched by the stored setting `orchestrator.enabled` (off by default). While the switch is off, every route under `/orchestrator/` answers 503 `orchestrator_off`, the sweep and the machine watch do nothing, and an approved request or patch from a connected server needs an instance a person names.
 
 ## How it works
 
@@ -19,7 +19,7 @@ The answer to that call is the turn's context, held to `orchestrator.home_sessio
 
 - one `## INPUTS` line, which names every input that is failing or stale;
 - the last sweep's receipt;
-- the line changes since the previous turn in three **context parts**: `agents` (sessions here and on each connected server, with their cards, briefs and remarks), `tasks` (open todos: counts and ten by name) and `leftovers`.
+- the line changes since the previous turn in four **context parts**: `agents` (sessions here and on each connected server, with their cards, briefs and remarks), `tasks` (open todos: counts and ten by name), `leftovers`, and `machines` (each machine's load over ten minutes, the heaviest sessions on the busy ones, and how much of each subscription is used).
 
 The parts are read only when a turn, a sweep or a person asks, never on a timer. A part's version is recorded only when its text changed.
 
@@ -31,6 +31,14 @@ The **sweep** is the `orchestrator_sweep` background work task, every two hours.
 4. It writes a receipt.
 5. While autonomous mode is on and the week's limit is not spent, it sends the home session one message about new leftovers. The home session then offers a button for each, or dismisses it.
 
+The **machine watch** is the `orchestrator_machine_watch` background work task, every five minutes. It does no model work either:
+
+1. It reads `GET /machines/load`: how busy each machine was over the last ten minutes, and what each session on it used.
+2. It keeps one spell per stretch of a machine being busy (`machine_busy_spell_000001`), which ends once the machine has been calm for 30 minutes.
+3. It sends the home session one message a spell, while autonomous mode is on and the week's limit is not spent, and only when moving a session could help: the machine's sessions use at least 30% of what it is short of, and another connected machine is not busy. Otherwise the spell records why it stayed quiet, and the next look asks again.
+
+What to do is the home session's decision (`persona.md`, *Where sessions run*). It may move a session itself when only the machine changes. Another harness or another model is the person's choice, which `POST /sessions/{id}/handoff` enforces, so it offers those as a `hand_off_session` button.
+
 Autonomous mode and the weekly limit are the orchestrator's own record (`PUT /orchestrator/config`), not settings. The week starts on Monday at 00:00 UTC.
 
 The orchestrator reads the rest of the server through the server's own routes, in process, as the internal service (`HTTPClientToThisServer`):
@@ -38,13 +46,14 @@ The orchestrator reads the rest of the server through the server's own routes, i
 - sessions, briefs and peer connections;
 - `/models/` for the model role;
 - `/issues/items` for todos and `/issues` for cards;
-- `/git-activity/` and `/repos/` for git moves and deploys.
+- `/git-activity/` and `/repos/` for git moves and deploys;
+- `/machines/load` for what loads each machine, and `/usage/` for the subscriptions.
 
 Its records are in the Postgres module `orchestrator` (`orchestratorstore`), which holds:
 
 - the settings row, the sweep cursor and the home session;
 - remarks (`remark_000001`) and leftovers with the sessions that left them;
-- sweep receipts and the input board;
+- sweep receipts, machine busy spells and the input board;
 - the delivery cursor and every version of every context part;
 - the one-shot runs and their conversation from before the home session, which nothing adds to.
 
@@ -58,6 +67,7 @@ Every route is an operator route; README's route table describes each.
 | `POST`/`GET /orchestrator/home-session/changes` | take (the hook) or peek at a turn's changes |
 | `POST /orchestrator/home-session/messages` | `{"message","trigger"}`; 409 `autonomous_mode_off`, 429 `week_limit_reached` |
 | `POST`/`GET /orchestrator/sweeps` | run a sweep; the newest 100 receipts |
+| `POST /orchestrator/machine-watch`, `GET /orchestrator/machine-busy-spells` | look at the machines once; the newest busy spells, each with when the home session was told or why it was not |
 | `GET /orchestrator/leftovers`, `POST …/{id}/dismiss` | leftovers by `state`; dismiss with `{"because"}` |
 | `GET`/`POST /orchestrator/remarks`, `POST …/{id}/close` | the orchestrator's notes on sessions, beside each chat's brief |
 | `GET /orchestrator/brief`, `/agent-summary`, `/task-history/{item}` | what the parts are made from |

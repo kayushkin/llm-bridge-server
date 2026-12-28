@@ -89,54 +89,18 @@ type placementOption struct {
 	availableMemoryBytes int64
 	// load is the machine's average over placementLoadWindow, or nil when it
 	// sent no reading in that time.
-	load     *placementLoad
+	load     *averageLoad
 	sessions int
 	// refusedByGrants says why the principal's grants refuse the machine, or
 	// is empty.
 	refusedByGrants string
 }
 
-// placementLoad is a machine's average load over placementLoadWindow.
-type placementLoad struct {
-	// cpuUsagePercent is negative when no reading carried it.
-	cpuUsagePercent      float64
-	availableMemoryBytes int64
-}
-
-// loadOfReadings averages a machine's recent readings, or is nil for none.
-func loadOfReadings(readings []msg.MachineStats) *placementLoad {
-	if len(readings) == 0 {
-		return nil
-	}
-	var memorySum int64
-	var cpuSum float64
-	cpuReadings := 0
-	for _, reading := range readings {
-		memorySum += readingAvailableMemoryBytes(reading)
-		if reading.CPUUsagePercent != nil {
-			cpuSum += *reading.CPUUsagePercent
-			cpuReadings++
-		}
-	}
-	load := placementLoad{cpuUsagePercent: -1, availableMemoryBytes: memorySum / int64(len(readings))}
-	if cpuReadings > 0 {
-		load.cpuUsagePercent = cpuSum / float64(cpuReadings)
-	}
-	return &load
-}
-
 // whyBusy says what makes the machine busy, or is empty when it is not, or
 // when it sent no reading that could say.
 func (option placementOption) whyBusy() string {
-	if option.load == nil {
-		return ""
-	}
-	minutes := int(placementLoadWindow.Minutes())
-	if option.load.cpuUsagePercent > busyCPUUsagePercent {
-		return fmt.Sprintf("it averaged %.0f%% CPU over the last %d minutes", option.load.cpuUsagePercent, minutes)
-	}
-	if option.load.availableMemoryBytes < busyAvailableMemoryBytes {
-		return fmt.Sprintf("it averaged %.1f GiB of free memory over the last %d minutes", float64(option.load.availableMemoryBytes)/(1<<30), minutes)
+	if busy := option.load.busy(placementLoadWindow); busy != nil {
+		return busy.Because
 	}
 	return ""
 }

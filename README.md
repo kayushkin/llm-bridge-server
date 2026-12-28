@@ -110,7 +110,7 @@ A session runs on an enabled *instance* of its harness, so a machine and an inst
 
 The orchestrator places approved patches on local Codex. Each new patch session takes the Codex model from `bridge-prefs.defaults.codex.model`. If the selected machine has no enabled Codex instance, the patch stays approved for another placement. Administrators can still place a patch directly on a different local harness. For other requests the bridge redirects automatic Claude Code placements to Codex on the selected machine.
 
-If Claude Code refuses a new chat's first text message for lack of credits, the bridge hands the chat off to an eligible Codex instance on the same machine, once, and sends the message there. This is the only handoff the server makes by itself.
+If Claude Code refuses a new chat's first text message for lack of credits, the bridge hands the chat off to an eligible Codex instance on the same machine, once, and sends the message there. This is the only handoff the server makes without someone deciding on it.
 
 The bridge checks the provider's credit error and the recorded turn first. A generic rate limit, a tool call or an answer prevents it. Forks, sessions with agents or bundles, and custom tool restrictions stay on the original harness. A failed handoff records the reason in the chat and stops.
 
@@ -125,6 +125,8 @@ curl -s -X POST localhost:8160/sessions/<id>/handoff -H "$H" -H 'Content-Type: a
 ```
 
 `resend_unanswered_message` sends the last message again when a usage limit held back its answer; without such a message the call is 409 `no_unanswered_message`. A session that is working, waits on a permission, or runs inside its parent's harness is refused with 409, and so is one with a setting the other harness cannot keep, such as an agent, tools switched off by name or an MCP configuration.
+
+An agent may move a session to another machine with its own token, giving a `reason` the chat shows. It may not change the harness or the model: those are the person's choice, which an agent offers with `bridge-button --hand-off`.
 
 Each handoff, model change and fork writes a line in the chat: a `system` event with `run_change`, which says what the session ran on before and after.
 
@@ -443,6 +445,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/machines` | Add a machine (harness-store) | operator |
 | `GET` | `/machines/harness-login-problems` | 503 naming each harness with an enabled instance whose login is signed out or ends within 3 days; 200 when none is | operator |
 | `GET` | `/machines/harnesses` | For every machine, the harnesses whose wrapper it has, and whether its runner is connected | operator |
+| `GET` | `/machines/load` | How loaded each machine was over the last `?minutes=` (default 5), what makes it busy, and what each session there used of it | operator |
 | `GET` | `/machines/repository-copies` | Every machine's git work trees under its repos folder, as it last reported: branch, commits not pushed, uncommitted files, and the repo-store repo each matches | operator |
 | `GET` | `/machines/stats` | Every machine with its newest health reading: CPU, memory, drives, batteries, uptime | operator |
 | `DELETE` | `/machines/{id}` | Remove a machine (harness-store) | operator |
@@ -1360,7 +1363,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/orchestrator/config` | Autonomous mode, the weekly limit and the week's spend | operator |
 | `PUT` | `/orchestrator/config` | Set autonomous mode or the weekly limit: `{"enabled","week_limit_usd"}`; 502 `home_session_ceiling_not_set`, with `config`, when saved but the session's ceiling did not move | operator |
 | `POST` | `/orchestrator/config/reset-week` | Count the week's spend again from the home session's spend now | operator |
-| `GET` | `/orchestrator/context` | The newest version of each context part (agents, tasks, leftovers) | operator |
+| `GET` | `/orchestrator/context` | The newest version of each context part (agents, tasks, leftovers, machines) | operator |
 | `POST` | `/orchestrator/context/snapshot` | Read and record the context parts now, then answer them | operator |
 | `GET` | `/orchestrator/context/{part}/history` | A context part's versions, newest first: `limit` (50) | operator |
 | `GET` | `/orchestrator/context/{part}/version/{id}` | One version of a context part | operator |
@@ -1372,6 +1375,8 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/orchestrator/input-health` | Each input the orchestrator reads, with its last read, success and failure; 503 while any is failing or stale | operator |
 | `GET` | `/orchestrator/leftovers` | Leftovers, oldest first: the open ones, or `state` (open, dismissed, cleared; repeatable; `all`) | operator |
 | `POST` | `/orchestrator/leftovers/{id}/dismiss` | Mark an open leftover as meant to stay: `{"because"}`, required | operator |
+| `GET` | `/orchestrator/machine-busy-spells` | The newest stretches of a machine being busy, newest first, each with when the home session was told or why it was not: `limit` (100) | operator |
+| `POST` | `/orchestrator/machine-watch` | Look once at how loaded the machines are, and tell the home session, once a busy spell, when a machine's sessions keep it busy while another is not; 502 `machine_watch_failed` | operator |
 | `GET` | `/orchestrator/remarks` | The orchestrator's remarks on sessions, oldest first: `session_id` (repeatable), `include_closed=true` | operator |
 | `POST` | `/orchestrator/remarks` | Leave a remark on a session: `{"session_id","text"}`. 201 | operator |
 | `POST` | `/orchestrator/remarks/{id}/close` | Close a remark: `{"because"}` or no body; 409 `remark_closed` when it already is | operator |

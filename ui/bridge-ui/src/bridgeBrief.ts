@@ -19,6 +19,7 @@ import {
   BridgeBriefKindPeerPlacement,
   BridgeBriefKindPeerRequest,
   BridgeBriefKindSweep,
+  BridgeBriefKindMachineWatch,
 } from '@kayushkin/llm-bridge-types'
 
 export interface BridgeBriefQuote {
@@ -92,6 +93,7 @@ const kindLabels: Record<string, string> = {
   [BridgeBriefKindPeerRequest]: 'Request from a connected server',
   [BridgeBriefKindPeerPlacement]: 'Approved; choose where it runs',
   [BridgeBriefKindSweep]: 'Orchestrator sweep',
+  [BridgeBriefKindMachineWatch]: 'A machine is busy with sessions',
 }
 
 /** What a card says a brief of this kind is. A kind this library does not

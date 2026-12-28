@@ -17,6 +17,7 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/sessionusage"
 	"github.com/kayushkin/llm-bridge-server/internal/machines/toolchains"
 )
 
@@ -58,6 +59,8 @@ type Client struct {
 	// machineStatsCollector keeps CPU counters between readings, so it lives
 	// across connections.
 	machineStatsCollector *machinestats.Collector
+	// sessionUsageCollector keeps each session's, for the same reason.
+	sessionUsageCollector *sessionusage.Collector
 
 	// Seeded context state. machineID is set once per Welcome and reused
 	// across reconciliations; reconcilers run in the background for each
@@ -90,6 +93,7 @@ func NewClient(cfg *Config) *Client {
 		reconcilers:   make(map[runnerprotocol.SeedSource]*SeedReconciler),
 
 		machineStatsCollector: machinestats.NewCollector(),
+		sessionUsageCollector: sessionusage.NewCollector(),
 
 		harnessLoginsAskedAgain: make(chan struct{}, 1),
 	}

@@ -12,6 +12,7 @@
 #   bridge-button "Tidy old worktrees"     --new-session "<task>"
 #   bridge-button "Answer the test chat"   --send-to <session id> "<message>"
 #   bridge-button "Stop the test chat"     --stop-session <session id>
+#   bridge-button "Go on in Codex"         --hand-off <session id> --to <instance id> [--model <model>] [--reason "<why>"]
 #   bridge-button withdraw <action id> "<why it is out of date>"
 #   bridge-button waiting
 #
@@ -31,7 +32,9 @@
 # instance's working directory and default settings, not this session's. Find a repo's id with repo-store's GET /repos/by-name/{name}.
 #
 # --send-to sends another session (br_…) a message, as if the person had typed
-# it there; --stop-session stops another session. Either target must exist,
+# it there; --stop-session stops another session; --hand-off moves another
+# session to the harness on a machine that --to names, to the model --model
+# names, or both, and keeps its chat. The target must exist,
 # must not be this session, and must belong to this session's principal; the
 # button shows the target's id and name. --input works on --send-to too: name
 # the box in the message as $BRIDGE_INPUT_NAME (single-quote it), and what the
@@ -130,6 +133,9 @@ while [ $# -gt 0 ]; do
       [ $# -ge 3 ] || usage
       set_field type send_to_session; set_field target_session_id "$2"; set_field message "$3"; shift 3 ;;
     --stop-session)  set_field type stop_session;         set_field target_session_id "$2"; shift 2 ;;
+    --hand-off)      set_field type hand_off_session;     set_field target_session_id "$2"; shift 2 ;;
+    --to)            set_field instance_id "$2"; shift 2 ;;
+    --reason)        set_field message "$2"; shift 2 ;;
     --in)            set_field working_directory "$2"; shift 2 ;;
     --markdown)      set_field result_format markdown; shift ;;
     --model)         set_field model "$2"; shift 2 ;;

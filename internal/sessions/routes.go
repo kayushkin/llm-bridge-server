@@ -55,6 +55,9 @@ func (s *Service) Mount(mux httproutes.Mux, touchingKeepAwake func(http.HandlerF
 	mux.HandleFunc("GET /effective-config", s.HandleDryRunEffectiveConfig)
 	mux.HandleFunc("GET /sessions/{id}/placement", s.HandleSessionPlacement)
 	mux.HandleFunc("GET /placement-needs", s.HandlePlacementNeeds)
+	if s.HarnessStore() != nil {
+		mux.HandleFunc("GET /machines/load", s.HandleMachinesLoad)
+	}
 	mux.HandleFunc("GET /folders", s.HandleListFolders)
 	mux.HandleFunc("POST /folders", s.HandleCreateFolder)
 	mux.HandleFunc("DELETE /folders/{name}", s.HandleDeleteFolder)

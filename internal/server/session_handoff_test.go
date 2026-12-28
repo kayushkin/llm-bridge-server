@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -530,6 +532,106 @@ func TestHandoffRefusals(t *testing.T) {
 	h.refuses(h.sessionID, msg.HandoffSessionRequest{InstanceID: codexInstanceID}, 409, "session_busy")
 	if options := h.options(); !strings.Contains(options.RefusedBecause, "working") {
 		t.Errorf("options while it works: %+v", options)
+	}
+}
+
+// An agent may move a chat to another machine and must say why. What answers
+// the chat, its harness and its model, is the person's choice.
+func TestAnAgentMovesAChatOnlyToAnotherMachine(t *testing.T) {
+	h := newHandoffTest(t, `{"model":"test-claude"}`)
+	if err := h.server.harnessStore.CreateMachine(&msg.Machine{ID: "m_other", Name: "other-machine", Hostname: "localhost", Transport: msg.TransportLocal}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.harnessStore.CreateInstance(&msg.Instance{ID: "claude-elsewhere", MachineID: "m_other", Name: "elsewhere", HarnessType: msg.HarnessClaudeCode, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	asAgent := func(body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("POST", "/sessions/"+h.sessionID+"/handoff", strings.NewReader(body))
+		request.SetPathValue("id", h.sessionID)
+		recorder := httptest.NewRecorder()
+		h.server.sessions.HandleHandoffSession(recorder, requestcaller.WithCaller(request, requestcaller.Caller{SessionAgentTokenOfSessionID: "br_orchestrator"}))
+		return recorder
+	}
+	for _, refused := range []struct {
+		body   string
+		status int
+		code   string
+	}{
+		{`{"instance_id":"claude-elsewhere"}`, 400, "reason_required"},
+		{`{"instance_id":"claude-elsewhere","reason":"  "}`, 400, "reason_required"},
+		{`{"model":"test-claude-small","reason":"cheaper"}`, 403, "person_chooses_the_model"},
+		{`{"instance_id":"` + codexInstanceID + `","reason":"its limit is used up"}`, 403, "person_chooses_the_harness"},
+	} {
+		if answer := asAgent(refused.body); answer.Code != refused.status || !strings.Contains(answer.Body.String(), `"`+refused.code+`"`) {
+			t.Errorf("%s: %d %s, want %d %s", refused.body, answer.Code, answer.Body, refused.status, refused.code)
+		}
+	}
+	if changes := h.runChanges(); len(changes) != 0 {
+		t.Fatalf("a refused handoff left a line in the chat: %+v", changes)
+	}
+
+	files := map[string]msg.SessionHandoffFiles{}
+	for _, option := range h.options().Options {
+		files[option.RunsOn.InstanceID] = option.Files
+	}
+	if files[h.claudeCodeID] != msg.SessionHandoffFilesSame || files[codexInstanceID] != msg.SessionHandoffFilesSame || files["claude-elsewhere"] != msg.SessionHandoffFilesAbsent {
+		t.Errorf("what each option has of the chat's files: %v", files)
+	}
+
+	if answer := asAgent(`{"instance_id":"claude-elsewhere","reason":"Its builds keep test-machine busy."}`); answer.Code != 200 {
+		t.Fatalf("handoff: %d %s", answer.Code, answer.Body)
+	}
+	changes := h.runChanges()
+	if len(changes) != 1 || changes[0].RunChange.Reason != "Its builds keep test-machine busy." || changes[0].RunChange.RequestedByAgentOfSessionID != "br_orchestrator" ||
+		!strings.Contains(changes[0].Message, "Its builds keep test-machine busy.") {
+		t.Fatalf("the chat's lines: %+v", changes)
+	}
+	handoffs, err := h.store.SessionHandoffs(h.sessionID)
+	if err != nil || len(handoffs) != 1 || handoffs[0].Reason != "Its builds keep test-machine busy." || handoffs[0].RequestedByAgentOfSessionID != "br_orchestrator" {
+		t.Fatalf("handoffs: %+v %v", handoffs, err)
+	}
+	placement, _, err := h.store.SessionPlacementOf(h.sessionID)
+	if err != nil || placement.MachineID != "m_other" || !strings.Contains(placement.Reason, "Its builds keep test-machine busy.") {
+		t.Fatalf("placement: %+v %v", placement, err)
+	}
+}
+
+// A person who presses the button chose the harness, so the agent's limits do
+// not hold it.
+func TestAHandOffSessionButtonMovesTheOtherSessionToAnotherHarness(t *testing.T) {
+	h := newHandoffTest(t, `{"model":"test-claude"}`)
+	if err := h.store.CreateSession(&store.Session{SessionID: "br_manager", Harness: msg.HarnessClaudeCode, State: string(msg.SessionIdle), Type: msg.SessionTypeInteractive}); err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []struct {
+		offer  map[string]any
+		status int
+		code   string
+	}{
+		{map[string]any{"label": "x", "type": "hand_off_session", "target_session_id": h.sessionID}, 400, "invalid_session_action_offer"},
+		{map[string]any{"label": "x", "type": "hand_off_session", "target_session_id": h.sessionID, "instance_id": "missing"}, 404, "instance_not_found"},
+	} {
+		if answer := offerAsInternalService(t, h.server, "br_manager", refused.offer); answer.Code != refused.status || !strings.Contains(answer.Body.String(), refused.code) {
+			t.Errorf("%v: %d %s, want %d %s", refused.offer, answer.Code, answer.Body, refused.status, refused.code)
+		}
+	}
+	offered := offeredAction(t, offerAsInternalService(t, h.server, "br_manager", map[string]any{
+		"label": "Go on in Codex", "type": "hand_off_session", "target_session_id": h.sessionID, "instance_id": codexInstanceID, "message": "Claude's week is used up.",
+	}))
+	if !strings.Contains(offered.Command, "off to codex on test-machine (instance "+codexInstanceID+")") || !strings.Contains(offered.Command, "reason: Claude's week is used up.") {
+		t.Errorf("command = %q", offered.Command)
+	}
+	recorder := httptest.NewRecorder()
+	asInternalService(h.server).ServeHTTP(recorder, runRequest("br_manager", offered.ActionID))
+	if recorder.Code != 202 {
+		t.Fatalf("run: %d %s", recorder.Code, recorder.Body)
+	}
+	if finished := waitForSessionActionToEnd(t, h.store, "br_manager", offered.ActionID); finished.State != msg.SessionActionSucceeded || finished.ResultSessionID != h.sessionID {
+		t.Fatalf("finished = %+v", finished)
+	}
+	changes := h.runChanges()
+	if len(changes) != 1 || changes[0].RunChange.To.Harness != msg.HarnessCodex || changes[0].RunChange.Reason != "Claude's week is used up." || changes[0].RunChange.RequestedByAgentOfSessionID != "" {
+		t.Fatalf("the chat's lines: %+v", changes)
 	}
 }
 

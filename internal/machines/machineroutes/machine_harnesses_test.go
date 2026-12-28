@@ -82,7 +82,7 @@ func TestFindOrCreateInstanceMakesOneThenFindsIt(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("first call: created=%v err=%v", created, err)
 	}
-	if made.Name != "laptop/inber" || made.MachineID != "m_laptop" || made.HarnessType != msg.HarnessInber || !made.Enabled || made.MaxConcurrentSessions != 1 {
+	if made.Name != "laptop/inber" || made.MachineID != "m_laptop" || made.HarnessType != msg.HarnessInber || !made.Enabled {
 		t.Fatalf("made %+v", made)
 	}
 	if made.Machine == nil || made.Machine.ID != "m_laptop" {

@@ -27,7 +27,6 @@ const instance = (overrides: Partial<Instance>): Instance => ({
   harness_type: 'claude_code',
   name: 'CC',
   machine_id: 'm-1',
-  max_concurrent_sessions: 1,
   enabled: true,
   created_at: '2026-10-28T00:00:00Z',
   updated_at: '2026-10-28T00:00:00Z',

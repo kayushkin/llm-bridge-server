@@ -202,6 +202,7 @@ const OUTPUT_IS_THE_RESULT: ReadonlySet<SessionAction['offer']['type']> = new Se
   'background_agent',
   'send_to_session',
   'stop_session',
+  'hand_off_session',
 ])
 
 /** The session it started, and what came back. Who pressed it is under "What it runs".

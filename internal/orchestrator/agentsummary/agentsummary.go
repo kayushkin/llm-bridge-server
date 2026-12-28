@@ -60,12 +60,9 @@ func Categorize(s bridgeclient.Session) Category {
 	return CatOther
 }
 
+// isActive says whether the session is at work or waits on a person.
 func isActive(state string) bool {
-	switch state {
-	case "running", "tool_running", "awaiting_user", "starting":
-		return true
-	}
-	return false
+	return isWorking(state) || msg.SessionState(state).IsBlockedOnUser()
 }
 
 // Options tune selection so the UI can experiment live.

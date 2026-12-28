@@ -12,12 +12,14 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 
 	"github.com/kayushkin/llm-bridge-server/internal/machines/runnerprotocol"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/sessionusage"
 )
 
 // The runner reads its machine's health — CPU, memory, drives, batteries,
-// uptime — once a minute while it is connected, and sends each reading to the
-// bridge, which keeps the history and draws the Machines page. In WSL the
-// reading is of the Windows machine (package machinestats says how).
+// uptime — and what each session uses of it (package sessionusage) once a
+// minute while it is connected, and sends each reading to the bridge, which
+// keeps the history and draws the Machines page. In WSL the reading is of the
+// Windows machine (package machinestats says how).
 
 // sendMachineStatsWhileConnected sends a reading at once and then every
 // machinestats.SampleInterval until ctx ends with the connection.
@@ -39,6 +41,7 @@ func (c *Client) sendMachineStatsWhileConnected(ctx context.Context) {
 // next one replaces it.
 func (c *Client) sendMachineStats(ctx context.Context) {
 	stats := c.machineStatsCollector.Collect(ctx)
+	c.sessionUsageCollector.AddTo(&stats)
 	if ctx.Err() != nil {
 		return
 	}
@@ -56,6 +59,7 @@ func (c *Client) sendMachineStats(ctx context.Context) {
 // machine, as the bridge would receive it.
 func printMachineStats() {
 	stats := machinestats.NewCollector().Collect(context.Background())
+	sessionusage.NewCollector().AddTo(&stats)
 	encoded, err := json.MarshalIndent(stats, "", "  ")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

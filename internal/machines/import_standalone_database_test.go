@@ -99,7 +99,7 @@ func TestImportCopiesEveryHarnessStoreRowAsItIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if instance.Enabled || instance.MaxConcurrentSessions != 2 || instance.WorkingDir != "/work" || instance.Machine.Name != "laptop" ||
+	if instance.Enabled || instance.WorkingDir != "/work" || instance.Machine.Name != "laptop" ||
 		!instance.UpdatedAt.Equal(time.Date(2026, 4, 13, 2, 23, 0, 882556000, time.UTC)) {
 		t.Fatalf("instance: %+v", instance)
 	}

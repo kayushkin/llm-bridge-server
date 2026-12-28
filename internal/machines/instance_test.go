@@ -26,10 +26,6 @@ func TestInstanceCRUD(t *testing.T) {
 	if inst.CreatedAt.IsZero() || inst.UpdatedAt.IsZero() {
 		t.Error("CreateInstance did not stamp timestamps")
 	}
-	// MaxConcurrentSessions defaults to 1.
-	if inst.MaxConcurrentSessions != 1 {
-		t.Errorf("MaxConcurrentSessions default = %d, want 1", inst.MaxConcurrentSessions)
-	}
 
 	got, err := s.GetInstance("inst_cc")
 	if err != nil {
@@ -55,7 +51,7 @@ func TestInstanceCRUD(t *testing.T) {
 
 	// Update.
 	got.Name = "cc-renamed"
-	got.MaxConcurrentSessions = 4
+	got.WorkingDir = "/elsewhere"
 	got.Enabled = false
 	if err := s.UpdateInstance(got); err != nil {
 		t.Fatalf("UpdateInstance: %v", err)
@@ -64,7 +60,7 @@ func TestInstanceCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetInstance after update: %v", err)
 	}
-	if reloaded.Name != "cc-renamed" || reloaded.MaxConcurrentSessions != 4 || reloaded.Enabled {
+	if reloaded.Name != "cc-renamed" || reloaded.WorkingDir != "/elsewhere" || reloaded.Enabled {
 		t.Errorf("update not persisted: %+v", reloaded)
 	}
 

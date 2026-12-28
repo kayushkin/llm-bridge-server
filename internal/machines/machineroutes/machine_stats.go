@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/machines/sessionusage"
 
 	"github.com/kayushkin/llm-bridge/machinestats"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -39,13 +40,13 @@ func (s *Service) StartMachineStatsSampler(ctx context.Context) {
 		return
 	}
 	s.Harness.Runners().SetMachineStatsReceiver(s.recordMachineStats)
-	collector := machinestats.NewCollector()
+	collector, sessions := machinestats.NewCollector(), sessionusage.NewCollector()
 	go func() {
 		ticker := time.NewTicker(machinestats.SampleInterval)
 		defer ticker.Stop()
 		var lastPrunedAt time.Time
 		for {
-			s.sampleLocalMachines(ctx, collector)
+			s.sampleLocalMachines(ctx, collector, sessions)
 			if time.Since(lastPrunedAt) >= machineStatsPruneInterval {
 				s.pruneMachineStats()
 				lastPrunedAt = time.Now()
@@ -66,9 +67,10 @@ func (s *Service) recordMachineStats(machineID string, stats msg.MachineStats) {
 	}
 }
 
-// sampleLocalMachines reads this host and files the reading under every
-// machine whose transport is local: each of them is this host.
-func (s *Service) sampleLocalMachines(ctx context.Context, collector *machinestats.Collector) {
+// sampleLocalMachines reads this host, and what each session uses of it, and
+// files the reading under every machine whose transport is local: each of
+// them is this host.
+func (s *Service) sampleLocalMachines(ctx context.Context, collector *machinestats.Collector, sessions *sessionusage.Collector) {
 	localMachineIDs, err := s.localMachineIDs()
 	if err != nil {
 		log.Printf("[machine-stats] list machines: %v", err)
@@ -78,6 +80,7 @@ func (s *Service) sampleLocalMachines(ctx context.Context, collector *machinesta
 		return
 	}
 	stats := collector.Collect(ctx)
+	sessions.AddTo(&stats)
 	for _, machineID := range localMachineIDs {
 		s.recordMachineStats(machineID, stats)
 	}

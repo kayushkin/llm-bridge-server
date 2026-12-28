@@ -19,16 +19,16 @@ func nvidiaReading() *msg.MachineStats {
 	return &msg.MachineStats{GPUs: []msg.MachineGPU{{Name: "NVIDIA GeForce RTX 4080"}}}
 }
 
-func calmLoad() *placementLoad {
-	return &placementLoad{cpuUsagePercent: 12, availableMemoryBytes: 14 * gibibyte}
+func calmLoad() *averageLoad {
+	return &averageLoad{cpuUsagePercent: 12, availableMemoryBytes: 14 * gibibyte}
 }
 
-func busyCPULoad() *placementLoad {
-	return &placementLoad{cpuUsagePercent: 97, availableMemoryBytes: 9 * gibibyte}
+func busyCPULoad() *averageLoad {
+	return &averageLoad{cpuUsagePercent: 97, availableMemoryBytes: 9 * gibibyte}
 }
 
-func shortOfMemoryLoad() *placementLoad {
-	return &placementLoad{cpuUsagePercent: 30, availableMemoryBytes: 1 * gibibyte}
+func shortOfMemoryLoad() *averageLoad {
+	return &averageLoad{cpuUsagePercent: 30, availableMemoryBytes: 1 * gibibyte}
 }
 
 // The three machines placement weighs here: this server's (small, no GPU,

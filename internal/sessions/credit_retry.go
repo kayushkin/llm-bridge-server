@@ -112,7 +112,7 @@ func (s *Service) carryOnWithCodexAfterCreditRefusal(id string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.handOff(session, plan, msg.SessionHandoffCreditsRequired, "", unanswered); err != nil {
+	if _, err := s.handOff(session, plan, msg.SessionHandoffCreditsRequired, handoffRequester{}, unanswered); err != nil {
 		return err
 	}
 	if sent := s.sendAgainAfterHandoff(ctx, session, *unanswered, plan.from, plan.to); !sent.Sent() {

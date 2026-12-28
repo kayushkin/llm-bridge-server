@@ -39,6 +39,7 @@ type Dependencies struct {
 type Host interface {
 	SendMessageFromThisServer(ctx context.Context, sessionID string, req msg.SendMessageRequest, senderPrincipalID string) sessionanswer.Answer
 	StopSession(bridgeID string) error
+	HandOffSession(ctx context.Context, sessionID string, request msg.HandoffSessionRequest, principalID string) sessionanswer.Answer
 }
 
 // RepoRegistryForDeploys is what this package calls on the server's repoRegistryForDeploys.

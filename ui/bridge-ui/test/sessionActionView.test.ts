@@ -76,6 +76,8 @@ describe('the richer kinds of button', () => {
     expect(sessionActionTarget(send)).toEqual({ verb: 'Sends to', sessionId: 'br_target' })
     const stop = action({ offer: { label: 'Stop it', type: 'stop_session', target_session_id: 'br_target' } })
     expect(sessionActionTarget(stop)).toEqual({ verb: 'Stops', sessionId: 'br_target' })
+    const move = action({ offer: { label: 'Go on in Codex', type: 'hand_off_session', target_session_id: 'br_target', instance_id: 'inst_codex' } })
+    expect(sessionActionTarget(move)).toEqual({ verb: 'Moves', sessionId: 'br_target' })
     expect(sessionActionTarget(action())).toBeNull()
   })
 })

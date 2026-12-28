@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/homesession"
@@ -84,10 +86,60 @@ func (s *Service) HandleHandoffSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// A page that is closed on the way must not leave the session with no
 	// process and no new place.
-	s.handOffOnRequest(context.WithoutCancel(r.Context()), r.PathValue("id"), request, messagesender.SenderPrincipalIDOfRequest(r)).Write(w)
+	s.handOffOnRequest(context.WithoutCancel(r.Context()), r.PathValue("id"), request, handoffRequesterOf(r)).Write(w)
 }
 
-func (s *Service) handOffOnRequest(ctx context.Context, sessionID string, request msg.HandoffSessionRequest, requestedByPrincipalID string) sessionanswer.Answer {
+// handoffRequester is who asked for a handoff: the principal, and the
+// session whose agent asked in its name, when it was not the person.
+type handoffRequester struct {
+	principalID      string
+	agentOfSessionID string
+}
+
+func handoffRequesterOf(r *http.Request) handoffRequester {
+	requester := handoffRequester{principalID: messagesender.SenderPrincipalIDOfRequest(r)}
+	if caller, ok := requestcaller.FromRequest(r); ok {
+		requester.agentOfSessionID = caller.SessionAgentTokenOfSessionID
+	}
+	return requester
+}
+
+// checkRequest refuses what an agent may not decide. It must say why, since
+// the chat's person reads it afterwards, and it may not choose another model:
+// which harness and model answers a chat is the person's choice, offered to
+// them with a hand_off_session button.
+func (requester handoffRequester) checkRequest(request msg.HandoffSessionRequest) error {
+	if requester.agentOfSessionID == "" {
+		return nil
+	}
+	if strings.TrimSpace(request.Reason) == "" {
+		return refuseHandoff(http.StatusBadRequest, "reason_required", "an agent that hands a session off gives a reason, which the chat shows")
+	}
+	if request.Model != "" {
+		return refuseHandoff(http.StatusForbidden, "person_chooses_the_model", "an agent may not change a chat's model; offer it to the person with a hand_off_session button")
+	}
+	return nil
+}
+
+// checkPlan refuses the same of the harness, once the instance is read.
+func (requester handoffRequester) checkPlan(plan handoffPlan) error {
+	if requester.agentOfSessionID != "" && (plan.to.Harness != plan.from.Harness || plan.to.Model != plan.from.Model) {
+		return refuseHandoff(http.StatusForbidden, "person_chooses_the_harness",
+			"this would change what answers the chat from %s to %s, which an agent may not do; offer it to the person with a hand_off_session button",
+			describeRunsOn(plan.from), describeRunsOn(plan.to))
+	}
+	return nil
+}
+
+// HandOffSession hands a session off as a person asked for it with a button.
+func (s *Service) HandOffSession(ctx context.Context, sessionID string, request msg.HandoffSessionRequest, principalID string) sessionanswer.Answer {
+	return s.handOffOnRequest(ctx, sessionID, request, handoffRequester{principalID: principalID})
+}
+
+func (s *Service) handOffOnRequest(ctx context.Context, sessionID string, request msg.HandoffSessionRequest, requester handoffRequester) sessionanswer.Answer {
+	if err := requester.checkRequest(request); err != nil {
+		return handoffFailureAnswer(sessionID, err)
+	}
 	defer s.lockDelivery(sessionID)()
 	session, err := s.Store.GetSession(sessionID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -133,7 +185,11 @@ func (s *Service) handOffOnRequest(ctx context.Context, sessionID string, reques
 		if err != nil {
 			return handoffFailureAnswer(sessionID, err)
 		}
-		handoff, err := s.handOff(session, plan, cause, requestedByPrincipalID, unanswered)
+		if err := requester.checkPlan(plan); err != nil {
+			return handoffFailureAnswer(sessionID, err)
+		}
+		plan.reason = strings.TrimSpace(request.Reason)
+		handoff, err := s.handOff(session, plan, cause, requester, unanswered)
 		if err != nil {
 			return handoffFailureAnswer(sessionID, err)
 		}
@@ -182,6 +238,8 @@ type handoffPlan struct {
 	// matchingFolder is toWorkingDir when it was found on another machine as
 	// the match of fromWorkingDir, and empty otherwise.
 	matchingFolder string
+	// reason is why, in the words of whoever asked, or empty.
+	reason string
 }
 
 // planHandoff checks that the session can run on the instance and works out
@@ -309,7 +367,7 @@ func (s *Service) sessionLeftConversation(sessionID, harnessSessionID string) (b
 // handOff ends the session's process and moves the session. No process starts
 // here: the next message starts it. sentAgain is the message the caller sends
 // next, or nil. Caller holds the session's delivery lock.
-func (s *Service) handOff(session *store.Session, plan handoffPlan, cause msg.SessionHandoffCause, requestedByPrincipalID string, sentAgain *unansweredMessage) (msg.SessionHandoff, error) {
+func (s *Service) handOff(session *store.Session, plan handoffPlan, cause msg.SessionHandoffCause, requester handoffRequester, sentAgain *unansweredMessage) (msg.SessionHandoff, error) {
 	now := time.Now().UTC()
 	told := contextOfHandoff{session: session, from: plan.from, to: plan.to, fromWorkingDir: plan.fromWorkingDir,
 		toWorkingDir: plan.matchingFolder, resumedHarnessSessionID: plan.next.HarnessSessionID, handedOffAt: now}
@@ -336,7 +394,7 @@ func (s *Service) handOff(session *store.Session, plan handoffPlan, cause msg.Se
 	record, err := s.Store.HandOffSession(session, plan.next, placement, store.SessionHandoffRecord{
 		SessionHandoff: msg.SessionHandoff{SessionID: session.SessionID, From: plan.from, To: plan.to, Cause: cause,
 			FromWorkingDir: plan.fromWorkingDir, ToWorkingDir: plan.toWorkingDir, ThroughEventID: throughEventID,
-			RequestedByPrincipalID: requestedByPrincipalID},
+			RequestedByPrincipalID: requester.principalID, RequestedByAgentOfSessionID: requester.agentOfSessionID, Reason: plan.reason},
 		CarriedContext: carriedContext,
 	})
 	if err != nil {
@@ -352,9 +410,13 @@ func (s *Service) handOff(session *store.Session, plan handoffPlan, cause msg.Se
 	if _, err := s.Harness.ForceSessionState(session.SessionID, state, msg.ReasonHandedOff); err != nil {
 		return msg.SessionHandoff{}, fmt.Errorf("%s was handed off, and recording its state failed: %w", session.SessionID, err)
 	}
-	return record.SessionHandoff, s.noteRunChange(session.SessionID, msg.SystemSubtypeSessionHandedOff,
-		fmt.Sprintf("Handed off from %s to %s.", describeRunsOn(plan.from), describeRunsOn(plan.to)),
-		&msg.SessionRunChange{From: plan.from, To: plan.to, HandoffID: record.ID, Cause: cause})
+	message := fmt.Sprintf("Handed off from %s to %s.", describeRunsOn(plan.from), describeRunsOn(plan.to))
+	if plan.reason != "" {
+		message += " " + plan.reason
+	}
+	return record.SessionHandoff, s.noteRunChange(session.SessionID, msg.SystemSubtypeSessionHandedOff, message,
+		&msg.SessionRunChange{From: plan.from, To: plan.to, HandoffID: record.ID, Cause: cause,
+			Reason: plan.reason, RequestedByAgentOfSessionID: requester.agentOfSessionID})
 }
 
 // placementAfterHandoff is the session's placement record as the handoff
@@ -377,6 +439,9 @@ func (s *Service) placementAfterHandoff(sessionID string, plan handoffPlan, caus
 	if cause == msg.SessionHandoffCreditsRequired {
 		placement.DecidedBy = msg.PlacementDecidedByServer
 		placement.Reason += ", where the provider wanted usage credits before it answered"
+	}
+	if plan.reason != "" {
+		placement.Reason += ": " + plan.reason
 	}
 	placement.AwayFromHome = len(placement.Repositories) > 0 && placement.Repositories[0].HomeMachineID != "" &&
 		placement.Repositories[0].HomeMachineID != placement.MachineID

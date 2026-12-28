@@ -5,13 +5,15 @@
 //
 // The orchestrator does not call a model itself. It lives in one long-lived
 // session, its home session (homesession), which it creates once and reuses.
-// It keeps three context parts (agents, tasks, leftovers) and hands the home
-// session what changed in them at the start of every turn through a hook
-// that calls POST /orchestrator/home-session/changes.
+// It keeps four context parts (agents, tasks, leftovers, machines) and hands
+// the home session what changed in them at the start of every turn through a
+// hook that calls POST /orchestrator/home-session/changes.
 // Its sweep (the orchestrator_sweep background work task, every two hours)
 // works out in code what each finished chat left behind in git, keeps one
 // leftover per problem, and sends the home session a message only when a
-// leftover is new.
+// leftover is new. Its machine watch (orchestrator_machine_watch, every five
+// minutes) sends one only when the sessions on a machine keep it busy while
+// another machine is not, and the home session decides whether to move one.
 //
 // It reads every other part of the server through the server's own routes,
 // in process, as the internal service, and keeps its records in the
@@ -90,10 +92,12 @@ const (
 	inputKanbanCards  = "kanban cards"
 	inputTodos        = "todos"
 	inputGitLeftovers = "git leftovers"
+	inputMachineLoad  = "machine load"
+	inputUsageLimits  = "usage limits"
 	inputHomeSession  = "home session"
 )
 
-var inputs = []string{inputSweep, inputSessions, inputPeers, inputChatBriefs, inputKanbanCards, inputTodos, inputGitLeftovers, inputHomeSession}
+var inputs = []string{inputSweep, inputSessions, inputPeers, inputChatBriefs, inputKanbanCards, inputTodos, inputGitLeftovers, inputMachineLoad, inputUsageLimits, inputHomeSession}
 
 // New makes the orchestrator. It reads nothing and starts nothing: the
 // server calls Start once it is listening.

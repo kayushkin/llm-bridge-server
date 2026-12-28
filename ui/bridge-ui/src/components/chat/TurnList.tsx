@@ -1357,6 +1357,12 @@ function RunChangeLine({ item, onActivateSessionRef }: { item: RunChangeItem; on
         <span className="bc-turns-marker-line" aria-hidden />
       </div>
       {notice.failed && <p className="bc-turns-restored-text">{notice.detail}</p>}
+      {(notice.reason || notice.movedBySessionId) && (
+        <p className="bc-turns-restored-text">
+          {notice.movedBySessionId && <>Moved by <RefChip kind="session" refId={notice.movedBySessionId} onActivate={onActivateSessionRef} />{notice.reason && ': '}</>}
+          {notice.reason}
+        </p>
+      )}
     </div>
   )
 }

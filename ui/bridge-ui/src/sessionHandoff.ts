@@ -66,6 +66,11 @@ export interface RunChangeNotice {
   detail: string
   /** The new session, on a fork. */
   forkedSessionId: string | null
+  /** Why the chat moved, in the words of whoever moved it, drawn under the line: the
+   *  person did not ask for a move an agent made, so it never hides in a tooltip. */
+  reason: string | null
+  /** The session whose agent moved it; null when a person did. */
+  movedBySessionId: string | null
   /** The handoff did not happen; `detail` says why and is drawn in full. */
   failed: boolean
 }
@@ -77,18 +82,26 @@ export function runChangeNotice(
   names: RunsOnNames,
 ): RunChangeNotice {
   const { subtype, change, text } = item
-  if (subtype === SESSION_HANDOFF_FAILED_SUBTYPE) return { text: 'Handoff failed', detail: text, forkedSessionId: null, failed: true }
-  if (!change) return { text, detail: text, forkedSessionId: null, failed: false }
+  const unexplained = { reason: null, movedBySessionId: null }
+  if (subtype === SESSION_HANDOFF_FAILED_SUBTYPE) return { text: 'Handoff failed', detail: text, forkedSessionId: null, ...unexplained, failed: true }
+  if (!change) return { text, detail: text, forkedSessionId: null, ...unexplained, failed: false }
   const to = runsOnLabel(change.to, names)
   const machine = onAnotherMachine(change.to, change.from)
   const from = `${runsOnLabel(change.from, names)}${change.from.machine_name ? ` on ${change.from.machine_name}` : ''}`
   switch (subtype) {
     case SESSION_FORKED_SUBTYPE:
-      return { text: `Forked to ${to}${machine}`, detail: text, forkedSessionId: change.forked_session_id ?? null, failed: false }
+      return { text: `Forked to ${to}${machine}`, detail: text, forkedSessionId: change.forked_session_id ?? null, ...unexplained, failed: false }
     case SESSION_MODEL_CHANGED_SUBTYPE:
-      return { text: `Model → ${to}`, detail: `Before: ${from}`, forkedSessionId: null, failed: false }
+      return { text: `Model → ${to}`, detail: `Before: ${from}`, forkedSessionId: null, ...unexplained, failed: false }
     default:
-      return { text: `Handoff → ${to}${machine}`, detail: `Before: ${from}${causeText(change.cause)}`, forkedSessionId: null, failed: false }
+      return {
+        text: `Handoff → ${to}${machine}`,
+        detail: `Before: ${from}${causeText(change.cause)}`,
+        forkedSessionId: null,
+        reason: change.reason ?? null,
+        movedBySessionId: change.requested_by_agent_of_session_id ?? null,
+        failed: false,
+      }
   }
 }
 
