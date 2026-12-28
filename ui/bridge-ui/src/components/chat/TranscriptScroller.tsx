@@ -103,10 +103,11 @@ export function TranscriptScroller({
   const following = useRef(true)
   const previousScrollTop = useRef(0)
   const place = useRef<ReadingPlace | null>(null)
-  // When the reader last pressed something that opens, or null once that is over. What
-  // they opened at the end of a chat must stay under their pointer, not be scrolled
-  // past to keep the end in view.
-  const pressedAt = useRef<number | null>(null)
+  // The reader's last press on something that opens, or null once that is over. What they
+  // opened at the end of a chat must stay under their pointer, not be scrolled past to
+  // keep the end in view. `rowsHeightAtTheEnd` is how tall the rows were with their end in
+  // view, so what they have grown by since is what the reader opened.
+  const pressed = useRef<{ at: number; rowsHeightAtTheEnd: number } | null>(null)
 
   const setFollowing = useCallback(
     (follows: boolean) => {
@@ -125,11 +126,12 @@ export function TranscriptScroller({
     if (scroller.scrollTop !== previousScrollTop.current) {
       setFollowing(followsTheEndAfterScroll(following.current, previousScrollTop.current, scroller))
     }
-    if (pressedAt.current !== null && distanceFromTheEnd(scroller) > FOLLOWING_THE_END_WITHIN_PIXELS) {
-      setFollowing(false)
-    }
+    const opened = pressed.current
+      ? Math.max(0, rowsBox.getBoundingClientRect().height - pressed.current.rowsHeightAtTheEnd)
+      : 0
+    if (opened > FOLLOWING_THE_END_WITHIN_PIXELS) setFollowing(false)
     if (following.current) {
-      scroller.scrollTop = scroller.scrollHeight
+      scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - opened
       place.current = null
     } else {
       const moved = place.current ? placeMovedBy(place.current, rowsBox) : 0
@@ -139,11 +141,13 @@ export function TranscriptScroller({
     previousScrollTop.current = scroller.scrollTop
   }, [setFollowing])
 
+  const drawMoreAbove = () => setDrawnKeys(keys.slice(firstRowAfterAddingAbove(first, keys.length)))
+
   /** Draws more rows above the reader, or asks for older turns when every row is drawn. */
   const reachAbove = (screens: number) => {
     const scroller = scrollerElement.current
     if (!scroller || scroller.scrollTop >= scroller.clientHeight * screens) return
-    if (first > 0) setDrawnKeys(keys.slice(firstRowAfterAddingAbove(first, keys.length)))
+    if (first > 0) drawMoreAbove()
     else if (more && !following.current) loadOlder()
   }
 
@@ -172,7 +176,7 @@ export function TranscriptScroller({
     settleAfterResize.current = settle
     if (settledRows.current !== rows) {
       settledRows.current = rows
-      if (pressedAt.current !== null && performance.now() - pressedAt.current > PRESS_LASTS_MS) pressedAt.current = null
+      if (pressed.current && performance.now() - pressed.current.at > PRESS_LASTS_MS) pressed.current = null
     }
     settle()
   })
@@ -187,7 +191,7 @@ export function TranscriptScroller({
     jumpToLatest: () => {
       const scroller = scrollerElement.current
       if (!scroller) return
-      pressedAt.current = null
+      pressed.current = null
       scroller.scrollTop = scroller.scrollHeight
       keepPlace()
     },
@@ -205,12 +209,18 @@ export function TranscriptScroller({
       <div
         ref={rowsElement}
         className="bc-turns-rows"
-        onClickCapture={(event: MouseEvent) => {
-          if ((event.target as Element).closest(OPENS_SOMETHING)) pressedAt.current = performance.now()
+        onClickCapture={(event: MouseEvent<HTMLDivElement>) => {
+          if (!(event.target as Element).closest(OPENS_SOMETHING)) return
+          pressed.current = {
+            at: performance.now(),
+            rowsHeightAtTheEnd: event.currentTarget.getBoundingClientRect().height - distanceFromTheEnd(scrollerElement.current!),
+          }
         }}
       >
-        {more && first === 0 && (
-          <button className={styles.loadOlder} onClick={loadOlder}>
+        {/* Kept while rows above wait to be drawn, not only while the server holds more:
+            taken away as older turns land, it would pull up a reader at the very top. */}
+        {(first > 0 || more) && (
+          <button className={styles.loadOlder} onClick={first > 0 ? drawMoreAbove : loadOlder}>
             ↑ Load older messages
           </button>
         )}
