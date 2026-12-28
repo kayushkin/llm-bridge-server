@@ -5,6 +5,7 @@
 // of the header show at which width is not decided here: that is container
 // queries in `Chat.module.css`, on the header's own width.
 
+import type { HarnessModelEffort } from '@kayushkin/chat-core'
 import type { Project } from '@kayushkin/project-store-types'
 import type { ProjectTreeRow } from './projects'
 import { projectPathName } from './projects'
@@ -91,30 +92,15 @@ export function autoCompactNotch(thresholdTokens: number | undefined, limit: num
 // Effort
 // ---------------------------------------------------------------------------
 
-/** The reasoning-effort levels, lowest first. The effort picker lists them in
- *  this order and the model chip fills one bar per level reached. */
-export const EFFORT_LEVELS: readonly { value: string; label: string }[] = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'xhigh', label: 'XHigh' },
-  { value: 'max', label: 'Max' },
-]
-
-/** A level in the picker's words; a level the list does not know is shown as
- *  the harness sent it. */
-export function effortLabel(effort: string): string {
-  return EFFORT_LEVELS.find((level) => level.value === effort)?.label ?? effort
-}
-
-/** How many of the model chip's bars are filled for a level: 1 for the lowest,
- *  `EFFORT_LEVELS.length` for the highest. Null for no level or one the list
- *  does not know, and the chip then draws no bars: empty bars would say
+/** How many of the model chip's bars are filled for a level: 1 for the lowest
+ *  of `levels`, all of them for the highest. Null for no level or one that is
+ *  not among them, and the chip then draws no bars: empty bars would say
  *  "lowest" about a session whose level is not known. */
-export function effortBarsFilled(effort: string): number | null {
-  const index = EFFORT_LEVELS.findIndex((level) => level.value === effort)
+export function effortBarsFilled(effort: string, levels: readonly HarnessModelEffort[]): number | null {
+  const index = levels.findIndex((level) => level.value === effort)
   return index < 0 ? null : index + 1
 }
+
 
 /** What the model chip shows, from what was picked and what the harness reports
  *  it runs (`SessionInfo.model` matched to the registry, `SessionInfo.effort`).

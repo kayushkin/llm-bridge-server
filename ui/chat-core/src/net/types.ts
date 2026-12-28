@@ -232,6 +232,8 @@ export interface SessionRunChange {
   reason?: string;
   /** The session whose agent asked for it; absent when a person did. */
   requested_by_agent_of_session_id?: string;
+  /** Sentences for the settings that changed because the new model does not take them. */
+  setting_changes?: string[];
 }
 
 /** What a session action does when a person confirms it — `msg.SessionActionType`. */
@@ -660,6 +662,7 @@ export interface SessionPermissionState {
  *   - `disableNetwork` — the sandbox "no outbound network" gate (harnesses that support it).
  *   - `permissionModeCustom` — raw approval/sandbox knobs for the "custom" mode.
  *   - `model` / `effort` — the per-harness defaults snapshotted at session create.
+ *   - `persistent` — persistent mode, turned on for this session only.
  *  Absent fields stay absent; nothing is invented. */
 export interface HarnessConfig {
   permissionMode?: string;
@@ -667,6 +670,9 @@ export interface HarnessConfig {
   permissionModeCustom?: HarnessConfigCustom;
   model?: string;
   effort?: string;
+  /** True while the session runs in persistent mode (`SessionConfig.persistent`). The
+   *  `effort` beside it is the one the session goes back to when the mode is turned off. */
+  persistent?: boolean;
   [k: string]: unknown;
 }
 
@@ -735,6 +741,40 @@ export interface HarnessMeta {
   supportedPermissionModes?: string[];
   pty: boolean;
   supportsDisableNetwork?: boolean;
+  /** The models the harness's own program offers and the settings each one takes, in the
+   *  program's order. Absent for a harness that gives no list, or whose list the server has
+   *  not read yet: absent means nobody knows, not "none". */
+  modelList?: HarnessModelList;
+}
+
+/** What a harness's own program says about its models (camelCase of
+ *  `msg.HarnessModelList`). The server reads it again on a schedule and after each update
+ *  of the program, so it follows what the program offers without a list kept here. */
+export interface HarnessModelList {
+  programVersion: string;
+  models: HarnessModel[];
+  /** When the server read it, RFC 3339. */
+  readAt?: string;
+}
+
+/** One model of a `HarnessModelList` (camelCase of `msg.HarnessModel`). */
+export interface HarnessModel {
+  /** The registry's model id: the `value` of its `ModelOption`. */
+  id: string;
+  name: string;
+  description?: string;
+  /** The reasoning efforts it takes, lowest first. Empty for a model with no effort setting. */
+  efforts: HarnessModelEffort[];
+  /** The effort it runs at when none is chosen; absent when the program does not say. */
+  defaultEffort?: string;
+  /** Whether it has persistent mode (`SessionConfig.persistent`). */
+  supportsPersistent: boolean;
+  contextWindow?: number;
+}
+
+export interface HarnessModelEffort {
+  value: string;
+  description?: string;
 }
 
 /** One selectable model for the controls-bar picker, projected from `GET /models`
@@ -760,13 +800,20 @@ export interface ModelOption {
 }
 
 /** The per-session runtime knobs applied via `POST /sessions/{id}/config`. camelCase
- *  here; mapped to the snake_case wire body (`model` / `effort` / `max_budget` /
- *  `disabled_tools`) by `ApiClient.setConfig`. `model` / `effort` are the controls-bar
- *  pre-start settings (applied right after create) and can also be changed on a live
- *  session; absent fields are omitted from the request (never sent as null). */
+ *  here; mapped to the snake_case wire body (`model` / `effort` / `persistent` /
+ *  `max_budget` / `disabled_tools`) by `ApiClient.setConfig`. `model` / `effort` /
+ *  `persistent` are the controls-bar pre-start settings (applied right after create) and
+ *  can also be changed on a live session; absent fields are omitted from the request
+ *  (never sent as null).
+ *
+ *  `persistent` turns persistent mode on or off: the agent keeps working toward the goal
+ *  by itself, resting between checks, until it is done or stopped. Only some models have
+ *  it (`HarnessModel.supportsPersistent`), and the server refuses `true` on any other. It
+ *  applies from the next turn. */
 export interface SessionConfig {
   model?: string;
   effort?: string;
+  persistent?: boolean;
   maxBudget?: number;
   disabledTools?: string[];
 }

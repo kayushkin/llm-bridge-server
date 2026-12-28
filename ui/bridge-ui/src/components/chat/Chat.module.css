@@ -839,8 +839,9 @@
   font-size: 0.8rem;
   cursor: pointer;
 }
-/* One bar per effort level, each taller than the last, filled up to the level
-   in force. */
+/* One bar per effort level, each taller than the last (SessionSettings sets the
+   heights, since models differ in how many levels they take), filled up to the
+   level in force. */
 .effortBars {
   display: inline-flex;
   align-items: flex-end;
@@ -852,12 +853,15 @@
   border-radius: 1px;
   background: color-mix(in srgb, var(--text) 22%, transparent);
 }
-.effortBars i:nth-child(1) { height: 4px; }
-.effortBars i:nth-child(2) { height: 6px; }
-.effortBars i:nth-child(3) { height: 8px; }
-.effortBars i:nth-child(4) { height: 10px; }
-.effortBars i:nth-child(5) { height: 12px; }
 .effortBars i[data-filled] { background: var(--text); }
+/* Persistent mode is on: the session works on by itself and spends while nobody
+   writes, so it earns the accent color. */
+.modelChipPersistent {
+  color: var(--accent);
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1;
+}
 
 /* Done is the one icon that earns a color: it is the only control on the row
    that changes what the session IS rather than how it is displayed. */
@@ -1001,6 +1005,25 @@
 .detailsSection:last-of-type {
   border-bottom: none;
 }
+/* What a setting in force does, under the row of controls. */
+.detailsSectionNote {
+  width: 100%;
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+.persistentSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.persistentSwitch input { margin: 0; }
+.persistentSwitch:has(input:disabled) {
+  color: var(--text-dim);
+  cursor: default;
+}
+.persistentSwitchNote { font-size: 0.68rem; }
 .detailsSectionLabel {
   width: 100%;
   font-size: 0.62rem;

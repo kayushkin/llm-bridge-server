@@ -61,6 +61,18 @@ describe('modelsForHarness — filters by the harness providers', () => {
     expect(modelsForHarness(MODELS, HARNESSES, null)).toEqual(MODELS);
   });
 
+  it("keeps to the harness's own list, in its order, when its program gives one", () => {
+    const offered = (id: string) => ({ id, name: id, efforts: [], supportsPersistent: false });
+    const listed: HarnessMeta[] = [
+      {
+        ...HARNESSES[0]!,
+        // `claude-retired` is not enabled in the registry, so it is not offered.
+        modelList: { programVersion: '2.1.0', models: ['claude-sonnet', 'claude-retired', 'claude-opus'].map(offered) },
+      },
+    ];
+    expect(modelsForHarness(MODELS, listed, 'claudecode').map((model) => model.value)).toEqual(['claude-sonnet', 'claude-opus']);
+  });
+
   it('returns [] until the model registry loads', () => {
     expect(modelsForHarness(null, HARNESSES, 'claudecode')).toEqual([]);
   });

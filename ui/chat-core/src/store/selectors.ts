@@ -1347,11 +1347,21 @@ export function harnessCapabilities(
   return new Set(h?.capabilities ?? []);
 }
 
+/** How old the harness and model registries may get before they are read again. */
+export const REGISTRY_FRESH_FOR_MS = 60 * 60 * 1000;
+
+/** Whether a registry read at `readAt` is due to be read: never read, or too old. */
+export function registryIsStale(readAt: number | null, now: number): boolean {
+  return readAt === null || now - readAt >= REGISTRY_FRESH_FOR_MS;
+}
+
 /**
- * The models offered for a harness's picker: every enabled model when no harness (or a
- * harness that declares no `supportedProviders`) is given, else only the models whose
- * `provider` the harness supports — mirroring bridge-ui's `harnessModels` filter. Returns
- * an empty array until the model registry loads.
+ * The models offered for a harness's picker, from the registry's enabled ones. For a
+ * harness whose own program lists its models (`HarnessMeta.modelList`): those the program
+ * offers, in the program's order, which leaves out a provider's image, API-only and
+ * retired models. For any other harness: the models whose `provider` it supports, and every
+ * model when it declares none or no harness is given. Returns an empty array until the
+ * model registry loads.
  */
 export function modelsForHarness(
   models: ModelOption[] | null,
@@ -1360,7 +1370,12 @@ export function modelsForHarness(
 ): ModelOption[] {
   const list = models ?? [];
   if (!harnessId) return list;
-  const providers = harnesses?.find((x) => x.name === harnessId)?.supportedProviders;
+  const harness = harnesses?.find((x) => x.name === harnessId);
+  if (harness?.modelList) {
+    const enabled = new Map(list.map((model) => [model.value, model]));
+    return harness.modelList.models.flatMap((offered) => enabled.get(offered.id) ?? []);
+  }
+  const providers = harness?.supportedProviders;
   if (!providers || providers.length === 0) return list;
   return list.filter((m) => providers.includes(m.provider));
 }

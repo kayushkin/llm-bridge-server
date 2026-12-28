@@ -14,6 +14,7 @@ import {
 } from '../types'
 import { SourceFoldersEditor } from './SourceFoldersEditor'
 import { PageLink } from './PageLink'
+import { effortLabel, effortLevelsFor, listedModelsOf, registryModelsFor } from '../harnessModels'
 import { bridgePageAvailableWithoutShellFlags } from '../pageAvailability'
 import { SETTINGS_SCOPE_INDEX, SETTINGS_SCOPE_LABEL, SettingsSection, saveResultOf, useSectionSave } from './settings/SettingsSection'
 import { BRIDGE_THEMES, BRIDGE_THEME_LABEL, DEFAULT_BRIDGE_THEME, useBridgeThemeIfProvided } from '../shell/theme'
@@ -26,8 +27,6 @@ interface ModelInfo {
   input_cost: number
   output_cost: number
 }
-
-const EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max']
 
 const COMMON_TOOLS = [
   'Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Agent', 'WebFetch', 'WebSearch',
@@ -182,6 +181,8 @@ function HarnessDefaultsSection({ harness: h, models, basePath, saved, loaded, s
   const save = useSectionSave()
   const hasCapability = (cap: string) => h.capabilities?.includes(cap)
   const label = h.label || h.name
+  const offeredModels = registryModelsFor(h, models)
+  const effortLevels = effortLevelsFor(listedModelsOf(h), draft.model || '')
   const update = (field: keyof HarnessDefaults, value: unknown) => setDraft(prev => ({ ...prev, [field]: value }))
   const toggleTool = (tool: string) => setDraft(prev => {
     const current = prev.disabled_tools || []
@@ -207,7 +208,8 @@ function HarnessDefaultsSection({ harness: h, models, basePath, saved, loaded, s
           <label>Default model</label>
           <select value={draft.model || ''} onChange={e => update('model', e.target.value)}>
             <option value="">&mdash; Use harness default &mdash;</option>
-            {models.filter(m => !h.supported_providers?.length || h.supported_providers.includes(m.provider)).map(m => (
+            {draft.model && !offeredModels.some(m => m.id === draft.model) && <option value={draft.model}>{draft.model} (no longer offered)</option>}
+            {offeredModels.map(m => (
               <option key={m.id} value={m.id}>{m.id} (${m.input_cost}/${m.output_cost} MTok)</option>
             ))}
           </select>
@@ -218,7 +220,10 @@ function HarnessDefaultsSection({ harness: h, models, basePath, saved, loaded, s
           <label>Effort level</label>
           <select value={draft.effort || ''} onChange={e => update('effort', e.target.value)}>
             <option value="">&mdash; Default &mdash;</option>
-            {EFFORT_OPTIONS.map(e => <option key={e} value={e}>{e}</option>)}
+            {draft.effort && !effortLevels.some(level => level.value === draft.effort) && (
+              <option value={draft.effort}>{effortLabel(draft.effort)}, or the closest the model takes</option>
+            )}
+            {effortLevels.map(level => <option key={level.value} value={level.value} title={level.description}>{effortLabel(level.value)}</option>)}
           </select>
         </div>
       )}

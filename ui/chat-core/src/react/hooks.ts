@@ -48,6 +48,7 @@ import {
   contextUsage,
   harnessCapabilities,
   modelsForHarness,
+  registryIsStale,
   selectContentSearchReach,
   selectFacets,
   sessionCost,
@@ -557,6 +558,7 @@ export function useComposer(sessionId: string | null): {
 
       let targetId: string | null = sessionId;
       let clientId: string | null = null;
+      let settingsApplied: Promise<unknown> = Promise.resolve();
       try {
         if (options?.fork) {
           if (!sessionId) throw new Error('Open a conversation before forking.');
@@ -590,7 +592,7 @@ export function useComposer(sessionId: string | null): {
           // `useSessionControls().setConfig` is the LOUD path for a live change.
           const config = pendingSessionConfig(pending);
           if (config) {
-            void api.setConfig(newId, config).catch((err: unknown) => {
+            settingsApplied = api.setConfig(newId, config).catch((err: unknown) => {
               // Still best-effort — a refused config must not strand the message
               // the user just sent, which is why this does not rethrow. But it is
               // no longer SILENT, and that distinction is the whole reason this
@@ -614,6 +616,10 @@ export function useComposer(sessionId: string | null): {
         actions.appendOptimisticUser(targetId, message, clientId);
         actions.setSending(targetId, true);
         try {
+          // The message starts the harness, and a turn keeps the settings it started
+          // with, so the settings are saved first. The text is on screen already, and a
+          // refusal was reported above and does not hold it back.
+          await settingsApplied;
           const result = await api.send(targetId, message, clientId);
           // A held message is drawn from its `message_held_for_restart` event,
           // which survives a reload; the optimistic row would show it twice and
@@ -992,37 +998,54 @@ export function useContextUsage(sessionId: string | null): ContextUsage {
   return useStore(store, (s) => contextUsage(s, sessionId));
 }
 
-/** Ensure the harness registry (`GET /harnesses`) is loaded — fetched once, cached in the
- *  store, shared across every consumer. Never blocks the hot path. Internal to the
+/** Run `ensure` now, and again each time the reader comes back to the page. */
+function useEnsureOnReturn(ensure: () => void): void {
+  useEffect(() => {
+    ensure();
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') ensure();
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    return () => document.removeEventListener('visibilitychange', onReturn);
+  }, [ensure]);
+}
+
+/** Ensure the harness registry (`GET /harnesses`) is loaded and not stale
+ *  (`registryIsStale`) — one fetch, cached in the store, shared across every consumer. Never
+ *  blocks the hot path: an old answer stays until the new one lands. Internal to the
  *  capability/model hooks. */
 function useEnsureHarnesses(): void {
   const { store, api } = useChatContext();
   const actions = useActions();
-  useEffect(() => {
-    const state = store.getState();
-    if (state.harnesses !== null || state.harnessesLoading) return;
-    actions.setHarnessesLoading(true);
-    void api
-      .getHarnesses()
-      .then((list) => actions.setHarnesses(list))
-      .catch(() => actions.setHarnessesLoading(false));
-  }, [store, api, actions]);
+  useEnsureOnReturn(
+    useCallback(() => {
+      const state = store.getState();
+      if (state.harnessesLoading || !registryIsStale(state.harnessesReadAt, Date.now())) return;
+      actions.setHarnessesLoading(true);
+      void api
+        .getHarnesses()
+        .then((list) => actions.setHarnesses(list))
+        .catch(() => actions.setHarnessesLoading(false));
+    }, [store, api, actions]),
+  );
 }
 
-/** Ensure the model registry (`GET /models`) is loaded — fetched once, cached, shared.
- *  Never blocks the hot path. Internal to `useModels`. */
+/** Ensure the model registry (`GET /models`) is loaded and not stale, like
+ *  `useEnsureHarnesses`. Internal to `useModels`. */
 function useEnsureModels(): void {
   const { store, api } = useChatContext();
   const actions = useActions();
-  useEffect(() => {
-    const state = store.getState();
-    if (state.models !== null || state.modelsLoading) return;
-    actions.setModelsLoading(true);
-    void api
-      .getModels()
-      .then((list) => actions.setModels(list))
-      .catch(() => actions.setModelsLoading(false));
-  }, [store, api, actions]);
+  useEnsureOnReturn(
+    useCallback(() => {
+      const state = store.getState();
+      if (state.modelsLoading || !registryIsStale(state.modelsReadAt, Date.now())) return;
+      actions.setModelsLoading(true);
+      void api
+        .getModels()
+        .then((list) => actions.setModels(list))
+        .catch(() => actions.setModelsLoading(false));
+    }, [store, api, actions]),
+  );
 }
 
 /** The capability set for a harness, from the CANONICAL `GET /harnesses` registry (never a
@@ -1065,9 +1088,10 @@ export function useHarness(harnessId: string | null): HarnessMeta | null {
 }
 
 /** The models for the controls-bar picker, from the CANONICAL `GET /models` registry
- *  (enabled rows only), filtered to a harness's `supportedProviders` exactly as bridge-ui's
- *  `harnessModels` does. Pass no `harnessId` (or a harness that declares no providers) to
- *  get every enabled model. Fetches the model + harness registries once on first use
+ *  (enabled rows only), kept to those the harness's own program offers, in its order
+ *  (`HarnessMeta.modelList`), or, for a harness that gives no list, to its
+ *  `supportedProviders`; see `modelsForHarness`. Pass no `harnessId` to get every enabled
+ *  model. Fetches the model + harness registries once on first use
  *  (cached, shared); returns `[]` until they load. Each option is
  *  `{ value: modelId, label, provider, shortName }`, where `shortName` is the registry's
  *  dense nickname and is the empty string for a model that has none. */

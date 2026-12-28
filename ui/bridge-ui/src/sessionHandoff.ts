@@ -15,6 +15,7 @@ import {
   type SessionRunChange,
 } from '@kayushkin/chat-core'
 import { useBridgeConfig } from './context'
+import { persistentModeSwitch, type ListedModel } from './harnessModels'
 import { formatLocalDateTime } from './subscriptionLimits'
 
 // ── Names ───────────────────────────────────────────────────────────────────
@@ -71,6 +72,9 @@ export interface RunChangeNotice {
   reason: string | null
   /** The session whose agent moved it; null when a person did. */
   movedBySessionId: string | null
+  /** The settings that changed because the new model does not take them, in the server's
+   *  sentences, drawn under the line: nobody asked for these. */
+  settingChanges: string | null
   /** The handoff did not happen; `detail` says why and is drawn in full. */
   failed: boolean
 }
@@ -82,7 +86,8 @@ export function runChangeNotice(
   names: RunsOnNames,
 ): RunChangeNotice {
   const { subtype, change, text } = item
-  const unexplained = { reason: null, movedBySessionId: null }
+  const settingChanges = change?.setting_changes?.join(' ') || null
+  const unexplained = { reason: null, movedBySessionId: null, settingChanges }
   if (subtype === SESSION_HANDOFF_FAILED_SUBTYPE) return { text: 'Handoff failed', detail: text, forkedSessionId: null, ...unexplained, failed: true }
   if (!change) return { text, detail: text, forkedSessionId: null, ...unexplained, failed: false }
   const to = runsOnLabel(change.to, names)
@@ -100,6 +105,7 @@ export function runChangeNotice(
         forkedSessionId: null,
         reason: change.reason ?? null,
         movedBySessionId: change.requested_by_agent_of_session_id ?? null,
+        settingChanges,
         failed: false,
       }
   }
@@ -231,8 +237,19 @@ export function handoffButtonText(current: SessionRunsOn, option: SessionHandoff
   return `Hand off to ${runsOnLabel({ ...option.runs_on, model }, names)}${onAnotherMachine(option.runs_on, current)}`
 }
 
+/** Whether a pick ends the chat's persistent mode: another harness starts without it, and
+ *  the same one keeps it only on a model that has it. */
+export function endsPersistentMode(current: SessionRunsOn, option: SessionHandoffOption, model: string, listedModels: readonly ListedModel[] | undefined): boolean {
+  return option.runs_on.harness !== current.harness || persistentModeSwitch(listedModels, model)?.unavailableBecause !== null
+}
+
 /** What the reader should know about a pick before pressing the button. */
-export function handoffConsequence(current: SessionRunsOn, option: SessionHandoffOption): string {
+export function handoffConsequence(current: SessionRunsOn, option: SessionHandoffOption, persistentModeEnds: boolean): string {
+  const consequence = whoCarriesOn(current, option)
+  return persistentModeEnds ? `${consequence} Persistent mode goes off.` : consequence
+}
+
+function whoCarriesOn(current: SessionRunsOn, option: SessionHandoffOption): string {
   if (option.is_current_instance) return 'The same agent carries on with the other model.'
   const told = option.carries_on_earlier_conversation
     ? 'It carries on the conversation it left there and is told what was said since.'

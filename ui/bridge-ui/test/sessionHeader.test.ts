@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Project } from '@kayushkin/project-store-types'
+import { COMMON_EFFORT_LEVELS } from '../src/harnessModels'
 import { projectTree } from '../src/projects'
 import {
-  EFFORT_LEVELS,
   chipModelSetting,
   autoCompactNotch,
   contextTokenCount,
   contextUsageLine,
   effortBarsFilled,
-  effortLabel,
   popupShiftToStayInside,
   projectPickerRows,
   shortMoney,
@@ -96,19 +95,14 @@ describe('autoCompactNotch', () => {
 
 describe('effort', () => {
   it('fills one bar per level reached', () => {
-    expect(effortBarsFilled('low')).toBe(1)
-    expect(effortBarsFilled('high')).toBe(3)
-    expect(effortBarsFilled('max')).toBe(EFFORT_LEVELS.length)
+    expect(effortBarsFilled('low', COMMON_EFFORT_LEVELS)).toBe(1)
+    expect(effortBarsFilled('high', COMMON_EFFORT_LEVELS)).toBe(3)
+    expect(effortBarsFilled('max', COMMON_EFFORT_LEVELS)).toBe(COMMON_EFFORT_LEVELS.length)
   })
 
   it('fills none it can stand behind for no level or an unknown one', () => {
-    expect(effortBarsFilled('')).toBeNull()
-    expect(effortBarsFilled('ludicrous')).toBeNull()
-  })
-
-  it('labels a level in the picker\'s words, and an unknown one as sent', () => {
-    expect(effortLabel('xhigh')).toBe('XHigh')
-    expect(effortLabel('ludicrous')).toBe('ludicrous')
+    expect(effortBarsFilled('', COMMON_EFFORT_LEVELS)).toBeNull()
+    expect(effortBarsFilled('ludicrous', COMMON_EFFORT_LEVELS)).toBeNull()
   })
 })
 

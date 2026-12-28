@@ -82,7 +82,7 @@ export const EMPTY_FILTER: FilterState = {
 
 /** Where a new chat is aimed and what it starts configured with.
  *
- *  `instanceId` / `harness` say WHERE the session is created; the other four are
+ *  `instanceId` / `harness` say WHERE the session is created; the other five are
  *  runtime settings the create call deliberately does not take (bridge-ui parity —
  *  `POST /sessions` carries the target only). They ride on the pending pane and are
  *  applied by a single `POST /sessions/{id}/config` right after the real session is
@@ -107,6 +107,8 @@ export interface NewSessionOpts {
   principalId?: string;
   model?: string;
   effort?: string;
+  /** Start the chat in persistent mode (`SessionConfig.persistent`). */
+  persistent?: boolean;
   /** ⚠️ ZERO IS A REAL VALUE and means NO CEILING on the server — never fold it in
    *  with absent. Absent means "the server decides"; 0 means "do not stop me". */
   maxBudget?: number;
@@ -279,12 +281,18 @@ export interface ChatState {
   harnesses: HarnessMeta[] | null;
   /** True while the one-shot `GET /harnesses` fetch is in flight. */
   harnessesLoading: boolean;
+  /** When `harnesses` was read (`Date.now()`), null before the first time. The registries
+   *  change while a tab stays open, as harnesses are updated and models released, so an old
+   *  answer is read again (`registryIsStale`). */
+  harnessesReadAt: number | null;
   /** The model registry from `GET /models` (enabled rows only), projected to
    *  `ModelOption`s. `null` means "not fetched yet"; `useModels` fetches it once on first
    *  use. */
   models: ModelOption[] | null;
   /** True while the one-shot `GET /models` fetch is in flight. */
   modelsLoading: boolean;
+  /** When `models` was read, like `harnessesReadAt`. */
+  modelsReadAt: number | null;
 
   actions: ChatActions;
 }
@@ -1324,6 +1332,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           ...(opts?.principalId ? { principalId: opts.principalId } : {}),
           ...(opts?.model ? { model: opts.model } : {}),
           ...(opts?.effort ? { effort: opts.effort } : {}),
+          ...(opts?.persistent ? { persistent: true } : {}),
           ...(opts?.maxBudget !== undefined ? { maxBudget: opts.maxBudget } : {}),
           ...(opts?.disabledTools !== undefined ? { disabledTools: opts.disabledTools } : {}),
         };
@@ -1355,6 +1364,8 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
         setOrDelete('harness');
         setOrDelete('model');
         setOrDelete('effort');
+        if (patch.persistent) next.persistent = true;
+        else if (patch.persistent === false) delete next.persistent;
         if (patch.maxBudget !== undefined) next.maxBudget = patch.maxBudget;
         if (patch.disabledTools !== undefined) next.disabledTools = patch.disabledTools;
 
@@ -1384,13 +1395,13 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       },
 
       setHarnesses(list) {
-        set({ harnesses: list, harnessesLoading: false });
+        set({ harnesses: list, harnessesLoading: false, harnessesReadAt: Date.now() });
       },
       setHarnessesLoading(harnessesLoading) {
         set({ harnessesLoading });
       },
       setModels(list) {
-        set({ models: list, modelsLoading: false });
+        set({ models: list, modelsLoading: false, modelsReadAt: Date.now() });
       },
       setModelsLoading(modelsLoading) {
         set({ modelsLoading });
@@ -1425,8 +1436,10 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       pending: null,
       harnesses: null,
       harnessesLoading: false,
+      harnessesReadAt: null,
       models: null,
       modelsLoading: false,
+      modelsReadAt: null,
       actions,
     };
   });

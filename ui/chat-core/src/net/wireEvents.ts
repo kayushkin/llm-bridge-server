@@ -276,6 +276,8 @@ export interface HarnessConfigWire {
   permission_mode_custom?: HarnessConfigCustomWire;
   model?: string;
   effort?: string;
+  /** True while the session runs in persistent mode, absent otherwise. */
+  persistent?: boolean;
   [k: string]: unknown;
 }
 
@@ -308,6 +310,30 @@ export interface HarnessInfoWire {
   supported_permission_modes?: string[];
   pty: boolean;
   supports_disable_network?: boolean;
+  /** The models the harness's own program offers, as the server last read them. Absent
+   *  for a harness that gives no list, or whose list has not been read yet. */
+  model_list?: HarnessModelListWire;
+}
+
+/** snake_case `msg.HarnessModelList`. */
+export interface HarnessModelListWire {
+  harness: string;
+  program_version: string;
+  models: HarnessModelWire[];
+  /** When the server read it, RFC 3339. */
+  read_at?: string;
+}
+
+/** snake_case `msg.HarnessModel`. */
+export interface HarnessModelWire {
+  id: string;
+  name: string;
+  description?: string;
+  /** Lowest first; absent for a model with no effort setting. */
+  efforts?: { value: string; description?: string }[];
+  default_effort?: string;
+  supports_persistent?: boolean;
+  context_window?: number;
 }
 
 /** snake_case model row as returned by `GET /models` (model-store `Model` fields; the

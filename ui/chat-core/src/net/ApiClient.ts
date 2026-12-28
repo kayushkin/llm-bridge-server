@@ -4,6 +4,7 @@ import type {
   FolderListWire,
   HarnessConfig,
   HarnessMeta,
+  HarnessModelList,
   HookResolveInput,
   ManagedSessionDetail,
   MessagesResponse,
@@ -39,6 +40,7 @@ import {
 import type {
   HarnessConfigWire,
   HarnessInfoWire,
+  HarnessModelListWire,
   HookEventWire,
   ManagedSessionDetailWire,
   StoreModelWire,
@@ -98,6 +100,7 @@ function harnessConfigFromWire(w: HarnessConfigWire): HarnessConfig {
     permission_mode_custom,
     model,
     effort,
+    persistent,
     ...rest
   } = w;
   const cfg: HarnessConfig = { ...rest };
@@ -111,6 +114,7 @@ function harnessConfigFromWire(w: HarnessConfigWire): HarnessConfig {
   }
   if (model !== undefined) cfg.model = model;
   if (effort !== undefined) cfg.effort = effort;
+  if (persistent !== undefined) cfg.persistent = persistent;
   return cfg;
 }
 
@@ -132,6 +136,24 @@ function harnessMetaFromWire(w: HarnessInfoWire): HarnessMeta {
     supportedPermissionModes: w.supported_permission_modes,
     pty: w.pty,
     supportsDisableNetwork: w.supports_disable_network,
+    modelList: w.model_list && harnessModelListFromWire(w.model_list),
+  };
+}
+
+function harnessModelListFromWire(w: HarnessModelListWire): HarnessModelList {
+  return {
+    programVersion: w.program_version,
+    readAt: w.read_at,
+    // The Go side leaves out an empty `efforts` and a false `supports_persistent`.
+    models: w.models.map((model) => ({
+      id: model.id,
+      name: model.name,
+      description: model.description,
+      efforts: model.efforts ?? [],
+      defaultEffort: model.default_effort,
+      supportsPersistent: model.supports_persistent ?? false,
+      contextWindow: model.context_window,
+    })),
   };
 }
 
@@ -826,6 +848,7 @@ export class ApiClient {
     const body: Record<string, unknown> = {};
     if (config.model !== undefined) body.model = config.model;
     if (config.effort !== undefined) body.effort = config.effort;
+    if (config.persistent !== undefined) body.persistent = config.persistent;
     if (config.maxBudget !== undefined) body.max_budget = config.maxBudget;
     if (config.disabledTools !== undefined) body.disabled_tools = config.disabledTools;
     const wire = await this.postJSON<Partial<ManagedSessionDetailWire>>(`/sessions/${id}/config`, body);

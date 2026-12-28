@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { isHarnessSubagent, useActiveSession, useModels, useSessionStatus, type useSessionControls } from '@kayushkin/chat-core'
+import { isHarnessSubagent, useActiveSession, useHarness, useManagedSession, useModels, useSessionStatus, type useSessionControls } from '@kayushkin/chat-core'
 import type { SessionHandoffOption, SessionHandoffOptions } from '@kayushkin/llm-bridge-types'
 import { harnessSubscriptionUse } from '../../subscriptionLimits'
 import { tooltip } from '../../tooltip'
@@ -108,6 +108,8 @@ function HandoffPicker({ answer, controls, takesFocus, onHandedOff }: {
   const pickedMachine = machines.find(machine => machine.machineId === pickedMachineId)
   const picked = pickedMachine?.options.find(option => option.runs_on.instance_id === pickedInstanceId && optionTakesChat(option)) ?? null
   const models = useModels(picked?.runs_on.harness ?? null)
+  const listedModels = useHarness(picked?.runs_on.harness ?? null)?.modelList?.models
+  const isPersistent = useManagedSession(answer.session_id).session?.harnessConfig?.persistent === true
 
   // The model the chat runs on now, or the one the server would give it over there,
   // until another is picked.
@@ -162,7 +164,7 @@ function HandoffPicker({ answer, controls, takesFocus, onHandedOff }: {
           </label>
         )}
         {answer.has_unanswered_message && <ResendChoice checked={resend} onChange={setResend} disabled={busy} />}
-        {picked && request && <p className="bc-handoff-consequence">{handoffConsequence(answer.current, picked)}</p>}
+        {picked && request && <p className="bc-handoff-consequence">{handoffConsequence(answer.current, picked, isPersistent && endsPersistentMode(answer.current, picked, model, listedModels))}</p>}
         <button type="button" className="bc-handoff-submit" onClick={submit} disabled={!request || busy || !!answer.refused_because}>
           {busy ? 'Handing off…'
             : !picked ? 'Pick a harness'

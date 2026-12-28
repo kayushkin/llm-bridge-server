@@ -174,7 +174,7 @@ attach-token management is a bridge-ui concern). Gated in the UI on `HarnessMeta
 (useBridgeSession.ts:973; handler `mode_switch.go`.)
 
 ### `POST /sessions/{id}/config`
-Apply per-session runtime knobs. Body `{ model?, effort?, max_budget?, disabled_tools? }`
+Apply per-session runtime knobs. Body `{ model?, effort?, persistent?, max_budget?, disabled_tools? }`
 (`msg.ConfigSessionRequest`; only the provided fields are sent — never a null for the rest).
 This is the canonical path for BOTH the controls-bar model/effort **pre-start** settings
 (applied right after create — bridge-ui's create call carries no model/effort) and changing
@@ -182,6 +182,10 @@ them on a **live** session. `ApiClient.setConfig(id, SessionConfig)` maps the ca
 `SessionConfig` (`maxBudget`/`disabledTools`) to the snake_case wire body. (useBridgeSession.ts:1176.)
 The answer is the whole session record after the change; `setConfig` resolves to its
 `harness_config`, which `useSessionControls().setConfig` puts in the cached session detail.
+The server refuses (400 `setting_not_taken_by_model`) an effort sent by itself, or persistent
+mode, that the session's model does not take. A change of model takes the settings with it: the
+effort goes down to the closest one the new model takes, persistent mode goes off when it has
+none, and both show in the answer. `persistent` applies from the next turn.
 A 409 means the server saved the change but could not hand it to the running process, so on
 any refusal the client reads `GET /sessions/{id}` back rather than assume nothing was saved.
 
@@ -199,6 +203,7 @@ on. Returns `msg.HarnessInfo[]` (snake_case; nil slice → JSON `null`).
 | `supported_permission_modes` | `supportedPermissionModes` |
 | `pty` | `pty` (gates the events/pty toggle) |
 | `supports_disable_network` | `supportsDisableNetwork` |
+| `model_list` (`msg.HarnessModelList`) | `modelList` (the models the harness's program offers, each with its efforts, lowest first, and whether it has persistent mode; absent for a harness that gives no list) |
 
 `useHarnessCapabilities(harnessId) → Set<string>` reads this — never a hardcoded per-harness
 allowlist. (bridge-ui reads the same endpoint: `BridgeChat.tsx:304`; handler `health.go:249`.)
@@ -209,9 +214,10 @@ The model-store registry. Returns model rows (snake_case: `id`, `provider`, `nam
 status, ignored here; nil slice → JSON `null`). `ApiClient.getModels` drops `enabled=false`
 rows and projects each to a `ModelOption { value: id, label: "<name> ($in/$out)", provider }`
 (label falls back to just the name/id when cost is unreported — never a fabricated cost).
-`useModels(harnessId?)` filters these to the harness's `supportedProviders` exactly as
-bridge-ui's `harnessModels` does; no harness (or one declaring no providers) → all enabled
-models. (bridge-ui: `BridgeChat.tsx:260`; handler `models.go`.)
+`useModels(harnessId?)` keeps to the models the harness's own program offers, in its order
+(`model_list` of `GET /harnesses`); for a harness that gives no list, to its
+`supportedProviders`; no harness (or one declaring neither) → all enabled models. Both
+registries are read again once they are an hour old and the reader comes back to the page. (bridge-ui: `BridgeChat.tsx:260`; handler `models.go`.)
 
 ## Cost / context: `Entry.usage` + `TurnModel.aggregates` (Phase 2)
 These ride on the materialized model from `GET /sessions/{id}/messages`, populated by

@@ -491,6 +491,9 @@ describe('ApiClient.setConfig — camelCase → snake_case body, only provided f
     // A partial config sends ONLY the provided key — never a null for the rest.
     await api.setConfig('br_1', { effort: 'low' });
     expect(JSON.parse(String(seen[1]!.init?.body))).toEqual({ effort: 'low' });
+    // Persistent mode turned off is said, not left out.
+    await api.setConfig('br_1', { persistent: false });
+    expect(JSON.parse(String(seen[2]!.init?.body))).toEqual({ persistent: false });
   });
 
   it('throws loud on a non-2xx', async () => {
@@ -543,6 +546,23 @@ describe('ApiClient.getHarnesses — snake_case HarnessInfo → camelCase Harnes
         supported_permission_modes: ['ask', 'bypass'],
         pty: true,
         supports_disable_network: false,
+        model_list: {
+          harness: 'claudecode',
+          program_version: '2.1.0',
+          read_at: '2026-01-02T03:04:05Z',
+          models: [
+            {
+              id: 'opus',
+              name: 'Opus',
+              description: 'For hard work',
+              efforts: [{ value: 'low' }, { value: 'high', description: 'Thinks longer' }],
+              default_effort: 'high',
+              supports_persistent: true,
+              context_window: 200_000,
+            },
+            { id: 'haiku', name: 'Haiku' },
+          ],
+        },
       },
     ];
     const api = new ApiClient({
@@ -563,6 +583,22 @@ describe('ApiClient.getHarnesses — snake_case HarnessInfo → camelCase Harnes
       supportedPermissionModes: ['ask', 'bypass'],
       pty: true,
       supportsDisableNetwork: false,
+      modelList: {
+        programVersion: '2.1.0',
+        readAt: '2026-01-02T03:04:05Z',
+        models: [
+          {
+            id: 'opus',
+            name: 'Opus',
+            description: 'For hard work',
+            efforts: [{ value: 'low' }, { value: 'high', description: 'Thinks longer' }],
+            defaultEffort: 'high',
+            supportsPersistent: true,
+            contextWindow: 200_000,
+          },
+          { id: 'haiku', name: 'Haiku', efforts: [], supportsPersistent: false },
+        ],
+      },
     });
   });
 

@@ -25,6 +25,7 @@ export function pendingSessionConfig(opts: NewSessionOpts | null | undefined): S
   const config: SessionConfig = {};
   if (opts.model) config.model = opts.model;
   if (opts.effort) config.effort = opts.effort;
+  if (opts.persistent) config.persistent = true;
   if (opts.maxBudget !== undefined) config.maxBudget = opts.maxBudget;
   if (opts.disabledTools !== undefined) config.disabledTools = opts.disabledTools;
   return Object.keys(config).length > 0 ? config : null;

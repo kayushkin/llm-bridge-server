@@ -202,7 +202,7 @@ export function useFilters(): {
 // Optimistic mutations. Each updates the store first, POSTs in the background, reverts on error.
 // The session need not be in the loaded list: one opened by id is changed through its cached detail.
 // `newSession` opens the pending pane (0 network). `instanceId`/`harness` say WHERE; the other
-// four are PRE-START settings that ride on the pending pane and are applied by ONE
+// five are PRE-START settings that ride on the pending pane and are applied by ONE
 // POST /sessions/{id}/config right after the real session is lazily created on first send —
 // matching bridge-ui, whose create call carries none of them (application is best-effort on
 // that optimistic path; the LOUD path for a live change is `useSessionControls().setConfig`).
@@ -221,6 +221,7 @@ export interface NewSessionOpts {
   harness?: string;
   model?: string;
   effort?: string;
+  persistent?: boolean;
   maxBudget?: number;
   disabledTools?: string[];
 }
@@ -277,9 +278,10 @@ export function useSessionControls(sessionId: string | null): {
 export function useHarnessCapabilities(harnessId: string | null): Set<string>;
 
 // The models for the controls-bar picker, from the CANONICAL `GET /models` registry (enabled
-// rows only), filtered to the harness's `supportedProviders` exactly as bridge-ui's
-// `harnessModels` does. Pass no harnessId (or a harness declaring no providers) for every
-// enabled model. Fetched once on first use, cached/shared; returns `[]` until it loads.
+// rows only), kept to those the harness's own program offers, in its order
+// (`HarnessMeta.modelList`), or, for a harness that gives no list, to its `supportedProviders`.
+// Pass no harnessId for every enabled model. Cached/shared, and read again once an hour old
+// when the reader comes back to the page; returns `[]` until it loads.
 // `value` is the model id (what the config POST sends).
 export function useModels(harnessId?: string | null): ModelOption[];
 
@@ -292,9 +294,21 @@ export interface HarnessMeta {
   supportedPermissionModes?: string[];
   pty: boolean;                      // gates the events/pty ModeToggle
   supportsDisableNetwork?: boolean;
+  modelList?: HarnessModelList;      // absent: the harness gives no list, or it was not read yet
 }
+export interface HarnessModelList { programVersion: string; models: HarnessModel[]; readAt?: string; }
+export interface HarnessModel {
+  id: string; name: string; description?: string;
+  efforts: HarnessModelEffort[];     // lowest first; empty for a model with no effort setting
+  defaultEffort?: string;
+  supportsPersistent: boolean;       // gates the persistent mode toggle
+  contextWindow?: number;
+}
+export interface HarnessModelEffort { value: string; description?: string; }
 export interface ModelOption { value: string; label: string; provider: string; }
-export interface SessionConfig { model?: string; effort?: string; maxBudget?: number; disabledTools?: string[]; };
+// `persistent` turns persistent mode on or off, from the next turn; only for a model with
+// `supportsPersistent`.
+export interface SessionConfig { model?: string; effort?: string; persistent?: boolean; maxBudget?: number; disabledTools?: string[]; };
 
 // ---- Session info + cost/context (Phase 2) ----
 
@@ -463,6 +477,7 @@ export interface HarnessConfig {
   permissionModeCustom?: HarnessConfigCustom;
   model?: string;
   effort?: string;
+  persistent?: boolean;
   [k: string]: unknown;
 }
 export interface HarnessConfigCustom { approval?: string; sandbox?: string; }
@@ -814,7 +829,7 @@ Mirror the exact canonical bridge endpoints (verified against bridge-ui `useBrid
 //   compact(id: string, summary?: string): Promise<unknown>;                   // POST /sessions/{id}/compact — {} or { summary }
 //   fork(id: string, displayName?: string): Promise<CreatedSession>;           // POST /sessions/{id}/fork — { display_name, type:'interactive' }
 //   switchMode(id: string, mode: 'events'|'pty'): Promise<unknown>;            // POST /sessions/{id}/mode — { mode }
-//   setConfig(id: string, config: SessionConfig): Promise<HarnessConfig | null>; // POST /sessions/{id}/config — { model?, effort?, max_budget?, disabled_tools? }; resolves to the saved harness_config
+//   setConfig(id: string, config: SessionConfig): Promise<HarnessConfig | null>; // POST /sessions/{id}/config — { model?, effort?, persistent?, max_budget?, disabled_tools? }; resolves to the saved harness_config
 //   handOffSession(id: string, request: SessionHandoffRequest): Promise<{ session: ManagedSessionDetail; resendError: string | null }>; // POST /sessions/{id}/handoff — { instance_id?, model?, resend_unanswered_message? }
 //   getHarnesses(): Promise<HarnessMeta[]>;                                     // GET /harnesses (canonical harness registry)
 //   getModels(): Promise<ModelOption[]>;                                       // GET /models (enabled rows → ModelOption)

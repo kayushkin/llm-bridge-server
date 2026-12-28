@@ -4,6 +4,8 @@ import { useBridgeConfig } from '../context'
 import { deleteBundle, listBundles, listRepos, resolveBundles, setBundleEnabled, upsertBundle } from '../bundleStoreClient'
 import { bundleDraftOf, bundleDraftToWire, emptyBundleDraft } from '../bundleDraft'
 import type { BundleDraft, BundleDraftMember } from '../bundleDraft'
+import { effortLevelsFor, listedModelsOf } from '../harnessModels'
+import { useBridgeHarnesses } from '../useBridgeHarnesses'
 import { filterResourceOptions, type ResourceOption, type ToolRecord } from '../grantResources'
 import { useSkillCatalog } from '../useResourceCatalogs'
 import type { FetchFn } from '../types'
@@ -375,6 +377,10 @@ function BundleComposer({ initial, bundles, fetchFn, bundleStoreBase, onSaved, o
   const nameTaken = !editing && bundles.some(b => b.name === draft.name.trim())
   const renamed = editing !== null && draft.name.trim() !== editing.name
 
+  // A bundle applies on any harness, so the suggestions are what every harness's
+  // program offers. Free text stays: a model role such as "balanced" is a model too.
+  const { harnesses } = useBridgeHarnesses()
+  const listedModels = harnesses.flatMap(harness => listedModelsOf(harness) ?? [])
   const set = <K extends keyof BundleDraft>(key: K, value: BundleDraft[K]) => setDraft(d => ({ ...d, [key]: value }))
   const memberKey = (m: { kind: BundleMemberKind; id: string }) => `${m.kind}:${m.id}`
   const addMember = (member: BundleDraftMember) => setDraft(d => (
@@ -436,11 +442,13 @@ function BundleComposer({ initial, bundles, fetchFn, bundleStoreBase, onSaved, o
       <div className={styles.fieldRow}>
         <label className={styles.field}>
           <span className={styles.fieldLabel}>model</span>
-          <input className={styles.input} value={draft.model} onChange={e => set('model', e.target.value)} placeholder="optional default" />
+          <input className={styles.input} value={draft.model} onChange={e => set('model', e.target.value)} placeholder="optional default" list="bundle-model-suggestions" />
+          <datalist id="bundle-model-suggestions">{listedModels.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>
         </label>
         <label className={styles.field}>
           <span className={styles.fieldLabel}>effort</span>
-          <input className={styles.input} value={draft.effort} onChange={e => set('effort', e.target.value)} placeholder="optional default" />
+          <input className={styles.input} value={draft.effort} onChange={e => set('effort', e.target.value)} placeholder="optional default" list="bundle-effort-suggestions" />
+          <datalist id="bundle-effort-suggestions">{effortLevelsFor(listedModels, '').map(level => <option key={level.value} value={level.value} />)}</datalist>
         </label>
         <label className={`${styles.field} ${styles.checkField}`}>
           <input type="checkbox" checked={draft.enabled} onChange={e => set('enabled', e.target.checked)} />

@@ -1363,6 +1363,7 @@ function RunChangeLine({ item, onActivateSessionRef }: { item: RunChangeItem; on
           {notice.reason}
         </p>
       )}
+      {notice.settingChanges && <p className="bc-turns-restored-text">{notice.settingChanges}</p>}
     </div>
   )
 }
