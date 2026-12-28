@@ -49,9 +49,7 @@
   overflow-y: auto;
 }
 
-/* virtua positions rows itself and drops the flex `gap` bc-turns-body relies on,
-   so each virtualized turn item carries its own bottom margin to reproduce the
-   10px inter-turn rhythm. */
+/* The space under each row of the transcript. */
 .vrow {
   margin-bottom: 10px;
 }

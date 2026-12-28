@@ -45,7 +45,7 @@ function render(files: SessionFile[], prose: string, markdown = true) {
 }
 
 function renderItems(items: RenderItem[], markdown = true, placedInProse = new Set<string>()) {
-  const reply = h(SpanRow, { rowKey: 'reply', segments: [{ turnId: 'turn', ts, notice: null, items }],
+  const reply = h(SpanRow, { segments: [{ turnId: 'turn', ts, notice: null, items }],
     agentName: 'assistant', streaming: false, markdown, sourceNamesForEntries: () => [], onActivateSessionRef: () => {} })
   act(() => root.render(h(StrictMode, null, h(ChatContext.Provider, { value: chat },
     h(SessionActionsContext.Provider, { value: { newest: new Map(), placedInProse } },

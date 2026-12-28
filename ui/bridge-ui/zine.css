@@ -264,8 +264,8 @@
   25% { transform: translateY(-6px) rotate(-1deg) scale(1.02); opacity: 1; }
   100% { transform: translateY(-90px) rotate(-2deg) scale(0.92); opacity: 0; }
 }
-/* `data-arriving` (TurnList) marks a row on its first mount only; virtua mounts a row
-   again whenever it scrolls back into view, and the slip must not replay then. */
+/* `data-arriving` (TurnList) marks a row that came in while the chat was open, never the
+   rows a chat opens with: those must not move as the reader starts to read. */
 @media (prefers-reduced-motion: no-preference) {
   [data-theme="zine"] .bc-turns-user[data-arriving] {
     animation: zineSlipIn 0.8s cubic-bezier(0.2, 0.8, 0.3, 1.2) 0.15s both, zineSlipGlow 1.8s ease-out 0.15s;

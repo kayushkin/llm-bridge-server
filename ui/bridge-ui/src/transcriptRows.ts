@@ -1,12 +1,11 @@
 // The rows of the chat's Turns transcript: which of a session's items stand as rows
 // of their own, which join one agent row, and the React key each row is drawn under.
 //
-// The keys are the reason this is a module with a test. The transcript is a virtua
-// list, whose items are absolutely positioned, and React matches a list's old and new
-// children by key. When two rows share a key and the list's rows are next replaced —
-// a session switch does that — React keeps the first of the two in the page for good:
-// it stays at its old offset, drawn over the rows of whatever session is opened next,
-// until the page is reloaded. A production build gives no warning. So every key
+// The keys are the reason this is a module with a test. React matches a list's old and
+// new children by key. When two rows share a key and the rows are next replaced, React
+// keeps the first of the two in the page for good, among rows it does not belong to,
+// until the page is reloaded; a production build gives no warning. `transcriptWindow.ts`
+// also finds the rows it drew last time by their keys. So every key
 // `transcriptRows` returns is different from every other, whatever order the entries
 // arrive in.
 

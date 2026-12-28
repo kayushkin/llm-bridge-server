@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactElement, type Ref } from 'react'
+import { FOLLOWING_THE_END_WITHIN_PIXELS, distanceFromTheEnd, followsTheEndAfterScroll } from '../../transcriptFollowing'
+import {
+  MOST_ROWS_KEPT_AT_THE_END,
+  firstRowAfterAddingAbove,
+  firstRowToDraw,
+  sameKeys,
+} from '../../transcriptWindow'
+import { useBeforePaintEffect } from '../../useBeforePaintEffect'
+import styles from './Chat.module.css'
+
+/** Screens of rows kept above the reader after a draw: enough that the pane is full. */
+const SCREENS_ABOVE_AFTER_A_DRAW = 1
+/** Screens of rows a scroll reaches for, so the reader does not catch up with them. */
+const SCREENS_ABOVE_WHILE_SCROLLING = 3
+/** Screens kept when rows far above a reader at the end are let go. More than a draw
+ *  asks for, so letting go never makes the next draw add them back. */
+const SCREENS_KEPT_AT_THE_END = 4
+
+export interface TranscriptScrollerHandle {
+  jumpToLatest: () => void
+}
+
+/** Where the reader is: the parts of the transcript at the top of the view, the deepest
+ *  first, each with its distance from the top of the rows. */
+interface ReadingPlace {
+  parts: { element: Element; offset: number }[]
+  rowsHeight: number
+}
+
+const MOST_PARTS_IN_A_PLACE = 8
+
+/** What a reader presses to open something in a row: a folded box, a preview, "show all". */
+const OPENS_SOMETHING = 'summary, button, a, [role="button"]'
+/** How long after such a press the rows growing is still its doing when new rows have
+ *  come in meanwhile. With none, growth stays its doing: a preview can take seconds. */
+const PRESS_LASTS_MS = 1000
+
+function readingPlaceAt(rows: Element, viewTop: number): ReadingPlace {
+  const rowsBox = rows.getBoundingClientRect()
+  const parts: ReadingPlace['parts'] = []
+  let parent = rows
+  while (parts.length < MOST_PARTS_IN_A_PLACE) {
+    let part = parent.firstElementChild
+    while (part && part.getBoundingClientRect().bottom <= viewTop) part = part.nextElementSibling
+    if (!part) break
+    const { top } = part.getBoundingClientRect()
+    parts.unshift({ element: part, offset: top - rowsBox.top })
+    if (top >= viewTop) break
+    parent = part
+  }
+  return { parts, rowsHeight: rowsBox.height }
+}
+
+/** How far down the rows the reader's place has moved since it was remembered. When
+ *  nothing of it is left on the page, what was drawn above it decides. */
+function placeMovedBy(place: ReadingPlace, rows: Element): number {
+  const rowsBox = rows.getBoundingClientRect()
+  const part = place.parts.find(({ element }) => element.isConnected && element.getClientRects().length > 0)
+  if (!part) return rowsBox.height - place.rowsHeight
+  return part.element.getBoundingClientRect().top - rowsBox.top - part.offset
+}
+
+/**
+ * The transcript's scrolling element. It opens at the newest row, keeps the end in view
+ * while the reader is there, and otherwise keeps what they are reading where it is.
+ *
+ * Every correction happens before the browser paints: in the commit that changed the
+ * rows, and in the ResizeObserver for a change that is no commit of ours (a picture that
+ * loaded, a box that opened, the answer tray taking height from the pane). So growth and
+ * the scroll that answers it are one frame. The virtual list this replaced placed each
+ * row by a guessed height and corrected it a frame or more later: measured 2026-12-28,
+ * opening a chat at work moved its text 14,561px over four jumps.
+ *
+ * The browser's own scroll anchoring is off (`overflow-anchor` in styles.css), since two
+ * corrections of one change would move the text twice, and Safari has none.
+ *
+ * Mount it with a key per chat: a new chat is a new place to read.
+ */
+export function TranscriptScroller({
+  rows,
+  more,
+  loadOlder,
+  onFollowingTheEndChange,
+  handle,
+}: {
+  /** The rows, oldest first, each with a key no other row has. */
+  rows: readonly ReactElement[]
+  /** The server holds turns older than these. */
+  more: boolean
+  loadOlder: () => void
+  onFollowingTheEndChange: (follows: boolean) => void
+  handle?: Ref<TranscriptScrollerHandle>
+}) {
+  const keys = useMemo(() => rows.map((row) => String(row.key)), [rows])
+  const [drawnKeys, setDrawnKeys] = useState<readonly string[]>([])
+  const first = firstRowToDraw(keys, drawnKeys)
+  const nowDrawn = useMemo(() => keys.slice(first), [keys, first])
+  if (!sameKeys(drawnKeys, nowDrawn)) setDrawnKeys(nowDrawn)
+
+  const scrollerElement = useRef<HTMLDivElement>(null)
+  const rowsElement = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const previousScrollTop = useRef(0)
+  const place = useRef<ReadingPlace | null>(null)
+  // When the reader last pressed something that opens, or null once that is over. What
+  // they opened at the end of a chat must stay under their pointer, not be scrolled
+  // past to keep the end in view.
+  const pressedAt = useRef<number | null>(null)
+
+  const setFollowing = useCallback(
+    (follows: boolean) => {
+      if (following.current === follows) return
+      following.current = follows
+      onFollowingTheEndChange(follows)
+    },
+    [onFollowingTheEndChange],
+  )
+
+  const keepPlace = useCallback(() => {
+    const scroller = scrollerElement.current
+    const rowsBox = rowsElement.current
+    if (!scroller || !rowsBox) return
+    // A scroll whose event has not been handled yet: ask first whether it left the end.
+    if (scroller.scrollTop !== previousScrollTop.current) {
+      setFollowing(followsTheEndAfterScroll(following.current, previousScrollTop.current, scroller))
+    }
+    if (pressedAt.current !== null && distanceFromTheEnd(scroller) > FOLLOWING_THE_END_WITHIN_PIXELS) {
+      setFollowing(false)
+    }
+    if (following.current) {
+      scroller.scrollTop = scroller.scrollHeight
+      place.current = null
+    } else {
+      const moved = place.current ? placeMovedBy(place.current, rowsBox) : 0
+      if (moved !== 0) scroller.scrollTop += moved
+      place.current = readingPlaceAt(rowsBox, scroller.getBoundingClientRect().top)
+    }
+    previousScrollTop.current = scroller.scrollTop
+  }, [setFollowing])
+
+  /** Draws more rows above the reader, or asks for older turns when every row is drawn. */
+  const reachAbove = (screens: number) => {
+    const scroller = scrollerElement.current
+    if (!scroller || scroller.scrollTop >= scroller.clientHeight * screens) return
+    if (first > 0) setDrawnKeys(keys.slice(firstRowAfterAddingAbove(first, keys.length)))
+    else if (more && !following.current) loadOlder()
+  }
+
+  const letGoOfRowsFarAbove = () => {
+    const scroller = scrollerElement.current
+    const lastRow = rowsElement.current?.lastElementChild
+    if (!scroller || !lastRow || !following.current || nowDrawn.length <= MOST_ROWS_KEPT_AT_THE_END) return
+    const end = lastRow.getBoundingClientRect().bottom
+    let kept = 1
+    let row: Element | null = lastRow
+    while (row && kept < nowDrawn.length && end - row.getBoundingClientRect().top < scroller.clientHeight * SCREENS_KEPT_AT_THE_END) {
+      row = row.previousElementSibling
+      kept++
+    }
+    if (kept < nowDrawn.length) setDrawnKeys(nowDrawn.slice(-kept))
+  }
+
+  const settle = () => {
+    keepPlace()
+    reachAbove(SCREENS_ABOVE_AFTER_A_DRAW)
+    letGoOfRowsFarAbove()
+  }
+  const settledRows = useRef(rows)
+  const settleAfterResize = useRef(settle)
+  useBeforePaintEffect(() => {
+    settleAfterResize.current = settle
+    if (settledRows.current !== rows) {
+      settledRows.current = rows
+      if (pressedAt.current !== null && performance.now() - pressedAt.current > PRESS_LASTS_MS) pressedAt.current = null
+    }
+    settle()
+  })
+  useEffect(() => {
+    const observer = new ResizeObserver(() => settleAfterResize.current())
+    observer.observe(scrollerElement.current!)
+    observer.observe(rowsElement.current!)
+    return () => observer.disconnect()
+  }, [])
+
+  useImperativeHandle(handle, () => ({
+    jumpToLatest: () => {
+      const scroller = scrollerElement.current
+      if (!scroller) return
+      pressedAt.current = null
+      scroller.scrollTop = scroller.scrollHeight
+      keepPlace()
+    },
+  }), [keepPlace])
+
+  return (
+    <div
+      ref={scrollerElement}
+      className="bc-turns-body"
+      onScroll={() => {
+        keepPlace()
+        reachAbove(SCREENS_ABOVE_WHILE_SCROLLING)
+      }}
+    >
+      <div
+        ref={rowsElement}
+        className="bc-turns-rows"
+        onClickCapture={(event: MouseEvent) => {
+          if ((event.target as Element).closest(OPENS_SOMETHING)) pressedAt.current = performance.now()
+        }}
+      >
+        {more && first === 0 && (
+          <button className={styles.loadOlder} onClick={loadOlder}>
+            ↑ Load older messages
+          </button>
+        )}
+        {rows.slice(first)}
+      </div>
+    </div>
+  )
+}

@@ -21,12 +21,11 @@ export function distanceFromTheEnd(metrics: TranscriptScrollMetrics): number {
  * when layout moves: the pane shrinking under a question card, the last answer
  * growing. Layout does not get to decide where the reader is.
  *
- * `metrics` must be read from the element when the event fires. The list
- * library's own record of the pane's height is updated by a ResizeObserver,
- * which runs after the scroll events of the same frame: measured 2026-12-03,
- * collapsing the "Waiting on you" banner (now the answer tray) grew the pane from 286px to 620px, the
- * browser moved `scrollTop` back to keep the end in view, and the library's
- * numbers put the reader 334px from an end they were standing on.
+ * `metrics` must be read from the element when the event fires. A height kept from a
+ * ResizeObserver is a frame behind the scroll events of the frame the pane changes in:
+ * measured 2026-12-03, collapsing the "Waiting on you" banner (now the answer tray)
+ * grew the pane from 286px to 620px, the browser moved `scrollTop` back to keep the end
+ * in view, and the kept height put the reader 334px from an end they were standing on.
  */
 export function followsTheEndAfterScroll(
   wasFollowing: boolean,

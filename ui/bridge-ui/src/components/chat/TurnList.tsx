@@ -1,5 +1,6 @@
 import {
   cloneElement,
+  createContext,
   isValidElement,
   memo,
   useCallback,
@@ -9,9 +10,10 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactElement,
   type ReactNode,
+  type RefObject,
 } from 'react'
-import { VList, type VListHandle } from 'virtua'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTurns, remarkRefChips, useResolvableIdPatterns, useActiveSession, usePendingSession, toolIdOf, useFullEntry, newestSessionActions, sessionActionIdsPlacedInProse, useChatContext } from '@kayushkin/chat-core'
@@ -37,8 +39,7 @@ import SessionStatusLine, {
 import styles from './Chat.module.css'
 import { bridgeBriefKindLabel, parseBridgeBrief, type BridgeBrief, type BridgeBriefQuote } from '../../bridgeBrief'
 import { UntrustedText } from '../PeerMessageCards'
-import { useBeforePaintEffect } from '../../useBeforePaintEffect'
-import { followsTheEndAfterScroll } from '../../transcriptFollowing'
+import { TranscriptScroller, type TranscriptScrollerHandle } from './TranscriptScroller'
 import { ReplyFileMentions, SharedFileCard, SharedFileMention, SharedImageGrid, ToolResultImageStrip, galleryImageOfSharedFile, galleryImageOfToolResult, useReplyFileMentions } from './SharedFiles'
 import { SessionImagesProvider, type GalleryImage } from './ImageGallery'
 import { SessionFilesContext, useSessionFileShown, type SessionFileShown } from './SessionFileChip'
@@ -214,15 +215,16 @@ function plainTextOf(node: ReactNode): string {
  *  needs more confidence than drawing a spinner does, so only this use is bounded. */
 const PROVISIONAL_NARRATION_MS = 5000
 
+/** How long a chat has stood open, with nothing still loading, before a new row in it
+ *  counts as arriving. The rows that catch a chat up to now come in within this. */
+const OPENED_AFTER_MS = 1000
+/** What stands for the open chat's id while it is a new one with no message sent. */
+const UNSENT_CHAT = 'unsent-chat'
+
 /** One key for the status slot in every branch the pane renders, so React keeps the
  *  same slot when "Loading…" gives way to the transcript, rather than removing it and
  *  drawing it again. */
 const STATUS_SLOT_KEY = 'status-slot'
-
-/** A transcript row's React key, which the rows are all given; null for no row. */
-function keyOfRow(row: ReactNode): string | null {
-  return isValidElement(row) ? row.key : null
-}
 
 interface TurnListProps {
   sessionId: string | null
@@ -247,7 +249,7 @@ interface TurnListProps {
   style?: React.CSSProperties
 }
 
-/** Renders the active session's turns, virtualized with virtua, in bridge-ui's turns
+/** Renders the active session's turns, scrolled by `TranscriptScroller`, in bridge-ui's turns
  *  DOM (bc-turns-pane / bc-turns-body / bc-turns-item / bc-turns-meta / bc-turns-text
  *  / bc-turns-aside / bc-turns-marker) so it inherits the shared stylesheet. Supports
  *  the collapsed 'turns' view (dupes hidden, sources badge per message) and the 'raw'
@@ -297,7 +299,7 @@ export default function TurnList({
     lastStatusKind.current = null
     setLingerSpacer(false)
   }, [sessionId])
-  // Wheel/touch rather than the VList's onScroll: the list autoscrolls itself when
+  // Wheel/touch rather than the scroller's onScroll: the pane scrolls itself when
   // the final answer lands — exactly the moment the linger exists to survive — and
   // onScroll cannot tell that programmatic settle from the user reaching for the
   // wheel. Wheel and touch are user-only by construction.
@@ -326,6 +328,24 @@ export default function TurnList({
   const provisionalWindowOpen = closedForEntries !== entries
 
   const pending = usePendingSession()
+
+  // Whether a row drawn now came in while the chat was open (`useArrivingRow`). The first
+  // message of a new chat did: the empty chat was on screen when it was sent.
+  const openedChat = useRef<string | null>(null)
+  const rowsArrive = useRef(false)
+  rowsArrive.current =
+    sessionId !== null &&
+    (openedChat.current === sessionId || (openedChat.current === UNSENT_CHAT && turns.length <= 1))
+  const unsentChatIsOpen = sessionId === null && pending !== null
+  useEffect(() => {
+    if (unsentChatIsOpen) {
+      openedChat.current = UNSENT_CHAT
+      return
+    }
+    if (loading) return
+    const timer = setTimeout(() => { openedChat.current = sessionId }, OPENED_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [sessionId, loading, unsentChatIsOpen])
 
   // Applied to EVERY `bc-turns-pane` root below, of which there are four — the main
   // render and three early returns. One object rather than four copies of two
@@ -478,30 +498,17 @@ export default function TurnList({
     return { newest: newestSessionActions(all), placedInProse: sessionActionIdsPlacedInProse(all) }
   }, [entries])
 
-  const listRef = useRef<VListHandle>(null)
-  // Whether the reader is following the end of the transcript: new text, and the
-  // pane changing size, keep the end in view only while they are. The state draws
-  // the jump button; the ref is what the scroll and resize callbacks read, so
-  // neither is rebuilt when it flips.
-  const [followingTheEnd, setFollowingTheEndState] = useState(true)
-  const followingTheEndRef = useRef(true)
-  const setFollowingTheEnd = useCallback((follows: boolean) => {
-    if (followingTheEndRef.current === follows) return
-    followingTheEndRef.current = follows
-    setFollowingTheEndState(follows)
-  }, [])
-  // The element that scrolls: the list library's root, which it gives no handle to.
-  // Set by the pane's ref below, in the commit that draws the list.
-  const [scroller, setScroller] = useState<HTMLElement | null>(null)
-  const scrollerRef = useRef<HTMLElement | null>(null)
-  const previousScrollTop = useRef(0)
-  const attachPane = useCallback((pane: HTMLDivElement | null) => {
-    const found = pane?.querySelector<HTMLElement>(':scope > .bc-turns-body') ?? null
-    scrollerRef.current = found
-    previousScrollTop.current = found?.scrollTop ?? 0
-    setScroller(found)
-  }, [])
-
+  // Whether the reader is at the end of the transcript, so new text keeps the end in
+  // view. The scroller decides it; here it draws the jump button. Kept with the
+  // transcript it was said of, because every chat opens at its end.
+  const scroller = useRef<TranscriptScrollerHandle>(null)
+  const transcriptKey = `${view}:${sessionId}`
+  const [leftTheEndOf, setLeftTheEndOf] = useState<string | null>(null)
+  const followingTheEnd = leftTheEndOf !== transcriptKey
+  const onFollowingTheEndChange = useCallback(
+    (follows: boolean) => setLeftTheEndOf(follows ? null : transcriptKey),
+    [transcriptKey],
+  )
 
   // Linkify bare session ids and cue-prefixed noteboard uuids: a `ref-chip` mdast
   // node (from remarkRefChips) renders via RefChip.
@@ -551,17 +558,10 @@ export default function TurnList({
     return () => { active = false }
   }, [api, sessionId, needsFiles])
 
-  // Recomputed when the model (turns/entries), the view or the markdown/streaming
-  // flags change.
-  //
-  // ⚠️ This comment used to claim the row memos are "skipped" so that streaming
-  // re-renders only the changed turn. That was false and worth correcting rather
-  // than deleting, because it is the kind of claim that stops someone measuring.
-  // `entries` is replaced wholesale on every folded event and `visibleEntryIdsFor`
-  // returns a fresh sorted array per call, so any memo handed either prop misses
-  // every time. What actually bounds the work is virtua's windowing — only the
-  // mounted rows render — which is precisely why the flattening below matters:
-  // it makes the window a window of ROWS instead of whole turns.
+  // Recomputed on every folded event: `entries` is replaced wholesale and
+  // `visibleEntryIdsFor` returns a fresh array per call, so a memo handed either misses
+  // every time. What bounds the work is that `TranscriptScroller` draws only the rows
+  // near the reader.
   const items = useMemo(
     () => {
       // RAW keeps one child per TURN, and that is deliberate: it draws a per-turn
@@ -587,27 +587,15 @@ export default function TurnList({
         ))
       }
 
-      // TURNS is FLATTENED: one list child per ROW, never one per turn.
+      // TURNS is FLATTENED: one child per ROW, never one per turn.
       //
-      // A turn used to be a single child holding all of its rows, and virtua
-      // sizes a child it has not mounted by estimate and corrects on measure.
-      // Timeline hit exactly this and recorded the numbers when it fixed it:
-      // scrollHeight swinging 78,860 → 92,388 → 84,919 → 55,713 during ONE
-      // scroll, a scroll target moving backwards mid-sequence, and rows drawn
-      // over each other because the children are absolutely positioned.
-      //
-      // This pane got away with it only because a turn collapses to about two
-      // near-uniform items today. It stops being true the moment tool calls are
-      // admitted here: measured across six live sessions that is 12.6x the rows,
-      // and 40x on a subagent session whose entire 170-event transcript is one
-      // turn — i.e. one absolutely-positioned child ~40 rows tall, sized by
-      // guess. Flattening first is what makes that change safe to make at all.
+      // The scroller draws whole children, and one turn can hold hundreds of rows.
       //
       // Which items are rows, and each row's key, is `transcriptRows`' rule
       // (src/transcriptRows.ts), where it has a test: no two rows may share a key.
       // Another harness may have written the replies before a handoff.
       const harnesses = harnessOfSpans(rows)
-      const out: React.ReactNode[] = rows.map((row) => {
+      const out: ReactElement[] = rows.map((row) => {
         if (row.kind === 'user') {
           return (
             <UserTurnRow
@@ -624,7 +612,6 @@ export default function TurnList({
         return (
           <SpanRow
             key={row.key}
-            rowKey={row.key}
             segments={row.segments}
             agentName={harnesses.has(row.key) ? agentNameOf(harnesses.get(row.key)) : agentName}
             streaming={row.streaming}
@@ -634,11 +621,9 @@ export default function TurnList({
           />
         )
       })
-      // The newest row is told so, for themes that mark or animate it. CSS cannot
-      // find it with `:last-child`: virtua mounts only the rows near the viewport,
-      // so while the user is scrolled up the last MOUNTED row is some older one.
+      // The newest row is told so, for themes that mark or animate it.
       const newest = out[out.length - 1]
-      if (isValidElement<{ latest?: boolean }>(newest)) out[out.length - 1] = cloneElement(newest, { latest: true })
+      if (newest) out[out.length - 1] = cloneElement(newest as ReactElement<{ latest?: boolean }>, { latest: true })
       return out
     },
     [
@@ -656,106 +641,6 @@ export default function TurnList({
       rows,
     ],
   )
-
-  // Read from the element, never from the list library's own numbers: its record
-  // of the pane's height is a frame behind when the pane has just changed size.
-  // `followsTheEndAfterScroll` has the measurement.
-  const onScroll = useCallback(() => {
-    const element = scrollerRef.current
-    if (!element) return
-    const scrollTop = element.scrollTop
-    const follows = followsTheEndAfterScroll(followingTheEndRef.current, previousScrollTop.current, {
-      scrollTop,
-      scrollHeight: element.scrollHeight,
-      clientHeight: element.clientHeight,
-    })
-    previousScrollTop.current = scrollTop
-    setFollowingTheEnd(follows)
-  }, [setFollowingTheEnd])
-
-  // virtua indexes the VList's direct children: an optional "Load older" button is
-  // prepended before the turn items, so the last turn's child index is offset by it.
-  const lastChildIndex = (more ? 1 : 0) + items.length - 1
-
-  // Whether the transcript's last change added rows ABOVE the ones already drawn —
-  // the page of history landing over the one cached turn a reload paints first, or
-  // "Load older". virtua keeps its distance from the top by default, so such a change
-  // showed the top of the conversation until the rows were measured and the list
-  // scrolled back down: measured 2026-09-28, the rows at the bottom removed and added
-  // again 70ms apart on 3 of 3 reloads, even with the jump to the end run before
-  // paint. `shift` keeps the distance from the end instead, and virtua asks that it
-  // be off for any other change, which is why it follows the last change only.
-  //
-  // Compared by the first and last rows' keys, which are the turn and entry ids the
-  // rows are built from. State adjusted during render, so `shift` reaches the VList in
-  // the same commit as the rows it describes.
-  const firstItemKey = keyOfRow(items[0])
-  const lastItemKey = keyOfRow(items[items.length - 1])
-  const [itemEdges, setItemEdges] = useState({ firstItemKey, lastItemKey, rowsWereAddedAbove: false })
-  if (itemEdges.firstItemKey !== firstItemKey || itemEdges.lastItemKey !== lastItemKey) {
-    setItemEdges({
-      firstItemKey,
-      lastItemKey,
-      rowsWereAddedAbove:
-        lastItemKey !== null && itemEdges.lastItemKey === lastItemKey && itemEdges.firstItemKey !== firstItemKey,
-    })
-  }
-
-  const jumpToLatest = useCallback(() => {
-    const h = listRef.current
-    if (h && lastChildIndex >= 0) h.scrollToIndex(lastChildIndex, { align: 'end' })
-  }, [lastChildIndex])
-
-  // Open at the latest message, and stay pinned to the bottom while new/streaming
-  // content arrives IF the user is already there — mirroring bridge-ui's
-  // useStickyBottomScroll. virtua doesn't stick on its own, so we drive scrollToIndex:
-  //  - a session switch (settledSession changes) always jumps to the last turn once its
-  //    turns have materialized, so a chat never opens scrolled to the top;
-  //  - afterwards we only re-pin while the reader is following the end, so scrolling
-  //    up to read isn't yanked back down. `entries` changes on every folded event, so an in-place streaming
-  //    growth of the trailing turn (which leaves `turns` length unchanged) still sticks.
-  //
-  // Before paint, not after: when the page of history lands on top of the one cached
-  // turn a reload paints first, the list grows upward from scroll offset 0. Scrolled
-  // after paint, the reader saw the top of the conversation for a frame and the final
-  // reply vanish and come back — measured 2026-09-28, rows added, windowed out and
-  // re-added 60–115ms apart on 3 of 9 reloads.
-  const settledSession = useRef<string | null>(null)
-  useBeforePaintEffect(() => {
-    if (!sessionId) return
-    const h = listRef.current
-    if (!h || items.length === 0 || lastChildIndex < 0) return
-    if (settledSession.current !== sessionId) {
-      settledSession.current = sessionId
-      // A different session opens at its end, whatever the reader was doing in the
-      // last one. The pane is not remounted on a switch, and a transcript that fits
-      // the pane fires no scroll event to say the reader is at its end.
-      setFollowingTheEnd(true)
-      h.scrollToIndex(lastChildIndex, { align: 'end' })
-      return
-    }
-    if (followingTheEnd) h.scrollToIndex(lastChildIndex, { align: 'end' })
-  }, [sessionId, lastChildIndex, entries, followingTheEnd, setFollowingTheEnd])
-
-  // The pane changing size is not the transcript changing, so the effect above never
-  // sees it. The answer tray below the pane is what does it most: a question
-  // arriving, a choice being edited, or the tray being shown again takes height
-  // from this pane, virtua keeps the scroll offset, and the last lines sink
-  // under the tray until the next event lands. A reader following the end keeps
-  // it in view; one scrolled up is left alone.
-  //
-  // Watches the scrolling element itself, so the status slot taking a line from it
-  // counts too. Reads the ref, so the observer is not rebuilt when the reader starts
-  // or stops following: a new observer reports at once, and that report used to pull
-  // a reader who had come within reach of the end the rest of the way down.
-  useEffect(() => {
-    if (!scroller || lastChildIndex < 0) return
-    const observer = new ResizeObserver(() => {
-      if (followingTheEndRef.current) listRef.current?.scrollToIndex(lastChildIndex, { align: 'end' })
-    })
-    observer.observe(scroller)
-    return () => observer.disconnect()
-  }, [scroller, lastChildIndex])
 
   if (!sessionId) {
     // Two different situations arrive here as `sessionId === null`: nothing is selected,
@@ -819,7 +704,6 @@ export default function TurnList({
   return (
     <div
       {...rootProps}
-      ref={attachPane}
       // Read by the stylesheet: a pane that is scrolled up fades its last line in
       // view, where the pane's edge would otherwise slice it.
       data-following-end={followingTheEnd ? 'true' : 'false'}
@@ -840,14 +724,16 @@ export default function TurnList({
       <SessionActionsContext.Provider value={sessionActions}>
       <SessionImagesProvider images={galleryImages}>
       <SessionFilesContext.Provider value={sessionFiles}>
-      <VList ref={listRef} className="bc-turns-body" onScroll={onScroll} shift={itemEdges.rowsWereAddedAbove}>
-        {more ? (
-          <button key="__older__" className={styles.loadOlder} onClick={loadOlder}>
-            ↑ Load older messages
-          </button>
-        ) : null}
-        {items}
-      </VList>
+      <RowsArriveContext.Provider value={rowsArrive}>
+      <TranscriptScroller
+        key={transcriptKey}
+        handle={scroller}
+        rows={items}
+        more={more}
+        loadOlder={loadOlder}
+        onFollowingTheEndChange={onFollowingTheEndChange}
+      />
+      </RowsArriveContext.Provider>
       </SessionFilesContext.Provider>
       </SessionImagesProvider>
       </SessionActionsContext.Provider>
@@ -858,12 +744,9 @@ export default function TurnList({
 
           Two deliberate divergences from bridge-ui's `TurnsView.tsx:522-527`:
 
-          1. It is a SIBLING of the scroll body, not its last child. `bc-turns-body` is a
-             virtua `VList` here, whose children are virtualized items — the strip would
-             become row n+1, shift `lastChildIndex` and the sticky-bottom scroll that
-             depends on it, and disappear whenever it was windowed out. As a pane-level
-             sibling it is also visible while the user is scrolled up reading, which is
-             the moment they are most likely to be wondering why nothing is happening.
+          1. It is a SIBLING of the scroll body, not its last child, so it is visible
+             while the user is scrolled up reading, which is the moment they are most
+             likely to be wondering why nothing is happening.
           2. COMPACTING specifically cannot arise in the two empty branches above: Compact
              is gated on a live session with turns (`useSessionSettings`'s
              `acceptsChanges`), and chat-core drops the flag when the active session
@@ -877,10 +760,9 @@ export default function TurnList({
       {/* The pane's ONE status slot — live activity (todo · current call · started-at
           · elapsed · subagents popover), compacting, paused, stopped, disconnected and
           action errors all render here, fixed-height, one at a time. A pane-level
-          sibling of the scroll body: a VList child would be virtualized away and would
-          shift `lastChildIndex` and the sticky-bottom scroll. The two EMPTY branches
-          above now render the slot too — see the note beside them; only `!sessionId`
-          omits it, because there is no session there to report on.
+          sibling of the scroll body, so it stays in view while the reader is scrolled
+          up. The two EMPTY branches above now render the slot too — see the note beside
+          them; only `!sessionId` omits it, because there is no session there to report on.
 
           When the slot empties (turn finished), an equal-height spacer stays behind so
           the transcript the user is reading does not shift down; it leaves on the
@@ -892,7 +774,7 @@ export default function TurnList({
         <div className={STATUS_SPACER_CLASSNAME} aria-hidden />
       ) : null}
       {!followingTheEnd && (
-        <button className="bc-jump-latest" onClick={jumpToLatest} title="Jump to latest">
+        <button className="bc-jump-latest" onClick={() => scroller.current?.jumpToLatest()} title="Jump to latest">
           ↓ New messages
         </button>
       )}
@@ -1374,7 +1256,7 @@ function RunChangeRow({ item, onActivateSessionRef, latest = false }: {
   onActivateSessionRef: (kind: string, refId: string) => void
   latest?: boolean
 }) {
-  const arriving = useArrivingRow(item.key, latest)
+  const arriving = useArrivingRow(latest)
   return (
     <div className={styles.vrow} {...rowMarks(latest, arriving)}>
       <RunChangeLine item={item} onActivateSessionRef={onActivateSessionRef} />
@@ -1386,21 +1268,17 @@ function RunChangeRow({ item, onActivateSessionRef, latest = false }: {
  *  else is informational — retryable → amber, otherwise red. */
 const TERMINAL_ERROR_CODES = new Set(['TURN_IDLE_TIMEOUT', 'PROCESS_DIED'])
 
-/** Row keys that have mounted at least once on this page. virtua unmounts a row
- *  scrolled out of view and mounts it again on the way back; this is how a row
- *  tells its first arrival from a return. */
-const rowKeysMountedBefore = new Set<string>()
+/** Whether the row being drawn came in while the chat was open. Read by a row once, as
+ *  it mounts. */
+const RowsArriveContext = createContext<RefObject<boolean>>({ current: false })
 
-/** True for the whole life of a row that mounted for the first time as the newest
- *  row: a message just sent or received, or the last one on first load. Fixed at
- *  mount, so streaming re-renders do not restart a theme's arrival animation, and
- *  a row mounted again after scrolling, or mounted for the first time while
- *  scrolling up through history, does not play it at all. */
-function useArrivingRow(rowKey: string, latest: boolean): boolean {
-  const [arriving] = useState(() => latest && !rowKeysMountedBefore.has(rowKey))
-  useEffect(() => {
-    rowKeysMountedBefore.add(rowKey)
-  }, [rowKey])
+/** True for the whole life of a row that mounted as the newest row of a chat that was
+ *  already on screen: a message just sent or received. Fixed at mount, so streaming
+ *  re-renders do not restart a theme's arrival animation. The rows a chat opens with, and
+ *  those drawn on the way up through history, never play it. */
+function useArrivingRow(latest: boolean): boolean {
+  const rowsArrive = useContext(RowsArriveContext)
+  const [arriving] = useState(() => latest && rowsArrive.current)
   return arriving
 }
 
@@ -1434,7 +1312,7 @@ export const UserTurnRow = memo(function UserTurnRow({
   onActivateSessionRef: (kind: string, refId: string) => void
   latest?: boolean
 }) {
-  const arriving = useArrivingRow(item.key, latest)
+  const arriving = useArrivingRow(latest)
   // The plain-text toggle shows a brief exactly as the agent got it.
   const brief = markdown ? item.brief : undefined
   return (
@@ -1524,7 +1402,7 @@ function BridgeBriefQuoteBox({
 
 /** A file the user shared, on the user's side of the conversation like their messages. */
 function UserFileRow({ item, latest = false }: { item: Extract<RenderItem, { kind: 'file' }>; latest?: boolean }) {
-  const arriving = useArrivingRow(item.key, latest)
+  const arriving = useArrivingRow(latest)
   return (
     <div className={`bc-turns-item bc-turns-user ${styles.vrow}`} data-file-id={item.file.file_id}
       {...rowMarks(latest, arriving)}>
@@ -1635,7 +1513,6 @@ function isStatusLine(prose: string): boolean {
  *  39 of them the first reply to the person's own message. So every segment's
  *  answer shows, as Claude Code's own terminal shows every turn's text. */
 export function SpanRow({
-  rowKey,
   segments,
   agentName,
   streaming,
@@ -1644,8 +1521,6 @@ export function SpanRow({
   onActivateSessionRef,
   latest = false,
 }: {
-  /** The key this row is drawn under (`transcriptRows`). */
-  rowKey: string
   segments: SpanSegment[]
   agentName: string
   streaming: boolean
@@ -1654,7 +1529,7 @@ export function SpanRow({
   onActivateSessionRef: (kind: string, refId: string) => void
   latest?: boolean
 }) {
-  const arriving = useArrivingRow(rowKey, latest)
+  const arriving = useArrivingRow(latest)
   const mentions = useReplyFileMentions(segments)
   const { placedInProse } = useContext(SessionActionsContext)
   const visibleSegments = segments.map(segment => ({
@@ -1853,8 +1728,8 @@ function EntryBody({
       // `ToolItem` rather than `ToolsSection`: the section groups a whole turn's tools
       // behind one collapsible header, which is Thread's shape because Thread's row IS
       // the turn. Raw's row is the ENTRY, so the unit here is one card. Each starts
-      // collapsed, which also keeps this from making Raw's per-turn virtualized children
-      // much taller than they already are.
+      // collapsed, which also keeps this from making Raw's per-turn rows much
+      // taller than they already are.
       return <EntryToolCall entry={entry} resultedToolIds={resultedToolIds ?? EMPTY_TOOL_IDS} />
     case 'file':
       return entry.sessionFile ? <SharedFileCard file={entry.sessionFile} /> : null

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import CappedText from '../tools/CappedText'
 import { tooltip } from '../../tooltip'
 import type { NoticePart, SessionNotice } from '../../sessionNotices'
 import type { WorkLine } from '../../transcriptRows'
 import { LineIcon, type LineIconName } from './LineIcon'
+import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 import { formatHMS } from './bridgeAdapters'
 
 type NoticeWorkLine = Extract<WorkLine, { kind: 'notice' }>
@@ -53,7 +54,9 @@ export function WorkLog({
   // change fires nothing; it does.
   const changingOurselves = useRef(false)
 
-  useEffect(() => {
+  // Before the paint, or a chat opened while its agent works shows the box shut for a
+  // frame and then thousands of pixels taller.
+  useBeforePaintEffect(() => {
     const el = ref.current
     if (!el || userDecided.current) return
     // EDGES only, never every render. Re-asserting `open` on each streamed token is the

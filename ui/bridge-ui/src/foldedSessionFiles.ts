@@ -1,6 +1,6 @@
 // Which shared pictures, videos and groups of pictures a person folded away in the
 // chat, kept in this browser so a fold survives a reload and a scroll (the transcript
-// is a virtual list, so a row's own state is lost each time it leaves the screen).
+// lets go of rows far above the reader, and a row's own state with them).
 // The pure rules are tested in test/foldedSessionFiles.test.ts; the hook is
 // `useFoldedSessionFile` in components/chat/SessionFileChip.tsx.
 

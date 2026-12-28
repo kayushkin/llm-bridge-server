@@ -765,11 +765,15 @@
 .bc-turns-body {
   flex: 1;
   overflow-y: auto;
+  /* `TranscriptScroller` keeps the reader's place itself. */
+  overflow-anchor: none;
+  contain: strict;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+.bc-turns-rows { flex: none; min-width: 0; }
 .bc-turns-empty { color: var(--text-dim); font-style: italic; text-align: center; padding: 20px; }
 .bc-turns-marker {
   display: flex; align-items: center; gap: 8px;

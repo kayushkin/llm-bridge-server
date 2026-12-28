@@ -29,7 +29,7 @@ afterEach(() => {
 
 function drawSegments(segments: SpanSegment[], streaming = false, placedInProse = new Set<string>()) {
   act(() => root.render(h(ChatContext.Provider, { value: chat }, h(SessionActionsContext.Provider, { value: { newest: new Map(), placedInProse } }, h(SpanRow, {
-    rowKey: 'reply', segments, agentName: 'assistant', streaming, markdown: false, sourceNamesForEntries: () => [], onActivateSessionRef: () => {},
+    segments, agentName: 'assistant', streaming, markdown: false, sourceNamesForEntries: () => [], onActivateSessionRef: () => {},
   })))))
 }
 

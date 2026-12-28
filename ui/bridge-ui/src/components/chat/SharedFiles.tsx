@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useChatContext, type ApiClient, type SessionFile, type ToolResultImage, readErrorBody } from '@kayushkin/chat-core'
@@ -18,6 +18,8 @@ import type { RenderItem, SpanSegment } from '../../transcriptRows'
 import { imageGroupFoldKey, sessionFileFoldKey } from '../../foldedSessionFiles'
 import { SessionFileLink } from './SessionFileLink'
 import { imageGroupLabel, sessionFileViewKind } from '../../sessionFileReferences'
+import { SHARED_IMAGE_LIMITS, SHARED_VIDEO_LIMITS } from '../../sharedMediaSizes'
+import { useDrawnMediaSize } from './useDrawnMediaSize'
 
 export { galleryImageOfSharedFile }
 
@@ -102,11 +104,15 @@ export function SharedFileMention({ shown, label, caption, className }: {
 function ImageThumbnail({
   image,
   className = 'bc-image-thumb',
+  imageStyle,
+  onLoad,
   onUndrawable,
   children,
 }: {
   image: GalleryImage
   className?: string
+  imageStyle?: CSSProperties
+  onLoad?: (image: HTMLImageElement) => void
   onUndrawable?: () => void
   children?: ReactNode
 }) {
@@ -114,11 +120,32 @@ function ImageThumbnail({
   return (
     <>
       <button type="button" className={className} onClick={open} title={`View ${image.name}`}>
-        <img src={image.src} alt={image.name} loading="lazy" decoding="async" onError={onUndrawable} />
+        <img
+          src={image.src}
+          alt={image.name}
+          loading="lazy"
+          decoding="async"
+          style={imageStyle}
+          onLoad={onLoad && ((event) => onLoad(event.currentTarget))}
+          onError={onUndrawable}
+        />
         {children}
       </button>
       {viewer}
     </>
+  )
+}
+
+/** A shared picture on its own in a message, its place kept while it loads. */
+function SharedImage({ image, onUndrawable }: { image: GalleryImage; onUndrawable: () => void }) {
+  const { style, learn } = useDrawnMediaSize(image.key, SHARED_IMAGE_LIMITS)
+  return (
+    <ImageThumbnail
+      image={image}
+      imageStyle={style}
+      onLoad={({ naturalWidth, naturalHeight }) => learn({ width: naturalWidth, height: naturalHeight })}
+      onUndrawable={onUndrawable}
+    />
   )
 }
 
@@ -204,11 +231,12 @@ export function TextFileBody({ kind, text }: { kind: TextPreviewKind; text: stri
   )
 }
 
-// A single reply can hold many players inside one virtual list row.
+// A single reply can hold many players.
 // Fetch metadata once the player approaches the viewport. Leave the source
 // attached so native playback, seeking and picture-in-picture keep working.
-function SharedVideo({ src, name, onError }: { src: string; name: string; onError: () => void }) {
+function SharedVideo({ sizeKey, src, name, onError }: { sizeKey: string; src: string; name: string; onError: () => void }) {
   const player = useRef<HTMLVideoElement>(null)
+  const { style, learn } = useDrawnMediaSize(sizeKey, SHARED_VIDEO_LIMITS)
   useEffect(() => {
     const video = player.current
     if (!video || typeof IntersectionObserver === 'undefined') return
@@ -221,7 +249,17 @@ function SharedVideo({ src, name, onError }: { src: string; name: string; onErro
     return () => observer.disconnect()
   }, [])
   return (
-    <video ref={player} className="bc-shared-file-video" src={src} controls preload="none" aria-label={name} onError={onError} />
+    <video
+      ref={player}
+      className="bc-shared-file-video"
+      src={src}
+      controls
+      preload="none"
+      aria-label={name}
+      style={style}
+      onLoadedMetadata={({ currentTarget }) => learn({ width: currentTarget.videoWidth, height: currentTarget.videoHeight })}
+      onError={onError}
+    />
   )
 }
 
@@ -275,10 +313,10 @@ export const SharedFileCard = memo(function SharedFileCard({
         )}
       </span>
       {drawn && !folded ? (
-        <ImageThumbnail image={image} onUndrawable={() => setUndrawable(true)} />
+        <SharedImage key={image.key} image={image} onUndrawable={() => setUndrawable(true)} />
       ) : null}
       {played && !folded ? (
-        <SharedVideo key={image.src} src={image.src} name={file.filename} onError={() => setUndrawable(true)} />
+        <SharedVideo key={image.src} sizeKey={image.key} src={image.src} name={file.filename} onError={() => setUndrawable(true)} />
       ) : null}
       {caption && !folded ? <span className="bc-shared-file-caption">{caption}</span> : null}
       {previewKind && <TextFilePreview file={file} kind={previewKind} />}
