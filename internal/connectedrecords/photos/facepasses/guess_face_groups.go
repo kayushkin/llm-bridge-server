@@ -86,7 +86,7 @@ type guesser struct {
 	operator string
 	links    []photos.PhotoPerson
 	photos   map[string]photos.Photo
-	persons  map[string]person
+	persons  *personReader
 	messages *messageReader
 	// contextOnly are roles asked without faces to compare.
 	contextOnly map[string]bool
@@ -174,7 +174,7 @@ func guessFaceGroups(ctx context.Context, web photocontext.Client, output io.Wri
 		return err
 	}
 	g := &guesser{web: web, config: config, reader: reader, operator: operator, links: links,
-		photos: map[string]photos.Photo{}, persons: map[string]person{},
+		photos: map[string]photos.Photo{}, persons: newPersonReader(web, config.peopleURL),
 		messages: newMessageReader(web, config.messageStoreURL, config.multichatURL, config.multichatToken), contextOnly: contextOnly}
 	for _, photo := range photoList {
 		g.photos[photo.ID] = photo
@@ -321,18 +321,40 @@ type question struct {
 	withFaces  bool
 }
 
-func (g *guesser) personByID(ctx context.Context, id string) (person, error) {
-	g.mutex.Lock()
-	defer g.mutex.Unlock()
-	if known, cached := g.persons[id]; cached {
+// personReader reads people-store's records, each once.
+type personReader struct {
+	web       photocontext.Client
+	peopleURL string
+
+	mutex sync.Mutex
+	known map[string]person
+}
+
+func newPersonReader(web photocontext.Client, peopleURL string) *personReader {
+	return &personReader{web: web, peopleURL: peopleURL, known: map[string]person{}}
+}
+
+func (r *personReader) byID(ctx context.Context, id string) (person, error) {
+	r.mutex.Lock()
+	known, cached := r.known[id]
+	r.mutex.Unlock()
+	if cached {
 		return known, nil
 	}
-	var found person
-	if err := g.web.GetJSON(ctx, g.config.peopleURL+"/persons/"+url.PathEscape(id), nil, &found); err != nil {
+	if err := r.web.GetJSON(ctx, r.peopleURL+"/persons/"+url.PathEscape(id), nil, &known); err != nil {
 		return person{}, fmt.Errorf("people-store %s: %w", id, err)
 	}
-	g.persons[id] = found
-	return found, nil
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	r.known[id] = known
+	return known, nil
+}
+
+// nameRead is the name of a person already read, empty when they were not.
+func (r *personReader) nameRead(id string) string {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	return r.known[id].DisplayName
 }
 
 // spread picks up to count items evenly from a list.
@@ -484,7 +506,7 @@ func (g *guesser) question(ctx context.Context, group photos.FaceGroup, withFace
 			}
 			operatorListed = true
 		}
-		known, err := g.personByID(ctx, personID)
+		known, err := g.persons.byID(ctx, personID)
 		if err != nil {
 			return question{}, err
 		}
@@ -568,13 +590,13 @@ func (g *guesser) question(ctx context.Context, group photos.FaceGroup, withFace
 	var tally []string
 	for _, personID := range ranked {
 		if named[personID] > 0 {
-			tally = append(tally, fmt.Sprintf("[%s](ref:%s)'s chats on %d of %d photos read", g.persons[personID].DisplayName, personID, named[personID], len(readPhotos)))
+			tally = append(tally, fmt.Sprintf("[%s](ref:%s)'s chats on %d of %d photos read", g.persons.nameRead(personID), personID, named[personID], len(readPhotos)))
 		}
 		if described[personID] > 0 {
-			tally = append(tally, fmt.Sprintf("[%s](ref:%s) in the description of %d", g.persons[personID].DisplayName, personID, described[personID]))
+			tally = append(tally, fmt.Sprintf("[%s](ref:%s) in the description of %d", g.persons.nameRead(personID), personID, described[personID]))
 		}
 		if rejected[personID] > 0 {
-			tally = append(tally, fmt.Sprintf("[%s](ref:%s) rejected by the owner on %d", g.persons[personID].DisplayName, personID, rejected[personID]))
+			tally = append(tally, fmt.Sprintf("[%s](ref:%s) rejected by the owner on %d", g.persons.nameRead(personID), personID, rejected[personID]))
 		}
 	}
 	q.tally = strings.Join(tally, "; ")

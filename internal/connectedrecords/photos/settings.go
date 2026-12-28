@@ -8,7 +8,7 @@ import (
 // photo-store runs inside llm-bridge-server, whose settings are its own, and
 // listens on nothing of its own. What is declared here is the settings of the
 // HTTP client commands (photo-import, photo-import-messages,
-// photo-import-facebook, photo-match-people, photo-group-faces,
+// photo-import-facebook, photo-describe, photo-match-people, photo-group-faces,
 // photo-guess-face-groups). Every one reaches photo-store, and every other
 // store it reads (journal, messages, people, model-store and multichat),
 // under llm-bridge-server's address, with an administrator's bridge

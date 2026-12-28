@@ -56,6 +56,7 @@ internal/connectedrecords/messages/cmd/message-link-journal-transcripts
 internal/connectedrecords/onlineactivity/cmd/activity-import-google
 internal/connectedrecords/people/cmd/people-import-contacts
 internal/connectedrecords/people/cmd/people-import-multichat
+internal/connectedrecords/photos/cmd/photo-describe
 internal/connectedrecords/photos/cmd/photo-group-faces
 internal/connectedrecords/photos/cmd/photo-guess-face-groups
 internal/connectedrecords/photos/cmd/photo-import

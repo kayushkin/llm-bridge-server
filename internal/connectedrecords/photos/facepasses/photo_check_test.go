@@ -137,7 +137,7 @@ func TestAnEvaluationHidesTheAnswerInTheDescription(t *testing.T) {
 
 func TestInParallelSkipsAFailedModelCallAndStopsAfterFive(t *testing.T) {
 	var ran atomic.Int64
-	err := inParallel(context.Background(), 20, 3, io.Discard, func(ctx context.Context, index int) error {
+	err := inParallel(context.Background(), "a pass", 20, 3, io.Discard, func(ctx context.Context, index int) error {
 		ran.Add(1)
 		if index%2 == 0 {
 			return modelCallError{errors.New("overloaded")}
@@ -148,7 +148,7 @@ func TestInParallelSkipsAFailedModelCallAndStopsAfterFive(t *testing.T) {
 		t.Fatalf("with every other call failing: ran %d of 20, %v", ran.Load(), err)
 	}
 	ran.Store(0)
-	err = inParallel(context.Background(), 20, 1, io.Discard, func(ctx context.Context, index int) error {
+	err = inParallel(context.Background(), "a pass", 20, 1, io.Discard, func(ctx context.Context, index int) error {
 		ran.Add(1)
 		return modelCallError{errors.New("overloaded")}
 	})
@@ -156,7 +156,7 @@ func TestInParallelSkipsAFailedModelCallAndStopsAfterFive(t *testing.T) {
 		t.Fatalf("with every call failing: ran %d, %v; want a stop after five", ran.Load(), err)
 	}
 	ran.Store(0)
-	if err := inParallel(context.Background(), 20, 1, io.Discard, func(ctx context.Context, index int) error {
+	if err := inParallel(context.Background(), "a pass", 20, 1, io.Discard, func(ctx context.Context, index int) error {
 		ran.Add(1)
 		return errors.New("the store refused")
 	}); err == nil || ran.Load() != 1 {

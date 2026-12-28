@@ -335,7 +335,7 @@ each old job's switch.
 | `demo_work_loop` | projects and work | `demo-mail-generator`, `email-classifier`, `demo-worker` three times | one job |
 | `discord_emoji_refresh`, `chat_short_names`, `contact_review_trigger` | records | multichat's scripts | one job each |
 | `people_multichat_import`, `multichat_message_import` | records | the importers | one job each |
-| `photo_faces` | records | `find_faces.py`, `photo-match-people`, `photo-group-faces`, `photo-guess-face-groups` | one job |
+| `photo_faces` | records | `photo-describe`, `find_faces.py`, `photo-match-people`, `photo-group-faces`, `photo-guess-face-groups` | one job |
 | `discord_bot_message_import` | records | `message-import-discord-bot`, once per account | one job per account, merged |
 | `discord_bot_message_reread` | records | the same with `-full` | one job per account, merged |
 | `journal_discord_timeline`, `journal_calendar_timeline` | records | the timeline programs | one job each |

@@ -503,8 +503,8 @@ func TestAPassRefusesMissingPlumbing(t *testing.T) {
 	}
 }
 
-func TestSplitRoleListDropsBlanks(t *testing.T) {
-	if got := strings.Join(SplitRoleList(" role-a, ,role-b,"), "|"); got != "role-a|role-b" {
-		t.Fatalf("SplitRoleList = %q", got)
+func TestSplitListDropsBlanks(t *testing.T) {
+	if got := strings.Join(SplitList(" role-a, ,role-b,"), "|"); got != "role-a|role-b" {
+		t.Fatalf("SplitList = %q", got)
 	}
 }

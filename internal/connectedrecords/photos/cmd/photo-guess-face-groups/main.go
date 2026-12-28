@@ -47,8 +47,8 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	options.ModelRoles = facepasses.SplitRoleList(*modelRoles)
-	options.ContextOnlyModelRoles = facepasses.SplitRoleList(*contextOnlyModelRoles)
+	options.ModelRoles = facepasses.SplitList(*modelRoles)
+	options.ContextOnlyModelRoles = facepasses.SplitList(*contextOnlyModelRoles)
 	options.BridgeURL = access.BridgeURL
 	options.PhotoStoreURL = access.StoreURL(recordsaccess.PhotosPath)
 	options.ModelStoreURL = access.StoreURL(recordsaccess.ModelsPath)

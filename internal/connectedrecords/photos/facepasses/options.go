@@ -1,9 +1,10 @@
-// Package facepasses runs photo-store's three face passes as Go functions:
-// GroupFaces gathers the faces nobody has named into face groups,
-// MatchPeople proposes who is in each photo (and, with ModelCheck, asks a
+// Package facepasses runs photo-store's passes over photos and the faces in
+// them as Go functions: DescribePhotos says what each new photo shows, tags
+// it and marks private papers, GroupFaces gathers the faces nobody has named
+// into face groups, MatchPeople proposes who is in each photo (and, with ModelCheck, asks a
 // model that can see about its suggestions), and GuessFaceGroups asks models
-// who each open face group is. The commands photo-group-faces,
-// photo-match-people and photo-guess-face-groups are thin wrappers over
+// who each open face group is. The commands photo-describe,
+// photo-group-faces, photo-match-people and photo-guess-face-groups are thin wrappers over
 // them; a server can call them the same way.
 //
 // A pass talks to photo-store and the other services only over HTTP,
@@ -46,6 +47,12 @@ const (
 	// strangers beside their nearest look-alike, and rejected nobody who was
 	// there.
 	DefaultSureEnough = 0.85
+	// DefaultDescribeRole is the model-store role DescribePhotos asks; its
+	// models must see images.
+	DefaultDescribeRole = models.RolePhotoDescriber
+	// DefaultDescribeLimit is how many photos DescribePhotos describes at
+	// most, the newest first.
+	DefaultDescribeLimit = 60
 	// DefaultGuessLimit is how many groups GuessFaceGroups asks about at
 	// most, the most photos first.
 	DefaultGuessLimit = 20
@@ -71,18 +78,19 @@ const (
 	GroupFacesHTTPTimeout      = 2 * time.Minute
 	MatchPeopleHTTPTimeout     = 7 * time.Minute
 	GuessFaceGroupsHTTPTimeout = 7 * time.Minute
+	DescribePhotosHTTPTimeout  = 7 * time.Minute
 )
 
-// SplitRoleList turns a comma-separated list of model roles, as the
-// -model-roles flags take them, into roles, dropping blanks and spaces.
-func SplitRoleList(list string) []string {
-	roles := []string{}
-	for _, role := range strings.Split(list, ",") {
-		if role = strings.TrimSpace(role); role != "" {
-			roles = append(roles, role)
+// SplitList turns a comma-separated list, as the -model-roles and -photos
+// flags take one, into its items, dropping blanks and spaces.
+func SplitList(list string) []string {
+	items := []string{}
+	for _, item := range strings.Split(list, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
 		}
 	}
-	return roles
+	return items
 }
 
 // GroupFacesOptions are what one GroupFaces run reads and writes.
@@ -217,6 +225,43 @@ type GuessFaceGroupsOptions struct {
 func DefaultGuessFaceGroupsOptions() GuessFaceGroupsOptions {
 	return GuessFaceGroupsOptions{ModelRoles: DefaultGuessModelRoles(), ContextOnlyModelRoles: DefaultContextOnlyModelRoles(), Limit: DefaultGuessLimit,
 		HTTPClient: &http.Client{Timeout: GuessFaceGroupsHTTPTimeout}}
+}
+
+// DescribePhotosOptions are what one DescribePhotos run reads and writes.
+type DescribePhotosOptions struct {
+	// PhotoStoreURL is photo-store's base URL.
+	PhotoStoreURL string
+	// ModelRole is the model-store role to ask (-model-role).
+	ModelRole string
+	// Limit is how many photos to describe at most, the newest first
+	// (-limit).
+	Limit int
+	// Parallel is how many model calls to make at once (-parallel).
+	Parallel int
+	// PhotoIDs describes these photos only, whether or not they have a
+	// description (-photos).
+	PhotoIDs []string
+	// DryRun asks and prints, and writes nothing (-dry-run).
+	DryRun bool
+
+	// BridgeURL is where llm-bridge-server answers POST /oneshot.
+	BridgeURL       string
+	PeopleStoreURL  string
+	MessageStoreURL string
+	// MultichatURL and MultichatToken are as in MatchPeopleOptions.
+	MultichatURL   string
+	MultichatToken string
+
+	HTTPClient       *http.Client
+	Output           io.Writer
+	DiagnosticOutput io.Writer
+}
+
+// DefaultDescribePhotosOptions are photo-describe's flag defaults, with a
+// client, no service addresses and no writers.
+func DefaultDescribePhotosOptions() DescribePhotosOptions {
+	return DescribePhotosOptions{ModelRole: DefaultDescribeRole, Limit: DefaultDescribeLimit, Parallel: 2,
+		HTTPClient: &http.Client{Timeout: DescribePhotosHTTPTimeout}}
 }
 
 // checkPlumbing refuses options that leave a pass no client or nowhere to

@@ -109,7 +109,7 @@ func (c *photoChecker) evaluate(ctx context.Context, options MatchPeopleOptions)
 	chosen := c.casesToAsk(options.ModelCheck)
 	var mutex sync.Mutex
 	all := []judgedCase{}
-	err := inParallel(ctx, len(chosen), options.ModelCheckParallel, c.web.Diagnostics, func(ctx context.Context, index int) error {
+	err := inParallel(ctx, photoCheckerName, len(chosen), options.ModelCheckParallel, c.web.Diagnostics, func(ctx context.Context, index int) error {
 		judged, err := c.judge(ctx, chosen[index])
 		if err != nil {
 			return err

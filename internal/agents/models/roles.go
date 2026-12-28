@@ -64,6 +64,9 @@ import (
 //	            strongest models that see, by name; the role keeps the check
 //	            from moving when default does. Its models must compare faces.
 //
+//	photo-describer — the model that writes what each new photo shows, tags
+//	            it and marks private papers. Its models must see images.
+//
 //	photo-records-reader — the second model asked who a group of faces is,
 //	            from the chats, captions and scenes alone, with no faces to
 //	            compare.
@@ -93,6 +96,7 @@ const (
 
 	RolePhotoPeopleReader  = "photo-people-reader"
 	RolePhotoRecordsReader = "photo-records-reader"
+	RolePhotoDescriber     = "photo-describer"
 
 	RoleTimeEntryReviewer = "time-entry-reviewer"
 	RoleOrchestrator      = "orchestrator"
@@ -101,7 +105,7 @@ const (
 // CanonicalRoles is the single definition of the valid role set. Iterate this
 // rather than hardcoding the names anywhere else. The tiers come first, from
 // most to least capable, then the roles that name one job.
-var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RolePhotoPeopleReader, RolePhotoRecordsReader, RoleTransactionCategorizer, RoleTransactionSecondCategorizer, RoleTimeEntryReviewer, RoleAccountChatBest, RoleOrchestrator}
+var CanonicalRoles = []string{RoleBest, RoleDefault, RoleBalanced, RoleEfficient, RoleTurnEndSignal, RolePossessionPhotoReader, RolePossessionPhotoSecondReader, RolePhotoPeopleReader, RolePhotoRecordsReader, RolePhotoDescriber, RoleTransactionCategorizer, RoleTransactionSecondCategorizer, RoleTimeEntryReviewer, RoleAccountChatBest, RoleOrchestrator}
 
 // ErrUnknownRole is returned when a role name is not in CanonicalRoles.
 var ErrUnknownRole = errors.New("unknown role")

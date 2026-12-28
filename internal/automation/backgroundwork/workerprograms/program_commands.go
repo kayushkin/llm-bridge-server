@@ -12,7 +12,8 @@ import (
 // exactly what the task's steps do: its programs, in order, are the steps'
 // programs, each passed only flags its step knows, with the step's fixed
 // flags present, and nothing else runs but the plumbing older jobs wrapped
-// their programs in (sourcing an env file, set, cd, echo). So a job that does
+// their programs in (sourcing an env file, set, cd, echo). A step the task
+// gained later (newerThanShellJobs) is not looked for. So a job that does
 // more than the task, or other work with the same program, stays a shell job.
 
 // plumbingCommands are the commands an older job ran around its programs,
@@ -39,11 +40,12 @@ func (task programTask) commandSeeds(command string) ([]seedValue, bool) {
 		}
 		programSegments = append(programSegments, words)
 	}
-	if len(programSegments) != len(task.steps) {
+	steps := slices.DeleteFunc(slices.Clone(task.steps), func(step programStep) bool { return step.newerThanShellJobs })
+	if len(programSegments) != len(steps) {
 		return nil, false
 	}
 	var seeds []seedValue
-	for index, step := range task.steps {
+	for index, step := range steps {
 		stepSeeds, matches := step.matchSegment(programSegments[index])
 		if !matches {
 			return nil, false

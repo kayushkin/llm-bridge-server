@@ -84,11 +84,12 @@ const photoCheckSystemPrompt = `You help the owner of a private photo archive ke
 // photoChecker shows a model that can see whole photos with undecided
 // people, and settles each on its answer.
 type photoChecker struct {
-	web                                  photocontext.Client
-	output                               io.Writer
-	storeURL, bridgeURL, peopleURL, role string
-	messages                             *messageReader
-	operator                             string
+	web                       photocontext.Client
+	output                    io.Writer
+	storeURL, bridgeURL, role string
+	messages                  *messageReader
+	persons                   *personReader
+	operator                  string
 
 	photos         map[string]photos.Photo
 	faces          map[string]photos.Face
@@ -100,17 +101,16 @@ type photoChecker struct {
 	strangers      map[string]bool
 
 	mutex      sync.Mutex
-	persons    map[string]person
 	thumbnails map[string]image.Image
 }
 
 func newPhotoChecker(ctx context.Context, web photocontext.Client, config matcherConfig, options MatchPeopleOptions) (*photoChecker, error) {
 	c := &photoChecker{web: web, output: options.Output, storeURL: config.storeURL, bridgeURL: trimURL(options.BridgeURL),
-		peopleURL: trimURL(options.PeopleStoreURL), role: options.ModelCheckRole, operator: options.Operator,
+		role: options.ModelCheckRole, operator: options.Operator,
 		messages: newMessageReader(web, trimURL(options.MessageStoreURL), trimURL(options.MultichatURL), options.MultichatToken),
 		photos:   map[string]photos.Photo{}, faces: map[string]photos.Face{}, embeddings: map[string][]float32{},
 		facesOfPhoto: map[string][]photos.Face{}, linksOfPhoto: map[string][]photos.PhotoPerson{}, confirmedFaces: map[string][]string{},
-		persons: map[string]person{}, thumbnails: map[string]image.Image{}}
+		persons: newPersonReader(web, trimURL(options.PeopleStoreURL)), thumbnails: map[string]image.Image{}}
 	storedPhotos, err := photocontext.LoadPhotos(ctx, web, config.storeURL)
 	if err != nil {
 		return nil, err
@@ -345,7 +345,7 @@ func (c *photoChecker) describeSettledFaces(ctx context.Context, prompt *strings
 	for _, each := range numbered {
 		switch {
 		case confirmedAs[each.face.ID] != "":
-			known, err := c.personByID(ctx, confirmedAs[each.face.ID])
+			known, err := c.persons.byID(ctx, confirmedAs[each.face.ID])
 			if err != nil {
 				return err
 			}
@@ -393,7 +393,7 @@ func (c *photoChecker) describeRecords(ctx context.Context, prompt *strings.Buil
 	})
 	named := []string{}
 	for _, personID := range there[:min(len(there), 12)] {
-		known, err := c.personByID(ctx, personID)
+		known, err := c.persons.byID(ctx, personID)
 		if err != nil {
 			return err
 		}
@@ -408,7 +408,7 @@ func (c *photoChecker) describeRecords(ctx context.Context, prompt *strings.Buil
 // describeCandidate writes one candidate's line and adds the picture of them.
 func (c *photoChecker) describeCandidate(ctx context.Context, prompt *strings.Builder, photo photos.Photo, candidate photos.PhotoPerson,
 	q *photoQuestion, hide hidden) error {
-	known, err := c.personByID(ctx, candidate.PersonID)
+	known, err := c.persons.byID(ctx, candidate.PersonID)
 	if err != nil {
 		return err
 	}
@@ -532,22 +532,6 @@ func (c *photoChecker) knownFaces(photo photos.Photo, candidate photos.PhotoPers
 	return chosen
 }
 
-func (c *photoChecker) personByID(ctx context.Context, id string) (person, error) {
-	c.mutex.Lock()
-	known, cached := c.persons[id]
-	c.mutex.Unlock()
-	if cached {
-		return known, nil
-	}
-	if err := c.web.GetJSON(ctx, c.peopleURL+"/persons/"+url.PathEscape(id), nil, &known); err != nil {
-		return person{}, fmt.Errorf("people-store %s: %w", id, err)
-	}
-	c.mutex.Lock()
-	c.persons[id] = known
-	c.mutex.Unlock()
-	return known, nil
-}
-
 func (c *photoChecker) thumbnail(ctx context.Context, photoID string) (image.Image, error) {
 	c.mutex.Lock()
 	cached, seen := c.thumbnails[photoID]
@@ -555,11 +539,25 @@ func (c *photoChecker) thumbnail(ctx context.Context, photoID string) (image.Ima
 	if seen {
 		return cached, nil
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.storeURL+"/photos/"+url.PathEscape(photoID)+"/thumbnail", nil)
+	decoded, err := fetchThumbnail(ctx, c.web, c.storeURL, photoID)
 	if err != nil {
 		return nil, err
 	}
-	response, err := c.web.Do(request)
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if len(c.thumbnails) > 150 {
+		c.thumbnails = map[string]image.Image{}
+	}
+	c.thumbnails[photoID] = decoded
+	return decoded, nil
+}
+
+func fetchThumbnail(ctx context.Context, web photocontext.Client, storeURL, photoID string) (image.Image, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, storeURL+"/photos/"+url.PathEscape(photoID)+"/thumbnail", nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := web.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -571,12 +569,6 @@ func (c *photoChecker) thumbnail(ctx context.Context, photoID string) (image.Ima
 	if err != nil {
 		return nil, fmt.Errorf("thumbnail of %s: %w", photoID, err)
 	}
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	if len(c.thumbnails) > 150 {
-		c.thumbnails = map[string]image.Image{}
-	}
-	c.thumbnails[photoID] = decoded
 	return decoded, nil
 }
 
@@ -699,7 +691,7 @@ func checkPhotos(ctx context.Context, web photocontext.Client, config matcherCon
 	left := max(0, len(queue)-options.ModelCheck)
 	queue = queue[:len(queue)-left]
 	run := &photoCheckRun{photoChecker: checker, sureEnough: options.SureEnough, dryRun: options.DryRun, outcome: map[string]int{}}
-	err = inParallel(ctx, len(queue), options.ModelCheckParallel, checker.web.Diagnostics, func(ctx context.Context, index int) error {
+	err = inParallel(ctx, photoCheckerName, len(queue), options.ModelCheckParallel, checker.web.Diagnostics, func(ctx context.Context, index int) error {
 		return run.check(ctx, queue[index])
 	})
 	fmt.Fprintf(checker.output, "photo check: asked about %d photos; confirmed %d people, rejected %d, left %d suggested and %d rejected as they were; %d wait for a first confirmed face; %d photos left for another run\n",
@@ -830,7 +822,7 @@ func (e modelCallError) Unwrap() error { return e.error }
 // call (an overloaded model, a passing limit) is reported and skipped; five
 // in a row mean the route is down and stop the run, and any other error stops
 // it at once.
-func inParallel(ctx context.Context, count, parallel int, diagnostics io.Writer, work func(ctx context.Context, index int) error) error {
+func inParallel(ctx context.Context, pass string, count, parallel int, diagnostics io.Writer, work func(ctx context.Context, index int) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mutex sync.Mutex
@@ -859,7 +851,7 @@ func inParallel(ctx context.Context, count, parallel int, diagnostics io.Writer,
 				case err == nil:
 					failedInARow = 0
 				case errors.As(err, &failedCall) && ctx.Err() == nil:
-					fmt.Fprintf(diagnostics, "%s: %v\n", photoCheckerName, err)
+					fmt.Fprintf(diagnostics, "%s: %v\n", pass, err)
 					if failedInARow++; failedInARow >= 5 {
 						stopped = fmt.Errorf("five model calls failed in a row; the last: %w", err)
 						cancel()
@@ -965,23 +957,5 @@ func ageAt(birthday string, at int64) string {
 
 // patchLink sends one PATCH /photo-people/{id}.
 func patchLink(ctx context.Context, web photocontext.Client, storeURL, id string, change photos.PhotoPersonDecision) error {
-	body, err := json.Marshal(change)
-	if err != nil {
-		return err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPatch, storeURL+"/photo-people/"+url.PathEscape(id), bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := web.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		answer, err := io.ReadAll(response.Body)
-		return errors.Join(fmt.Errorf("PATCH /photo-people/%s: %d %s", id, response.StatusCode, bytes.TrimSpace(answer)), err)
-	}
-	return nil
+	return patchRecord(ctx, web, storeURL+"/photo-people/"+url.PathEscape(id), change)
 }

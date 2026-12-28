@@ -40,6 +40,7 @@ const (
 	SettingBackgroundWorkPhotoFacesThreads         = "background_work.photo_faces.threads"
 	SettingBackgroundWorkPhotoFacesModelChecks     = "background_work.photo_faces.model_check_limit"
 	SettingBackgroundWorkPhotoFacesGuessLimit      = "background_work.photo_faces.guess_limit"
+	SettingBackgroundWorkPhotoFacesDescribeLimit   = "background_work.photo_faces.describe_limit"
 	SettingBackgroundWorkMultichatImportWindow     = "background_work.multichat_message_import.window"
 	SettingBackgroundWorkMultichatImportServers    = "background_work.multichat_message_import.discord_server_ids"
 	SettingBackgroundWorkMultichatImportRooms      = "background_work.multichat_message_import.room_ids"
@@ -134,6 +135,7 @@ func backgroundWorkProgramSettingDefinitions() []servicesettings.Definition {
 		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesPython, text, "The Python interpreter, with the face libraries installed, that runs the face finder."),
 		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesThreads, integer, "How many threads the face finder uses (--threads)."),
 		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesModelChecks, integer, "The most photos with undecided people photo-match-people shows a model each run (-model-check)."),
+		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesDescribeLimit, integer, "The most new photos photo-describe describes each run (-limit)."),
 		backgroundWorkSetting(SettingBackgroundWorkPhotoFacesGuessLimit, integer, "The most face groups photo-guess-face-groups asks a model about each run (-limit)."),
 		backgroundWorkSetting(SettingBackgroundWorkMultichatImportWindow, duration, "How far back each multichat message import reads (-window)."),
 		backgroundWorkSetting(SettingBackgroundWorkMultichatImportServers, list, "The Discord servers whose channels the multichat message import keeps, comma-separated server ids (one -discord-server each)."),

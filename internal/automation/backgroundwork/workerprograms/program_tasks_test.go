@@ -281,17 +281,19 @@ func TestAScriptStepRunsThroughItsInterpreter(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.programsDirectory, "find_faces.py"), []byte("print()\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, fileName := range []string{"photo-match-people", "photo-group-faces", "photo-guess-face-groups"} {
+	for _, fileName := range []string{"photo-describe", "photo-match-people", "photo-group-faces", "photo-guess-face-groups"} {
 		f.installArgumentRecorder(t, fileName)
 	}
 	programs := f.programsStartedAt(t, time.Now())
 	setSetting(t, f, config.SettingBackgroundWorkPhotoFacesPython, interpreter)
 	setSetting(t, f, config.SettingBackgroundWorkPhotoFacesThreads, "4")
+	setSetting(t, f, config.SettingBackgroundWorkPhotoFacesDescribeLimit, "25")
 	setSetting(t, f, config.SettingBackgroundWorkRecordsOwnerPersonID, "person_000001")
 	setSetting(t, f, config.SettingBackgroundWorkRecordsOwnerPrincipalID, "principal_000003")
 	output := runTask(t, programs, "photo_faces")
 	script := filepath.Join(f.programsDirectory, "find_faces.py")
 	for _, line := range []string{
+		"photo-describe -limit 25",
 		"python -I " + script + " --store-url " + testServerURL + "/photos --threads 4",
 		"photo-match-people -operator person_000001",
 		"photo-group-faces ",

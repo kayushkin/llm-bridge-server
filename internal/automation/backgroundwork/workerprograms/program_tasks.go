@@ -53,6 +53,9 @@ type programStep struct {
 	interpreterFlags      []string
 	// niceness, when above zero, runs the step under nice -n niceness.
 	niceness int
+	// newerThanShellJobs is set on a step added since the task took over its
+	// shell job, so no older command holds it.
+	newerThanShellJobs bool
 }
 
 // stepArgument is one argument a step passes, and how an older command
@@ -271,9 +274,14 @@ var programTasksInPageOrder = []programTask{
 	},
 	{
 		taskKey: "photo_faces", title: "Faces in photos", group: backgroundwork.GroupRecords,
-		description: "Finds the faces in new photos, proposes who each is, gathers the unnamed ones into groups and asks a model to guess who each group is, stopping at the first step that fails. Off, new photos get no faces or names.",
+		description: "Describes and tags new photos and marks private papers, finds the faces in them, proposes who each is, gathers the unnamed ones into groups and asks a model to guess who each group is, stopping at the first step that fails. Off, new photos get no description, faces or names.",
 		schedule:    "23 * * * *", timeout: 55 * time.Minute, actsForRecordsOwner: true,
 		steps: []programStep{
+			// First, so that a private paper is marked before any other pass
+			// could link people to it or show it to a model.
+			{fileName: "photo-describe", newerThanShellJobs: true, arguments: []stepArgument{
+				settingFlag{flag: "-limit", settingKey: config.SettingBackgroundWorkPhotoFacesDescribeLimit},
+			}},
 			{fileName: "find_faces.py", interpreterSettingKey: config.SettingBackgroundWorkPhotoFacesPython, interpreterFlags: []string{"-I"}, niceness: 10,
 				arguments: []stepArgument{
 					serverAddressFlag{flag: "--store-url", path: "/photos"},
