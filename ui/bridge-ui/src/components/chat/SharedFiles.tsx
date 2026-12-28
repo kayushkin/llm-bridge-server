@@ -18,7 +18,7 @@ import type { RenderItem, SpanSegment } from '../../transcriptRows'
 import { imageGroupFoldKey, sessionFileFoldKey } from '../../foldedSessionFiles'
 import { SessionFileLink } from './SessionFileLink'
 import { imageGroupLabel, sessionFileViewKind } from '../../sessionFileReferences'
-import { SHARED_IMAGE_LIMITS, SHARED_VIDEO_LIMITS, statedMediaSize } from '../../sharedMediaSizes'
+import { SHARED_IMAGE_LIMITS, SHARED_VIDEO_LIMITS, statedMediaSize, type MediaSize } from '../../sharedMediaSizes'
 import { useDrawnMediaSize } from './useDrawnMediaSize'
 
 export { galleryImageOfSharedFile }
@@ -231,30 +231,63 @@ export function TextFileBody({ kind, text }: { kind: TextPreviewKind; text: stri
   )
 }
 
+/** How long a player near the view waits for its first picture, and how long once it knows
+ *  the video's length. Past either the buttons show all the same: some phones fetch that
+ *  much and no picture until play is pressed, or nothing at all. */
+const FIRST_PICTURE_LIMIT_MS = 4000
+const FIRST_PICTURE_AFTER_METADATA_LIMIT_MS = 1000
+
 // A single reply can hold many players.
 // Fetch metadata once the player approaches the viewport. Leave the source
 // attached so native playback, seeking and picture-in-picture keep working.
-function SharedVideo({ sizeKey, src, name, onError }: { sizeKey: string; src: string; name: string; onError: () => void }) {
+//
+// Until its first picture is drawn the player is an empty frame of the video's size, as a
+// picture is while it loads. A browser that has the buttons from the start draws a gray
+// box, then a black one, then the picture with a spinner over it.
+function SharedVideo({ sizeKey, stated, src, name, onError }: { sizeKey: string; stated?: MediaSize; src: string; name: string; onError: () => void }) {
   const player = useRef<HTMLVideoElement>(null)
-  const { style, learn } = useDrawnMediaSize(sizeKey, SHARED_VIDEO_LIMITS)
+  const { style, learn } = useDrawnMediaSize(sizeKey, SHARED_VIDEO_LIMITS, stated)
+  const [nearView, setNearView] = useState(false)
+  const [playable, setPlayable] = useState(false)
   useEffect(() => {
     const video = player.current
-    if (!video || typeof IntersectionObserver === 'undefined') return
+    if (!video || typeof IntersectionObserver === 'undefined') {
+      setPlayable(true)
+      return
+    }
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry?.isIntersecting) return
       observer.disconnect()
-      video.preload = 'metadata'
+      setNearView(true)
     }, { rootMargin: '300px 0px' })
     observer.observe(video)
     return () => observer.disconnect()
   }, [])
+  useEffect(() => {
+    const video = player.current
+    if (!video || !nearView) return
+    const showButtons = () => setPlayable(true)
+    // `loadeddata` comes before the picture is on the screen, by a black frame or two.
+    const saysWhenDrawn: boolean = 'requestVideoFrameCallback' in video
+    const drawn = saysWhenDrawn ? video.requestVideoFrameCallback(showButtons) : 0
+    if (!saysWhenDrawn) video.addEventListener('loadeddata', showButtons)
+    const timers = [setTimeout(showButtons, FIRST_PICTURE_LIMIT_MS)]
+    const waitLess = () => timers.push(setTimeout(showButtons, FIRST_PICTURE_AFTER_METADATA_LIMIT_MS))
+    video.addEventListener('loadedmetadata', waitLess, { once: true })
+    return () => {
+      timers.forEach(clearTimeout)
+      video.removeEventListener('loadedmetadata', waitLess)
+      if (saysWhenDrawn) video.cancelVideoFrameCallback(drawn)
+      else video.removeEventListener('loadeddata', showButtons)
+    }
+  }, [nearView])
   return (
     <video
       ref={player}
       className="bc-shared-file-video"
       src={src}
-      controls
-      preload="none"
+      controls={playable}
+      preload={nearView ? 'metadata' : 'none'}
       aria-label={name}
       style={style}
       onLoadedMetadata={({ currentTarget }) => learn({ width: currentTarget.videoWidth, height: currentTarget.videoHeight })}
@@ -316,7 +349,7 @@ export const SharedFileCard = memo(function SharedFileCard({
         <SharedImage key={image.key} image={image} onUndrawable={() => setUndrawable(true)} />
       ) : null}
       {played && !folded ? (
-        <SharedVideo key={image.src} sizeKey={image.key} src={image.src} name={file.filename} onError={() => setUndrawable(true)} />
+        <SharedVideo key={image.src} sizeKey={image.key} stated={statedMediaSize(file)} src={image.src} name={file.filename} onError={() => setUndrawable(true)} />
       ) : null}
       {caption && !folded ? <span className="bc-shared-file-caption">{caption}</span> : null}
       {previewKind && <TextFilePreview file={file} kind={previewKind} />}

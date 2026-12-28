@@ -2610,8 +2610,8 @@ console.log('Every file shared into a chat carries its reference chip')
   check('chat thumbnails allow the browser to decode off the paint path',
     pictureCard.includes('loading="lazy"') && pictureCard.includes('decoding="async"'), pictureCard)
   const videoCard = inChat(h(SharedFileCard, { file: video }))
-  check('chat videos start with preloading off and native playback available',
-    videoCard.includes('preload="none"') && videoCard.includes('controls') && videoCard.includes('inline=true'), videoCard)
+  check('chat videos start with preloading off, and without buttons until their first picture',
+    videoCard.includes('preload="none"') && !videoCard.includes('controls') && videoCard.includes('inline=true'), videoCard)
   check('a shared video is played under its chip and can be folded away',
     videoCard.includes('data-ref-id="file_000002"') && videoCard.includes('<video') && videoCard.includes('bc-file-fold'), videoCard)
 

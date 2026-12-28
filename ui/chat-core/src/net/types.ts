@@ -199,8 +199,8 @@ export interface SessionFile {
   created_at: string;
   source_path?: string;
   generation?: SessionFileGeneration;
-  /** The size a shared picture is shown at, turned as its EXIF says; absent for any
-   *  other file, and for a picture the server cannot measure. */
+  /** The size a shared picture or video is shown at, turned as the file says the camera
+   *  was held; absent for any other file, and for one the server cannot measure. */
   width_pixels?: number;
   height_pixels?: number;
 }

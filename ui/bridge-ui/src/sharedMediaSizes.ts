@@ -1,9 +1,8 @@
 // How large the pictures and videos of the chat are drawn, known before their bytes
-// arrive, so nothing under one moves when it loads. A shared picture's record says its
-// size. A video's does not, nor does a picture's the server cannot measure, so this
-// browser also remembers each one it has drawn; one it has not seen gets the shape most
-// of them have.
-// `useDrawnMediaSize` in components/chat/SharedFiles.tsx is the hook.
+// arrive, so nothing under one moves when it loads. A shared file's record says its
+// size, except where the server cannot measure it, as with an SVG. So this browser also
+// remembers each one it has drawn; one it has not seen gets the shape most of them have.
+// `useDrawnMediaSize` in components/chat/useDrawnMediaSize.ts is the hook.
 
 export interface MediaSize {
   width: number
