@@ -189,16 +189,18 @@ type personResponseSummariesAnswer struct {
 	} `json:"summaries"`
 }
 
-// personResponseSchema is the part of JSON Schema the summarizer's model calls
-// use.
-type personResponseSchema struct {
-	Type                 string                          `json:"type"`
-	Description          string                          `json:"description,omitempty"`
-	Properties           map[string]personResponseSchema `json:"properties,omitempty"`
-	Required             []string                        `json:"required,omitempty"`
-	Items                *personResponseSchema           `json:"items,omitempty"`
-	Enum                 []string                        `json:"enum,omitempty"`
-	AdditionalProperties *bool                           `json:"additionalProperties,omitempty"`
+// modelAnswerSchema is the part of JSON Schema this module's model calls use to
+// hold an answer to its shape.
+type modelAnswerSchema struct {
+	Type                 string                       `json:"type"`
+	Description          string                       `json:"description,omitempty"`
+	Properties           map[string]modelAnswerSchema `json:"properties,omitempty"`
+	Required             []string                     `json:"required,omitempty"`
+	Items                *modelAnswerSchema           `json:"items,omitempty"`
+	Enum                 []string                     `json:"enum,omitempty"`
+	Minimum              *float64                     `json:"minimum,omitempty"`
+	Maximum              *float64                     `json:"maximum,omitempty"`
+	AdditionalProperties *bool                        `json:"additionalProperties,omitempty"`
 }
 
 // summarize makes one model call for a batch, and answers what to settle for
@@ -214,10 +216,10 @@ func (summarizer *PersonResponseSummarizer) summarize(ctx context.Context, batch
 		prompt.WriteString("\n")
 	}
 	closed := false
-	schema, err := json.Marshal(personResponseSchema{Type: "object", AdditionalProperties: &closed, Required: []string{"summaries"},
-		Properties: map[string]personResponseSchema{"summaries": {Type: "array", Items: &personResponseSchema{
+	schema, err := json.Marshal(modelAnswerSchema{Type: "object", AdditionalProperties: &closed, Required: []string{"summaries"},
+		Properties: map[string]modelAnswerSchema{"summaries": {Type: "array", Items: &modelAnswerSchema{
 			Type: "object", AdditionalProperties: &closed, Required: []string{"reply", "summary"},
-			Properties: map[string]personResponseSchema{
+			Properties: map[string]modelAnswerSchema{
 				"reply":   {Type: "string", Enum: ids, Description: "The id of the reply summarized."},
 				"summary": {Type: "string", Description: "At most three plain sentences."},
 			},

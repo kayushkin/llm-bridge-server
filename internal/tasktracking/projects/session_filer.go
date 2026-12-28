@@ -283,17 +283,18 @@ func sessionFilerOutputSchema(homes []sessionFilerHome) json.RawMessage {
 	for _, info := range ChatKinds {
 		kinds = append(kinds, info.Kind)
 	}
-	schema, _ := json.Marshal(map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"project_id":           map[string]any{"type": "string", "enum": ids, "description": "The id of the home the chat belongs to; empty only when none covers it."},
-			"runner_up_project_id": map[string]any{"type": "string", "enum": ids, "description": "The home to pick if project_id were wrong; empty when no other comes close."},
-			"nothing_to_file":      map[string]any{"type": "boolean", "description": "True only for a chat with no aim at all: a test message, a bare greeting."},
-			"confidence":           map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "The odds the person would file the chat under project_id."},
-			"chat_kind":            map[string]any{"type": "string", "enum": kinds, "description": chatKindDescription()},
-			"why":                  map[string]any{"type": "string", "description": "One sentence naming the evidence."},
+	noOdds, certain := 0.0, 1.0
+	schema, _ := json.Marshal(modelAnswerSchema{
+		Type: "object",
+		Properties: map[string]modelAnswerSchema{
+			"project_id":           {Type: "string", Enum: ids, Description: "The id of the home the chat belongs to; empty only when none covers it."},
+			"runner_up_project_id": {Type: "string", Enum: ids, Description: "The home to pick if project_id were wrong; empty when no other comes close."},
+			"nothing_to_file":      {Type: "boolean", Description: "True only for a chat with no aim at all: a test message, a bare greeting."},
+			"confidence":           {Type: "number", Minimum: &noOdds, Maximum: &certain, Description: "The odds the person would file the chat under project_id."},
+			"chat_kind":            {Type: "string", Enum: kinds, Description: chatKindDescription()},
+			"why":                  {Type: "string", Description: "One sentence naming the evidence."},
 		},
-		"required": []string{"project_id", "runner_up_project_id", "nothing_to_file", "confidence", "chat_kind", "why"},
+		Required: []string{"project_id", "runner_up_project_id", "nothing_to_file", "confidence", "chat_kind", "why"},
 	})
 	return schema
 }

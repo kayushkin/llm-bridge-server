@@ -185,6 +185,11 @@ type SessionFilerReport struct {
 	Remaining int `json:"remaining"`
 }
 
+// SessionsWithNothingToFileAnswer is GET /session-filings/sessions-with-nothing-to-file.
+type SessionsWithNothingToFileAnswer struct {
+	SessionIDs []string `json:"session_ids"`
+}
+
 const sessionFilingColumns = `number, session_id, session_label, evidence, goal, person_message_count, repo_store_ids, project_number, confidence, unsure, runner_up_project_number, chat_kind, why, model, status, link_id, filed_project_number, created_by, created_at, decided_by, decided_at`
 
 func scanSessionFiling(row scanner) (SessionFiling, error) {
@@ -592,7 +597,7 @@ func (handlers *Handlers) ListSessionsWithNothingToFile(writer http.ResponseWrit
 		writeError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"session_ids": sessionIDs})
+	writeJSON(writer, http.StatusOK, SessionsWithNothingToFileAnswer{SessionIDs: sessionIDs})
 }
 
 func (handlers *Handlers) AcceptSessionFiling(writer http.ResponseWriter, request *http.Request) {
