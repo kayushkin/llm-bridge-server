@@ -528,10 +528,17 @@ export default function Composer({ sessionId, canFork = false, turnRunning, wait
   // forever. The correction lives in bridge-ui as `composerAutoGrowHeightPx` and is
   // called rather than repeated: this page derived it independently, and the two other
   // composers on this fleet that derived it independently both got it wrong.
+  //
+  // The composer keeps its height while the box is measured. Without that the transcript
+  // above grows into the room for a moment, the browser moves it up to fill the pane, and
+  // it stays there: a reader at the end lost sight of the newest lines at the first key
+  // typed into a long draft, and the pane stopped following new text.
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
+    const composer = wrapRef.current
+    if (!el || !composer) return
     const computed = window.getComputedStyle(el)
+    composer.style.minHeight = `${composer.getBoundingClientRect().height}px`
     el.style.height = '0px'
     el.style.height = `${composerAutoGrowHeightPx({
       scrollHeight: el.scrollHeight,
@@ -539,6 +546,7 @@ export default function Composer({ sessionId, canFork = false, turnRunning, wait
       borderTopWidth: computed.borderTopWidth,
       borderBottomWidth: computed.borderBottomWidth,
     })}px`
+    composer.style.minHeight = ''
   }, [draft, placeholder, turnRunning, voice.talk === null])
 
   /** A send while the person dictates waits for the last words, then takes the
