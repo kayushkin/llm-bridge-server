@@ -283,6 +283,12 @@ export interface BridgeConfig {
    * empty, the Models page is hidden and a `model_role` setting says the roles
    * cannot be listed. */
   modelsBasePath: string
+  /** Base path for voice-intake as the host proxies it (dash: "/api/voice"),
+   * the service that turns the microphone's sound into words
+   * (`src/voice/voiceIntakeClient.ts` lists the routes called). If empty, the
+   * message box draws no microphone, the chat has no Talk, and the Settings
+   * page no Voice section. */
+  voiceBasePath: string
   /** Base path of the HOST's own routes, read only by the service settings
    * page, which asks `{base}/settings` — the host describes its own settings
    * there like any backend (dash: "/api/dash"). The host is not proxied under a

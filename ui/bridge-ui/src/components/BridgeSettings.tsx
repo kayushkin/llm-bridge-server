@@ -17,6 +17,7 @@ import { PageLink } from './PageLink'
 import { effortLabel, effortLevelsFor, listedModelsOf, registryModelsFor } from '../harnessModels'
 import { bridgePageAvailableWithoutShellFlags } from '../pageAvailability'
 import { SETTINGS_SCOPE_INDEX, SETTINGS_SCOPE_LABEL, SettingsSection, saveResultOf, useSectionSave } from './settings/SettingsSection'
+import { VoiceSettingsSection } from './settings/VoiceSettingsSection'
 import { BRIDGE_THEMES, BRIDGE_THEME_LABEL, DEFAULT_BRIDGE_THEME, useBridgeThemeIfProvided } from '../shell/theme'
 
 interface ModelInfo {
@@ -36,7 +37,8 @@ const COMMON_TOOLS = [
 /** The global settings page. It holds the two widest scopes — global and
  *  per-harness — and an index saying where every narrower scope is edited, so a
  *  setting is looked for on the page of the thing it applies to and found there.
- *  Its last section, folded shut, is the one browser setting kept here: the look.
+ *  Its last two are the browser settings kept here: how Talk reads aloud, on a
+ *  host that has voice, and the look, folded shut.
  *  Every section is a SettingsSection: same frame, same scope and owner badges,
  *  same footer, and a refused save shown in the store's words. */
 export function BridgeSettings() {
@@ -103,6 +105,8 @@ export function BridgeSettings() {
           extension={renderHarnessExtension?.(h.name)}
         />
       ))}
+
+      <VoiceSettingsSection />
 
       <AppearanceSection />
     </div>

@@ -101,6 +101,9 @@ export interface BridgeProviderProps {
   /** Base path for model-store (dash: "/api/bridge/models"). If omitted, the
    * Models page is hidden and a model_role setting cannot list the roles. */
   modelsBasePath?: string
+  /** Base path for voice-intake (dash: "/api/voice"). If omitted, the chat has
+   * no microphone. */
+  voiceBasePath?: string
   /** Optional render hook for per-harness Settings-tab extensions. Return null
    * for harnesses that don't need a custom panel. */
   renderHarnessExtension?: (harnessName: string) => ReactNode
@@ -151,6 +154,7 @@ export function BridgeProvider({
   gitActivityBasePath = '',
   projectsBasePath = '',
   modelsBasePath = '',
+  voiceBasePath = '',
   renderHarnessExtension,
   renderReferenceChip,
   routes,
@@ -194,10 +198,11 @@ export function BridgeProvider({
     gitActivityBasePath,
     projectsBasePath,
     modelsBasePath,
+    voiceBasePath,
     renderHarnessExtension: renderHarnessExtension ?? null,
     renderReferenceChip: renderReferenceChip ?? null,
     routes: { ...DEFAULT_BRIDGE_ROUTES, ...routes },
-  }), [fetchFn, basePath, skillsBasePath, toolsBasePath, permissionsBasePath, issuesBasePath, principalsBasePath, grantsBasePath, bundlesBasePath, reposBasePath, mailBasePath, multichatBasePath, libraryInvitationsPath, mailPagePath, peopleBasePath, journalBasePath, photosBasePath, messagesBasePath, serviceSettingsSourceKeys, notesBasePath, referencesBasePath, bridgeAdapterBasePath, orchestratorBasePath, usageBasePath, schedulerBasePath, sessionLogBasePath, jobStoreBasePath, quoteStoreBasePath, predictionsBasePath, eventStoreBasePath, authStoreBasePath, hostBasePath, previewsBasePath, threeDimensionalModelsBasePath, gitActivityBasePath, projectsBasePath, modelsBasePath, renderHarnessExtension, renderReferenceChip, routes])
+  }), [fetchFn, basePath, skillsBasePath, toolsBasePath, permissionsBasePath, issuesBasePath, principalsBasePath, grantsBasePath, bundlesBasePath, reposBasePath, mailBasePath, multichatBasePath, libraryInvitationsPath, mailPagePath, peopleBasePath, journalBasePath, photosBasePath, messagesBasePath, serviceSettingsSourceKeys, notesBasePath, referencesBasePath, bridgeAdapterBasePath, orchestratorBasePath, usageBasePath, schedulerBasePath, sessionLogBasePath, jobStoreBasePath, quoteStoreBasePath, predictionsBasePath, eventStoreBasePath, authStoreBasePath, hostBasePath, previewsBasePath, threeDimensionalModelsBasePath, gitActivityBasePath, projectsBasePath, modelsBasePath, voiceBasePath, renderHarnessExtension, renderReferenceChip, routes])
 
   return (
     <BridgeContext value={config}>

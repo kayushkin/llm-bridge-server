@@ -205,11 +205,15 @@ describe('peerConnectionBridgeConfig', () => {
     expect(peer.grantsBasePath).toBe('/api/bridge/peer-connections/peer_connection_000001/proxy/grants')
   })
 
-  it('decides every string path of BridgeConfig, and no path of this host survives except through the proxy', () => {
+  it('decides every string path of BridgeConfig, and none of this host’s own survives but the voice service, which is given no id', () => {
     const everyPath = Object.fromEntries(Object.keys(CONNECTED_SERVER_PATH_SOURCES).map(field => [field, `/api/host/${field}`]))
     const peer = peerConnectionBridgeConfig({ ...local, ...everyPath } as unknown as BridgeConfig, 'peer_connection_000001')
     for (const field of Object.keys(CONNECTED_SERVER_PATH_SOURCES)) {
       const value = (peer as unknown as Record<string, string>)[field]
+      if (field === 'voiceBasePath') {
+        expect(value).toBe('/api/host/voiceBasePath')
+        continue
+      }
       expect(value === '' || value.startsWith('/api/host/basePath/peer-connections/peer_connection_000001/proxy'), field).toBe(true)
     }
   })

@@ -1069,6 +1069,7 @@ export function ThreadPane({
         <Composer
           sessionId={id}
           turnRunning={streaming}
+          waitsForPerson={status?.state === 'awaiting_user' || status?.state === 'awaiting_permission'}
           canFork={settings.capabilities.has('fork')}
           composer={composer}
           onFailedAction={setComposerFailedAction}

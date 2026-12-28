@@ -2507,7 +2507,7 @@
 .bset-card-body { padding: 0 16px 16px; }
 .bset-field { margin-bottom: 16px; }
 .bset-field label { display: block; font-size: 0.85em; color: var(--text-muted); margin-bottom: 6px; }
-.bset-field select, .bset-field input {
+.bset-field select, .bset-field input:not([type='checkbox'], [type='range']) {
   width: 100%; padding: 8px 12px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.9em;
 }
@@ -8332,6 +8332,72 @@ dialog.bc-image-viewer {
 .bc-composer-attach .bc-composer-btn-icon { display: block; width: 20px; height: 20px; margin: auto; }
 .bc-composer-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 
+/* ===== Voice in the composer (VoiceControls.tsx) =====
+   `--bc-voice-level`, 0 to 1, is how loud the microphone hears it now. The
+   composer's wrapper carries it, written for every piece of sound. */
+.bc-composer-voice { display: flex; gap: 6px; flex: none; }
+.bc-voice-btn {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: 40px; height: 40px; padding: 0; border-radius: var(--bc-radius-sm, 10px);
+  border: 1px solid var(--bc-edge, var(--border)); background: transparent;
+  color: var(--text-muted); cursor: pointer;
+}
+.bc-voice-btn .bc-composer-btn-icon { display: block; width: 20px; height: 20px; }
+/* A finger's press would leave a phone's button in its hover look. */
+@media (hover: hover) { .bc-voice-btn:hover { color: var(--accent); border-color: var(--accent); } }
+.bc-voice-btn[aria-pressed='true'] { color: var(--accent-on); background: var(--accent); border-color: var(--accent); }
+/* The ring around the pressed button grows with the voice. */
+.bc-voice-dictate[aria-pressed='true']::after {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 0 calc(var(--bc-voice-level, 0) * var(--bc-voice-ring, 8px)) color-mix(in srgb, var(--accent) 38%, transparent);
+  transition: box-shadow 90ms linear;
+}
+.bc-voice-dictate:is([data-status='starting'], [data-status='finishing']) .bc-composer-btn-icon { animation: bc-voice-wait 1.1s ease-in-out infinite; }
+@keyframes bc-voice-wait { 50% { opacity: 0.35; } }
+
+.bc-talk-strip {
+  display: flex; align-items: center; gap: 10px;
+  margin: 8px 16px 0; padding: 7px 8px 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--bc-radius-sm, 10px);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-surface)); color: var(--text); font-size: 0.9em;
+}
+.bc-talk-meter { display: flex; align-items: center; gap: 3px; height: 22px; flex: none; }
+.bc-talk-meter i {
+  width: 3px; height: 100%; border-radius: 2px; background: var(--accent);
+  transform: scaleY(calc(0.16 + var(--bc-voice-level, 0) * var(--bc-talk-bar))); transition: transform 90ms linear;
+}
+.bc-talk-meter i:is(:nth-child(1), :nth-child(5)) { --bc-talk-bar: 0.4; }
+.bc-talk-meter i:is(:nth-child(2), :nth-child(4)) { --bc-talk-bar: 0.64; }
+.bc-talk-meter i:nth-child(3) { --bc-talk-bar: 0.84; }
+.bc-talk-meter i:nth-child(2) { animation-delay: 0.12s; }
+.bc-talk-meter i:nth-child(3) { animation-delay: 0.24s; }
+.bc-talk-meter i:nth-child(4) { animation-delay: 0.36s; }
+.bc-talk-meter i:nth-child(5) { animation-delay: 0.48s; }
+@media (prefers-reduced-motion: no-preference) {
+  .bc-talk-strip:is([data-status='starting'], [data-status='thinking']) .bc-talk-meter i { animation-name: bc-voice-wait; animation-duration: 1.1s; animation-iteration-count: infinite; }
+  .bc-talk-strip[data-status='speaking'] .bc-talk-meter i { animation-name: bc-talk-speaks; animation-duration: 0.7s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+}
+@keyframes bc-talk-speaks { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(0.9); } }
+.bc-talk-status { flex: none; font-weight: 600; white-space: nowrap; }
+.bc-talk-hint, .bc-talk-heard { flex: 1; min-width: 0; color: var(--text-muted); line-height: 1.35; }
+.bc-talk-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The newest two lines: older words leave at the top. */
+.bc-talk-heard { display: flex; flex-direction: column-reverse; max-height: 2.7em; overflow: hidden; overflow-wrap: anywhere; }
+.bc-talk-read-aloud, .bc-talk-end {
+  flex: none; height: 32px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; cursor: pointer;
+}
+.bc-talk-read-aloud { width: 32px; padding: 0; display: grid; place-items: center; }
+.bc-talk-read-aloud .bc-composer-btn-icon { display: block; }
+.bc-talk-read-aloud[aria-pressed='false'] { color: var(--text-muted); }
+.bc-talk-end { padding: 0 14px; font-weight: 600; }
+@media (hover: hover) { .bc-talk-read-aloud:hover, .bc-talk-end:hover { border-color: var(--accent); color: var(--accent); } }
+.bc-voice-problem { display: flex; align-items: flex-start; gap: 8px; }
+.bc-voice-problem > span { flex: 1; min-width: 0; }
+.bc-voice-problem > button { flex: none; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.bset-field .bset-voice-read-aloud { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.bset-field input[type='range'] { width: 100%; max-width: 360px; accent-color: var(--accent); }
+
 /* ===== Phones (640px and under, the width `MOBILE_BREAKPOINT` switches at) =====
    Last in the file on purpose: the themed rules above have the same specificity,
    so a phone rule placed before them loses. */
@@ -8390,6 +8456,16 @@ dialog.bc-image-viewer {
     border-radius: 50%;
     background: transparent;
   }
+  /* A phone has no room for everything at once. Talk leaves once there is
+     something to send, and both leave while Talk is on: its strip has End. */
+  .bc-composer-voice { gap: 0; --bc-voice-ring: 5px; }
+  .bc-talk-strip ~ .bc-composer .bc-composer-voice { display: none; }
+  .bc-composer-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bc-voice-btn { width: 36px; height: 36px; border: none; border-radius: 50%; }
+  .bc-composer-voice[data-box='written'] .bc-voice-talk { display: none; }
+  .bc-talk-strip { margin: 6px 8px 0; flex-wrap: wrap; gap: 6px 10px; }
+  .bc-talk-heard { order: 1; flex-basis: 100%; }
+  .bc-talk-status:has(+ .bc-talk-heard) { flex: 1; }
   .bc-composer-actions { gap: 4px; }
   .bc-composer-btn,
   .bc-composer-btn:hover {
