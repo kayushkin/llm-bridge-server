@@ -590,8 +590,8 @@ function ProjectTable({
       </div>
       <table className={styles.projectTable}>
         <colgroup>
-          <col style={{ width: '18%' }} /><col style={{ width: '7%' }} /><col style={{ width: '21%' }} /><col style={{ width: '6%' }} />
-          <col style={{ width: '11%' }} /><col style={{ width: '6%' }} /><col style={{ width: '8%' }} /><col style={{ width: '7%' }} />
+          <col style={{ width: '22%' }} /><col style={{ width: '7%' }} /><col style={{ width: '19%' }} /><col style={{ width: '6%' }} />
+          <col style={{ width: '9%' }} /><col style={{ width: '6%' }} /><col style={{ width: '8%' }} /><col style={{ width: '7%' }} />
           <col style={{ width: '7%' }} /><col style={{ width: '9%' }} />
         </colgroup>
         <thead>
