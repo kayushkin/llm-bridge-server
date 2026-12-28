@@ -613,7 +613,7 @@ export function SessionSettingsPanel({
       )}
       {persistentSwitch && persistent && (
         <p className={styles.detailsSectionNote}>
-          {PERSISTENT_MODE_EXPLANATION}{isPending ? '' : ' A change applies from your next message.'}
+          {PERSISTENT_MODE_EXPLANATION}{isPending ? '' : ' A change applies from your next message; a turn already running keeps its mode until it ends or you stop it.'}
         </p>
       )}
       {acceptsChanges && handoffOpen && <SessionHandoffPanel controls={controls} onDone={() => setHandoffOpen(false)} />}

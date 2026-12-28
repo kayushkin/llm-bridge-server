@@ -4,6 +4,7 @@ import type { SessionHandoffOption, SessionHandoffOptions } from '@kayushkin/llm
 import { harnessSubscriptionUse } from '../../subscriptionLimits'
 import { tooltip } from '../../tooltip'
 import {
+  endsPersistentMode,
   handoffButtonText,
   handoffConsequence,
   handoffMachines,
@@ -322,6 +323,8 @@ function UsageLimitOffer({ answer, controls, onResendError }: {
   const suggestions = useMemo(() => handoffSuggestions(answer), [answer])
   const models = useModels(answer.current.harness)
   const otherModels = answer.usage_limit_is_for_model_only ? models.filter(model => model.value !== answer.current.model) : []
+  const listedModels = useHarness(answer.current.harness)?.modelList?.models
+  const isPersistent = useManagedSession(answer.session_id).session?.harnessConfig?.persistent === true
   const [resend, setResend] = useState(answer.has_unanswered_message === true)
   const [showsEveryChoice, setShowsEveryChoice] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -359,7 +362,7 @@ function UsageLimitOffer({ answer, controls, onResendError }: {
             className="bc-handoff-choice"
             disabled={busy}
             onClick={() => carryOn({ instanceId: option.runs_on.instance_id, ...(option.runs_on.model ? { model: option.runs_on.model } : {}) })}
-            {...tooltip(handoffConsequence(answer.current, option))}
+            {...tooltip(handoffConsequence(answer.current, option, isPersistent && endsPersistentMode(answer.current, option, option.runs_on.model ?? answer.current.model ?? '', listedModels)))}
           >
             {runsOnLabel(option.runs_on, names)}
             {option.runs_on.machine_id !== answer.current.machine_id && ` on ${option.runs_on.machine_name}`}
