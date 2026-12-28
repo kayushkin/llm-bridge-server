@@ -227,6 +227,7 @@ export default function Sidebar({
   const {
     groups: allGroups,
     loading,
+    firstPageSettled,
     facets,
     moreSessions,
     loadingOlderSessions,
@@ -436,11 +437,16 @@ export default function Sidebar({
   // before, it came as folders, moved down for the tabs, and was then rebuilt as projects.
   // The browser keeps the servers and the projects from the last page load, so on any but
   // the first this is a matter of reading them back.
+  //
+  // Before the list's first page there are only the few chats the live stream spoke of,
+  // and the page would push those about. That wait has no limit, since there is no list to
+  // draw without it, and the limit on the others counts from its end.
   const { loading: awaitingReplyLoading } = useAwaitingReply()
-  const listShapeKnown = useShownOnceKnown(
+  const shapeKnown = useShownOnceKnown(
     serversKnown && !awaitingReplyLoading && (!groupByProject || !projectStore.enabled || projectStore.loaded),
-    null,
+    firstPageSettled ? 'the list' : null,
   )
+  const listShapeKnown = firstPageSettled && shapeKnown
   const [projectGroupsToggledByHand, setProjectGroupsToggledByHand] = useState<Set<string>>(loadProjectGroupsToggledByHand)
   useEffect(() => {
     saveProjectGroupsToggledByHand(projectGroupsToggledByHand)

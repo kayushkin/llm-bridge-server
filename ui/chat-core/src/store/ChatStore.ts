@@ -265,6 +265,11 @@ export interface ChatState {
   folders: string[];
   connState: ConnState;
   listLoading: boolean;
+  /** Whether the first page of the list has been asked for and answered, by the cache or
+   *  by the server, or could not be read. Until then `sessions` holds only the few chats
+   *  the live stream spoke of and those some part of the page asked for, and is no list:
+   *  drawn as one, it is pushed about when the page lands. */
+  firstListPageSettled: boolean;
   /** The opaque cursor for the page of sessions OLDER than everything loaded, taken
    *  from the last summary response's `next`. `null` means there is no older page —
    *  either the server said so (a short page), or no page has landed yet. This is the
@@ -310,6 +315,8 @@ export interface ChatState {
 export interface ChatActions {
   setConn(state: ConnState): void;
   setListLoading(loading: boolean): void;
+  /** The first page of the list could not be read: what is held is all there is to draw. */
+  settleFirstListPageUnread(): void;
 
   /** Replace the loaded window with `list` and re-anchor the older-sessions cursor to
    *  `olderSessionsCursor`. Replace, not merge, is deliberate: the first page IS the
@@ -762,6 +769,9 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       setListLoading(listLoading) {
         set({ listLoading });
       },
+      settleFirstListPageUnread() {
+        set({ firstListPageSettled: true });
+      },
 
       setSessions(list, olderSessionsCursor = null) {
         const sessions = new Map<string, SessionSummary>();
@@ -781,6 +791,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
           sessions,
           listOrderStampBySession,
           listLoading: false,
+          firstListPageSettled: true,
           olderSessionsCursor,
           olderSessionsLoading: false,
         });
@@ -1422,6 +1433,7 @@ export function createChatStore(options: CreateChatStoreOptions = {}): ChatStore
       folders: [],
       connState: 'idle',
       listLoading: false,
+      firstListPageSettled: false,
       olderSessionsCursor: null,
       olderSessionsLoading: false,
       turnsLoading: new Set(),

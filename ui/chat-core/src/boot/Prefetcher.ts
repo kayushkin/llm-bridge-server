@@ -186,7 +186,10 @@ export class Prefetcher {
         void this.cache.putList(resp.sessions);
         return resp;
       })
-      .catch(() => null);
+      .catch(() => {
+        actions.settleFirstListPageUnread();
+        return null;
+      });
 
     const bundleP = this.api
       .getRecentBundle({ n: this.recentN, turns: this.turnsPerBundle })

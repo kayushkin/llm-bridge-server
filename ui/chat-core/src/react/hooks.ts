@@ -121,6 +121,8 @@ export function useSessionList(): {
   groups: { folder: string; sessions: SessionSummary[] }[];
   total: number;
   loading: boolean;
+  /** False until `groups` holds a page of the list; see `ChatState.firstListPageSettled`. */
+  firstPageSettled: boolean;
   facets: Facets;
   moreSessions: boolean;
   loadingOlderSessions: boolean;
@@ -139,6 +141,7 @@ export function useSessionList(): {
   );
   const total = useStore(store, visibleCount);
   const loading = useStore(store, (s) => s.listLoading);
+  const firstPageSettled = useStore(store, (s) => s.firstListPageSettled);
   const moreSessions = useStore(store, (s) => s.olderSessionsCursor !== null);
   const loadingOlderSessions = useStore(store, (s) => s.olderSessionsLoading);
   const loadOlderSessions = useCallback(() => {
@@ -152,6 +155,7 @@ export function useSessionList(): {
     groups,
     total,
     loading,
+    firstPageSettled,
     facets,
     moreSessions,
     loadingOlderSessions,

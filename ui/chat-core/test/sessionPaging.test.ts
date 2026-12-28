@@ -227,3 +227,32 @@ describe('a content-search hit outside the window is loaded by id', () => {
     expect(seen).toHaveLength(2);
   });
 });
+
+describe('the first page of the list', () => {
+  it('is not settled by chats that came some other way, only by the page itself', async () => {
+    const { store, prefetcher } = wire([{ sessions: page('a', 3), next: null, revision: 'r' }]);
+    store.getState().actions.mergeSessions(page('b', 1));
+    expect(store.getState().sessions.size).toBe(1);
+    expect(store.getState().firstListPageSettled).toBe(false);
+
+    await prefetcher.prime();
+
+    expect(store.getState().firstListPageSettled).toBe(true);
+  });
+
+  it('is settled by a page that could not be read, so what is held is drawn', async () => {
+    const store = createChatStore();
+    const prefetcher = new Prefetcher({
+      store,
+      api: new ApiClient({
+        fetch: (async () => { throw new TypeError('network'); }) as unknown as typeof fetch,
+        basePath: '/api/bridge',
+      }),
+      cache: new SessionCache(false),
+    });
+
+    await prefetcher.prime();
+
+    expect(store.getState().firstListPageSettled).toBe(true);
+  });
+});
