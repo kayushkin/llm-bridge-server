@@ -410,12 +410,17 @@ func (s *Service) handOff(session *store.Session, plan handoffPlan, cause msg.Se
 	if _, err := s.Harness.ForceSessionState(session.SessionID, state, msg.ReasonHandedOff); err != nil {
 		return msg.SessionHandoff{}, fmt.Errorf("%s was handed off, and recording its state failed: %w", session.SessionID, err)
 	}
+	settingChanges, err := s.settingChangesInWords(session, plan.next)
+	if err != nil {
+		return msg.SessionHandoff{}, fmt.Errorf("%s was handed off, and saying which settings changed failed: %w", session.SessionID, err)
+	}
 	message := fmt.Sprintf("Handed off from %s to %s.", describeRunsOn(plan.from), describeRunsOn(plan.to))
 	if plan.reason != "" {
 		message += " " + plan.reason
 	}
+	message = withSentences(message, settingChanges)
 	return record.SessionHandoff, s.noteRunChange(session.SessionID, msg.SystemSubtypeSessionHandedOff, message,
-		&msg.SessionRunChange{From: plan.from, To: plan.to, HandoffID: record.ID, Cause: cause,
+		&msg.SessionRunChange{From: plan.from, To: plan.to, HandoffID: record.ID, Cause: cause, SettingChanges: settingChanges,
 			Reason: plan.reason, RequestedByAgentOfSessionID: requester.agentOfSessionID})
 }
 
@@ -491,11 +496,23 @@ func (s *Service) changeModelInPlace(ctx context.Context, session *store.Session
 		return "", fmt.Errorf("record the model of %s: %w", session.SessionID, err)
 	}
 	if s.Harness.Get(session.SessionID) != nil {
-		if err := s.sendConfigToHarness(session.SessionID, ConfigSessionRequest{Model: nextModel}); err != nil {
+		was, err := modelSettingsOf(session)
+		if err != nil {
+			return "", err
+		}
+		is, err := modelSettingsOf(next)
+		if err != nil {
+			return "", err
+		}
+		if err := s.sendConfigToHarness(session.SessionID, was.changesFor(is)); err != nil {
 			return "", refuseHandoff(http.StatusConflict, "harness_refused_config", "%v", err)
 		}
 	}
-	return nextModel, s.noteModelChange(session, previousModel)
+	settingChanges, err := s.settingChangesInWords(session, next)
+	if err != nil {
+		return "", err
+	}
+	return nextModel, s.noteModelChange(session, previousModel, settingChanges)
 }
 
 // sendConfigToHarness tells the session's running process what changed in its
@@ -511,7 +528,8 @@ func (s *Service) sendConfigToHarness(sessionID string, request ConfigSessionReq
 // noteModelChange writes the line saying the session's model changed, when it
 // did and the chat has said something: before the first message, choosing a
 // model is not a change. The new model is read back from the row.
-func (s *Service) noteModelChange(session *store.Session, previousModel string) error {
+// settingChanges are what settingChangesInWords says changed with it.
+func (s *Service) noteModelChange(session *store.Session, previousModel string, settingChanges []string) error {
 	stored, err := s.Store.GetSession(session.SessionID)
 	if err != nil {
 		return err
@@ -537,7 +555,13 @@ func (s *Service) noteModelChange(session *store.Session, previousModel string) 
 	if previousModel != "" {
 		message = fmt.Sprintf("The model changed from %s to %s.", previousModel, to.Model)
 	}
-	return s.noteRunChange(session.SessionID, msg.SystemSubtypeSessionModelChanged, message, &msg.SessionRunChange{From: from, To: to})
+	return s.noteRunChange(session.SessionID, msg.SystemSubtypeSessionModelChanged, withSentences(message, settingChanges),
+		&msg.SessionRunChange{From: from, To: to, SettingChanges: settingChanges})
+}
+
+// withSentences is a message with sentences after it.
+func withSentences(message string, sentences []string) string {
+	return strings.Join(append([]string{message}, sentences...), " ")
 }
 
 // noteFork writes the line in the forked session that points at the fork.

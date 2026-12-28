@@ -122,6 +122,17 @@ func (s *Service) snapshotSessionDefaultsIntoSession(ctx context.Context, sess *
 		layers[msg.EffectiveSettingEffort] = msg.EffectiveLayerHarnessDefault
 	}
 
+	// persistent mode: only the creator turns it on. The model has the last
+	// word on both: persistent mode it does not have is refused, and an effort
+	// it does not take, whoever chose it, goes down to the closest it does.
+	settings, err := s.settleEffortAndPersistentMode(sess, cfg)
+	if err != nil {
+		return err
+	}
+	if settings.persistent {
+		layers[msg.EffectiveSettingPersistent] = msg.EffectiveLayerSession
+	}
+
 	// spend ceiling: a column, not a harness_config key
 	switch {
 	case maxBudgetWasSent:
@@ -221,6 +232,43 @@ func (s *Service) snapshotSessionDefaultsIntoSession(ctx context.Context, sess *
 	}
 	sess.HarnessConfig = merged
 	return nil
+}
+
+// settleEffortAndPersistentMode makes the effort and the persistent mode in
+// cfg, the session's settings while they are being decided, ones the model in
+// it takes.
+func (s *Service) settleEffortAndPersistentMode(sess *store.Session, cfg map[string]json.RawMessage) (modelSettings, error) {
+	deciding := *sess
+	if err := harnessconfig.Replace(&deciding, cfg); err != nil {
+		return modelSettings{}, err
+	}
+	settings, err := modelSettingsOf(&deciding)
+	if err != nil {
+		return modelSettings{}, err
+	}
+	if !settings.persistent {
+		delete(cfg, harnessconfig.KeyPersistent)
+	}
+	if settings.effort == "" && !settings.persistent {
+		return settings, nil
+	}
+	offer, err := s.offerForModelOf(&deciding)
+	if err != nil {
+		return modelSettings{}, err
+	}
+	if settings.effort == msg.EffortPersistent {
+		return modelSettings{}, offer.checkAskedFor(settings.effort, false)
+	}
+	if err := offer.checkAskedFor("", settings.persistent); err != nil {
+		return modelSettings{}, err
+	}
+	if settings.effort != "" && !offer.takesEffort(settings.effort) {
+		settings.effort = offer.closestEffort(settings.effort)
+		if cfg[harnessconfig.KeyEffort], err = json.Marshal(settings.effort); err != nil {
+			return modelSettings{}, err
+		}
+	}
+	return settings, nil
 }
 
 // settingLayersPinnedOn reads harness_config.setting_layers. A row created

@@ -35,7 +35,11 @@ const (
 	// on the model it is on. Harness bridges ignore the key.
 	KeyModelSelection = "model_selection"
 	KeyEffort         = "effort"
-	KeyDisabledTools  = "disabled_tools"
+	// KeyPersistent is true while the session runs in persistent mode
+	// (msg.EffortPersistent), and absent otherwise. Only the session sets it:
+	// no bundle and no harness default does, and a fork starts without it.
+	KeyPersistent    = "persistent"
+	KeyDisabledTools = "disabled_tools"
 	// KeySettingLayers maps a setting (msg.EffectiveSettingKey) to
 	// the layer (msg.EffectiveConfigLayer) that decided the value pinned on the
 	// row. Harness bridges ignore the key. The model's layer is not here: it

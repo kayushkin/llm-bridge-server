@@ -16,9 +16,11 @@ import (
 )
 
 // The settings a session keeps when it is handed off. On another instance of
-// the same harness it keeps all of them. Another harness has its own models,
-// efforts and tools, so there the session keeps its permission mode and its
-// spend ceiling and takes the rest as a new session would. A setting that
+// the same harness it keeps all of them, and with another model there its
+// effort and persistent mode follow that model (settings_for_model.go).
+// Another harness has its own models, efforts and tools, so there the session
+// keeps its permission mode and its spend ceiling and takes the rest as a new
+// session would, with persistent mode off, which the chat is told. A setting that
 // cannot be carried over and cannot be decided afresh refuses the handoff:
 // the session must not lose a restriction nobody knows it lost.
 
@@ -34,7 +36,7 @@ const permissionModeOfOlderRows = "default"
 // harness gets from its bundle, the harness's defaults and tool-store.
 var harnessConfigKeysDecidedAfresh = []string{
 	harnessconfig.KeyModel, harnessconfig.KeyModelSelection, harnessconfig.KeySettingLayers,
-	harnessconfig.KeyEffort, harnessconfig.KeyDisabledTools, harnessconfig.KeyDisabledToolsByLayer,
+	harnessconfig.KeyEffort, harnessconfig.KeyPersistent, harnessconfig.KeyDisabledTools, harnessconfig.KeyDisabledToolsByLayer,
 }
 
 // sessionAsItWouldRunOn is the session with the harness and the settings it
@@ -55,7 +57,10 @@ func (s *Service) sessionAsItWouldRunOn(ctx context.Context, session *store.Sess
 		if err := writeModelSelectionIntoSession(&next, selection); err != nil {
 			return nil, err
 		}
-		return &next, s.checkHarnessRunsModel(next.Harness, string(selection.Model))
+		if err := s.checkHarnessRunsModel(next.Harness, string(selection.Model)); err != nil {
+			return nil, err
+		}
+		return &next, s.fitSettingsToModel(&next)
 	}
 
 	if session.AgentID != "" {

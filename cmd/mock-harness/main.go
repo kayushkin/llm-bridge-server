@@ -268,13 +268,14 @@ func main() {
 			// "config:<json>" is the one method whose payload really does ride
 			// in the name; the harnesses implement it that way and the
 			// conformance runner sends it that way.
-			if strings.HasPrefix(req.Method, "config:") {
+			// The event repeats the payload, so a test sees what it was told.
+			if config, isConfig := strings.CutPrefix(req.Method, "config:"); isConfig {
 				emit(msg.Event{
 					Type:            msg.EventSystem,
 					Harness:         msg.Harness(harnessName),
 					BridgeSessionID: sessionID,
 					Timestamp:       time.Now(),
-					System:          &msg.SystemEvent{Subtype: "config_updated", Message: "Configuration updated"},
+					System:          &msg.SystemEvent{Subtype: "config_updated", Message: "Configuration updated: " + config},
 				})
 			}
 		}

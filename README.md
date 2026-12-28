@@ -330,7 +330,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/sessions/{id}/chat-links/{link_id}` | One chat link and its log of messages both ways | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/chat-links/{link_id}/end` | End a chat link; what the person sends after is not kept | owner, or the session's own agent |
 | `POST` | `/sessions/{id}/compact` | Compact the context | owner |
-| `POST` | `/sessions/{id}/config` | Change model, effort, budget or disabled tools | owner |
+| `POST` | `/sessions/{id}/config` | Change model, effort, persistent mode, budget or disabled tools | owner |
 | `GET` | `/sessions/{id}/effective-config` | Every setting the session runs with, and which layer decided it | owner |
 | `GET` | `/sessions/{id}/entries/{eventId}` | One history entry with its tool input and output in full | owner |
 | `GET` | `/sessions/{id}/entries/{eventId}/images/{index}` | One image a tool result carries, relayed from log-store | owner |
@@ -490,7 +490,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/conversation-archives` | Archived conversations, newest first; filter by harness_session_id and waiting | operator |
 | `POST` | `/conversation-archives/imports` | Archive the transcripts under a harness config folder, such as one unpacked from an old archive | operator |
 | `POST` | `/conversation-archives/passes` | Archive every harness transcript untouched for conversation_archives.untouched_days | operator |
-| `GET` | `/harnesses` | Each harness's name, label, image, capabilities and hook events | principal |
+| `GET` | `/harnesses` | Each harness's name, label, image, capabilities, hook events and the models its program offers | principal |
 | `GET` | `/harnesses/{name}/agents` | Its named agents | principal |
 | `GET` | `/harnesses/{name}/capabilities` | One harness's capabilities | principal |
 | `GET` | `/health` | Health, harnesses present, session counts | anyone |

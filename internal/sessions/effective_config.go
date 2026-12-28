@@ -116,6 +116,21 @@ func (s *Service) EffectiveConfigFor(ctx context.Context, sess *store.Session, s
 	}
 
 	{
+		setting := msg.EffectiveSetting{Key: msg.EffectiveSettingPersistent, Value: false, Layer: msg.EffectiveLayerNone, Detail: "off, as it is until somebody turns it on for this session"}
+		var persistent bool
+		if raw, ok := cfg[harnessconfig.KeyPersistent]; ok {
+			if err := json.Unmarshal(raw, &persistent); err != nil {
+				warn("harness_config.persistent is unreadable: %v", err)
+			}
+		}
+		if persistent {
+			setting.Value, setting.Layer, setting.Record = true, msg.EffectiveLayerSession, "harness_config.persistent"
+			setting.Detail = "turned on for the session at create or by POST /sessions/{id}/config; its turns run at the model's persistent effort in place of the effort above"
+		}
+		add(setting)
+	}
+
+	{
 		setting := msg.EffectiveSetting{Key: msg.EffectiveSettingMaxBudget, Layer: msg.EffectiveLayerNone, Detail: "no ceiling"}
 		_, recorded := pinnedLayers[msg.EffectiveSettingMaxBudget]
 		if sess.MaxBudgetUSD > 0 || recorded {

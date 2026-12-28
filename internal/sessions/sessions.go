@@ -739,6 +739,8 @@ func (s *Service) createSession(ctx context.Context, req CreateSessionRequest, c
 			code = "built_in_tool_allow_list_unenforceable"
 		case errors.Is(err, errToolStoreUnavailable):
 			code = "tool_store_unavailable"
+		case errors.Is(err, errSettingNotTakenByModel):
+			code = "setting_not_taken_by_model"
 		}
 		body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": err.Error()}})
 		return nil, sessionanswer.PlainText(http.StatusUnprocessableEntity, string(body))
@@ -1492,6 +1494,14 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 	if origin == "" {
 		origin = parent.Origin
 	}
+	// All of the parent's settings but persistent mode. That is a choice for
+	// the work the parent is on, and a fork made to ask one question would
+	// otherwise work on for hours.
+	forkedConfig, err := harnessConfigWithoutPersistentMode(parent)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	forkedID := generateBridgeID()
 	forked := &store.Session{
 		SessionID:   forkedID,
@@ -1522,7 +1532,7 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 		// A fork runs the parent's setup: its model, its permission mode, its
 		// tool provisioning. Not copying this was how a fork silently landed on
 		// the harness default while the parent ran the model the user chose.
-		HarnessConfig: parent.HarnessConfig,
+		HarnessConfig: forkedConfig,
 		// Inherit the parent's spend ceiling. Not inheriting it would make
 		// forking the way to get an uncapped session out of a capped one,
 		// which is the whole gate defeated by one button. The fork does
@@ -1567,7 +1577,7 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 // it as silence. A budget-only fast path that swallowed it would drop the tool
 // change on exactly the sessions the escape hatch exists to revive.
 func CarriesHarnessConfig(req ConfigSessionRequest) bool {
-	return req.Model != "" || req.Effort != "" || req.DisabledTools != nil
+	return req.Model != "" || req.Effort != "" || req.DisabledTools != nil || req.Persistent != nil
 }
 
 func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
@@ -1674,6 +1684,18 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// What the request names, the model has to take; what the session had
+	// already follows the model, and the harness is told of it with the rest.
+	settingChanges, err := s.settleModelSettings(sess, &req)
+	switch {
+	case errors.Is(err, errSettingNotTakenByModel):
+		httpjson.WriteJSONError(w, http.StatusBadRequest, "setting_not_taken_by_model", err.Error())
+		return
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
 	// Persisted on BOTH branches, and BEFORE forwarding. This used to persist
 	// only when there was no live process: a model set on a running session
 	// lived in that process's memory alone, silently reverted at the next
@@ -1694,7 +1716,7 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.noteModelChange(sess, previousModel); err != nil {
+	if err := s.noteModelChange(sess, previousModel, settingChanges); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -1705,7 +1727,7 @@ func (s *Service) HandleConfigSession(w http.ResponseWriter, r *http.Request) {
 // mergeHarnessConfig folds the harness-facing fields of a config request into a
 // session's stored `harness_config` blob, leaving every other key alone.
 //
-// Only the three fields `CarriesHarnessConfig` recognizes are written, and only
+// Only the four fields `CarriesHarnessConfig` recognizes are written, and only
 // when set — `max_budget` is server state persisted separately, and an unset
 // field means "leave this as it is" rather than "clear it".
 func mergeHarnessConfig(current json.RawMessage, req ConfigSessionRequest) (json.RawMessage, error) {
@@ -1736,6 +1758,16 @@ func mergeHarnessConfig(current json.RawMessage, req ConfigSessionRequest) (json
 	}
 	if req.Effort != "" {
 		if err := markSettingChosenOnSession(cfg, msg.EffectiveSettingEffort); err != nil {
+			return nil, err
+		}
+	}
+	if req.Persistent != nil {
+		if *req.Persistent {
+			cfg[harnessconfig.KeyPersistent] = json.RawMessage("true")
+		} else {
+			delete(cfg, harnessconfig.KeyPersistent)
+		}
+		if err := markSettingChosenOnSession(cfg, msg.EffectiveSettingPersistent); err != nil {
 			return nil, err
 		}
 	}
