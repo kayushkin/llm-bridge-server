@@ -1631,7 +1631,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/possessions/wearable-groups` | The caller's wearable groups with their members by status | principal or session agent |
 | `PUT` | `/possessions/wearable-groups/{group}` | Close or open a wearable group, or say how many pieces it holds | principal or session agent |
 | `POST` | `/possessions/wearables/check-duplicates` | Both readers look for one owner's wearables recorded twice, merging what both see as one | principal or session agent |
-| `POST` | `/possessions/wearables/check-links` | Both readers check one owner's wearables' photo links, unlinking what both doubt | principal or session agent |
+| `POST` | `/possessions/wearables/check-links` | Both readers check one owner's wearables' photo links, unlinking what both see is another piece | principal or session agent |
 
 ### repo-store, mounted in this process
 

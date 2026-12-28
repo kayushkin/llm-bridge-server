@@ -183,7 +183,7 @@ func linkAnswers(referenceID string, verdicts map[string][]map[string]any) func(
 		}
 		crops := []map[string]any{}
 		for _, found := range cropLabel.FindAllString(prompt, -1) {
-			crops = append(crops, map[string]any{"crop": strings.Fields(found)[0], "same_piece": true, "reason": "same print", "other_possession_ids": []string{}})
+			crops = append(crops, map[string]any{"crop": strings.Fields(found)[0], "answer": "same_piece", "reason": "same print", "other_possession_ids": []string{}})
 		}
 		if strings.Contains(prompt, "Picture 1 is the reference: "+referenceID+":") {
 			return map[string]any{"crops": verdicts[role]}, true
@@ -214,9 +214,9 @@ func TestTheLinkCheckUnlinksWhatBothDoubtAndAsksWhatOneDoubts(t *testing.T) {
 	}
 
 	no := func(others ...string) map[string]any {
-		return map[string]any{"crop": "", "same_piece": false, "reason": "different print", "other_possession_ids": append([]string{}, others...)}
+		return map[string]any{"crop": "", "answer": "different_piece", "reason": "different print", "other_possession_ids": append([]string{}, others...)}
 	}
-	yes := map[string]any{"crop": "", "same_piece": true, "reason": "same print", "other_possession_ids": []string{}}
+	yes := map[string]any{"crop": "", "answer": "same_piece", "reason": "same print", "other_possession_ids": []string{}}
 	label := func(name string, verdict map[string]any) map[string]any {
 		copied := map[string]any{}
 		for key, value := range verdict {
@@ -229,7 +229,7 @@ func TestTheLinkCheckUnlinksWhatBothDoubtAndAsksWhatOneDoubts(t *testing.T) {
 		"first":  {label("C1", yes), label("C2", no(blueID)), label("C3", yes)},
 		"second": {label("C1", yes), label("C2", no()), label("C3", no())},
 	})
-	run, err := reviewer.CheckWearableLinks(ctx, "principal_000001")
+	run, err := reviewer.CheckWearableLinks(ctx, "principal_000001", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestTheLinkCheckUnlinksWhatBothDoubtAndAsksWhatOneDoubts(t *testing.T) {
 			linkQuestion = question
 		}
 	}
-	if len(unlinkedQuestion.Choices) != 3 || unlinkedQuestion.Choices[1].Resolution.PossessionID != blueID || unlinkedQuestion.Purpose != "decision" || unlinkedQuestion.AskedBy != "link_check" {
+	if len(unlinkedQuestion.Choices) != 4 || unlinkedQuestion.Choices[1].Resolution.PossessionID != blueID || unlinkedQuestion.Choices[2].Resolution.PossessionID != hoodieID || unlinkedQuestion.Purpose != "decision" || unlinkedQuestion.AskedBy != "link_check" {
 		t.Fatalf("the unlinked sighting's question = %+v", unlinkedQuestion)
 	}
 	if photoReview, _ := store.GetPhotoReview(third.ID); photoReview.Status != "waiting_for_owner" {
@@ -269,11 +269,14 @@ func TestTheLinkCheckUnlinksWhatBothDoubtAndAsksWhatOneDoubts(t *testing.T) {
 		t.Fatalf("the blue hoodie should join the third outfit: %v", thirdOutfit.PossessionIDs)
 	}
 
-	if linkQuestion.Choices[0].Resolution.Action != "keep_link" || linkQuestion.Choices[1].Resolution.UnlinkPossessionID != hoodieID {
+	if linkQuestion.Purpose != "detail" || linkQuestion.Choices[0].Resolution.Action != "keep_link" || linkQuestion.Choices[1].Resolution.UnlinkPossessionID != hoodieID {
 		t.Fatalf("the doubted link's question = %+v", linkQuestion)
 	}
 	if ids := possessionPhotoIDs(t, store, hoodieID); len(ids) != 3 {
 		t.Fatalf("a link one reader doubts stays until answered: %v", ids)
+	}
+	if photoReview, _ := store.GetPhotoReview(fourth.ID); photoReview.Status != "done" {
+		t.Fatalf("nothing waits on the answer to a doubted link: %s", photoReview.Status)
 	}
 	scripted.Answers["first choice"] = map[string]any{"choice": 1, "explanation": "a hoodie never recorded"}
 	if _, err := reviewer.AnswerQuestion(ctx, linkQuestion.ID, review.Answer{Text: "that's another one I never added", AnsweredBy: "principal_000001"}); err != nil {
@@ -287,12 +290,52 @@ func TestTheLinkCheckUnlinksWhatBothDoubtAndAsksWhatOneDoubts(t *testing.T) {
 		t.Fatalf("photo 4 should be a new piece: %+v", fourthSighting)
 	}
 
-	again, err := reviewer.CheckWearableLinks(ctx, "principal_000001")
+	again, err := reviewer.CheckWearableLinks(ctx, "principal_000001", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again.Counts["unlinked"] != 0 || again.Counts["asked"] != 0 {
 		t.Fatalf("a second pass changed things: %+v", again)
+	}
+}
+
+// Four photos of one hoodie, the first its cover: a crop that shows too
+// little must not undo what the whole photo showed.
+func TestALinkIsUndoneOnlyWhenBothReadersSeeADifferentPiece(t *testing.T) {
+	store := storeOver(possessionstest.OpenAuditStore(t))
+	ctx := context.Background()
+	scripted := &possessionstest.ScriptedModels{Answers: map[string]any{}, Respond: matchByLabel(nil)}
+	reviewer := auditReviewer(t, store, scripted, nil)
+	first := readOutfit(t, reviewer, scripted, "photo_000001", top("hoodie", "hoodie"))
+	hoodieID := pieceOf(t, store, first, "hoodie")
+	scripted.Respond = matchByLabel(map[string]string{"hoodie": hoodieID})
+	for number := 2; number <= 5; number++ {
+		readOutfit(t, reviewer, scripted, fmt.Sprintf("photo_%06d", number), top("hoodie", "hoodie"))
+	}
+	said := func(label, answer string) map[string]any {
+		return map[string]any{"crop": label, "answer": answer, "reason": "as seen", "other_possession_ids": []string{}}
+	}
+	scripted.Respond = linkAnswers(hoodieID, map[string][]map[string]any{
+		"first":  {said("C1", "cannot_tell"), said("C2", "cannot_tell"), said("C3", "different_piece"), said("C4", "unsure")},
+		"second": {said("C1", "cannot_tell"), said("C2", "same_piece"), said("C3", "cannot_tell"), said("C4", "same_piece")},
+	})
+	run, err := reviewer.CheckWearableLinks(ctx, "principal_000001", []string{hoodieID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Counts["cannot_tell"] != 2 || run.Counts["asked"] != 1 || run.Counts["unlinked"] != 0 || len(run.Failures) != 1 {
+		t.Fatalf("run = %+v", run)
+	}
+	if ids := possessionPhotoIDs(t, store, hoodieID); len(ids) != 5 {
+		t.Fatalf("every link should stay: %v", ids)
+	}
+	if _, err := reviewer.CheckWearableLinks(ctx, "principal_000001", []string{"possession_999999"}); !errors.Is(err, possessions.ErrInvalid) {
+		t.Fatalf("checking a piece that does not exist = %v, want a refusal", err)
+	}
+	scripted.Respond = linkAnswers("", nil)
+	narrowed, err := reviewer.CheckWearableLinks(ctx, "principal_000001", []string{pieceOf(t, store, readOutfit(t, reviewer, scripted, "photo_000009", cap("cap")), "cap")})
+	if err != nil || narrowed.Looked != 0 {
+		t.Fatalf("a check of the cap looked at %d links, %v; the hoodie's are not its", narrowed.Looked, err)
 	}
 }
 

@@ -41,7 +41,7 @@ func (server *Server) RegisterHandlers(mux *http.ServeMux) []string {
 			possessions.Respond(w, http.StatusOK, run, err)
 		}
 	})
-	handle("POST /wearables/check-links", func(server *Server) http.HandlerFunc { return AuditPass(server.Reviewer.CheckWearableLinks) })
+	handle("POST /wearables/check-links", func(server *Server) http.HandlerFunc { return server.checkWearableLinks })
 	handle("POST /wearables/check-duplicates", func(server *Server) http.HandlerFunc {
 		return AuditPass(server.Reviewer.CheckWearableDuplicates)
 	})
@@ -228,6 +228,19 @@ func AuditPass(pass func(ctx context.Context, actor string) (AuditRun, error)) h
 		}
 		possessions.Respond(w, http.StatusOK, run, err)
 	}
+}
+
+// checkWearableLinks is POST /wearables/check-links.
+func (server *Server) checkWearableLinks(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Actor         string   `json:"actor"`
+		PossessionIDs []string `json:"possession_ids"`
+	}
+	if !possessions.DecodeBody(w, r, &body) {
+		return
+	}
+	run, err := server.Reviewer.CheckWearableLinks(r.Context(), body.Actor, body.PossessionIDs)
+	writeRun(w, run, err)
 }
 
 // writeRun answers a pass's run; a pass that stopped on an error after

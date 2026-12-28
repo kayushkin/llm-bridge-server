@@ -466,7 +466,7 @@ func (s *Store) askAboutOutfits(ctx context.Context, duplicate, kept Outfit, pie
 		{Label: fmt.Sprintf("The same outfit: keep %s%s", kept.ID, mergeText), Resolution: review.Resolution{Action: "combine_outfits", OutfitID: duplicate.ID, IntoOutfitID: kept.ID, PieceMerges: pieceMerges}},
 		{Label: "Different outfits", Resolution: review.Resolution{Action: "keep_outfits_apart", OutfitID: duplicate.ID, IntoOutfitID: kept.ID}},
 	}
-	questionID, err := review.AskAuditQuestion(transaction, "outfit_consolidation", sightingID, question, choices, s.UnixNow())
+	questionID, err := review.AskAuditQuestion(transaction, "outfit_consolidation", sightingID, question, choices, "decision", s.UnixNow())
 	if err != nil {
 		return review.AuditAction{}, err
 	}

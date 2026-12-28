@@ -715,7 +715,7 @@ func (s *Store) askWhichMember(ctx context.Context, possession map[string]any, m
 	}
 	choices = append(choices, Choice{Label: "None of these: leave it as it is", Resolution: Resolution{Action: "keep_apart", PossessionID: possessionID}})
 	question := match.questionText(fmt.Sprintf("%s (%s, unconfirmed)", possession["name"], possessionID), "seen only in photos of you")
-	questionID, err := AskAuditQuestion(transaction, "closed_group", sightingID, question, choices, s.UnixNow())
+	questionID, err := AskAuditQuestion(transaction, "closed_group", sightingID, question, choices, "decision", s.UnixNow())
 	if err != nil {
 		return AuditAction{}, err
 	}

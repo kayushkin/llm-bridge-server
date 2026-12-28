@@ -38,7 +38,7 @@ var possessionStoreFixedRouteDescriptions = map[string]string{
 	"GET /possessions/possession-merges":                      "The caller's possession merges, by `possession_id`, newest first",
 	"GET /possessions/possession-merges/{id}":                 "One possession merge and every row it moved",
 	"POST /possessions/possession-merges/{id}/undo":           "Undo a possession merge",
-	"POST /possessions/wearables/check-links":                 "Both readers check one owner's wearables' photo links, unlinking what both doubt",
+	"POST /possessions/wearables/check-links":                 "Both readers check one owner's wearables' photo links, unlinking what both see is another piece",
 	"POST /possessions/wearables/check-duplicates":            "Both readers look for one owner's wearables recorded twice, merging what both see as one",
 	"POST /possessions/outfits/consolidate":                   "Both readers look for one owner's outfits recorded twice, combining what both see as one",
 	"POST /possessions/outfit-pieces/rematch":                 "Match one owner's stuck outfit pieces by picture with both readers",

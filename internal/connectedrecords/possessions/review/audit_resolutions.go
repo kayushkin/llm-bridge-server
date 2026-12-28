@@ -134,18 +134,21 @@ func markReviewWaiting(transaction *possessions.DatabaseTransaction, sightingID 
 	return err
 }
 
-// AskAuditQuestion adds a decision question from the audit and marks its
-// review waiting.
-func AskAuditQuestion(transaction *possessions.DatabaseTransaction, askedBy, sightingID, question string, choices []Choice, now int64) (string, error) {
+// AskAuditQuestion adds a question from the audit. A decision question marks
+// its review waiting; a detail question, which nothing waits on, does not.
+func AskAuditQuestion(transaction *possessions.DatabaseTransaction, askedBy, sightingID, question string, choices []Choice, purpose string, now int64) (string, error) {
 	if !slices.Contains(possessions.QuestionAskers, askedBy) {
 		return "", fmt.Errorf("%q is not one of %s", askedBy, strings.Join(possessions.QuestionAskers, ", "))
 	}
-	id, err := InsertQuestionAnsweringID(transaction, sightingID, question, choices, "decision", now)
+	id, err := InsertQuestionAnsweringID(transaction, sightingID, question, choices, purpose, now)
 	if err != nil {
 		return "", err
 	}
 	if _, err := transaction.Exec(`UPDATE owner_questions SET asked_by = ? WHERE id = ?`, askedBy, id); err != nil {
 		return "", err
+	}
+	if purpose != "decision" {
+		return id, nil
 	}
 	return id, markReviewWaiting(transaction, sightingID)
 }

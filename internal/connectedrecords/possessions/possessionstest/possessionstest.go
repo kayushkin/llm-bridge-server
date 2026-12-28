@@ -38,7 +38,13 @@ func NewTestRoot(t *testing.T, references possessions.ReferenceChecker) (*posses
 	if err != nil {
 		t.Fatal(err)
 	}
-	database := postgrestest.NewDatabase(t, module)
+	return NewRootOver(t, postgrestest.NewDatabase(t, module), module, references)
+}
+
+// NewRootOver is a store over a test database holding module, which a test
+// of a migration cuts at the version before it.
+func NewRootOver(t *testing.T, database *postgrestest.Database, module postgresstorage.Module, references possessions.ReferenceChecker) (*possessions.Store, *MemoryOriginals) {
+	t.Helper()
 	originals := NewMemoryOriginals()
 	root, err := possessions.New(func(ctx context.Context, settings map[string]string) (*sql.DB, error) {
 		return postgresstorage.OpenWithSessionSettings(ctx, database.URL(), module, settings)
@@ -277,11 +283,16 @@ func (photos DatedPhotos) TakenAt(ctx context.Context, photoID string) (int64, e
 // OpenAuditStore is a store narrowed to TestOwner that knows forty photos.
 func OpenAuditStore(t *testing.T) *possessions.Store {
 	t.Helper()
+	return NewTestStore(t, FortyPhotos())
+}
+
+// FortyPhotos knows photo_000001 to photo_000040 and nothing else.
+func FortyPhotos() FakeReferences {
 	known := map[string]bool{}
 	for number := 1; number <= 40; number++ {
 		known[fmt.Sprintf("photo_%06d", number)] = true
 	}
-	return NewTestStore(t, FakeReferences{Known: known})
+	return FakeReferences{Known: known}
 }
 
 // ClusterAnswers clusters, in a duplicate check, the labels of the given

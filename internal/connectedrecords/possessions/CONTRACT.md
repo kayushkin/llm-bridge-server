@@ -160,7 +160,7 @@ computer also carries `installed_part_ids`; a vehicle `odometer_readings`.
 | `POST` | `/outfits/{id}/combine` | `{into, actor, reason}`: folds this outfit into `into`: the kept one takes the union of pieces, every wearing, every outfit reading, the tags it lacked, and favorite when this one was; this one is deleted with `merged_into_id` set. Answers the `outfit_merge` |
 | `GET` | `/outfit-merges`, `/outfit-merges/{id}` | `?outfit_id=` (either side). `moved`: `pieces_added`, `wearings_added`, `reviews_repointed`, `favorite_set`, `tags_added` |
 | `POST` | `/outfit-merges/{id}/undo` | `{actor}`: the duplicate outfit comes back, and the kept one loses exactly what the merge gave it. A later merge of either outfit, or a later possession merge that moved a piece of either, is a **409** |
-| `POST` | `/wearables/check-links` | `{actor}`: the link check, below. Answers an audit run |
+| `POST` | `/wearables/check-links` | `{actor, possession_ids?}`: the link check, below. Answers an audit run |
 | `POST` | `/wearables/check-duplicates` | `{actor}`: the duplicate check, below. Answers an audit run |
 | `POST` | `/outfits/consolidate` | `{actor}`: outfit consolidation, below. Answers an audit run |
 | `GET` | `/wearable-groups` | every wearable group with a live member or a row: `{id, group, closed, expected_low, expected_high, members, owned, unconfirmed, other, changed_by, changed_at}`; `owned` counts owned and lent out, `other` sold, given away, lost and discarded; `id` is null for a group never set |
@@ -361,15 +361,22 @@ A pass that stops on an error after acting answers the error with
 **Link check** (`POST /wearables/check-links`). For each live wearable with
 two or more photos, both readers see its cover crop and each other linked
 crop (photo-store's thumbnail cut by the stored box), at most 19 a call, and
-say per crop whether it is the same physical piece, naming other recorded
-pieces of its group it could be. Both yes: `confirmed`. Both no:
+answer per crop `same_piece`, `different_piece` or `cannot_tell`.
+`different_piece` needs something in plain view that differs, and names other
+recorded pieces of its group it could be; a crop too dark, small, blurred or
+cut off is `cannot_tell`, which speaks neither way. Both different:
 `unlinked` — the photo link, the sighting (back to `proposed`) and the
 piece's place in that reading's outfit (unless another photo of the outfit
 shows it) are undone, and a decision question asks: a piece not recorded
-yet, one of the pieces the readers named, or not mine. One no: `asked` — the
-link stays and a question offers `keep_link`, or a different piece (new,
-named, or not mine) whose resolution carries `unlink_possession_id`. A link
-a person made (no sighting) is left.
+yet, one of the pieces the readers named, this piece after all, or not mine.
+One different: `asked` — the link stays, and a detail question, which nothing
+waits on, offers `keep_link`, or a different piece (new, named, or not mine)
+whose resolution carries `unlink_possession_id`. Neither different: the link
+stays with nothing asked, counted `confirmed` when both say the same piece
+and `cannot_tell` otherwise. A link a person made (no sighting) is left, and
+so is a sighting the check asked about before, unless that question was
+withdrawn. `possession_ids` checks only those pieces' links, so a long check
+can be run in parts; one that is not a live wearable is a **400**.
 
 **Duplicate check** (`POST /wearables/check-duplicates`). Live wearables
 with a cover are grouped by kind and sub-type. Both readers see each group's

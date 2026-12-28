@@ -1578,7 +1578,7 @@ func (reviewer *Reviewer) AnswerQuestion(ctx context.Context, questionID string,
 		if err := store.applyAuditResolution(transaction, question, resolution, answer.AnsweredBy, now); err != nil {
 			return OwnerQuestion{}, err
 		}
-	} else if question.Purpose == "detail" {
+	} else if question.Purpose == "detail" && !question.isAudit() {
 		if err := store.applyDetail(ctx, transaction, question.SightingID, resolution, answer.AnsweredBy); err != nil {
 			return OwnerQuestion{}, err
 		}

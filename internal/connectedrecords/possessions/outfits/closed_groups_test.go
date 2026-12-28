@@ -274,10 +274,10 @@ func TestTheDuplicateAndLinkChecksKeepAClosedGroupClosed(t *testing.T) {
 	}
 
 	scripted.Respond = linkAnswers(steel, map[string][]map[string]any{
-		"first":  {{"crop": "C1", "same_piece": false, "reason": "other dial", "other_possession_ids": []string{}}},
-		"second": {{"crop": "C1", "same_piece": true, "reason": "same dial", "other_possession_ids": []string{}}},
+		"first":  {{"crop": "C1", "answer": "different_piece", "reason": "other dial", "other_possession_ids": []string{}}},
+		"second": {{"crop": "C1", "answer": "same_piece", "reason": "same dial", "other_possession_ids": []string{}}},
 	})
-	links, err := reviewer.CheckWearableLinks(ctx, "principal_000001")
+	links, err := reviewer.CheckWearableLinks(ctx, "principal_000001", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

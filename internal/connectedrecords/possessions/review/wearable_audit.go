@@ -211,166 +211,257 @@ func KeeperOf(first, second map[string]any) (kept, duplicate map[string]any) {
 // ---------------------------------------------------------------------------
 
 var linkCheckSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["crops"],"properties":{"crops":{"type":"array","items":{
-	"type":"object","additionalProperties":false,"required":["crop","same_piece","reason","other_possession_ids"],"properties":{
+	"type":"object","additionalProperties":false,"required":["crop","answer","reason","other_possession_ids"],"properties":{
 	"crop":{"type":"string","description":"The crop's label: C1, C2…"},
-	"same_piece":{"type":"boolean","description":"true when the crop shows the same physical piece as the reference"},
-	"reason":{"type":"string","description":"A few words: what tells them apart or shows they are one"},
-	"other_possession_ids":{"type":"array","items":{"type":"string"},"description":"When it is not the same piece: ids from the list of other recorded pieces it could be; otherwise empty"}}}}}}`)
+	"answer":{"type":"string","enum":["same_piece","different_piece","cannot_tell"],"description":"same_piece: the crop shows the same physical piece as the reference. different_piece: something in plain view in the crop is not on the reference piece, or the other way round. cannot_tell: too dark, small, blurred or cut off to show either"},
+	"reason":{"type":"string","description":"A few words: for different_piece, what is seen that differs; for same_piece, what shows they are one; for cannot_tell, what is hidden"},
+	"other_possession_ids":{"type":"array","items":{"type":"string"},"description":"For different_piece: ids from the list of other recorded pieces it could be; otherwise empty"}}}}}}`)
 
 // crops per call besides the reference picture
 const linkCheckCropsPerCall = 19
 
+// What a reader can answer about one linked crop. Only different_piece
+// speaks against the link: a crop that shows too little proves nothing.
+const (
+	linkSamePiece      = "same_piece"
+	linkDifferentPiece = "different_piece"
+	linkCannotTell     = "cannot_tell"
+)
+
 type linkVerdict struct {
-	SamePiece bool     `json:"same_piece"`
-	Reason    string   `json:"reason"`
-	Others    []string `json:"other_possession_ids"`
+	Answer string   `json:"answer"`
+	Reason string   `json:"reason"`
+	Others []string `json:"other_possession_ids"`
 }
 
 // CheckWearableLinks asks both readers, for each live wearable with two or
 // more photos, whether each linked photo shows the same physical piece as
-// its cover. Both say no: the link is undone (photo, sighting, the piece's
-// place in that reading's outfit) and a decision question asks what the
-// sighting is. One says no: a decision question asks whether the link is
-// right, keeping it until answered. A link a person made (no sighting) and
-// a sighting already asked about are left alone.
-func (reviewer *Reviewer) CheckWearableLinks(ctx context.Context, actor string) (AuditRun, error) {
+// its cover. Both see a different piece: the link is undone (photo,
+// sighting, the piece's place in that reading's outfit) and a decision
+// question asks what the sighting is. One does: the link stays, and an
+// optional question asks whether it is right. A reader that cannot tell
+// speaks neither way, so a link neither doubts stays with nothing asked. A
+// link a person made (no sighting) and a sighting the check already asked
+// about are left alone. possessionIDs narrows the check to those pieces, so
+// a long check can be run in parts; none means every one.
+func (reviewer *Reviewer) CheckWearableLinks(ctx context.Context, actor string, possessionIDs []string) (AuditRun, error) {
 	store := reviewer.Store
 	run := NewAuditRun()
 	if actor == "" {
 		return run, fmt.Errorf("%w: actor is required", possessions.ErrInvalid)
 	}
-	wearables, err := store.LiveWearables()
+	wearables, err := store.linkedWearables()
 	if err != nil {
 		return run, err
 	}
-	groups := map[string][]map[string]any{}
-	for _, possession := range wearables {
-		groups[possessions.PossessionGroup(possession)] = append(groups[possessions.PossessionGroup(possession)], possession)
+	groups := map[string][]linkedWearable{}
+	liveIDs := []string{}
+	for _, wearable := range wearables {
+		groups[wearable.group] = append(groups[wearable.group], wearable)
+		liveIDs = append(liveIDs, wearable.id)
+	}
+	for _, id := range possessionIDs {
+		if !slices.Contains(liveIDs, id) {
+			return run, fmt.Errorf("%w: %s is not a live wearable", possessions.ErrInvalid, id)
+		}
 	}
 	cache := NewPictureCache(reviewer.Photos)
-	for _, possession := range wearables {
+	for _, wearable := range wearables {
+		if len(possessionIDs) > 0 && !slices.Contains(possessionIDs, wearable.id) {
+			continue
+		}
 		if ctx.Err() != nil {
 			return run, ctx.Err()
 		}
-		possessionID := possession["id"].(string)
-		links := possession["photos"].([]possessions.PhotoLink)
-		if len(links) < 2 {
-			run.Counts["one_photo_or_none"]++
-			continue
-		}
-		var cover possessions.PhotoLink
-		toCheck := []possessions.PhotoLink{}
-		for _, link := range links {
-			switch {
-			case link.IsCover:
-				cover = link
-			case link.SightingID == nil:
-				run.Leave(possessionID+" "+link.PhotoID, "a person linked it")
-			default:
-				var asked int
-				if err := store.DB.QueryRow(`SELECT COUNT(*) FROM owner_questions WHERE sighting_id = ? AND strpos(choices, '"keep_link"') > 0`, *link.SightingID).Scan(&asked); err != nil {
-					return run, err
-				}
-				if asked > 0 {
-					run.Leave(*link.SightingID, "already asked about")
-					continue
-				}
-				toCheck = append(toCheck, link)
-			}
-		}
-		if len(toCheck) == 0 {
-			continue
-		}
-		reference, err := cache.linkCrop(ctx, cover)
-		if err != nil {
-			run.Fail(possessionID, fmt.Errorf("cut its cover %s: %w", cover.PhotoID, err))
-			continue
-		}
-		others := []string{}
-		for _, other := range groups[possessions.PossessionGroup(possession)] {
-			if other["id"] != possessionID && len(others) < 40 {
-				others = append(others, "- "+DescribeWearable(other))
-			}
-		}
-		for start := 0; start < len(toCheck); start += linkCheckCropsPerCall {
-			batch := toCheck[start:min(start+linkCheckCropsPerCall, len(toCheck))]
-			images := []msg.OneShotImage{JPEGImage(reference)}
-			labels := map[string]possessions.PhotoLink{}
-			listing := []string{}
-			for _, link := range batch {
-				crop, err := cache.linkCrop(ctx, link)
-				if err != nil {
-					run.Fail(*link.SightingID, fmt.Errorf("cut %s: %w", link.PhotoID, err))
-					continue
-				}
-				images = append(images, JPEGImage(crop))
-				label := fmt.Sprintf("C%d", len(images)-1)
-				labels[label] = link
-				listing = append(listing, fmt.Sprintf("%s is picture %d", label, len(images)))
-			}
-			if len(labels) == 0 {
-				continue
-			}
-			prompt := fmt.Sprintf(`Picture 1 is the reference: %s
-
-The other pictures are crops from other photos that the inventory says show this same piece: %s.
-
-For each crop, say whether it shows this same physical piece. When it does not, put in other_possession_ids any of these other recorded pieces of the same kind it could be (or leave it empty):
-%s`, DescribeWearable(possession), strings.Join(listing, ", "), strings.Join(others, "\n"))
-			answers, err := reviewer.AskBothReaders(ctx, AuditSystemPrompt, prompt, linkCheckSchema, images, 8000)
-			if err != nil {
-				run.Fail(possessionID, err)
-				continue
-			}
-			verdicts := [2]map[string]linkVerdict{{}, {}}
-			for side, answer := range answers {
-				run.CostUSD += answer.CostUSD
-				var parsed struct {
-					Crops []struct {
-						Crop string `json:"crop"`
-						linkVerdict
-					} `json:"crops"`
-				}
-				if err := json.Unmarshal(answer.Parsed, &parsed); err != nil {
-					run.Fail(possessionID, fmt.Errorf("%s's link check is not one: %w", answer.Model, err))
-					continue
-				}
-				for _, crop := range parsed.Crops {
-					verdicts[side][strings.TrimSpace(crop.Crop)] = crop.linkVerdict
-				}
-			}
-			models := [2]string{answers[0].Model, answers[1].Model}
-			for label, link := range labels {
-				run.Looked++
-				first, answeredFirst := verdicts[0][label]
-				second, answeredSecond := verdicts[1][label]
-				if !answeredFirst || !answeredSecond {
-					run.Fail(*link.SightingID, fmt.Errorf("a reader did not answer for %s (%s)", label, link.PhotoID))
-					continue
-				}
-				if first.SamePiece && second.SamePiece {
-					run.Counts["confirmed"]++
-					continue
-				}
-				closed, err := possessions.GroupClosed(store.DB, possessions.PossessionGroup(possession))
-				if err != nil {
-					return run, err
-				}
-				action, err := store.settleLinkCheck(ctx, possession, *link.SightingID, models, [2]linkVerdict{first, second}, closed, actor)
-				if err != nil {
-					run.Fail(*link.SightingID, err)
-					continue
-				}
-				run.Counts[action.Action]++
-				run.Actions = append(run.Actions, action)
-			}
+		if err := reviewer.checkLinksOf(ctx, cache, wearable, groups[wearable.group], actor, &run); err != nil {
+			return run, err
 		}
 	}
 	return run, nil
 }
 
-// settleLinkCheck acts on a link at least one reader says is wrong. In a
-// closed group the question offers every other owned member and never a
+// linkedWearable is a live wearable with what the link check reads of it.
+type linkedWearable struct {
+	id     string
+	group  string
+	record map[string]any
+	photos []possessions.PhotoLink
+}
+
+func (s *Store) linkedWearables() ([]linkedWearable, error) {
+	records, err := s.LiveWearables()
+	if err != nil {
+		return nil, err
+	}
+	wearables := make([]linkedWearable, 0, len(records))
+	for _, record := range records {
+		id, hasID := record["id"].(string)
+		photos, hasPhotos := record["photos"].([]possessions.PhotoLink)
+		if !hasID || !hasPhotos {
+			return nil, fmt.Errorf("a wearable's record holds no id or no photo list: %v", record["id"])
+		}
+		wearables = append(wearables, linkedWearable{id: id, group: possessions.PossessionGroup(record), record: record, photos: photos})
+	}
+	return wearables, nil
+}
+
+// checkLinksOf checks one wearable's linked photos against its cover.
+func (reviewer *Reviewer) checkLinksOf(ctx context.Context, cache *PictureCache, wearable linkedWearable, group []linkedWearable, actor string, run *AuditRun) error {
+	cover, toCheck, err := reviewer.Store.linksToCheck(wearable, run)
+	if err != nil || len(toCheck) == 0 {
+		return err
+	}
+	reference, err := cache.linkCrop(ctx, cover)
+	if err != nil {
+		run.Fail(wearable.id, fmt.Errorf("cut its cover %s: %w", cover.PhotoID, err))
+		return nil
+	}
+	others := []string{}
+	for _, other := range group {
+		if other.id != wearable.id && len(others) < 40 {
+			others = append(others, "- "+DescribeWearable(other.record))
+		}
+	}
+	for start := 0; start < len(toCheck); start += linkCheckCropsPerCall {
+		batch := toCheck[start:min(start+linkCheckCropsPerCall, len(toCheck))]
+		reading := reviewer.readLinks(ctx, cache, wearable, reference, others, batch, run)
+		for label, link := range reading.links {
+			if err := reviewer.Store.settleLink(ctx, wearable, label, link, reading, actor, run); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// linksToCheck answers a wearable's cover and the links the check may judge.
+func (s *Store) linksToCheck(wearable linkedWearable, run *AuditRun) (cover possessions.PhotoLink, toCheck []possessions.PhotoLink, err error) {
+	if len(wearable.photos) < 2 {
+		run.Counts["one_photo_or_none"]++
+		return cover, nil, nil
+	}
+	for _, link := range wearable.photos {
+		if link.IsCover {
+			cover = link
+			continue
+		}
+		if link.SightingID == nil {
+			run.Leave(wearable.id+" "+link.PhotoID, "a person linked it")
+			continue
+		}
+		var asked int
+		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM owner_questions WHERE sighting_id = ? AND asked_by = 'link_check' AND strpos(resolution, '"action":"withdrawn"') = 0`, *link.SightingID).Scan(&asked); err != nil {
+			return cover, nil, err
+		}
+		if asked > 0 {
+			run.Leave(*link.SightingID, "already asked about")
+			continue
+		}
+		toCheck = append(toCheck, link)
+	}
+	return cover, toCheck, nil
+}
+
+// linkReading is what both readers said about one call's crops, by label.
+type linkReading struct {
+	links    map[string]possessions.PhotoLink
+	models   [2]string
+	verdicts [2]map[string]linkVerdict
+}
+
+// readLinks shows both readers the reference and one batch of linked crops.
+// A call that failed answers no links, with the failure on the run.
+func (reviewer *Reviewer) readLinks(ctx context.Context, cache *PictureCache, wearable linkedWearable, reference []byte, others []string, batch []possessions.PhotoLink, run *AuditRun) linkReading {
+	images := []msg.OneShotImage{JPEGImage(reference)}
+	links := map[string]possessions.PhotoLink{}
+	listing := []string{}
+	for _, link := range batch {
+		crop, err := cache.linkCrop(ctx, link)
+		if err != nil {
+			run.Fail(*link.SightingID, fmt.Errorf("cut %s: %w", link.PhotoID, err))
+			continue
+		}
+		images = append(images, JPEGImage(crop))
+		label := fmt.Sprintf("C%d", len(images)-1)
+		links[label] = link
+		listing = append(listing, fmt.Sprintf("%s is picture %d", label, len(images)))
+	}
+	if len(links) == 0 {
+		return linkReading{}
+	}
+	prompt := fmt.Sprintf(`Picture 1 is the reference: %s
+
+The other pictures are crops from other photos that the inventory says show this same piece: %s.
+
+For each crop, answer same_piece, different_piece or cannot_tell. The inventory linked these from the whole photo, which shows more than the crop, so a crop that does not prove the link is no reason to undo it. Answer different_piece only when something in plain view in the crop is not on the reference piece, or the other way round, and name it. When the crop is too dark, small, blurred or cut off, or shows a side the reference does not, answer cannot_tell.
+
+For a different_piece, put in other_possession_ids any of these other recorded pieces of the same kind it could be (or leave it empty):
+%s`, DescribeWearable(wearable.record), strings.Join(listing, ", "), strings.Join(others, "\n"))
+	answers, err := reviewer.AskBothReaders(ctx, AuditSystemPrompt, prompt, linkCheckSchema, images, 8000)
+	if err != nil {
+		run.Fail(wearable.id, err)
+		return linkReading{}
+	}
+	reading := linkReading{links: links, models: [2]string{answers[0].Model, answers[1].Model}, verdicts: [2]map[string]linkVerdict{{}, {}}}
+	for side, answer := range answers {
+		run.CostUSD += answer.CostUSD
+		var parsed struct {
+			Crops []struct {
+				Crop string `json:"crop"`
+				linkVerdict
+			} `json:"crops"`
+		}
+		if err := json.Unmarshal(answer.Parsed, &parsed); err != nil {
+			run.Fail(wearable.id, fmt.Errorf("%s's link check is not one: %w", answer.Model, err))
+			continue
+		}
+		for _, crop := range parsed.Crops {
+			reading.verdicts[side][strings.TrimSpace(crop.Crop)] = crop.linkVerdict
+		}
+	}
+	return reading
+}
+
+// settleLink counts a link neither reader speaks against, and acts on one
+// that either does.
+func (s *Store) settleLink(ctx context.Context, wearable linkedWearable, label string, link possessions.PhotoLink, reading linkReading, actor string, run *AuditRun) error {
+	run.Looked++
+	verdicts := [2]linkVerdict{reading.verdicts[0][label], reading.verdicts[1][label]}
+	against := 0
+	for side, verdict := range verdicts {
+		switch verdict.Answer {
+		case linkDifferentPiece:
+			against++
+		case linkSamePiece, linkCannotTell:
+		default:
+			run.Fail(*link.SightingID, fmt.Errorf("%s did not answer for %s (%s): %q", reading.models[side], label, link.PhotoID, verdict.Answer))
+			return nil
+		}
+	}
+	if against == 0 {
+		if verdicts[0].Answer == linkSamePiece && verdicts[1].Answer == linkSamePiece {
+			run.Counts["confirmed"]++
+		} else {
+			run.Counts["cannot_tell"]++
+		}
+		return nil
+	}
+	closed, err := possessions.GroupClosed(s.DB, wearable.group)
+	if err != nil {
+		return err
+	}
+	action, err := s.settleLinkCheck(ctx, wearable.record, *link.SightingID, reading.models, verdicts, closed, actor)
+	if err != nil {
+		run.Fail(*link.SightingID, err)
+		return nil
+	}
+	run.Counts[action.Action]++
+	run.Actions = append(run.Actions, action)
+	return nil
+}
+
+// settleLinkCheck acts on a link at least one reader says shows a different
+// piece. In a closed group the question offers every other owned member and never a
 // new piece.
 func (s *Store) settleLinkCheck(ctx context.Context, possession map[string]any, sightingID string, models [2]string, verdicts [2]linkVerdict, closed bool, actor string) (AuditAction, error) {
 	possessionID := possession["id"].(string)
@@ -391,7 +482,7 @@ func (s *Store) settleLinkCheck(ctx context.Context, possession map[string]any, 
 	}
 	suggested := []string{}
 	for _, verdict := range verdicts {
-		if verdict.SamePiece {
+		if verdict.Answer != linkDifferentPiece {
 			continue
 		}
 		for _, other := range verdict.Others {
@@ -436,16 +527,14 @@ func (s *Store) settleLinkCheck(ctx context.Context, possession map[string]any, 
 	}
 	now := s.UnixNow()
 	said := func(side int) string {
-		verdict := "no"
-		if verdicts[side].SamePiece {
-			verdict = "yes"
-		}
-		return fmt.Sprintf("%s says %s (%s)", models[side], verdict, verdicts[side].Reason)
+		verdict := map[string]string{linkSamePiece: "says it is", linkDifferentPiece: "says it is not", linkCannotTell: "cannot tell"}[verdicts[side].Answer]
+		return fmt.Sprintf("%s %s (%s)", models[side], verdict, verdicts[side].Reason)
 	}
 	action := AuditAction{Records: []string{possessionID, sightingID}, Reason: said(0) + "; " + said(1)}
 	var question string
 	var choices []Choice
-	if !verdicts[0].SamePiece && !verdicts[1].SamePiece {
+	purpose := "decision"
+	if verdicts[0].Answer == linkDifferentPiece && verdicts[1].Answer == linkDifferentPiece {
 		if err := s.unlinkSighting(transaction, sighting, possessionID, actor, now); err != nil {
 			return AuditAction{}, err
 		}
@@ -459,8 +548,10 @@ func (s *Store) settleLinkCheck(ctx context.Context, possession map[string]any, 
 		for _, other := range suggested {
 			choices = append(choices, Choice{Label: fmt.Sprintf("It is %s (%s)", other, names[other]), Resolution: Resolution{Action: "same_as", PossessionID: other}})
 		}
-		choices = append(choices, RejectChoice)
+		choices = append(choices, Choice{Label: fmt.Sprintf("It is %s after all", name), Resolution: Resolution{Action: "same_as", PossessionID: possessionID}}, RejectChoice)
 	} else {
+		// The link stays and nothing waits on the answer.
+		purpose = "detail"
 		action.Action = "asked"
 		question = fmt.Sprintf("Is the %s in this photo %s (%s)? %s.", sighting.Label, name, possessionID, action.Reason)
 		accept := fresh
@@ -473,7 +564,7 @@ func (s *Store) settleLinkCheck(ctx context.Context, possession map[string]any, 
 		}
 		choices = append(choices, Choice{Label: RejectChoice.Label, Resolution: Resolution{Action: "reject", UnlinkPossessionID: possessionID}})
 	}
-	if action.QuestionID, err = AskAuditQuestion(transaction, "link_check", sightingID, question, choices, now); err != nil {
+	if action.QuestionID, err = AskAuditQuestion(transaction, "link_check", sightingID, question, choices, purpose, now); err != nil {
 		return AuditAction{}, err
 	}
 	return action, transaction.Commit()
@@ -857,7 +948,7 @@ func (s *Store) askAboutDuplicate(ctx context.Context, firstID, secondID string,
 		{Label: fmt.Sprintf("The same piece: keep %s (%s)", keptID, kept["name"]), Resolution: Resolution{Action: "merge_possessions", PossessionID: duplicateID, IntoPossessionID: keptID}},
 		{Label: "Different pieces", Resolution: Resolution{Action: "keep_apart", PossessionID: duplicateID, IntoPossessionID: keptID}},
 	}
-	questionID, err := AskAuditQuestion(transaction, "duplicate_check", sightingID, question, choices, s.UnixNow())
+	questionID, err := AskAuditQuestion(transaction, "duplicate_check", sightingID, question, choices, "decision", s.UnixNow())
 	if err != nil {
 		return AuditAction{}, err
 	}
