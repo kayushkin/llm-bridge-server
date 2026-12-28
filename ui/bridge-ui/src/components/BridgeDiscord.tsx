@@ -10,6 +10,8 @@ import {
 } from '../discordLog'
 import { discordNamesOf, type DiscordNames } from '../messageBody'
 import { reactionsOfLoggedMessage } from '../messageReactions'
+import { useThisPageAddress } from '../useThisPageAddress'
+import { AddressedButton } from './AddressedButton'
 import { MessageContent, ReactionChips } from './messages/MessageContent'
 import styles from './BridgeDiscord.module.css'
 import { useDailyNitroCheck } from './messages/useEmojiCatalog'
@@ -56,6 +58,7 @@ function DiscordPage({ multichatBasePath }: { multichatBasePath: string }) {
   }, [read])
   useEffect(() => { void loadStatus() }, [loadStatus])
 
+  const pageAddress = useThisPageAddress()
   const pickTab = (next: DiscordTab) => {
     const params = new URLSearchParams(searchParams)
     if (next === 'messages') params.delete('tab')
@@ -76,10 +79,10 @@ function DiscordPage({ multichatBasePath }: { multichatBasePath: string }) {
       </header>
       <nav className={styles.tabs}>
         {DISCORD_TABS.map(t => (
-          <button key={t.key} type="button" className={`${styles.tab} ${t.key === tab ? styles.tabActive : ''}`} onClick={() => pickTab(t.key)}>
+          <AddressedButton key={t.key} href={pageAddress({ tab: t.key === 'messages' ? null : t.key })} className={`${styles.tab} ${t.key === tab ? styles.tabActive : ''}`} onPress={() => pickTab(t.key)}>
             {t.label}
             {t.key === 'status' && (statusError || problems.length > 0) && <span className={styles.tabWarning} title="The bridge needs attention">!</span>}
-          </button>
+          </AddressedButton>
         ))}
       </nav>
       {tab === 'status'

@@ -19,11 +19,13 @@ import type { Item as NoteboardItem } from '@kayushkin/noteboard-types'
 import type { MailMessage } from '../types-mailstack'
 import { formatAgeCompact } from '../utils'
 import { entityTarget, isLocalPathRef } from '../entityLinks'
+import { AddressedButton } from './AddressedButton'
 import { CardBudgetBadge, CardTimelinePanel, hasClockData } from './CardTime'
 import { readAgentPrompt, stripAgentPrompt, writeAgentPrompt, suggestAgentPrompt } from '../agentPrompt'
 import { dispatchAgentOnCard } from '../agentDispatch'
 import { useBridgeInstances } from '../useBridgeInstances'
 import { useBridgeMachines } from '../useBridgeMachines'
+import { useThisPageAddress } from '../useThisPageAddress'
 import { fetchSessionRunsOn, useSessionRunsOn } from '../sessionRunsOn'
 import { dispatchInstanceChoices, machineLabel } from '../grantResources'
 import { useInstancesListedForPrincipals } from '../useResourceCatalogs'
@@ -54,6 +56,8 @@ type SessionLinkRef = {
   dispatchedAt: string
 }
 type OpenChatFn = (link: SessionLinkRef) => void
+/** The chat's address for a card's session, or null when the host has no chat. */
+type ChatAddressFn = (sessionID: string) => string | null
 
 // latestSessionLink returns the most recently attached session, which is the one
 // that describes what is happening to the card now.
@@ -244,9 +248,12 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
   } = useBridgeConfig()
   // Who a dispatched session is started as: the Settings page's default.
   const navigate = useNavigate()
-  const openSessionLink = (link: SessionLinkRef) => {
-    navigate(kanbanSessionHref(routes.chat, server, link.ref))
+  const chatAddressOf = (sessionID: string) => kanbanSessionHref(routes.chat, server, sessionID)
+  const openSession = (sessionID: string) => {
+    const address = chatAddressOf(sessionID)
+    if (address) navigate(address)
   }
+  const openSessionLink = (link: SessionLinkRef) => openSession(link.ref)
 
   // A screenful a column. The largest board here holds 6,466 cards and answered
   // 12 MB per read before this cap; the rest arrive when asked for.
@@ -307,8 +314,8 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
   // message id because mailstack requires it on every read — a message id alone
   // is not addressable there.
   const openEmailInMail = (accountID: string, messageID: string) => {
-    if (!mailPagePath) return
-    navigate(`${mailPagePath}?account=${encodeURIComponent(accountID)}&message=${encodeURIComponent(messageID)}`)
+    const address = mailMessageAddress(mailPagePath, accountID, messageID)
+    if (address) navigate(address)
   }
 
   const drawerCard: CardView | null = useMemo(() => {
@@ -551,6 +558,7 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
                   onMoveCard={(cardID, columnID) => k.moveCard(cardID, columnID)}
                   onOpenCard={(cardID) => setDrawerCardID(cardID)}
                   onOpenChat={openSessionLink}
+                  chatAddressOf={chatAddressOf}
                   onStopCard={async (cardID) => {
                     // Parking work nobody is doing yet is cheap and reversible, so
                     // it just happens. Interrupting an agent mid-turn is not the
@@ -649,7 +657,7 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
                         instance: { id: instance.id, harness_type: instance.harness_type },
                         bundleID,
                       })
-                      navigate(kanbanSessionHref(routes.chat, server, sessionID))
+                      openSession(sessionID)
                       return true
                     } catch (e) {
                       // No toast surface on this page, and a dispatch that
@@ -726,6 +734,7 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
           onAssign={(principalID) => k.assign(drawerCard.placement.card_id, principalID)}
           onUnassign={(principalID) => k.unassign(drawerCard.placement.card_id, principalID)}
           onOpenChat={openSessionLink}
+          chatAddressOf={chatAddressOf}
           onOpenInMail={openEmailInMail}
           mailBasePath={mailBasePath}
           fetchFn={fetchFn}
@@ -736,6 +745,11 @@ function KanbanBoardOnServer({ server, servers, boardsByServer, onPickBoardOnSer
 }
 
 // ============================ Sub-components ============================
+
+/** One message on the host's mail page, or null when it names none. */
+export function mailMessageAddress(mailPagePath: string, accountID: string, messageID: string): string | null {
+  return mailPagePath ? `${mailPagePath}?account=${encodeURIComponent(accountID)}&message=${encodeURIComponent(messageID)}` : null
+}
 
 /**
  * Filter and sort controls for the card axes a board actually uses.
@@ -932,6 +946,7 @@ function ColumnPane({
   onMoveCard,
   onOpenCard,
   onOpenChat,
+  chatAddressOf,
   onStopCard,
   onPlayCard,
   onRunAgent,
@@ -951,6 +966,7 @@ function ColumnPane({
   onMoveCard: (cardID: string, columnID: string) => Promise<boolean>
   onOpenCard: (cardID: string) => void
   onOpenChat: OpenChatFn
+  chatAddressOf: ChatAddressFn
   onStopCard: (cardID: string) => Promise<boolean>
   onPlayCard: (cardID: string) => Promise<boolean>
   onRunAgent: (card: CardView) => Promise<boolean>
@@ -1013,6 +1029,7 @@ function ColumnPane({
               onMove={onMoveCard}
               onOpen={() => onOpenCard(c.placement.card_id)}
               onOpenChat={onOpenChat}
+              chatAddressOf={chatAddressOf}
               onStop={onStopCard}
               onPlay={onPlayCard}
               onRunAgent={onRunAgent}
@@ -1210,6 +1227,7 @@ function CardTile({
   onMove,
   onOpen,
   onOpenChat,
+  chatAddressOf,
   onStop,
   onPlay,
   onRunAgent,
@@ -1222,6 +1240,7 @@ function CardTile({
   onMove: (cardID: string, columnID: string) => Promise<boolean>
   onOpen: () => void
   onOpenChat: OpenChatFn
+  chatAddressOf: ChatAddressFn
   onStop: (cardID: string) => Promise<boolean>
   onPlay: (cardID: string) => Promise<boolean>
   onRunAgent: (card: CardView) => Promise<boolean>
@@ -1229,6 +1248,7 @@ function CardTile({
   // Guards the button between click and session id, so an impatient second
   // click cannot start a second agent on the same card.
   const [running, setRunning] = useState(false)
+  const pageAddress = useThisPageAddress()
   const item = card.item
   if (!item) {
     return (
@@ -1247,7 +1267,10 @@ function CardTile({
   const ceiling = typeof item.auto_hold_at_usd === 'number' ? item.auto_hold_at_usd : null
   return (
     <div className={`bk-card${held ? ' bk-card-held' : ''}`} onClick={onOpen}>
-      <div className="bk-card-title">{item.title}</div>
+      {/* The title is the tile's link, stretched over the tile in styles.css. Its own
+          click stops there, or the tile would open the card a second time. */}
+      <AddressedButton className="bk-card-title bk-card-link" href={pageAddress({ card: card.placement.card_id })}
+        onPress={event => { event.stopPropagation(); onOpen() }}>{item.title}</AddressedButton>
       {ceiling !== null && (
         <div
           className="bk-card-ceiling"
@@ -1316,12 +1339,12 @@ function CardTile({
           }}
         >{running ? '…' : '🤖'}</button>
         {session && (
-          <button
-            type="button"
+          <AddressedButton
+            href={chatAddressOf(session.ref)}
             className="bk-card-chat"
             title={`Open chat session ${session.ref}`}
-            onClick={e => { e.stopPropagation(); onOpenChat(session) }}
-          >chat ↗</button>
+            onPress={e => { e.stopPropagation(); onOpenChat(session) }}
+          >chat ↗</AddressedButton>
         )}
         <select
           value={currentColumn}
@@ -1543,6 +1566,7 @@ function AgentPromptPanel({
   principals,
   onAddLink,
   onOpenChat,
+  chatAddressOf,
   fetchFn,
 }: {
   cardID: string
@@ -1566,6 +1590,7 @@ function AgentPromptPanel({
   principals: PrincipalsDirectory
   onAddLink: (entity_type: string, entity_ref: string, label?: string) => Promise<boolean>
   onOpenChat: OpenChatFn
+  chatAddressOf: ChatAddressFn
   fetchFn: FetchFn
 }) {
   const { basePath } = useBridgeConfig()
@@ -1734,12 +1759,12 @@ function AgentPromptPanel({
           >reset to suggested</button>
         )}
         {existingSession && (
-          <button
-            type="button"
+          <AddressedButton
+            href={chatAddressOf(existingSession.ref)}
             className="bk-agent-prompt-reset"
-            onClick={() => onOpenChat(existingSession)}
+            onPress={() => onOpenChat(existingSession)}
             title={`This card already has session ${existingSession.ref}. Starting another adds a second one.`}
-          >open current session ↗</button>
+          >open current session ↗</AddressedButton>
         )}
       </div>
       {existingSession && (
@@ -1829,6 +1854,7 @@ export interface CardDetailProps {
    *  then have no remove button. */
   onUnassign?: (principalID: string) => Promise<AssignmentOutcome>
   onOpenChat: OpenChatFn
+  chatAddressOf: ChatAddressFn
   onOpenInMail: (accountID: string, messageID: string) => void
   mailBasePath: string
   fetchFn: FetchFn
@@ -1852,6 +1878,7 @@ export function CardDetail({
   onAssign,
   onUnassign,
   onOpenChat,
+  chatAddressOf,
   onOpenInMail,
   mailBasePath,
   fetchFn,
@@ -1935,6 +1962,7 @@ export function CardDetail({
             principals={principals}
             onAddLink={onAddLink}
             onOpenChat={onOpenChat}
+            chatAddressOf={chatAddressOf}
             fetchFn={fetchFn}
           />
         )}
@@ -2065,6 +2093,7 @@ export function CardDetail({
                   key={l.id}
                   link={l}
                   onOpenChat={onOpenChat}
+                  chatAddressOf={chatAddressOf}
                   onDeleteLink={onDeleteLink}
                 />
               ))}
@@ -2159,10 +2188,12 @@ function OpenCardPageLink({ cardID }: { cardID: string }) {
 function EntityLinkRow({
   link,
   onOpenChat,
+  chatAddressOf,
   onDeleteLink,
 }: {
   link: CardLink
   onOpenChat: OpenChatFn
+  chatAddressOf: ChatAddressFn
   onDeleteLink: (linkID: string) => void
 }) {
   const { routes, notesBasePath, issuesBasePath, fetch: fetchFn } = useBridgeConfig()
@@ -2197,12 +2228,12 @@ function EntityLinkRow({
       <span className="bk-link-type">{link.entity_type}</span>
       {isSessionLink ? (
         <>
-          <button
-            type="button"
+          <AddressedButton
+            href={chatAddressOf(link.entity_ref)}
             className="bk-link-ref bk-link-ref-action"
             title={`Open chat session ${link.entity_ref}`}
-            onClick={() => onOpenChat({ ref: link.entity_ref, dispatchedAt: link.created_at })}
-          >{link.entity_ref} ↗</button>
+            onPress={() => onOpenChat({ ref: link.entity_ref, dispatchedAt: link.created_at })}
+          >{link.entity_ref} ↗</AddressedButton>
           <SessionRunsOnLabel sessionID={link.entity_ref} />
         </>
       ) : isNoteLink && routes.notes ? (
@@ -2251,6 +2282,7 @@ function LinkedEmailRow({
   onOpenInMail: (accountID: string, messageID: string) => void
   onDeleteLink: (linkID: string) => Promise<boolean>
 }) {
+  const { mailPagePath } = useBridgeConfig()
   const parsed = parseEmailLocator(link.entity_ref)
   const [expanded, setExpanded] = useState(false)
   const [message, setMessage] = useState<MailMessage | null>(null)
@@ -2291,12 +2323,12 @@ function LinkedEmailRow({
         </button>
         <span className="bk-link-label">{link.label || '(no label)'}</span>
         {canOpen && (
-          <button
-            type="button"
+          <AddressedButton
+            href={mailMessageAddress(mailPagePath, parsed!.accountID, parsed!.messageID)}
             className="bk-link-ref bk-link-ref-action"
             title={`Open in Mail — account ${parsed!.accountID}`}
-            onClick={() => onOpenInMail(parsed!.accountID, parsed!.messageID)}
-          >open ↗</button>
+            onPress={() => onOpenInMail(parsed!.accountID, parsed!.messageID)}
+          >open ↗</AddressedButton>
         )}
         <button className="bk-link-del" onClick={() => onDeleteLink(link.id)} title="Unlink this email">×</button>
       </div>

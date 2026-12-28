@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useBridgeConfig } from '../context'
 import {
   folderLabel,
@@ -15,6 +15,8 @@ import {
 import { useThreeDimensionalModels } from '../useThreeDimensionalModels'
 import { formatAgeCompact } from '../utils'
 import { formatBytes } from '../machineStats'
+import { useThisPageAddress } from '../useThisPageAddress'
+import { AddressedButton } from './AddressedButton'
 import { GlbViewer } from './GlbViewer'
 import styles from './BridgeThreeDimensionalModels.module.css'
 
@@ -47,6 +49,7 @@ export function BridgeThreeDimensionalModels() {
     ?? (pickedSessionId || pickedRepositoryFolder ? undefined : sessions[0])
   const pickedRepository = pickedSession ? undefined : repositories.find(repository => repository.folder === pickedRepositoryFolder)
 
+  const modelsAddress = useModelsAddress()
   const pick = (params: Record<string, string>) => setSearchParams(new URLSearchParams(params), { replace: true })
 
   return (
@@ -95,15 +98,15 @@ export function BridgeThreeDimensionalModels() {
             <ul className={styles.tree}>
               {repositories.map(repository => (
                 <li key={repository.folder}>
-                  <button
-                    type="button"
+                  <AddressedButton
+                    href={modelsAddress({ repository: repository.folder })}
                     className={`${styles.row} ${pickedRepository?.folder === repository.folder ? styles.rowSelected : ''}`}
-                    onClick={() => pick({ repository: repository.folder })}
+                    onPress={() => pick({ repository: repository.folder })}
                     title={repository.folder}
                   >
                     <span className={styles.rowName}>{folderLabel(repository.folder)}</span>
                     <span className={styles.rowFacts}>{repository.models.length} models</span>
-                  </button>
+                  </AddressedButton>
                 </li>
               ))}
             </ul>
@@ -142,6 +145,12 @@ export function BridgeThreeDimensionalModels() {
   )
 }
 
+/** This page on one session's or one repository's models: what `pick` navigates to. */
+function useModelsAddress(): (params: Record<string, string>) => string {
+  const { pathname } = useLocation()
+  return params => `${pathname}?${new URLSearchParams(params)}`
+}
+
 function SessionTreeRow({ session, children, pickedSessionId, onPick }: {
   session: ThreeDimensionalModelSession
   children: ThreeDimensionalModelSession[]
@@ -175,12 +184,13 @@ function SessionTreeRow({ session, children, pickedSessionId, onPick }: {
 }
 
 function SessionRow({ session, selected, onPick }: { session: ThreeDimensionalModelSession; selected: boolean; onPick: (sessionId: string) => void }) {
+  const modelsAddress = useModelsAddress()
   const age = formatAgeCompact(session.updated_at)
   return (
-    <button
-      type="button"
+    <AddressedButton
+      href={modelsAddress({ session: session.session_id })}
       className={`${styles.row} ${selected ? styles.rowSelected : ''}`}
-      onClick={() => onPick(session.session_id)}
+      onPress={() => onPick(session.session_id)}
       title={session.display_name}
     >
       <span className={styles.rowName}>{session.display_name || session.session_id}</span>
@@ -191,7 +201,7 @@ function SessionRow({ session, selected, onPick }: { session: ThreeDimensionalMo
         <span>{session.renders.length} renders</span>
         {age && <span>{age}</span>}
       </span>
-    </button>
+    </AddressedButton>
   )
 }
 
@@ -239,6 +249,7 @@ function ModelsSection({ models, pickedModelPath, onPickModel }: {
 }) {
   const { threeDimensionalModelsBasePath } = useBridgeConfig()
   const picked = models.find(model => model.path === pickedModelPath) ?? models[0]
+  const pageAddress = useThisPageAddress()
   return (
     <div className={styles.models}>
       <div className={styles.viewerColumn}>
@@ -260,10 +271,10 @@ function ModelsSection({ models, pickedModelPath, onPickModel }: {
       <ul className={styles.modelList} aria-label="Models">
         {models.map(model => (
           <li key={model.path}>
-            <button
-              type="button"
+            <AddressedButton
+              href={pageAddress({ model: model.path })}
               className={`${styles.modelRow} ${model.path === picked?.path ? styles.rowSelected : ''}`}
-              onClick={() => onPickModel(model.path)}
+              onPress={() => onPickModel(model.path)}
               title={model.path}
             >
               <span className={styles.rowName}>{shortFileLabel(model.path, model.folder)}</span>
@@ -273,7 +284,7 @@ function ModelsSection({ models, pickedModelPath, onPickModel }: {
                 <span title={model.modified_at}>{shortTime(model.modified_at)}</span>
                 {model.in_git_repository && <span>{model.committed ? 'committed' : 'uncommitted'}</span>}
               </span>
-            </button>
+            </AddressedButton>
           </li>
         ))}
       </ul>

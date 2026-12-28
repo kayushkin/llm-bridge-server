@@ -72,6 +72,20 @@
 }
 .bridge-tab:hover { color: var(--text); }
 .bridge-tab-active { color: var(--accent); border-bottom-color: var(--accent); }
+/* A button that is a link, because what it opens has an address (AddressedButton).
+   These are the browser's own rules for a button that a link does not get, at no
+   specificity, so every class written for a button draws the same on the link. */
+:where(a.bc-addressed-button) {
+  display: inline-block;
+  box-sizing: border-box;
+  font: 400 13.3333px Arial;
+  letter-spacing: normal;
+  text-align: center;
+  text-transform: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-drag: none;
+}
 /* The top bar: the host's brand, the groups, the host's controls — one bar, so a
    host draws no header of its own. The groups scroll when they do not fit; the
    two slots never shrink. */
@@ -278,7 +292,7 @@
    `.bc-orchestrator` is in each selector because the dropdown also carries the inbox's
    own class, whose stylesheet loads later and capped this at the inbox's 24vh. */
 .bc-orchestrator .bc-needs-you-dropdown { max-height: 50vh; padding-top: 8px; border-top: 1px solid var(--border); background: var(--bg); }
-.bc-orchestrator .bc-needs-you-dropdown > button { flex: none; align-self: stretch; padding: 7px 8px; font-size: 0.8rem; }
+.bc-orchestrator .bc-needs-you-dropdown > :is(button, .bc-addressed-button) { flex: none; align-self: stretch; padding: 7px 8px; font-size: 0.8rem; }
 .bc-needs-you-empty { margin: 0; color: var(--text-dim); font-size: 0.85em; }
 .bc-orchestrator-page-link:hover { text-decoration: underline; }
 .bc-orchestrator-panel {
@@ -4826,12 +4840,18 @@
   border-radius: 4px;
   padding: 8px 10px;
   cursor: pointer;
+  position: relative;
   display: flex; flex-direction: column; gap: 6px;
   transition: border-color 0.1s;
 }
 .bk-card:hover { border-color: var(--accent); }
 .bk-card-orphan { opacity: 0.6; font-size: 0.85em; }
 .bk-card-title { font-weight: 500; word-break: break-word; }
+/* The title is the tile's link and covers the tile, so a middle click anywhere on it
+   opens the card in a new tab. What has its own click or its own hover text sits above. */
+.bk-card-link { padding: 0; border: none; background: none; color: inherit; font: inherit; font-weight: 500; text-align: left; }
+.bk-card-link::after { content: ''; position: absolute; inset: 0; }
+.bk-card :is(button, select, [title], a:not(.bk-card-link)) { position: relative; z-index: 1; }
 .bk-card-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .bk-tag {
   font-size: 0.75em;
@@ -8922,5 +8942,5 @@ dialog.bc-image-viewer {
   .bc-mc-paneswitch-btn { padding-inline: 5px; }
 }
 .bc-fork-origin { padding: 2px 14px; }
-.bc-fork-origin button { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: .83em; cursor: pointer; }
-.bc-fork-origin button:hover { text-decoration: underline; color: var(--text); }
+.bc-fork-origin :is(button, .bc-addressed-button) { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: .83em; cursor: pointer; }
+.bc-fork-origin :is(button, .bc-addressed-button):hover { text-decoration: underline; color: var(--text); }

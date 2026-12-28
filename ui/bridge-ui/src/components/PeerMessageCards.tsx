@@ -4,6 +4,7 @@ import { useBridgeConfig } from '../context'
 import { SharedPoll, failureOfResponse, sharedPoll, useSharedPoll, type LoadResult } from '../sharedPoll'
 import type { FetchFn } from '../types'
 import { useBridgeInstances } from '../useBridgeInstances'
+import { AddressedButton } from './AddressedButton'
 import { PEER_CONNECTIONS_PATH, peerRouteErrorText } from '../peers'
 import { connectedServerLabel } from '../serverListings'
 import { fetchServiceSettings } from '../serviceSettings'
@@ -185,10 +186,12 @@ export function useWaitingPeerMessages(): {
 
 /** "Needs you" for messages from connected servers: a card per waiting
  *  message. Draws nothing when none is waiting and nothing failed. */
-export function PeerMessagesNeedingYou({ waiting, error, reload, onSelectSession }: {
+export function PeerMessagesNeedingYou({ waiting, error, reload, sessionAddress, onSelectSession }: {
   waiting: readonly PeerMessage[]
   error: string | null
   reload: () => void
+  /** The chat's address for a session on the server the messages wait on. */
+  sessionAddress: (sessionID: string) => string | null
   onSelectSession: (sessionID: string) => void
 }): JSX.Element | null {
   const nameOf = usePeerConnectionNames()
@@ -202,6 +205,7 @@ export function PeerMessagesNeedingYou({ waiting, error, reload, onSelectSession
           message={message}
           serverName={nameOf(message.connection_id)}
           onDecided={reload}
+          sessionAddress={sessionAddress}
           onSelectSession={onSelectSession}
         />
       ))}
@@ -211,10 +215,11 @@ export function PeerMessagesNeedingYou({ waiting, error, reload, onSelectSession
 
 /** One message from a connected server, with what a person here may do about
  *  it. */
-export function PeerMessageCard({ message, serverName, onDecided, onSelectSession }: {
+export function PeerMessageCard({ message, serverName, onDecided, sessionAddress, onSelectSession }: {
   message: PeerMessage
   serverName: string
   onDecided: () => void
+  sessionAddress?: (sessionID: string) => string | null
   onSelectSession?: (sessionID: string) => void
 }): JSX.Element {
   const decidable = peerMessageNeedsDecision(message)
@@ -269,9 +274,9 @@ export function PeerMessageCard({ message, serverName, onDecided, onSelectSessio
         <p className="pm-session">
           Started{' '}
           {onSelectSession && message.direction === 'incoming' ? (
-            <button type="button" className="bc-ctrl-btn" onClick={() => onSelectSession(message.session_id!)}>
+            <AddressedButton href={sessionAddress?.(message.session_id) ?? null} className="bc-ctrl-btn" onPress={() => onSelectSession(message.session_id!)}>
               {message.session_id}
-            </button>
+            </AddressedButton>
           ) : (
             <code>{message.session_id}</code>
           )}

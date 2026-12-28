@@ -1155,7 +1155,7 @@ console.log('\nCardDetail — assignees render honestly without a directory')
           card: card(assignments, boardID), boardID, entityTypes: [{ type: 'session' }],
           onClose: () => {}, onPatch: noop, onDetach: () => {}, onArchive: () => {}, onDelete: () => {},
           onAddLink: noop, onDeleteLink: noop, onAssign: outcome, onUnassign: outcome,
-          onOpenChat: () => {}, onOpenInMail: () => {}, mailBasePath: '', fetchFn: async () => ({ ok: true }),
+          onOpenChat: () => {}, chatAddressOf: id => `/chat?session=${id}`, onOpenInMail: () => {}, mailBasePath: '', fetchFn: async () => ({ ok: true }),
         }))))
   const two = mount('/api/principals', [
     { card_id: 'c1', principal_id: 'principal_000001', assigned_by: 'me', created_at: TS },
@@ -2159,12 +2159,12 @@ console.log('\nSession header: the context ring and short spend')
   check('the account total stays out of the session share', !weeklyText.includes('43%'), weeklyText)
 
   let openedParent = 0
-  const notice = SubagentNotice({ parentName: 'Port the parser', onOpenParent: () => { openedParent++ } })
+  const notice = SubagentNotice({ parentName: 'Port the parser', parentAddress: '/chat?session=br_parent', onOpenParent: () => { openedParent++ } })
   const noticeText = renderToStaticMarkup(notice).replace(/<[^>]+>/g, ' ')
   check('a sub-agent says who can message it and names that session', noticeText.includes('only from the session that started it') && noticeText.includes('Open Port the parser'), noticeText)
-  notice.props.children[1].props.onClick()
+  notice.props.children[1].props.onPress()
   check('its button opens that session', openedParent === 1, openedParent)
-  check('a sub-agent with no recorded parent offers no button', !renderToStaticMarkup(h(SubagentNotice, { parentName: '' })).includes('<button'))
+  check('a sub-agent with no recorded parent offers no button', !renderToStaticMarkup(h(SubagentNotice, { parentName: '', parentAddress: null })).includes('Open'))
 
   const acuPriced = renderToStaticMarkup(h(SessionUsage, {
     tokens: 0, limit: 0, pct: 0,

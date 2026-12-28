@@ -21,7 +21,10 @@ import { useBridgeConfig } from '../../context'
 import { useBridgeHarnesses } from '../../useBridgeHarnesses'
 import { useBridgeInstances } from '../../useBridgeInstances'
 import { useBridgeMachines } from '../../useBridgeMachines'
+import { chatProjectAddress, chatWorkGraphAddress } from '../../chatAddresses'
+import { AddressedButton } from '../AddressedButton'
 import { EditableName } from './EditableName'
+import { useSessionAddress } from './useSessionAddress'
 import { OrchestratorRow } from './OrchestratorRow'
 import { AwaitingReplySidebarSection } from './AwaitingReplySidebarSection'
 import { useHomeSession } from './useHomeSession'
@@ -278,7 +281,7 @@ export default function Sidebar({
   const { harnessMap, basePath } = useBridgeHarnesses()
   // An empty `orchestratorBasePath` means this host proxies no orchestrator, in which
   // case its row is not rendered at all rather than pointed at a guessed path.
-  const { orchestratorBasePath, gitActivityBasePath } = useBridgeConfig()
+  const { orchestratorBasePath, gitActivityBasePath, routes } = useBridgeConfig()
   // Liveness of the session-list stream. `listLoading` only covers the FIRST fetch, so
   // without this an empty list after a dropped stream reads as "you have no sessions".
   // 'open' is the only state in which updates are flowing — see useConnState.
@@ -1125,16 +1128,16 @@ export default function Sidebar({
             onQuestionMarkerClick={questionMarkerClickOn(groupKey, collapsed, onlyWaiting, () => expandProjectGroup(pg.key))}
           >
             {pg.project && (
-              <button
-                type="button"
+              <AddressedButton
+                href={chatProjectAddress(routes.chat, pg.project.id)}
                 className={styles.projectGroupOpen}
-                onClick={() => onOpenProjects(pg.project?.id ?? null)}
+                onPress={() => onOpenProjects(pg.project?.id ?? null)}
                 {...tooltip(`Open ${pg.label}`)}
                 {...{ [GROUP_HEADER_OWN_CONTROL_ATTRIBUTE]: '' }}
                 aria-label={`Open project ${pg.label}`}
               >
                 ↗
-              </button>
+              </AddressedButton>
             )}
           </SidebarGroupHeader>,
         )
@@ -1230,6 +1233,7 @@ export default function Sidebar({
     collapsedProjectGroups,
     toggleProjectGroupCollapsed,
     onOpenProjects,
+    routes.chat,
     filingProposalBySession,
     projectTreeRows,
     decideSessionFiling,
@@ -1281,10 +1285,12 @@ export default function Sidebar({
                 used to pass nothing, so a one-click new chat was born with no target
                 and the first message landed on whatever the server defaulted to. With
                 nothing recorded, `opts` is undefined and the chat still opens — the
-                click is never blocked, it just has no target to name. */}
-            <button
+                click is never blocked, it just has no target to name. The chat's own
+                address opens on a new chat at the same target. */}
+            <AddressedButton
+              href={routes.chat || null}
               className="bc-new-session-btn"
-              onClick={() => {
+              onPress={() => {
                 newSession(newTarget.opts)
                 onAfterOpenSession()
               }}
@@ -1330,7 +1336,7 @@ export default function Sidebar({
                   )}
                 </span>
               )}
-            </button>
+            </AddressedButton>
             <button
               {...{ [NEW_SESSION_MENU_TOGGLE_ATTRIBUTE]: '' }}
               className="bc-new-session-caret-btn"
@@ -1439,26 +1445,28 @@ export default function Sidebar({
             row rather than rows styled like sessions. Each is drawn only when the host
             proxies its store. */}
         {gitActivityBasePath && (
-          <button
+          <AddressedButton
+            href={chatWorkGraphAddress(routes.chat)}
             className={`bc-sidebar-page-btn ${workGraphOpen ? 'bc-sidebar-page-btn-selected' : ''}`}
-            onClick={onOpenWorkGraph}
+            onPress={onOpenWorkGraph}
             aria-current={workGraphOpen || undefined}
             {...tooltip("Work graph: each repo's commit graph, colored by the agent session that made each commit")}
             aria-label="Work graph"
           >
             ⎇
-          </button>
+          </AddressedButton>
         )}
         {projectStore.enabled && (
-          <button
+          <AddressedButton
+            href={chatProjectAddress(routes.chat, null)}
             className={`bc-sidebar-page-btn ${projectsOpen ? 'bc-sidebar-page-btn-selected' : ''}`}
-            onClick={() => onOpenProjects(null)}
+            onPress={() => onOpenProjects(null)}
             aria-current={projectsOpen || undefined}
             {...tooltip("Projects: what each is for, its open cards, branches, deploys and filed sessions")}
             aria-label="Projects"
           >
             ▦
-          </button>
+          </AddressedButton>
         )}
 
         {filtersOpen && (
@@ -1928,6 +1936,7 @@ const SessionRow = memo(function SessionRow({
   const name = session.displayName || session.sessionId
   const harnessTitle = harnessInfo?.label || session.harness
   const herald = isHeraldSession(session)
+  const address = useSessionAddress()(session.sessionId)
   // Two deliberate exclusions, both of them product decisions rather than oversights:
   //
   //  - ARCHIVED sessions never surface a `?`. Archiving a session is the user saying they
@@ -1997,8 +2006,9 @@ const SessionRow = memo(function SessionRow({
           The status column: the question marker when the session waits on a person,
           otherwise the plain dot. The marker takes the dot's job for those states rather
           than sitting beside one — two indicators for one fact would read as two facts.
-          Outside `bc-session-item-main` because the marker is a button; the dot is not,
-          so a click on it selects the row like a click on the name. */}
+          Outside `bc-session-item-main` because the marker is a button. A click on the dot
+          opens the row like a click on the name, so it carries the same address; the name
+          is the one the keyboard and a screen reader reach. */}
       {awaitingHuman ? (
         <SessionQuestionMarker
           sessionId={session.sessionId}
@@ -2010,7 +2020,12 @@ const SessionRow = memo(function SessionRow({
           onDismiss={onDismissQuestion}
         />
       ) : (
-        <span className="bc-session-status" onClick={() => onSelect(session.sessionId)}>
+        <AddressedButton
+          href={address}
+          className="bc-session-status"
+          tabIndex={-1}
+          onPress={() => onSelect(session.sessionId)}
+        >
           {/* A background session waiting on a human keeps its true state, but drawn
               still and grey: the pulsing amber `?` is what tells the operator a row is
               theirs, and this one is not. Its signals are in the inbox's Background
@@ -2020,9 +2035,9 @@ const SessionRow = memo(function SessionRow({
             {...tooltip(dotTitle)}
             className={backgroundWaiting ? 'bc-status-dot-background-waiting' : undefined}
           />
-        </span>
+        </AddressedButton>
       )}
-      <button className="bc-session-item-main" onClick={() => onSelect(session.sessionId)}>
+      <AddressedButton href={address} className="bc-session-item-main" onPress={() => onSelect(session.sessionId)}>
         {/* Harness mark: mirror bridge-ui SessionList — the server logo image when the
             harness registers one, else its emoji, else a neutral dot. Never the literal
             harness id. */}
@@ -2050,7 +2065,7 @@ const SessionRow = memo(function SessionRow({
             {starter.initials}
           </span>
         )}
-      </button>
+      </AddressedButton>
       {/* The subagent toggle, at the right-hand end of the row where it moves nothing.
           Outside `bc-session-item-main` because buttons do not nest. Its slot is empty
           rather than holding a disabled caret when nothing was spawned — most sessions

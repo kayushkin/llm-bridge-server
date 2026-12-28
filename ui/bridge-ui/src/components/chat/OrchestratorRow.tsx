@@ -14,6 +14,8 @@ import { NeedsYouDropdown } from './SignalsInbox'
 import { useNeedsYou } from './useNeedsYou'
 import { ConnectedServersPeerMessages, useConnectedServerWaitingCounts } from './ConnectedServersPeerMessages'
 import { useOpenConnectedServerSession } from './refChipServer'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 
 // OrchestratorConfig mirrors the configView the orchestrator service returns from
 // GET/PUT /config and POST /config/reset-week.
@@ -62,7 +64,8 @@ export interface OrchestratorRowProps {
 // A click on the row opens the home session; the count and ▸ drop Needs you down
 // under it, with a way to the signals page;
 // the gear opens its settings, fetched from the orchestrator service (proxied at
-// `orchestratorBasePath`). The row carries the conductor's `data-state`, so a host
+// `orchestratorBasePath`). Each has an address for a middle click: the home session,
+// the signals page and the orchestrator's page. The row carries the conductor's `data-state`, so a host
 // theme draws its figure in `.bc-conductor-mascot`. Unreachable, it still renders and
 // says so rather than breaking the sidebar. A host that proxies no orchestrator does
 // not render it.
@@ -97,6 +100,12 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
     [chatsWaiting, peerMessages.waiting],
   )
   const [seenUpTo, setSeenUpTo] = useState<string | null>(readSeenUpTo)
+
+  const sessionAddress = useSessionAddress()
+  // The settings name the home session too, and are read every 30 seconds. `homeSessionId`
+  // is asked for once, so in a tab left open it can name a session since replaced, which
+  // the click asks about again and a link cannot.
+  const newestHomeSessionId = cfg?.home_session_id || homeSessionId
 
   const homeSessionStatus = useSessionStatus(homeSessionId)
   const sessionName = useSessionNames(homeSessionId ? [homeSessionId] : [])
@@ -206,9 +215,10 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
   return (
     <div className={`bc-orchestrator bc-conductor ${enabled ? 'bc-orchestrator-enabled' : ''}`} data-state={state}>
       <div className={`bc-session-item bc-orchestrator-row ${selected ? 'bc-session-item-selected' : ''}`}>
-        <button
+        <AddressedButton
+          href={newestHomeSessionId ? sessionAddress(newestHomeSessionId) : null}
           className="bc-session-item-main bc-conductor-crab"
-          onClick={onOpenHomeSession}
+          onPress={onOpenHomeSession}
           aria-current={selected || undefined}
           title={unreachableBecause ? `Orchestrator unreachable: ${unreachableBecause}` : `Open the orchestrator’s chat — ${statusText}`}
         >
@@ -218,11 +228,12 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
           <span className="bc-session-label bc-orchestrator-label">{label}</span>
           {/* An alert's words are the count beside them, so the row leaves them out. */}
           {state !== 'alert' && <span className="bc-orchestrator-status">{statusText}</span>}
-        </button>
-        <button
-          type="button"
+        </AddressedButton>
+        <AddressedButton
+          href={routes.signals || null}
+          role="button"
           className={`bc-orchestrator-signals ${needsYouCount > 0 ? 'bc-orchestrator-signals-waiting' : ''}`}
-          onClick={toggleSignals}
+          onPress={toggleSignals}
           aria-expanded={signalsOpen}
           title={needsYouWords}
           aria-label={needsYouCount > 0 ? `Signals: ${needsYouWords}` : 'Signals'}
@@ -231,14 +242,15 @@ export function OrchestratorRow({ homeSessionId, homeSessionError, onOpenHomeSes
             {needsYouCount > 0 && <span className="bc-orchestrator-needs-count">{needsYouCount}</span>}
             <span aria-hidden>{signalsOpen ? '▾' : '▸'}</span>
           </span>
-        </button>
-        <button
-          type="button"
+        </AddressedButton>
+        <AddressedButton
+          href={routes.orchestrator || null}
+          role="button"
           className="bc-orchestrator-caret"
-          onClick={() => setExpanded(x => !x)}
+          onPress={() => setExpanded(x => !x)}
           aria-expanded={expanded}
           title="Orchestrator settings"
-        >{expanded ? '▾' : '⚙'}</button>
+        >{expanded ? '▾' : '⚙'}</AddressedButton>
       </div>
 
       {/* Counts what waits on each connected server for the number above; draws nothing. */}

@@ -31,6 +31,8 @@ import {
   type WorkGraphSegment,
   type WorkGraphSessionSummary,
 } from '../../workGraph'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './WorkGraphView.module.css'
 
 // The work graph, opened in the chat's workspace in place of the thread, as the
@@ -549,6 +551,7 @@ function SessionEntry({
   onToggleHighlight: () => void
   onOpenSession: () => void
 }): JSX.Element {
+  const sessionAddress = useSessionAddress()
   return (
     <li className={`${styles.session} ${highlighted ? styles.sessionHighlighted : ''}`}>
       <button
@@ -563,9 +566,9 @@ function SessionEntry({
         {name !== session.sessionId && <span className={styles.sessionName}>{name}</span>}
         <span className={styles.muted}>{relativeTimeFromUnixNano(session.lastAtUnixNano)}</span>
       </button>
-      <button type="button" className={styles.sessionId} onClick={onOpenSession} title="Open this session in the chat">
+      <AddressedButton href={sessionAddress(session.sessionId)} className={styles.sessionId} onPress={onOpenSession} title="Open this session in the chat">
         {session.sessionId}
-      </button>
+      </AddressedButton>
       <div className={styles.sessionDid}>
         {session.commitShas.length > 0 && (
           <div>
@@ -603,6 +606,7 @@ function CommitDetails({
   onOpenSession: (sessionId: string) => void
   onClose: () => void
 }): JSX.Element {
+  const sessionAddress = useSessionAddress()
   const madeBy = commit.made_by
   return (
     <section className={`${styles.sideSection} ${styles.details}`}>
@@ -649,9 +653,9 @@ function CommitDetails({
           {madeBy ? (
             <>
               <span className={styles.swatch} style={{ background: sessionColor(madeBy.session_id) }} />{' '}
-              <button type="button" className={styles.sessionId} onClick={() => onOpenSession(madeBy.session_id)} title="Open this session in the chat">
+              <AddressedButton href={sessionAddress(madeBy.session_id)} className={styles.sessionId} onPress={() => onOpenSession(madeBy.session_id)} title="Open this session in the chat">
                 {madeBy.session_id}
-              </button>
+              </AddressedButton>
               {sessionName(madeBy.session_id) !== madeBy.session_id && <div>{sessionName(madeBy.session_id)}</div>}
               <div className={styles.muted}>git {madeBy.git_subcommand} · {localTimeFromUnixNano(madeBy.recorded_at_unix_nano)}</div>
             </>

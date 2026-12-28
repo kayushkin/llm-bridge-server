@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { CardDetail } from './BridgeKanban'
+import { chatSessionAddress } from '../chatAddresses'
+import { CardDetail, mailMessageAddress } from './BridgeKanban'
 import { useBridgeConfig } from '../context'
 import { useKanban, type AssignmentOutcome } from '../useKanban'
 import type {
@@ -226,10 +227,15 @@ export function BridgeCardPage() {
         }}
         onAssign={principalID => afterAssignmentWrite(k.assign(cardId, principalID))}
         onUnassign={principalID => afterAssignmentWrite(k.unassign(cardId, principalID))}
-        onOpenChat={link => navigate(`${routes.chat}?session=${encodeURIComponent(link.ref)}`)}
+        onOpenChat={link => {
+          const address = chatSessionAddress(routes.chat, link.ref)
+          if (address) navigate(address)
+        }}
+        chatAddressOf={sessionID => chatSessionAddress(routes.chat, sessionID)}
         onOpenInMail={(accountID, messageID) => {
           // The host's mail page, if it names one; the drawer hides the control otherwise.
-          if (mailPagePath) navigate(`${mailPagePath}?account=${encodeURIComponent(accountID)}&message=${encodeURIComponent(messageID)}`)
+          const address = mailMessageAddress(mailPagePath, accountID, messageID)
+          if (address) navigate(address)
         }}
         mailBasePath={mailBasePath}
         fetchFn={fetchFn}

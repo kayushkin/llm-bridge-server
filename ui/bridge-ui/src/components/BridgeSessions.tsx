@@ -6,6 +6,8 @@ import { useBridgeInstances } from '../useBridgeInstances'
 import { useBridgeHarnesses } from '../useBridgeHarnesses'
 import type { SessionAggregate } from '@kayushkin/llm-bridge-types'
 import { formatTokens, timeAgo } from '../utils'
+import { chatSessionAddress } from '../chatAddresses'
+import { AddressedButton } from './AddressedButton'
 import {
   allTokens,
   emptySessionTokenUsage,
@@ -246,7 +248,7 @@ export function BridgeSessions() {
             const state = s.state
             return (
               <li key={s.sessionId}>
-                <button className="bs-row" onClick={() => handleClick(s)}>
+                <AddressedButton href={chatSessionAddress(routes.chat, s.sessionId)} className="bs-row" onPress={() => handleClick(s)}>
                   <span className="bs-row-harness" title={hinfo?.label || s.harness}>
                     {hinfo?.image
                       ? <img src={`${basePath}${hinfo.image}`} alt={hinfo.label || s.harness} />
@@ -257,7 +259,7 @@ export function BridgeSessions() {
                   {instance && <span className="bs-row-instance">{instance.name}</span>}
                   <SessionTokensCell tokens={tokens} />
                   <span className="bs-row-time">{timeAgo(s.updatedAt)}</span>
-                </button>
+                </AddressedButton>
               </li>
             )
           })}

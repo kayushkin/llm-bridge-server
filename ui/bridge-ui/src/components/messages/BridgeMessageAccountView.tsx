@@ -11,6 +11,7 @@ import {
 } from '../../messageAccounts'
 import { errorText } from './useMultichat'
 import { MessageContent } from './MessageContent'
+import { AddressedButton } from '../AddressedButton'
 import styles from './Messages.module.css'
 
 /** One GET of message-store's records through multichat; a refusal throws in its words. */
@@ -40,10 +41,11 @@ export function useMessageStoreAccounts(): { configured: boolean; accounts: Acco
 }
 
 /** "Me" and one entry per bot account; the picked one is pressed. */
-export function MessageAccountPicker({ accounts, error, pickedAccountID, onPick }: {
+export function MessageAccountPicker({ accounts, error, pickedAccountID, addressOf, onPick }: {
   accounts: readonly Account[] | null
   error: string | null
   pickedAccountID: string
+  addressOf: (accountID: string) => string
   onPick: (accountID: string) => void
 }) {
   const bots = pickableBotAccounts(accounts ?? [])
@@ -53,11 +55,11 @@ export function MessageAccountPicker({ accounts, error, pickedAccountID, onPick 
     <div className={styles.accountPicker} role="group" aria-label="Whose messages">
       <span className={styles.muted}>Account</span>
       {entries.map(entry => (
-        <button key={entry.id || 'me'} type="button" data-account-id={entry.id} title={entry.title} aria-pressed={entry.id === pickedAccountID}
+        <AddressedButton key={entry.id || 'me'} role="button" href={addressOf(entry.id)} data-account-id={entry.id} title={entry.title} aria-pressed={entry.id === pickedAccountID}
           className={`${styles.accountPick} ${entry.id === pickedAccountID ? styles.accountPickPicked : ''}`}
-          onClick={() => onPick(entry.id)}>
+          onPress={() => onPick(entry.id)}>
           {entry.label}
-        </button>
+        </AddressedButton>
       ))}
       {!accounts && !error && <span className={`${styles.muted} bc-delayed-loading-message`}>loading accounts…</span>}
       {error && <span className={styles.accountPickerError}>Bot accounts are not listed: {error}</span>}
@@ -71,11 +73,13 @@ export function MessageAccountPicker({ accounts, error, pickedAccountID, onPick 
  * message named by the other person) and the open one's messages in time
  * order, each marked as the bot's or not, with its cards and buttons.
  */
-export function BridgeMessageAccountView({ account, accountPicker, conversationID, onOpenConversation }: {
+export function BridgeMessageAccountView({ account, accountPicker, conversationID, conversationAddressOf, onOpenConversation }: {
   account: Account
   accountPicker: ReactNode
   /** The open conversation, from the URL; empty for none. */
   conversationID: string
+  /** This view with one conversation open, or none for the empty id. */
+  conversationAddressOf: (conversationID: string) => string
   onOpenConversation: (conversationID: string) => void
 }) {
   const readMessageStore = useMessageStoreRead()
@@ -122,9 +126,9 @@ export function BridgeMessageAccountView({ account, accountPicker, conversationI
                 const selected = conversation.id === conversationID
                 return (
                   <li key={conversation.id}>
-                    <button type="button" data-conversation-id={conversation.id} data-is-group={conversation.is_group ? 'true' : 'false'}
+                    <AddressedButton href={conversationAddressOf(conversation.id)} data-conversation-id={conversation.id} data-is-group={conversation.is_group ? 'true' : 'false'}
                       className={`${styles.row} ${styles.rowPick} ${selected ? styles.rowSelected : ''}`}
-                      onClick={() => onOpenConversation(conversation.id)}>
+                      onPress={() => onOpenConversation(conversation.id)}>
                       <span className={`${styles.rowHead} ${styles.rowHeadOneLine}`}>
                         <span className={styles.name} title={name}>{name}</span>
                         {conversation.last_message_at > 0 && <span className={styles.time}>{messageTimeLabel(conversation.last_message_at)}</span>}
@@ -134,14 +138,14 @@ export function BridgeMessageAccountView({ account, accountPicker, conversationI
                         <span className={styles.muted}>{countLabel(conversation.message_count, 'message', 'messages')}</span>
                         {conversation.is_group && <span className={styles.muted}>{countLabel((conversation.participants ?? []).length, 'person', 'people')}</span>}
                       </span>
-                    </button>
+                    </AddressedButton>
                   </li>
                 )
               })}
             </ul>
           </div>
           <div className={styles.viewer}>
-            <button type="button" className={styles.backToList} onClick={() => onOpenConversation('')}>← Conversations</button>
+            <AddressedButton href={conversationAddressOf('')} className={styles.backToList} onPress={() => onOpenConversation('')}>← Conversations</AddressedButton>
             {picked ? <AccountConversationThread key={picked.id} account={account} conversation={picked} conversations={conversations} />
               : <div className={styles.empty}>{conversationID ? `${account.display_name} takes no part in conversation ${conversationID}.` : 'Pick a conversation to read it here.'}</div>}
           </div>

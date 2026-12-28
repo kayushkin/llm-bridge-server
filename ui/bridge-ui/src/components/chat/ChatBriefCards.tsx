@@ -19,6 +19,8 @@ import { closeOrchestratorRemark, remarksPath } from '../../orchestratorRemarks'
 import { tooltip } from '../../tooltip'
 import { timeAgo } from '../../utils'
 import { useCloseInOrder } from './useCloseInOrder'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './Chat.module.css'
 
 // One card per chat on the signals page: what the chat is for, what it is doing,
@@ -117,6 +119,7 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
   const { brief } = card
   const changes = sessionBriefChanges(brief)
   const looseEnds = openLooseEnds(brief)
+  const address = useSessionAddress()(brief.sessionId)
   const openSession = useCallback(() => onSelectSession(brief.sessionId), [onSelectSession, brief.sessionId])
   const noticeCount = card.notificationRequests.reduce((sum, request) => sum + request.signals.length, 0)
   const closeAllSteps = stepsClosingChat({
@@ -129,9 +132,9 @@ export const ChatBriefCardView = memo(function ChatBriefCardView({
   return (
     <div className={styles.chatBriefCard}>
       <div className={styles.signalsPageMeta}>
-        <button type="button" className={styles.inboxSessionButton} onClick={openSession}>
+        <AddressedButton href={address} className={styles.inboxSessionButton} onPress={openSession}>
           Open chat ↗
-        </button>
+        </AddressedButton>
         <span>{brief.revisionCount} {brief.revisionCount === 1 ? 'turn' : 'turns'}</span>
         {noticeCount > 0 && (
           <span>

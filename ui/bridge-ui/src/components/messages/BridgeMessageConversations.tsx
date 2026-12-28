@@ -37,6 +37,7 @@ import { EmojiFace, EmojiPickerButton, EmojiPickerPanel, EmojiSuggestionList, us
 import { useEmojiCatalog, useDailyNitroCheck } from './useEmojiCatalog'
 import { captionsForFiles, humanFileSize, pendingAttachment, type PendingAttachment } from '../../messageAttachments'
 import { filesFromPaste } from '../../sessionFileAttachments'
+import { AddressedButton } from '../AddressedButton'
 import styles from './Messages.module.css'
 import {
   conversationAddress, messagesAddressOf, MESSAGES_SHORT_NAME_NAMESPACE, MULTICHAT_ROOM_ENTITY_TYPE, roomShortNames,
@@ -81,13 +82,14 @@ export function BridgeMessageConversations() {
   const navigate = useNavigate()
   const { routes } = useBridgeConfig()
   const accountID = messageStoreConfigured ? searchParams.get(ACCOUNT_PARAMETER) ?? '' : ''
-  const goTo = (parameters: URLSearchParams) => {
+  const addressWith = (parameters: URLSearchParams) => {
     const query = parameters.toString()
-    navigate(query ? `${routes.messageConversations}?${query}` : routes.messageConversations)
+    return query ? `${routes.messageConversations}?${query}` : routes.messageConversations
   }
   const accountPicker = messageStoreConfigured
     ? <MessageAccountPicker accounts={accounts} error={accountsError} pickedAccountID={accountID}
-        onPick={picked => goTo(accountPickParameters(picked))} />
+        addressOf={picked => addressWith(accountPickParameters(picked))}
+        onPick={picked => navigate(addressWith(accountPickParameters(picked)))} />
     : null
   if (!accountID) return <OwnConversations accountPicker={accountPicker} messageStoreAccounts={accounts} messageStoreAccountsError={accountsError} />
   const account = accounts ? pickedBotAccount(accounts, accountID) : null
@@ -106,7 +108,8 @@ export function BridgeMessageConversations() {
   return (
     <BridgeMessageAccountView account={account} accountPicker={accountPicker}
       conversationID={searchParams.get(ACCOUNT_CONVERSATION_PARAMETER) ?? ''}
-      onOpenConversation={conversationID => goTo(accountConversationParameters(account.id, conversationID))} />
+      conversationAddressOf={conversationID => addressWith(accountConversationParameters(account.id, conversationID))}
+      onOpenConversation={conversationID => navigate(addressWith(accountConversationParameters(account.id, conversationID)))} />
   )
 }
 
@@ -347,9 +350,9 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
   const merged = mergedWanted && !!pickedRow && pickedRow.chats.length + histories.length > 1
     && pickedRow.chats.some(chat => chat.room_id === roomID) && !pickedHistory
 
-  /** Opens a room. `person` is whose page to stay on: a person's key, null
+  /** A room's address. `person` is whose page to stay on: a person's key, null
    *  for none, or left out to keep the one open. */
-  const pick = (nextRoomID: string, mergedNext: boolean = mergedWanted, person: string | null | undefined = undefined) => {
+  const roomAddressOf = (nextRoomID: string, mergedNext: boolean = mergedWanted, person: string | null | undefined = undefined): string => {
     const keep = new URLSearchParams(searchParams)
     if (mergedNext) keep.set('merged', '1')
     else keep.delete('merged')
@@ -357,8 +360,10 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
     if (nextPerson) keep.set('person', nextPerson)
     else keep.delete('person')
     keep.delete('history')
-    navigate(conversationAddress(routes.messageConversations, nextRoomID, roomNames, keep), { replace: true })
+    return conversationAddress(routes.messageConversations, nextRoomID, roomNames, keep)
   }
+  /** Opens a room, by the same rules. */
+  const pick = (...room: Parameters<typeof roomAddressOf>) => navigate(roomAddressOf(...room), { replace: true })
 
   /** The rooms the thread shows: none for a stored chat alone, every chat of
    *  the row when merged, else the open room. */
@@ -396,15 +401,17 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
 
   /** Opens a stored chat on the open person's page; the room stays the
    *  page's address. */
-  const pickHistory = (conversationID: string) => {
+  const historyAddressOf = (conversationID: string): string => {
     const keep = new URLSearchParams(searchParams)
     keep.delete('merged')
     keep.set('history', conversationID)
-    navigate(conversationAddress(routes.messageConversations, roomID, roomNames, keep), { replace: true })
+    return conversationAddress(routes.messageConversations, roomID, roomNames, keep)
   }
+  const pickHistory = (conversationID: string) => navigate(historyAddressOf(conversationID), { replace: true })
 
   /** Opens a row: a person's page at their newest chat, or a room. */
-  const openRow = (row: ConversationListRow) => pick(row.chats[0].room_id, mergedWanted, personParamOf(row))
+  const rowAddressOf = (row: ConversationListRow) => roomAddressOf(row.chats[0].room_id, mergedWanted, personParamOf(row))
+  const openRow = (row: ConversationListRow) => navigate(rowAddressOf(row), { replace: true })
 
   /** Opens the row of a person by their row key. */
   const openPerson = (key: string) => {
@@ -496,10 +503,10 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
                 const rowName = roomNames.get(newest.room_id)
                 return (
                   <li key={row.key}>
-                    <button type="button" data-room-id={newest.room_id} data-row-key={row.key} data-chat-count={row.chats.length}
+                    <AddressedButton href={selected ? roomAddressOf(roomID) : rowAddressOf(row)} data-room-id={newest.room_id} data-row-key={row.key} data-chat-count={row.chats.length}
                       data-link-id={row.kind === 'room' ? row.entry.linkID ?? undefined : undefined}
                       className={`${styles.row} ${styles.rowPick} ${selected ? styles.rowSelected : ''} ${row.chats.every(conversation => conversation.hidden) ? styles.rowHidden : ''}`}
-                      onClick={() => { if (selected) pick(roomID); else openRow(row) }}>
+                      onPress={() => { if (selected) pick(roomID); else openRow(row) }}>
                       <span className={styles.rowHead}>
                         <span className={styles.name} title={row.kind === 'person' ? row.person.display_name : newest.name}>
                           {row.kind === 'person' && <span className={styles.personMark} aria-label="Person">👤</span>}
@@ -521,7 +528,7 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
                           {row.chats.length > 1 && newest.platform ? `${newest.platform}: ` : ''}{conversationPreviewText(newest.last_message)}
                         </span>
                       )}
-                    </button>
+                    </AddressedButton>
                   </li>
                 )
               })}
@@ -531,10 +538,11 @@ function OwnConversations({ accountPicker, messageStoreAccounts, messageStoreAcc
             <button type="button" className={styles.backToList} onClick={closeRoom}>← Conversations</button>
             {picked && pickedRow && (
               <ConversationRowHeader row={pickedRow} roomID={roomID} merged={merged}
-                histories={histories} historyID={pickedHistory?.id ?? null} onPickHistory={pickHistory}
+                histories={histories} historyID={pickedHistory?.id ?? null} historyAddressOf={historyAddressOf} onPickHistory={pickHistory}
+                chatAddressOf={(nextRoomID, mergedNext) => roomAddressOf(nextRoomID, mergedNext, personParamOf(pickedRow))}
                 onPick={(nextRoomID, mergedNext) => pick(nextRoomID, mergedNext, personParamOf(pickedRow))}
                 allRows={allRows} conversations={conversations} contacts={contactList} links={links}
-                onOpenPerson={openPerson} writeLinks={writeLinks} />
+                rowAddressOf={rowAddressOf} onOpenPerson={openPerson} writeLinks={writeLinks} />
             )}
             {storedChats.error && <pre className={styles.error}>Stored chats are not shown: {storedChats.error}</pre>}
             {storedChats.conversations && messageStoreAccountsError && (
@@ -1443,7 +1451,7 @@ const OTHER_CHATS_SHOWN = 8
  *  group chats, each one click to open and one to make it a tab. A room that
  *  belongs to no one shows the people in it instead, to open their chats or
  *  make this room one of them. */
-function ConversationRowHeader({ row, roomID, merged, histories, historyID, onPickHistory, onPick, allRows, conversations, contacts, links, onOpenPerson, writeLinks }: {
+function ConversationRowHeader({ row, roomID, merged, histories, historyID, historyAddressOf, onPickHistory, chatAddressOf, onPick, allRows, conversations, contacts, links, rowAddressOf, onOpenPerson, writeLinks }: {
   row: ConversationListRow
   roomID: string
   merged: boolean
@@ -1451,12 +1459,15 @@ function ConversationRowHeader({ row, roomID, merged, histories, historyID, onPi
   histories: readonly StoreConversation[]
   /** The stored chat open, if one is. */
   historyID: string | null
+  historyAddressOf: (conversationID: string) => string
   onPickHistory: (conversationID: string) => void
+  chatAddressOf: (roomID: string, merged: boolean) => string
   onPick: (roomID: string, merged?: boolean) => void
   allRows: readonly ConversationListRow[]
   conversations: readonly MultichatConversation[]
   contacts: readonly MultichatUnifiedContact[]
   links: readonly ConversationLink[]
+  rowAddressOf: (row: ConversationListRow) => string
   onOpenPerson: (key: string) => void
   writeLinks: (path: string, body: unknown) => Promise<string | null>
 }) {
@@ -1499,37 +1510,37 @@ function ConversationRowHeader({ row, roomID, merged, histories, historyID, onPi
       {(row.chats.length + histories.length > 1 || others.length > 0) && (
         <nav className={styles.tabs} aria-label="Chats">
           {row.chats.length + histories.length > 1 && (
-            <button type="button" className={`${styles.tab} ${merged ? styles.tabActive : ''}`} aria-pressed={merged}
+            <AddressedButton role="button" href={chatAddressOf(ownChat ? roomID : row.chats[0].room_id, true)} className={`${styles.tab} ${merged ? styles.tabActive : ''}`} aria-pressed={merged}
               title="Every chat with this person in one timeline; you pick which chat a message goes to"
-              onClick={() => onPick(ownChat ? roomID : row.chats[0].room_id, true)}>
+              onPress={() => onPick(ownChat ? roomID : row.chats[0].room_id, true)}>
               Merged
-            </button>
+            </AddressedButton>
           )}
           {row.chats.map(conversation => (
-            <button key={conversation.room_id} type="button" title={conversationShownName(conversation)}
+            <AddressedButton key={conversation.room_id} role="button" href={chatAddressOf(conversation.room_id, false)} title={conversationShownName(conversation)}
               aria-pressed={!merged && !historyID && conversation.room_id === roomID}
               className={`${styles.tab} ${!merged && !historyID && conversation.room_id === roomID ? styles.tabActive : ''}`}
-              onClick={() => onPick(conversation.room_id, false)}>
+              onPress={() => onPick(conversation.room_id, false)}>
               {chatLabel(row.chats, conversation)}
-            </button>
+            </AddressedButton>
           ))}
           {histories.map(history => (
-            <button key={history.id} type="button" data-history-conversation={history.id} aria-pressed={history.id === historyID}
+            <AddressedButton key={history.id} role="button" href={historyAddressOf(history.id)} data-history-conversation={history.id} aria-pressed={history.id === historyID}
               title={`${history.title}: ${history.message_count} messages kept in message-store, read only`}
               className={`${styles.tab} ${styles.tabHistory} ${history.id === historyID ? styles.tabActive : ''}`}
-              onClick={() => onPickHistory(history.id)}>
+              onPress={() => onPickHistory(history.id)}>
               {storedChatLabel(row.chats, histories, history)}
-            </button>
+            </AddressedButton>
           ))}
           {others.length > 0 && <span className={styles.tabDivider} aria-hidden="true" />}
           {shownOthers.map(conversation => (
-            <button key={conversation.room_id} type="button" aria-pressed={conversation.room_id === roomID}
+            <AddressedButton key={conversation.room_id} role="button" href={chatAddressOf(conversation.room_id, false)} aria-pressed={conversation.room_id === roomID}
               title={`${conversation.name}${conversation.platform ? ` on ${conversation.platform}` : ''}${conversation.member_count > 2 ? `, ${conversation.member_count} members` : ''}`}
               className={`${styles.tab} ${styles.tabOther} ${!historyID && conversation.room_id === roomID ? styles.tabActive : ''}`}
-              onClick={() => onPick(conversation.room_id, false)}>
+              onPress={() => onPick(conversation.room_id, false)}>
               {conversationShownName(conversation)}
               {conversation.platform && <span className={styles.tabApp}>{conversation.platform}</span>}
-            </button>
+            </AddressedButton>
           ))}
           {others.length > OTHER_CHATS_SHOWN && (
             <button type="button" className={`${styles.tab} ${styles.tabOther}`} onClick={() => setShowAll(current => !current)}>
@@ -1555,9 +1566,9 @@ function ConversationRowHeader({ row, roomID, merged, histories, historyID, onPi
           <span className={styles.muted}>People here</span>
           {peopleHere.map(({ person, personRow }) => (
             <span key={personRow.key} className={styles.otherChat}>
-              <button type="button" className={styles.otherChatOpen} onClick={() => onOpenPerson(personRow.key)}>
+              <AddressedButton href={rowAddressOf(personRow)} className={styles.otherChatOpen} onPress={() => onOpenPerson(personRow.key)}>
                 👤 {person.display_name}
-              </button>
+              </AddressedButton>
               <button type="button" className={styles.otherChatAdd} disabled={busy}
                 title={`Make this chat one of ${person.display_name}'s: a tab beside the others, and part of Merged`}
                 onClick={() => { void addToChats(personRow.chats, roomID) }}>+ make it {person.display_name}&apos;s</button>

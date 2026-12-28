@@ -1,8 +1,11 @@
-import { useEffect, useMemo } from 'react'
+import { useContext, useEffect, useMemo } from 'react'
 import { useConnState, useFilters, useSessionList, type FilterState, type SessionSummary } from '@kayushkin/chat-core'
 import { HERALD_MARK, HERALD_MARK_LABEL, isHeraldSession } from '../../heraldSessions'
 import { connectedServerSessionKey, type ConnectedServerListing, type ConnectedServerSessionRef } from '../../serverListings'
 import { mirroredFilterPatch } from '../../sidebarServerTabs'
+import { chatConnectedServerSessionAddress } from '../../chatAddresses'
+import { BridgeContext } from '../../context'
+import { AddressedButton } from '../AddressedButton'
 import { OnConnectedServer, useConnectedServers } from './ConnectedServers'
 import { sidebarSessionGroups } from './sidebarSessions'
 import { StatusDot } from './StatusDot'
@@ -81,6 +84,7 @@ export function ConnectedServerSessionRow({ connectionId, serverName, session, a
   onOpen: (ref: ConnectedServerSessionRef) => void
   serverLabel?: string
 }) {
+  const chatRoute = useContext(BridgeContext)?.routes.chat ?? ''
   return (
     <div
       className={`bc-session-item bc-server-session-item${active ? ' bc-session-item-selected' : ''}`}
@@ -90,17 +94,17 @@ export function ConnectedServerSessionRow({ connectionId, serverName, session, a
       <span className="bc-session-status">
         <StatusDot state={session.state} title={session.state} />
       </span>
-      <button
-        type="button"
+      <AddressedButton
+        href={chatConnectedServerSessionAddress(chatRoute, { connectionId, sessionId: session.sessionId })}
         className="bc-session-item-main"
-        onClick={() => onOpen({ connectionId, sessionId: session.sessionId })}
+        onPress={() => onOpen({ connectionId, sessionId: session.sessionId })}
         title={`${session.displayName || session.sessionId} — ${session.harness}, on ${serverName}`}
       >
         {isHeraldSession(session) && (
           <span className="bc-session-herald" role="img" aria-label={HERALD_MARK_LABEL}>{HERALD_MARK}</span>
         )}
         <span className="bc-session-label">{session.displayName || session.sessionId}</span>
-      </button>
+      </AddressedButton>
       {serverLabel && <span className="bc-session-server-tag" title={`On ${serverLabel}`}>{serverLabel}</span>}
     </div>
   )

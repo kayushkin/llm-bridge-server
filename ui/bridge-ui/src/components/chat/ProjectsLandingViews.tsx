@@ -29,6 +29,8 @@ import {
   type TimelineDay,
 } from '../../projectViews'
 import { StageChip, type RollupSlot } from './ProjectPage'
+import { AddressedButton } from '../AddressedButton'
+import { useProjectAddress } from './useProjectAddress'
 import styles from './ProjectsView.module.css'
 
 // The landing's three pictures of every project at once. The timeline lays a
@@ -84,6 +86,7 @@ export function ProjectTimeline({
   projects: Project[]
   onOpenProject: (projectId: string) => void
 }): JSX.Element {
+  const projectAddress = useProjectAddress()
   const { fetch: fetchFn, projectsBasePath } = useBridgeConfig()
   const [activity, setActivity] = useState<ReadonlyMap<string, ActivitySlot>>(new Map())
   const rows = useMemo(() => projectTree(projects), [projects])
@@ -157,9 +160,9 @@ export function ProjectTimeline({
         {laidOut.map(({ row, slot, days }) => (
           <div key={row.project.id} className={styles.timelineRow} style={{ gridTemplateColumns: gridTemplate }} role="row">
             <span className={styles.timelineName} role="rowheader" style={{ paddingLeft: row.depth * 14 }}>
-              <button type="button" className={styles.linkButton} onClick={() => onOpenProject(row.project.id)} title={row.project.goal}>
+              <AddressedButton href={projectAddress(row.project.id)} className={styles.linkButton} onPress={() => onOpenProject(row.project.id)} title={row.project.goal}>
                 {row.project.name}
-              </button>{' '}
+              </AddressedButton>{' '}
               <StageChip stage={row.project.stage} />
             </span>
             {slot?.error ? (
@@ -252,6 +255,7 @@ export function StageBoard({
   onOpenProject: (projectId: string) => void
   onChanged: () => void
 }): JSX.Element {
+  const projectAddress = useProjectAddress()
   const { fetch: fetchFn, projectsBasePath } = useBridgeConfig()
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
@@ -325,7 +329,7 @@ export function StageBoard({
                   aria-busy={moving === project.id}
                 >
                   <div className={styles.stageCardHead}>
-                    <button type="button" className={styles.cardName} onClick={() => onOpenProject(project.id)}>{project.name}</button>
+                    <AddressedButton href={projectAddress(project.id)} className={styles.cardName} onPress={() => onOpenProject(project.id)}>{project.name}</AddressedButton>
                     {project.kind === 'stream' && <span className={styles.muted}>stream</span>}
                     {waiting > 0 && <span className={`${styles.stateChip} ${styles.stateWaiting}`} title="Things that need you">{waiting}</span>}
                   </div>
@@ -360,6 +364,7 @@ export function EffortChart({
   summaries: ReadonlyMap<string, SessionSummary>
   onOpenProject: (projectId: string) => void
 }): JSX.Element {
+  const projectAddress = useProjectAddress()
   const rows = effortRows(
     projects.map((project) => {
       const rollup = rollups.get(project.id)?.rollup
@@ -383,7 +388,7 @@ export function EffortChart({
         {rows.map((row) => (
           <div key={row.project.id} className={styles.effortRow} role="row">
             <span role="rowheader" className={styles.effortName}>
-              <button type="button" className={styles.linkButton} onClick={() => onOpenProject(row.project.id)}>{row.project.name}</button>
+              <AddressedButton href={projectAddress(row.project.id)} className={styles.linkButton} onPress={() => onOpenProject(row.project.id)}>{row.project.name}</AddressedButton>
             </span>
             <span role="cell" className={styles.effortBars}>
               <span className={styles.effortTrack} title={`${commitsText(row.commits)}, ${percent(row.commitShare)} of all`}>

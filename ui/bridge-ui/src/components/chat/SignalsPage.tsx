@@ -13,6 +13,8 @@ import {
 import type { ChatNeedingYou } from '../../chatsNeedingYou'
 import { ChatBriefCardView, RemarkRow, useOrchestratorRemarks } from './ChatBriefCards'
 import { SignalRequestCard } from './SignalCard'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import { RefChip } from './RefChip'
 import { backgroundSessionTypeLabel, sessionTypeOfRequest, signalSection } from '../../signalAttentionSections'
 import { useBridgeConfig } from '../../context'
@@ -49,6 +51,7 @@ export default function SignalsPage({
   backControl: ReactNode
 }) {
   const { routes } = useBridgeConfig()
+  const sessionAddress = useSessionAddress()
   const { operator, background, sessionTypeOf, available, loading, error, reload } = useOpenSignalsByAttention()
   // A message from a connected server is drawn by its own card, not as the
   // question the server raises for it.
@@ -131,6 +134,7 @@ export default function SignalsPage({
     return {
       id: requestKey(request),
       title: sessionName(request.sessionId),
+      address: sessionAddress(request.sessionId),
       preview: first.title,
       count: request.signals.length,
       updatedAt: first.createdAt,
@@ -144,6 +148,7 @@ export default function SignalsPage({
     return {
       id: brief.sessionId,
       title: name,
+      address: sessionAddress(brief.sessionId),
       preview: card.questionRequests[0]?.signals[0]?.title ?? openLooseEnds(brief)[0]?.text ??
         card.remarks[0]?.text ?? brief.overallGoal,
       updatedAt: brief.updatedAt,
@@ -167,6 +172,7 @@ export default function SignalsPage({
   const chatWithoutBriefEntry = (chat: ChatNeedingYou): SignalEntry => ({
     id: chat.sessionId,
     title: sessionName(chat.sessionId),
+    address: sessionAddress(chat.sessionId),
     preview: chat.questionRequests[0]?.signals[0]?.title ?? chat.remarks[0]?.text ?? '',
     count: chat.itemCount,
     updatedAt: chat.newestItemAt,
@@ -225,6 +231,7 @@ export default function SignalsPage({
               waiting={peerMessages.waiting}
               error={peerMessages.error}
               reload={peerMessages.reload}
+              sessionAddress={sessionAddress}
               onSelectSession={onSelectSession}
             />
           </section>
@@ -371,6 +378,7 @@ function SignalRequestDetails({
   sessionType: string
   onOpenSession: () => void
 }) {
+  const address = useSessionAddress()(request.sessionId)
   const first: Signal | undefined = request.signals[0]
   if (!first) return null
   const draft = request.signals.find(signal => signal.customerReplyDraft !== null)?.customerReplyDraft
@@ -378,9 +386,9 @@ function SignalRequestDetails({
   return (
     <div className={styles.signalsPageDetails}>
       <div className={styles.signalsPageMeta}>
-        {!inBrief && <button type="button" className={styles.inboxSessionButton} onClick={onOpenSession}>
+        {!inBrief && <AddressedButton href={address} className={styles.inboxSessionButton} onPress={onOpenSession}>
           Open chat ↗
-        </button>}
+        </AddressedButton>}
         <span title={first.createdAt}>{timeAgo(first.createdAt)}</span>
         {first.source !== '' && <span>from {first.source}</span>}
         {/* Always said, and an unknown type is said to be unknown: on this page the

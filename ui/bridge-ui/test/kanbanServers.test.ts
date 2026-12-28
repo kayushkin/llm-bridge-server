@@ -111,7 +111,7 @@ describe('what the page keeps and links per server', () => {
 
   it("opens a card's session on the card's own server", () => {
     expect(kanbanSessionHref('/chat', local, 'br_1')).toBe('/chat?session=br_1')
-    expect(kanbanSessionHref('/chat', laptop, 'br_1')).toBe('/chat?server=peer_connection_000001&server_session=br_1')
+    expect(kanbanSessionHref('/chat', laptop, 'br_1')).toBe('/chat?view=connected-server&server=peer_connection_000001&server_session=br_1')
   })
 
   it("heads a server's boards by its label and what is wrong", () => {

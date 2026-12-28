@@ -7,6 +7,8 @@ import {
   listPrincipalKinds, patchPrincipal, removeGroupMember, searchPrincipals, setPrincipalDisabled,
 } from '../principalStoreClient'
 import { createGrant, listEffectiveGrants, listGrantRelations, revokeGrant } from '../grantStoreClient'
+import { usePrincipalAddress } from '../usePrincipalAddress'
+import { AddressedButton } from './AddressedButton'
 import { PrincipalGrantsSection, type PrincipalGrantsAccess } from './PrincipalGrants'
 import { PrincipalAvailabilitySection } from './PrincipalAvailabilitySection'
 import type { PatchPrincipalRequest, PrincipalStoreResult, PrincipalsSearch } from '../principalStoreClient'
@@ -270,6 +272,7 @@ export interface PrincipalListViewProps {
  *  server's decision (`include_disabled`); this only renders what it was
  *  given and flags the disabled ones. */
 export function PrincipalListView({ principals, selectedID, onSelect, loading, error }: PrincipalListViewProps) {
+  const principalAddress = usePrincipalAddress()
   return (
     <div className="bp-list-wrap">
       {error && <div className="bridge-error bp-error">Could not list principals: {error}</div>}
@@ -279,12 +282,13 @@ export function PrincipalListView({ principals, selectedID, onSelect, loading, e
         <ul className="bp-list" aria-busy={loading}>
           {principals.map(p => (
             <li key={p.id}>
-              <button
-                type="button"
+              <AddressedButton
+                role="button"
+                href={principalAddress(p.id)}
                 className={`bp-row${p.id === selectedID ? ' bp-row-selected' : ''}${principalIsDisabled(p) ? ' bp-row-disabled' : ''}`}
                 data-principal-id={p.id}
                 aria-pressed={p.id === selectedID}
-                onClick={() => onSelect(p.id)}
+                onPress={() => onSelect(p.id)}
               >
                 <PrincipalAvatar principal={p} />
                 <span className="bp-row-text">
@@ -292,7 +296,7 @@ export function PrincipalListView({ principals, selectedID, onSelect, loading, e
                   {p.email && <span className="bp-row-email">{p.email}</span>}
                 </span>
                 {principalIsDisabled(p) && <span className="bp-badge bp-badge-disabled">disabled</span>}
-              </button>
+              </AddressedButton>
             </li>
           ))}
         </ul>
@@ -640,6 +644,7 @@ export function MembershipsSection({
   title, emptyText, entries, pickerKind, pickerPlaceholder, selfID, add, remove, searchCandidates, onChanged, onOpen,
   initialError = null,
 }: MembershipsSectionProps) {
+  const principalAddress = usePrincipalAddress()
   const [error, setError] = useState<string | null>(initialError)
   const [busyID, setBusyID] = useState<string | null>(null)
 
@@ -661,12 +666,12 @@ export function MembershipsSection({
       <ul className="bp-membership-list">
         {entries.map(entry => (
           <li key={entry.id} className={`bp-membership${principalIsDisabled(entry) ? ' bp-membership-disabled' : ''}`} data-principal-id={entry.id}>
-            <button type="button" className="bp-membership-open" onClick={() => onOpen(entry.id)} title={`Open ${entry.display_name}`}>
+            <AddressedButton href={principalAddress(entry.id)} className="bp-membership-open" onPress={() => onOpen(entry.id)} title={`Open ${entry.display_name}`}>
               <PrincipalAvatar principal={entry} />
               <span className="bp-membership-name">{entry.display_name}</span>
               {entry.email && <span className="bp-membership-email">{entry.email}</span>}
               {principalIsDisabled(entry) && <span className="bp-badge bp-badge-disabled">disabled</span>}
-            </button>
+            </AddressedButton>
             <button
               type="button"
               className="bp-membership-remove"

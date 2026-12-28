@@ -11,6 +11,8 @@ import { ConversationThread } from './BridgeMessageConversations'
 import { AwaitingReplySettingsSections } from './AwaitingReplySettingsSections'
 import { useConversationOf } from './useConversationOf'
 import { useDailyNitroCheck } from './useEmojiCatalog'
+import { useThisPageAddress } from '../../useThisPageAddress'
+import { AddressedButton } from '../AddressedButton'
 import styles from './Messages.module.css'
 
 /**
@@ -30,6 +32,7 @@ export function BridgeMessagesWaiting() {
 
   useClearOnOpen(roomID, setClearError)
 
+  const pageAddress = useThisPageAddress()
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams)
     if (value === null) next.delete(key)
@@ -70,7 +73,7 @@ export function BridgeMessagesWaiting() {
             <ul className={styles.list}>
               {overview.waiting.map(entry => (
                 <li key={entry.room_id}>
-                  <WaitingRow entry={entry} selected={entry.room_id === roomID} now={now}
+                  <WaitingRow entry={entry} href={pageAddress({ room: entry.room_id })} selected={entry.room_id === roomID} now={now}
                     onPick={() => setParam('room', entry.room_id)} onDismiss={() => void dismiss(entry)} />
                 </li>
               ))}
@@ -81,7 +84,7 @@ export function BridgeMessagesWaiting() {
                 <ul className={styles.list}>
                   {overview.cleared.map(cleared => (
                     <li key={cleared.room_id}>
-                      <ClearedRow cleared={cleared} selected={cleared.room_id === roomID} onPick={() => setParam('room', cleared.room_id)} />
+                      <ClearedRow cleared={cleared} href={pageAddress({ room: cleared.room_id })} selected={cleared.room_id === roomID} onPick={() => setParam('room', cleared.room_id)} />
                     </li>
                   ))}
                 </ul>
@@ -89,7 +92,7 @@ export function BridgeMessagesWaiting() {
             )}
           </div>
           <div className={styles.viewer}>
-            <button type="button" className={styles.backToList} onClick={() => setParam('room', null)}>← Waiting on you</button>
+            <AddressedButton href={pageAddress({ room: null })} className={styles.backToList} onPress={() => setParam('room', null)}>← Waiting on you</AddressedButton>
             {roomID ? <RoomThread roomID={roomID} /> : <div className={styles.empty}>Pick a conversation to read and answer it here.</div>}
           </div>
         </div>
@@ -114,8 +117,9 @@ export function useClearOnOpen(roomID: string, onError: (error: string | null) =
   }, [overview, roomID, clear, onError])
 }
 
-function WaitingRow({ entry, selected, now, onPick, onDismiss }: {
+function WaitingRow({ entry, href, selected, now, onPick, onDismiss }: {
   entry: WaitingConversation
+  href: string
   selected: boolean
   now: Date
   onPick: () => void
@@ -124,8 +128,8 @@ function WaitingRow({ entry, selected, now, onPick, onDismiss }: {
   const senders = sendersLabel(entry)
   return (
     <div className={styles.awaitingRow}>
-      <button type="button" data-room-id={entry.room_id}
-        className={`${styles.row} ${styles.rowPick} ${selected ? styles.rowSelected : ''}`} onClick={onPick}>
+      <AddressedButton href={href} data-room-id={entry.room_id}
+        className={`${styles.row} ${styles.rowPick} ${selected ? styles.rowSelected : ''}`} onPress={onPick}>
         <span className={styles.rowHead}>
           <span className={styles.name} title={entry.name}><span className={styles.waitingDot} aria-label="waiting" />{entry.name}</span>
           <span className={styles.time} title={new Date(entry.newest_message_at).toLocaleString()}>{waitingAgeLabel(entry.newest_message_at, now)}</span>
@@ -137,16 +141,16 @@ function WaitingRow({ entry, selected, now, onPick, onDismiss }: {
           {entry.unanswered_message_count > 1 && <span className={styles.muted}>{entry.unanswered_message_count} messages</span>}
         </span>
         <span className={styles.preview}>{newestPreviewText(entry)}</span>
-      </button>
+      </AddressedButton>
       <button type="button" className={styles.awaitingDismiss} title="Dismiss: mark it seen without opening it" onClick={onDismiss}>✕</button>
     </div>
   )
 }
 
-function ClearedRow({ cleared, selected, onPick }: { cleared: ClearedConversation; selected: boolean; onPick: () => void }) {
+function ClearedRow({ cleared, href, selected, onPick }: { cleared: ClearedConversation; href: string; selected: boolean; onPick: () => void }) {
   return (
-    <button type="button" data-room-id={cleared.room_id}
-      className={`${styles.row} ${styles.rowPick} ${styles.rowHidden} ${selected ? styles.rowSelected : ''}`} onClick={onPick}>
+    <AddressedButton href={href} data-room-id={cleared.room_id}
+      className={`${styles.row} ${styles.rowPick} ${styles.rowHidden} ${selected ? styles.rowSelected : ''}`} onPress={onPick}>
       <span className={styles.rowHead}>
         <span className={styles.name} title={cleared.name}>{cleared.name}</span>
         <span className={styles.time}>{new Date(cleared.cleared_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
@@ -156,7 +160,7 @@ function ClearedRow({ cleared, selected, onPick }: { cleared: ClearedConversatio
         <span className={styles.muted}>{clearedByLabel(cleared)}</span>
       </span>
       <span className={styles.preview}>{previewMessageText(cleared.last_message)}</span>
-    </button>
+    </AddressedButton>
   )
 }
 

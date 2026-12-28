@@ -10,6 +10,8 @@ import {
 } from '@kayushkin/chat-core'
 import { formatHMS } from './bridgeAdapters'
 import { statusActivitySince, statusActivityText, statusRateLimitText } from './sessionStatusWords'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './Chat.module.css'
 
 // The turns pane's ONE status slot: a fixed-height line under the scroller that
@@ -232,6 +234,7 @@ export function SubagentsChip({
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const rows = useStableSubagentRows(subagents, open)
+  const sessionAddress = useSessionAddress()
 
   // The clock ticks only while the popover is OPEN: the elapsed readouts it drives
   // are inside the popover and are the only thing here that changes per second.
@@ -294,13 +297,14 @@ export function SubagentsChip({
                 {formatElapsed(task.started_at, finishedAtMs ?? nowMs)}
               </span>
               {task.session_id ? (
-                <button
+                <AddressedButton
+                  href={sessionAddress(task.session_id)}
                   className={styles.statusOpen}
-                  onClick={() => onOpenSession(task.session_id!)}
+                  onPress={() => onOpenSession(task.session_id!)}
                   title={`Open subagent session ${task.session_id}`}
                 >
                   open ↗
-                </button>
+                </AddressedButton>
               ) : (
                 <span aria-hidden />
               )}

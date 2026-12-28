@@ -38,7 +38,7 @@
 .rowPick {
   width: 100%; text-align: left; font: inherit; color: var(--text); cursor: pointer;
 }
-button.rowPick:not(.row) { padding: 0; background: none; border: none; }
+:is(button, a).rowPick:not(.row) { padding: 0; background: none; border: none; }
 .rowHead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .rowMeta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

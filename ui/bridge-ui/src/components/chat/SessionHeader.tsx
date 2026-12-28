@@ -52,6 +52,8 @@ import { useSessionWeeklyShare } from '../../sessionWeeklyShare'
 import { LineIcon } from './LineIcon'
 import { useCloseOnOutsideOrEscape, useHeightLeftInWindow, usePopupKeptInsideHeader } from './useHeaderPopup'
 import { SessionHandoffPanel } from './SessionHandoff'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './Chat.module.css'
 import LensChip from './LensChip'
 import VibeLegendSection from './VibeLegend'
@@ -150,6 +152,7 @@ export default function SessionHeader({
   // Not chat-core's bare `select`: opening a session from here also records it as its
   // instance's last session, the same as the sidebar. See `useSelectSession`.
   const select = useSelectSession()
+  const sessionAddress = useSessionAddress()
   // A new chat that has not been sent yet has no session id, so it reaches this header
   // through the same `id === null` as "nothing selected". Without the pending record the
   // two draw identically and a freshly opened chat looks like an empty pane.
@@ -518,24 +521,28 @@ export default function SessionHeader({
                 <div className={styles.detailsSection}>
                   <span className={styles.detailsSectionLabel}>Navigate</span>
                   <div className="bc-nav-arrows">
-                    <button
+                    <AddressedButton
+                      role="button"
+                      href={hasPrev ? sessionAddress(orderedIds[idx - 1]) : null}
                       className="bc-nav-arrow"
                       disabled={!hasPrev}
                       {...tooltip("Previous session")}
                       aria-label="Previous session"
-                      onClick={() => hasPrev && select(orderedIds[idx - 1])}
+                      onPress={() => hasPrev && select(orderedIds[idx - 1])}
                     >
                       ‹
-                    </button>
-                    <button
+                    </AddressedButton>
+                    <AddressedButton
+                      role="button"
+                      href={hasNext ? sessionAddress(orderedIds[idx + 1]) : null}
                       className="bc-nav-arrow"
                       disabled={!hasNext}
                       {...tooltip("Next session")}
                       aria-label="Next session"
-                      onClick={() => hasNext && select(orderedIds[idx + 1])}
+                      onPress={() => hasNext && select(orderedIds[idx + 1])}
                     >
                       ›
-                    </button>
+                    </AddressedButton>
                   </div>
                   {machine && <MachineChip machine={machine} reachable={machineReachable} />}
                   {summary.principalId && <StartedAsChip principalId={summary.principalId} />}

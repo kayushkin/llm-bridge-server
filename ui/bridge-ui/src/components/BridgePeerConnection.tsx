@@ -18,6 +18,8 @@ import {
 } from '../peers'
 import { connectedServerBlockedReason } from '../serverListings'
 import { chatFetchOver } from '../chatFetch'
+import { chatConnectedServerSessionAddress } from '../chatAddresses'
+import { AddressedButton } from './AddressedButton'
 import { ConnectedServerThread } from './chat/ConnectedServerThread'
 
 // One connected server's sessions, read and driven through this server's
@@ -98,6 +100,7 @@ export function BridgePeerConnection() {
 function ConnectedServerSessions({ connectionId, serverName }: { connectionId: string; serverName: string }) {
   const { groups, loading, moreSessions, loadOlderSessions } = useSessionList()
   const { id: activeID, select } = useActiveSession()
+  const { routes } = useBridgeConfig()
   const pending = usePendingSession()
   const sessions = useMemo(() => groups.flatMap(g => g.sessions), [groups])
   return (
@@ -109,17 +112,17 @@ function ConnectedServerSessions({ connectionId, serverName }: { connectionId: s
         <ul className="bp-list">
           {sessions.map(s => (
             <li key={s.sessionId}>
-              <button
-                type="button"
+              <AddressedButton
+                href={chatConnectedServerSessionAddress(routes.chat, { connectionId, sessionId: s.sessionId })}
                 className={`bp-row pr-session-row${s.sessionId === activeID ? ' bp-row-selected' : ''}`}
-                onClick={() => select(s.sessionId)}
+                onPress={() => select(s.sessionId)}
                 data-session-id={s.sessionId}
               >
                 <span className="bp-row-text">
                   <span className="bp-row-name">{s.displayName || s.sessionId}</span>
                   <span className="bp-row-email">{s.state} · {s.harness} · {new Date(s.updatedAt).toLocaleString()}</span>
                 </span>
-              </button>
+              </AddressedButton>
             </li>
           ))}
         </ul>

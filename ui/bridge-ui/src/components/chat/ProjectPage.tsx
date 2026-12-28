@@ -32,7 +32,9 @@ import {
   type ProjectVocabulary,
   type SuggestionListAnswer,
 } from '../../projects'
+import { AddressedButton } from '../AddressedButton'
 import { RefChip } from './RefChip'
+import { useProjectAddress } from './useProjectAddress'
 import { ProjectGoals } from './ProjectGoals'
 import { SignalRequestList } from './SessionSignals'
 import { ProjectMonthStrip, StepProgressBar } from './ProjectsLandingViews'
@@ -103,6 +105,7 @@ export function ProjectPage({
   const rollup = slot?.rollup ?? null
   const parent = projectsById.get(project.parent_id)
   const openSession = useCallback((_kind: string, id: string) => onSelectSession(id), [onSelectSession])
+  const projectAddress = useProjectAddress()
 
   return (
     <div className={styles.projectPage} data-project-id={project.id}>
@@ -115,7 +118,7 @@ export function ProjectPage({
         </div>
         {parent && (
           <p className={styles.muted}>
-            Part of <button type="button" className={styles.linkButton} onClick={() => onOpenProject(parent.id)}>{parent.name}</button>
+            Part of <AddressedButton href={projectAddress(parent.id)} className={styles.linkButton} onPress={() => onOpenProject(parent.id)}>{parent.name}</AddressedButton>
           </p>
         )}
         <ProjectPurpose project={project} rollup={rollup} stages={vocabulary?.stages ?? null} onChanged={onChanged} />
@@ -143,7 +146,7 @@ export function ProjectPage({
                 <ul className={styles.plainList}>
                   {rollup.children.map((child) => (
                     <li key={child.id}>
-                      <button type="button" className={styles.linkButton} onClick={() => onOpenProject(child.id)}>{child.name}</button>{' '}
+                      <AddressedButton href={projectAddress(child.id)} className={styles.linkButton} onPress={() => onOpenProject(child.id)}>{child.name}</AddressedButton>{' '}
                       <StageChip stage={child.stage} />
                       {child.goal && <div className={styles.muted}>{child.goal}</div>}
                     </li>

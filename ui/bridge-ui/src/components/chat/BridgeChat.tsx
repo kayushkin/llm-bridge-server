@@ -57,6 +57,8 @@ import SessionHeader from './SessionHeader'
 import { useNewSessionTarget, type NewSessionTarget } from './useNewSessionTarget'
 import { useGitRepos } from './useGitRepos'
 import { useAttachToken } from './useAttachToken'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import { loadMarkdownPref, saveMarkdownPref } from './threadPersistence'
 import { loadSidebarCollapsed, saveSidebarCollapsed } from './sidebarPersistence'
 import {
@@ -769,6 +771,7 @@ export function ThreadPane({
   // read or a prop — so computing it twice cannot disagree with itself, unlike the
   // compacting flag, which is hook-local and has to be threaded down from one instance.
   const sessionStatus = useStatusSlotContent(id, controls.compacting, composerStatus)
+  const sessionAddress = useSessionAddress()
   // The status slot lives at the foot of the transcript (`e0753eb`: one fixed-height
   // slot whose content swaps in place, rather than four strips popping between the
   // transcript and the composer). That home is right, and it has a hole: the Turns pane
@@ -1057,7 +1060,7 @@ export function ThreadPane({
       {id && <QuestionTray key={id} sessionId={id} onComposerAnswering={setComposerAnswering} />}
       {settings.forkedFromSessionId && (
         <div className="bc-fork-origin">
-          <button type="button" onClick={() => select(settings.forkedFromSessionId!)}>↖ Back to parent</button>
+          <AddressedButton href={sessionAddress(settings.forkedFromSessionId)} onPress={() => select(settings.forkedFromSessionId!)}>↖ Back to parent</AddressedButton>
         </div>
       )}
       {replacedByNotice ? (

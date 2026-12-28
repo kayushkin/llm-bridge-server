@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { AddressedButton } from '../AddressedButton'
 import { LineIcon } from './LineIcon'
 import { timeAgo } from '../../utils'
 import styles from './Chat.module.css'
@@ -6,6 +7,9 @@ import styles from './Chat.module.css'
 export interface SignalEntry {
   id: string
   title: string
+  /** The address of the chat the entry is about, which a middle click on its heading
+   *  opens in a new tab. A plain click unfolds the entry. */
+  address: string | null
   preview: string
   updatedAt: string
   count: number
@@ -19,7 +23,7 @@ function SignalEntryView({ entry, open, toggle }: { entry: SignalEntry; open: bo
   if (open && !visited) setVisited(true)
   return (
     <article className={styles.signalEntry} data-signal-entry="" data-expanded={open}>
-      <button type="button" className={styles.signalHeading} aria-expanded={open} onClick={toggle}>
+      <AddressedButton href={entry.address} role="button" className={styles.signalHeading} aria-expanded={open} onPress={toggle}>
         <span className={styles.signalSymbol}><LineIcon name="turns" /></span>
         <span className={styles.signalText}>
           <strong>{entry.title}</strong>
@@ -28,7 +32,7 @@ function SignalEntryView({ entry, open, toggle }: { entry: SignalEntry; open: bo
         {entry.count > 1 && <span className={styles.inboxCount}>{entry.count}</span>}
         <time dateTime={entry.updatedAt}>{timeAgo(entry.updatedAt)}</time>
         <LineIcon name="caret" />
-      </button>
+      </AddressedButton>
       {visited && <div hidden={!open} className={styles.signalContent}>{entry.content}</div>}
     </article>
   )

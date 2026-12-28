@@ -2,6 +2,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useBridgeConfig } from '../context'
 import { previewUrl, workingDirectoryLabel, type DevServerPreview } from '../devServerPreviews'
 import { useDevServerPreviews } from '../useDevServerPreviews'
+import { useThisPageAddress } from '../useThisPageAddress'
+import { AddressedButton } from './AddressedButton'
 import styles from './BridgePreviews.module.css'
 
 /**
@@ -22,6 +24,7 @@ export function BridgePreviews() {
   const pickedPort = Number(searchParams.get('port')) || null
   const picked = previews.find(preview => preview.port === pickedPort) ?? null
 
+  const pageAddress = useThisPageAddress()
   const pick = (port: number) => {
     const next = new URLSearchParams(searchParams)
     next.set('port', String(port))
@@ -59,7 +62,7 @@ export function BridgePreviews() {
           <ul className={styles.list}>
             {previews.map(preview => (
               <li key={preview.port}>
-                <PreviewRow preview={preview} selected={preview.port === pickedPort} onPick={() => pick(preview.port)} />
+                <PreviewRow preview={preview} selected={preview.port === pickedPort} href={pageAddress({ port: String(preview.port) })} onPick={() => pick(preview.port)} />
               </li>
             ))}
           </ul>
@@ -76,14 +79,14 @@ export function BridgePreviews() {
   )
 }
 
-function PreviewRow({ preview, selected, onPick }: { preview: DevServerPreview; selected: boolean; onPick: () => void }) {
+function PreviewRow({ preview, selected, href, onPick }: { preview: DevServerPreview; selected: boolean; href: string; onPick: () => void }) {
   const { routes } = useBridgeConfig()
   return (
     <div className={`${styles.row} ${selected ? styles.rowSelected : ''}`}>
-      <button type="button" className={styles.rowPick} onClick={onPick} disabled={!preview.preview_port}>
+      <AddressedButton href={href} className={styles.rowPick} onPress={onPick} disabled={!preview.preview_port}>
         <span className={styles.port}>:{preview.port}</span>
         <span className={styles.directory} title={preview.working_directory}>{workingDirectoryLabel(preview.working_directory)}</span>
-      </button>
+      </AddressedButton>
       <code className={styles.command} title={preview.command}>{preview.command}</code>
       {!preview.preview_port && <span className={styles.muted}>Every preview port is taken; stop another server to show this one.</span>}
       {preview.sessions && preview.sessions.length > 0 && (

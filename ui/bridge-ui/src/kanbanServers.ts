@@ -11,10 +11,9 @@
 
 import type { Board } from '@kayushkin/kanban-store-types'
 import type { PeerConnectionView, ServerDescription } from '@kayushkin/llm-bridge-types'
+import { chatConnectedServerSessionAddress, chatSessionAddress } from './chatAddresses'
 import { KANBAN_LAST_BOARD_STORAGE_KEY } from './constants'
 import {
-  CONNECTED_SERVER_PARAM,
-  CONNECTED_SERVER_SESSION_PARAM,
   connectedServerListings,
   thisServerLabel,
 } from './serverListings'
@@ -92,12 +91,10 @@ export function kanbanLastBoardStorageKey(server: KanbanServer): string {
  *  link holds the id of a session on the card's own server, so on a connected
  *  server it opens that server's session, never this server's session with
  *  the same id. */
-export function kanbanSessionHref(chatRoute: string, server: KanbanServer, sessionId: string): string {
-  if (server.connectionId === null) return `${chatRoute}?session=${encodeURIComponent(sessionId)}`
-  const params = new URLSearchParams()
-  params.set(CONNECTED_SERVER_PARAM, server.connectionId)
-  params.set(CONNECTED_SERVER_SESSION_PARAM, sessionId)
-  return `${chatRoute}?${params.toString()}`
+export function kanbanSessionHref(chatRoute: string, server: KanbanServer, sessionId: string): string | null {
+  return server.connectionId === null
+    ? chatSessionAddress(chatRoute, sessionId)
+    : chatConnectedServerSessionAddress(chatRoute, { connectionId: server.connectionId, sessionId })
 }
 
 /** One server's boards as the board picker shows them. */

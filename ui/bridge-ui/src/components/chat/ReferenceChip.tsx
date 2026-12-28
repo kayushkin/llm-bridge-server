@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { asksForANewTabOrWindow } from '../../newTabClicks'
 import { shownReferenceId } from '../../referenceChips'
 import { PageLink } from '../PageLink'
 import type { ReferenceChipStateWord } from '../../referenceChipStates'
@@ -108,12 +109,6 @@ const COPY_NOTICE_MILLISECONDS = 1600
 const WORD_JOINER = '⁠'
 
 type CopyOutcome = 'idle' | 'copied' | 'failed'
-
-/** A click the browser should handle itself on a link: one that asks for a
- *  new tab or window rather than for the chip. */
-function asksForANewTabOrWindow(event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): boolean {
-  return event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
-}
 
 function typesIntoAField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false

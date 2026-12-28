@@ -45,6 +45,8 @@ import { ProjectPage, StageChip, type ProjectQuestions, type RollupSlot } from '
 import { EffortChart, ProjectTimeline, StageBoard } from './ProjectsLandingViews'
 import { RefChip } from './RefChip'
 import { SessionsToFile } from './SessionsToFile'
+import { AddressedButton } from '../AddressedButton'
+import { useProjectAddress } from './useProjectAddress'
 import styles from './ProjectsView.module.css'
 
 // The projects, opened in the chat's workspace in place of the thread, as the
@@ -336,14 +338,15 @@ function ProjectsHeader({
   onClose: () => void
 }): JSX.Element {
   useRedrawEvery(AGE_REDRAW_MS)
+  const projectAddress = useProjectAddress()
   const age = asOf ? ageFromSeconds(asOf) : null
   return (
     <div className="bc-header">
       <div className={`bc-header-row ${styles.headerRow}`}>
         {onBack ? (
-          <button type="button" className={`bc-ctrl-btn ${styles.headerFixed}`} onClick={onBack} title="All projects" aria-label="All projects">
+          <AddressedButton href={projectAddress(null)} className={`bc-ctrl-btn ${styles.headerFixed}`} onPress={onBack} title="All projects" aria-label="All projects">
             ← <span className={styles.headerBackWords}>All projects</span>
-          </button>
+          </AddressedButton>
         ) : (
           <span aria-hidden>▦</span>
         )}
@@ -672,6 +675,7 @@ function ProjectTableRow({
   nowSeconds: number
   onOpen: () => void
 }): JSX.Element {
+  const projectAddress = useProjectAddress()
   const rollup = slot?.rollup ?? null
   const nextSteps = rollup ? openNextSteps(rollup) : []
   const cardCounts = rollup ? openCardCounts(rollup) : []
@@ -688,7 +692,7 @@ function ProjectTableRow({
     <tr data-project-id={project.id}>
       <td className={styles.cellName} title={[pathName, project.goal].filter(Boolean).join(' — ')}>
         {depth > 0 && <span className={styles.tableIndent} style={{ width: depth * 16 }} aria-hidden>↳</span>}
-        <button type="button" className={styles.tableProjectName} onClick={onOpen}>{project.name}</button>
+        <AddressedButton href={projectAddress(project.id)} className={styles.tableProjectName} onPress={onOpen}>{project.name}</AddressedButton>
       </td>
       <td className={styles.cellStage}><StageChip stage={project.stage} /></td>
       <td className={styles.cellNeeds}>

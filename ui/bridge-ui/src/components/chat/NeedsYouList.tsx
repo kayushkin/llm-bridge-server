@@ -2,9 +2,11 @@ import { useSessionNames } from '@kayushkin/chat-core'
 import { useMemo } from 'react'
 import type { ChatNeedingYou } from '../../chatsNeedingYou'
 import { PeerMessagesNeedingYou } from '../PeerMessageCards'
+import { AddressedButton } from '../AddressedButton'
 import { LooseEndRow, RemarkRow } from './ChatBriefCards'
 import { SignalRequestCard } from './SignalCard'
 import type { NeedsYou } from './useNeedsYou'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './Chat.module.css'
 
 /**
@@ -21,12 +23,14 @@ export function NeedsYouList({ needsYou, onSelectSession }: {
 }) {
   const { chats, peerMessages, noticeCount } = needsYou
   const sessionName = useSessionNames(useMemo(() => chats.map(chat => chat.sessionId), [chats]))
+  const sessionAddress = useSessionAddress()
   return (
     <>
       <PeerMessagesNeedingYou
         waiting={peerMessages.waiting}
         error={peerMessages.error}
         reload={peerMessages.reload}
+        sessionAddress={sessionAddress}
         onSelectSession={onSelectSession}
       />
       {chats.map(chat => (
@@ -53,17 +57,18 @@ function ChatBlock({ chat, name, needsYou, onSelectSession }: {
   needsYou: NeedsYou
   onSelectSession: (sessionId: string) => void
 }) {
+  const address = useSessionAddress()(chat.sessionId)
   return (
     <section className={styles.needsYouChat} data-chat-needing-you={chat.sessionId}>
       <div className={styles.needsYouChatHead}>
-        <button
-          type="button"
+        <AddressedButton
+          href={address}
           className={styles.inboxSessionButton}
           title="Open this chat"
-          onClick={() => onSelectSession(chat.sessionId)}
+          onPress={() => onSelectSession(chat.sessionId)}
         >
           {name}
-        </button>
+        </AddressedButton>
         {chat.itemCount > 1 && <span className={styles.inboxCount}>{chat.itemCount}</span>}
       </div>
       {chat.questionRequests.map(request => (

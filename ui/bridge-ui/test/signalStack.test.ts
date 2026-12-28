@@ -7,6 +7,7 @@ function entry(id: string): SignalEntry {
   return {
     id, title: 'Same session title', preview: `Question ${id}`, count: 1,
     updatedAt: '2026-10-10T12:00:00Z', content: `Reply form ${id}`,
+    address: `/chat?session=${id}`,
   }
 }
 

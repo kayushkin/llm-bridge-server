@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import type { PeerConnectionView } from '@kayushkin/llm-bridge-types'
+import { chatConnectedServerSessionAddress } from '../../chatAddresses'
 import { BridgeContext, useBridgeConfig } from '../../context'
 import { PEER_CONNECTIONS_PATH, peerConnectionBridgeConfig, peerRouteErrorText } from '../../peers'
 import { connectedServerLabel, connectionsThisServerAdministers } from '../../serverListings'
@@ -130,6 +131,7 @@ function WaitingOnConnectedServer({ connectionID, label, drawn, countInHeading, 
   onWaitingCount: (connectionID: string, waiting: number) => void
   onSelectSession: (connectionID: string, sessionID: string) => void
 }): JSX.Element | null {
+  const { routes } = useBridgeConfig()
   const { waiting, error, reload } = useWaitingPeerMessages()
   useEffect(() => {
     onWaitingCount(connectionID, waiting.length)
@@ -144,6 +146,7 @@ function WaitingOnConnectedServer({ connectionID, label, drawn, countInHeading, 
         waiting={waiting}
         error={error}
         reload={reload}
+        sessionAddress={sessionID => chatConnectedServerSessionAddress(routes.chat, { connectionId: connectionID, sessionId: sessionID })}
         onSelectSession={sessionID => onSelectSession(connectionID, sessionID)}
       />
     </section>

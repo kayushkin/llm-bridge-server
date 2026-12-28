@@ -17,9 +17,11 @@ import {
 import { PROJECTS_PAGE_AUTHOR, projectGoalPath, projectGoalsPath, type GoalListAnswer } from '../../projects'
 import { useProjectStore } from '../../useProjectStore'
 import { timeAgo } from '../../utils'
+import { AddressedButton } from '../AddressedButton'
 import { GoalRunCard, GoalRunStateChip } from './GoalRunCard'
 import { RefChip } from './RefChip'
 import { useNewSessionTarget } from './useNewSessionTarget'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './GoalRuns.module.css'
 import projectStyles from './ProjectsView.module.css'
 
@@ -105,6 +107,7 @@ function ProjectGoalRow({
   onActivateSession: (sessionId: string) => void
 }): JSX.Element {
   const { fetch: fetchFn, projectsBasePath } = useBridgeConfig()
+  const sessionAddress = useSessionAddress()
   const [starting, setStarting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -167,7 +170,7 @@ function ProjectGoalRow({
                 <GoalRunStateChip run={run} />
                 <span className={styles.muted}>{goalRunLimitsLine(run)}</span>
                 <span className={styles.muted}>{timeAgo(run.updated_at)}</span>
-                <button type="button" className={styles.linkButton} onClick={() => onActivateSession(run.session_id)}>open the chat</button>
+                <AddressedButton href={sessionAddress(run.session_id)} className={styles.linkButton} onPress={() => onActivateSession(run.session_id)}>open the chat</AddressedButton>
                 <button type="button" className={styles.linkButton} onClick={() => setOpened(opened === run.id ? null : run.id)}>
                   {opened === run.id ? 'hide' : 'details'}
                 </button>

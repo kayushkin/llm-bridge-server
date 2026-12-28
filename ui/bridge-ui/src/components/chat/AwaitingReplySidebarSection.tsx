@@ -4,7 +4,9 @@ import { useBridgeConfig } from '../../context'
 import { newestPreviewText, sendersLabel, waitingAgeLabel } from '../../awaitingReply'
 import { useAwaitingReply } from '../../useAwaitingReply'
 import { GROUP_HEADER_OWN_CONTROL_ATTRIBUTE, clickOpensOrClosesGroup } from '../../sidebarGroupHeaders'
+import { chatConversationAddress } from '../../chatAddresses'
 import { tooltip } from '../../tooltip'
+import { AddressedButton } from '../AddressedButton'
 
 const COLLAPSED_KEY = 'chat:awaiting-reply-collapsed'
 
@@ -64,7 +66,8 @@ export function AwaitingReplySidebarSection({ openRoomID, onOpenConversation }: 
           <div key={entry.room_id} data-room-id={entry.room_id}
             className={`bc-session-item bc-session-row-grid bc-awaiting-row ${entry.room_id === openRoomID ? 'bc-session-item-selected' : ''}`}>
             <span className="bc-session-status"><span className="bc-awaiting-dot" aria-label="waiting" /></span>
-            <button type="button" className="bc-session-item-main" onClick={() => onOpenConversation(entry.room_id)}
+            <AddressedButton href={chatConversationAddress(routes.chat, entry.room_id)} className="bc-session-item-main"
+              onPress={() => onOpenConversation(entry.room_id)}
               title={`${entry.name} · ${entry.platform}`}>
               <span className="bc-session-label bc-awaiting-label">
                 <span className="bc-awaiting-name">{entry.name}</span>
@@ -73,7 +76,7 @@ export function AwaitingReplySidebarSection({ openRoomID, onOpenConversation }: 
                   {senders && `${senders}: `}{newestPreviewText(entry)} · {waitingAgeLabel(entry.newest_message_at, now)}
                 </span>
               </span>
-            </button>
+            </AddressedButton>
             <span className="bc-session-slot-empty" />
             <button type="button" className="bc-awaiting-dismiss" title="Dismiss: mark it seen without opening it" aria-label={`Dismiss ${entry.name}`}
               onClick={() => void clear(entry, 'dismissed').then(result => setDismissError(result.ok ? null : result.error))}>✕</button>

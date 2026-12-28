@@ -284,6 +284,8 @@ export { GenericReferenceChip, RefusedReferenceChip } from './components/chat/Ge
 // state word only when something is wrong, the hover peek, and a panel whose
 // top strip has the id, Copy, Open and Close.
 export { ReferenceChip } from './components/chat/ReferenceChip'
+export { AddressedButton, type AddressedButtonProps } from './components/AddressedButton'
+export { useThisPageAddress } from './useThisPageAddress'
 export type {
   ReferenceChipProps,
   ReferenceChipOpenTarget,

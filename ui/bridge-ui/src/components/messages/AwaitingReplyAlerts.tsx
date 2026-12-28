@@ -7,6 +7,8 @@ import { useAwaitingReply } from '../../useAwaitingReply'
 import { useBrowserAlertSettings } from '../../useBrowserAlertSettings'
 import { playAlertSound } from '../../alertSound'
 import { openConversationInChat } from '../../chatConversationEvents'
+import { chatConversationAddress } from '../../chatAddresses'
+import { AddressedButton } from '../AddressedButton'
 
 /** How long a pop-up stays before it goes by itself. */
 const POP_UP_MS = 15_000
@@ -36,10 +38,11 @@ export function AwaitingReplyAlerts() {
   const [soundError, setSoundError] = useState<string | null>(null)
   const inChat = pathname === routes.chat
 
+  const waitingAddress = (entry: WaitingConversation) => `${routes.messageWaiting}?room=${encodeURIComponent(entry.room_id)}`
   const open = (entry: WaitingConversation) => {
     setPopUps(current => current.filter(popUp => popUp.entry.room_id !== entry.room_id))
     if (inChat) openConversationInChat(entry.room_id)
-    else navigate(`${routes.messageWaiting}?room=${encodeURIComponent(entry.room_id)}`)
+    else navigate(waitingAddress(entry))
   }
   const openRef = useRef(open)
   openRef.current = open
@@ -81,14 +84,14 @@ export function AwaitingReplyAlerts() {
         const { title, line } = arrivalText(entry)
         return (
           <div key={key} className="bc-awaiting-popup">
-            <button type="button" className="bc-awaiting-popup-open" onClick={() => open(entry)}
+            <AddressedButton href={inChat ? chatConversationAddress(routes.chat, entry.room_id) : waitingAddress(entry)} className="bc-awaiting-popup-open" onPress={() => open(entry)}
               title={inChat ? 'Open it in the chat' : 'Open it on Waiting on you'}>
               <span className="bc-awaiting-popup-title">{title}</span>
               <span className="bc-awaiting-popup-line">{line}</span>
               <span className="bc-awaiting-popup-meta">
                 {entry.platform}{soundError ? ` · no sound: ${soundError}` : ''}
               </span>
-            </button>
+            </AddressedButton>
             <button type="button" className="bc-awaiting-popup-close" aria-label="Close"
               onClick={() => setPopUps(current => current.filter(popUp => popUp.key !== key))}>✕</button>
           </div>

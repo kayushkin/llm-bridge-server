@@ -166,8 +166,10 @@
 @keyframes zineSpin { to { transform: rotate(374deg); } }
 
 /* ---------- buttons, inputs ---------- */
-[data-theme="zine"] button { transition: transform 0.15s cubic-bezier(0.34, 1.8, 0.64, 1); }
-[data-theme="zine"] button:not(:disabled):active { transform: translate(1px, 2px) scale(0.97); }
+[data-theme="zine"] button,
+[data-theme="zine"] a:where(.bc-addressed-button) { transition: transform 0.15s cubic-bezier(0.34, 1.8, 0.64, 1); }
+[data-theme="zine"] button:not(:disabled):active,
+[data-theme="zine"] a:where(.bc-addressed-button):active { transform: translate(1px, 2px) scale(0.97); }
 [data-theme="zine"] input:focus-visible,
 [data-theme="zine"] textarea:focus-visible,
 [data-theme="zine"] select:focus-visible { outline: 2px solid var(--zine-pink); outline-offset: 1px; }
@@ -1039,7 +1041,7 @@
   font-family: 'Nunito', sans-serif;
 }
 [data-theme="zine"] .bc-session-search-input:focus { border-color: var(--zine-ink); box-shadow: 3px 3px 0 var(--zine-pink); }
-[data-theme="zine"] [aria-label="Signals needing you"] > :first-child button:first-child {
+[data-theme="zine"] [aria-label="Signals needing you"] > :first-child :is(button, .bc-addressed-button):first-child {
   width: calc(100% - 16px);
   margin: 0 8px;
   padding: 3px 12px 3px 8px;
@@ -1683,7 +1685,7 @@
   border: 2px solid var(--zine-ink);
   box-shadow: 3px 3px 0 var(--zine-ink);
 }
-[data-theme="zine"] [data-signal-entry] > button strong {
+[data-theme="zine"] [data-signal-entry] > :is(button, .bc-addressed-button) strong {
   font-family: 'Archivo Black', sans-serif;
   font-weight: 400;
   letter-spacing: -.03em;

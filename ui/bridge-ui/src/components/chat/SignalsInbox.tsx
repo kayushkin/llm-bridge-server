@@ -3,6 +3,9 @@ import { useOpenSignalsByAttention, useSessionNames, type Signal, type SignalReq
 import { SignalRequestCard } from './SignalCard'
 import { loadBackgroundInboxOpen, loadInboxOpen, saveBackgroundInboxOpen, saveInboxOpen } from './sidebarPersistence'
 import { backgroundSessionTypeLabel, sessionTypeOfRequest, signalSection } from '../../signalAttentionSections'
+import { useBridgeConfig } from '../../context'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './Chat.module.css'
 import { withoutSignalsOfWaitingPeerMessages } from '../../peerMessages'
 import { NeedsYouList } from './NeedsYouList'
@@ -58,6 +61,8 @@ export default function SignalsInbox({
   /** Show every signal on the thread pane's full width (`SignalsPage`). */
   onOpenSignalsPage: () => void
 }) {
+  const { routes } = useBridgeConfig()
+  const sessionAddress = useSessionAddress()
   const { background, sessionTypeOf, reload } = useOpenSignalsByAttention()
   const needsYou = useNeedsYou()
   const [open, setOpen] = useState(loadInboxOpen)
@@ -116,14 +121,14 @@ export default function SignalsInbox({
 
           {open && (
             <div className={styles.inboxBody}>
-              <button
-                type="button"
+              <AddressedButton
+                href={routes.signals || null}
                 className={styles.inboxOpenPage}
                 title="Show every signal in full, in place of the chat"
-                onClick={onOpenSignalsPage}
+                onPress={onOpenSignalsPage}
               >
                 Open all on the signals page
-              </button>
+              </AddressedButton>
               <NeedsYouList needsYou={needsYou} onSelectSession={onSelectSession} />
             </div>
           )}
@@ -162,14 +167,14 @@ export default function SignalsInbox({
                   // clear the row is to answer a question that no longer matters.
                   allowDismissWithoutAnswer
                   header={
-                    <button
-                      type="button"
+                    <AddressedButton
+                      href={sessionAddress(request.sessionId)}
                       className={styles.inboxSessionButton}
                       title="Open this session"
-                      onClick={() => onSelectSession(request.sessionId)}
+                      onPress={() => onSelectSession(request.sessionId)}
                     >
                       {backgroundCardLabel(request, sessionName, sessionTypeOf)}
-                    </button>
+                    </AddressedButton>
                   }
                 />
               ))}
@@ -212,19 +217,20 @@ export function NeedsYouDropdown({
   /** Show every signal on the thread pane's full width (`SignalsPage`). */
   onOpenSignalsPage: () => void
 }) {
+  const { routes } = useBridgeConfig()
   const connectedServerWaiting = useConnectedServerWaitingCounts()
   const nothingWaiting = needsYou.chats.length + needsYou.peerMessages.waiting.length + connectedServerWaiting.total === 0
 
   return (
     <div className={`${styles.inboxBody} bc-needs-you-dropdown`} role="region" aria-label="Signals needing you, from the orchestrator row">
-      <button
-        type="button"
+      <AddressedButton
+        href={routes.signals || null}
         className={styles.inboxOpenPage}
         title="Show every signal in full, in place of the chat"
-        onClick={onOpenSignalsPage}
+        onPress={onOpenSignalsPage}
       >
         Open all on the signals page
-      </button>
+      </AddressedButton>
       {nothingWaiting && needsYou.errors.length === 0 && <p className="bc-needs-you-empty">Nothing is waiting on you.</p>}
       <NeedsYouList needsYou={needsYou} onSelectSession={onSelectSession} />
       {/* Last: its heading would otherwise seem to hold the chats below it, which

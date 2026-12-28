@@ -15,6 +15,8 @@ import {
   sessionFilingsToDecide,
   type SessionFilingListAnswer,
 } from '../../projects'
+import { AddressedButton } from '../AddressedButton'
+import { useSessionAddress } from './useSessionAddress'
 import styles from './ProjectsView.module.css'
 
 // The chats project-store's session filer was not sure enough of to file by
@@ -134,6 +136,7 @@ export interface SessionsToFileListProps {
 
 /** The list itself, drawn from what it is given. */
 export function SessionsToFileList({ filings, projects, busyFilingId, error, onSelectSession, onFile, onLeaveUnfiled }: SessionsToFileListProps): JSX.Element {
+  const sessionAddress = useSessionAddress()
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const tree = useMemo(() => projectTree(projects), [projects])
   const busy = busyFilingId !== null
@@ -157,9 +160,9 @@ export function SessionsToFileList({ filings, projects, busyFilingId, error, onS
             return (
               <li key={filing.id} className={`${styles.suggestion} ${styles.toFileRow}`} data-session-filing-id={filing.id}>
                 <div className={styles.suggestionText}>
-                  <button type="button" className={styles.cardName} onClick={() => onSelectSession(filing.session_id)} title="Open this chat">
+                  <AddressedButton href={sessionAddress(filing.session_id)} className={styles.cardName} onPress={() => onSelectSession(filing.session_id)} title="Open this chat">
                     {name}
-                  </button>
+                  </AddressedButton>
                   <div>{filing.goal || 'No brief was written for this chat: judged from its name.'}</div>
                   {filing.why && <div className={styles.muted}>{filing.why}</div>}
                   <div className={`${styles.muted} ${styles.mono}`}>{filing.session_id} · {filing.id} · {filing.model}</div>
