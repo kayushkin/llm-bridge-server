@@ -1,6 +1,7 @@
 package splitter
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -450,6 +451,26 @@ func TestSplitWithAssignments_ReportsBareAssignments(t *testing.T) {
 	for _, atom := range Split(`dir=$(mktemp -d)`) {
 		if atom.Kind == AtomAssignment {
 			t.Errorf("Split reported an assignment: %+v", atom)
+		}
+	}
+}
+
+func TestSplitWithSubshellsNamesEachOne(t *testing.T) {
+	const command = `a; (b; (c); d); e "$(f)"; { g; }; bash -c 'h; (i)'; eval 'j; (k)'; cat <(l)`
+	got := map[string]string{}
+	for _, atom := range SplitWith(command, Options{Subshells: true}) {
+		got[atom.Argv[0]] = atom.Subshell
+	}
+	want := map[string]string{
+		"a": "", "b": "1", "c": "1/2", "d": "1", "e": "", "f": "3", "g": "",
+		"bash": "", "h": "4", "i": "4/5", "eval": "", "j": "", "k": "6", "cat": "", "l": "7",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("subshells = %v\nwant %v", got, want)
+	}
+	for _, atom := range Split(command) {
+		if atom.Subshell != "" {
+			t.Errorf("Split names a subshell: %+v", atom)
 		}
 	}
 }

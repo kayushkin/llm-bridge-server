@@ -110,6 +110,11 @@ func TestShellCommands(t *testing.T) {
 		{"literal variable", `out=~/old-build; rm -rf "$out"`, []Rule{RuleDeleteOutsideWorkingTree}},
 		{"cd into a variable, delete inside the working tree", `W=~/repos/app-wt-feature && cd $W && rm -rf build`, nil},
 		{"cd into a variable, delete outside", `P=~/scratch/probe && cd "$P" && rm -rf build`, []Rule{RuleDeleteOutsideWorkingTree}},
+		{"cd in a subshell ends with it", "(cd /srv && make); rm -rf build", nil},
+		{"delete in the subshell", "(cd /srv && rm -rf build)", []Rule{RuleDeleteOutsideWorkingTree}},
+		{"cd in a command substitution ends with it", "v=$(cd /srv && cat VERSION); rm -rf build", nil},
+		{"cd in bash -c ends with it", "bash -c 'cd /srv && make'; rm -rf build", nil},
+		{"cd in braces stays", "{ cd /srv; make; }; rm -rf build", []Rule{RuleDeleteOutsideWorkingTree}},
 		{"variable set again to the unknown", `out=/tmp/x; out=$1; rm -rf "$out"`, []Rule{RuleDeleteTargetUnknown}},
 		{"process id in a temp name", "rm -f /tmp/digest-$$.json /tmp/patch-${RANDOM}.json", nil},
 

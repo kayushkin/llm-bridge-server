@@ -45,6 +45,20 @@ type shellLine struct {
 	// variables holds what the line has assigned so far. It is replaced,
 	// never changed, so each command keeps the map it saw.
 	variables map[string]string
+	// directories is where each subshell of the line stands, by the name the
+	// splitter gives it, once a cd has run in it.
+	directories map[string]string
+}
+
+// directoryOf is where a subshell stands: where its own last cd took it, else
+// where the shell around it stands. So a cd in ( ... ) ends with it.
+func (line *shellLine) directoryOf(subshell string) string {
+	for {
+		if directory, moved := line.directories[subshell]; moved || subshell == "" {
+			return directory
+		}
+		subshell = subshell[:max(strings.LastIndex(subshell, "/"), 0)]
+	}
 }
 
 // ErrCommandUnparseable is returned for a shell command the parser cannot
@@ -55,14 +69,14 @@ var ErrCommandUnparseable = errors.New("shell command cannot be parsed")
 // parseShellLine splits a command line into the commands it runs, in order,
 // following cd so each knows its directory.
 func parseShellLine(command, directory, home string, remote bool) (shellLine, error) {
-	var line shellLine
-	for _, atom := range splitter.SplitWith(command, splitter.Options{Reads: true, Assignments: true}) {
+	line := shellLine{directories: map[string]string{"": directory}}
+	for _, atom := range splitter.SplitWith(command, splitter.Options{Reads: true, Assignments: true, Subshells: true}) {
 		switch atom.Kind {
 		case splitter.AtomUnparseable:
 			return shellLine{}, fmt.Errorf("%w: %s", ErrCommandUnparseable, atom.Reason)
 		case splitter.AtomReadRedirect:
 			target := substituteVariables(atom.Target, line.variables)
-			line.reads = append(line.reads, shellRead{target: target, directory: directory, captured: atom.InCommandSubstitution})
+			line.reads = append(line.reads, shellRead{target: target, directory: line.directoryOf(atom.Subshell), captured: atom.InCommandSubstitution})
 		case splitter.AtomRedirect:
 			// A write redirect replaces a file's contents. Like the Write
 			// tool, that is ordinary work, not one of the actions this
@@ -70,8 +84,7 @@ func parseShellLine(command, directory, home string, remote bool) (shellLine, er
 		case splitter.AtomAssignment:
 			line.assign(atom)
 		case splitter.AtomCall:
-			var err error
-			if directory, err = line.addCall(atom, directory, home, remote); err != nil {
+			if err := line.addCall(atom, home, remote); err != nil {
 				return shellLine{}, err
 			}
 		}
@@ -79,27 +92,30 @@ func parseShellLine(command, directory, home string, remote bool) (shellLine, er
 	return line, nil
 }
 
-// addCall records one command and returns the directory the next one runs in.
-func (line *shellLine) addCall(atom splitter.Atom, directory, home string, remote bool) (string, error) {
+// addCall records one command, or follows it when it is a cd.
+func (line *shellLine) addCall(atom splitter.Atom, home string, remote bool) error {
 	argv, fromInput := unwrapCommand(atom.Argv)
 	if len(argv) == 0 {
-		return directory, nil
+		return nil
 	}
+	directory := line.directoryOf(atom.Subshell)
 	switch path.Base(argv[0]) {
 	case "cd", "pushd":
-		return changedDirectory(argv, line.variables, directory, home), nil
+		line.directories[atom.Subshell] = changedDirectory(argv, line.variables, directory, home)
+		return nil
 	case "popd":
-		return "", nil
+		line.directories[atom.Subshell] = ""
+		return nil
 	case "ssh":
 		if remoteCommand := sshRemoteCommand(argv); remoteCommand != "" {
 			nested, err := parseShellLine(remoteCommand, "", "", true)
 			if err != nil {
-				return "", fmt.Errorf("ssh remote command: %w", err)
+				return fmt.Errorf("ssh remote command: %w", err)
 			}
 			line.commands = append(line.commands, nested.commands...)
 			line.reads = append(line.reads, nested.reads...)
 		}
-		return directory, nil
+		return nil
 	}
 	line.commands = append(line.commands, shellCommand{
 		argv:               argv,
@@ -110,7 +126,7 @@ func (line *shellLine) addCall(atom splitter.Atom, directory, home string, remot
 		captured:           atom.InCommandSubstitution,
 		variables:          line.variables,
 	})
-	return directory, nil
+	return nil
 }
 
 // assign records the path a bare NAME=value gives NAME: the value itself

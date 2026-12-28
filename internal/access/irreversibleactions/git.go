@@ -9,23 +9,44 @@ import (
 // the subcommand.
 var gitOptionsWithValue = words("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source", "--list-cmds")
 
-// gitSubcommand returns the subcommand of a git line and the words after it,
-// past git's own options (-C dir, -c key=value, --git-dir...).
-func gitSubcommand(argv []string) (string, []string, bool) {
+// gitInvocation is a git line taken apart.
+type gitInvocation struct {
+	subcommand string
+	// args are the words after the subcommand.
+	args []string
+	// directories are the values of -C, in order.
+	directories []string
+	// namesRepository is set when an option of git's own picks the repo in
+	// some way other than its directory.
+	namesRepository bool
+}
+
+// parseGit reads a git line past git's own options (-C dir, -c key=value,
+// --git-dir...).
+func parseGit(argv []string) (gitInvocation, bool) {
 	if path.Base(argv[0]) != "git" {
-		return "", nil, false
+		return gitInvocation{}, false
 	}
+	var invocation gitInvocation
 	for i := 1; i < len(argv); i++ {
 		word := argv[i]
+		name, _, _ := strings.Cut(word, "=")
+		if name == "--git-dir" || name == "--work-tree" || name == "--namespace" {
+			invocation.namesRepository = true
+		}
 		switch {
+		case word == "-C" && i+1 < len(argv):
+			i++
+			invocation.directories = append(invocation.directories, argv[i])
 		case gitOptionsWithValue[word]:
 			i++
 		case strings.HasPrefix(word, "-"):
 		default:
-			return word, argv[i+1:], true
+			invocation.subcommand, invocation.args = word, argv[i+1:]
+			return invocation, true
 		}
 	}
-	return "", nil, false
+	return gitInvocation{}, false
 }
 
 var gitPushOptionsWithValue = words("-o", "--push-option", "--repo", "--receive-pack", "--exec")
@@ -109,25 +130,29 @@ func gitCheckoutRules(args []string) []Rule {
 		}
 	}
 	for _, operand := range operandsOf(args, gitCheckoutOptionsWithValue) {
-		if operand == "." || strings.HasPrefix(operand, "./") || operand == ":/" {
+		if isCheckoutPath(operand) {
 			return []Rule{RuleGitCheckoutDiscard}
 		}
 	}
 	return nil
 }
 
-func classifyGit(command shellCommand) []Finding {
-	subcommand, args, ok := gitSubcommand(command.argv)
-	if !ok {
-		return nil
-	}
-	rulesOf, known := gitRules[subcommand]
+func isCheckoutPath(operand string) bool {
+	return operand == "." || strings.HasPrefix(operand, "./") || operand == ":/"
+}
+
+// classifyGit reports the rules one git command falls under. earlier are the
+// changes the line's git commands before it make.
+func classifyGit(command shellCommand, invocation gitInvocation, home string, earlier []string) []Finding {
+	rulesOf, known := gitRules[invocation.subcommand]
 	if !known {
 		return nil
 	}
 	var findings []Finding
-	for _, rule := range rulesOf(args) {
-		findings = append(findings, newFinding(rule, command.line, ""))
+	for _, rule := range rulesOf(invocation.args) {
+		finding := newFinding(rule, command.line, "")
+		finding.Git = gitActionOf(rule, invocation, command, home, earlier)
+		findings = append(findings, finding)
 	}
 	return findings
 }

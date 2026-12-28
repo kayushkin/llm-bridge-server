@@ -8,12 +8,14 @@
 // rule; the permission gate, or a replay of past calls, applies the
 // operator's choice of rules to them. It reads only the call and never the
 // disk, so it cannot tell a clean work tree from a dirty one: a finding says
-// "this kind of action", not "this action loses something".
+// "this kind of action", not "this action loses something". Package atstake,
+// below it, asks git that second question.
 package irreversibleactions
 
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -48,6 +50,9 @@ type Finding struct {
 	// Target is the path, ref or address the action falls on, when the call
 	// names one.
 	Target string `json:"target,omitempty"`
+	// Git says what a git finding's command would discard, for package
+	// atstake to look up; nil for every other finding.
+	Git *GitAction `json:"-"`
 }
 
 // Settings are the host's additions to the built-in rules. The built-in
@@ -191,12 +196,18 @@ func (c *Classifier) classifyShellCommand(command string, call Call) ([]Finding,
 		return nil, err
 	}
 	var findings []Finding
+	var gitChanges []string
 	for _, each := range line.commands {
 		home := call.HomeDirectory
 		if each.remote {
 			home = ""
 		}
-		findings = append(findings, classifyGit(each)...)
+		if invocation, isGit := parseGit(each.argv); isGit {
+			findings = append(findings, classifyGit(each, invocation, home, slices.Clone(gitChanges))...)
+			if change, changes := gitChange(invocation); changes {
+				gitChanges = append(gitChanges, change)
+			}
+		}
 		findings = append(findings, classifyDeletion(each, call)...)
 		findings = append(findings, c.classifySecretRead(each, home)...)
 		findings = append(findings, classifyMessage(each)...)

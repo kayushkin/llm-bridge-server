@@ -23,6 +23,7 @@ package splitter
 
 import (
 	"path"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -83,6 +84,12 @@ type Atom struct {
 	// InCommandSubstitution is set when the atom runs inside $(...) or
 	// backticks, so its output is captured into a word rather than printed.
 	InCommandSubstitution bool `json:"in_command_substitution,omitempty"`
+
+	// Subshell names the subshell the atom runs in, so a caller that follows
+	// cd knows where its effect ends: "" for the shell of the line itself,
+	// "2" for the second subshell in it, "2/3" for one inside that. Only
+	// SplitWith with Subshells sets it.
+	Subshell string `json:"subshell,omitempty"`
 }
 
 // Options name the atoms a caller wants beside the calls and write
@@ -94,6 +101,9 @@ type Options struct {
 	// Assignments adds an AtomAssignment for each NAME=value statement that
 	// runs no command, for a caller that follows a path through a variable.
 	Assignments bool
+	// Subshells sets Subshell on each atom inside ( ... ), $( ... ),
+	// <( ... ) or a script given to a shell with -c.
+	Subshells bool
 }
 
 // Split parses a Bash command and returns its atoms. Order in the returned
@@ -101,15 +111,42 @@ type Options struct {
 // commands appearing after their containing call). Callers must allow only if
 // every atom is allowed under the rule set.
 func Split(command string) []Atom {
-	return split(command, Options{})
+	return split(command, Options{}, &subshellNames{})
 }
 
 // SplitWith is Split with the extra atoms options ask for.
 func SplitWith(command string, options Options) []Atom {
-	return split(command, options)
+	return split(command, options, &subshellNames{})
 }
 
-func split(command string, options Options) []Atom {
+// subshellNames gives each subshell of a command line its name. One is shared
+// by a line and the scripts nested in it, so no two subshells share a name.
+type subshellNames struct {
+	// current is the subshell being read; "" is the line's own shell.
+	current string
+	opened  int
+}
+
+// open enters a new subshell and returns the function that leaves it.
+func (names *subshellNames) open() func() {
+	outer := names.current
+	names.opened++
+	names.current = strconv.Itoa(names.opened)
+	if outer != "" {
+		names.current = outer + "/" + names.current
+	}
+	return func() { names.current = outer }
+}
+
+func startsSubshell(node syntax.Node) bool {
+	switch node.(type) {
+	case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
+		return true
+	}
+	return false
+}
+
+func split(command string, options Options, names *subshellNames) []Atom {
 	parser := syntax.NewParser()
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {
@@ -121,17 +158,38 @@ func split(command string, options Options) []Atom {
 	}
 	substituted := statementsInCommandSubstitutions(file)
 	var atoms []Atom
+	// Walk calls back with nil when it leaves a node, so leaving holds what
+	// to do then for each node it is inside.
+	var leaving []func()
 	syntax.Walk(file, func(n syntax.Node) bool {
+		if n == nil {
+			leaving[len(leaving)-1]()
+			leaving = leaving[:len(leaving)-1]
+			return true
+		}
+		leave := func() {}
+		if startsSubshell(n) {
+			leave = names.open()
+		}
+		leaving = append(leaving, leave)
 		stmt, ok := n.(*syntax.Stmt)
 		if !ok {
 			return true
 		}
 		first := len(atoms)
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
-			extractCall(call, &atoms, options)
+			extractCall(call, &atoms, options, names)
 		}
 		for _, r := range stmt.Redirs {
 			extractRedirect(r, &atoms, options)
+		}
+		if options.Subshells {
+			for i := first; i < len(atoms); i++ {
+				// A script given to bash -c named its own atoms already.
+				if atoms[i].Subshell == "" {
+					atoms[i].Subshell = names.current
+				}
+			}
 		}
 		if substituted[stmt] {
 			for i := first; i < len(atoms); i++ {
@@ -169,7 +227,7 @@ func statementsInCommandSubstitutions(file *syntax.File) map[*syntax.Stmt]bool {
 	return nested
 }
 
-func extractCall(c *syntax.CallExpr, atoms *[]Atom, options Options) {
+func extractCall(c *syntax.CallExpr, atoms *[]Atom, options Options, names *subshellNames) {
 	if len(c.Args) == 0 {
 		// Bare assignments without a command (FOO=bar on a line by itself)
 		// run nothing; report them only to a caller that asked.
@@ -193,12 +251,14 @@ func extractCall(c *syntax.CallExpr, atoms *[]Atom, options Options) {
 	// atom too.
 	if isShell(argv[0]) {
 		if inner := dashCArg(argv); inner != "" {
-			*atoms = append(*atoms, split(inner, options)...)
+			leave := names.open()
+			*atoms = append(*atoms, split(inner, options, names)...)
+			leave()
 		}
 	}
 	// eval joins its args and runs them; same treatment.
 	if argv[0] == "eval" && len(argv) > 1 {
-		*atoms = append(*atoms, split(strings.Join(argv[1:], " "), options)...)
+		*atoms = append(*atoms, split(strings.Join(argv[1:], " "), options, names)...)
 	}
 }
 

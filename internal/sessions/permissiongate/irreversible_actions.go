@@ -8,10 +8,12 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/irreversibleactions"
+	"github.com/kayushkin/llm-bridge-server/internal/access/irreversibleactions/atstake"
 	"github.com/kayushkin/llm-bridge-server/internal/childprocessenv"
 	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
@@ -20,17 +22,29 @@ import (
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
+// atStakeTimeLimit bounds what the recorder spends asking git about one tool
+// call, which waits meanwhile. The harness waits a day for the gate's answer.
+const atStakeTimeLimit = 5 * time.Second
+
 // recordIrreversibleActions writes to the log each action in a tool call that
 // the irreversible-action rules would stop, while irreversible_actions.record
-// is on. It returns nothing on purpose, so the gate's answer cannot depend on
-// it: the rules are measured on live calls before anyone decides to enforce
-// one. The log line names the call by its tool_use_id and never carries the
-// command, which may hold a token; the session log has the command.
+// is on, and whether git says a git one would lose anything. It returns
+// nothing on purpose, so the gate's answer cannot depend on it: the rules are
+// measured on live calls before anyone decides to enforce one. The log line
+// names the call by its tool_use_id and never carries the command, which may
+// hold a token; the session log has the command.
 func (s *Service) recordIrreversibleActions(bridgeID string, sess *store.Session, payload prehookanswers.Payload) {
 	if s.Settings == nil || !s.Settings.Boolean(config.SettingIrreversibleActionsRecord) {
 		return
 	}
-	findings, err := s.classifyIrreversibleActions(sess, payload)
+	// A panic here would end the request with no answer, and the harness
+	// blocks a call whose gate does not answer.
+	defer func() {
+		if fault := recover(); fault != nil {
+			log.Printf("[irreversible-actions] ERROR bridge=%s tool=%s tool_use_id=%s: panic: %v\n%s", bridgeID, payload.ToolName, payload.ToolUseID, fault, debug.Stack())
+		}
+	}()
+	findings, place, err := s.classifyIrreversibleActions(sess, payload)
 	switch {
 	case errors.Is(err, irreversibleactions.ErrCommandUnparseable):
 		// A command the shell parser cannot read is a call the rules could
@@ -39,11 +53,39 @@ func (s *Service) recordIrreversibleActions(bridgeID string, sess *store.Session
 	case err != nil:
 		log.Printf("[irreversible-actions] ERROR bridge=%s tool=%s tool_use_id=%s: %v", bridgeID, payload.ToolName, payload.ToolUseID, err)
 	default:
-		for _, finding := range findings {
-			log.Printf("[irreversible-actions] would stop bridge=%s tool=%s tool_use_id=%s rule=%s category=%s target=%q",
-				bridgeID, payload.ToolName, payload.ToolUseID, finding.Rule, finding.Category, loggableTarget(finding))
+		stakes := stakesAtPlace(findings, place)
+		for i, finding := range findings {
+			log.Printf("[irreversible-actions] would stop bridge=%s tool=%s tool_use_id=%s rule=%s category=%s target=%q at_stake=%s git_said=%q earlier_git_commands=%q",
+				bridgeID, payload.ToolName, payload.ToolUseID, finding.Rule, finding.Category, loggableTarget(finding),
+				stakes[i].AtStake, stakes[i].GitSaid, earlierGitCommands(finding))
 		}
 	}
+}
+
+// stakesAtPlace asks git what each finding would lose, in the repo as it
+// stands now, before the call runs. Another machine's repos cannot be asked
+// from here.
+func stakesAtPlace(findings []irreversibleactions.Finding, place sessionPlace) []atstake.Stake {
+	if place.onThisMachine {
+		ctx, cancel := context.WithTimeout(context.Background(), atStakeTimeLimit)
+		defer cancel()
+		return atstake.Judge(ctx, findings)
+	}
+	stakes := make([]atstake.Stake, len(findings))
+	for i := range findings {
+		stakes[i] = atstake.UnknownBecause("the session is not known to run on this server's machine")
+	}
+	return stakes
+}
+
+// earlierGitCommands lists the changes git commands before the finding's make
+// in the same call. git was asked before them, so a branch the call merges and
+// then deletes reads as unmerged.
+func earlierGitCommands(finding irreversibleactions.Finding) string {
+	if finding.Git == nil {
+		return ""
+	}
+	return strings.Join(finding.Git.EarlierGitCommands, ", ")
 }
 
 // loggableTarget is a finding's target when that is a path. A message
@@ -64,19 +106,20 @@ func loggableTarget(finding irreversibleactions.Finding) string {
 	return ""
 }
 
-func (s *Service) classifyIrreversibleActions(sess *store.Session, payload prehookanswers.Payload) ([]irreversibleactions.Finding, error) {
+func (s *Service) classifyIrreversibleActions(sess *store.Session, payload prehookanswers.Payload) ([]irreversibleactions.Finding, sessionPlace, error) {
 	classifier, err := irreversibleactions.NewClassifier(irreversibleactions.Settings{
 		SecretPathPatterns:      s.Settings.StringList(config.SettingIrreversibleActionsSecretPaths),
 		MessageSendingToolNames: s.Settings.StringList(config.SettingIrreversibleActionsMessageTools),
 	})
 	if err != nil {
-		return nil, err
+		return nil, sessionPlace{}, err
 	}
 	place, err := s.placeOfSession(sess)
 	if err != nil {
-		return nil, err
+		return nil, sessionPlace{}, err
 	}
-	return classifyAtPlace(classifier, payload, place, s.Settings.StringList(config.SettingIrreversibleActionsDisposable))
+	findings, err := classifyAtPlace(classifier, payload, place, s.Settings.StringList(config.SettingIrreversibleActionsDisposable))
+	return findings, place, err
 }
 
 // classifyAtPlace judges one tool call as running at place, where the

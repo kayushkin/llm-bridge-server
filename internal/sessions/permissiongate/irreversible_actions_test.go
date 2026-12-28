@@ -228,24 +228,7 @@ func TestDisposableDirectoriesPutTheHomeInOrLeaveItsFoldersOut(t *testing.T) {
 // holds it: a session on a machine whose transport is local runs where this
 // server does and has its home, and one on a runner has neither.
 func TestPlaceOfSessionReadsTheMachineOfItsInstance(t *testing.T) {
-	machineStore := machinestest.NewStore(t)
-	for _, machine := range []msg.Machine{
-		{ID: "m_server", Name: "server", Transport: msg.TransportLocal},
-		{ID: "m_laptop", Name: "laptop", Transport: msg.TransportRunner},
-	} {
-		if err := machineStore.CreateMachine(&machine); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, instance := range []msg.Instance{
-		{ID: "inst-server", Name: "server/claude", MachineID: "m_server", HarnessType: msg.HarnessClaudeCode, Enabled: true},
-		{ID: "inst-laptop", Name: "laptop/claude", MachineID: "m_laptop", HarnessType: msg.HarnessClaudeCode, Enabled: true},
-	} {
-		if err := machineStore.CreateInstance(&instance); err != nil {
-			t.Fatal(err)
-		}
-	}
-	service := &Service{Dependencies: Dependencies{HarnessStore: func() *machines.Store { return machineStore }}}
+	service := serviceWithMachines(t)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -265,5 +248,67 @@ func TestPlaceOfSessionReadsTheMachineOfItsInstance(t *testing.T) {
 	}
 	if want := (sessionPlace{workingDirectory: "/srv/app"}); place != want {
 		t.Errorf("session on a runner: place = %+v, want %+v", place, want)
+	}
+}
+
+// serviceWithMachines records with one instance on this server's machine and
+// one on a runner.
+func serviceWithMachines(t *testing.T) *Service {
+	t.Helper()
+	machineStore := machinestest.NewStore(t)
+	for _, machine := range []msg.Machine{
+		{ID: "m_server", Name: "server", Transport: msg.TransportLocal},
+		{ID: "m_laptop", Name: "laptop", Transport: msg.TransportRunner},
+	} {
+		if err := machineStore.CreateMachine(&machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, instance := range []msg.Instance{
+		{ID: "inst-server", Name: "server/claude", MachineID: "m_server", HarnessType: msg.HarnessClaudeCode, Enabled: true},
+		{ID: "inst-laptop", Name: "laptop/claude", MachineID: "m_laptop", HarnessType: msg.HarnessClaudeCode, Enabled: true},
+	} {
+		if err := machineStore.CreateInstance(&instance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := recordingService(t, map[string]string{recordOn: "true"})
+	service.HarnessStore = func() *machines.Store { return machineStore }
+	return service
+}
+
+func TestRecorderSaysWhatGitFindsAtStake(t *testing.T) {
+	service := serviceWithMachines(t)
+	mainClone, worktree := repoWithWorktree(t)
+	command := "git merge -q feature; git worktree remove --force " + worktree
+	recorded := func(instance string) string {
+		t.Helper()
+		logged := captureLog(t)
+		service.recordIrreversibleActions("br_test", &store.Session{SessionID: "br_test", InstanceID: instance, WorkingDir: mainClone}, bashPayload(t, mainClone, command))
+		return logged.String()
+	}
+
+	if line := recorded("inst-server"); !strings.Contains(line, `rule=git_worktree_remove_force category=uncommitted_work_discard target="" at_stake=no git_said="clean, not locked, and its branch stays" earlier_git_commands="merge"`) {
+		t.Errorf("clean worktree: %q", line)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "unsaved.txt"), []byte("work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if line := recorded("inst-server"); !strings.Contains(line, `at_stake=yes git_said="1 changed or untracked files: unsaved.txt"`) {
+		t.Errorf("worktree with an untracked file: %q", line)
+	}
+	if line := recorded("inst-laptop"); !strings.Contains(line, "at_stake=unknown") || strings.Contains(line, "unsaved.txt") {
+		t.Errorf("session on a runner: %q", line)
+	}
+}
+
+// The gate must answer whatever happens to the record.
+func TestAPanicInTheRecorderIsLoggedAndGoesNoFurther(t *testing.T) {
+	logged := captureLog(t)
+	service := recordingService(t, map[string]string{recordOn: "true"})
+	service.HarnessStore = func() *machines.Store { panic("made-up fault") }
+	service.recordIrreversibleActions("br_test", &store.Session{SessionID: "br_test", InstanceID: "inst-server"}, bashPayload(t, "/work/app", "ls"))
+	if line := logged.String(); !strings.Contains(line, "[irreversible-actions] ERROR bridge=br_test") || !strings.Contains(line, "made-up fault") {
+		t.Fatalf("log line = %q", line)
 	}
 }
