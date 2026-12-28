@@ -305,13 +305,16 @@ export async function peerRouteErrorText(res: Response, verb: string): Promise<s
  *    numbered per server, so pointing a connected server's session at a store
  *    here would answer about a different record as if it were the same one.
  *
+ *  - `this-host`: this host's own path, kept. Only for a service that is given
+ *    no id of either server: voice-intake is sent sound and answers with words.
+ *
  *  A `Record` over every string field, so a path added to `BridgeConfig` does
  *  not compile until someone decides here where it goes. */
 type BridgeConfigPathField = {
   [K in keyof BridgeConfig]: BridgeConfig[K] extends string ? K : never
 }[keyof BridgeConfig]
 
-export type ConnectedServerPathSource = 'bridge' | 'grant-store-gateway' | 'kanban-store-gateway' | 'reference-store-gateway' | 'not-there'
+export type ConnectedServerPathSource = 'bridge' | 'grant-store-gateway' | 'kanban-store-gateway' | 'reference-store-gateway' | 'this-host' | 'not-there'
 
 /** Where each gateway source sits under the connection's proxy. */
 const GATEWAY_PATH_UNDER_PROXY: Readonly<Record<'grant-store-gateway' | 'kanban-store-gateway' | 'reference-store-gateway', string>> = {
@@ -357,6 +360,7 @@ export const CONNECTED_SERVER_PATH_SOURCES: Readonly<Record<BridgeConfigPathFiel
   gitActivityBasePath: 'not-there',
   projectsBasePath: 'not-there',
   modelsBasePath: 'not-there',
+  voiceBasePath: 'this-host',
   hostBasePath: 'not-there',
   peopleBasePath: 'not-there',
   journalBasePath: 'not-there',
@@ -387,7 +391,14 @@ export function peerConnectionBridgeConfig(config: BridgeConfig, connectionID: s
   const proxy = peerConnectionProxyBasePath(config.basePath, connectionID)
   const paths = Object.fromEntries(
     (Object.entries(CONNECTED_SERVER_PATH_SOURCES) as [BridgeConfigPathField, ConnectedServerPathSource][]).map(
-      ([field, source]) => [field, source === 'bridge' ? proxy : source === 'not-there' ? '' : `${proxy}${GATEWAY_PATH_UNDER_PROXY[source]}`],
+      ([field, source]) => {
+        switch (source) {
+          case 'bridge': return [field, proxy]
+          case 'this-host': return [field, config[field]]
+          case 'not-there': return [field, '']
+          default: return [field, `${proxy}${GATEWAY_PATH_UNDER_PROXY[source]}`]
+        }
+      },
     ),
   ) as Pick<BridgeConfig, BridgeConfigPathField>
   const routes = { ...config.routes }

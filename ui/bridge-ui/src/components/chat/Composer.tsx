@@ -19,6 +19,8 @@ import { useMinimalChrome } from '../minimal/MinimalChromeContext'
 import type { ComposerAnswering } from './QuestionTray'
 import type { AttachToComposer } from './composerInbox'
 import { useComposerReferencePicker } from './ComposerReferencePicker'
+import { useComposerVoice } from './useComposerVoice'
+import { dictationPlaceholder, TalkStrip, VoiceButtons, VoiceProblem } from './VoiceControls'
 
 /** True when the main pointer is a finger, so focusing a text box raises an
  *  on-screen keyboard. */
@@ -35,6 +37,13 @@ interface PendingAttachment {
   previewUrl: string | null
 }
 
+/** How long a spoken thought waits for a send, an upload or the connection
+ *  before it is put in the message box instead. */
+const SPOKEN_WORDS_WAIT_MS = 15_000
+
+/** Lets React draw what was just set, so the newest props and draft are read. */
+const nextRender = (milliseconds = 0) => new Promise<void>((resolve) => { setTimeout(resolve, milliseconds) })
+
 let nextAttachmentKey = 0
 let nextSentBubbleKey = 0
 
@@ -46,6 +55,9 @@ interface ComposerProps {
    *  only means "my own POST /send has not returned yet" and clears in about a
    *  second — reading it as "a turn is running" is what made Stop a flicker. */
   turnRunning: boolean
+  /** True while the session waits for the person's answer or permission. Talk
+   *  says so aloud when a turn ends that way. */
+  waitsForPerson: boolean
   /** The pane's ONE `useComposer` instance, owned by Chat — its `error` is
    *  hook-local, and the turns pane's status slot renders it, so both must read
    *  the same instance (the `useSessionControls` rule again). */
@@ -112,8 +124,14 @@ interface ComposerProps {
  *  list is open, Enter and Tab pick and Esc closes the list before anything
  *  else sees the key. A pick puts the record's id in the text, so the agent
  *  reads exactly what the chip names, and the record's chip shows above the box
- *  while its id is still there. */
-export default function Composer({ sessionId, canFork = false, turnRunning, composer, onFailedAction, answering = null, attachRef }: ComposerProps) {
+ *  while its id is still there.
+ *
+ *  **Voice** (`useComposerVoice`) is drawn only where the host says where the
+ *  voice routes are. Dictated words are typed into this box and nothing else
+ *  about sending changes. A thought spoken in Talk takes the way a typed message
+ *  takes, files, interrupt and answer tray included, and what is typed here
+ *  stays. */
+export default function Composer({ sessionId, canFork = false, turnRunning, waitsForPerson, composer, onFailedAction, answering = null, attachRef }: ComposerProps) {
   const { send, draft, setDraft, sending, stop, interrupting, resume, resuming, resumable } =
     composer
   const connState = useConnState()
@@ -153,6 +171,8 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
   // it. That send moves this pane onto the new session, and the files in the tray are
   // on their way into it, so the switch below must not drop them.
   const sendingFromNewChat = useRef(false)
+  /** The session the last send from a new chat made. */
+  const sessionMadeHere = useRef<string | null>(null)
 
   // Attachments belong to the session they were picked for. Switching away drops
   // them rather than sending them into whichever chat is opened next.
@@ -248,46 +268,6 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
     }
   }, [sessionId, minimal])
 
-  // Auto-grow, so a long message is not composed through a one-line slit. Two details
-  // are load-bearing:
-  //
-  //  - The reset to `0px` first. `scrollHeight` never reports smaller than the box it
-  //    is measuring, so without the reset the textarea only ever grows and never comes
-  //    back down when the draft is deleted.
-  //  - `useLayoutEffect`, not `useEffect`. The measure-and-resize has to happen before
-  //    the browser paints, or every keystroke that changes the line count paints once
-  //    at the old height first and the box visibly jumps. ⚠️ Nothing in
-  //    `e2e/chat-composer-autogrow.spec.ts` catches this one: swapping in `useEffect`
-  //    was tried and the whole spec stayed green, because the difference is a single
-  //    frame and every assertion there reads a settled height. Do not read the green
-  //    suite as permission to change it.
-  //
-  // The CAP is not written here. `.bc-composer-input` carries `max-height: 220px` in
-  // bridge-ui's stylesheet, which this page loads, so the browser clamps the inline
-  // height we set and `overflow-y: auto` takes over past the cap. bridge-ui's own
-  // Composer duplicates that number as `MAX_INPUT_PX` and then has to keep the two in
-  // step by hand; reading nothing and letting the stylesheet decide leaves the cap in
-  // one place.
-  //
-  // `scrollHeight` excludes the border, and dash sets `box-sizing: border-box` on
-  // everything (`src/index.css:55`), so the height we assign has to add the border back
-  // or the box lands a border-width short of its own content and scrolls by that much
-  // forever. The correction lives in bridge-ui as `composerAutoGrowHeightPx` and is
-  // called rather than repeated: this page derived it independently, and the two other
-  // composers on this fleet that derived it independently both got it wrong.
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const computed = window.getComputedStyle(el)
-    el.style.height = '0px'
-    el.style.height = `${composerAutoGrowHeightPx({
-      scrollHeight: el.scrollHeight,
-      boxSizing: computed.boxSizing,
-      borderTopWidth: computed.borderTopWidth,
-      borderBottomWidth: computed.borderBottomWidth,
-    })}px`
-  }, [draft])
-
   const doStop = async () => {
     onFailedAction(null)
     try {
@@ -315,7 +295,7 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
    *  waiting in the tray below are shared first and named in the words, as a
    *  send names them; a failed share sends nothing. Next shares nothing, since
    *  it only moves to another question. */
-  const submitAnswer = async (answer: ComposerAnswering) => {
+  const submitAnswer = async (answer: ComposerAnswering): Promise<void> => {
     if (!answer.canSubmit || answer.busy || !connected || uploading) return
     onFailedAction(null)
     if (answer.action === 'next' || attachments.length === 0) {
@@ -359,6 +339,69 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
   const sideDisabled = !sessionId ? 'Open a chat before asking on the side' : attachments.length ? 'Side questions take text only' : side.pending ? 'Waiting for the side answer' : null
   const label = uploading ? 'Sharing…' : isSideQuestion ? 'Ask /btw' : turnRunning ? 'Interrupt' : 'Send'
 
+  /** Interrupts a running turn when there is one, shares the waiting files, and
+   *  sends. Answers null when the message went, or why it did not. */
+  const sendMessage = async (text: string, { fork = false, spoken = false } = {}): Promise<string | null> => {
+    // Clear the phrasing up front. `error` is now also set by a failed SEND — it
+    // used to be swallowed — and a stale flag from an earlier stop or resume would
+    // label the send's own message "couldn't stop".
+    onFailedAction(null)
+    // Mid-turn submit: interrupt, and only send once the interrupt has landed.
+    if (turnRunning && !fork) {
+      try {
+        await stop(true)
+      } catch (error) {
+        // A stop that failed leaves the turn running. Sending now is the race the
+        // await is here to prevent, so stop at the error the hook already surfaced.
+        onFailedAction('stop')
+        return error instanceof Error ? error.message : String(error)
+      }
+      onFailedAction(null)
+    }
+    const toShare = attachments
+    // Only typed words leave the text box.
+    if (!spoken) showSentBubble(sentBubbleText(text, toShare.map((attachment) => attachment.name)))
+    // Share first, then send one message naming every file. The files go into the
+    // session the send targets, which on a new chat exists only once `send` has
+    // created it — so the sharing runs inside `send`, as its `prepareMessage`. A
+    // failed share sends nothing and keeps the draft and the tray: half the files and
+    // a message that names only some of them is worse than a second try.
+    const prepareMessage = async (targetSessionId: string) => {
+      if (sessionId === null) sessionMadeHere.current = targetSessionId
+      if (toShare.length === 0) return text
+      const shared: SessionFile[] = []
+      try {
+        for (const attachment of toShare) {
+          shared.push(await api.shareSessionFile(targetSessionId, attachment.file, attachment.name))
+        }
+      } catch (error) {
+        const sharedCount = shared.length
+        setAttachError(
+          `${error instanceof Error ? error.message : String(error)}` +
+            (sharedCount > 0 ? ` — ${sharedCount} of ${toShare.length} were shared before it failed, and nothing was sent` : ''),
+        )
+        // The ones that did go up are in the session already; keep only the rest.
+        setAttachments((current) => current.slice(sharedCount))
+        throw error
+      }
+      for (const attachment of toShare) {
+        if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+      }
+      setAttachments([])
+      return messageWithAttachedFiles(text, shared)
+    }
+    if (toShare.length === 0) return send(text, { fork, prepareMessage, keepDraft: spoken })
+    setUploading(true)
+    setAttachError(null)
+    sendingFromNewChat.current = sessionId === null || fork
+    try {
+      return await send(text, { fork, prepareMessage, keepDraft: spoken })
+    } finally {
+      sendingFromNewChat.current = false
+      setUploading(false)
+    }
+  }
+
   const submit = async (action: SendAction = isSideQuestion ? 'side' : 'send') => {
     if (answering) {
       await submitAnswer(answering)
@@ -393,69 +436,124 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
       }
       return
     }
-    const fork = action === 'fork'
-    // Clear the phrasing up front. `error` is now also set by a failed SEND — it
-    // used to be swallowed — and a stale flag from an earlier stop or resume would
-    // label the send's own message "couldn't stop".
-    onFailedAction(null)
-    // Mid-turn submit: interrupt, and only send once the interrupt has landed.
-    if (turnRunning && !fork) {
-      try {
-        await stop(true)
-      } catch {
-        // A stop that failed leaves the turn running. Sending now is the race the
-        // await is here to prevent, so stop at the error the hook already surfaced.
-        onFailedAction('stop')
-        return
+    await sendMessage(draft, { fork: action === 'fork' })
+  }
+
+  // What async voice code reads after a wait: this render's own values are old
+  // by then.
+  const latest = useRef({ draft, setDraft, answering, connected, submit, submitAnswer, sendMessage, busy: false })
+  latest.current = {
+    draft, setDraft, answering, connected, submit, submitAnswer, sendMessage,
+    busy: sending || interrupting || uploading || queue.saving || answering?.busy === true,
+  }
+
+  /** A thought spoken in Talk. While the answer tray has the box, it is the
+   *  person's answer and goes the tray's way, with what is typed. */
+  const sendSpokenWords = async (words: string): Promise<string | null> => {
+    const putInBox = () => {
+      const typed = latest.current.draft.trimEnd()
+      latest.current.setDraft(typed === '' ? words : `${typed} ${words}`)
+    }
+    for (let waited = 0; latest.current.busy || !latest.current.connected; waited += 100) {
+      if (waited >= SPOKEN_WORDS_WAIT_MS) {
+        putInBox()
+        return latest.current.connected
+          ? 'The chat was still busy with your last message, so these words were not sent. They are in the message box.'
+          : 'There is no connection to the server, so your words were not sent. They are in the message box.'
       }
-      onFailedAction(null)
+      await nextRender(100)
     }
-    if (attachments.length === 0) {
-      showSentBubble(sentBubbleText(draft, []))
-      await send(draft, { fork })
-      return
+    if (latest.current.answering) {
+      putInBox()
+      await nextRender()
+      const { answering: tray, draft: written, submitAnswer: answerNow } = latest.current
+      if (!tray?.canSubmit) return 'The question could not be answered with your words. They are in the message box.'
+      await answerNow(tray)
+      await nextRender()
+      return latest.current.draft === written ? 'Your answer was not sent. It is in the message box.' : null
     }
-    // Share first, then send one message naming every file. The files go into the
-    // session the send targets, which on a new chat exists only once `send` has
-    // created it — so the sharing runs inside `send`, as its `prepareMessage`. A
-    // failed share sends nothing and keeps the draft and the tray: half the files and
-    // a message that names only some of them is worse than a second try.
-    const toShare = attachments
-    const typed = draft
-    showSentBubble(sentBubbleText(typed, toShare.map((attachment) => attachment.name)))
-    setUploading(true)
-    setAttachError(null)
-    sendingFromNewChat.current = sessionId === null || fork
-    try {
-      await send(typed, {
-        fork,
-        prepareMessage: async (targetSessionId) => {
-          const shared: SessionFile[] = []
-          try {
-            for (const attachment of toShare) {
-              shared.push(await api.shareSessionFile(targetSessionId, attachment.file, attachment.name))
-            }
-          } catch (error) {
-            const sharedCount = shared.length
-            setAttachError(
-              `${error instanceof Error ? error.message : String(error)}` +
-                (sharedCount > 0 ? ` — ${sharedCount} of ${toShare.length} were shared before it failed, and nothing was sent` : ''),
-            )
-            // The ones that did go up are in the session already; keep only the rest.
-            setAttachments((current) => current.slice(sharedCount))
-            throw error
-          }
-          for (const attachment of toShare) {
-            if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
-          }
-          setAttachments([])
-          return messageWithAttachedFiles(typed, shared)
-        },
-      })
-    } finally {
-      sendingFromNewChat.current = false
-      setUploading(false)
+    const problem = await latest.current.sendMessage(words, { spoken: true })
+    if (problem !== null) {
+      await nextRender()
+      // A send that failed puts its words in an empty box by itself.
+      if (latest.current.draft !== words) putInBox()
     }
+    return problem
+  }
+
+  const voice = useComposerVoice({
+    sessionId,
+    sessionMadeHere,
+    composer: wrapRef,
+    textBox: ref,
+    focusTextBox: !minimal && !touchIsMainPointer(),
+    draft,
+    setDraft,
+    turnRunning,
+    waitsForPerson,
+    sendSpokenWords,
+  })
+
+  const placeholder = !connected
+    ? 'Waiting for the connection…'
+    : (dictationPlaceholder(voice.dictation) ?? answering?.placeholder ?? 'Send a message...')
+
+  // Auto-grow, so a long message is not composed through a one-line slit. Two details
+  // are load-bearing:
+  //
+  //  - The reset to `0px` first. `scrollHeight` never reports smaller than the box it
+  //    is measuring, so without the reset the textarea only ever grows and never comes
+  //    back down when the draft is deleted.
+  //  - `useLayoutEffect`, not `useEffect`. The measure-and-resize has to happen before
+  //    the browser paints, or every keystroke that changes the line count paints once
+  //    at the old height first and the box visibly jumps. ⚠️ Nothing in
+  //    `e2e/chat-composer-autogrow.spec.ts` catches this one: swapping in `useEffect`
+  //    was tried and the whole spec stayed green, because the difference is a single
+  //    frame and every assertion there reads a settled height. Do not read the green
+  //    suite as permission to change it.
+  //
+  // The CAP is not written here. `.bc-composer-input` carries `max-height: 220px` in
+  // bridge-ui's stylesheet, which this page loads, so the browser clamps the inline
+  // height we set and `overflow-y: auto` takes over past the cap. bridge-ui's own
+  // Composer duplicates that number as `MAX_INPUT_PX` and then has to keep the two in
+  // step by hand; reading nothing and letting the stylesheet decide leaves the cap in
+  // one place.
+  //
+  // The placeholder counts as text, and on a phone the box narrows when Stop comes
+  // and widens when Talk takes the voice buttons away, so all three are measured.
+  //
+  // `scrollHeight` excludes the border, and dash sets `box-sizing: border-box` on
+  // everything (`src/index.css:55`), so the height we assign has to add the border back
+  // or the box lands a border-width short of its own content and scrolls by that much
+  // forever. The correction lives in bridge-ui as `composerAutoGrowHeightPx` and is
+  // called rather than repeated: this page derived it independently, and the two other
+  // composers on this fleet that derived it independently both got it wrong.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const computed = window.getComputedStyle(el)
+    el.style.height = '0px'
+    el.style.height = `${composerAutoGrowHeightPx({
+      scrollHeight: el.scrollHeight,
+      boxSizing: computed.boxSizing,
+      borderTopWidth: computed.borderTopWidth,
+      borderBottomWidth: computed.borderBottomWidth,
+    })}px`
+  }, [draft, placeholder, turnRunning, voice.talk === null])
+
+  /** A send while the person dictates waits for the last words, then takes the
+   *  whole text. */
+  const sendWaitsForDictation = useRef(false)
+  const submitWhatWasSaid = async (action?: SendAction) => {
+    if (sendWaitsForDictation.current) return
+    if (voice.dictation) {
+      sendWaitsForDictation.current = true
+      const heardToTheEnd = await voice.finishDictation()
+      await nextRender()
+      sendWaitsForDictation.current = false
+      if (!heardToTheEnd) return
+    }
+    await latest.current.submit(action)
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -469,7 +567,7 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      void submit()
+      void submitWhatWasSaid()
     } else if (e.key === 'Escape' && answering) {
       // Esc folds the tray to its one line, and this box sends a message again.
       e.preventDefault()
@@ -522,11 +620,13 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
         </div>
       )}
       {side.panel}
+      <VoiceProblem voice={voice} />
       {(actionError || queue.queue?.problem || (queue.queue && queue.problem)) && !queue.managing && (
         <div className="bc-send-error" role="alert">{actionError || queue.queue?.problem || queue.problem}</div>
       )}
       {referencePicker.pickedChips}
       {referencePicker.menu}
+      <TalkStrip voice={voice} />
       <div className="bc-composer" data-answering={answering ? answering.action : undefined}>
         <input
           ref={filePicker}
@@ -565,14 +665,15 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
           {...(referencePicker.available ? referencePicker.textBoxAria : {})}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          placeholder={!connected ? 'Waiting for the connection…' : (answering?.placeholder ?? 'Send a message...')}
+          placeholder={placeholder}
           rows={1}
         />
+        <VoiceButtons voice={voice} boxIsEmpty={draft === '' && attachments.length === 0} />
         <div className="bc-composer-actions">
           {answering ? (
             <button
               className="bc-composer-btn bc-composer-send bc-composer-answer"
-              onClick={() => void submit()}
+              onClick={() => void submitWhatWasSaid()}
               aria-label={uploading ? 'Sharing…' : answering.buttonLabel}
               disabled={!answering.canSubmit || answering.busy || !connected || uploading}
               title={
@@ -589,7 +690,7 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
           ) : (
             <div className="bc-send-group">
               <button type="button" className="bc-composer-btn bc-composer-send"
-                onClick={() => void submit()}
+                onClick={() => void submitWhatWasSaid()}
                 aria-label={isSideQuestion ? 'Ask /btw' : uploading ? 'Sharing…' : 'Send'}
                 disabled={disabled}
                 title={!connected ? 'Not connected' : isSideQuestion ? 'Ask on the side' :
@@ -600,7 +701,7 @@ export default function Composer({ sessionId, canFork = false, turnRunning, comp
               {sessionId && <SendOptions key={sessionId} controls={queue} running={turnRunning}
                 arrow={sendOptionsButton} focusDraft={() => ref.current?.focus()}
                 disabled={disabled} canFork={canFork} sideDisabled={sideDisabled}
-                onPick={action => void submit(action === 'send' && isSideQuestion ? 'side' : action)}/>}
+                onPick={action => void submitWhatWasSaid(action === 'send' && isSideQuestion ? 'side' : action)}/>}
             </div>
           )}
           {turnRunning && (

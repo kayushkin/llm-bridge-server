@@ -1190,6 +1190,32 @@
 [data-theme="zine"] .bc-composer-btn.bc-btn-stop { background: var(--zine-pink); transform: rotate(1.5deg); }
 @media (hover: hover) { [data-theme="zine"] .bc-composer-btn:not(:disabled):hover { transform: rotate(0) translate(-1px, -1px); box-shadow: 4px 4px 0 var(--zine-ink); } }
 
+/* Voice: two small stamps beside the big one, inked pink while on, and Talk's
+   strip a paper slip above the box. */
+[data-theme="zine"] .bc-voice-btn {
+  border: 2px solid var(--zine-ink);
+  border-radius: 4px;
+  background: var(--zine-cream);
+  color: var(--zine-ink);
+  box-shadow: 2px 2px 0 var(--zine-ink);
+}
+@media (hover: hover) {
+  [data-theme="zine"] :is(.bc-voice-btn, .bc-talk-read-aloud, .bc-talk-end):hover { border-color: var(--zine-ink); color: var(--zine-ink); background: color-mix(in srgb, var(--zine-pink) 22%, var(--zine-cream)); }
+}
+[data-theme="zine"] .bc-voice-btn[aria-pressed='true'] { background: var(--zine-pink); color: var(--zine-cream); }
+[data-theme="zine"] .bc-voice-dictate[aria-pressed='true']::after { inset: -2px; box-shadow: 0 0 0 calc(var(--bc-voice-level, 0) * var(--bc-voice-ring, 8px)) color-mix(in srgb, var(--zine-pink) 45%, transparent); }
+[data-theme="zine"] .bc-talk-strip {
+  border: 2px solid var(--zine-ink);
+  border-radius: 4px;
+  background: var(--zine-cream);
+  box-shadow: 3px 3px 0 var(--zine-ink);
+  font-family: 'Nunito', system-ui, sans-serif;
+}
+[data-theme="zine"] .bc-talk-strip[data-status='hearing'] { box-shadow: 3px 3px 0 var(--zine-pink); }
+[data-theme="zine"] .bc-talk-meter i { background: var(--zine-pink); }
+[data-theme="zine"] .bc-talk-status { font-family: 'Space Mono', monospace; }
+[data-theme="zine"] .bc-talk-read-aloud, [data-theme="zine"] .bc-talk-end { border: 2px solid var(--zine-ink); border-radius: 4px; background: var(--zine-cream); color: var(--zine-ink); }
+
 /* ---------- kanban ---------- */
 [data-theme="zine"] .bk-column {
   background: var(--zine-cream);
@@ -1237,6 +1263,7 @@
   /* here the whole field is the slip: dashed while empty */
   [data-theme="zine"] .bc-composer:has(.bc-composer-input:placeholder-shown) { border-style: dashed; }
   [data-theme="zine"] .bc-composer-input,
+  [data-theme="zine"] .bc-composer-input:placeholder-shown,
   [data-theme="zine"] .bc-composer-input:focus {
     border: none;
     border-radius: 0;
@@ -1245,6 +1272,8 @@
   }
   [data-theme="zine"] .bc-composer-input:focus-visible { outline: none; }
   [data-theme="zine"] .bc-composer-attach { color: var(--zine-ink); }
+  [data-theme="zine"] .bc-voice-btn { border: none; border-radius: 50%; background: transparent; box-shadow: none; }
+  [data-theme="zine"] .bc-voice-btn[aria-pressed='true'] { background: var(--zine-pink); }
   [data-theme="zine"] .bc-composer-btn,
   [data-theme="zine"] .bc-composer-btn:not(:disabled):hover {
     border: 2px solid var(--zine-ink);
