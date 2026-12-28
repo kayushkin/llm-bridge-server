@@ -43,7 +43,9 @@ The store reads llm-bridge-server's settings (`GET /settings` there):
 | `possessions.article_store_url` | empty | article-store, outside the server: product listings are saved and read there |
 
 Model calls go through the server's one-shot router, in process, priced at
-model-store's list price. photo-store, location-store, harness-store,
+model-store's list price. A call a provider refuses for a short rate limit
+(429) is tried again after 20 seconds, 1 minute and 2 minutes; any other
+failure is returned at once. photo-store, location-store, harness-store,
 mailstack and budget-store (eBay orders, `budget_transaction_id` checks,
 order-line links) are called in process, as the owner the call is for.
 

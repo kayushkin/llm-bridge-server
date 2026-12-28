@@ -113,7 +113,7 @@ func (s *Server) EnablePossessions(module PossessionsModule) error {
 	store.UseBudgetStore(budget)
 	reviewer := &review.Reviewer{
 		Store:  review.NewStore(store),
-		Models: possessions.OneShotModelCaller{RunRole: s.oneShotRouter.RunRole, ListPrice: s.possessionModelPrice},
+		Models: possessions.OneShotModelCaller{RunRole: s.oneShotRouter.RunRole, ListPrice: s.possessionModelPrice, RateLimitWaits: possessions.RateLimitWaits},
 		Photos: possessions.PhotoStoreSource{
 			PhotoStore:  photos,
 			Originals:   store,
