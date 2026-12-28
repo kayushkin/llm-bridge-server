@@ -351,7 +351,14 @@
 
 /* The status row: Space Mono ticker tape, and the crab animated in the slot's mood
    (bridge-ui sets `data-mood` and leaves `.bc-status-mascot` empty for us). Each mood is
-   a strip of frames (zine-art's pieces.js, MOOD_FRAMES) played by `zineStrip`. */
+   a strip of frames (zine-art's pieces.js, MOOD_FRAMES).
+
+   A strip that can stay on screen for hours — this crab, the conductor, a status icon —
+   is drawn on a `::before` as wide as all its frames, which `zineStripSlide` moves behind
+   the element's own box. The element holds the picture and draws none of it itself
+   (`background-size: 0 0`). Moving a layer costs the page nothing: the browser's compositor
+   does it. Animating `background-position` instead restyles and repaints the page on every
+   frame, all day, for every working row in the sidebar. */
 [data-theme="zine"] .bc-status-slot { font-family: 'Space Mono', monospace; border-top: 2px dashed var(--zine-ink); }
 [data-theme="zine"] .bc-status-mascot {
   position: relative;
@@ -360,17 +367,29 @@
   width: 36px;
   height: 33px;
   margin: -6px 0 -4px -4px;
-  background: 0 0 / auto 100% no-repeat;
-  animation: zineStrip var(--zine-strip-loop) steps(var(--zine-strip-frames)) infinite;
+  background: 0 0 / 0 0 no-repeat;
+  overflow: hidden;
 }
+[data-theme="zine"] .bc-status-mascot::before,
+[data-theme="zine"] .bc-conductor-mascot::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(100% * var(--zine-strip-frames));
+  background: inherit;
+  background-size: 100% 100%;
+  animation: zineStripSlide var(--zine-strip-loop) steps(var(--zine-strip-frames)) infinite;
+}
+@keyframes zineStripSlide { to { transform: translateX(-100%); } }
 [data-theme="zine"] .bc-status-slot[data-mood="thinking"] .bc-status-mascot { background-image: url('./zine/crab-mini-thinking-frames.png'); --zine-strip-frames: 6; --zine-strip-loop: 1.5s; }
 [data-theme="zine"] .bc-status-slot[data-mood="working"] .bc-status-mascot { background-image: url('./zine/crab-mini-working-frames.png'); --zine-strip-frames: 4; --zine-strip-loop: 0.45s; }
 [data-theme="zine"] .bc-status-slot[data-mood="waiting"] .bc-status-mascot { background-image: url('./zine/crab-mini-waiting-frames.png'); --zine-strip-frames: 6; --zine-strip-loop: 1.1s; }
 [data-theme="zine"] .bc-status-slot[data-mood="resting"] .bc-status-mascot { background-image: url('./zine/crab-mini-resting-frames.png'); --zine-strip-frames: 6; --zine-strip-loop: 3s; }
 [data-theme="zine"] .bc-status-slot[data-mood="trouble"] .bc-status-mascot { background-image: url('./zine/crab-mini-trouble-frames.png'); --zine-strip-frames: 4; --zine-strip-loop: 0.45s; }
-/* A strip of n frames, each as wide as the element, drawn at 100% height: a percentage
-   background position p puts frame p·(n−1) at the left edge, so running to n/(n−1) in
-   n steps shows every frame once and loops. */
+/* The same strip on a pseudo-element, which can hold no `::before` to slide: only for a
+   picture on screen for a moment, or on an empty page (dash's loading crab uses it too).
+   A percentage background position p puts frame p·(n−1) at the left edge, so running to
+   n/(n−1) in n steps shows every frame once and loops. */
 @keyframes zineStrip { to { background-position-x: calc(100% * var(--zine-strip-frames) / (var(--zine-strip-frames) - 1)); } }
 /* While you type, the crab turns to look down at the text box, a claw cupped to listen. */
 [data-theme="zine"] .bc-workspace:has(.bc-composer-input:not(:placeholder-shown)) .bc-status-slot .bc-status-mascot {
@@ -386,13 +405,14 @@
 [data-theme="zine"] .bc-conductor-crab .bc-orchestrator-badge,
 [data-theme="zine"] .bc-conductor-crab .bc-orchestrator-dot { display: none; }
 [data-theme="zine"] .bc-conductor-mascot {
+  position: relative;
   display: block;
   flex: none;
   width: 34px;
   height: 31px;
   margin: -4px 0 -4px -4px;
-  background: 0 0 / auto 100% no-repeat;
-  animation: zineStrip var(--zine-strip-loop) steps(var(--zine-strip-frames)) infinite;
+  background: 0 0 / 0 0 no-repeat;
+  overflow: hidden;
 }
 [data-theme="zine"] .bc-conductor[data-state="conducting"] .bc-conductor-mascot { background-image: url('./zine/conductor-conducting-frames.png'); --zine-strip-frames: 8; --zine-strip-loop: 1.6s; }
 [data-theme="zine"] .bc-conductor[data-state="busy"] .bc-conductor-mascot { background-image: url('./zine/conductor-busy-frames.png'); --zine-strip-frames: 6; --zine-strip-loop: 0.6s; }
@@ -400,7 +420,8 @@
 [data-theme="zine"] .bc-conductor[data-state="trouble"] .bc-conductor-mascot { background-image: url('./zine/conductor-trouble-frames.png'); --zine-strip-frames: 4; --zine-strip-loop: 0.45s; }
 [data-theme="zine"] .bc-conductor[data-state="resting"] .bc-conductor-mascot { background-image: url('./zine/conductor-resting-frames.png'); --zine-strip-frames: 6; --zine-strip-loop: 3s; }
 /* unreachable: asleep, faded, and still */
-[data-theme="zine"] .bc-conductor[data-state="offline"] .bc-conductor-mascot { background-image: url('./zine/conductor-resting-frames.png'); animation: none; filter: grayscale(1) opacity(0.55); }
+[data-theme="zine"] .bc-conductor[data-state="offline"] .bc-conductor-mascot { background-image: url('./zine/conductor-resting-frames.png'); --zine-strip-frames: 6; filter: grayscale(1) opacity(0.55); }
+[data-theme="zine"] .bc-conductor[data-state="offline"] .bc-conductor-mascot::before { animation: none; }
 [data-theme="zine"] .bc-conductor:not([data-state="offline"]) .bc-conductor-crab:hover .bc-conductor-mascot,
 [data-theme="zine"] .bc-conductor:not([data-state="offline"]) .bc-conductor-crab:focus-visible .bc-conductor-mascot {
   background-image: url('./zine/conductor-glance-frames.png');
@@ -693,20 +714,23 @@
 }
 [data-theme="zine"] .bc-session-item-selected .bc-session-label { font-weight: 800; }
 /* working: a barber-pole stripe down the left edge, drawn on its own layer so it
-   shows on the selected sticker too */
+   shows on the selected sticker too. The layer is one stripe taller than the row, which
+   clips it, and slides down by that stripe: see the status row's crab for why it slides
+   rather than moving its background. */
 [data-theme="zine"] .bc-session-row-grid { position: relative; }
+[data-theme="zine"] .bc-session-row-grid:has(.bc-status-dot-model_generating, .bc-status-dot-tool_running, .bc-status-dot-running, .bc-status-dot-starting, .bc-status-dot-compacting, .bc-status-dot-background_tasks_running) { overflow-y: clip; }
 [data-theme="zine"] .bc-session-row-grid:has(.bc-status-dot-model_generating, .bc-status-dot-tool_running, .bc-status-dot-running, .bc-status-dot-starting, .bc-status-dot-compacting, .bc-status-dot-background_tasks_running)::after {
   content: '';
   position: absolute;
   left: 0;
-  top: 0;
+  top: -22.6px;
   bottom: 0;
   width: 4px;
   background: repeating-linear-gradient(-45deg, var(--zine-orange) 0 4px, var(--zine-pink) 4px 8px) 0 0 / 4px 22.6px;
   animation: zineStripe 0.8s linear infinite;
   pointer-events: none;
 }
-@keyframes zineStripe { to { background-position: 0 22.6px; } }
+@keyframes zineStripe { to { transform: translateY(22.6px); } }
 /* waiting on you: a pink halftone wash */
 [data-theme="zine"] .bc-session-row-grid:has(button[aria-haspopup="dialog"]) {
   background-image: radial-gradient(circle, color-mix(in srgb, var(--zine-pink) 45%, transparent) 1px, transparent 1.4px);
@@ -880,8 +904,9 @@
    bridge-ui draws each session state as a colored dot with a symbol; zine swaps in a
    painted icon per state (zine-art's pieces.js, "status icons"). A state where something is
    happening is an animation: its PNG is a strip of square frames, left to right, and
-   `zineFrames` steps the background across them — --zine-status-frames frames in
-   --zine-status-loop. Under reduced motion the animation is off and frame 0 shows. */
+   `zineStripSlide` steps through them — --zine-status-frames frames in --zine-status-loop —
+   the way the status row's crab does. Under reduced motion the animation is off and frame 0
+   shows. */
 [data-theme="zine"] .bc-status-dot {
   --zine-status-size: 16px;
   width: var(--zine-status-size);
@@ -907,9 +932,21 @@
 [data-theme="zine"] .bc-status-dot-awaiting_permission,
 [data-theme="zine"] .bc-status-dot-waiting_on_approval { background-image: url('./zine/status-permission-frames.png'); --zine-status-frames: 6; --zine-status-loop: 0.9s; }
 [data-theme="zine"] .bc-status-dot:where(.bc-status-dot-running, .bc-status-dot-tool_running, .bc-status-dot-starting, .bc-status-dot-model_generating, .bc-status-dot-background_tasks_running, .bc-status-dot-compacting, .bc-status-dot-rate_limited, .bc-status-dot-awaiting_user, .bc-status-dot-awaiting_permission, .bc-status-dot-waiting_on_approval) {
-  background-size: auto 100%;
-  background-position: 0 0;
-  animation: zineFrames var(--zine-status-loop) steps(var(--zine-status-frames)) infinite;
+  position: relative;
+  overflow: hidden;
+  background-size: 0 0;
+}
+[data-theme="zine"] .bc-status-dot:where(.bc-status-dot-running, .bc-status-dot-tool_running, .bc-status-dot-starting, .bc-status-dot-model_generating, .bc-status-dot-background_tasks_running, .bc-status-dot-compacting, .bc-status-dot-rate_limited, .bc-status-dot-awaiting_user, .bc-status-dot-awaiting_permission, .bc-status-dot-waiting_on_approval)::before {
+  content: '';
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(100% * var(--zine-status-frames));
+  height: 100%;
+  border-radius: 0;
+  background: inherit;
+  background-size: 100% 100%;
+  animation: zineStripSlide var(--zine-status-loop) steps(var(--zine-status-frames)) infinite;
 }
 [data-theme="zine"] .bc-status-dot-idle { background-image: url('./zine/status-idle.png'); }
 [data-theme="zine"] .bc-status-dot-completed { background-image: url('./zine/status-done.png'); }
@@ -920,8 +957,8 @@
 [data-theme="zine"] .bc-status-dot-empty,
 [data-theme="zine"] .bc-status-dot-placeholder { background-image: url('./zine/status-empty.png'); }
 /* a background session waiting on a human: the asking picture, held still and grey */
-[data-theme="zine"] .bc-status-dot.bc-status-dot-background-waiting { background-color: transparent; animation: none; filter: grayscale(1); opacity: 0.5; }
-@keyframes zineFrames { to { background-position: calc(var(--zine-status-frames) * -1 * var(--zine-status-size)) 0; } }
+[data-theme="zine"] .bc-status-dot.bc-status-dot-background-waiting { background-color: transparent; filter: grayscale(1); opacity: 0.5; }
+[data-theme="zine"] .bc-status-dot.bc-status-dot-background-waiting::before { animation: none; }
 /* the header's ring round the dot belonged to the plain dot */
 [data-theme="zine"] .bc-header .bc-status-dot { box-shadow: none; --zine-status-size: 18px; }
 
@@ -1167,12 +1204,12 @@
 [data-theme="zine"] .bk-status-done { background: #D8EBD3; color: #2F7A4B; }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-theme="zine"] .bc-status-mascot,
-  [data-theme="zine"] .bc-status-dot,
+  [data-theme="zine"] .bc-status-mascot::before,
+  [data-theme="zine"] .bc-status-dot::before,
   [data-theme="zine"] .bc-session-row-grid::after,
   [data-theme="zine"] .page-title::after,
   [data-theme="zine"] .bc-turns-empty::before,
-  [data-theme="zine"] .bc-conductor-mascot { animation: none; }
+  [data-theme="zine"] .bc-conductor-mascot::before { animation: none; }
 }
 
 /* ---------- phones ---------- */
