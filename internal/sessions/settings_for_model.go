@@ -233,10 +233,17 @@ func modelSettingsOf(session *store.Session) (modelSettings, error) {
 	if err != nil {
 		return settings, fmt.Errorf("read the settings of session %s: %w", session.SessionID, err)
 	}
-	for key, target := range map[string]any{harnessconfig.KeyModel: &settings.model, harnessconfig.KeyEffort: &settings.effort, harnessconfig.KeyPersistent: &settings.persistent} {
-		if raw, pinned := cfg[key]; pinned {
-			if err := json.Unmarshal(raw, target); err != nil {
-				return settings, fmt.Errorf("harness_config.%s of session %s is unreadable: %w", key, session.SessionID, err)
+	for _, setting := range []struct {
+		key    string
+		target any
+	}{
+		{harnessconfig.KeyModel, &settings.model},
+		{harnessconfig.KeyEffort, &settings.effort},
+		{harnessconfig.KeyPersistent, &settings.persistent},
+	} {
+		if raw, pinned := cfg[setting.key]; pinned {
+			if err := json.Unmarshal(raw, setting.target); err != nil {
+				return settings, fmt.Errorf("harness_config.%s of session %s is unreadable: %w", setting.key, session.SessionID, err)
 			}
 		}
 	}

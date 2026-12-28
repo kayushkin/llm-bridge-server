@@ -75,10 +75,10 @@ linters:
       # type the stores wrap.
       - linters: [errcheck]
         text: "Error return value of `[^`]+\\.Rollback` is not checked"
-      # Only main_windows.go uses it, and the linter reads the repo as Linux does.
-      # It is a file of its own so its tests run here.
+      # Only main_windows.go uses them, and the linter reads the repo as Linux does.
+      # Each is a file of its own so its tests run here.
       - linters: [unused]
-        path: runner/cmd/llm-bridge-desktop-guard/limit\.go
+        path: runner/cmd/llm-bridge-desktop-guard/(limit|refusals)\.go
     paths:
       - ui/
 
