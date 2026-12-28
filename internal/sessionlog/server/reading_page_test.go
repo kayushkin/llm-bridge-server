@@ -122,6 +122,34 @@ func TestAPageNamesTheNewestEntryBeforeIt(t *testing.T) {
 	}
 }
 
+// A session's first event is a status of its own, before the first prompt. The chat
+// offered to load it, and a click drew nothing (reported 2026-12-28).
+func TestAPageOffersNoOlderTurnsWhenNoneOfThemHoldsAnEntry(t *testing.T) {
+	srv, s := newTestServer(t)
+	status := func(turn string) {
+		ingestJSON(t, s, "chat", "session_status", map[string]any{"turn_id": turn, "status": map[string]any{"state": "active"}})
+	}
+	status("before-the-first-prompt")
+	first := seedPrompts(t, s, "chat", 3)[0]
+	status("between-prompts")
+	status("between-prompts-again")
+	ingestJSON(t, s, "chat", "user_message", map[string]any{"turn_id": "last", "message_id": "m-last", "result": map[string]any{"text": "do last"}})
+
+	newest := boundedPage(t, srv, "chat", pageBounds{turns: 30, maximumEntries: 1})
+	if !slices.Equal(turnIDs(newest), []string{"last"}) || !newest.More || newest.PrecedingEntryEventID <= first {
+		t.Fatalf("a prompt sits behind the empty turns: turns %v, more %v, entry before %d", turnIDs(newest), newest.More, newest.PrecedingEntryEventID)
+	}
+	for name, bounds := range map[string]pageBounds{
+		"by entries": {turns: 30, maximumEntries: 1, before: newest.PrecedingEntryEventID + 1},
+		"by prompts": {turns: 2},
+	} {
+		page := boundedPage(t, srv, "chat", bounds)
+		if page.More || page.PrecedingEntryEventID != 0 {
+			t.Errorf("%s: turns %v, more %v, entry before %d; want nothing older", name, turnIDs(page), page.More, page.PrecedingEntryEventID)
+		}
+	}
+}
+
 func getJSON(t *testing.T, srv *Server, path string, wantStatus int, into any) {
 	t.Helper()
 	response := httptest.NewRecorder()

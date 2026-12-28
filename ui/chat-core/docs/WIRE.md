@@ -61,7 +61,7 @@ still exists and answers identically; the client no longer sends it. Absent/empt
 
 ### `GET /sessions/{id}/messages?limit=30&entries=400&before=<eventId>`
 Materialized tail (or a page older than `before`). → `MessagesResponse { model }`.
-`model.more=true` if older turns remain. Never unbounded — default returns the last `limit`
+`model.more=true` if an older turn holds an entry; one with nothing to show does not count. Never unbounded — default returns the last `limit`
 turns only. `entries` ends the page sooner, at the last whole turn that fits in so many
 entries; the newest turn always comes whole. `model.precedingEntryEventId` is the newest entry
 before the page: held history that stops short of it has turns missing in between, and

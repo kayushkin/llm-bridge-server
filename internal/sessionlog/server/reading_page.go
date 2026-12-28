@@ -47,7 +47,9 @@ type chosenPage struct {
 	turns     []store.StoredTurn
 	// entries is how many entries the turns hold together.
 	entries int
-	// more says the session has turns older than these.
+	// more says a turn older than these holds an entry. A turn without one draws
+	// nothing, so it is nothing to load: many sessions open with a status event of
+	// their own before the first prompt.
 	more bool
 	// precedingEntryEventID is the event of the newest entry older than the page,
 	// or 0 when there is none.
@@ -87,9 +89,10 @@ func (s *Server) choosePage(sessionID string, bounds pageBounds) (chosenPage, er
 	if err != nil {
 		return chosenPage{}, err
 	}
-	page.turns, page.entries, page.more = window[first:], entries, more || first > 0
-	if page.more {
-		if page.precedingEntryEventID, err = s.newestEntryBefore(sessionID, page.turns[0], pairing); err != nil {
+	page.turns, page.entries, page.more = window[first:], entries, false
+	if more || first > 0 {
+		page.more, page.precedingEntryEventID, err = s.entriesBefore(sessionID, page.turns[0], pairing)
+		if err != nil {
 			return chosenPage{}, err
 		}
 	}
@@ -142,25 +145,39 @@ func (s *Server) buildIfStale(sessionID string, turn *store.StoredTurn, pairing 
 	return nil
 }
 
-// newestEntryBefore returns the event of the newest entry before a turn starts. The
-// turn just before it is built first: a stale copy would name an entry older than
-// the newest one.
-func (s *Server) newestEntryBefore(sessionID string, turn store.StoredTurn, pairing sessionPairing) (int64, error) {
-	previous, err := s.store.TurnBefore(sessionID, turn.Seq)
-	if errors.Is(err, store.ErrNoTurn) {
-		return 0, nil
+// entriesBefore says whether any turn older than one of a session's turns holds an
+// entry, and names the event of the newest entry before that turn starts, or 0 when
+// there is none.
+//
+// It builds the older turns that need it, from the newest back, until one holds an
+// entry: a stale copy would name an entry older than the newest one, and a turn never
+// built would look empty.
+func (s *Server) entriesBefore(sessionID string, turn store.StoredTurn, pairing sessionPairing) (exist bool, newestEventID int64, err error) {
+	for olderThan := turn.Seq; ; {
+		previous, err := s.store.TurnBefore(sessionID, olderThan)
+		if errors.Is(err, store.ErrNoTurn) {
+			return false, 0, nil
+		}
+		if err != nil {
+			return false, 0, fmt.Errorf("turn before %d of %s: %w", olderThan, sessionID, err)
+		}
+		if err := s.buildIfStale(sessionID, &previous, pairing); err != nil {
+			return false, 0, err
+		}
+		var built Turn
+		if err := json.Unmarshal([]byte(previous.TurnJSON), &built); err != nil {
+			return false, 0, fmt.Errorf("stored turn %d of %s: %w", previous.Seq, sessionID, err)
+		}
+		if len(built.EntryIDs) > 0 {
+			break
+		}
+		olderThan = previous.Seq
 	}
+	newestEventID, err = s.store.NewestStoredEntryBefore(sessionID, turn.Seq, turn.FirstEventID)
 	if err != nil {
-		return 0, fmt.Errorf("turn before %d of %s: %w", turn.Seq, sessionID, err)
+		return false, 0, fmt.Errorf("newest entry before turn %d of %s: %w", turn.Seq, sessionID, err)
 	}
-	if err := s.buildIfStale(sessionID, &previous, pairing); err != nil {
-		return 0, err
-	}
-	eventID, err := s.store.NewestStoredEntryBefore(sessionID, turn.Seq, turn.FirstEventID)
-	if err != nil {
-		return 0, fmt.Errorf("newest entry before turn %d of %s: %w", turn.Seq, sessionID, err)
-	}
-	return eventID, nil
+	return true, newestEventID, nil
 }
 
 // readPage reads a chosen page's entries and assembles its model.
