@@ -1,5 +1,10 @@
 import { useCallback, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type ReactElement, type Ref } from 'react'
-import { FOLLOWING_THE_END_WITHIN_PIXELS, distanceFromTheEnd, followsTheEndAfterScroll } from '../../transcriptFollowing'
+import {
+  FOLLOWING_THE_END_WITHIN_PIXELS,
+  distanceFromTheEnd,
+  followsTheEndAfterScroll,
+  type TranscriptScrollMetrics,
+} from '../../transcriptFollowing'
 import {
   MOST_ROWS_KEPT_AT_THE_END,
   firstRowAfterAddingAbove,
@@ -110,7 +115,7 @@ export function TranscriptScroller({
   const rowsElement = useRef<HTMLDivElement>(null)
   const loadOlderButton = useRef<HTMLButtonElement>(null)
   const following = useRef(true)
-  const previousScrollTop = useRef(0)
+  const previous = useRef<TranscriptScrollMetrics>({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 })
   const place = useRef<ReadingPlace | null>(null)
   // The reader's last press on something that opens, or null once that is over. What they
   // opened at the end of a chat must stay under their pointer, not be scrolled past to
@@ -145,15 +150,20 @@ export function TranscriptScroller({
     const rowsBox = rowsElement.current
     if (!scroller || !rowsBox) return
     // A scroll whose event has not been handled yet: ask first whether it left the end.
-    if (scroller.scrollTop !== previousScrollTop.current) {
-      setFollowing(followsTheEndAfterScroll(following.current, previousScrollTop.current, scroller))
+    if (scroller.scrollTop !== previous.current.scrollTop) {
+      setFollowing(followsTheEndAfterScroll(following.current, previous.current, scroller))
     }
+    const { scrollHeight, clientHeight } = scroller
     const opened = pressed.current
       ? Math.max(0, rowsBox.getBoundingClientRect().height - pressed.current.rowsHeightAtTheEnd)
       : 0
     if (opened > FOLLOWING_THE_END_WITHIN_PIXELS) setFollowing(false)
     if (following.current) {
-      scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - opened
+      // Only for a change of size. A scroll alone is the reader's, and to answer it here
+      // would take the page out from under their finger.
+      if (scrollHeight !== previous.current.scrollHeight || clientHeight !== previous.current.clientHeight) {
+        scroller.scrollTop = scrollHeight - clientHeight - opened
+      }
       place.current = null
     } else {
       const moved = place.current ? placeMovedBy(place.current, rowsBox) : 0
@@ -161,7 +171,7 @@ export function TranscriptScroller({
       const firstRow = loadOlderButton.current ? loadOlderButton.current.nextElementSibling : rowsBox.firstElementChild
       place.current = readingPlaceAt(rowsBox, firstRow, scroller.getBoundingClientRect().top)
     }
-    previousScrollTop.current = scroller.scrollTop
+    previous.current = { scrollTop: scroller.scrollTop, scrollHeight, clientHeight }
   }, [setFollowing])
 
   /** Draws more rows above the reader, or asks for older turns when every row is drawn. */
