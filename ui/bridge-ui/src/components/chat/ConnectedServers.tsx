@@ -125,6 +125,7 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     let canceled = false
     let answered = false
+    let asking = false
     const connections = new RememberedRead<PeerConnectionView[]>(fetchFn, `${basePath}${PEER_CONNECTIONS_PATH}`,
       (response) => peerRouteErrorText(response, `GET ${PEER_CONNECTIONS_PATH}`))
     void connections.recall().then((kept) => {
@@ -136,6 +137,10 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
       // A hidden tab keeps the list it has, but it does get one: the page may be opened
       // in the background and looked at before the next poll.
       if (answered && typeof document !== 'undefined' && document.hidden) return
+      // One question at a time: when the browser cannot send, the ones asked meanwhile
+      // would all go out at once later.
+      if (asking) return
+      asking = true
       try {
         const listed = await connections.ask()
         if (canceled) return
@@ -148,6 +153,7 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
         if (err instanceof RefusedRead && (err.status === 401 || err.status === 403)) { setViews([]); setConnectionsError(null); return }
         setConnectionsError(err instanceof RefusedRead ? err.message : `GET ${PEER_CONNECTIONS_PATH}: ${err instanceof Error ? err.message : String(err)}`)
       } finally {
+        asking = false
         answered = true
         if (!canceled) setConnectionsLoaded(true)
       }
