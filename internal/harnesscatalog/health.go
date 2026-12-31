@@ -86,9 +86,7 @@ var HarnessUsageProvider = map[msg.Harness]string{
 // OneShotOnlyHarnesses names harnesses whose wrapper makes single calls and
 // cannot hold a session. The value is why, and it is what a caller asking for
 // a session on one is told.
-var OneShotOnlyHarnesses = map[msg.Harness]string{
-	msg.HarnessDatabricks: "llm-bridge-databricks calls a Databricks serving endpoint once per process (-oneshot, -invoke) and has no session mode",
-}
+var OneShotOnlyHarnesses = map[msg.Harness]string{}
 
 // HarnessSupportsPTY reports whether each harness can run inside a
 // pseudoterminal (pty session mode). Mirrors the bridge.PTYCapableHarness
@@ -362,7 +360,7 @@ var HarnessCapabilities = map[msg.Harness][]string{
 	// fails it with FORK_UNSUPPORTED), and tools is withheld (devin reads
 	// disabled_tools only at start and the wrapper reports no tool list).
 	msg.HarnessDevin:      {"compact", "model", "effort", "system_prompt", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
-	msg.HarnessDatabricks: {},
+	msg.HarnessDatabricks: {"system_prompt"},
 	msg.HarnessMock:       {"compact", "tools", "system_prompt"},
 }
 

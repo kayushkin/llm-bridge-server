@@ -14,9 +14,12 @@ import (
 // a wrapper that exits at once. The request is refused at the door instead,
 // with the reason, before any row is written.
 func TestCreateSession_RefusesAOneShotOnlyHarness(t *testing.T) {
-	srv, _, instanceID := testServerWithInstance(t, msg.HarnessDatabricks)
+	original := harnesscatalog.OneShotOnlyHarnesses
+	harnesscatalog.OneShotOnlyHarnesses = map[msg.Harness]string{msg.HarnessMock: "test wrapper has no session mode"}
+	t.Cleanup(func() { harnesscatalog.OneShotOnlyHarnesses = original })
+	srv, _, instanceID := testServerWithInstance(t, msg.HarnessMock)
 	resp := doJSON(t, srv, "POST", "/sessions", msg.CreateSessionRequest{
-		Harness: msg.HarnessDatabricks, InstanceID: instanceID,
+		Harness: msg.HarnessMock, InstanceID: instanceID,
 		Type: msg.SessionTypeInteractive, Purpose: msg.PurposeChat, Origin: "frontend",
 	})
 	if resp.StatusCode != 400 {
@@ -32,7 +35,7 @@ func TestCreateSession_RefusesAOneShotOnlyHarness(t *testing.T) {
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		t.Fatalf("body is not a JSON error: %s", body)
 	}
-	if envelope.Error.Code != "harness_has_no_sessions" || envelope.Error.Message != harnesscatalog.OneShotOnlyHarnesses[msg.HarnessDatabricks] {
+	if envelope.Error.Code != "harness_has_no_sessions" || envelope.Error.Message != harnesscatalog.OneShotOnlyHarnesses[msg.HarnessMock] {
 		t.Errorf("error = %+v", envelope.Error)
 	}
 }
