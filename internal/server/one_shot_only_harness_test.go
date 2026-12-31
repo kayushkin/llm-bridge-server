@@ -5,6 +5,7 @@ import (
 	"io"
 	"testing"
 
+	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 
 	"github.com/kayushkin/llm-bridge/msg"
@@ -37,6 +38,28 @@ func TestCreateSession_RefusesAOneShotOnlyHarness(t *testing.T) {
 	}
 	if envelope.Error.Code != "harness_has_no_sessions" || envelope.Error.Message != harnesscatalog.OneShotOnlyHarnesses[msg.HarnessMock] {
 		t.Errorf("error = %+v", envelope.Error)
+	}
+}
+
+// Databricks was one-shot-only until its wrapper learned text chat. A session on
+// it runs on a model service of the workspace, which model-store must hold
+// first.
+func TestCreateSession_TakesADatabricksTextChat(t *testing.T) {
+	srv, _, instanceID := testServerWithInstance(t, msg.HarnessDatabricks)
+	if err := srv.modelStore.AddProvider(models.Provider{ID: "databricks", Name: "Databricks"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.modelStore.AddModel(models.Model{ID: "test.ai.chat", Name: "test.ai.chat", Provider: "databricks", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	resp := doJSON(t, srv, "POST", "/sessions", msg.CreateSessionRequest{
+		Harness: msg.HarnessDatabricks, InstanceID: instanceID,
+		Type: msg.SessionTypeInteractive, Purpose: msg.PurposeChat, Origin: "frontend",
+		HarnessConfig: json.RawMessage(`{"model":"test.ai.chat"}`),
+	})
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 && resp.StatusCode != 201 {
+		t.Fatalf("status = %d, want the session created: %s", resp.StatusCode, body)
 	}
 }
 

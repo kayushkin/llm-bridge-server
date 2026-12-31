@@ -85,7 +85,8 @@ var HarnessUsageProvider = map[msg.Harness]string{
 
 // OneShotOnlyHarnesses names harnesses whose wrapper makes single calls and
 // cannot hold a session. The value is why, and it is what a caller asking for
-// a session on one is told.
+// a session on one is told. It is empty since databricks gained text chat
+// sessions.
 var OneShotOnlyHarnesses = map[msg.Harness]string{}
 
 // HarnessSupportsPTY reports whether each harness can run inside a
@@ -283,9 +284,10 @@ func SupportedPermissionModesFor(h msg.Harness) []string {
 //     the start outright with FORK_UNSUPPORTED, and from cline, whose "fork"
 //     passes the parent id to the same -T flag resume uses, so both sessions
 //     write into one task and nothing branches.
-//   - system_prompt: claude_code and mock. It is a reporting capability — the
-//     button renders SessionInfo.SystemPrompt — and codex, hermes, inber and
-//     jig emit no SessionInfo event at all, so the button had nothing to show.
+//   - system_prompt: claude_code, devin, databricks and mock. It is a reporting
+//     capability — the button renders SessionInfo.SystemPrompt — and codex,
+//     hermes, inber and jig emit no SessionInfo event at all, so the button had
+//     nothing to show.
 //
 // "interrupt" is gone: it was on hermes alone, it named a JSON-RPC method this
 // server never sends, and no UI reads the column. Re-checked on 2026-07-31
@@ -359,7 +361,10 @@ var HarnessCapabilities = map[msg.Harness][]string{
 	// SessionInfo. fork is withheld (devin's ACP has no fork; the wrapper
 	// fails it with FORK_UNSUPPORTED), and tools is withheld (devin reads
 	// disabled_tools only at start and the wrapper reports no tool list).
-	msg.HarnessDevin:      {"compact", "model", "effort", "system_prompt", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
+	msg.HarnessDevin: {"compact", "model", "effort", "system_prompt", CapabilityDiscoverSessions, CapabilityReportChangedSessions},
+	// databricks (llm-bridge-databricks): text chat with no tools. The wrapper
+	// acts on start and message only, so model is fixed at start, compact and
+	// fork are refused, and system_prompt is reported in SessionInfo.
 	msg.HarnessDatabricks: {"system_prompt"},
 	msg.HarnessMock:       {"compact", "tools", "system_prompt"},
 }
