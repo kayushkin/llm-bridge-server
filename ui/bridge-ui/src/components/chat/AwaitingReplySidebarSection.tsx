@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useBridgeConfig } from '../../context'
 import { newestPreviewText, sendersLabel, waitingAgeLabel } from '../../awaitingReply'
-import { useAwaitingReply } from '../../useAwaitingReply'
+import { useAwaitingReply, useAwaitingReplyToDraw } from '../../useAwaitingReply'
 import { GROUP_HEADER_OWN_CONTROL_ATTRIBUTE, clickOpensOrClosesGroup } from '../../sidebarGroupHeaders'
 import { chatConversationAddress } from '../../chatAddresses'
 import { tooltip } from '../../tooltip'
@@ -20,7 +20,8 @@ export function AwaitingReplySidebarSection({ openRoomID, onOpenConversation }: 
   onOpenConversation: (roomID: string) => void
 }) {
   const { routes } = useBridgeConfig()
-  const { overview, error, clear } = useAwaitingReply()
+  const { error, clear } = useAwaitingReply()
+  const { overview } = useAwaitingReplyToDraw()
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1')
   const [dismissError, setDismissError] = useState<string | null>(null)
   const waiting = overview?.waiting ?? []

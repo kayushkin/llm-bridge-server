@@ -12,7 +12,7 @@ import type { SessionSummary, TurnModel, Validator } from '../src/net/types.js';
 //
 // SessionCache.test.ts has one test for this, named "a disabled cache is a no-op that
 // never touches IndexedDB". Measured with scripts/failure-value-plans/session-cache-
-// disabled.json: it exercises three of the fifteen (putTurns, getTurns, hydrate), and
+// disabled.json: it exercises three of the fifteen (putTurns, getTurns, getList), and
 // it checks neither half of its own name — ten guards could be deleted with it still
 // green, and nothing in it looks at IndexedDB at all. A reader grepping for whether
 // the disabled path is covered finds that test and stops, which is exactly why the
@@ -90,11 +90,7 @@ describe('a disabled SessionCache — every method, not three of them', () => {
     expect(await cache.getValidator('br_a')).toBeUndefined();
     expect(await cache.listKeysOldestFirst()).toEqual([]);
     expect(await cache.turnKeys()).toEqual([]);
-
-    const hydrated = await cache.hydrate();
-    expect(hydrated.list).toEqual([]);
-    expect(hydrated.turns.size).toBe(0);
-    expect(hydrated.validators.size).toBe(0);
+    expect((await cache.getAllTurns()).size).toBe(0);
   });
 
   it('accepts every write and does nothing with it', async () => {
@@ -122,7 +118,7 @@ describe('a disabled SessionCache — every method, not three of them', () => {
     await cache.getList();
     await cache.getTurns('br_a');
     await cache.getValidator('br_a');
-    await cache.hydrate();
+    await cache.getAllTurns();
     await cache.listKeysOldestFirst();
     await cache.turnKeys();
     await cache.evictListRows(['br_a']);

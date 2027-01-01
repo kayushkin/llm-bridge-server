@@ -64,7 +64,7 @@ import {
   THIS_SERVER_TAB_KEY,
 } from './sidebarPersistence'
 import { useProjectStore } from '../../useProjectStore'
-import { useAwaitingReply } from '../../useAwaitingReply'
+import { useAwaitingReplyToDraw } from '../../useAwaitingReply'
 import { useShownOnceKnown } from '../../useShownOnceKnown'
 import { useConnectionWaitIsWorthReporting } from './useConnectionWaitIsWorthReporting'
 import {
@@ -515,15 +515,15 @@ export default function Sidebar({
   // The list is drawn once what decides its shape has answered: a tab per server above it,
   // the people waiting on a reply, the project each chat is grouped under, and the teams.
   // Drawn before, it came as folders, moved down for the tabs, and was then rebuilt as
-  // projects. The browser keeps the servers, the projects and the teams from the last page
-  // load, so on any but the first this is a matter of reading them back.
+  // projects. The browser keeps all four from the last page load, so on any but the first
+  // this is a matter of reading them back.
   //
   // Before the list's first page there are only the few chats the live stream spoke of,
   // and the page would push those about. That wait has no limit, since there is no list to
   // draw without it, and the limit on the others counts from its end.
-  const { loading: awaitingReplyLoading } = useAwaitingReply()
+  const { known: awaitingReplyKnown } = useAwaitingReplyToDraw()
   const shapeKnown = useShownOnceKnown(
-    serversKnown && !awaitingReplyLoading && (!groupByProject || !projectStore.enabled || projectStore.loaded)
+    serversKnown && awaitingReplyKnown && (!groupByProject || !projectStore.enabled || projectStore.loaded)
       && (!sessionTeams.enabled || sessionTeams.loaded),
     firstPageSettled ? 'the list' : null,
   )

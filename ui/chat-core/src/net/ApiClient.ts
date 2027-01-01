@@ -585,7 +585,7 @@ export class ApiClient {
    * no error anywhere. There is no case where this client wants that shape.
    */
   getMessages(id: string, opts?: { limit?: number; before?: string | number; signal?: AbortSignal }): Promise<MessagesResponse> {
-    return this.getJSON<MessagesResponse>(`/sessions/${id}/messages?${readingPageQuery(opts)}`, { signal: opts?.signal });
+    return this.getJSON<MessagesResponse>(readingPagePath(id, opts), { signal: opts?.signal });
   }
 
   /** One entry of the reading page with its tool input and output in full — what a
@@ -649,7 +649,7 @@ export class ApiClient {
    *  things. That is why this maps key by key instead of defaulting like
    *  `summaryFromManaged` does. */
   async getSessionDetail(id: string): Promise<ManagedSessionDetail> {
-    return sessionDetailFromWire(await this.getJSON<ManagedSessionDetailWire>(`/sessions/${id}`));
+    return sessionDetailFromWire(await this.getJSON<ManagedSessionDetailWire>(sessionDetailPath(id)));
   }
 
   // --- mutations (existing bridge endpoints; see bridge-ui useBridgeSession.ts) ---
@@ -1263,6 +1263,21 @@ export class ApiClient {
       `/sessions/${encodeURIComponent(sessionId)}/loose-ends/${encodeURIComponent(looseEndId)}/dismiss`,
     );
   }
+}
+
+/** What opening a chat reads before it can be drawn: its record and its newest page, as
+ *  paths under the client's base path. A host may ask for them while its own code is still
+ *  loading and hand the answers to the client's fetch, which asks for these same paths. */
+export function chatOpeningPaths(sessionId: string): string[] {
+  return [readingPagePath(sessionId), sessionDetailPath(sessionId)];
+}
+
+function sessionDetailPath(id: string): string {
+  return `/sessions/${id}`;
+}
+
+function readingPagePath(id: string, opts?: { limit?: number; before?: string | number }): string {
+  return `/sessions/${id}/messages?${readingPageQuery(opts)}`;
 }
 
 /** The bound both message pages carry. Never omitted: a request with no `limit`

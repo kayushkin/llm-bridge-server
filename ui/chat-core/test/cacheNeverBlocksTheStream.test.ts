@@ -28,7 +28,8 @@ function neverSettlingCache(): SessionCache {
   const never = () => new Promise<never>(() => {});
   return {
     isEnabled: true,
-    hydrate: never,
+    getList: never,
+    getAllTurns: never,
     putList: never,
     putSummary: never,
     putTurns: never,
@@ -79,8 +80,9 @@ describe('the cache can never hold up the session-list stream', () => {
   });
 
   it('boot still reaches the network when the cache hangs, so the sidebar fills', async () => {
-    // The second guarantee: `hydrateFromCache` is bounded, so `prime()` runs even when the
-    // cache never answers. Without this the stream would be open but the first page of
+    // The second guarantee: the list is asked for without waiting for the cache, and
+    // `hydrateFromCache` is bounded, so the recent chats are warmed even when the cache
+    // never answers. Without this the stream would be open but the first page of
     // sessions would never be fetched — a sidebar that fills only as sessions happen to
     // change, which reads as "I have no sessions".
     const store = createChatStore();
@@ -95,7 +97,7 @@ describe('the cache can never hold up the session-list stream', () => {
     });
 
     // `hydrateFromCache` swallows the cache failure; what must NOT happen is that it
-    // awaits forever and `prime()` is never reached.
+    // awaits forever and `boot()` never ends.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await Promise.race([
       prefetcher.boot(),

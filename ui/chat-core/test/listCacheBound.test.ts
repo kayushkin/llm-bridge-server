@@ -311,7 +311,7 @@ describe('database upgrade', () => {
     v2.close();
 
     const cache = new SessionCache(true);
-    await cache.hydrate();
+    await cache.getList();
     await cache.close();
 
     const upgraded = await openDB('chat-core');
@@ -335,16 +335,15 @@ describe('database upgrade', () => {
     previous.close();
 
     const cache = new SessionCache(true);
-    const hydrated = await cache.hydrate();
-    expect(hydrated.turns.has('br_unstamped')).toBe(false);
-    expect(hydrated.validators.has('br_unstamped')).toBe(false);
-    expect(hydrated.list.map((s) => s.sessionId)).toContain('br_unstamped');
+    expect((await cache.getAllTurns()).has('br_unstamped')).toBe(false);
+    expect(await cache.getValidator('br_unstamped')).toBeUndefined();
+    expect((await cache.getList()).map((s) => s.sessionId)).toContain('br_unstamped');
 
     // And a transcript written by THIS build survives the next open.
     await cache.putTurns(model('br_stamped', '2026-09-17T00:00:00Z'));
     await cache.close();
     const reopened = new SessionCache(true);
-    expect((await reopened.hydrate()).turns.has('br_stamped')).toBe(true);
+    expect((await reopened.getAllTurns()).has('br_stamped')).toBe(true);
     await reopened.close();
   });
 });

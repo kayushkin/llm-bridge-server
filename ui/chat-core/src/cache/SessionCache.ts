@@ -45,13 +45,6 @@ interface ChatCoreDB extends DBSchema {
   };
 }
 
-/** Everything hydrated from the cache on boot, for an instant first paint. */
-export interface HydratedCache {
-  list: SessionSummary[];
-  turns: Map<string, TurnModel>;
-  validators: Map<string, Validator>;
-}
-
 export class SessionCache {
   /** How long a live-stream cache write waits for more events before going to disk.
    *
@@ -205,6 +198,7 @@ export class SessionCache {
     });
   }
 
+  /** The cached sidebar rows, newest first. */
   async getList(): Promise<SessionSummary[]> {
     if (!this.usable) return [];
     const db = await this.db();
@@ -312,29 +306,11 @@ export class SessionCache {
     return validator;
   }
 
-  // --- boot hydrate: everything, in one shot ---
-
-  async hydrate(): Promise<HydratedCache> {
-    if (!this.usable) {
-      return { list: [], turns: new Map(), validators: new Map() };
-    }
-    const db = await this.db();
-    const [listRows, turnRows, validatorRows] = await Promise.all([
-      db.getAll('list'),
-      db.getAll('turns'),
-      db.getAll('validators'),
-    ]);
-    const list = listRows
-      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-      .map((r) => r.summary);
-    const turns = new Map<string, TurnModel>();
-    for (const t of turnRows) turns.set(t.sessionId, t);
-    const validators = new Map<string, Validator>();
-    for (const v of validatorRows) {
-      const { sessionId, ...validator } = v;
-      validators.set(sessionId, validator);
-    }
-    return { list, turns, validators };
+  /** Every cached transcript, by session id. Takes many times as long as `getList`. */
+  async getAllTurns(): Promise<Map<string, TurnModel>> {
+    if (!this.usable) return new Map();
+    const rows = await (await this.db()).getAll('turns');
+    return new Map(rows.map((model) => [model.sessionId, model]));
   }
 
   /** Every list row's sessionId, oldest `updatedAt` first, for the list evictor.

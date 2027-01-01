@@ -58,7 +58,7 @@ export function ChatProvider(props: ChatProviderProps): JSX.Element {
     issuesBasePath,
     referencesBasePath,
     recentN = 20,
-    turnsPerBundle = 30,
+    turnsPerBundle = ApiClient.DEFAULT_MESSAGE_TURNS,
     sessionsPerPage,
     cache = true,
     turnRetentionBytes,

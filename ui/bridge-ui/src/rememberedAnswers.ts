@@ -1,10 +1,12 @@
+import { failureOfResponse, type LoadFailure, type LoadResult } from './sharedPoll'
 import type { FetchFn } from './types'
 
 // GETs whose last answer this browser keeps, so the next page load can draw what they
 // decide at once, in the place it will have, and correct it when the server answers.
 //
 // Only for reads that decide where other things are drawn: which project a chat is
-// grouped under, and which servers get a tab. A remembered answer is for drawing alone.
+// grouped under, which servers get a tab, and who stands above the list waiting on a
+// reply. A remembered answer is for drawing alone.
 // Anything that writes, or connects to a server, waits for the server's own answer.
 //
 // The answers sit in the browser's Cache storage, not localStorage: the filed sessions
@@ -64,7 +66,7 @@ export class RememberedRead<T> {
       // no such route), so the one an earlier caller got goes. At 500 and above it says
       // nothing about the answer, which stays.
       if (response.status < 500) void this.keep(null)
-      throw new RefusedRead(response.status, await this.refusalText(response))
+      throw new RefusedRead(response.status, await this.refusalText(response), failureOfResponse(response))
     }
     const text = await response.text()
     if (this.last?.text === text) return this.last.value
@@ -88,9 +90,25 @@ export class RememberedRead<T> {
 /** The server answered, and refused. */
 export class RefusedRead extends Error {
   readonly status: number
+  /** Whether the service itself refused, or the web server in front of it could not reach it. */
+  readonly failure: LoadFailure
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, failure: LoadFailure) {
     super(message)
     this.status = status
+    this.failure = failure
+  }
+}
+
+/** One `ask`, as a `SharedPoll` loads: `verb` names the read when no server worded the
+ *  failure. Give the poll `read.recall` too, and it shows the kept answer until then. */
+export async function askForPoll<T>(read: RememberedRead<T>, verb: string): Promise<LoadResult<T>> {
+  try {
+    return { ok: true, value: await read.ask() }
+  } catch (err) {
+    if (err instanceof RefusedRead) return { ok: false, error: err.message, failure: err.failure }
+    const error = `${verb}: ${err instanceof Error ? err.message : String(err)}`
+    // An answer that is not JSON reached the page all the same.
+    return { ok: false, error, failure: err instanceof SyntaxError ? 'refused' : 'unreachable' }
   }
 }

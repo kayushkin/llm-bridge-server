@@ -123,8 +123,7 @@ describe('boot fan-out — one failed read degrades, and degrading is not the sa
   });
 
   it('leaves already-painted sessions alone when the summary read fails, rather than blanking the sidebar', async () => {
-    // Stands in for a cache paint: `hydrateFromCache` runs before `prime` and can
-    // already have put rows on screen. A failed network read must not overwrite them
+    // Stands in for a cache paint, which can already have put rows on screen. A failed network read must not overwrite them
     // with an empty list -- that turns a recoverable outage into a sidebar that says,
     // with no hedge, that the user has nothing.
     const { store, prefetcher } = wire(['/sessions/summary']);

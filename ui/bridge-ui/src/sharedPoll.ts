@@ -42,8 +42,12 @@ export const UNREACHABLE_RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 4000]
 
 export interface PollSnapshot<T> {
   readonly data: T
+  /** True until the first attempt has settled, whatever `data` holds meanwhile. */
   readonly loading: boolean
   readonly error: string | null
+  /** Whether `data` is what this browser kept from an earlier page load, because the
+   *  service has not answered yet. Good for drawing, and never for deciding what to write. */
+  readonly recalled: boolean
 }
 
 /** How a load failed, which decides when a subscriber hears of it.
@@ -90,12 +94,16 @@ export class SharedPoll<T> {
   readonly intervalMs: number
 
   private readonly load: () => Promise<LoadResult<T>>
+  private readonly recall: (() => Promise<T | null>) | null
   private readonly listeners = new Set<Listener>()
   /** Counted separately from `listeners`, because a Set collapses two
    *  subscribers that happen to pass the same function and the timer would
    *  then stop while one of them is still watching. */
   private subscribers = 0
   private snapshot: PollSnapshot<T>
+  /** Whether the service has ever answered, with the data or a refusal. */
+  private answered = false
+  private readonly initial: T
   /** Serialized last payload, so an unchanged answer keeps the old identity. */
   private lastJSON = ''
   private timer: ReturnType<typeof setInterval> | null = null
@@ -111,11 +119,16 @@ export class SharedPoll<T> {
     initial: T,
     intervalMs: number = POLL_INTERVAL_MS,
     retryDelaysMs: readonly number[] = UNREACHABLE_RETRY_DELAYS_MS,
+    /** Reads what this browser kept of the last answer, or null. Shown as `recalled`
+     *  until the service answers. */
+    recall: (() => Promise<T | null>) | null = null,
   ) {
     this.load = load
+    this.recall = recall
+    this.initial = initial
     this.intervalMs = intervalMs
     this.retryDelaysMs = retryDelaysMs
-    this.snapshot = { data: initial, loading: true, error: null }
+    this.snapshot = { data: initial, loading: true, error: null, recalled: false }
   }
 
   getSnapshot = (): PollSnapshot<T> => this.snapshot
@@ -164,7 +177,16 @@ export class SharedPoll<T> {
     void this.refresh()
   }
 
+  /** Shows the kept answer, unless the service was quicker. */
+  private async showRecalled(recall: () => Promise<T | null>): Promise<void> {
+    const kept = await recall()
+    if (kept === null || this.answered) return
+    this.lastJSON = JSON.stringify(kept)
+    this.emit({ ...this.snapshot, data: kept, recalled: true })
+  }
+
   private start(): void {
+    if (this.recall !== null && !this.answered) void this.showRecalled(this.recall)
     void this.refresh()
     if (this.timer === null) {
       this.timer = setInterval(() => { void this.refresh() }, this.intervalMs)
@@ -206,26 +228,30 @@ export class SharedPoll<T> {
         // Still settle `loading`, so a first load that failed waits as an empty
         // list rather than a spinner.
         this.scheduleRetry(delay)
-        this.emit({ data: this.snapshot.data, loading: false, error: this.snapshot.error })
+        this.emit({ ...this.snapshot, loading: false })
         return
       }
-      this.emit({ data: this.snapshot.data, loading: false, error: unreachableErrorText(this.unreachableSince, result.error) })
+      this.emit({ ...this.snapshot, loading: false, error: unreachableErrorText(this.unreachableSince, result.error) })
       return
     }
+    this.answered = true
     this.unreachableInARow = 0
     this.unreachableSince = null
     this.cancelRetry()
     if (!result.ok) {
-      this.emit({ data: this.snapshot.data, loading: false, error: result.error })
+      // A refusal takes back what was only recalled: it may be an earlier caller's.
+      if (this.snapshot.recalled) this.lastJSON = ''
+      const data = this.snapshot.recalled ? this.initial : this.snapshot.data
+      this.emit({ data, loading: false, error: result.error, recalled: false })
       return
     }
     const json = JSON.stringify(result.value)
     if (json === this.lastJSON) {
-      this.emit({ data: this.snapshot.data, loading: false, error: null })
+      this.emit({ data: this.snapshot.data, loading: false, error: null, recalled: false })
       return
     }
     this.lastJSON = json
-    this.emit({ data: result.value, loading: false, error: null })
+    this.emit({ data: result.value, loading: false, error: null, recalled: false })
   }
 
   private scheduleRetry(delayMs: number): void {
@@ -247,7 +273,7 @@ export class SharedPoll<T> {
 
   private emit(next: PollSnapshot<T>): void {
     const current = this.snapshot
-    if (current.data === next.data && current.loading === next.loading && current.error === next.error) {
+    if (current.data === next.data && current.loading === next.loading && current.error === next.error && current.recalled === next.recalled) {
       // Nothing a caller can see has changed. Publishing a fresh object here
       // would re-render every subscriber on every tick, which is the cost this
       // whole file exists to remove.

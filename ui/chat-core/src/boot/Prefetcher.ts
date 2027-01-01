@@ -1,4 +1,4 @@
-import type { ApiClient } from '../net/ApiClient.js';
+import { ApiClient } from '../net/ApiClient.js';
 import type { SessionCache } from '../cache/SessionCache.js';
 import { enforceCacheBound } from '../cache/evict.js';
 import type { ChatStoreApi, FilterState } from '../store/ChatStore.js';
@@ -34,9 +34,9 @@ function summaryFilterKey(filter: SessionSummaryFilterAxes): string {
 }
 
 // Boot sequence (§6) + hover/idle prefetch. The boot order is the whole latency
-// story: hydrate from cache and PAINT first (0 network), THEN fan out the three
-// parallel reads. Hover/idle prefetch warms a cold session before the click so a
-// select() is a Map read.
+// story: read the browser's cache and ask the server for the list AT ONCE, paint the
+// cached list if it comes first, and warm the recent chats after both. Hover/idle
+// prefetch warms a cold session before the click so a select() is a Map read.
 //
 // HOW THE SIDEBAR'S WINDOW FILLS.
 //
@@ -117,55 +117,79 @@ export class Prefetcher {
     this.api = config.api;
     this.cache = config.cache;
     this.recentN = config.recentN ?? 20;
-    this.turnsPerBundle = config.turnsPerBundle ?? 30;
+    this.turnsPerBundle = config.turnsPerBundle ?? ApiClient.DEFAULT_MESSAGE_TURNS;
     this.cacheLimit = config.cacheLimit ?? 50;
     this.sessionsPerPage = config.sessionsPerPage ?? Prefetcher.DEFAULT_SESSIONS_PER_PAGE;
   }
 
-  /** Step 1: hydrate the store from IndexedDB and paint. 0 network. Resolves
-   *  once the cached list + turns are in the store (or immediately if disabled). */
+  /** Whether the server's first list page is in the store. */
+  private listPageLanded = false;
+
+  /** Hydrate the store from IndexedDB and paint. 0 network. Resolves once the cached
+   *  list + turns are in the store (or immediately if disabled).
+   *
+   *  The server is asked for the list at the same time, and its answer wins whichever
+   *  comes first: a cached list that is the later of the two is dropped, and so is a
+   *  cached transcript of a chat the store already holds. */
   async hydrateFromCache(): Promise<void> {
     if (!this.cache.isEnabled) return;
-    const actions = this.store.getState().actions;
+    let inTime = true;
+    const paint = Promise.all([
+      this.cache.getList().then((list) => {
+        // Bounded to one page, so the paint cannot show hundreds of rows and then
+        // SHRINK back the moment the network's first page replaces them. The cached
+        // list is sorted newest-first, so the head of it is the same window page one
+        // is about to confirm.
+        //
+        // The slice is the ONLY thing bounding this paint: `enforceListBound` bounds the
+        // IndexedDB list store, not `state.sessions`.
+        const painted = list.slice(0, this.sessionsPerPage);
+        if (inTime && !this.listPageLanded && painted.length > 0) {
+          this.store.getState().actions.setSessions(painted);
+        }
+      }),
+      this.cache.getAllTurns().then((turns) => {
+        if (!inTime) return;
+        const { turnsBySession, actions } = this.store.getState();
+        for (const [id, model] of turns) {
+          if (!turnsBySession.has(id)) actions.setTurns(id, model);
+        }
+      }),
+    ]);
     try {
-      // Raced, not awaited: see CACHE_PAINT_BUDGET_MS. `null` means the budget won.
-      const hydrated = await Promise.race([
-        this.cache.hydrate(),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), CACHE_PAINT_BUDGET_MS)),
+      // Raced, not awaited: see CACHE_PAINT_BUDGET_MS.
+      await Promise.race([
+        paint,
+        new Promise<void>((resolve) =>
+          setTimeout(() => {
+            inTime = false;
+            resolve();
+          }, CACHE_PAINT_BUDGET_MS),
+        ),
       ]);
-      if (hydrated === null) {
+      if (!inTime) {
         console.warn(
           `chat-core: the cache did not answer within ${CACHE_PAINT_BUDGET_MS}ms — painting from the network instead. If this repeats, another tab is holding an older version of the cache open.`,
         );
-        return;
       }
-      // Bounded to one page, so the paint cannot show hundreds of rows and then
-      // SHRINK back the moment the network's first page replaces them. The cached
-      // list is sorted newest-first, so the head of it is the same window page one
-      // is about to confirm.
-      //
-      // The slice is the ONLY thing bounding this paint: `enforceListBound` bounds the
-      // IndexedDB list store, not `state.sessions`.
-      const painted = hydrated.list.slice(0, this.sessionsPerPage);
-      if (painted.length > 0) actions.setSessions(painted);
-      for (const [id, model] of hydrated.turns) actions.setTurns(id, model);
     } catch (err) {
       // Cold cache, disabled, or unavailable (an upgrade another tab is blocking —
       // SessionCache.db bounds that wait rather than hanging on it). The network paint
-      // below covers all three; it is reported because a silent miss here reads as an
+      // covers all three; it is reported because a silent miss here reads as an
       // empty account.
       console.warn('chat-core: cache paint skipped', err);
     }
   }
 
-  /** Step 2: the parallel reads. Summary + recent-bundle + folders land and fill
-   *  the hot store. Runs after (or racing) the cache paint.
+  /** The list: the newest page of sessions and the folders, asked for as soon as the page
+   *  starts. It used to wait for the cached transcripts to be read, which put the sidebar's
+   *  page behind every other request of the page load.
    *
    *  A validators request for every cached session used to go out here too, and its
    *  answer was never read. The active session is revalidated when it is opened
    *  (`SyncEngine.revalidateActive`), which is the only place a stale cached model
    *  matters. */
-  async prime(): Promise<void> {
+  async primeList(): Promise<void> {
     const actions = this.store.getState().actions;
     actions.setListLoading(this.store.getState().sessions.size === 0);
 
@@ -182,6 +206,7 @@ export class Prefetcher {
         // `resp.next` is the only truncation signal the endpoint offers (it carries no
         // total), so carrying it into the store is what lets the sidebar say "there is
         // more" and page down. Dropping it was the whole 100-session cap.
+        this.listPageLanded = true;
         actions.setSessions(resp.sessions, resp.next ?? null);
         void this.cache.putList(resp.sessions);
         return resp;
@@ -191,7 +216,22 @@ export class Prefetcher {
         return null;
       });
 
-    const bundleP = this.api
+    const foldersP = this.api
+      .listFolders()
+      .then((folders) => {
+        actions.setFolders(folders);
+        return folders;
+      })
+      .catch(() => null);
+
+    await Promise.all([summaryP, foldersP]);
+  }
+
+  /** The most recent chats with their last page of turns, so switching to one is a Map
+   *  read. Megabytes to fetch and fold, so it waits for the cached transcripts. */
+  async warmRecentChats(): Promise<void> {
+    const actions = this.store.getState().actions;
+    await this.api
       .getRecentBundle({ n: this.recentN, turns: this.turnsPerBundle })
       .then((bundle) => {
         const entries = Object.values(bundle);
@@ -206,17 +246,15 @@ export class Prefetcher {
         return bundle;
       })
       .catch(() => null);
+  }
 
-    const foldersP = this.api
-      .listFolders()
-      .then((folders) => {
-        actions.setFolders(folders);
-        return folders;
-      })
-      .catch(() => null);
+  /** Every read of the page load, and then the cache trimmed to its bound. */
+  async prime(): Promise<void> {
+    await Promise.all([this.primeList(), this.warmRecentChats()]);
+    this.trimCache();
+  }
 
-    await Promise.all([summaryP, bundleP, foldersP]);
-
+  private trimCache(): void {
     // The list bound is the page size, not a constant: the cold paint reads one
     // page, so one page is exactly what is worth keeping.
     if (this.cache.isEnabled) {
@@ -229,10 +267,12 @@ export class Prefetcher {
     }
   }
 
-  /** Full boot: cache paint → parallel prime. */
+  /** Full boot: the cache paint and the server's list together, then the recent chats. */
   async boot(): Promise<void> {
+    const list = this.primeList();
     await this.hydrateFromCache();
-    await this.prime();
+    await Promise.all([list, this.warmRecentChats()]);
+    this.trimCache();
   }
 
   /** Pull the next page of OLDER sessions, for the filter currently paged, and merge

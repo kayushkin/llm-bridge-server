@@ -380,7 +380,6 @@ export { useResolvableIdPatterns, useReferenceTypes } from './react/resolvableId
 // ---- Cache ----
 export {
   SessionCache,
-  type HydratedCache,
   type CachedListRow,
 } from './cache/SessionCache.js';
 export {
@@ -399,7 +398,7 @@ export { connectListSSE, connectSessionSSE, summaryFromManaged } from './sync/ss
 export { Prefetcher, type PrefetcherConfig } from './boot/Prefetcher.js';
 
 // ---- Net ----
-export { ApiClient, ApiError, type ApiClientConfig, type CreatedSession, type SendResult, type MessageQueue, type QueueChange } from './net/ApiClient.js';
+export { ApiClient, ApiError, chatOpeningPaths, type ApiClientConfig, type CreatedSession, type SendResult, type MessageQueue, type QueueChange } from './net/ApiClient.js';
 export { readableErrorBody, readErrorBody } from './net/errorBody.js';
 export { readRetryingUnanswered, UnansweredReadError, UNANSWERED_READ_RECHECK_MS } from './net/unansweredRead.js';
 export {

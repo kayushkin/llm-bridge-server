@@ -143,26 +143,30 @@ describe('Prefetcher.prefetch — the hover hint', () => {
 
 describe('Prefetcher.hydrateFromCache — a disabled cache', () => {
   it('is not read at all, rather than read and swallowed', async () => {
-    // `hydrate()` is inside a try/catch that swallows everything, so a disabled
+    // The reads are inside a try/catch that swallows everything, so a disabled
     // cache reached anyway would look exactly like a cold one. Count the calls.
-    let hydrateCalls = 0;
+    let cacheReads = 0;
     const store = createChatStore();
     const api = new ApiClient({ fetch: messagesFetch([]), basePath: '/api/bridge' });
     const cache = {
       isEnabled: false,
-      hydrate: async () => {
-        hydrateCalls += 1;
-        return { list: [], turns: new Map(), validators: new Map() };
+      getList: async () => {
+        cacheReads += 1;
+        return [];
+      },
+      getAllTurns: async () => {
+        cacheReads += 1;
+        return new Map();
       },
     } as unknown as SessionCache;
 
     await new Prefetcher({ store, api, cache }).hydrateFromCache();
-    expect(hydrateCalls).toBe(0);
+    expect(cacheReads).toBe(0);
 
     // Same fake with the flag flipped, so "never called" cannot be an artifact
     // of a fake nobody wired up.
     const enabled = { ...cache, isEnabled: true } as unknown as SessionCache;
     await new Prefetcher({ store, api, cache: enabled }).hydrateFromCache();
-    expect(hydrateCalls).toBe(1);
+    expect(cacheReads).toBe(2);
   });
 });

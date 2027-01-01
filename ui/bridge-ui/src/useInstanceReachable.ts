@@ -21,7 +21,7 @@ export const REACHABILITY_INTERVAL_MS = 15000
 
 /** No instance to ask about — not the same as "asked and got no answer", but
  *  the chip renders both as the unknown dot. */
-const UNKNOWN: PollSnapshot<boolean | null> = { data: null, loading: false, error: null }
+const UNKNOWN: PollSnapshot<boolean | null> = { data: null, loading: false, error: null, recalled: false }
 
 const readUnknown = (): PollSnapshot<boolean | null> => UNKNOWN
 const neverSubscribe = (): (() => void) => () => {}

@@ -72,14 +72,13 @@ describe('SessionCache — IndexedDB round-trip', () => {
     await cache.close();
   });
 
-  it('hydrate returns list + turns + validators together', async () => {
+  it('reads back the whole list and every transcript', async () => {
     const cache = new SessionCache(true);
     await cache.putList([summary('br_a', '2026-07-27T10:00:00-07:00')]);
     await cache.putTurns(model('br_a', '2026-07-27T10:00:00-07:00'));
-    const hydrated = await cache.hydrate();
-    expect(hydrated.list.map((s) => s.sessionId)).toEqual(['br_a']);
-    expect(hydrated.turns.get('br_a')?.sessionId).toBe('br_a');
-    expect(hydrated.validators.get('br_a')?.maxEventId).toBe(7);
+    expect((await cache.getList()).map((s) => s.sessionId)).toEqual(['br_a']);
+    expect((await cache.getAllTurns()).get('br_a')?.sessionId).toBe('br_a');
+    expect((await cache.getValidator('br_a'))?.maxEventId).toBe(7);
     await cache.close();
   });
 
@@ -98,8 +97,7 @@ describe('SessionCache — IndexedDB round-trip', () => {
     const cache = new SessionCache(false);
     await cache.putTurns(model('br_a', '2026-07-27T10:00:00-07:00'));
     expect(await cache.getTurns('br_a')).toBeUndefined();
-    const hydrated = await cache.hydrate();
-    expect(hydrated.list).toHaveLength(0);
+    expect(await cache.getList()).toHaveLength(0);
   });
 
   it('LRU eviction picks the oldest beyond the bound', () => {
