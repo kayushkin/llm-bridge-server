@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -242,7 +243,7 @@ func (r *SeedReconciler) applyUpsert(home, machine string, e seedEntry) error {
 
 	localSHA, localBytes, exists := r.readLocal(abs)
 	if exists && localSHA == e.SHA256 {
-		_ = r.strategy.postObserve(machine, e, localSHA)
+		r.reportObserved(machine, e, localSHA)
 		r.recordSidecar(e.InstallPath, SidecarEntry{
 			InstallPath:  e.InstallPath,
 			LastPushSHA:  e.SHA256,
@@ -271,10 +272,17 @@ func (r *SeedReconciler) applyUpsert(home, machine string, e seedEntry) error {
 	if err != nil {
 		return fmt.Errorf("fetch content: %w", err)
 	}
+	// Write only the bytes the manifest names. A store built before
+	// content_base64 sends a file that is not UTF-8 damaged, and writing that
+	// copy would report it as drift on every later pass.
+	if fetchedSHA := sha256Hex(content); fetchedSHA != e.SHA256 {
+		return fmt.Errorf("fetched content of version %d hashes to %s, but the manifest says %s; not writing %s",
+			e.VersionID, fetchedSHA, e.SHA256, abs)
+	}
 	if err := atomicWrite(abs, content); err != nil {
 		return fmt.Errorf("write %s: %w", abs, err)
 	}
-	_ = r.strategy.postObserve(machine, e, e.SHA256)
+	r.reportObserved(machine, e, e.SHA256)
 	r.recordSidecar(e.InstallPath, SidecarEntry{
 		InstallPath:  e.InstallPath,
 		LastPushSHA:  e.SHA256,
@@ -308,6 +316,19 @@ func (r *SeedReconciler) applyDelete(home, machine string, ent SidecarEntry) err
 	return nil
 }
 
+// reportObserved tells the store which hash this machine now holds. A failure
+// does not undo the write, so it is logged rather than returned.
+func (r *SeedReconciler) reportObserved(machine string, e seedEntry, sha string) {
+	if err := r.strategy.postObserve(machine, e, sha); err != nil {
+		log.Printf("[seed:%s] report observed hash of %s: %v", r.source, e.InstallPath, err)
+	}
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // readLocal reads abs and returns its sha + bytes. Returns ("", nil, false)
 // if the file does not exist.
 func (r *SeedReconciler) readLocal(abs string) (string, []byte, bool) {
@@ -315,8 +336,7 @@ func (r *SeedReconciler) readLocal(abs string) (string, []byte, bool) {
 	if err != nil {
 		return "", nil, false
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), data, true
+	return sha256Hex(data), data, true
 }
 
 // expectedPriorSHA returns the sha the bridge most recently pushed for this
@@ -460,20 +480,15 @@ func (s *agentSeedStrategy) fetchContent(e seedEntry) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var payload struct {
-		Content string `json:"content"`
-	}
-	if err := getJSON(s.http, s.cfg.RunnerToken, u.String(), &payload); err != nil {
-		return nil, err
-	}
-	return []byte(payload.Content), nil
+	return fetchSeedVersionContent(s.http, s.cfg.RunnerToken, u.String())
 }
 
 func (s *agentSeedStrategy) postDrift(machineID string, e seedEntry, content []byte, note string) error {
 	body := map[string]any{
-		"machine_id": machineID,
-		"content":    string(content),
-		"note":       note,
+		"machine_id":     machineID,
+		"content":        string(content),
+		"content_base64": base64.StdEncoding.EncodeToString(content),
+		"note":           note,
 	}
 	for k, v := range e.SourceKey {
 		body[k] = v
@@ -559,20 +574,15 @@ func (s *skillSeedStrategy) fetchContent(e seedEntry) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var payload struct {
-		Content string `json:"content"`
-	}
-	if err := getJSON(s.http, s.cfg.RunnerToken, u.String(), &payload); err != nil {
-		return nil, err
-	}
-	return []byte(payload.Content), nil
+	return fetchSeedVersionContent(s.http, s.cfg.RunnerToken, u.String())
 }
 
 func (s *skillSeedStrategy) postDrift(machineID string, e seedEntry, content []byte, note string) error {
 	body := map[string]any{
-		"machine_id": machineID,
-		"content":    string(content),
-		"note":       note,
+		"machine_id":     machineID,
+		"content":        string(content),
+		"content_base64": base64.StdEncoding.EncodeToString(content),
+		"note":           note,
 	}
 	for k, v := range e.SourceKey {
 		body[k] = v
@@ -616,6 +626,30 @@ func mustURL(base, path string) string {
 		return base + path
 	}
 	return u.String()
+}
+
+// fetchSeedVersionContent reads one version's bytes from GET
+// /versions/{vid}/content. The stores send them twice: as "content", a JSON
+// string that cannot hold bytes that are not UTF-8, and since 2026-11-30 as
+// "content_base64", which holds every byte. A store deployed before that sends
+// only "content"; its text files still arrive whole, and applyUpsert's hash
+// check refuses the rest.
+func fetchSeedVersionContent(c *http.Client, token, urlStr string) ([]byte, error) {
+	var payload struct {
+		Content       string  `json:"content"`
+		ContentBase64 *string `json:"content_base64"`
+	}
+	if err := getJSON(c, token, urlStr, &payload); err != nil {
+		return nil, err
+	}
+	if payload.ContentBase64 == nil {
+		return []byte(payload.Content), nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(*payload.ContentBase64)
+	if err != nil {
+		return nil, fmt.Errorf("content_base64 from %s is not base64: %w", urlStr, err)
+	}
+	return decoded, nil
 }
 
 func getJSON(c *http.Client, token, urlStr string, dst any) error {
