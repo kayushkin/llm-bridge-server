@@ -1,16 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChatContext, ChatProvider, useChatContext, type ChatContextValue } from '@kayushkin/chat-core'
-import type { PeerConnectionView, ServerDescription } from '@kayushkin/llm-bridge-types'
+import type { ServerDescription } from '@kayushkin/llm-bridge-types'
 import { BridgeContext, useBridgeConfig, type BridgeConfig } from '../../context'
 import { chatFetchOver } from '../../chatFetch'
 import { RefusedRead, RememberedRead } from '../../rememberedAnswers'
-import { PEER_CONNECTIONS_PATH, peerConnectionBridgeConfig, peerRouteErrorText } from '../../peers'
+import { peerConnectionBridgeConfig, peerRouteErrorText } from '../../peers'
 import {
   THIS_SERVER_PATH,
   connectedServerListings,
   readableConnectionIds,
   type ConnectedServerListing,
 } from '../../serverListings'
+import { usePeerConnections } from '../../usePeerConnections'
 
 // The chat's view of the servers this one is connected to.
 //
@@ -21,10 +22,6 @@ import {
 // per server, and a session opened from the sidebar is the session the pane
 // shows. A server that cannot be read has no store at all, so its folder can
 // never show sessions left over from before it went away.
-
-/** How often the connection list is read again: whether a socket is open
- *  changes without this page doing anything. */
-const CONNECTIONS_POLL_MS = 30_000
 
 export interface ConnectedServersValue {
   /** This server's own name, or null while unset or not yet read. */
@@ -83,10 +80,8 @@ export function OnConnectedServer({ connectionId, children }: { connectionId: st
 export function ConnectedServersProvider({ children }: { children: ReactNode }) {
   const config = useBridgeConfig()
   const { fetch: fetchFn, basePath } = config
-  const [views, setViews] = useState<PeerConnectionView[]>([])
-  const [connectionsRecalled, setConnectionsRecalled] = useState(false)
-  const [connectionsError, setConnectionsError] = useState<string | null>(null)
-  const [connectionsLoaded, setConnectionsLoaded] = useState(false)
+  const { data: views, loading: connectionsLoading, recalled: connectionsRecalled, error: connectionsError } = usePeerConnections()
+  const connectionsLoaded = !connectionsLoading && !connectionsRecalled
   const [thisServerName, setThisServerName] = useState<string | null>(null)
   const [thisServerId, setThisServerId] = useState<string | null>(null)
   const [thisServerNameError, setThisServerNameError] = useState<string | null>(null)
@@ -120,47 +115,6 @@ export function ConnectedServersProvider({ children }: { children: ReactNode }) 
       }
     })()
     return () => { canceled = true }
-  }, [fetchFn, basePath])
-
-  useEffect(() => {
-    let canceled = false
-    let answered = false
-    let asking = false
-    const connections = new RememberedRead<PeerConnectionView[]>(fetchFn, `${basePath}${PEER_CONNECTIONS_PATH}`,
-      (response) => peerRouteErrorText(response, `GET ${PEER_CONNECTIONS_PATH}`))
-    void connections.recall().then((kept) => {
-      if (!kept || canceled || answered) return
-      setViews(kept)
-      setConnectionsRecalled(true)
-    })
-    const read = async () => {
-      // A hidden tab keeps the list it has, but it does get one: the page may be opened
-      // in the background and looked at before the next poll.
-      if (answered && typeof document !== 'undefined' && document.hidden) return
-      // One question at a time: when the browser cannot send, the ones asked meanwhile
-      // would all go out at once later.
-      if (asking) return
-      asking = true
-      try {
-        const listed = await connections.ask()
-        if (canceled) return
-        setViews(listed)
-        setConnectionsError(null)
-      } catch (err) {
-        if (canceled) return
-        // Only an administrator may list connections. Anyone else has no
-        // connected servers to see, which is not an error.
-        if (err instanceof RefusedRead && (err.status === 401 || err.status === 403)) { setViews([]); setConnectionsError(null); return }
-        setConnectionsError(err instanceof RefusedRead ? err.message : `GET ${PEER_CONNECTIONS_PATH}: ${err instanceof Error ? err.message : String(err)}`)
-      } finally {
-        asking = false
-        answered = true
-        if (!canceled) setConnectionsLoaded(true)
-      }
-    }
-    void read()
-    const timer = setInterval(() => void read(), CONNECTIONS_POLL_MS)
-    return () => { canceled = true; clearInterval(timer) }
   }, [fetchFn, basePath])
 
   const servers = useMemo(() => connectedServerListings(views), [views])

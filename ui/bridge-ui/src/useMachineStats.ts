@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import type {
   MachineStatsHistory,
   MachineStatsOverview,
-  PeerConnectionView,
   ServerDescription,
 } from '@kayushkin/llm-bridge-types'
 import type { BridgeConfig } from './context'
 import type { FetchFn } from './types'
-import { PEER_CONNECTIONS_PATH, peerConnectionBridgeConfig, peerRouteErrorText } from './peers'
+import { peerConnectionBridgeConfig, peerRouteErrorText } from './peers'
 import { THIS_SERVER_PATH } from './serverListings'
+import { peerConnectionsPoll } from './usePeerConnections'
 import { SharedPoll, failureOfResponse, sharedPoll, useSharedPoll, type LoadResult, type PollSnapshot } from './sharedPoll'
 import {
   MACHINE_STATS_HISTORY_REFRESH_MS,
@@ -49,16 +49,13 @@ export async function loadMachineStatsAnswer<T>(fetchFn: FetchFn, basePath: stri
   }
 }
 
-async function loadJSONOrError<T>(fetchFn: FetchFn, url: string, verb: string, emptyOnForbidden: T | null): Promise<LoadResult<T>> {
+async function loadJSONOrError<T>(fetchFn: FetchFn, url: string, verb: string): Promise<LoadResult<T>> {
   let res: Response
   try {
     res = await fetchFn(url)
   } catch (err) {
     return { ok: false, error: `${verb}: ${err instanceof Error ? err.message : String(err)}`, failure: 'unreachable' }
   }
-  // Only an administrator may list connections; anyone else sees this server
-  // alone, which is not an error.
-  if (emptyOnForbidden !== null && (res.status === 401 || res.status === 403)) return { ok: true, value: emptyOnForbidden }
   if (!res.ok) return { ok: false, error: await peerRouteErrorText(res, verb), failure: failureOfResponse(res) }
   try {
     return { ok: true, value: (await res.json()) as T }
@@ -77,14 +74,7 @@ export interface MachineStatsServersValue {
  *  is shown here, and that changes rarely. */
 export function serverDescriptionPoll(fetchFn: FetchFn, basePath: string): SharedPoll<ServerDescription | null> {
   return sharedPoll(fetchFn, `server-description ${basePath}`, () =>
-    new SharedPoll<ServerDescription | null>(() => loadJSONOrError<ServerDescription | null>(fetchFn, `${basePath}${THIS_SERVER_PATH}`, `GET ${THIS_SERVER_PATH}`, null), null, 5 * 60_000))
-}
-
-/** The connections to other servers, read every 30 seconds: whether each can
- *  be read changes without this page doing anything. */
-export function peerConnectionsPoll(fetchFn: FetchFn, basePath: string): SharedPoll<PeerConnectionView[]> {
-  return sharedPoll(fetchFn, `peer-connections ${basePath}`, () =>
-    new SharedPoll<PeerConnectionView[]>(() => loadJSONOrError<PeerConnectionView[]>(fetchFn, `${basePath}${PEER_CONNECTIONS_PATH}`, `GET ${PEER_CONNECTIONS_PATH}`, []), [], MACHINE_STATS_POLL_MS))
+    new SharedPoll<ServerDescription | null>(() => loadJSONOrError<ServerDescription | null>(fetchFn, `${basePath}${THIS_SERVER_PATH}`, `GET ${THIS_SERVER_PATH}`), null, 5 * 60_000))
 }
 
 /** This server and every connected server, for the Machines page. */

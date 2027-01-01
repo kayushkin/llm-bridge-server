@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import type { PeerConnectionView } from '@kayushkin/llm-bridge-types'
 import { chatConnectedServerSessionAddress } from '../../chatAddresses'
 import { BridgeContext, useBridgeConfig } from '../../context'
-import { PEER_CONNECTIONS_PATH, peerConnectionBridgeConfig, peerRouteErrorText } from '../../peers'
+import { peerConnectionBridgeConfig } from '../../peers'
 import { connectedServerLabel, connectionsThisServerAdministers } from '../../serverListings'
+import { usePeerConnections } from '../../usePeerConnections'
 import { PeerMessagesNeedingYou, useWaitingPeerMessages } from '../PeerMessageCards'
 import styles from './Chat.module.css'
 
@@ -14,9 +15,6 @@ import styles from './Chat.module.css'
 // server's own, under that server's config (`peerConnectionBridgeConfig`), so
 // a card reads, approves and declines on the other server, and its Start it on
 // list is that server's instances.
-
-/** How often the connection list is read again, as the chat's list does. */
-const CONNECTIONS_POLL_MS = 30_000
 
 /** How many messages wait on each connected server, reported by
  *  `ConnectedServersPeerMessages`, and their total for a Needs you count. */
@@ -45,39 +43,9 @@ export function ConnectedServersPeerMessages({ drawn, countInHeading, onWaitingC
   onWaitingCount: (connectionID: string, waiting: number) => void
   onSelectSession: (connectionID: string, sessionID: string) => void
 }): JSX.Element | null {
-  const config = useBridgeConfig()
-  const { fetch: fetchFn, basePath } = config
-  const [views, setViews] = useState<PeerConnectionView[]>([])
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let canceled = false
-    const read = async () => {
-      try {
-        const res = await fetchFn(`${basePath}${PEER_CONNECTIONS_PATH}`)
-        if (canceled) return
-        // A server with no peer routes has no connected servers to list.
-        if (res.status === 404) {
-          setViews([])
-          return
-        }
-        if (!res.ok) {
-          setError(await peerRouteErrorText(res, 'read the connected servers'))
-          return
-        }
-        setError(null)
-        setViews(connectionsThisServerAdministers((await res.json()) as PeerConnectionView[]))
-      } catch (err) {
-        if (!canceled) setError(err instanceof Error ? err.message : String(err))
-      }
-    }
-    void read()
-    const timer = setInterval(read, CONNECTIONS_POLL_MS)
-    return () => {
-      canceled = true
-      clearInterval(timer)
-    }
-  }, [fetchFn, basePath])
+  const { data, recalled, error } = usePeerConnections()
+  // Each section asks its server at once, so it waits for this server's own answer.
+  const views = useMemo(() => (recalled ? [] : connectionsThisServerAdministers(data)), [recalled, data])
 
   if (views.length === 0 && error === null) return null
   return (

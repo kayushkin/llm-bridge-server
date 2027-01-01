@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useChatContext, type MessageQueue, type QueueChange } from '@kayushkin/chat-core'
 import ReactMarkdown from 'react-markdown'
+import { useChangesOnceKnown } from '../../useChangesOnceKnown'
 import { LineIcon } from './LineIcon'
 
 export type SendAction = 'send' | 'queue' | 'fork' | 'side'
@@ -56,7 +57,10 @@ export function useSideQuestions(sessionId: string | null) {
   return { ask, pending: !!reply?.pending, panel }
 }
 
-export function useMessageQueue(sessionId: string | null, running: boolean) {
+/** The session's queued messages. Read when the session is opened, when its turn starts or
+ *  ends, when the window gets the focus, and every five seconds while there is something to
+ *  watch. `running` is undefined until the session's status is known. */
+export function useMessageQueue(sessionId: string | null, running: boolean | undefined) {
   const { api } = useChatContext()
   const [record, setRecord] = useState<{ id: string; queue: MessageQueue }>()
   const [problem, setProblem] = useState<string>()
@@ -89,16 +93,17 @@ export function useMessageQueue(sessionId: string | null, running: boolean) {
     setProblem(undefined)
     setSaving(false)
   }, [sessionId])
+  const turnChanges = useChangesOnceKnown(sessionId, running)
+  useEffect(() => { void refresh() }, [refresh, turnChanges, managing])
   const watching = managing || !!queue?.messages.length
   useEffect(() => {
-    void refresh()
     window.addEventListener('focus', refresh)
     const timer = watching ? window.setInterval(refresh, 5000) : undefined
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('focus', refresh)
     }
-  }, [refresh, running, watching])
+  }, [refresh, watching])
 
   async function change(action: QueueChange) {
     if (!sessionId || !queue || saving) return false

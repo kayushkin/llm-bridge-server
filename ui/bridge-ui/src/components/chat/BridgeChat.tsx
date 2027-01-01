@@ -721,10 +721,8 @@ export function ThreadPane({
   // The session's own state is the refetch signal, so the working tree is re-read at
   // every turn boundary. That is the moment it matters: an agent that has just
   // finished a turn is exactly the agent that has just finished editing files, and a
-  // diff from before the turn is a diff of the wrong tree. `summary.state` is a
-  // string here and reads as `''` with no session — `useGitRepos` fetches nothing
-  // without a session id, so the empty signal never reaches the wire.
-  const gitRepos = useGitRepos(id, summary?.state ?? '')
+  // diff from before the turn is a diff of the wrong tree.
+  const gitRepos = useGitRepos(id, summary?.state)
 
   // The terminal, for a session running in pty mode.
   //

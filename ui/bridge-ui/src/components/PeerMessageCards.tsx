@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
-import type { PeerConnectionView } from '@kayushkin/llm-bridge-types'
+import { useCallback, useMemo, useState, type FormEvent, type JSX } from 'react'
 import { useBridgeConfig } from '../context'
 import { SharedPoll, failureOfResponse, sharedPoll, useSharedPoll, type LoadResult } from '../sharedPoll'
 import type { FetchFn } from '../types'
 import { useBridgeInstances } from '../useBridgeInstances'
+import { usePeerConnections } from '../usePeerConnections'
 import { AddressedButton } from './AddressedButton'
-import { PEER_CONNECTIONS_PATH, peerRouteErrorText } from '../peers'
+import { peerRouteErrorText } from '../peers'
 import { connectedServerLabel } from '../serverListings'
 import { fetchServiceSettings } from '../serviceSettings'
 import {
@@ -134,16 +134,7 @@ export function usePeerMessages(filter: Parameters<typeof peerMessagesListPath>[
 
 /** Each connection's server name, by connection id, for card headings. */
 export function usePeerConnectionNames(): (connectionID: string) => string {
-  const { fetch: fetchFn, basePath } = useBridgeConfig()
-  const [views, setViews] = useState<PeerConnectionView[]>([])
-  useEffect(() => {
-    let canceled = false
-    void (async () => {
-      const res = await fetchFn(`${basePath}${PEER_CONNECTIONS_PATH}`).catch(() => null)
-      if (!canceled && res?.ok) setViews((await res.json()) as PeerConnectionView[])
-    })()
-    return () => { canceled = true }
-  }, [fetchFn, basePath])
+  const { data: views } = usePeerConnections()
   return useMemo(() => {
     const names = new Map(views.map(view => [view.connection.id, connectedServerLabel(view).label]))
     return (connectionID: string) => names.get(connectionID) ?? 'A connected server'

@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
-import { useChatContext, useConnState, type SessionFile, type useComposer } from '@kayushkin/chat-core'
+import { useChatContext, useConnState, useSessionStatus, type SessionFile, type useComposer } from '@kayushkin/chat-core'
 import { SendOptions, sideCommand, useMessageQueue, useSideQuestions, type SendAction } from './SendOptions'
 import { composerAutoGrowHeightPx } from './composerAutoGrow'
 import { filesFromPaste, messageWithAttachedFiles, nameForPastedFile } from '../../sessionFileAttachments'
@@ -142,7 +142,8 @@ export default function Composer({ sessionId, canFork = false, turnRunning, wait
   const ref = useRef<HTMLTextAreaElement>(null)
   const sendOptionsButton = useRef<HTMLButtonElement>(null)
   const { api, store } = useChatContext()
-  const queue = useMessageQueue(sessionId, turnRunning)
+  const statusKnown = useSessionStatus(sessionId) !== null
+  const queue = useMessageQueue(sessionId, statusKnown ? turnRunning : undefined)
   const side = useSideQuestions(sessionId)
   const isSideQuestion = sideCommand.test(draft.trim())
   const [actionError, setActionError] = useState<string>()

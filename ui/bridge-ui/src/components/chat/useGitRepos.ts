@@ -1,6 +1,7 @@
 import { readErrorBody } from '@kayushkin/chat-core'
 import { useCallback, useEffect, useState } from 'react'
 import { useBridgeConfig } from '../../context'
+import { useChangesOnceKnown } from '../../useChangesOnceKnown'
 import type { GitRepo } from '../GitPanel'
 
 /**
@@ -25,6 +26,10 @@ import type { GitRepo } from '../GitPanel'
  * meaning. chat passes the session's state string, so the tree is re-read at
  * every turn boundary: an agent that just finished editing files is exactly when
  * the diff on screen has gone stale.
+ *
+ * The signal is `undefined` until the session's row has come, and learning it is not a
+ * change (`useChangesOnceKnown`): the list asked for a moment earlier is as fresh, and
+ * each read costs the server about a second of `git`.
  */
 export interface SessionGitRepos {
   repos: GitRepo[]
@@ -37,7 +42,7 @@ export interface SessionGitRepos {
 
 export function useGitRepos(
   sessionId: string | null,
-  refetchSignal: string,
+  refetchSignal: string | undefined,
 ): SessionGitRepos {
   const { fetch: bridgeFetch, basePath } = useBridgeConfig()
 
@@ -48,6 +53,8 @@ export function useGitRepos(
   const [refreshTick, setRefreshTick] = useState(0)
 
   const refresh = useCallback(() => setRefreshTick(tick => tick + 1), [])
+
+  const signalChanges = useChangesOnceKnown(sessionId, refetchSignal)
 
   useEffect(() => {
     if (!sessionId) {
@@ -83,7 +90,7 @@ export function useGitRepos(
     return () => {
       canceled = true
     }
-  }, [sessionId, refetchSignal, refreshTick, bridgeFetch, basePath])
+  }, [sessionId, signalChanges, refreshTick, bridgeFetch, basePath])
 
   useEffect(() => {
     if (repos.length === 0) {
