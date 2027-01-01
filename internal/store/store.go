@@ -207,7 +207,8 @@ func (s *Store) CreateSession(sess *Session) error {
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO sessions (bridge_id, session_id, harness_session_id, display_name, harness, instance_id, state, pid, agent_id, principal_id, bundle_id, card_id, parent_id, forked_from_session_id, manager_session_id, root_session_id, depth, controlled_by, refreshed_from_session_id, working_dir, harness_config, purpose, type, origin, folder_name, mode, max_budget_usd, spend_usd, created_at, updated_at, persona_agent_slug, persona_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)`,
-		sess.SessionID, sess.SessionID, sess.HarnessSessionID, sess.DisplayName, sess.Harness, sess.InstanceID, sess.State, sess.PID, sess.AgentID, sess.PrincipalID, sess.BundleID, sess.CardID, sess.ParentID, sess.ForkedFromSessionID, sess.ManagerSessionID, sess.RootSessionID, sess.Depth, sess.ControlledBy, sess.RefreshedFromSessionID, sess.WorkingDir, harnessConfig, sess.Purpose, string(sess.Type), sess.Origin, sess.FolderName, string(sess.Mode), sess.MaxBudgetUSD, sess.SpendUSD, sess.CreatedAt, sess.UpdatedAt, sess.PersonaAgentSlug, sess.PersonaName,
+		sess.SessionID, sess.SessionID, sess.HarnessSessionID, sess.DisplayName, sess.Harness, sess.InstanceID, sess.State, sess.PID, sess.AgentID, sess.PrincipalID, sess.BundleID, sess.CardID, sess.ParentID, sess.ForkedFromSessionID, sess.ManagerSessionID, sess.RootSessionID, sess.Depth, sess.ControlledBy, sess.RefreshedFromSessionID, sess.WorkingDir, harnessConfig, sess.Purpose, string(sess.Type), sess.Origin, sess.FolderName, string(sess.Mode), sess.MaxBudgetUSD, sess.SpendUSD, sess.CreatedAt, sess.UpdatedAt,
+		sess.PersonaAgentSlug, sess.PersonaName,
 	); err != nil {
 		return err
 	}
@@ -230,7 +231,9 @@ func scanSession(sc interface{ Scan(...any) error }) (*Session, error) {
 	var mode string
 	var sessionType string
 	var status string
-	err := sc.Scan(&sess.SessionID, &sess.HarnessSessionID, &sess.DisplayName, &sess.Harness, &sess.InstanceID, &sess.State, &sess.PID, &sess.AgentID, &sess.PrincipalID, &sess.BundleID, &sess.CardID, &sess.ParentID, &sess.ForkedFromSessionID, &sess.ManagerSessionID, &sess.RootSessionID, &sess.Depth, &sess.ControlledBy, &sess.RefreshedFromSessionID, &sess.WorkingDir, &harnessConfig, &info, &sess.FolderName, &sess.Purpose, &sessionType, &sess.Origin, &mode, &sess.MaxBudgetUSD, &sess.SpendUSD, &status, &sess.CreatedAt, &sess.UpdatedAt, &sess.PersonaAgentSlug, &sess.PersonaName)
+	//nolint:staticcheck // ParentID is deprecated, and a stored row still carries it
+	err := sc.Scan(&sess.SessionID, &sess.HarnessSessionID, &sess.DisplayName, &sess.Harness, &sess.InstanceID, &sess.State, &sess.PID, &sess.AgentID, &sess.PrincipalID, &sess.BundleID, &sess.CardID, &sess.ParentID, &sess.ForkedFromSessionID, &sess.ManagerSessionID, &sess.RootSessionID, &sess.Depth, &sess.ControlledBy, &sess.RefreshedFromSessionID, &sess.WorkingDir, &harnessConfig, &info, &sess.FolderName, &sess.Purpose, &sessionType, &sess.Origin, &mode, &sess.MaxBudgetUSD, &sess.SpendUSD, &status, &sess.CreatedAt, &sess.UpdatedAt,
+		&sess.PersonaAgentSlug, &sess.PersonaName)
 	if err != nil {
 		return nil, err
 	}
