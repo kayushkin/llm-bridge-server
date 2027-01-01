@@ -119,14 +119,28 @@ func namesOfWords(words []string, depth int) []string {
 }
 
 // namesOfScript is what a script runs when it was handed a command to run
-// (a queue, a test database), else the script.
+// (a queue, a build machine, a test database), else the script.
 func namesOfScript(script string, arguments []string, depth int) []string {
-	if rest := afterOptions(arguments); len(rest) > 0 && depth < commandNameMaximumDepth {
-		if wrapped := namesOfWords(rest, depth+1); len(wrapped) > 0 {
-			return wrapped
+	if depth < commandNameMaximumDepth {
+		if handed := namesAfterOptions(arguments, depth+1); len(handed) > 0 {
+			return handed
 		}
 	}
 	return []string{scriptName(script)}
+}
+
+// namesAfterOptions names the command that follows a script's own options,
+// each of which may take the word after it: --fetch target/site ./build.sh.
+func namesAfterOptions(words []string, depth int) []string {
+	names := namesOfWords(words, depth)
+	for len(names) == 0 && len(words) > 0 && strings.HasPrefix(words[0], "-") {
+		words = words[1:]
+		if names = namesOfWords(words, depth); len(names) == 0 && len(words) > 0 && !strings.HasPrefix(words[0], "-") {
+			words = words[1:]
+			names = namesOfWords(words, depth)
+		}
+	}
+	return names
 }
 
 // scriptName is a script's path inside its repository: from its scripts
