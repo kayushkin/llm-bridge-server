@@ -76,7 +76,7 @@ export function GoalRunCard({
         <span className={styles.muted}>{goalRunLimitsLine(run)}</span>
         {run.went_beyond && <span className={styles.muted} title="The push level's extra pass after the objective was met">extra pass made</span>}
       </div>
-      <div><span className={styles.muted}>Objective: </span>{run.objective}</div>
+      <div className={styles.cardObjective}><span className={styles.muted}>Objective: </span>{run.objective}</div>
       {run.state_reason && <div className={styles.reason}>{run.state_reason}</div>}
       {run.last_report && <blockquote className={styles.report} title="The last check's reading of the agent's report">{run.last_report}</blockquote>}
 

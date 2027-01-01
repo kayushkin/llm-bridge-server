@@ -43,7 +43,7 @@ export function GoalRunStrip({ sessionId }: { sessionId: string | null }): JSX.E
         <span aria-hidden>🎯</span>
         <GoalRunStateChip run={run} />
         <span className={styles.objective}>{run.objective}</span>
-        <span className={styles.muted}>{goalRunLimitsLine(run)}</span>
+        <span className={styles.stripLimits}>{goalRunLimitsLine(run)}</span>
         <span aria-hidden>{open ? '▾' : '▸'}</span>
       </button>
       {open && (

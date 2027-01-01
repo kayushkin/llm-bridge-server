@@ -7,14 +7,17 @@
   border-radius: 8px;
   background: var(--bg-surface);
   font-size: 0.9em;
+  container-type: inline-size;
 }
 
+/* One line whatever the run holds: an objective can be 5,000 characters, so only
+   it gives way. */
 .stripHead {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 10px;
+  padding: 3px 10px;
   border: 0;
   background: none;
   color: var(--text);
@@ -23,13 +26,22 @@
   font: inherit;
 }
 
-.stripBody { padding: 0 10px 8px; }
+.stripLimits { flex: none; white-space: nowrap; font-size: 0.9em; color: var(--text-muted); }
+/* A phone has no room for both; the open card says the limits. */
+@container (max-width: 560px) {
+  .stripLimits { display: none; }
+}
+
+/* Open, the card scrolls in its own room, so the chat and the composer keep theirs. */
+.stripBody { padding: 0 10px 8px; max-height: min(40vh, 26rem); overflow: auto; }
 
 .card { display: flex; flex-direction: column; gap: 6px; }
 
 .headLine { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 
-.objective { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.objective { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
+
+.cardObjective { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
 
 .state {
   display: inline-block;
