@@ -972,6 +972,12 @@ export class ApiClient {
     return this.postJSON(`/sessions/${id}/interrupt`, continuing ? { continuing } : {});
   }
 
+  /** End a session: its process stops and its state is `aborted`. POST
+   *  /sessions/{id}/stop. Its next message would start it again. */
+  stop(id: string): Promise<unknown> {
+    return this.postJSON(`/sessions/${encodeURIComponent(id)}/stop`, {});
+  }
+
   /**
    * Set a session's per-session permission state — the mode plus the two side-axes
    * the same endpoint persists. PUT /sessions/{id}/permission-mode.

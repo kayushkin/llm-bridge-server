@@ -108,6 +108,7 @@ export {
   type SignalAttentionGroup,
 } from './net/attention.js';
 export { useSessionNames, clearSessionNameCache } from './react/sessionNames.js';
+export { useSessionsById, clearSessionsByIdCache } from './react/sessionsById.js';
 export {
   acknowledgeSignal,
   announceSignalsChanged,
