@@ -52,10 +52,11 @@ func (persona sessionPersona) contextTags(cardTags []string) []string {
 	return append(append([]string{}, cardTags...), personaContextTagPrefix+persona.AgentSlug)
 }
 
-// sessionIsAPersonsChat is whether a person talks in the session, and no
-// other session runs it.
+// sessionIsAPersonsChat is whether a person talks in the session, in the
+// chat, and no other session runs it. A session in a terminal is given no
+// prompt, so it could not be told who it is.
 func sessionIsAPersonsChat(sess *store.Session) bool {
-	return sess.Type == msg.SessionTypeInteractive && msg.SessionCarriesAPersonsOwnWords(sess.Purpose, sess.Origin) &&
+	return sess.Type == msg.SessionTypeInteractive && sess.Mode != msg.SessionModePTY && msg.SessionCarriesAPersonsOwnWords(sess.Purpose, sess.Origin) &&
 		sess.ManagerSessionID == "" && sess.ControlledBy != msg.ControlledByHarness && sess.PrincipalID != ""
 }
 

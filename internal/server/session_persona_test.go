@@ -134,6 +134,7 @@ func TestOtherSessionsStartWithoutTheCharacter(t *testing.T) {
 		},
 		"delegate":       func(sess *store.Session) { sess.ManagerSessionID = "br_parent" },
 		"subagent":       func(sess *store.Session) { sess.ControlledBy = msg.ControlledByHarness },
+		"terminal":       func(sess *store.Session) { sess.Mode = msg.SessionModePTY },
 		"no_principal":   func(sess *store.Session) { sess.PrincipalID = "" },
 		"program_chat":   func(sess *store.Session) { sess.Origin = "some-program" },
 		"already_begun":  func(sess *store.Session) { sess.HarnessSessionID = "a-conversation" },
