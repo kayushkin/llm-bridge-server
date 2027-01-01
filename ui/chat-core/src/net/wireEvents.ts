@@ -224,6 +224,8 @@ export interface ManagedSessionWire {
   /** The directory the harness runs in. Empty inherits the instance's, then the
    *  machine's — an empty string is "inherit", never "unknown". */
   working_dir?: string;
+  /** The character the session's agent speaks as; '' or absent when none. */
+  persona_name?: string;
   /** Total derived API spend for this session, in US dollars. Absent when the server
    *  predates the spend gate — absent is NOT zero, and must not render as $0.00. */
   spend_usd?: number;

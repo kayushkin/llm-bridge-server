@@ -49,6 +49,7 @@ import { NO_SESSION_ACTIONS, SessionActionEntry, SessionActionsContext } from '.
 import { showsActionAtOffer } from '../../sessionActionView'
 import { heldMessageOutcomes, heldMessageRow, type HeldMessageOutcome } from '../../heldMessages'
 import { holdsOnlyTheReplayedTurn, isBeingSent } from '../../transcriptWindow'
+import { replyAuthorName } from '../../replyAuthorName'
 import { harnessOfSpans, placeUserAttachments, replyBlocks, transcriptRows, type RenderItem, type ReplyBlock, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
 import { mayDrawAsImage } from '../../sessionFileAttachments'
 import { parseSessionNotice } from '../../sessionNotices'
@@ -367,17 +368,17 @@ export default function TurnList({
     'data-status-mood': status ? statusMood(status) : 'none',
   }
 
-  // The assistant's actor label is the agent/harness display name (matching
-  // bridge-ui's `agent` prop), NOT the literal role "assistant". Resolve it from the
-  // server-registered harness metadata — the same single source of truth SessionHeader
-  // reads — falling through to the raw harness id, then a generic "assistant" only when
-  // the session reports no harness at all.
+  // Who wrote the replies (`replyAuthorName`): the character the session speaks as, else
+  // the harness, named from the server-registered metadata SessionHeader reads too.
   const { harnessMap } = useBridgeHarnesses()
+  const personaName = summary?.personaName
+  const sessionHarness = summary?.harness
   const agentNameOf = useCallback(
-    (harness: string | undefined) => (harness ? harnessMap.get(harness)?.label : undefined) || harness || 'assistant',
-    [harnessMap],
+    (harness: string | undefined) =>
+      replyAuthorName({ personaName, harness, harnessLabel: harness ? harnessMap.get(harness)?.label : undefined, sessionHarness }),
+    [harnessMap, personaName, sessionHarness],
   )
-  const agentName = agentNameOf(summary?.harness)
+  const agentName = agentNameOf(sessionHarness)
 
   // SOURCES BADGE (Turns view). Raw asks chat-core's `sourcesFor` per entry, which
   // re-annotates the whole model on every call — affordable there because Raw is the

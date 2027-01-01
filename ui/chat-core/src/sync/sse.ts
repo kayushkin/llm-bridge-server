@@ -108,6 +108,7 @@ function summaryFromManaged(m: ManagedSessionWire): SessionSummary {
     ...(m.controlled_by !== undefined ? { controlledBy: m.controlled_by } : {}),
     ...(m.spend_usd !== undefined ? { spendUsd: m.spend_usd } : {}),
     ...(m.working_dir !== undefined ? { workingDir: m.working_dir } : {}),
+    ...(m.persona_name !== undefined ? { personaName: m.persona_name } : {}),
     ...(m.status ? { status: m.status } : {}),
   };
 }

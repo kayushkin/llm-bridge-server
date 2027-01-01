@@ -25,6 +25,8 @@ directory the session was started in (`''` when none was recorded); the upsert c
 `working_dir`. Each row carries `controlledBy`, who drives the session (`bridge`,
 `harness`, `none`; `''` when none was recorded), and the upsert `controlled_by`: the server
 refuses to message, resume or reconfigure a `harness` one (409 `not_bridge_controlled`).
+Each row carries `personaName`, the character the session's agent speaks as (`''` for none),
+and the upsert `persona_name`, left out for none.
 → `SummaryResponse` `{ sessions: SessionSummary[], next: string|null, revision: string }`.
 Also sets `ETag: <revision>`; honors `If-None-Match` → `304`.
 `revision` = max(updatedAt) across the table (or a monotonic change counter).

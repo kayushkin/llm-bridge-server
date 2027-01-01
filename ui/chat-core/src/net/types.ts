@@ -47,6 +47,10 @@ export interface SessionSummary {
    *  Absent when the row came from somewhere that did not carry it (a row cached before
    *  2026-10-31), and absent is unknown, not "no directory". */
   workingDir?: string;
+  /** The character the session's agent speaks as (`Claxon`), which the chat shows as the
+   *  name of whoever writes the replies; '' when it speaks as none. Absent when the row
+   *  came from somewhere that did not carry it, such as one cached before 2027-01-01. */
+  personaName?: string;
   /** Everything the session is doing right now, as llm-bridge-server decided it,
    *  with the event row id it is current as of. `state` above is `status.state` —
    *  the store keeps the two equal (`store/sessionStatus.ts`). Optional on the type

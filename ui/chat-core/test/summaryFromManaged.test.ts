@@ -31,3 +31,11 @@ describe('summaryFromManaged — who runs the session', () => {
     expect(isHarnessSubagent(undefined)).toBe(false);
   });
 });
+
+describe('summaryFromManaged — the character it speaks as', () => {
+  it('carries the name, and leaves it absent when the server sent none', () => {
+    const named = summaryFromManaged({ session_id: 'br_1', persona_name: 'Pebble' } as ManagedSessionWire);
+    expect(named.personaName).toBe('Pebble');
+    expect('personaName' in summaryFromManaged({ session_id: 'br_1' } as ManagedSessionWire)).toBe(false);
+  });
+});
