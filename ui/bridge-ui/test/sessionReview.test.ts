@@ -9,8 +9,10 @@ import {
   DecisionDismiss,
   DecisionRecordApplied,
   DefaultTimeTableDays,
+  FailureNoChangeFound,
   ProposalApplied,
   ProposalDismissed,
+  ProposalDrafting,
   SampleUnitSeconds,
   SampleUnitShare,
   StepOtherTool,
@@ -28,6 +30,8 @@ import {
   decisionControlName,
   decisionsMade,
   dismissProposalBody,
+  draftingText,
+  evidenceRunsText,
   failureGroupRows,
   failureShareText,
   formatPValue,
@@ -35,8 +39,10 @@ import {
   formatShare,
   laterCheckWindowsCompared,
   loadSessionReviewRead,
+  measurementText,
   postSessionReviewWrite,
   proposalControls,
+  proposalFailureText,
   proposalSections,
   proposalShown,
   proposalsInPageOrder,
@@ -82,6 +88,7 @@ import {
   proposalDrafting,
   proposalInAStateThePageDoesNotKnow,
   proposalProposedForFailure,
+  proposalProposedForLostTime,
   sessionReviewFixtureFetch,
   sessionReviewFixtureProposals,
   sessionReviewFixtureRun,
@@ -558,10 +565,35 @@ describe('the latest run', () => {
   it('lists its time waste groups by what each counts, with the bar a group passes to earn a proposal', () => {
     const [slow, contention] = timeWasteGroupRows(sessionReviewFixtureRun.time_waste_groups, vocabulary, harnessLabel)
     expect(slow).toMatchObject({ id: 'time_waste_group_000002', seconds: 9_000, sessions: 4, earnsProposal: true, proposalId: 'change_proposal_000009' })
-    expect(slow.keyParts.map(part => [part.name, part.value])).toEqual([['Repository', EXAMPLE_REPOSITORY_NAME], ['Step kind', 'test']])
+    expect(slow.keyParts.map(part => [part.name, part.value])).toEqual([
+      ['Repository', EXAMPLE_REPOSITORY_NAME],
+      ['Command', 'go test ./server'],
+      ['Step kind', 'test'],
+    ])
     expect(slow.bar).toBe('A group earns a proposal when it cost 2 h or more across 3 or more sessions that each lost 10 min.')
     expect(contention).toMatchObject({ earnsProposal: false, proposalId: '' })
+    expect(contention.bar).toBe('Counted only: a proposal is opened for one command of one repository, and this kind is not counted by command.')
     expect(contention.keyParts.map(part => [part.name, part.value])).toEqual([['Machine', 'build-box']])
+  })
+
+  it('states the times an investigated proposal stands on', () => {
+    expect(measurementText({ seconds_now: 480, seconds_expected: 150, runs_measured: 2, method: 'Timed it.' })).toBe(
+      '8 min now, over 2 runs; about 2 min 30 s after the change',
+    )
+    expect(measurementText({ seconds_now: 60, seconds_expected: 0, runs_measured: 1, method: 'Timed it.' })).toContain('over 1 run;')
+    expect(evidenceRunsText({ runs: 7, median_step_seconds: 480, sessions: [], steps: [], silences: [] })).toBe('7 runs, the middle one 8 min long.')
+    // A group recorded before runs were counted names none.
+    expect(evidenceRunsText({ sessions: [], steps: [], silences: [] })).toBe('')
+  })
+
+  it('says who a proposal without a draft waits for, and that no change found is no fault', () => {
+    expect(draftingText(proposalDrafting)).toBe('A model is drafting this proposal.')
+    expect(draftingText({ ...proposalProposedForLostTime, state: ProposalDrafting, draft: undefined })).toContain('Waiting for an agent')
+    expect(proposalFailureText({ code: FailureNoChangeFound, message: 'One test takes all the time.' })).toEqual({
+      text: 'No change is worth proposing: One test takes all the time.',
+      isFault: false,
+    })
+    expect(proposalFailureText({ code: 'not_investigated', message: 'nobody came' })).toEqual({ text: 'The draft failed: not_investigated: nobody came', isFault: true })
   })
 
   it('says what a key leaves out, and names a harness by its label', () => {

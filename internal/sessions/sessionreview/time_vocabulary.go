@@ -116,16 +116,16 @@ var StepRules = []StepRule{
 		Why: "A loop that sleeps, or one sleep of 30 seconds or more, is waiting."},
 	{Kind: StepWaiting, DescriptionPattern: `(?i)^(wait|keep waiting|keep following|follow|watch|poll|tell me when|see whether .* (done|finished|ended|live)|check (on|whether) .*(done|finish|ended))`,
 		Why: "The agent described the command as waiting or polling."},
-	{Kind: StepTest, CommandPattern: `(?i)(cargo (test|nextest|clippy)|\bgo test\b|\bvitest\b|npm (run )?test|playwright test|\bpytest\b|check\.sh|run-checks|\be2e\b|golangci|lint\.sh)`,
+	{Kind: StepTest, CommandPattern: `(?i)(cargo (test|nextest|clippy|check)|\bgo (test|vet)\b|\bvitest\b|npm (run )?test|playwright test|\bpytest\b|check\.sh|run-checks|\be2e\b|golangci|lint\.sh)`,
 		Why: "The command runs tests, checks or a linter."},
-	{Kind: StepBuild, CommandPattern: `(?i)(cargo (build|run)|\bgo build\b|npm run build|vite build|wasm-pack|wasm-bindgen|\btrunk\b|build-ui|\btsc\b|\bmake\b|npm (ci|install)|\bgo install\b|cargo install|generate-ts)`,
+	{Kind: StepBuild, CommandPattern: `(?i)(cargo (build|run)|\bgo build\b|npm run build|vite build|wasm-pack|wasm-bindgen|\btrunk\b|build-ui|\btsc\b|\bmake\b|npm (ci|install)|\bgo install\b|cargo install|generate-ts|\b(build|preview)[\w-]*\.(sh|mjs)\b)`,
 		Why: "The command compiles, bundles or installs."},
 	{Kind: StepDeploy, CommandPattern: `(?i)(deploy\.sh|deploy-gate|systemctl (--user )?restart)`, Why: "The command deploys or restarts a service."},
 	{Kind: StepRender, CommandPattern: `(?i)(\bfilm|screenshot|xvfb|\bchrome\b|google-chrome|puppeteer|render\.mjs|\bffmpeg\b|playwright|bridge-image)`,
 		Why: "The command drives a browser, films, renders or makes an image."},
 	{Kind: StepSubagent, CommandPattern: `(?i)(bridge-agent|bridge-peer run)`, Why: "The command starts a session of another agent and waits for it."},
 	{Kind: StepDeploy, DescriptionPattern: `(?i)\b(deploy|release|publish)`, Why: "The agent described the command as a deploy."},
-	{Kind: StepTest, DescriptionPattern: `(?i)\b(tests?|checks?|lint|clippy|bench(mark)?s?|verify)\b`, Why: "The agent described the command as a test or a check."},
+	{Kind: StepTest, DescriptionPattern: `(?i)\b(tests?|lint|clippy|bench(mark)?s?)\b`, Why: "The agent described the command as a test. A check is not one: agents call any look at something a check."},
 	{Kind: StepBuild, DescriptionPattern: `(?i)\b(build|rebuild|compile|pack)`, Why: "The agent described the command as a build."},
 	{Kind: StepRender, DescriptionPattern: `(?i)\b(film|shots?|screenshots?|render|photograph|capture|frames?)\b`,
 		Why: "The agent described the command as filming, rendering or capturing."},
@@ -191,6 +191,8 @@ const (
 type WasteKey string
 
 const (
+	// WasteKeyCommand counts each command of a repository on its own.
+	WasteKeyCommand    WasteKey = "command"
 	WasteKeyRepository WasteKey = "repository"
 	WasteKeyMachine    WasteKey = "machine"
 	WasteKeyHarness    WasteKey = "harness"
@@ -202,8 +204,12 @@ type WasteKindDescription struct {
 	Kind        WasteKind `json:"kind"`
 	Key         WasteKey  `json:"key"`
 	Description string    `json:"description"`
-	// MinimumHours and MinimumSessions are the bar: a group earns a
-	// proposal when it cost at least MinimumHours in the window, in at
+	// Proposable says whether a run drafts a change for a group of this
+	// kind. Only a kind counted per command is: a proposal names one app's
+	// one command, and a count with no command behind it cannot.
+	Proposable bool `json:"proposable"`
+	// MinimumHours and MinimumSessions are the bar: a group of a proposable
+	// kind, with a repository and a command, earns a proposal when it cost at least MinimumHours in the window, in at
 	// least MinimumSessions sessions that each lost SessionMinimumMinutes.
 	MinimumHours          float64 `json:"minimum_hours"`
 	MinimumSessions       int     `json:"minimum_sessions"`
@@ -212,12 +218,12 @@ type WasteKindDescription struct {
 
 // WasteKinds is every waste kind, in the order a run lists them.
 var WasteKinds = []WasteKindDescription{
-	{WasteWaitingLoop, WasteKeyRepository, "Foreground time spent sleeping, polling or waiting, which holds the session and spends a model call each time the agent looks again.", 2, 3, 5},
-	{WasteSlowStep, WasteKeyRepository, "Time spent in one repository's tests, builds, deploys or renders, counted per kind of step.", 2, 3, 5},
-	{WasteRerunWithoutChange, WasteKeyRepository, "Runs of a test, build, deploy or render that repeat the same command in the same session with no file edit seen since the run before.", 2, 3, 5},
-	{WasteCutOffAtTimeLimit, WasteKeyRepository, "Foreground commands that ran until their tool's time limit stopped them, so their time bought no answer (inferred from a step that ended at its limit).", 2, 3, 5},
-	{WasteMachineContention, WasteKeyMachine, "Time during which heavy steps of two or more sessions ran on one machine at once, each slowing the other.", 2, 3, 5},
-	{WasteSilentTurn, WasteKeyHarness, "Stretches of 10 minutes or more in which a session was generating and sent no event at all.", 2, 3, 5},
+	{WasteSlowStep, WasteKeyCommand, "Time spent in one test, build, deploy or render command of one repository.", true, 1, 3, 5},
+	{WasteRerunWithoutChange, WasteKeyCommand, "Runs of a test, build, deploy or render that repeat the same command in the same session with no file edit seen since the run before.", true, 1, 3, 5},
+	{WasteCutOffAtTimeLimit, WasteKeyCommand, "Foreground commands that ran until their tool's time limit stopped them, so their time bought no answer (inferred from a step that ended at its limit).", true, 1, 3, 5},
+	{WasteWaitingLoop, WasteKeyRepository, "Foreground time spent sleeping, polling or waiting, which holds the session and spends a model call each time the agent looks again.", false, 2, 3, 5},
+	{WasteMachineContention, WasteKeyMachine, "Time during which heavy steps of two or more sessions ran on one machine at once, each slowing the other.", false, 2, 3, 5},
+	{WasteSilentTurn, WasteKeyHarness, "Stretches of 10 minutes or more in which a session was generating and sent no event at all.", false, 2, 3, 5},
 }
 
 func describeWasteKind(kind WasteKind) (WasteKindDescription, bool) {

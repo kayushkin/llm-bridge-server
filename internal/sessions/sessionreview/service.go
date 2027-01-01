@@ -86,8 +86,8 @@ type Settings interface {
 	// TurnModelRole is the model-store role that reviews turns; empty
 	// switches turn reviews off.
 	TurnModelRole() string
-	// ProposalModelRole is the role that drafts proposals; empty means a run
-	// groups findings and drafts nothing.
+	// ProposalModelRole is the role that drafts failure proposals; empty
+	// means a run groups failures and drafts no change for them.
 	ProposalModelRole() string
 	// OrganizationID is the principal-store group the review's operations
 	// are charged to; empty switches the model calls off.

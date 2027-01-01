@@ -95,6 +95,8 @@ func (s *Server) registerSessionReviewRoutes() {
 	s.mux.HandleFunc("GET /session-review/runs/{id}", s.sessionReviewRoute((*sessionreview.Handlers).GetRun))
 	s.mux.HandleFunc("GET /session-review/proposals", s.sessionReviewRoute((*sessionreview.Handlers).ListProposals))
 	s.mux.HandleFunc("GET /session-review/proposals/{id}", s.sessionReviewRoute((*sessionreview.Handlers).GetProposal))
+	s.mux.HandleFunc("POST /session-review/proposals/{id}/draft", s.sessionReviewRoute((*sessionreview.Handlers).FileDraft))
+	s.mux.HandleFunc("POST /session-review/proposals/{id}/no-change", s.sessionReviewRoute((*sessionreview.Handlers).FileNoChange))
 	s.mux.HandleFunc("POST /session-review/proposals/{id}/accept", s.sessionReviewRoute((*sessionreview.Handlers).AcceptProposal))
 	s.mux.HandleFunc("POST /session-review/proposals/{id}/dismiss", s.sessionReviewRoute((*sessionreview.Handlers).DismissProposal))
 	s.mux.HandleFunc("POST /session-review/proposals/{id}/applied", s.sessionReviewRoute((*sessionreview.Handlers).RecordApplied))

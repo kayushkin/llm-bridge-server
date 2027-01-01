@@ -7,6 +7,7 @@ import type {
   KindSeconds,
   LaterCheckWindowCount,
   MachineTime,
+  Measurement,
   ProfileExclusionDescription,
   ProposalDecision,
   ProposalDecisionKind,
@@ -20,6 +21,7 @@ import type {
   TimeCoverage,
   TimeTable,
   TimeTableStep,
+  TimeWasteEvidence,
   TimeWasteGroup,
   TimeWasteKey,
   Vocabulary,
@@ -37,6 +39,8 @@ import {
   SampleUnitSeconds,
   SampleUnitShare,
   StepUnsorted,
+  FailureNoChangeFound,
+  WasteKeyCommand,
   WasteKeyHarness,
   WasteKeyMachine,
   WasteKeyRepository,
@@ -545,13 +549,17 @@ export interface KeyPart {
 
 type NamedTimeWasteKey = TimeWasteKey & { readonly repository_name?: string; readonly machine_name?: string }
 
-/** The repository, step kind, machine and harness a key names. A part the
+/** The repository, command, step kind, machine and harness a key names. A part the
  *  waste kind is counted by but the key leaves empty says so. */
 export function timeWasteKeyParts(key: NamedTimeWasteKey, vocabulary: Vocabulary | null, harnessLabel: (harness: string) => string): KeyPart[] {
   const countedBy = vocabulary?.waste_kinds.find(kind => kind.kind === key.waste_kind)?.key
   const parts: KeyPart[] = []
-  if (key.repository_id !== undefined || key.repository_name || countedBy === WasteKeyRepository) {
+  if (key.repository_id !== undefined || key.repository_name || countedBy === WasteKeyRepository || countedBy === WasteKeyCommand) {
     parts.push({ name: 'Repository', value: repositoryLabel(key.repository_id, key.repository_name), description: '', standing: null })
+  }
+  // A group recorded before waste was counted per command has none to show.
+  if (key.command_name) {
+    parts.push({ name: 'Command', value: key.command_name, description: '', standing: null })
   }
   if (key.step_kind) {
     const kind = describedKind(key.step_kind, vocabulary?.step_kinds ?? null)
@@ -589,6 +597,45 @@ export function proposalAim(proposal: ChangeProposal, vocabulary: Vocabulary | n
     }
   }
   return { kind: 'none' }
+}
+
+/** What a card says where a draft's title goes while there is none: a slow
+ *  command waits for an agent to investigate it, and a failure for the model
+ *  that drafts its proposal. */
+export function draftingText(proposal: ChangeProposal): string {
+  if (proposal.time_waste && !proposal.operation_id) {
+    return 'Waiting for an agent to read this command’s scripts, time its parts and propose a change.'
+  }
+  return 'A model is drafting this proposal.'
+}
+
+/** Why a proposal has no draft. Finding no change worth making is an answer,
+ *  not a fault. */
+export function proposalFailureText(failure: { readonly code: string; readonly message: string }): { readonly text: string; readonly isFault: boolean } {
+  if (failure.code === FailureNoChangeFound) return { text: `No change is worth proposing: ${failure.message}`, isFault: false }
+  return { text: `The draft failed: ${failure.code}: ${failure.message}`, isFault: true }
+}
+
+/** A measured time. Under ten minutes it keeps its seconds, since a change
+ *  worth half a minute must show in the two times it is between. */
+function formatMeasuredTime(seconds: number): string {
+  const whole = Math.round(seconds)
+  if (whole < 60 || whole >= 600 || whole % 60 === 0) return formatReviewDuration(whole)
+  return `${Math.floor(whole / 60)} min ${whole % 60} s`
+}
+
+/** The times an investigated proposal stands on, as its card states them. */
+export function measurementText(measurement: Measurement): string {
+  const runs = measurement.runs_measured === 1 ? '1 run' : `${measurement.runs_measured} runs`
+  return `${formatMeasuredTime(measurement.seconds_now)} now, over ${runs}; about ${formatMeasuredTime(measurement.seconds_expected)} after the change`
+}
+
+/** How often and how long a group's steps ran; '' when it was recorded
+ *  before runs were counted, or counts no steps. */
+export function evidenceRunsText(evidence: TimeWasteEvidence): string {
+  if (!evidence.runs) return ''
+  const runs = evidence.runs === 1 ? '1 run' : `${evidence.runs} runs`
+  return `${runs}, the middle one ${formatReviewDuration(evidence.median_step_seconds ?? 0)} long.`
 }
 
 // ---- Later checks ----------------------------------------------------------
@@ -899,9 +946,11 @@ export function timeWasteGroupRows(
       seconds: group.seconds,
       sessions: group.session_count,
       earnsProposal: group.earns_proposal,
-      bar: kind
-        ? `A group earns a proposal when it cost ${formatReviewDuration(kind.minimum_hours * 3600)} or more across ${kind.minimum_sessions} or more sessions that each lost ${formatReviewDuration(kind.session_minimum_minutes * 60)}.`
-        : '',
+      bar: !kind
+        ? ''
+        : !kind.proposable
+        ? 'Counted only: a proposal is opened for one command of one repository, and this kind is not counted by command.'
+        : `A group earns a proposal when it cost ${formatReviewDuration(kind.minimum_hours * 3600)} or more across ${kind.minimum_sessions} or more sessions that each lost ${formatReviewDuration(kind.session_minimum_minutes * 60)}.`,
       proposalId: group.change_proposal_id ?? '',
     }
   })

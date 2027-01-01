@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -106,7 +107,12 @@ func (s *Service) HandleMachineRepositoryCopies(w http.ResponseWriter, r *http.R
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "repository_copies_unavailable", err.Error())
 		return
 	}
-	repoIDsOfRemote := repoIDsByRemote(repositories)
+	localMachineIDs, err := s.localMachineIDs()
+	if err != nil {
+		httpjson.WriteJSONError(w, http.StatusInternalServerError, "repository_copies_unavailable", err.Error())
+		return
+	}
+	repoIDsOfRemote := repoIDsByRemote(repositories, copiesOnMachines(reports, localMachineIDs))
 	runners := s.Harness.Runners()
 	answer := []msg.MachineRepositoryCopies{}
 	for _, machine := range machines {
@@ -141,7 +147,11 @@ func (s *Service) MatchedRepositoryCopies() (map[string]msg.RepositoryCopiesRepo
 	if err != nil {
 		return nil, err
 	}
-	repoIDsOfRemote := repoIDsByRemote(repositories)
+	localMachineIDs, err := s.localMachineIDs()
+	if err != nil {
+		return nil, err
+	}
+	repoIDsOfRemote := repoIDsByRemote(repositories, copiesOnMachines(reports, localMachineIDs))
 	for machineID, report := range reports {
 		report.Copies = matchRepositoryCopiesToRepoStore(report.Copies, repoIDsOfRemote)
 		reports[machineID] = report
@@ -169,20 +179,39 @@ func (s *Service) MachinesWithCopyOf(repoID int64) (map[string]bool, error) {
 	return machinesWithCopy, nil
 }
 
+// copiesOnMachines is every copy the named machines last reported.
+func copiesOnMachines(reports map[string]msg.RepositoryCopiesReport, machineIDs []string) []msg.RepositoryCopy {
+	copies := []msg.RepositoryCopy{}
+	for _, machineID := range machineIDs {
+		copies = append(copies, reports[machineID].Copies...)
+	}
+	return copies
+}
+
 // repoIDsByRemote indexes repo-store's repositories by the comparable form
-// of their remotes. A remote two repositories share holds both ids.
-func repoIDsByRemote(repositories []repos.Repo) map[string][]int64 {
+// of their remotes: the one repo-store records, and the origin of the clone
+// at the repository's own path on this server, which differs when the clone
+// pushes to a private copy of the recorded remote. serverCopies are the
+// copies on this server's own machine, where repo-store's paths are. A
+// remote two repositories share holds both ids.
+func repoIDsByRemote(repositories []repos.Repo, serverCopies []msg.RepositoryCopy) map[string][]int64 {
+	originOfPath := map[string]string{}
+	for _, repositoryCopy := range serverCopies {
+		originOfPath[repositoryCopy.Path] = repositoryCopy.OriginRemoteURL
+	}
 	index := map[string][]int64{}
 	for _, repository := range repositories {
-		if remote := comparableRemote(repository.GitRemote); remote != "" {
-			index[remote] = append(index[remote], repository.ID)
+		for _, remote := range []string{comparableRemote(repository.GitRemote), comparableRemote(originOfPath[repository.Path])} {
+			if remote != "" && !slices.Contains(index[remote], repository.ID) {
+				index[remote] = append(index[remote], repository.ID)
+			}
 		}
 	}
 	return index
 }
 
 // matchRepositoryCopiesToRepoStore sets each copy's RepoID to the one
-// repository whose remote matches its origin, and to 0 when none does or
+// repository whose remotes match its origin, and to 0 when none does or
 // when two do, since nothing says which the copy is. Folder names are never
 // compared: two machines may name one repository's folder differently.
 func matchRepositoryCopiesToRepoStore(copies []msg.RepositoryCopy, repoIDsByRemote map[string][]int64) []msg.RepositoryCopy {

@@ -42,7 +42,7 @@ import {
   StepUnsorted,
   StepWaiting,
   WasteKeyMachine,
-  WasteKeyRepository,
+  WasteKeyCommand,
   WasteMachineContention,
   WasteSlowStep,
 } from '@kayushkin/session-review-types'
@@ -91,8 +91,9 @@ export const sessionReviewFixtureVocabulary: Vocabulary = {
   waste_kinds: [
     {
       kind: WasteSlowStep,
-      key: WasteKeyRepository,
-      description: 'Steps of one kind in one repository that ran far longer than most.',
+      key: WasteKeyCommand,
+      description: 'Time spent in one command of one repository.',
+      proposable: true,
       minimum_hours: 2,
       minimum_sessions: 3,
       session_minimum_minutes: 10,
@@ -101,6 +102,7 @@ export const sessionReviewFixtureVocabulary: Vocabulary = {
       kind: WasteMachineContention,
       key: WasteKeyMachine,
       description: 'Heavy steps of two or more sessions running at once on one machine.',
+      proposable: false,
       minimum_hours: 2,
       minimum_sessions: 3,
       session_minimum_minutes: 10,
@@ -126,17 +128,19 @@ export const proposalProposedForLostTime: ChangeProposal = {
     repository_id: EXAMPLE_REPOSITORY_ID,
     repository_name: EXAMPLE_REPOSITORY_NAME,
     step_kind: StepTest,
+    command_name: 'go test ./server',
     group_id: 'time_waste_group_000002',
   },
   state: ProposalProposed,
   allowed_decisions: [DecisionAccept, DecisionDismiss],
-  operation_id: 'operation_000031',
   draft: {
     fix_kind: FixSkill,
-    title: 'Run one package’s tests while working',
-    target: 'skill_000009',
-    body: 'While a change is under way, run the tests of the package it touches, and the whole suite once at the end.',
+    title: 'Split the server tests in four',
+    target: 'scripts/test-server.sh',
+    body: 'Run the compiled test binary four times side by side, a quarter of the tests each.',
   },
+  measurement: { seconds_now: 480, seconds_expected: 150, runs_measured: 2, method: 'Ran the four parts side by side.' },
+  drafted_by: 'principal_000001',
   created_at: '2026-12-27T17:00:00Z',
   updated_at: '2026-12-27T17:01:30Z',
 }
@@ -332,6 +336,7 @@ export const sessionReviewFixtureRun: ReviewRun = {
       repository_id: EXAMPLE_REPOSITORY_ID,
       repository_name: EXAMPLE_REPOSITORY_NAME,
       step_kind: StepTest,
+      command_name: 'go test ./server',
       seconds: 9_000,
       session_count: 4,
       earns_proposal: true,
@@ -372,6 +377,8 @@ export const sessionReviewFixtureRunWithEvidence: ReviewRun = {
   time_waste_groups: sessionReviewFixtureRun.time_waste_groups.map(group => ({
     ...group,
     evidence: {
+      runs: 7,
+      median_step_seconds: 480,
       sessions: [{ session_id: SESSION_WITH_THE_LONGEST_STEP, seconds: group.seconds }],
       steps: [
         {

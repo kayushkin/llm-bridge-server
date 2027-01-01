@@ -17,7 +17,7 @@ const (
 	// timeWasteEvidenceEntries caps each list of a group's evidence.
 	timeWasteEvidenceEntries = 10
 	// MaximumNewTimeProposalsPerRun bounds the time proposals one run
-	// drafts, the most seconds first.
+	// opens, the most seconds first.
 	MaximumNewTimeProposalsPerRun = 3
 )
 
@@ -73,22 +73,19 @@ func (measured *keyedWaste) addLoss(sessionID string, seconds float64) {
 	measured.groupSeconds += seconds
 }
 
-// measureWaste measures every kind of waste in a window.
+// measureWaste measures every kind of waste in a window. Waiting and silence
+// are added up from the slices; the kinds counted per command from the steps,
+// each at its whole length, so a step that ran beside another counts in full.
 func measureWaste(window wasteWindow) wasteMeasures {
 	measures := wasteMeasures{}
 	for _, slice := range window.slices {
-		repository := slice.TimeSlice.RepositoryID
 		switch slice.Measure {
 		case SliceForegroundStep:
-			waiting := measures.of(TimeWasteKey{WasteKind: WasteWaitingLoop, RepositoryID: repository})
+			waiting := measures.of(TimeWasteKey{WasteKind: WasteWaitingLoop, RepositoryID: slice.TimeSlice.RepositoryID})
 			waiting.session(slice.SessionID).ofSeconds += slice.Seconds
 			if StepKind(slice.Category) == StepWaiting {
 				waiting.addLoss(slice.SessionID, slice.Seconds)
 			}
-			measures.of(TimeWasteKey{WasteKind: WasteCutOffAtTimeLimit, RepositoryID: repository}).session(slice.SessionID).ofSeconds += slice.Seconds
-			measureStepTime(measures, slice)
-		case SliceBackgroundStep:
-			measureStepTime(measures, slice)
 		case SliceState:
 			if slices.Contains(silentStates, slice.Category) && slice.Harness != "" {
 				measures.of(TimeWasteKey{WasteKind: WasteSilentTurn, Harness: slice.Harness}).session(slice.SessionID).ofSeconds += slice.Seconds
@@ -96,25 +93,11 @@ func measureWaste(window wasteWindow) wasteMeasures {
 		}
 	}
 	for _, step := range window.steps {
-		repository := step.TimeStep.RepositoryID
-		if step.RepeatsToolID != "" {
-			measured := measures.of(TimeWasteKey{WasteKind: WasteRerunWithoutChange, RepositoryID: repository})
-			measured.addLoss(step.SessionID, step.Seconds())
-			measured.steps = append(measured.steps, step)
-		}
-		if step.EndedAs == StepTimeLimit {
-			measured := measures.of(TimeWasteKey{WasteKind: WasteCutOffAtTimeLimit, RepositoryID: repository})
-			measured.addLoss(step.SessionID, step.Seconds())
-			measured.steps = append(measured.steps, step)
-		}
 		if step.Kind == StepWaiting && !step.InBackground {
-			measured := measures.of(TimeWasteKey{WasteKind: WasteWaitingLoop, RepositoryID: repository})
-			measured.steps = append(measured.steps, step)
+			waiting := measures.of(TimeWasteKey{WasteKind: WasteWaitingLoop, RepositoryID: step.TimeStep.RepositoryID})
+			waiting.steps = append(waiting.steps, step)
 		}
-		if heavyStepKind(step.Kind) {
-			measured := measures.of(TimeWasteKey{WasteKind: WasteSlowStep, RepositoryID: repository, StepKind: step.Kind})
-			measured.steps = append(measured.steps, step)
-		}
+		measureCommandWaste(measures, step)
 	}
 	measureMachineContention(measures, window.steps)
 	for _, silence := range window.silences {
@@ -128,13 +111,34 @@ func measureWaste(window wasteWindow) wasteMeasures {
 	return measures
 }
 
-// measureStepTime counts one slice of step time toward the slow steps of its
-// kind, and toward the time a repository's reruns are a share of.
-func measureStepTime(measures wasteMeasures, slice WindowSlice) {
-	kind, repository := StepKind(slice.Category), slice.TimeSlice.RepositoryID
-	if heavyStepKind(kind) {
-		measures.of(TimeWasteKey{WasteKind: WasteSlowStep, RepositoryID: repository, StepKind: kind}).addLoss(slice.SessionID, slice.Seconds)
-		measures.of(TimeWasteKey{WasteKind: WasteRerunWithoutChange, RepositoryID: repository}).session(slice.SessionID).ofSeconds += slice.Seconds
+// measureCommandWaste counts one step toward its command's slow step, rerun
+// and cut-off groups.
+func measureCommandWaste(measures wasteMeasures, step WindowStep) {
+	of := func(kind WasteKind) *keyedWaste {
+		key := TimeWasteKey{WasteKind: kind, RepositoryID: step.TimeStep.RepositoryID, CommandName: step.CommandName}
+		if kind == WasteSlowStep {
+			key.StepKind = step.Kind
+		}
+		return measures.of(key)
+	}
+	lose := func(measured *keyedWaste) {
+		measured.addLoss(step.SessionID, step.Seconds())
+		measured.steps = append(measured.steps, step)
+	}
+	if heavyStepKind(step.Kind) {
+		lose(of(WasteSlowStep))
+		rerun := of(WasteRerunWithoutChange)
+		rerun.session(step.SessionID).ofSeconds += step.Seconds()
+		if step.RepeatsToolID != "" {
+			lose(rerun)
+		}
+	}
+	if !step.InBackground {
+		cutOff := of(WasteCutOffAtTimeLimit)
+		cutOff.session(step.SessionID).ofSeconds += step.Seconds()
+		if step.EndedAs == StepTimeLimit {
+			lose(cutOff)
+		}
 	}
 }
 
@@ -221,8 +225,9 @@ func timeWasteGroups(measures wasteMeasures) []NewTimeWasteGroup {
 			continue
 		}
 		groups = append(groups, NewTimeWasteGroup{TimeWasteKey: key, Seconds: measured.groupSeconds, SessionCount: sessionCount,
-			EarnsProposal: measured.groupSeconds >= description.MinimumHours*3600 && sessionCount >= description.MinimumSessions,
-			Evidence:      wasteEvidence(measured)})
+			EarnsProposal: description.Proposable && key.RepositoryID != 0 && key.CommandName != "" &&
+				measured.groupSeconds >= description.MinimumHours*3600 && sessionCount >= description.MinimumSessions,
+			Evidence: wasteEvidence(measured)})
 	}
 	slices.SortFunc(groups, func(a, b NewTimeWasteGroup) int {
 		if a.Seconds != b.Seconds {
@@ -235,13 +240,20 @@ func timeWasteGroups(measures wasteMeasures) []NewTimeWasteGroup {
 
 func compareTimeWasteKeys(a, b TimeWasteKey) int {
 	return cmp.Or(cmp.Compare(a.WasteKind, b.WasteKind), cmp.Compare(a.RepositoryID, b.RepositoryID), cmp.Compare(a.StepKind, b.StepKind),
-		cmp.Compare(a.MachineID, b.MachineID), cmp.Compare(a.Harness, b.Harness))
+		cmp.Compare(a.CommandName, b.CommandName), cmp.Compare(a.MachineID, b.MachineID), cmp.Compare(a.Harness, b.Harness))
 }
 
-// wasteEvidence is the sessions that lost the most and the longest steps and
-// silences of one key.
+// wasteEvidence is how often and how long a key's steps ran, the sessions that
+// lost the most, and the longest steps and silences.
 func wasteEvidence(measured *keyedWaste) TimeWasteEvidence {
-	evidence := TimeWasteEvidence{Sessions: []TimeWasteSession{}, Steps: []TimeWasteStep{}, Silences: []TimeWasteSilence{}}
+	evidence := TimeWasteEvidence{Sessions: []TimeWasteSession{}, Steps: []TimeWasteStep{}, Silences: []TimeWasteSilence{}, Runs: len(measured.steps)}
+	lengths := make([]float64, len(measured.steps))
+	for index, step := range measured.steps {
+		lengths[index] = step.Seconds()
+	}
+	if middle := median(lengths); middle != nil {
+		evidence.MedianStepSeconds = *middle
+	}
 	for sessionID, waste := range measured.sessions {
 		if waste.seconds > 0 {
 			evidence.Sessions = append(evidence.Sessions, TimeWasteSession{SessionID: sessionID, Seconds: waste.seconds})
@@ -328,13 +340,13 @@ func timeLaterCheckWindows(appliedAt time.Time) (beforeStart, beforeEnd, afterSt
 func timeLaterCheckMeasure(kind WasteKind) string {
 	switch kind {
 	case WasteSlowStep:
-		return "the length in seconds of each step of the key's kind in its repository"
+		return "the length in seconds of each run of the command in its repository"
 	case WasteWaitingLoop:
 		return "each session's share of its foreground step time in the repository spent waiting"
 	case WasteRerunWithoutChange:
-		return "each session's share of its test, build, deploy and render time in the repository spent on reruns with no change seen"
+		return "each session's share of its time in the command spent on reruns with no change seen"
 	case WasteCutOffAtTimeLimit:
-		return "each session's share of its foreground step time in the repository spent on commands cut off at their time limit"
+		return "each session's share of its foreground time in the command spent on runs cut off at their time limit"
 	case WasteMachineContention:
 		return "each session's share of its heavy step time on the machine spent beside another session's"
 	case WasteSilentTurn:

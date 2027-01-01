@@ -16,9 +16,10 @@ import (
 // and, for each kind that recurred across enough chats, drafts one change
 // proposal, unless a proposal for that kind still stands. It groups the time
 // the window's sessions wasted the same way, by kind of waste and the
-// repository, machine or harness it is counted for, and drafts a proposal for
-// each group that passes its kind's bar. The grouping is a count, not a
-// model's judgement; only the drafts call a model.
+// command, repository, machine or harness it is counted for, and opens a
+// proposal for each command that passes its kind's bar, which an agent then
+// investigates and drafts. The grouping is a count, not a model's judgement;
+// only the failure drafts call a model.
 
 const (
 	// DefaultRunWindowDays and MaximumRunWindowDays bound a run's window.
@@ -88,7 +89,7 @@ func (s *Service) RunReview(ctx context.Context, startedBy string, windowDays in
 	if err := s.startDrafts(ctx, run); err != nil {
 		return ReviewRun{}, err
 	}
-	if err := s.startTimeDrafts(ctx, run); err != nil {
+	if err := s.openTimeProposals(run); err != nil {
 		return ReviewRun{}, err
 	}
 	return s.ReadReviewRun(run.ID)
@@ -339,10 +340,21 @@ func (s *Service) failDraft(proposal ChangeProposal, failure Failure) {
 }
 
 // settleDraft moves a proposal whose draft operation has ended to proposed or
+// draft_failed, and a time proposal nobody investigated in time to
 // draft_failed, and answers it as it is afterwards.
 func (s *Service) settleDraft(ctx context.Context, proposal ChangeProposal) (ChangeProposal, error) {
 	if proposal.State != ProposalDrafting {
 		return proposal, nil
+	}
+	if proposal.TimeWaste != nil && proposal.OperationID == "" {
+		overdue := investigationOverdue(proposal, s.now())
+		if overdue == nil {
+			return proposal, nil
+		}
+		if err := ignoreStateConflict(s.Store.FailProposalDraft(proposal, *overdue)); err != nil {
+			return ChangeProposal{}, err
+		}
+		return s.Store.GetProposal(proposal.ID)
 	}
 	if proposal.OperationID == "" {
 		if s.now().Sub(proposal.CreatedAt) < operationRecordGrace {

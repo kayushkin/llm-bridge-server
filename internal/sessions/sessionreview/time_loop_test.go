@@ -239,12 +239,26 @@ func TestProfileTimesRemembersFoldersOfRemovedWorktrees(t *testing.T) {
 	}
 }
 
-func TestRunGroupsWastedTimeAndDraftsOneTimeProposal(t *testing.T) {
-	fixture := newLoopFixture(t)
-	now := time.Now().UTC()
-	fixture.service.Now = func() time.Time { return now }
-	for index, sessionID := range []string{"br_wait_1", "br_wait_2", "br_wait_3"} {
-		fixture.addTimedSession(sessionID, "/home/dana/repos/site", waitingSession(now.Add(-time.Duration(3+index)*time.Hour), 45))
+// testingSession is a session that runs the game's server tests for minutes,
+// then waits as long again, which no proposal is opened for.
+func testingSession(start time.Time, minutes int) *timeline {
+	tested := time.Duration(minutes) * time.Minute
+	return newTimeline(start).
+		status(0, "model_generating", nil).
+		call(time.Second, "toolu_test", "Bash", "cd /home/dana/repos/game && go test ./server/ 2>&1 | tail -20", "Run the server's tests").
+		status(2*time.Second, "tool_running", []string{"toolu_test"}).
+		status(tested, "model_generating", nil).
+		call(tested+time.Second, "toolu_wait", "Bash", "cd /home/dana/repos/game && while ! test -f done; do sleep 30; done", "Wait for the build").
+		status(tested+2*time.Second, "tool_running", []string{"toolu_wait"}).
+		status(2*tested, "idle", nil)
+}
+
+// openedProposal runs a review over three sessions that each tested the game
+// for 45 minutes, and answers the proposal it opened.
+func openedProposal(t *testing.T, fixture loopFixture, now time.Time) (ReviewRun, ChangeProposal) {
+	t.Helper()
+	for index, sessionID := range []string{"br_test_1", "br_test_2", "br_test_3"} {
+		fixture.addTimedSession(sessionID, "/home/dana/repos/site", testingSession(now.Add(-time.Duration(3+index)*time.Hour), 45))
 	}
 	if _, err := fixture.service.ProfileTimes(context.Background(), now.Add(-day), time.Minute, true); err != nil {
 		t.Fatalf("profile: %v", err)
@@ -253,56 +267,154 @@ func TestRunGroupsWastedTimeAndDraftsOneTimeProposal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	var waiting *TimeWasteGroup
-	for index := range run.TimeWasteGroups {
-		if run.TimeWasteGroups[index].WasteKind == WasteWaitingLoop {
+	for _, group := range run.TimeWasteGroups {
+		if group.ChangeProposalID == "" {
+			continue
+		}
+		proposal, err := fixture.service.ReadProposal(context.Background(), group.ChangeProposalID)
+		if err != nil {
+			t.Fatalf("read the proposal: %v", err)
+		}
+		return run, proposal
+	}
+	t.Fatalf("time groups = %+v; want one with a proposal", run.TimeWasteGroups)
+	return ReviewRun{}, ChangeProposal{}
+}
+
+func TestRunOpensOneProposalPerSlowCommand(t *testing.T) {
+	fixture := newLoopFixture(t)
+	now := time.Now().UTC()
+	fixture.service.Now = func() time.Time { return now }
+	submitted := len(fixture.operations.intents)
+	run, proposal := openedProposal(t, fixture, now)
+	var slow, waiting *TimeWasteGroup
+	for index, group := range run.TimeWasteGroups {
+		switch group.WasteKind {
+		case WasteSlowStep:
+			slow = &run.TimeWasteGroups[index]
+		case WasteWaitingLoop:
 			waiting = &run.TimeWasteGroups[index]
 		}
 	}
-	if waiting == nil {
-		t.Fatalf("time groups = %+v; want a waiting group", run.TimeWasteGroups)
+	if slow == nil || slow.RepositoryID != 7 || slow.RepositoryName != "game" || slow.CommandName != "go test ./server" || slow.StepKind != StepTest ||
+		slow.SessionCount != 3 || !slow.EarnsProposal || slow.ChangeProposalID != proposal.ID {
+		t.Fatalf("slow group = %+v; want the game's go test ./server, 3 sessions, with the proposal", slow)
 	}
-	if waiting.RepositoryID != 7 || waiting.RepositoryName != "game" || waiting.SessionCount != 3 || !waiting.EarnsProposal {
-		t.Fatalf("waiting group = %+v; want game, 3 sessions, earning a proposal", *waiting)
+	if slow.Evidence == nil || slow.Evidence.Runs != 3 || !near(slow.Evidence.MedianStepSeconds, 45*60-1) || len(slow.Evidence.Steps) != 3 {
+		t.Fatalf("evidence = %+v; want three runs of 45 minutes", slow.Evidence)
 	}
-	if waiting.Seconds < 3*44*60 || waiting.ChangeProposalID == "" || waiting.Evidence == nil || len(waiting.Evidence.Steps) != 3 {
-		t.Fatalf("waiting group = %+v; want over two hours, a proposal and three steps of evidence", *waiting)
+	if waiting == nil || waiting.Seconds < 2*3600 || waiting.EarnsProposal || waiting.ChangeProposalID != "" {
+		t.Fatalf("waiting group = %+v; want it counted, and no proposal for a count with no command behind it", waiting)
 	}
-	proposal, err := fixture.service.ReadProposal(context.Background(), waiting.ChangeProposalID)
-	if err != nil {
-		t.Fatalf("read the proposal: %v", err)
+	if proposal.State != ProposalDrafting || proposal.TimeWaste == nil || proposal.TimeWaste.GroupID != slow.ID ||
+		proposal.TimeWaste.CommandName != "go test ./server" || proposal.TimeWaste.RepositoryName != "game" || proposal.FailureKind != "" {
+		t.Fatalf("proposal = %+v; want one waiting for its draft, for the command", proposal)
 	}
-	if proposal.State != ProposalDrafting || proposal.TimeWaste == nil || proposal.TimeWaste.GroupID != waiting.ID || proposal.FailureKind != "" ||
-		proposal.TimeWaste.RepositoryName != "game" {
-		t.Fatalf("proposal = %+v; want a drafting time proposal for the group", proposal)
-	}
-	intent := fixture.operations.intents[len(fixture.operations.intents)-1]
-	var input msg.LLMCompletionInput
-	if err := json.Unmarshal(intent.Input, &input); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(input.SystemPrompt, "wasted time") || !strings.Contains(input.Prompt, "Repository game (repo-store id 7)") ||
-		!strings.Contains(input.Prompt, "Wait for the build") {
-		t.Fatalf("the draft's prompt does not lay out the group:\n%s\n---\n%s", input.SystemPrompt, input.Prompt)
+	if len(fixture.operations.intents) != submitted {
+		t.Fatalf("the run submitted %d model calls; a time proposal is an agent's to draft", len(fixture.operations.intents)-submitted)
 	}
 
-	// A second run finds the proposal still standing and drafts no other.
-	before := len(fixture.operations.intents)
+	// A second run finds the proposal still standing and opens no other.
 	again, err := fixture.service.RunReview(context.Background(), testOperator, DefaultRunWindowDays)
 	if err != nil {
 		t.Fatalf("second run: %v", err)
 	}
 	for _, group := range again.TimeWasteGroups {
-		if group.WasteKind == WasteWaitingLoop && group.ChangeProposalID != proposal.ID {
-			t.Fatalf("second run's waiting group points at %q; want the standing %s", group.ChangeProposalID, proposal.ID)
+		if group.WasteKind == WasteSlowStep && group.ChangeProposalID != proposal.ID {
+			t.Fatalf("second run's group points at %q; want the standing %s", group.ChangeProposalID, proposal.ID)
 		}
 	}
-	if len(fixture.operations.intents) != before {
-		t.Fatalf("the second run submitted %d more drafts; want none", len(fixture.operations.intents)-before)
-	}
-	listed, err := fixture.service.ListProposals(context.Background(), ProposalFilter{WasteKind: WasteWaitingLoop, Limit: 10})
+	listed, err := fixture.service.ListProposals(context.Background(), ProposalFilter{WasteKind: WasteSlowStep, Limit: 10})
 	if err != nil || len(listed) != 1 || listed[0].ID != proposal.ID {
-		t.Fatalf("proposals of waste kind waiting_loop = %+v, %v", listed, err)
+		t.Fatalf("proposals of waste kind slow_step = %+v, %v", listed, err)
+	}
+}
+
+// fileInvestigation posts body to a proposal's draft or no-change route.
+func fileInvestigation(fixture loopFixture, proposalID, route, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, "/session-review/proposals/"+proposalID+"/"+route, strings.NewReader(body))
+	request.SetPathValue("id", proposalID)
+	recorder := httptest.NewRecorder()
+	handlers := NewHandlers(fixture.service)
+	if route == "draft" {
+		handlers.FileDraft(recorder, request)
+	} else {
+		handlers.FileNoChange(recorder, request)
+	}
+	return recorder
+}
+
+func TestAnInvestigatedDraftNamesItsPlaceAndItsTimes(t *testing.T) {
+	fixture := newLoopFixture(t)
+	now := time.Now().UTC()
+	fixture.service.Now = func() time.Time { return now }
+	_, proposal := openedProposal(t, fixture, now)
+	const whole = `{"fix_kind":"pipeline_change","title":"Split the server tests in four","target":"scripts/test-server.sh",
+		"body":"Run the compiled test binary four times, a quarter of the tests each.",
+		"measurement":{"seconds_now":481,"seconds_expected":150,"runs_measured":2,"method":"Ran the four parts side by side."}}`
+	for name, replace := range map[string][2]string{
+		"no target":               {`"scripts/test-server.sh"`, `" "`},
+		"no measured time":        {`"seconds_now":481`, `"seconds_now":0`},
+		"no time saved":           {`"seconds_expected":150`, `"seconds_expected":481`},
+		"no runs":                 {`"runs_measured":2`, `"runs_measured":0`},
+		"no method":               {`"Ran the four parts side by side."`, `""`},
+		"a fix kind off the list": {`"pipeline_change"`, `"try_harder"`},
+		"a field nobody knows":    {`"runs_measured"`, `"runs"`},
+	} {
+		if recorder := fileInvestigation(fixture, proposal.ID, "draft", strings.Replace(whole, replace[0], replace[1], 1)); recorder.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400: %s", name, recorder.Code, recorder.Body)
+		}
+	}
+	recorder := fileInvestigation(fixture, proposal.ID, "draft", whole)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", recorder.Code, recorder.Body)
+	}
+	var filed ChangeProposal
+	if err := json.Unmarshal(recorder.Body.Bytes(), &filed); err != nil {
+		t.Fatal(err)
+	}
+	if filed.State != ProposalProposed || filed.Draft == nil || filed.Draft.Target != "scripts/test-server.sh" || filed.Measurement == nil ||
+		filed.Measurement.SecondsNow != 481 || filed.Measurement.SecondsExpected != 150 || filed.Measurement.RunsMeasured != 2 || filed.DraftedBy != internalServiceName {
+		t.Fatalf("filed = %+v, measurement %+v; want it proposed as sent", filed, filed.Measurement)
+	}
+	// A draft is filed once: a person may be reading it.
+	if recorder := fileInvestigation(fixture, proposal.ID, "draft", whole); recorder.Code != http.StatusConflict {
+		t.Fatalf("a second draft: status %d, want 409", recorder.Code)
+	}
+	if recorder := fileInvestigation(fixture, "change_proposal_999999", "draft", whole); recorder.Code != http.StatusNotFound {
+		t.Fatalf("no such proposal: status %d, want 404", recorder.Code)
+	}
+}
+
+func TestAnInvestigationMayFindNoChange(t *testing.T) {
+	fixture := newLoopFixture(t)
+	now := time.Now().UTC()
+	fixture.service.Now = func() time.Time { return now }
+	_, proposal := openedProposal(t, fixture, now)
+	if recorder := fileInvestigation(fixture, proposal.ID, "no-change", `{"reason":" "}`); recorder.Code != http.StatusBadRequest {
+		t.Fatalf("no reason: status %d, want 400", recorder.Code)
+	}
+	if recorder := fileInvestigation(fixture, proposal.ID, "no-change", `{"reason":"One test takes all the time, and it must."}`); recorder.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", recorder.Code, recorder.Body)
+	}
+	closed, err := fixture.service.ReadProposal(context.Background(), proposal.ID)
+	if err != nil || closed.State != ProposalDraftFailed || closed.Failure == nil || closed.Failure.Code != FailureNoChangeFound {
+		t.Fatalf("closed = %+v, %v; want it failed as no_change_found", closed, err)
+	}
+}
+
+func TestAProposalNobodyInvestigatesFails(t *testing.T) {
+	fixture := newLoopFixture(t)
+	now := time.Now().UTC()
+	fixture.service.Now = func() time.Time { return now }
+	_, proposal := openedProposal(t, fixture, now)
+	fixture.service.Now = func() time.Time { return now.Add(InvestigationLimit - time.Hour) }
+	if waiting, err := fixture.service.ReadProposal(context.Background(), proposal.ID); err != nil || waiting.State != ProposalDrafting {
+		t.Fatalf("an hour before the limit: %+v, %v; want it still drafting", waiting, err)
+	}
+	fixture.service.Now = func() time.Time { return now.Add(InvestigationLimit + time.Hour) }
+	if overdue, err := fixture.service.ReadProposal(context.Background(), proposal.ID); err != nil || overdue.State != ProposalDraftFailed || overdue.Failure.Code != "not_investigated" {
+		t.Fatalf("past the limit: %+v, %v; want it failed", overdue, err)
 	}
 }
 
@@ -412,7 +524,7 @@ func TestTimeLaterCheckVerdicts(t *testing.T) {
 		t.Fatalf("check = %+v; want a cut that succeeded, with shares", check)
 	}
 	slow := inputs
-	slow.key = TimeWasteKey{WasteKind: WasteSlowStep, RepositoryID: 7, StepKind: StepTest}
+	slow.key = TimeWasteKey{WasteKind: WasteSlowStep, RepositoryID: 7, StepKind: StepTest, CommandName: "go test ./server"}
 	slow.beforeSamples, slow.afterSamples = []float64{300, 320, 310, 290, 330, 305, 315, 295, 325, 300}, []float64{60, 70, 65, 55, 80, 75, 60, 70, 65, 60}
 	if check := decideTimeLaterCheck(slow); check.SampleUnit != SampleUnitSeconds || !strings.Contains(check.Explanation, "5 min") {
 		t.Fatalf("a slow step's check reads seconds: %+v", check)

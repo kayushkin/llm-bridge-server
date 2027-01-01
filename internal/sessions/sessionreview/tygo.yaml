@@ -14,6 +14,7 @@ packages:
       - "store.go"
       - "run_store.go"
       - "proposal_store.go"
+      - "investigation.go"
       - "later_check.go"
       - "time_profile.go"
       - "time_store.go"

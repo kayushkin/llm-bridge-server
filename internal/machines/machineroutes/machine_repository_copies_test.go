@@ -31,7 +31,7 @@ func TestCopiesMatchRepoStoreByRemoteAndNeverByFolderName(t *testing.T) {
 		// A machine sends 0; whatever else it sends is replaced.
 		{Path: "/tmp/repos/elsewhere", OriginRemoteURL: "https://git.example.com/team/elsewhere", RepoID: 99},
 	}
-	matched := matchRepositoryCopiesToRepoStore(copies, repoIDsByRemote(repositories))
+	matched := matchRepositoryCopiesToRepoStore(copies, repoIDsByRemote(repositories, nil))
 	want := []int64{1, 2, 0, 0, 0}
 	for index, repositoryCopy := range matched {
 		if repositoryCopy.RepoID != want[index] {
@@ -40,6 +40,30 @@ func TestCopiesMatchRepoStoreByRemoteAndNeverByFolderName(t *testing.T) {
 	}
 	if copies[4].RepoID != 99 {
 		t.Fatal("matching changed the stored copies it was given")
+	}
+}
+
+// A clone that pushes to a private copy of the recorded remote, and every
+// worktree and clone of that private copy, is still the repository whose own
+// path on this server it is.
+func TestCopiesMatchTheOriginOfTheRepositorysOwnClone(t *testing.T) {
+	repositories := []repos.Repo{
+		{ID: 1, Name: "game", Path: "/tmp/repos/game", GitRemote: "https://github.com/example/game.git"},
+		{ID: 2, Name: "site", Path: "/tmp/repos/site"},
+	}
+	copies := []msg.RepositoryCopy{
+		{Path: "/tmp/repos/game", OriginRemoteURL: "/tmp/private/game.git"},
+		{Path: "/tmp/repos/game-wt-fix", OriginRemoteURL: "/tmp/private/game.git"},
+		{Path: "/tmp/repos/site-wt-fix", OriginRemoteURL: "/tmp/private/site.git"},
+		{Path: "/tmp/elsewhere/game", OriginRemoteURL: "git@github.com:example/game.git"},
+	}
+	// The site's own clone is not among the copies, so nothing says what its
+	// private copy is.
+	matched := matchRepositoryCopiesToRepoStore(copies, repoIDsByRemote(repositories, copies))
+	for index, want := range []int64{1, 1, 0, 1} {
+		if matched[index].RepoID != want {
+			t.Errorf("%s matched repo %d, want %d", matched[index].Path, matched[index].RepoID, want)
+		}
 	}
 }
 

@@ -251,7 +251,7 @@ func (h *Handlers) AcceptProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proposal, err := h.service.AcceptProposal(r.Context(), r.PathValue("id"), decidedBy, strings.TrimSpace(request.Note))
-	writeDecision(w, r.PathValue("id"), DecisionAccept, proposal, err)
+	writeDecision(w, r.PathValue("id"), decisionRefusalText(DecisionAccept), proposal, err)
 }
 
 // DismissProposal records a person's dismissal, which must give a reason.
@@ -270,7 +270,7 @@ func (h *Handlers) DismissProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proposal, err := h.service.DismissProposal(r.Context(), r.PathValue("id"), decidedBy, reason)
-	writeDecision(w, r.PathValue("id"), DecisionDismiss, proposal, err)
+	writeDecision(w, r.PathValue("id"), decisionRefusalText(DecisionDismiss), proposal, err)
 }
 
 // RecordApplied records the change made for an accepted proposal.
@@ -294,7 +294,7 @@ func (h *Handlers) RecordApplied(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proposal, err := h.service.RecordApplied(r.Context(), r.PathValue("id"), AppliedChange{ChangeRef: changeRef, At: appliedAt, RecordedBy: callerName(r)})
-	writeDecision(w, r.PathValue("id"), DecisionRecordApplied, proposal, err)
+	writeDecision(w, r.PathValue("id"), decisionRefusalText(DecisionRecordApplied), proposal, err)
 }
 
 // personDeciding answers the principal of a person deciding under their own
@@ -392,13 +392,15 @@ type httpErrorBody struct {
 	Message string `json:"message"`
 }
 
-func writeDecision(w http.ResponseWriter, id string, decision ProposalDecisionKind, proposal ChangeProposal, err error) {
+// writeDecision answers a proposal as a write left it, or a 409 saying when
+// it may be made: "accepted only while proposed".
+func writeDecision(w http.ResponseWriter, id, refusal string, proposal ChangeProposal, err error) {
 	switch {
 	case err == nil:
 		httpjson.WriteJSON(w, proposal)
 	case errors.Is(err, ErrStateConflict):
 		writeJSONStatus(w, http.StatusConflict, ProposalStateConflict{
-			Error:    httpErrorBody{Code: "proposal_state_conflict", Message: fmt.Sprintf("%s is %s; a proposal is %s", id, proposal.State, decisionRefusalText(decision))},
+			Error:    httpErrorBody{Code: "proposal_state_conflict", Message: fmt.Sprintf("%s is %s; a proposal is %s", id, proposal.State, refusal)},
 			Proposal: proposal})
 	default:
 		writeStoreError(w, "change proposal "+id, err)

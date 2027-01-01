@@ -137,22 +137,22 @@ func insertSteps(transaction *sql.Tx, sessionID string, steps []TimeStep) error 
 		return nil
 	}
 	count := len(steps)
-	toolIDs, toolNames, kinds, labels, digests, endings, repeats := make([]string, count), make([]string, count), make([]string, count),
-		make([]string, count), make([]string, count), make([]string, count), make([]string, count)
+	toolIDs, toolNames, kinds, labels, digests, names, endings, repeats := make([]string, count), make([]string, count), make([]string, count),
+		make([]string, count), make([]string, count), make([]string, count), make([]string, count), make([]string, count)
 	inBackground, startedAt, endedAt, repositoryIDs := make([]bool, count), make([]time.Time, count), make([]time.Time, count), make([]int64, count)
 	for index, step := range steps {
 		toolIDs[index], toolNames[index], kinds[index], labels[index] = step.ToolID, step.ToolName, string(step.Kind), step.Label
-		digests[index], endings[index], repeats[index] = step.CommandDigest, string(step.EndedAs), step.RepeatsToolID
+		digests[index], names[index], endings[index], repeats[index] = step.CommandDigest, step.CommandName, string(step.EndedAs), step.RepeatsToolID
 		inBackground[index], startedAt[index], endedAt[index], repositoryIDs[index] = step.InBackground, step.StartedAt.UTC(), step.EndedAt.UTC(), step.RepositoryID
 	}
 	_, err := transaction.Exec(`
 		INSERT INTO session_time_steps (session_id, tool_id, tool_name, kind, in_background, started_at, ended_at, repository_id, label,
-			command_digest, ended_as, repeats_tool_id)
-		SELECT $1, tool_id, tool_name, kind, in_background, started_at, ended_at, repository_id, label, command_digest, ended_as, repeats_tool_id
+			command_digest, command_name, ended_as, repeats_tool_id)
+		SELECT $1, tool_id, tool_name, kind, in_background, started_at, ended_at, repository_id, label, command_digest, command_name, ended_as, repeats_tool_id
 		FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::timestamptz[], $7::timestamptz[], $8::bigint[], $9::text[],
-			$10::text[], $11::text[], $12::text[])
-			AS step (tool_id, tool_name, kind, in_background, started_at, ended_at, repository_id, label, command_digest, ended_as, repeats_tool_id)`,
-		sessionID, toolIDs, toolNames, kinds, inBackground, startedAt, endedAt, repositoryIDs, labels, digests, endings, repeats)
+			$10::text[], $11::text[], $12::text[], $13::text[])
+			AS step (tool_id, tool_name, kind, in_background, started_at, ended_at, repository_id, label, command_digest, command_name, ended_as, repeats_tool_id)`,
+		sessionID, toolIDs, toolNames, kinds, inBackground, startedAt, endedAt, repositoryIDs, labels, digests, names, endings, repeats)
 	return err
 }
 
@@ -233,7 +233,7 @@ func (s *Store) TimeStepsStartedBetween(from, to time.Time) ([]WindowStep, error
 	rows, err := s.db.Query(`
 		SELECT profile.session_id, profile.machine_id, profile.harness, profile.repository_id,
 			step.tool_id, step.tool_name, step.kind, step.in_background, step.started_at, step.ended_at, step.repository_id, step.label,
-			step.command_digest, step.ended_as, step.repeats_tool_id
+			step.command_digest, step.command_name, step.ended_as, step.repeats_tool_id
 		FROM session_time_steps step JOIN session_time_profiles profile ON profile.session_id = step.session_id
 		WHERE step.started_at >= $1 AND step.started_at < $2
 		ORDER BY step.started_at, step.session_id, step.tool_id`, from.UTC(), to.UTC())
@@ -247,7 +247,7 @@ func (s *Store) TimeStepsStartedBetween(from, to time.Time) ([]WindowStep, error
 		var kind, endedAs string
 		if err := rows.Scan(&step.SessionID, &step.MachineID, &step.Harness, &step.ProfiledSession.RepositoryID,
 			&step.ToolID, &step.ToolName, &kind, &step.InBackground, &step.StartedAt, &step.EndedAt, &step.TimeStep.RepositoryID, &step.Label,
-			&step.CommandDigest, &endedAs, &step.RepeatsToolID); err != nil {
+			&step.CommandDigest, &step.CommandName, &endedAs, &step.RepeatsToolID); err != nil {
 			return nil, err
 		}
 		step.Kind, step.EndedAs = StepKind(kind), StepEnding(endedAs)
@@ -360,13 +360,18 @@ func (s *Store) RepositoryFoldersSeen() ([]RepositoryFolder, error) {
 }
 
 // TimeWasteKey is what one time waste group counts: a kind of wasted time for
-// a repository (with the step kind for a slow step), a machine or a harness.
+// one command of a repository (with the step kind for a slow step), a
+// repository, a machine or a harness.
 type TimeWasteKey struct {
 	WasteKind    WasteKind `json:"waste_kind"`
 	RepositoryID int64     `json:"repository_id,omitempty"`
 	StepKind     StepKind  `json:"step_kind,omitempty"`
-	MachineID    string    `json:"machine_id,omitempty"`
-	Harness      string    `json:"harness,omitempty"`
+	// CommandName is the command, as a step's command_name; empty for the
+	// steps of the repository that have none, and for a kind that is not
+	// counted per command.
+	CommandName string `json:"command_name,omitempty"`
+	MachineID   string `json:"machine_id,omitempty"`
+	Harness     string `json:"harness,omitempty"`
 }
 
 // TimeWasteGroup is the wasted time of one key in one run.
@@ -394,12 +399,18 @@ type TimeWasteGroup struct {
 	seq int64
 }
 
-// TimeWasteEvidence is what a reader and the drafting model see of a group:
-// the sessions that lost the most, and its longest steps or silences.
+// TimeWasteEvidence is what a reader and the investigating agent see of a
+// group: how often and how long its steps ran, the sessions that lost the
+// most, and its longest steps or silences.
 type TimeWasteEvidence struct {
-	Sessions []TimeWasteSession `json:"sessions"`
-	Steps    []TimeWasteStep    `json:"steps"`
-	Silences []TimeWasteSilence `json:"silences"`
+	// Runs is how many steps the group counts, and MedianStepSeconds the
+	// length of the middle one; both absent for a group of silences and on a
+	// group recorded before runs were counted.
+	Runs              int                `json:"runs,omitempty"`
+	MedianStepSeconds float64            `json:"median_step_seconds,omitempty"`
+	Sessions          []TimeWasteSession `json:"sessions"`
+	Steps             []TimeWasteStep    `json:"steps"`
+	Silences          []TimeWasteSilence `json:"silences"`
 }
 
 // TimeWasteSession is one session's share of a group.
@@ -410,7 +421,9 @@ type TimeWasteSession struct {
 
 // TimeWasteStep is one step of a group.
 type TimeWasteStep struct {
-	SessionID string     `json:"session_id"`
+	SessionID string `json:"session_id"`
+	// ToolID finds the call, and so its whole command, in the session's
+	// log.
 	ToolID    string     `json:"tool_id"`
 	ToolName  string     `json:"tool_name"`
 	Kind      StepKind   `json:"kind"`
@@ -447,10 +460,10 @@ func insertTimeWasteGroup(transaction *sql.Tx, runSeq int64, runID string, group
 	created := TimeWasteGroup{ReviewRunID: runID, TimeWasteKey: group.TimeWasteKey, Seconds: group.Seconds, SessionCount: group.SessionCount,
 		EarnsProposal: group.EarnsProposal, Evidence: &group.Evidence}
 	err = transaction.QueryRow(`
-		INSERT INTO time_waste_groups (review_run_seq, waste_kind, repository_id, step_kind, machine_id, harness, seconds, session_count,
+		INSERT INTO time_waste_groups (review_run_seq, waste_kind, repository_id, step_kind, command_name, machine_id, harness, seconds, session_count,
 			earns_proposal, evidence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING seq`,
-		runSeq, string(group.WasteKind), group.RepositoryID, string(group.StepKind), group.MachineID, group.Harness, group.Seconds,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING seq`,
+		runSeq, string(group.WasteKind), group.RepositoryID, string(group.StepKind), group.CommandName, group.MachineID, group.Harness, group.Seconds,
 		group.SessionCount, group.EarnsProposal, evidence,
 	).Scan(&created.seq)
 	if err != nil {
@@ -460,7 +473,7 @@ func insertTimeWasteGroup(transaction *sql.Tx, runSeq int64, runID string, group
 	return created, nil
 }
 
-const timeWasteGroupColumns = `seq, review_run_seq, waste_kind, repository_id, step_kind, machine_id, harness, seconds, session_count,
+const timeWasteGroupColumns = `seq, review_run_seq, waste_kind, repository_id, step_kind, command_name, machine_id, harness, seconds, session_count,
 	earns_proposal, change_proposal_seq`
 
 func scanTimeWasteGroup(row rowScanner, withEvidence bool) (TimeWasteGroup, int64, error) {
@@ -468,7 +481,7 @@ func scanTimeWasteGroup(row rowScanner, withEvidence bool) (TimeWasteGroup, int6
 	var runSeq, proposalSeq int64
 	var wasteKind, stepKind string
 	var evidence []byte
-	destinations := []any{&group.seq, &runSeq, &wasteKind, &group.RepositoryID, &stepKind, &group.MachineID, &group.Harness,
+	destinations := []any{&group.seq, &runSeq, &wasteKind, &group.RepositoryID, &stepKind, &group.CommandName, &group.MachineID, &group.Harness,
 		&group.Seconds, &group.SessionCount, &group.EarnsProposal, &proposalSeq}
 	if withEvidence {
 		destinations = append(destinations, &evidence)

@@ -33,17 +33,21 @@ import {
   decisionsMade,
   describedKind,
   dismissProposalBody,
+  draftingText,
+  evidenceRunsText,
   failureGroupRows,
   failureShareText,
   formatLocalTime,
   formatPValue,
   formatReviewDuration,
   laterCheckWindowsCompared,
+  measurementText,
   moreStepKindsText,
   postSessionReviewWrite,
   proposalAim,
   proposalControls,
   proposalElementId,
+  proposalFailureText,
   proposalSections,
   proposalsShown,
   proposedCount,
@@ -397,6 +401,7 @@ function ProposalCard({
   const dismissBody = dismissProposalBody(reason)
   const appliedBody = recordAppliedBody(changeRef)
   const busy = pending !== null
+  const failureToShow = proposal.failure ? proposalFailureText(proposal.failure) : null
 
   const decide = async (decision: ProposalDecisionKind, body: object) => {
     setPending(decision)
@@ -481,7 +486,7 @@ function ProposalCard({
         <h4 className={styles.draftTitle}>{proposal.draft.title}</h4>
       ) : proposal.state === ProposalDrafting ? (
         <p className={styles.note}>
-          A model is drafting this proposal{proposal.operation_id ? <> in <code className={styles.id}>{proposal.operation_id}</code></> : null}.
+          {draftingText(proposal)}{proposal.operation_id ? <> Its operation is <code className={styles.id}>{proposal.operation_id}</code>.</> : null}
         </p>
       ) : null}
       <dl className={styles.facts}>
@@ -494,11 +499,17 @@ function ProposalCard({
             <dd><code className={styles.id}>{proposal.draft.target}</code></dd>
           </>
         )}
+        {proposal.measurement && (
+          <>
+            <dt>Time</dt>
+            <dd><strong>{measurementText(proposal.measurement)}</strong></dd>
+            <dt>How measured</dt>
+            <dd>{proposal.measurement.method}</dd>
+          </>
+        )}
       </dl>
       {proposal.draft && <ReferenceMarkdown text={proposal.draft.body} className={`${styles.draftBody} bc-orchestrator-md bc-turns-md`} />}
-      {proposal.failure && (
-        <p className={styles.error}>The draft failed: {proposal.failure.code}: {proposal.failure.message}</p>
-      )}
+      {failureToShow && <p className={failureToShow.isFault ? styles.error : styles.line}>{failureToShow.text}</p>}
       {decisionsMade(proposal).map(decision => (
         <p key={decision.made} className={styles.line}>
           {decision.made} by <TextWithReferenceChips text={decision.by} /> on {formatLocalTime(decision.at)}.
@@ -871,6 +882,7 @@ function TimeWasteEvidenceView({ run, groupId, vocabulary }: { run: ReviewRun; g
       {evidence.steps.length > 0 && (
         <>
           <h4 className={styles.evidenceTitle}>Its longest steps</h4>
+          {evidenceRunsText(evidence) && <p className={styles.note}>{evidenceRunsText(evidence)}</p>}
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead><tr><th>Session</th><th>Kind</th><th>Step</th><th>Started</th><th>Length</th><th>Ended</th></tr></thead>

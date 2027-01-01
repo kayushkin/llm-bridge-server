@@ -85,16 +85,19 @@ const (
 
 // TimeStep is one timed tool call.
 type TimeStep struct {
-	ToolID        string     `json:"tool_id"`
-	ToolName      string     `json:"tool_name"`
-	Kind          StepKind   `json:"kind"`
-	InBackground  bool       `json:"in_background"`
-	StartedAt     time.Time  `json:"started_at"`
-	EndedAt       time.Time  `json:"ended_at"`
-	RepositoryID  int64      `json:"repository_id,omitempty"`
-	Label         string     `json:"label,omitempty"`
-	CommandDigest string     `json:"-"`
-	EndedAs       StepEnding `json:"ended_as"`
+	ToolID        string    `json:"tool_id"`
+	ToolName      string    `json:"tool_name"`
+	Kind          StepKind  `json:"kind"`
+	InBackground  bool      `json:"in_background"`
+	StartedAt     time.Time `json:"started_at"`
+	EndedAt       time.Time `json:"ended_at"`
+	RepositoryID  int64     `json:"repository_id,omitempty"`
+	Label         string    `json:"label,omitempty"`
+	CommandDigest string    `json:"-"`
+	// CommandName is the test, build, deploy or render the step ran, empty
+	// when it has no name.
+	CommandName string     `json:"command_name,omitempty"`
+	EndedAs     StepEnding `json:"ended_as"`
 	// RepeatsToolID is the earlier run of the same command in the same
 	// session that this step repeats with no file edit seen between.
 	RepeatsToolID string `json:"repeats_tool_id,omitempty"`
@@ -254,6 +257,7 @@ func describeStep(step *TimeStep, call sessionlogstore.TimingEvent) {
 	step.Label = stepLabel(call.Description, call.Command)
 	if call.Command != "" {
 		step.CommandDigest = commandDigest(call.Command)
+		step.CommandName = commandName(call.Command, step.Kind)
 	}
 	if limit, limited := timeLimitOf(call.ToolName, call.TimeoutMilliseconds, step.InBackground); limited {
 		length := step.EndedAt.Sub(step.StartedAt)

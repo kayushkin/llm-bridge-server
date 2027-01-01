@@ -1703,8 +1703,10 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `POST` | `/session-review/proposals/{id}/accept` | A person accepts a proposed change: `{"note"}`. 403 `person_required` for anyone else | operator |
 | `POST` | `/session-review/proposals/{id}/applied` | Record the change made for an accepted proposal: `{"change_ref","applied_at"}`; it starts the later check | operator |
 | `POST` | `/session-review/proposals/{id}/dismiss` | A person dismisses a proposal: `{"reason"}`, required. 403 `person_required` for anyone else | operator |
+| `POST` | `/session-review/proposals/{id}/draft` | File the draft of a proposal for a slow command, after reading its scripts and timing its parts: `{"fix_kind","title","target","body","measurement":{"seconds_now","seconds_expected","runs_measured","method"}}`. 400 when it names no target or no measured time | operator |
+| `POST` | `/session-review/proposals/{id}/no-change` | Close a proposal for a slow command whose investigation found no change worth proposing: `{"reason"}` | operator |
 | `GET` | `/session-review/runs` | The newest review runs with their failure and time waste groups: `limit` | operator |
-| `POST` | `/session-review/runs` | Group the findings of the last `window_days` (default 28) by failure kind and the wasted time by kind and key, and draft a proposal for each group that earns one. 201 | operator |
+| `POST` | `/session-review/runs` | Group the findings of the last `window_days` (default 28) by failure kind and the wasted time by kind and key, draft a proposal for each failure that earns one, and open one for an agent to investigate for each slow command that does. 201 | operator |
 | `GET` | `/session-review/runs/{id}` | One review run with each failure group's findings and each time waste group's evidence | operator |
 | `GET` | `/session-review/time` | Where the profiled sessions' time went in the last `window_days` (default 7) whole UTC days, by repository and machine, with the longest steps | operator |
 | `GET` | `/session-review/turn-reviews` | Turn reviews with their findings, newest first, after settling those whose operation ended: `session_id`, `state`, `limit` | operator |
