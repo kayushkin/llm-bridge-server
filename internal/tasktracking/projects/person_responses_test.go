@@ -419,8 +419,16 @@ func TestProjectContextIsThePersonsOwnWordsFromTheProjectsOtherChats(t *testing.
 	if _, err := responses.Summarizer.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	library, err := store.CreateProject(ProjectFields{Name: pointerTo("Library")}, "test")
+	shelves, err := store.CreateProject(ProjectFields{Name: pointerTo("Shelves"), Goal: pointerTo("Everything can be found")}, "test")
 	if err != nil {
+		t.Fatal(err)
+	}
+	library, err := store.CreateProject(ProjectFields{Name: pointerTo("Library"), Goal: pointerTo("Every book is lent within a day"), DoneWhen: pointerTo("No request waits overnight"),
+		ChatScope: pointerTo("Chats about lending books"), ParentID: pointerTo(shelves.ID)}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddLink(Link{ProjectID: library.ID, EntityType: EntityRepo, EntityRef: "7", Label: "book-lender", CreatedBy: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	other, err := store.CreateProject(ProjectFields{Name: pointerTo("Other")}, "test")
@@ -439,7 +447,9 @@ func TestProjectContextIsThePersonsOwnWordsFromTheProjectsOtherChats(t *testing.
 	}
 	text := projectContext.Text
 	for _, wanted := range []string{"the oldest message", "yes, deploy it", "Replying to: Done: shall I deploy?", "blue, the newest message",
-		"Replying to: Which colour?", "## Library (" + library.ID + ")", "### Chat br_earlier (br_earlier)", "principal_000001"} {
+		"Replying to: Which colour?", "## Library (" + library.ID + ")", "### Chat br_earlier (br_earlier)", "principal_000001",
+		"- Goal: Every book is lent within a day", "- Done when: No request waits overnight", "- What belongs here: Chats about lending books",
+		"- Part of: Shelves (" + shelves.ID + "), whose goal is: Everything can be found", "- Repos: book-lender"} {
 		if !strings.Contains(text, wanted) {
 			t.Errorf("the context leaves out %q:\n%s", wanted, text)
 		}
@@ -448,6 +458,9 @@ func TestProjectContextIsThePersonsOwnWordsFromTheProjectsOtherChats(t *testing.
 		if strings.Contains(text, unwanted) {
 			t.Errorf("the context holds %q:\n%s", unwanted, text)
 		}
+	}
+	if strings.Contains(text, "This is a guess") {
+		t.Errorf("a sure filing is called a guess:\n%s", text)
 	}
 	if strings.Index(text, "the oldest message") > strings.Index(text, "blue, the newest message") {
 		t.Errorf("the context is not oldest first:\n%s", text)
@@ -474,7 +487,8 @@ func TestProjectContextIsThePersonsOwnWordsFromTheProjectsOtherChats(t *testing.
 		t.Errorf("a short context: %+v\n%s", short.Projects, short.Text)
 	}
 
-	// An unsure filing neither gives a project's context nor receives it.
+	// An unsure filing neither gives the person's messages nor receives them:
+	// the chat is told only what the project is for, and that it is a guess.
 	guess := func(sessionID string, unsure bool) {
 		t.Helper()
 		if _, err := store.RecordSessionFiling(SessionFiling{SessionID: sessionID, Evidence: SessionFilingEvidenceMessages, ProjectID: library.ID, Confidence: 0.5,
@@ -491,8 +505,9 @@ func TestProjectContextIsThePersonsOwnWordsFromTheProjectsOtherChats(t *testing.
 	if given, err := responses.ContextForSession("br_this", "principal_000001"); err != nil || strings.Contains(given.Text, "filed by a guess") {
 		t.Errorf("a guess gave context: %+v, %v", given, err)
 	}
-	if received, err := responses.ContextForSession("br_guess", "principal_000001"); err != nil || received.Text != "" {
-		t.Errorf("a guess received context: %+v, %v", received, err)
+	if received, err := responses.ContextForSession("br_guess", "principal_000001"); err != nil || strings.Contains(received.Text, "yes, deploy it") || len(received.Projects) != 0 ||
+		!strings.Contains(received.Text, "- Goal: Every book is lent within a day") || !strings.Contains(received.Text, "This is a guess from the chat's messages, at 50%") {
+		t.Errorf("what a guess received: %+v, %v; want the project's goal and the odds, and no messages", received, err)
 	}
 	guess("br_guess", false)
 	if given, err := responses.ContextForSession("br_this", "principal_000001"); err != nil || !strings.Contains(given.Text, "filed by a guess") {

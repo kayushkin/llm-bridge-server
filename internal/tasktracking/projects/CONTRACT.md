@@ -187,13 +187,17 @@ server's `projects.person_responses.summary_model_role` writes at most three
 sentences, six replies a call, shown the last 12,000 characters of each. Three
 failed calls leave a response `summary_failed`.
 
-A chat's **project context** is what the person it runs as wrote in the other
-chats filed under each project the chat is filed under (the project itself,
-not its sub-projects), oldest first, each message after what it answered,
-grouped by chat. One person's words never reach another person's chat, and a
-chat that runs as no principal gets none. An area gives none, and an `unsure`
-filing neither gives nor receives any until it is confirmed or judged again. A message over 6,000 characters is cut
-with a note saying so, and when the whole is over the server's
+A chat's **project context** has two parts for each project the chat is filed
+under. The first is what the project is for: its goal, when it is done, what
+belongs in it, the project above it with that one's goal, and its repos. The
+second is what the person the chat runs as wrote in the project's other chats
+(the project itself, not its sub-projects), oldest first, each message after
+what it answered, grouped by chat. One person's words never reach another
+person's chat, and a chat that runs as no principal gets neither part. An area
+gives neither. An `unsure` filing gives the chat the first part only, called a
+guess with its odds, and neither gives nor receives any messages until it is
+confirmed or judged again. A message over 6,000 characters is cut
+with a note saying so, and when the messages are over the server's
 `projects.context.maximum_characters`, the oldest messages are left out and the
 context says how many. llm-bridge-server adds it to the chat's system prompt at
 every start of its harness while `projects.context.enabled` is on, so a chat
