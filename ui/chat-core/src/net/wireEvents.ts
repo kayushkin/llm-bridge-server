@@ -36,6 +36,10 @@ export interface WireEventData {
   /** Who wrote a user_message (msg.Event.SenderPrincipalID), and their name then. */
   sender_principal_id?: string;
   sender_display_name?: string;
+  /** The session whose agent wrote it (msg.Event.SenderSessionID), and its name
+   *  then. The principal above is the one that session acts as, not its writer. */
+  sender_session_id?: string;
+  sender_session_display_name?: string;
   /** The tool_use_id of the Task call that spawned the subagent this event came
    *  from. Present only on a subagent's OWN frames, and the only thing that
    *  separates them from the parent's: Claude Code runs a subagent inside the

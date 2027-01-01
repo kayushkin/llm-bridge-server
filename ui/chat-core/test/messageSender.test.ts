@@ -15,11 +15,15 @@ describe('who wrote a user message', () => {
         result: { text: 'hi' },
         sender_principal_id: 'principal_000002',
         sender_display_name: 'Priya Raman',
+        sender_session_id: 'br_lead',
+        sender_session_display_name: 'Spring fair',
       },
     });
     const model = store.getState().turnsBySession.get('br_1')!;
     const user = Object.values(model.entries).find((e) => e.role === 'user')!;
     expect(user.senderPrincipalId).toBe('principal_000002');
     expect(user.senderDisplayName).toBe('Priya Raman');
+    expect(user.senderSessionId).toBe('br_lead');
+    expect(user.senderSessionDisplayName).toBe('Spring fair');
   });
 });

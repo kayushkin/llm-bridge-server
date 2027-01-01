@@ -112,7 +112,7 @@ func (handlers *Handlers) MarkSessionWrittenResponses(writer http.ResponseWriter
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&mark); err != nil {
-		writeError(writer, fmt.Errorf("%w: %v", ErrInvalid, err))
+		writeError(writer, fmt.Errorf("%w: %w", ErrInvalid, err))
 		return
 	}
 	answer, err := handlers.Store.MarkPersonResponsesSessionWritten(mark)

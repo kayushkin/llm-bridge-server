@@ -195,6 +195,14 @@
   transform: rotate(-0.4deg);
   transform-origin: top left;
 }
+/* A note another chat passed over: the same paper, a dashed edge and no pink. */
+[data-theme="zine"] .bc-turns-user.bc-turns-from-session {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--zine-ink) 5%, var(--zine-cream));
+  box-shadow: none;
+  transform: none;
+}
+[data-theme="zine"] .bc-turns-user.bc-turns-from-session .bc-turns-actor { color: color-mix(in srgb, var(--zine-ink) 65%, transparent); }
 /* The work ahead of an answer is a slip of the same paper, pencilled in rather than inked. */
 [data-theme="zine"] .bc-turns-aside {
   border: 1.5px solid color-mix(in srgb, var(--zine-ink) 28%, transparent);

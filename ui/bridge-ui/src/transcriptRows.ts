@@ -43,6 +43,9 @@ export type RenderItem =
       brief?: BridgeBrief
       /** Who wrote it, as the row's label (`userActorLabel`). */
       actor: string
+      /** The chat whose agent wrote it, when one did: the row then names that
+       *  chat with its chip and is not drawn as the reader's own words. */
+      writtenBySessionId?: string
     }
   | { kind: 'marker'; key: string; ts: string }
   /** The server put back a conversation the harness no longer had on disk, from its

@@ -815,12 +815,16 @@ interface TurnItemProps {
   resultedToolIds: ReadonlySet<string>
 }
 
-/** The label over a person's message or shared file: who wrote it, by the name the
- *  server recorded beside their principal id when it was written. "You" for the row
+/** The label over a message or shared file: who wrote it, by the name the server
+ *  recorded when it was written — the chat whose agent wrote it when one did, since
+ *  the principal beside it is then only the one that chat acts as. "You" for the row
  *  this browser just sent and the server has not confirmed (it is the viewer's own),
- *  and "User" when no sender was recorded — a script or agent sent it, or it was
- *  written before senders were recorded — rather than claiming it was the viewer. */
-export function userActorLabel(entry: Pick<Entry, 'senderDisplayName' | 'senderPrincipalId' | 'raw'>): string {
+ *  and "User" when no sender was recorded — a script sent it, or it was written
+ *  before senders were recorded — rather than claiming it was the viewer. */
+export function userActorLabel(
+  entry: Pick<Entry, 'senderDisplayName' | 'senderPrincipalId' | 'senderSessionId' | 'senderSessionDisplayName' | 'raw'>,
+): string {
+  if (entry.senderSessionId) return entry.senderSessionDisplayName || entry.senderSessionId
   if (entry.senderDisplayName) return entry.senderDisplayName
   if (entry.senderPrincipalId) return entry.senderPrincipalId
   if (isBeingSent(entry)) return 'You'
@@ -953,7 +957,7 @@ export function buildTurnItems(
         out.push({ kind: 'notice', key: id, ts: e.ts, notice })
         continue
       }
-      out.push({ kind: 'user', key: id, ts: e.ts, text: e.text, entryIds: [id], brief: parseBridgeBrief(e.text) ?? undefined, actor: userActorLabel(e) })
+      out.push({ kind: 'user', key: id, ts: e.ts, text: e.text, entryIds: [id], brief: parseBridgeBrief(e.text) ?? undefined, actor: userActorLabel(e), writtenBySessionId: e.senderSessionId })
       continue
     }
     // Assistant conversation content — everything else (tool_result, meta, non-compact
@@ -1328,11 +1332,19 @@ export const UserTurnRow = memo(function UserTurnRow({
   const arriving = useArrivingRow(latest)
   // The plain-text toggle shows a brief exactly as the agent got it.
   const brief = markdown ? item.brief : undefined
+  const fromSessionId = brief ? undefined : item.writtenBySessionId
   return (
-    <div className={`bc-turns-item bc-turns-user ${brief ? 'bc-turns-brief' : ''} ${styles.vrow}`}
+    <div className={`bc-turns-item bc-turns-user ${brief ? 'bc-turns-brief' : ''} ${fromSessionId ? 'bc-turns-from-session' : ''} ${styles.vrow}`}
       data-entry-ids={item.entryIds.join(' ')} {...rowMarks(latest, arriving)}>
       <div className="bc-turns-meta">
-        <span className="bc-turns-actor">{brief ? brief.from || 'a service' : item.actor}</span>
+        {fromSessionId ? (
+          <>
+            <span className="bc-turns-actor">From another chat</span>
+            <RefChip kind="session" refId={fromSessionId} onActivate={onActivateSessionRef} />
+          </>
+        ) : (
+          <span className="bc-turns-actor">{brief ? brief.from || 'a service' : item.actor}</span>
+        )}
         <span className="bc-turns-ts">{formatHMS(item.ts)}</span>
         <SourcesTag names={sourceNames} />
         {item.held && (

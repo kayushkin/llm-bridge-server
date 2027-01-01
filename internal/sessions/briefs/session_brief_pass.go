@@ -64,7 +64,7 @@ Fields:
   - "dropped_problem": a failure, risk or oddity the assistant noticed and did not follow up or fix.
   Do not raise: the question or choice the final message of the turn asks (the person sees that one already), anything the person's message already dealt with, rhetorical questions, "let me know if…", or progress notes. Do not raise a loose end already open under another id. text is the remark in the assistant's own words where possible; context is the one detail needed to act on it, or empty.
 
-A turn can start with an automated message rather than the person: a deploy report, a button's report, a task notification, a scheduled wakeup. Such a message is not the person asking for something new and never changes the overall goal.
+A turn can start with an automated message rather than the person: a deploy report, a button's report, a task notification, a scheduled wakeup, or a message another chat's agent wrote. Such a message is not the person asking for something new and never changes the overall goal.
 
 Write plain, short sentences. Use the names and ids the conversation uses.`
 
@@ -175,6 +175,11 @@ func (s *Service) UpdateSessionBriefAtTurnEnd(bridgeID string, state msg.Session
 		log.Printf("[session-brief] %s: ERROR read the turn: %v", bridgeID, err)
 		return
 	}
+	writtenByASession, err := s.anotherSessionWrote(bridgeID, userMessage)
+	if err != nil {
+		log.Printf("[session-brief] %s: ERROR read who wrote the turn's message: %v", bridgeID, err)
+		return
+	}
 	firstUserMessage, err := s.Harness.SessionEvents().FirstUserMessage(bridgeID)
 	if err != nil {
 		log.Printf("[session-brief] %s: ERROR read the first message: %v", bridgeID, err)
@@ -201,7 +206,7 @@ func (s *Service) UpdateSessionBriefAtTurnEnd(bridgeID string, state msg.Session
 
 	ctx, cancel := context.WithTimeout(context.Background(), classifier.CurrentTimeout())
 	defer cancel()
-	verdict, err := s.askForSessionBrief(ctx, classifier, previous.Brief, openLooseEnds, firstUserMessage, userMessage, assistantTexts)
+	verdict, err := s.askForSessionBrief(ctx, classifier, previous.Brief, openLooseEnds, firstUserMessage, userMessage, writtenByASession, assistantTexts)
 	if err != nil {
 		log.Printf("[session-brief] %s: ERROR %v", bridgeID, err)
 		return
@@ -218,14 +223,27 @@ func (s *Service) UpdateSessionBriefAtTurnEnd(bridgeID string, state msg.Session
 	log.Printf("[session-brief] %s: revision %s, %d loose ends settled, %d raised", bridgeID, update.Revision.ID, len(update.Settled), len(update.Raised))
 }
 
+// anotherSessionWrote says whether another session's agent wrote the turn's
+// message, rather than the person.
+func (s *Service) anotherSessionWrote(bridgeID, userMessage string) (bool, error) {
+	if strings.TrimSpace(userMessage) == "" {
+		return false, nil
+	}
+	newest, err := s.Harness.SessionEvents().NewestUserMessagesOfSession(bridgeID, 0, 1)
+	if err != nil || len(newest) == 0 {
+		return false, err
+	}
+	return newest[0].SenderSessionID != "" && newest[0].Text == userMessage, nil
+}
+
 // askForSessionBrief makes the one model call.
-func (s *Service) askForSessionBrief(ctx context.Context, classifier TurnClassifier, previous *msg.SessionBrief, openLooseEnds []msg.LooseEnd, firstUserMessage, userMessage string, assistantTexts []string) (*sessionBriefVerdict, error) {
+func (s *Service) askForSessionBrief(ctx context.Context, classifier TurnClassifier, previous *msg.SessionBrief, openLooseEnds []msg.LooseEnd, firstUserMessage, userMessage string, writtenByASession bool, assistantTexts []string) (*sessionBriefVerdict, error) {
 	schema, err := json.Marshal(sessionBriefOutputSchema())
 	if err != nil {
 		return nil, fmt.Errorf("marshal brief schema: %w", err)
 	}
 	raw, err := classifier.RunOneShot(ctx, msg.OneShotRequest{
-		Prompt:       sessionBriefPrompt(previous, openLooseEnds, firstUserMessage, userMessage, assistantTexts),
+		Prompt:       sessionBriefPrompt(previous, openLooseEnds, firstUserMessage, userMessage, writtenByASession, assistantTexts),
 		SystemPrompt: sessionBriefSystemPrompt,
 		ModelRole:    classifier.CurrentModelRole(),
 		Caller:       OneShotCallerSessionBrief,
@@ -250,7 +268,7 @@ func (s *Service) askForSessionBrief(ctx context.Context, classifier TurnClassif
 }
 
 // sessionBriefPrompt lays out what the model reads.
-func sessionBriefPrompt(previous *msg.SessionBrief, openLooseEnds []msg.LooseEnd, firstUserMessage, userMessage string, assistantTexts []string) string {
+func sessionBriefPrompt(previous *msg.SessionBrief, openLooseEnds []msg.LooseEnd, firstUserMessage, userMessage string, writtenByASession bool, assistantTexts []string) string {
 	var prompt strings.Builder
 	prompt.WriteString("## The brief before this turn\n\n")
 	if previous == nil {
@@ -276,7 +294,11 @@ func sessionBriefPrompt(previous *msg.SessionBrief, openLooseEnds []msg.LooseEnd
 		}
 		prompt.WriteString("\n")
 	}
-	prompt.WriteString("\n## The message that started this turn (the person's, or an automated report)\n\n")
+	writer := "the person's, or an automated report"
+	if writtenByASession {
+		writer = "another chat's agent wrote it, not the person"
+	}
+	fmt.Fprintf(&prompt, "\n## The message that started this turn (%s)\n\n", writer)
 	if strings.TrimSpace(userMessage) == "" {
 		prompt.WriteString("Nothing: the assistant started this turn by itself.\n")
 	} else {

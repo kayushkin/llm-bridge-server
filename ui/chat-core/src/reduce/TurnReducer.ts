@@ -863,6 +863,8 @@ function applyPayload(prev: Entry, ev: WireEvent): Entry {
   // senderPrincipalId / senderDisplayName).
   if (raw.sender_principal_id) next.senderPrincipalId = raw.sender_principal_id;
   if (raw.sender_display_name) next.senderDisplayName = raw.sender_display_name;
+  if (raw.sender_session_id) next.senderSessionId = raw.sender_session_id;
+  if (raw.sender_session_display_name) next.senderSessionDisplayName = raw.sender_session_display_name;
   if (raw.type) next.eventType = raw.type;
   next.raw = raw;
   return next;

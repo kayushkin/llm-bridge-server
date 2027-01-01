@@ -446,6 +446,10 @@ export interface Entry {
    *  message came from a script, an agent, or before senders were recorded. */
   senderPrincipalId?: string;
   senderDisplayName?: string;
+  /** The session whose agent wrote a user message, and its name when it was
+   *  written. Set, the words are that agent's, whatever principal it acts as. */
+  senderSessionId?: string;
+  senderSessionDisplayName?: string;
   /** The canonical `Event.Type`. Read by the terminal-state selector for the event
    *  types that carry no `kind` of their own. */
   eventType?: string;

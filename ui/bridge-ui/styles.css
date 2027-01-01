@@ -3925,6 +3925,14 @@
     color-mix(in srgb, var(--accent) 6%, var(--bc-surface-thin)));
   border-color: color-mix(in srgb, var(--accent) 30%, var(--bc-surface-thin));
 }
+/* Another chat's agent wrote it: on the reader's side, where what the chat was told stands,
+   without the color of their own words. */
+.bc-turns-user.bc-turns-from-session {
+  background: color-mix(in srgb, var(--text) 5%, var(--bc-surface-thin));
+  border-color: color-mix(in srgb, var(--text) 22%, transparent);
+  border-style: dashed;
+}
+.bc-turns-user.bc-turns-from-session .bc-turns-actor { color: var(--text-muted); }
 /* A brief is a page of a service's text, not a chat bubble: let it take the row. */
 .bc-turns-user.bc-turns-brief { width: auto; max-width: min(94%, 920px); }
 .bc-turns-error { --bc-turn-bar-width: 1px; border: var(--bc-turn-bar-width) solid color-mix(in srgb, #ef4444 30%, transparent); }
