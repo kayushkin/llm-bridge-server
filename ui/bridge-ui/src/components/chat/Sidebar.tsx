@@ -30,6 +30,7 @@ import { OrchestratorRow } from './OrchestratorRow'
 import { AwaitingReplySidebarSection } from './AwaitingReplySidebarSection'
 import { useHomeSession } from './useHomeSession'
 import { StatusDot } from './StatusDot'
+import { stillRunningText } from './backgroundTaskWords'
 import { countRunningSessions, runningSubagentsText, statusDotStateWithSubagents } from './statusWithSubagents'
 import {
   isSubagentPutAway,
@@ -2036,11 +2037,18 @@ const SessionRow = memo(function SessionRow({
   // The label keeps the parent's own state first, so hovering never hides what the
   // session row says.
   const dotState = statusDotStateWithSubagents(displayState, runningSubagentCount)
-  const subagentsWorking = dotState === displayState ? '' : runningSubagentsText(runningSubagentCount)
+  // What still works once the turn is over: the subagent sessions counted above, or the
+  // tasks the server lists on a turn that ended over them, each by its own name.
+  const stillWorking =
+    dotState !== displayState
+      ? runningSubagentsText(runningSubagentCount)
+      : displayState === 'background_tasks_running'
+        ? stillRunningText(session.status?.subagents)
+        : ''
   const dotTitle = backgroundWaiting
     ? `${displayState} (background session — not counted as needing you)`
-    : subagentsWorking
-      ? `${displayState} · ${subagentsWorking}`
+    : stillWorking
+      ? `${displayState} · ${stillWorking}`
       : displayState
 
   return (

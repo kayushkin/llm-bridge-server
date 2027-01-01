@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import {
   isRunningState,
   useChatContext,
@@ -7,10 +7,24 @@ import {
   useSessionStatus,
   type InProgressTodo,
   type SessionStatus,
-  type SessionStatusSubagent,
 } from '@kayushkin/chat-core'
 import { formatHMS } from './bridgeAdapters'
-import { statusActivitySince, statusActivityText, statusRateLimitText } from './sessionStatusWords'
+import { tooltip } from '../../tooltip'
+import {
+  backgroundTaskCountText,
+  backgroundTaskKind,
+  backgroundTaskKindText,
+  backgroundTaskName,
+  elapsedInMinutes,
+  newestBackgroundTasksFirst,
+  type BackgroundTask,
+} from './backgroundTaskWords'
+import {
+  backgroundTaskActivityText,
+  statusActivitySince,
+  statusActivityText,
+  statusRateLimitText,
+} from './sessionStatusWords'
 import { AddressedButton } from '../AddressedButton'
 import { useSessionAddress } from './useSessionAddress'
 import { useConnectionWaitIsWorthReporting } from './useConnectionWaitIsWorthReporting'
@@ -25,15 +39,15 @@ import styles from './Chat.module.css'
 //     user just clicked was refused, a Compact was just asked for. These outrank
 //     everything, because nothing below them can be trusted (or has caught up) yet.
 //  2. The session's `SessionStatus`, which llm-bridge-server decides and chat-core
-//     keeps newest-`as_of`-first. State, tool in flight, thinking or text, running
-//     subagents, since when. It rides the session row, so it is right for a session
+//     keeps newest-`as_of`-first. State, tool in flight, thinking or text, background
+//     tasks still running, since when. It rides the session row, so it is right for a session
 //     in the same commit as switching to it.
 //
 // Until 2026-09-17 tier 2 was rebuilt here from the transcript and a live activity
 // fold, and a ladder of six kinds papered over the two disagreeing. There is nothing
 // left to disagree.
 //
-// The subagents chip sits at a fixed place at the right of the slot whatever the slot
+// The background-tasks chip sits at a fixed place at the right of the slot whatever the slot
 // is saying, so it neither slides as the activity text changes width nor vanishes
 // (closing its popover) when the line briefly says "compacting" or "disconnected".
 
@@ -49,7 +63,7 @@ export interface ComposerStatus {
 }
 
 /** What the slot says. null = nothing to say (the slot disappears, its spacer may
- *  linger). `status` rides along on every kind so the subagents chip can be drawn
+ *  linger). `status` rides along on every kind so the background-tasks chip can be drawn
  *  beside any of them. */
 export type StatusSlotContent =
   | ({ status: SessionStatus | null; todo?: InProgressTodo } & (
@@ -61,8 +75,8 @@ export type StatusSlotContent =
       | { kind: 'live' }
       | { kind: 'rate_limited'; text: string }
       /** The turn is over but tasks it started still run — the server's
-       *  `background_tasks_running`, or a status that still lists subagents. The
-       *  chip is most of the content. */
+       *  `background_tasks_running`, or a status that still lists some. Names them,
+       *  newest first, with how long each has run. */
       | { kind: 'tasks' }
     ))
   | null
@@ -144,17 +158,10 @@ function formatElapsed(sinceTs: string, nowMs: number): string {
   return `${seconds}s`
 }
 
-/** What kind of worker a task row is: the agent role when reported, else an honest
- *  generic — a backgrounded shell is not an agent and must not read as one. */
-function subagentKindLabel(task: SessionStatusSubagent): string {
-  if (task.subagent_type) return task.subagent_type
-  return task.task_type === 'local_bash' ? 'background shell' : 'subagent'
-}
-
 /** One row of the popover: a task still running, or one that finished while the
  *  popover was open. */
-interface SubagentRow {
-  task: SessionStatusSubagent
+interface BackgroundTaskRow {
+  task: BackgroundTask
   /** Set when the task left the status while the popover was open (RFC3339-less:
    *  the ms clock reading it was last seen running at). */
   finishedAtMs?: number
@@ -169,11 +176,11 @@ interface SubagentRow {
  * marked done with its clock stopped, until the popover closes — the list only ever
  * grows while it is being read.
  */
-function useStableSubagentRows(
-  running: readonly SessionStatusSubagent[],
+function useStableBackgroundTaskRows(
+  running: readonly BackgroundTask[],
   open: boolean,
-): SubagentRow[] {
-  const seen = useRef(new Map<string, SubagentRow>())
+): BackgroundTaskRow[] {
+  const seen = useRef(new Map<string, BackgroundTaskRow>())
   if (!open) {
     seen.current = new Map()
     return running.map((task) => ({ task }))
@@ -191,27 +198,70 @@ function useStableSubagentRows(
   return [...seen.current.values()]
 }
 
+/** One task in the popover: its name and clock, and under them what kind of task it is
+ *  and, for an agent, what it is doing now. Every row is laid out the same whatever it
+ *  has to say, so an agent starting or ending a tool call moves nothing. */
+function BackgroundTaskDetail({
+  row: { task, finishedAtMs },
+  nowMs,
+  onOpenSession,
+}: {
+  row: BackgroundTaskRow
+  nowMs: number
+  onOpenSession: (sessionId: string) => void
+}) {
+  const ownSessionStatus = useSessionStatus(task.session_id ?? null)
+  const sessionAddress = useSessionAddress()
+  const finished = finishedAtMs !== undefined
+  const activity = finished ? 'done' : backgroundTaskActivityText(task, ownSessionStatus)
+  return (
+    <div className={`${styles.backgroundTaskRow} ${finished ? styles.backgroundTaskRowDone : ''}`}>
+      <span className={styles.backgroundTaskName}>{backgroundTaskName(task)}</span>
+      <span className={styles.backgroundTaskElapsed}>
+        {formatElapsed(task.started_at, finishedAtMs ?? nowMs)}
+      </span>
+      {task.session_id ? (
+        <AddressedButton
+          href={sessionAddress(task.session_id)}
+          className={styles.backgroundTaskOpen}
+          onPress={() => onOpenSession(task.session_id!)}
+          {...tooltip(`Open this agent's own chat, ${task.session_id}`)}
+        >
+          open ↗
+        </AddressedButton>
+      ) : (
+        <span aria-hidden />
+      )}
+      <span className={styles.backgroundTaskKind} {...tooltip(activity)}>
+        {backgroundTaskKindText(task)}
+        {activity && ` · ${activity}`}
+      </span>
+    </div>
+  )
+}
+
 /**
- * The `⑂ N agents` chip and the popover behind it: one row per subagent, with its
- * kind, description, last tool, elapsed, and a link to its own promoted session.
+ * The `⑂ 2 agents · 1 command` chip and the popover behind it: one row per background
+ * task, with its description, kind, elapsed, what an agent is doing, and a link to an
+ * agent's own promoted session.
  *
  * Mounted by the status line and by the Timeline pane — the status line lives in the
  * Turns pane alone, so hiding that pane would otherwise take the only view of a
- * session's running subagents with it.
+ * session's running tasks with it.
  *
- * Pure: it takes the subagents rather than subscribing for them.
+ * It takes the tasks rather than subscribing for them; an open popover's rows each
+ * follow their own agent's status.
  */
-export function SubagentsChip({
-  subagents,
+export function BackgroundTasksChip({
+  tasks,
   onOpenSession,
 }: {
-  subagents: readonly SessionStatusSubagent[]
+  tasks: readonly BackgroundTask[]
   onOpenSession: (sessionId: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
-  const rows = useStableSubagentRows(subagents, open)
-  const sessionAddress = useSessionAddress()
+  const rows = useStableBackgroundTaskRows(tasks, open)
 
   // The clock ticks only while the popover is OPEN: the elapsed readouts it drives
   // are inside the popover and are the only thing here that changes per second.
@@ -241,55 +291,91 @@ export function SubagentsChip({
 
   // Nothing running and nothing being read: no chip. While the popover is open the
   // chip stays even at zero, so the rows the reader is looking at are not pulled away.
-  const count = subagents.length
-  if (count === 0 && !open) return null
+  if (tasks.length === 0 && !open) return null
 
+  // The fork mark stands for agents, which branch off this chat. A command does not.
+  const hasAgents = tasks.some((task) => backgroundTaskKind(task) === 'agent')
+  const countText = backgroundTaskCountText(tasks)
   return (
-    <div ref={rootRef} className={styles.subagentsAnchor}>
+    <div ref={rootRef} className={styles.backgroundTasksAnchor}>
       <button
-        className={styles.statusAgentsChip}
+        className={`bc-background-tasks-chip ${styles.backgroundTasksChip}`}
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        title="Running subagents"
+        {...tooltip('What is still running in the background')}
       >
-        ⑂ {count} {count === 1 ? 'agent' : 'agents'}
+        {hasAgents && '⑂ '}
+        {countText.includes(' · ') ? (
+          <>
+            <span className={styles.backgroundTaskCountsByKind}>{countText}</span>
+            <span className={styles.backgroundTaskCountInAll}>{tasks.length} tasks</span>
+          </>
+        ) : (
+          countText || 'all done'
+        )}
       </button>
       {open && (
-        <div className={styles.statusPopover}>
-          {rows.map(({ task, finishedAtMs }) => (
-            <div
-              key={task.task_id}
-              className={`${styles.statusAgentRow} ${finishedAtMs !== undefined ? styles.statusAgentRowDone : ''}`}
-            >
-              <span className={styles.statusAgentKind} title={subagentKindLabel(task)}>
-                {subagentKindLabel(task)}
-              </span>
-              <span className={styles.statusAgentDescription} title={task.description}>
-                {task.description ?? ''}
-              </span>
-              <span className={styles.statusAgentTool} title={task.last_tool_name}>
-                {finishedAtMs !== undefined ? 'done' : (task.last_tool_name ?? '')}
-              </span>
-              <span className={styles.statusAgentElapsed}>
-                {formatElapsed(task.started_at, finishedAtMs ?? nowMs)}
-              </span>
-              {task.session_id ? (
-                <AddressedButton
-                  href={sessionAddress(task.session_id)}
-                  className={styles.statusOpen}
-                  onPress={() => onOpenSession(task.session_id!)}
-                  title={`Open subagent session ${task.session_id}`}
-                >
-                  open ↗
-                </AddressedButton>
-              ) : (
-                <span aria-hidden />
-              )}
-            </div>
+        <div className={`bc-background-tasks-popover ${styles.backgroundTasksPopover}`}>
+          {rows.map((row) => (
+            <BackgroundTaskDetail key={row.task.task_id} row={row} nowMs={nowMs} onOpenSession={onOpenSession} />
           ))}
         </div>
       )}
     </div>
+  )
+}
+
+/** How often the line's elapsed times are read again. They are drawn to the minute. */
+const TASK_ELAPSED_REFRESH_MS = 10_000
+
+/** One task as the line names it: its name, then how long it has run. */
+function StillRunningTask({ task, nowMs }: { task: BackgroundTask; nowMs: number }) {
+  const name = backgroundTaskName(task)
+  return (
+    <span className={styles.stillRunningTask} {...tooltip(`${backgroundTaskKindText(task)}: ${name}`)}>
+      <span className={styles.stillRunningTaskName}>{name}</span>
+      {/* Hidden from a screen reader: this is a live region, and it would read the line
+          out again every minute. The popover says it. */}
+      <span className={styles.stillRunningTaskElapsed} aria-hidden>
+        {` ${elapsedInMinutes(task.started_at, nowMs)}`}
+      </span>
+    </span>
+  )
+}
+
+/**
+ * "turn over — still running: Wait for the test build 10m · Film export 2m".
+ *
+ * The newest task has first call on the room, and its time is never cut. The older ones
+ * take what is left and run off the end of it: the chip beside this counts them all and
+ * lists them.
+ */
+function StillRunningTasks({ tasks }: { tasks: readonly BackgroundTask[] }) {
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), TASK_ELAPSED_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [])
+  const [newest, ...older] = newestBackgroundTasksFirst(tasks)
+  return (
+    <>
+      <span className={styles.stillRunningLead}>
+        turn over —<span className={styles.stillRunningLeadDetail}> still running:</span>
+      </span>
+      <span className={`bc-still-running-tasks ${styles.stillRunningTasks}`}>
+        {newest && <StillRunningTask task={newest} nowMs={nowMs} />}
+        {older.length > 0 && (
+          <span className={styles.stillRunningOlderTasks}>
+            {older.map((task) => (
+              <Fragment key={task.task_id}>
+                {' · '}
+                <StillRunningTask task={task} nowMs={nowMs} />
+              </Fragment>
+            ))}
+          </span>
+        )}
+      </span>
+    </>
   )
 }
 
@@ -307,7 +393,7 @@ interface SessionStatusLineProps {
   /** The decided content. Never null — the parent renders nothing (or the spacer)
    *  instead of this component when there is nothing to say. */
   status: NonNullable<StatusSlotContent>
-  /** Opens a subagent's promoted session — TurnList's `select`. */
+  /** Opens a background agent's promoted session — TurnList's `select`. */
   onOpenSession: (sessionId: string) => void
 }
 
@@ -360,7 +446,11 @@ export default function SessionStatusLine({ status: content, onOpenSession }: Se
         {content.kind === 'tasks' && (
           <>
             <span className={styles.statusPulse} aria-hidden />
-            <span className={styles.statusText}>turn over — background tasks still running</span>
+            {content.status?.subagents?.length ? (
+              <StillRunningTasks tasks={content.status.subagents} />
+            ) : (
+              <span className={styles.statusText}>turn over — background tasks still running</span>
+            )}
           </>
         )}
         {content.kind === 'compacting' && (
@@ -388,7 +478,7 @@ export default function SessionStatusLine({ status: content, onOpenSession }: Se
       </div>
       {/* RIGHT: fixed places. The chip is drawn beside EVERY kind, from the same spot
           in the tree, so its popover survives the slot changing what it says. */}
-      <SubagentsChip subagents={content.status?.subagents ?? NO_SUBAGENTS} onOpenSession={onOpenSession} />
+      <BackgroundTasksChip tasks={content.status?.subagents ?? NO_BACKGROUND_TASKS} onOpenSession={onOpenSession} />
       <span className={styles.statusTime}>
         {since ? `${formatHMS(since)} · ${formatElapsed(since, nowMs)}` : ''}
       </span>
@@ -396,7 +486,7 @@ export default function SessionStatusLine({ status: content, onOpenSession }: Se
   )
 }
 
-const NO_SUBAGENTS: readonly SessionStatusSubagent[] = []
+const NO_BACKGROUND_TASKS: readonly BackgroundTask[] = []
 
 /** What mood the slot is in, for a host theme to draw by (`data-mood` on the slot):
  *  - `thinking`: the model is generating, or the context is being compacted

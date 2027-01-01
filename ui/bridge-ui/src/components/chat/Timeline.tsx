@@ -5,7 +5,7 @@ import { RefChip } from './RefChip'
 import type { TurnModel, TimelineItem } from '@kayushkin/chat-core'
 import { formatHMS } from './bridgeAdapters'
 import { useSelectSession } from './useSelectSession'
-import { SubagentsChip } from './SessionStatusLine'
+import { BackgroundTasksChip } from './SessionStatusLine'
 import styles from './Chat.module.css'
 import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 
@@ -192,7 +192,7 @@ export default function Timeline({ sessionId, style }: TimelineProps) {
         ) : null}
         {rows}
       </VList>
-      {/* The running-subagents chip, a SIBLING of the scroller and never a child of
+      {/* The background-tasks chip, a SIBLING of the scroller and never a child of
           it. A VList child would be virtualized away when scrolled out of range, and
           would shift the index the sticky-bottom scroll reads — the rule `TurnList`
           already records for its compacting strip and status slot.
@@ -200,7 +200,7 @@ export default function Timeline({ sessionId, style }: TimelineProps) {
           Below the list rather than above it because the popover opens upward
           (`bottom: calc(100% + 6px)`), so anchored at the top it would open off the
           pane. This also puts it where the Turns pane keeps the same chip. */}
-      <TimelineSubagents sessionId={sessionId} onOpenSession={onActivateSubagentSession} />
+      <TimelineBackgroundTasks sessionId={sessionId} onOpenSession={onActivateSubagentSession} />
     </div>
   )
 }
@@ -215,7 +215,7 @@ export default function Timeline({ sessionId, style }: TimelineProps) {
  * the `selectRef` dance above exists to prevent. As a leaf, the poll re-renders
  * one chip and nothing else.
  */
-function TimelineSubagents({
+function TimelineBackgroundTasks({
   sessionId,
   onOpenSession,
 }: {
@@ -223,7 +223,7 @@ function TimelineSubagents({
   onOpenSession: (sessionId: string) => void
 }) {
   const status = useSessionStatus(sessionId)
-  return <SubagentsChip subagents={status?.subagents ?? []} onOpenSession={onOpenSession} />
+  return <BackgroundTasksChip tasks={status?.subagents ?? []} onOpenSession={onOpenSession} />
 }
 
 interface TimelineItemRowProps {

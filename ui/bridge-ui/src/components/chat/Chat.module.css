@@ -1414,7 +1414,7 @@
   color: var(--text-muted);
 }
 .statusSlot {
-  position: relative; /* anchors the subagents popover */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1488,10 +1488,11 @@
   opacity: 0.6;
 }
 /* The slot is three columns: what it is saying (takes the slack, and is the only
-   part that shrinks), then the subagents chip and the clock at FIXED places. Before
+   part that shrinks), then the background-tasks chip and the clock at FIXED places. Before
    this the chip sat straight after the activity text and slid left and right every
    time a tool call changed the text's width. */
 .statusMain {
+  container: status-main / inline-size;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1520,11 +1521,68 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
 }
-/* Inline "⑂ N agents" chip; the per-subagent rows live in its popover so the slot
-   never grows a row per agent. */
-.statusAgentsChip {
+/* On a phone the kept-empty clock costs a third of the line, which the names of what
+   still runs need more. */
+@media (max-width: 640px) {
+  .statusTime:empty { display: none; }
+}
+
+/* "turn over — still running: <newest> 10m · <older> 2m · …". The newest takes the room
+   it needs, up to all of it, and only its name is cut, never its time. The older ones are
+   one run of text in what is left, cut where it ends. */
+.stillRunningLead {
   flex: none;
-  min-width: 11ch; /* `⑂ 12 agents` — the count changing must not resize it */
+}
+.stillRunningTasks {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.stillRunningTasks > .stillRunningTask {
+  display: flex;
+  flex: none;
+  max-width: 100%;
+}
+.stillRunningOlderTasks {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.stillRunningTaskName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.stillRunningTaskElapsed {
+  flex: none;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+/* Measured on the room this text has, not on the window: a Turns pane beside an open
+   Timeline is as narrow as a phone. The names outlast the words that introduce them,
+   which stay for a screen reader. */
+@container status-main (max-width: 420px) {
+  .stillRunningLeadDetail { display: none; }
+}
+@container status-main (max-width: 300px) {
+  .stillRunningLead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* The "⑂ 2 agents · 1 command" chip; the rows live in its popover so the slot never
+   grows a row per task. */
+.backgroundTasksChip {
+  flex: none;
+  min-width: 11ch; /* `12 commands` — the count changing must not resize it */
   text-align: center;
   font-variant-numeric: tabular-nums;
   padding: 0 7px;
@@ -1535,27 +1593,34 @@
   font-family: inherit;
   font-size: inherit;
   line-height: 1.6;
+  white-space: nowrap;
   cursor: pointer;
 }
-.statusAgentsChip:hover,
-.statusAgentsChip[aria-expanded='true'] {
+/* Two kinds at once are counted apart where there is room, and together on a phone. */
+.backgroundTaskCountInAll { display: none; }
+@media (max-width: 640px) {
+  .backgroundTaskCountsByKind { display: none; }
+  .backgroundTaskCountInAll { display: inline; }
+}
+.backgroundTasksChip:hover,
+.backgroundTasksChip[aria-expanded='true'] {
   border-color: var(--accent);
 }
-/* Above the slot, overlaying the transcript — expanding must not shift layout,
-   which is the reason this is a popover and not more rows. z-index clears the
-   turns items (virtua wrappers make stacking contexts) but stays under the
-   body-portaled ref-chip panel (300). */
 /* The chip's own positioning context. The popover used to anchor to the whole
    status slot, which only worked because the slot was the one place the chip
    appeared; the Timeline pane mounts it too, so it anchors to its trigger now.
    Visible effect in the Turns pane: the popover right-aligns to the chip rather
    than sitting 10px from the slot's right edge. */
-.subagentsAnchor {
+.backgroundTasksAnchor {
   position: relative;
   display: inline-flex;
 }
 
-.statusPopover {
+/* Above the slot, overlaying the transcript — expanding must not shift layout,
+   which is the reason this is a popover and not more rows. z-index clears the
+   turns items (virtua wrappers make stacking contexts) but stays under the
+   body-portaled ref-chip panel (300). */
+.backgroundTasksPopover {
   position: absolute;
   bottom: calc(100% + 6px);
   right: 0;
@@ -1572,40 +1637,46 @@
   border-radius: var(--bc-radius-xs, 8px);
   box-shadow: 0 6px 20px rgb(0 0 0 / 35%);
 }
-/* A grid with fixed tracks, so every row's columns line up and none of them moves
-   when another row's text changes: kind | description | last tool | elapsed | open. */
-.statusAgentRow {
+/* Two lines a task: its name and clock, then its kind and what it is doing. The
+   columns are the same on every row, so the clocks and the links line up, and the name
+   has the width on a phone, where five columns left it none. */
+.backgroundTaskRow {
   display: grid;
-  grid-template-columns: 14ch minmax(0, 1fr) 16ch 8ch 7ch;
+  grid-template-columns: minmax(0, 1fr) 8ch 9ch;
   align-items: baseline;
   column-gap: 8px;
-  white-space: nowrap;
 }
-.statusAgentRow > * {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.backgroundTaskRow + .backgroundTaskRow {
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
 }
 /* Finished while the popover was open: kept in place, dimmed, its clock stopped. */
-.statusAgentRowDone {
+.backgroundTaskRowDone {
   opacity: 0.5;
 }
-.statusAgentKind {
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.statusAgentDescription {
+/* Wraps, to three lines: a command sent as its own description can be a whole script. */
+.backgroundTaskName {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: var(--text);
 }
-.statusAgentTool {
-  color: var(--text-dim);
-}
-.statusAgentElapsed {
+.backgroundTaskElapsed {
   text-align: right;
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
 }
-.statusOpen {
+.backgroundTaskKind {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.backgroundTaskOpen {
   padding: 0 5px;
   border: 1px solid var(--border);
   border-radius: var(--bc-radius-xs, 8px);
@@ -1616,7 +1687,7 @@
   line-height: 1.5;
   cursor: pointer;
 }
-.statusOpen:hover {
+.backgroundTaskOpen:hover {
   border-color: var(--accent);
 }
 
