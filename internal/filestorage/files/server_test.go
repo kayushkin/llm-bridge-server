@@ -112,6 +112,44 @@ func TestAnUploadComesBackByteForByteAsADownload(t *testing.T) {
 	}
 }
 
+// A picture a page shows is kept by the browser and asked about every time, so
+// whoever serves it still decides each time who may see it, and a chat full of
+// screenshots does not download them on every load. A download is kept nowhere.
+func TestAShownPictureIsKeptAndAskedAboutEachTime(t *testing.T) {
+	f := newFixture(t, nil)
+	body := []byte("\x89PNG\r\n\x1a\n and the rest of a picture")
+	picture := f.upload(t, "screen.png", "image/png", body)
+	content := "/files/" + picture.ID + "/content"
+
+	if got := f.do(t, "GET", content, "", nil).Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Errorf("a download's Cache-Control = %q, want private, no-store", got)
+	}
+	shown := f.do(t, "GET", content+"?inline=true", "", nil)
+	if got := shown.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Errorf("a shown picture's Cache-Control = %q, want private, no-cache", got)
+	}
+
+	ask := func(etag string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("GET", content+"?inline=true", nil)
+		request.Header.Set("If-None-Match", etag)
+		recorder := httptest.NewRecorder()
+		f.handler.ServeHTTP(recorder, request)
+		return recorder
+	}
+	if held := ask(shown.Header().Get("ETag")); held.Code != http.StatusNotModified || held.Body.Len() != 0 || held.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Errorf("the same bytes: %d, %d bytes, %q, want 304, none and the same Cache-Control", held.Code, held.Body.Len(), held.Header().Get("Cache-Control"))
+	}
+	if other := ask(`"another hash"`); other.Code != http.StatusOK || !bytes.Equal(other.Body.Bytes(), body) {
+		t.Errorf("other bytes: %d, %d bytes, want the picture", other.Code, other.Body.Len())
+	}
+	if w := f.do(t, "DELETE", "/files/"+picture.ID, "", nil); w.Code >= 300 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if gone := ask(shown.Header().Get("ETag")); gone.Code != http.StatusNotFound {
+		t.Errorf("a deleted picture the browser still holds: %d, want 404", gone.Code)
+	}
+}
+
 // An uploaded page shown from the dashboard's origin would run with the
 // dashboard's cookies. So a file is a download unless its declared type is on
 // the inline list, the browser is always told not to sniff, and a type a

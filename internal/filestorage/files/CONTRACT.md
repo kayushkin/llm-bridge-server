@@ -49,12 +49,17 @@ The same bytes uploaded twice are two files and one blob.
 ## Downloading
 
 Every answer carries `X-Content-Type-Options: nosniff`,
-`Content-Security-Policy: sandbox; default-src 'none'`,
-`Cache-Control: private, no-store` and the hash as `ETag`.
+`Content-Security-Policy: sandbox; default-src 'none'` and the hash as `ETag`.
 
 A file is served as `application/octet-stream` with
 `Content-Disposition: attachment` **unless** the caller asks `?inline=true` and
 the file's declared type is in `inline_content_types`; then it is served as
-that type, `inline`. A type a browser runs — `text/html`, `image/svg+xml`, XML,
-JavaScript — cannot be put on that list: `PUT /settings/inline_content_types`
-refuses it with **400**.
+that type, `inline`. A download is `Cache-Control: private, no-store`. A file
+served `inline` is `private, no-cache`: the browser keeps its bytes and asks
+every time it shows them, so who may see the file is checked every time, and an
+`If-None-Match` that still names the bytes is answered **304** without them.
+Whoever relays this answer passes the reader's `Range` and conditional headers
+on (`files.ContentRequest`), or every showing downloads the file again.
+
+A type a browser runs — `text/html`, `image/svg+xml`, XML, JavaScript — cannot be
+put on that list: `PUT /settings/inline_content_types` refuses it with **400**.

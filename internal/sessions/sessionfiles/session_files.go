@@ -294,19 +294,11 @@ func (s *Service) HandleSessionFileContent(w http.ResponseWriter, r *http.Reques
 		httpjson.WriteJSONError(w, http.StatusInternalServerError, "read_session_file", err.Error())
 		return
 	}
-	// file-store sees the client's Range and nothing else of its request, as
-	// when it answered over HTTP: no other header the client sent changes
-	// its answer.
-	served := r.Clone(r.Context())
-	served.Header = http.Header{}
-	if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
-		served.Header.Set("Range", rangeHeader)
-	}
 	inline := "false"
 	if r.URL.Query().Get("inline") == "true" {
 		inline = "true"
 	}
-	s.FileStore().ServeContentOf(w, served, file.FileID, inline)
+	s.FileStore().ServeContentOf(w, files.ContentRequest(r), file.FileID, inline)
 }
 
 // sessionFilesDirectoryOf is where one session's files are linked. A session

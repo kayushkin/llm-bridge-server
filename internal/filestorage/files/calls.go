@@ -97,6 +97,23 @@ func (s *Server) Accept(content io.Reader, declaredLength int64, contentType str
 	return stored, nil
 }
 
+// ContentRequest is a GET for a file's bytes that carries only the reader's
+// Range and conditional headers, for a route that relays the answer
+// (ServeContentOf, ServeLiveFile) after its own check of who may read the file.
+// Nothing else the reader sent changes the answer.
+func ContentRequest(reader *http.Request) *http.Request {
+	request, err := http.NewRequestWithContext(reader.Context(), http.MethodGet, "/", nil)
+	if err != nil {
+		panic(fmt.Sprintf("a GET of / always builds: %v", err))
+	}
+	for _, name := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
+		if value := reader.Header.Get(name); value != "" {
+			request.Header.Set(name, value)
+		}
+	}
+	return request
+}
+
 // ServeContentOf answers r with a live file's bytes, as
 // GET /files/{id}/content?inline=<inline> does: 404 for a file this store
 // does not hold or has deleted, 400 for an inline that is not true or false,
@@ -147,14 +164,20 @@ func (s *Server) ServeLiveFile(w http.ResponseWriter, r *http.Request, file *Fil
 	header := w.Header()
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	header.Set("Cache-Control", "private, no-store")
+	// A download is kept nowhere. What a page shows, the browser may keep, and
+	// must ask about each time it shows it (no-cache): the request goes through
+	// the caller's own check of who may see the file, and is answered 304 with
+	// no bytes while the ETag still names them.
+	caching := "private, no-store"
 	header.Set("ETag", `"`+file.SHA256+`"`)
 	disposition := "attachment"
 	header.Set("Content-Type", "application/octet-stream")
 	if served {
+		caching = "private, no-cache"
 		disposition = "inline"
 		header.Set("Content-Type", file.ContentType)
 	}
+	header.Set("Cache-Control", caching)
 	header.Set("Content-Disposition", disposition+"; filename*=UTF-8''"+url.PathEscape(file.Filename))
 	http.ServeContent(w, r, "", time.Unix(file.CreatedAt, 0), blob)
 }

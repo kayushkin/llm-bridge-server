@@ -10,7 +10,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,22 +34,6 @@ func (s *Server) fileStoreModuleForCalls() (*files.Server, error) {
 	return files, nil
 }
 
-// requestForFileStore is a GET carrying only the reader's Range and
-// conditional headers, so nothing else the reader sent changes file-store's
-// answer.
-func requestForFileStore(ctx context.Context, reader *http.Request) *http.Request {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
-	if err != nil {
-		panic(fmt.Sprintf("a GET of / always builds: %v", err))
-	}
-	for _, name := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
-		if value := reader.Header.Get(name); value != "" {
-			request.Header.Set(name, value)
-		}
-	}
-	return request
-}
-
 // serveFileStoreContent serves a live file onto w, or answers ErrNotFound
 // (as notFound) with nothing written.
 func (s *Server) serveFileStoreContent(w http.ResponseWriter, reader *http.Request, fileID string, inline bool, notFound error) error {
@@ -69,7 +52,7 @@ func (s *Server) serveFileStoreContent(w http.ResponseWriter, reader *http.Reque
 	if inline {
 		inlineQuery = "true"
 	}
-	fileServer.ServeLiveFile(w, requestForFileStore(reader.Context(), reader), file, inlineQuery)
+	fileServer.ServeLiveFile(w, files.ContentRequest(reader), file, inlineQuery)
 	return nil
 }
 

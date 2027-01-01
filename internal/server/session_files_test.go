@@ -64,7 +64,7 @@ func (fake *fakeFileStore) LinkContent(file *files.File, destination string) err
 	return os.WriteFile(destination, fake.uploads[file.ID], 0o400)
 }
 
-func (fake *fakeFileStore) ServeContentOf(w http.ResponseWriter, _ *http.Request, id, inline string) {
+func (fake *fakeFileStore) ServeContentOf(w http.ResponseWriter, r *http.Request, id, inline string) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	body, held := fake.uploads[id]
@@ -80,7 +80,8 @@ func (fake *fakeFileStore) ServeContentOf(w http.ResponseWriter, _ *http.Request
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", "attachment")
 	}
-	w.Write(body)
+	w.Header().Set("ETag", `"`+id+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }
 
 func testServerWithFileStore(t *testing.T) (*Server, *store.Store, *fakeFileStore, string) {
@@ -165,12 +166,30 @@ func TestTheUserSharesAFileIntoASession(t *testing.T) {
 		t.Errorf("content lost file-store's safety headers: %v", recorder.Header())
 	}
 
+	// A browser that holds the bytes asks whether they still stand, and is
+	// told so without getting them again. It is refused like any other reader
+	// where the file is not reachable.
+	etag := recorder.Header().Get("ETag")
+	revalidate := func(sessionID string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "/sessions/"+sessionID+"/files/"+shared.FileID+"/content?inline=true", nil)
+		request.Header.Set("If-None-Match", etag)
+		recorder := httptest.NewRecorder()
+		asInternalService(srv).ServeHTTP(recorder, request)
+		return recorder
+	}
+	if held := revalidate("br_files"); held.Code != http.StatusNotModified || held.Body.Len() != 0 {
+		t.Errorf("held bytes asked about again: %d and %d bytes, want 304 and none", held.Code, held.Body.Len())
+	}
+
 	// A file is reached only through the session it was shared into.
 	newSessionForSignals(t, st, "br_other", msg.SessionTypeInteractive)
 	recorder = httptest.NewRecorder()
 	asInternalService(srv).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/sessions/br_other/files/"+shared.FileID+"/content", nil))
 	if recorder.Code != http.StatusNotFound {
 		t.Errorf("another session's file: %d, want 404", recorder.Code)
+	}
+	if held := revalidate("br_other"); held.Code != http.StatusNotFound {
+		t.Errorf("another session's file asked about with its ETag: %d, want 404", held.Code)
 	}
 }
 
