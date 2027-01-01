@@ -938,7 +938,7 @@ func (s *Service) HandleSendMessage(w http.ResponseWriter, r *http.Request) {
 		s.writeAdministratorLineIntoAccountChat(r, sess, req).Write(w)
 		return
 	}
-	s.sendMessageToSession(r.Context(), r.PathValue("id"), req, messagesender.SenderPrincipalIDOfRequest(r)).Write(w)
+	s.sendMessageToSession(r.Context(), r.PathValue("id"), req, messagesender.SenderIDsOfRequest(r)).Write(w)
 }
 
 // writeAdministratorLineIntoAccountChat is what POST /sessions/{id}/send does
@@ -987,23 +987,23 @@ func (s *Service) writeAdministratorLineIntoAccountChat(r *http.Request, chat *s
 // A restart, a fork or an ordinary /send cannot replay its actions.
 type accountAgentContextKey struct{}
 
-func (s *Service) SendAccountAgentMessage(ctx context.Context, id string, req msg.SendMessageRequest, sender string) sessionanswer.Answer {
+func (s *Service) SendAccountAgentMessage(ctx context.Context, id string, req msg.SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer {
 	ctx = context.WithValue(ctx, accountAgentContextKey{}, id)
 	return s.SendMessageFromThisServer(ctx, id, req, sender)
 }
 
-// sendMessageToSession sends a message into a session as senderPrincipalID
-// (empty for none): every check and step of POST /sessions/{id}/send, which
+// sendMessageToSession sends a message into a session as sender (the zero
+// value for this server itself): every check and step of POST /sessions/{id}/send, which
 // calls it, and the answer that route writes. A sender inside this server
 // calls it directly, so its message is checked and sent exactly as a
 // person's is; such a caller goes through SendMessageFromThisServer, which
 // also does what the route's wrapper does.
-func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
+func (s *Service) sendMessageToSession(ctx context.Context, bridgeID string, req SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer {
 	defer s.lockDelivery(bridgeID)()
-	return s.sendUnderDeliveryLock(ctx, bridgeID, req, senderPrincipalID)
+	return s.sendUnderDeliveryLock(ctx, bridgeID, req, sender)
 }
 
-func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
+func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, req SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer {
 	sess, err := s.Store.GetSession(bridgeID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sessionanswer.PlainText(http.StatusNotFound, "session not found")
@@ -1050,7 +1050,7 @@ func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, re
 
 	// While the server drains before a restart, a new turn waits: the
 	// message is kept and sent once the drain ends (restart_drain.go).
-	if heldMessageID, held, err := s.HoldMessageIfRestartDraining(bridgeID, req, senderPrincipalID, "send"); err != nil {
+	if heldMessageID, held, err := s.HoldMessageIfRestartDraining(bridgeID, req, sender, "send"); err != nil {
 		return sessionanswer.JSONError(http.StatusInternalServerError, "hold_failed", err.Error())
 	} else if held {
 		return sessionanswer.JSON(http.StatusAccepted, msg.SendMessageResponse{Status: msg.SendStatusHeld, HeldMessageID: heldMessageID})
@@ -1060,7 +1060,7 @@ func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, re
 		// A chat's first message files it under a project while it is
 		// placed, so the project's context is in the prompt its harness
 		// first starts with.
-		waitForFirstMessageFiling := s.startFirstMessageFiling(ctx, sess, req)
+		waitForFirstMessageFiling := s.startFirstMessageFiling(ctx, sess, req, sender)
 		// A session created with place_by_first_message moves to the
 		// machine this message needs before its harness first starts.
 		placed, err := s.placeByFirstMessage(ctx, sess, req)
@@ -1081,10 +1081,10 @@ func (s *Service) sendUnderDeliveryLock(ctx context.Context, bridgeID string, re
 		}
 	}
 
-	return s.recordAndForwardMessage(ctx, sess, req, senderPrincipalID)
+	return s.recordAndForwardMessage(ctx, sess, req, sender)
 }
 
-func (s *Service) recordAndForwardMessage(ctx context.Context, sess *store.Session, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
+func (s *Service) recordAndForwardMessage(ctx context.Context, sess *store.Session, req SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer {
 	bridgeID := sess.SessionID
 	userEvent := msg.Event{
 		Type:            msg.EventUserMessage,
@@ -1093,11 +1093,11 @@ func (s *Service) recordAndForwardMessage(ctx context.Context, sess *store.Sessi
 		Timestamp:       time.Now(),
 		Result:          &msg.ResultEvent{Text: req.Message, Blocks: req.Blocks},
 	}
-	sender, err := s.MessageSenders.Of(ctx, senderPrincipalID)
+	named, err := s.MessageSenders.Of(ctx, sender)
 	if err != nil {
 		return sessionanswer.JSONError(http.StatusBadGateway, "principal_store_unavailable", err.Error())
 	}
-	sender.Stamp(&userEvent)
+	named.Stamp(&userEvent)
 	// Persist before forwarding to the harness. If either store can't take
 	// the user_message, refuse the send — otherwise the assistant runs against
 	// a prompt that's missing from the durable log (log-store is what the
@@ -1149,12 +1149,12 @@ func (s *Service) recordAndForwardMessage(ctx context.Context, sess *store.Sessi
 // senders were let through request authorization when they started (the
 // person who pressed the button, the link's owner) or are the server's own,
 // so no route rule is skipped.
-func (s *Service) SendMessageFromThisServer(ctx context.Context, sessionID string, req SendMessageRequest, senderPrincipalID string) sessionanswer.Answer {
+func (s *Service) SendMessageFromThisServer(ctx context.Context, sessionID string, req SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer {
 	if s.KeepAwake() != nil {
 		// Taking a block can wait on a child starting; the send must not.
 		go s.KeepAwake().Touch()
 	}
-	return s.sendMessageToSession(ctx, sessionID, req, senderPrincipalID)
+	return s.sendMessageToSession(ctx, sessionID, req, sender)
 }
 
 // writeRefusalIfOverBudget refuses the request when the session has spent its

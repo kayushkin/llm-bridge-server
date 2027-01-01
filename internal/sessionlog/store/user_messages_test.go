@@ -45,6 +45,10 @@ func TestNewestUserMessagesOfSessionLeavesOutCopies(t *testing.T) {
 	if got := texts(0, 2); !slices.Equal(got, []string{"continue", ""}) {
 		t.Fatalf("the newest two: %q", got)
 	}
+	addEvent(t, s, "br_3", "user_message", body{"result": body{"text": "from another chat"}, "sender_session_id": "br_1"})
+	if fromASession, err := s.NewestUserMessagesOfSession("br_3", 0, 1); err != nil || len(fromASession) != 1 || fromASession[0].SenderSessionID != "br_1" {
+		t.Fatalf("a message another session wrote: %+v %v", fromASession, err)
+	}
 	messages, err := s.NewestUserMessagesOfSession("br_1", 0, 1)
 	if err != nil || len(messages) != 1 || len(messages[0].Blocks) != 1 || messages[0].Blocks[0].Text == nil || messages[0].Blocks[0].Text.Text != "with a picture" {
 		t.Fatalf("a message of blocks: %+v %v", messages, err)

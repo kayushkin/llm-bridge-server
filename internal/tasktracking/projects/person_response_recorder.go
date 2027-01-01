@@ -26,7 +26,11 @@ import (
 //     account chats, the orchestrator's home chat and delegates are not.
 //   - A harness's echo of a message the bridge recorded is left out; the
 //     bridge's own copy is kept.
-//   - A message the server stamped with a sender is that person's.
+//   - A message a session's agent wrote, which the server stamped with that
+//     session, is nobody's own words, though it names the principal the
+//     session acts as. Messages from before 2027-01-01 carry no such stamp;
+//     the ones found since are marked (person_response_session_written.go).
+//   - Any other message the server stamped with a sender is that person's.
 //   - A message with no sender is a program's when its text shows it (a tag
 //     the server writes, a chat link's delivery, a goal run); otherwise it is
 //     the session's principal's from before the server stamped senders, or
@@ -47,8 +51,8 @@ var programWrittenMessageOpenings = []*regexp.Regexp{
 	regexp.MustCompile(`^(Autonomous sweep\.|This session was started from a |This session is being continued from a previous conversation|Chat link chat_link_|Goal run goal_run_|This is a goal run \(goal_run_|The operator pressed (this|the) button)`),
 }
 
-// looksWrittenByAProgram says a message's text opens the way a program's does.
-func looksWrittenByAProgram(text string) bool {
+// LooksWrittenByAProgram says a message's text opens the way a program's does.
+func LooksWrittenByAProgram(text string) bool {
 	for _, opening := range programWrittenMessageOpenings {
 		if opening.MatchString(text) {
 			return true
@@ -79,9 +83,11 @@ func judgePersonMessage(message BridgeUserMessage, session BridgeSession, firstS
 		return personMessageJudgement{Skipped: "a harness's echo of a message"}
 	case strings.TrimSpace(message.Text) == "":
 		return personMessageJudgement{Skipped: "empty"}
+	case message.SenderSessionID != "":
+		return personMessageJudgement{Skipped: "written by another session"}
 	case message.SenderPrincipalID != "":
 		return personMessageJudgement{SenderPrincipalID: message.SenderPrincipalID, SenderBasis: PersonResponseSenderRecorded}
-	case looksWrittenByAProgram(message.Text):
+	case LooksWrittenByAProgram(message.Text):
 		return personMessageJudgement{Skipped: "written by a program"}
 	case firstSenderStampedEventID > 0 && message.EventID > firstSenderStampedEventID && !msg.PurposePersonsWordsArriveUnstamped(session.Purpose):
 		return personMessageJudgement{Skipped: "no sender, after the server began stamping senders"}

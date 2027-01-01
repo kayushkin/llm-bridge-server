@@ -78,6 +78,9 @@ func TestASendToSessionButtonSendsTheTypedReplyToTheOtherSession(t *testing.T) {
 				if event.Result == nil || event.Result.Text != "The operator says: skip it for now" {
 					t.Fatalf("the target was sent %+v", event.Result)
 				}
+				if event.SenderSessionID != "br_manager" || event.SenderSessionDisplayName != "Claxon" {
+					t.Errorf("the message names %q / %q as its session, want the one that offered the button, br_manager / Claxon", event.SenderSessionID, event.SenderSessionDisplayName)
+				}
 				return
 			}
 		case <-deadline:

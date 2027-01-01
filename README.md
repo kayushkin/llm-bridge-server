@@ -844,6 +844,7 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/projects/links` | Which projects own a record, by `entity_type` and `entity_ref` | operator |
 | `GET` | `/projects/person-responses` | The messages people wrote in their own chats, newest first, each with a summary of the reply it answered, the count of each summary kind and where the recorder has read the session log to; `session_id`, `project_id`, `sender_principal_id`, `summary_kind`, `before_event_id`, `limit` | operator |
 | `POST` | `/projects/person-responses/run` | One recording pass over the session log and one summary pass, from `read_again_from_event_id` when given; 502 with the report when a summary call failed, 409 while a pass runs | operator |
+| `POST` | `/projects/person-responses/session-written` | Mark recorded responses another session's agent wrote, with the reason, or take a mark back; a marked one is kept and no reader takes it for the person's | operator |
 | `GET` | `/projects/projects` | Projects by name; `q`, `kind`, `parent_id`, `include_archived` | operator |
 | `POST` | `/projects/projects` | Make a project; `name` required | operator |
 | `GET` | `/projects/projects/{id}` | One project | operator |

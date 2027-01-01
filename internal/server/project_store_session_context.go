@@ -26,8 +26,8 @@ type projectStoreSessionContext struct {
 	handlers *projects.Handlers
 }
 
-func (projectStore projectStoreSessionContext) FileSessionFromFirstMessage(ctx context.Context, sessionID, firstMessage string) (string, error) {
-	outcome, err := projectStore.handlers.SessionFiler.FileSessionFromFirstMessage(ctx, sessionID, firstMessage)
+func (projectStore projectStoreSessionContext) FileSessionFromFirstMessage(ctx context.Context, sessionID, firstMessage string, writtenByAnotherSession bool) (string, error) {
+	outcome, err := projectStore.handlers.SessionFiler.FileSessionFromFirstMessage(ctx, sessionID, firstMessage, writtenByAnotherSession)
 	if err != nil {
 		return "", err
 	}

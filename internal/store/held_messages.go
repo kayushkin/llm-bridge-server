@@ -34,6 +34,8 @@ type HeldMessage struct {
 	// SenderPrincipalID is who wrote it, so the replay records them as its
 	// sender. Empty when the caller acted as no principal.
 	SenderPrincipalID string
+	// SenderSessionID is the session whose agent wrote it, "" when none did.
+	SenderSessionID string
 	// Source names the path that would have sent it: "send" for
 	// POST /sessions/{id}/send, "signal_answer" for an answered question.
 	Source string
@@ -47,8 +49,9 @@ func (s *Store) HoldMessage(held HeldMessage) error {
 	if err != nil {
 		return fmt.Errorf("encode held message %s: %w", held.HeldMessageID, err)
 	}
-	_, err = s.db.Exec(`INSERT INTO held_messages (held_message_id, session_id, request_json, sender_principal_id, source, held_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		held.HeldMessageID, held.SessionID, string(request), held.SenderPrincipalID, held.Source, held.HeldAt.UTC())
+	_, err = s.db.Exec(`INSERT INTO held_messages (held_message_id, session_id, request_json, sender_principal_id, sender_session_id, source, held_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		held.HeldMessageID, held.SessionID, string(request), held.SenderPrincipalID, held.SenderSessionID, held.Source, held.HeldAt.UTC())
 	if err != nil {
 		return fmt.Errorf("hold message %s: %w", held.HeldMessageID, err)
 	}
@@ -58,7 +61,7 @@ func (s *Store) HoldMessage(held HeldMessage) error {
 // UnclaimedHeldMessages lists the held messages no delivery has claimed yet,
 // oldest first, which is the order they were sent in.
 func (s *Store) UnclaimedHeldMessages() ([]HeldMessage, error) {
-	rows, err := s.db.Query(`SELECT held_message_id, session_id, request_json, sender_principal_id, source, held_at FROM held_messages
+	rows, err := s.db.Query(`SELECT held_message_id, session_id, request_json, sender_principal_id, sender_session_id, source, held_at FROM held_messages
 		WHERE delivery_claimed_at IS NULL ORDER BY held_message_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list unclaimed held messages: %w", err)
@@ -68,7 +71,7 @@ func (s *Store) UnclaimedHeldMessages() ([]HeldMessage, error) {
 	for rows.Next() {
 		var message HeldMessage
 		var request string
-		if err := rows.Scan(&message.HeldMessageID, &message.SessionID, &request, &message.SenderPrincipalID, &message.Source, &message.HeldAt); err != nil {
+		if err := rows.Scan(&message.HeldMessageID, &message.SessionID, &request, &message.SenderPrincipalID, &message.SenderSessionID, &message.Source, &message.HeldAt); err != nil {
 			return nil, fmt.Errorf("read held message: %w", err)
 		}
 		if err := json.Unmarshal([]byte(request), &message.Request); err != nil {

@@ -9,6 +9,8 @@ import (
 type QueuedMessage struct {
 	Message           string `json:"message"`
 	SenderPrincipalID string `json:"sender_principal_id"`
+	// SenderSessionID is the session whose agent wrote it, "" when a person did.
+	SenderSessionID string `json:"sender_session_id,omitempty"`
 }
 
 // A position identifies a message only within one revision. Changing the

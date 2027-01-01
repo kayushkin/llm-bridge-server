@@ -85,6 +85,7 @@ func RegisterHandlers(mux *http.ServeMux, handlers *Handlers) {
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/dismiss", handlers.DismissSessionFiling)
 	mux.HandleFunc("GET /person-responses", handlers.ListPersonResponses)
 	mux.HandleFunc("POST /person-responses/run", handlers.RunPersonResponses)
+	mux.HandleFunc("POST /person-responses/session-written", handlers.MarkSessionWrittenResponses)
 	mux.HandleFunc("GET /sessions/{session_id}/context", handlers.SessionProjectContext)
 }
 

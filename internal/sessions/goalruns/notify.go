@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/ids"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/signals"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -72,7 +73,7 @@ func (s *Service) tellPerson(run msg.GoalRun, severity msg.SignalSeverity, title
 // send puts a message into the run's session as this server.
 func (s *Service) send(run msg.GoalRun, message, clientRequestID string) error {
 	answer := s.Sessions.SendMessageFromThisServer(context.Background(), run.SessionID,
-		msg.SendMessageRequest{Message: message, ClientRequestID: clientRequestID}, "")
+		msg.SendMessageRequest{Message: message, ClientRequestID: clientRequestID}, messagesender.SenderIDs{})
 	if !answer.Sent() {
 		return fmt.Errorf("the send answered %d: %s", answer.Status, strings.TrimSpace(string(answer.Body)))
 	}

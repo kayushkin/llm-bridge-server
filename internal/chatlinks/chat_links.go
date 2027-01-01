@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 	"github.com/kayushkin/llm-bridge-server/internal/incomingmessages"
@@ -259,7 +260,7 @@ type multichatSendResult struct {
 // send POST /sessions/{id}/send makes, as the server, with its status and
 // body.
 func (s *Service) SendIntoSessionAsTheServer(sessionID string, request msg.SendMessageRequest) (int, []byte) {
-	answer := s.Sessions.SendMessageFromThisServer(context.Background(), sessionID, request, "")
+	answer := s.Sessions.SendMessageFromThisServer(context.Background(), sessionID, request, messagesender.SenderIDs{})
 	return answer.Status, answer.Body
 }
 

@@ -875,15 +875,15 @@ func TestListSessionSummaries_PrincipalAxisAndCounts(t *testing.T) {
 func TestAHeldMessageKeepsItsSender(t *testing.T) {
 	s := testStore(t)
 	if err := s.HoldMessage(HeldMessage{HeldMessageID: "held_1", SessionID: "a", Request: msg.SendMessageRequest{Message: "hi"},
-		SenderPrincipalID: "principal_000002", Source: "send", HeldAt: time.Now()}); err != nil {
+		SenderPrincipalID: "principal_000002", SenderSessionID: "br_lead", Source: "send", HeldAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	held, err := s.UnclaimedHeldMessages()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(held) != 1 || held[0].SenderPrincipalID != "principal_000002" {
-		t.Fatalf("held = %+v, want one with sender principal_000002", held)
+	if len(held) != 1 || held[0].SenderPrincipalID != "principal_000002" || held[0].SenderSessionID != "br_lead" {
+		t.Fatalf("held = %+v, want one with sender principal_000002 and the session br_lead", held)
 	}
 }
 

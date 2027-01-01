@@ -34,6 +34,8 @@ type FollowUpRow struct {
 // A user message is stored twice, by the server when it takes the message and
 // by the harness when it echoes it; only the server's copy names the sender,
 // so the follow-up is the first message of the turn that carries principalID.
+// A message a session's agent sent as that principal is not one: the agent
+// wrote it, not the person.
 func (s *Store) LastFinishedTurn(sessionID, principalID string) (LastFinishedTurnRow, bool, error) {
 	var row LastFinishedTurnRow
 	var turnID sql.NullString
@@ -57,6 +59,7 @@ func (s *Store) LastFinishedTurn(sessionID, principalID string) (LastFinishedTur
 		SELECT id, data->'result'->>'text' FROM events
 		WHERE session_id = $1 AND type = 'user_message' AND id < $2
 		  AND data->>'turn_id' = $3 AND data->>'sender_principal_id' = $4
+		  AND COALESCE(data->>'sender_session_id', '') = ''
 		ORDER BY id LIMIT 1`, sessionID, row.ResultEventID, row.TurnID, principalID,
 	).Scan(&followUp.UserMessageEventID, &text)
 	if errors.Is(err, sql.ErrNoRows) {

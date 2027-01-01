@@ -192,5 +192,6 @@ func (s *Server) registerProjectStoreRoutes() {
 	s.mux.HandleFunc("POST /projects/session-filings/{session_filing_id}/dismiss", s.projectStoreRoute((*projects.Handlers).DismissSessionFiling))
 	s.mux.HandleFunc("GET /projects/person-responses", s.projectStoreRoute((*projects.Handlers).ListPersonResponses))
 	s.mux.HandleFunc("POST /projects/person-responses/run", s.projectStoreRoute((*projects.Handlers).RunPersonResponses))
+	s.mux.HandleFunc("POST /projects/person-responses/session-written", s.projectStoreRoute((*projects.Handlers).MarkSessionWrittenResponses))
 	s.mux.HandleFunc("GET /projects/sessions/{session_id}/context", s.projectStoreRoute((*projects.Handlers).SessionProjectContext))
 }

@@ -25,7 +25,7 @@ func (store *Store) PersonMessageWordMatches(ctx context.Context, wordQueries []
 	rows, err := store.database.QueryContext(ctx, `
 		SELECT searched.position - 1, response.session_id, count(*)
 		FROM unnest($1::text[]) WITH ORDINALITY AS searched (word, position)
-		JOIN person_responses response ON response.text_words @@ searched.word::tsquery
+		JOIN person_responses response ON response.text_words @@ searched.word::tsquery AND `+writtenByThePerson+`
 		GROUP BY 1, 2`, wordQueries)
 	if err != nil {
 		return nil, fmt.Errorf("searching people's messages: %w", err)
@@ -46,7 +46,7 @@ func (store *Store) PersonMessageWordMatches(ctx context.Context, wordQueries []
 // [since, until); a zero time leaves that side open. A chat with none is
 // absent.
 func (store *Store) PersonMessageCounts(ctx context.Context, since, until time.Time) (map[string]int64, error) {
-	query, arguments := `SELECT session_id, count(*) FROM person_responses WHERE true`, []any{}
+	query, arguments := `SELECT session_id, count(*) FROM person_responses WHERE `+writtenByThePerson, []any{}
 	if !since.IsZero() {
 		arguments = append(arguments, since.Unix())
 		query += fmt.Sprintf(" AND sent_at >= $%d", len(arguments))
@@ -90,7 +90,7 @@ func (store *Store) PersonMessageExcerpts(ctx context.Context, sessionIDs []stri
 		FROM (
 			SELECT DISTINCT ON (session_id) session_id, event_id, sent_at, text
 			FROM person_responses
-			WHERE session_id = ANY($1) AND text_words @@ $2::tsquery
+			WHERE session_id = ANY($1) AND text_words @@ $2::tsquery AND `+writtenByThePerson+`
 			ORDER BY session_id, ts_rank(text_words, $2::tsquery) DESC, event_id DESC
 		) best`, sessionIDs, anyWordQuery)
 	if err != nil {
@@ -119,7 +119,7 @@ func (store *Store) PersonResponsesRecordedAfter(ctx context.Context, responseID
 	if !isID && responseID != "" {
 		return nil, fmt.Errorf("%w: %q is not a person's response id", ErrInvalid, responseID)
 	}
-	rows, err := store.database.QueryContext(ctx, `SELECT `+personResponseColumns+` FROM person_responses WHERE number > $1 ORDER BY number LIMIT $2`, number, limit)
+	rows, err := store.database.QueryContext(ctx, `SELECT `+personResponseColumns+` FROM person_responses WHERE number > $1 AND `+writtenByThePerson+` ORDER BY number LIMIT $2`, number, limit)
 	if err != nil {
 		return nil, err
 	}

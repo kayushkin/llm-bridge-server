@@ -24,7 +24,7 @@ type queueChange struct {
 	Message  string `json:"message,omitempty"`
 }
 
-func (change queueChange) apply(queue *store.MessageQueue, sender string) error {
+func (change queueChange) apply(queue *store.MessageQueue, sender messagesender.SenderIDs) error {
 	if queue.Revision != change.Revision {
 		return store.ErrQueueChanged
 	}
@@ -34,7 +34,7 @@ func (change queueChange) apply(queue *store.MessageQueue, sender string) error 
 	}
 	switch change.Action {
 	case "add":
-		queue.Messages = append(queue.Messages, store.QueuedMessage{Message: text, SenderPrincipalID: sender})
+		queue.Messages = append(queue.Messages, store.QueuedMessage{Message: text, SenderPrincipalID: sender.PrincipalID, SenderSessionID: sender.SessionID})
 	case "pause":
 		queue.Paused = true
 	case "resume":
@@ -47,7 +47,7 @@ func (change queueChange) apply(queue *store.MessageQueue, sender string) error 
 		i := *change.Index
 		switch {
 		case change.Action == "edit":
-			queue.Messages[i] = store.QueuedMessage{Message: text, SenderPrincipalID: sender}
+			queue.Messages[i] = store.QueuedMessage{Message: text, SenderPrincipalID: sender.PrincipalID, SenderSessionID: sender.SessionID}
 		case change.Action == "remove":
 			queue.Messages = slices.Delete(queue.Messages, i, i+1)
 			if len(queue.Messages) == 0 {
@@ -125,7 +125,7 @@ func (s *Service) HandleChangeMessageQueue(w http.ResponseWriter, r *http.Reques
 		writeQueueError(w, err)
 		return
 	}
-	if err := change.apply(&queue, messagesender.SenderPrincipalIDOfRequest(r)); err != nil {
+	if err := change.apply(&queue, messagesender.SenderIDsOfRequest(r)); err != nil {
 		if errors.Is(err, store.ErrQueueChanged) {
 			writeQueueError(w, err)
 			return
@@ -211,7 +211,8 @@ func (s *Service) sendQueuedMessage(ctx context.Context, id string, message stor
 			return fmt.Errorf("could not interrupt: %w", err)
 		}
 	}
-	answer := s.sendUnderDeliveryLock(ctx, id, SendMessageRequest{Message: message.Message}, message.SenderPrincipalID)
+	answer := s.sendUnderDeliveryLock(ctx, id, SendMessageRequest{Message: message.Message},
+		messagesender.SenderIDs{PrincipalID: message.SenderPrincipalID, SessionID: message.SenderSessionID})
 	if !answer.Sent() {
 		return fmt.Errorf("send failed (%d): %s", answer.Status, strings.TrimSpace(string(answer.Body)))
 	}

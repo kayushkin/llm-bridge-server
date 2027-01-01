@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -23,7 +24,11 @@ func TestAHeldMessageIsSentInItsSendersName(t *testing.T) {
 		},
 	}
 	srv.sessions.StartRestartDrain(time.Hour, "test deploy")
-	heldMessageID, held, err := srv.sessions.HoldMessageIfRestartDraining(session.SessionID, msg.SendMessageRequest{Message: "from priya"}, "principal_000002", "send")
+	lead := &store.Session{SessionID: "br_lead", DisplayName: "Spring fair", Harness: msg.HarnessMock, InstanceID: session.InstanceID, State: string(msg.SessionIdle), Type: msg.SessionTypeInteractive}
+	if err := st.CreateSession(lead); err != nil {
+		t.Fatal(err)
+	}
+	heldMessageID, held, err := srv.sessions.HoldMessageIfRestartDraining(session.SessionID, msg.SendMessageRequest{Message: "from priya"}, messagesender.SenderIDs{PrincipalID: "principal_000002", SessionID: "br_lead"}, "send")
 	if err != nil || !held {
 		t.Fatalf("hold = %q %v %v", heldMessageID, held, err)
 	}
@@ -34,6 +39,9 @@ func TestAHeldMessageIsSentInItsSendersName(t *testing.T) {
 	sender := senderOfUserMessage(t, st, session.SessionID, "from priya")
 	if sender.SenderPrincipalID != "principal_000002" || sender.SenderDisplayName != "Priya Raman" {
 		t.Fatalf("the replayed message's sender = %q / %q, want principal_000002 / Priya Raman", sender.SenderPrincipalID, sender.SenderDisplayName)
+	}
+	if sender.SenderSessionID != "br_lead" || sender.SenderSessionDisplayName != "Spring fair" {
+		t.Fatalf("the replayed message's session = %q / %q, want br_lead / Spring fair", sender.SenderSessionID, sender.SenderSessionDisplayName)
 	}
 }
 
@@ -46,6 +54,35 @@ func TestAMessageFromNoPrincipalHasNoSender(t *testing.T) {
 	sender := senderOfUserMessage(t, st, session.SessionID, "from a script")
 	if sender.SenderPrincipalID != "" || sender.SenderDisplayName != "" {
 		t.Fatalf("sender = %q / %q, want none", sender.SenderPrincipalID, sender.SenderDisplayName)
+	}
+}
+
+// A message a session's agent sends to its delegate names the session, and one
+// the same session's principal sends names none.
+func TestAMessageASessionsAgentSendsNamesTheSession(t *testing.T) {
+	srv, st, session := drainTestServer(t)
+	lead := &store.Session{SessionID: "br_lead", DisplayName: "Spring fair", Harness: msg.HarnessMock, InstanceID: session.InstanceID, State: string(msg.SessionIdle), Type: msg.SessionTypeInteractive}
+	if err := st.CreateSession(lead); err != nil {
+		t.Fatal(err)
+	}
+	created := servedWithPostingToken(t, srv, currentPostingTokenFor(t, srv, "br_lead"), http.MethodPost, "/sessions", delegateRequest(session.InstanceID))
+	var delegate store.Session
+	if err := json.Unmarshal(created.Body.Bytes(), &delegate); err != nil || delegate.SessionID == "" {
+		t.Fatalf("create delegate: %d %s", created.Code, created.Body)
+	}
+	t.Cleanup(func() { srv.harness.Kill(delegate.SessionID) })
+	if sent := servedWithPostingToken(t, srv, currentPostingTokenFor(t, srv, "br_lead"), http.MethodPost, "/sessions/"+delegate.SessionID+"/send",
+		msg.SendMessageRequest{Message: "watch the build"}); sent.Code != http.StatusOK {
+		t.Fatalf("send = %d %s", sent.Code, sent.Body)
+	}
+	if sender := senderOfUserMessage(t, st, delegate.SessionID, "watch the build"); sender.SenderSessionID != "br_lead" || sender.SenderSessionDisplayName != "Spring fair" {
+		t.Errorf("sending session = %q / %q, want br_lead / Spring fair", sender.SenderSessionID, sender.SenderSessionDisplayName)
+	}
+	if status, _ := sendThroughRoute(t, srv, session.SessionID, "from a person"); status != http.StatusOK {
+		t.Fatalf("send = %d", status)
+	}
+	if sender := senderOfUserMessage(t, st, session.SessionID, "from a person"); sender.SenderSessionID != "" || sender.SenderSessionDisplayName != "" {
+		t.Errorf("a message no session sent names %q / %q", sender.SenderSessionID, sender.SenderSessionDisplayName)
 	}
 }
 

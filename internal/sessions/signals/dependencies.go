@@ -33,7 +33,7 @@ type Dependencies struct {
 // Host holds a message while the server drains for a restart, and starts a
 // session's harness, as answering a signal does.
 type Host interface {
-	HoldMessageIfRestartDraining(sessionID string, request msg.SendMessageRequest, senderPrincipalID string, source string) (heldMessageID string, held bool, err error)
+	HoldMessageIfRestartDraining(sessionID string, request msg.SendMessageRequest, sender messagesender.SenderIDs, source string) (heldMessageID string, held bool, err error)
 	StartOnInstance(ctx context.Context, sess *store.Session, inst *msg.Instance) (harness.HarnessProcess, error)
 }
 

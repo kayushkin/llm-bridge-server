@@ -8,6 +8,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelrouting"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/references"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -38,9 +39,9 @@ type Dependencies struct {
 
 // SessionMessenger is what this package calls on the server that composes it.
 type SessionMessenger interface {
-	SendAccountAgentMessage(context.Context, string, msg.SendMessageRequest, string) sessionanswer.Answer
+	SendAccountAgentMessage(context.Context, string, msg.SendMessageRequest, messagesender.SenderIDs) sessionanswer.Answer
 	CreateSessionFromThisServer(context.Context, msg.CreateSessionRequest) (*store.Session, sessionanswer.Answer)
-	SendMessageFromThisServer(ctx context.Context, sessionID string, req msg.SendMessageRequest, senderPrincipalID string) sessionanswer.Answer
+	SendMessageFromThisServer(ctx context.Context, sessionID string, req msg.SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer
 }
 
 // Service is the package's state and what it was built with.

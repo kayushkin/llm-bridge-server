@@ -342,7 +342,7 @@ func (bridge projectStoreBridge) UserMessagesInEventRange(_ context.Context, aft
 	messages := make([]projects.BridgeUserMessage, len(events))
 	for i, event := range events {
 		messages[i] = projects.BridgeUserMessage{EventID: event.EventID, SessionID: event.SessionID, RecordedAt: event.RecordedAt,
-			SenderPrincipalID: event.SenderPrincipalID, EchoSource: event.EchoSource, Text: event.Text}
+			SenderPrincipalID: event.SenderPrincipalID, SenderSessionID: event.SenderSessionID, EchoSource: event.EchoSource, Text: event.Text}
 	}
 	return messages, nil
 }

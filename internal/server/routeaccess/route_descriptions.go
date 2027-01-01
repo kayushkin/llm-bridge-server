@@ -572,6 +572,7 @@ var routeDescriptions = map[string]routeDescription{
 	"POST /projects/session-filings/{session_filing_id}/dismiss":  {routeGroupProjectStore, "Leave a session unfiled, removing the filer's own link; 409 when already decided"},
 	"GET /projects/person-responses":                              {routeGroupProjectStore, "The messages people wrote in their own chats, newest first, each with a summary of the reply it answered, the count of each summary kind and where the recorder has read the session log to; `session_id`, `project_id`, `sender_principal_id`, `summary_kind`, `before_event_id`, `limit`"},
 	"POST /projects/person-responses/run":                         {routeGroupProjectStore, "One recording pass over the session log and one summary pass, from `read_again_from_event_id` when given; 502 with the report when a summary call failed, 409 while a pass runs"},
+	"POST /projects/person-responses/session-written":             {routeGroupProjectStore, "Mark recorded responses another session's agent wrote, with the reason, or take a mark back; a marked one is kept and no reader takes it for the person's"},
 	"GET /projects/sessions/{session_id}/context":                 {routeGroupProjectStore, "The project context a chat is given at its harness's next start: what the person it runs as wrote in the other chats of its projects"},
 
 	// permission-store, mounted in this process.

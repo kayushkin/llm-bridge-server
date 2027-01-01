@@ -120,6 +120,18 @@ func (s *Store) RecordSessionContinuations(ctx context.Context, continuations []
 		return err
 	}
 	defer transaction.Rollback()
+	if err := insertSessionContinuations(ctx, transaction, continuations); err != nil {
+		return err
+	}
+	if _, err := transaction.ExecContext(ctx, `INSERT INTO session_continuation_reader (read_through_person_response_id) VALUES ($1)
+		ON CONFLICT (only_row) DO UPDATE SET read_through_person_response_id = excluded.read_through_person_response_id`,
+		readThroughPersonResponseID); err != nil {
+		return err
+	}
+	return transaction.Commit()
+}
+
+func insertSessionContinuations(ctx context.Context, transaction *sql.Tx, continuations []SessionContinuation) error {
 	for _, continuation := range continuations {
 		if _, err := transaction.ExecContext(ctx, `INSERT INTO session_continuations (session_id, earlier_session_id, basis, event_id, recorded_at)
 			VALUES ($1, $2, $3, $4, now()) ON CONFLICT (session_id, earlier_session_id) DO NOTHING`,
@@ -127,9 +139,40 @@ func (s *Store) RecordSessionContinuations(ctx context.Context, continuations []
 			return fmt.Errorf("recording that %s continues %s: %w", continuation.SessionID, continuation.EarlierSessionID, err)
 		}
 	}
-	if _, err := transaction.ExecContext(ctx, `INSERT INTO session_continuation_reader (read_through_person_response_id) VALUES ($1)
-		ON CONFLICT (only_row) DO UPDATE SET read_through_person_response_id = excluded.read_through_person_response_id`,
-		readThroughPersonResponseID); err != nil {
+	return nil
+}
+
+// SessionsLinkedByMessages is the chats with a link one of the messages is the
+// record of.
+func (s *Store) SessionsLinkedByMessages(ctx context.Context, eventIDs []int64) ([]string, error) {
+	rows, err := s.dbRO.QueryContext(ctx, `SELECT DISTINCT session_id FROM session_continuations WHERE event_id = ANY($1) ORDER BY session_id`, eventIDs)
+	if err != nil {
+		return nil, fmt.Errorf("reading the chats messages linked: %w", err)
+	}
+	defer rows.Close()
+	var sessionIDs []string
+	for rows.Next() {
+		var sessionID string
+		if err := rows.Scan(&sessionID); err != nil {
+			return nil, err
+		}
+		sessionIDs = append(sessionIDs, sessionID)
+	}
+	return sessionIDs, rows.Err()
+}
+
+// ReplaceSessionContinuationsOfMessages removes the chat's links the messages
+// are the record of, and records named in their place, in one transaction.
+func (s *Store) ReplaceSessionContinuationsOfMessages(ctx context.Context, sessionID string, eventIDs []int64, named []SessionContinuation) error {
+	transaction, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer transaction.Rollback()
+	if _, err := transaction.ExecContext(ctx, `DELETE FROM session_continuations WHERE session_id = $1 AND event_id = ANY($2)`, sessionID, eventIDs); err != nil {
+		return fmt.Errorf("taking back the links of %s: %w", sessionID, err)
+	}
+	if err := insertSessionContinuations(ctx, transaction, named); err != nil {
 		return err
 	}
 	return transaction.Commit()

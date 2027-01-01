@@ -561,7 +561,7 @@ func TestUserMessagesAndTheReplyBetweenThem(t *testing.T) {
 		event(msg.Event{Type: msg.EventUserMessage, Result: &msg.ResultEvent{Text: "second, no sender"}}),
 	})
 	otherIDs := writeConversation(t, single, otherSessionID, []parityStep{
-		event(msg.Event{Type: msg.EventUserMessage, SenderPrincipalID: "principal_000002", Result: &msg.ResultEvent{Text: "elsewhere"}}),
+		event(msg.Event{Type: msg.EventUserMessage, SenderPrincipalID: "principal_000002", SenderSessionID: "br_lead", Result: &msg.ResultEvent{Text: "elsewhere"}}),
 	})
 
 	messages, err := single.UserMessagesInEventRange(0, ids[4])
@@ -579,8 +579,8 @@ func TestUserMessagesAndTheReplyBetweenThem(t *testing.T) {
 	if !reflect.DeepEqual(messages, want) {
 		t.Errorf("user messages through the second:\ngot  %+v\nwant %+v", messages, want)
 	}
-	if after, err := single.UserMessagesInEventRange(ids[4], otherIDs[0]); err != nil || len(after) != 1 || after[0].SessionID != otherSessionID {
-		t.Errorf("user messages after the second: %+v, %v; want the other session's one", after, err)
+	if after, err := single.UserMessagesInEventRange(ids[4], otherIDs[0]); err != nil || len(after) != 1 || after[0].SessionID != otherSessionID || after[0].SenderSessionID != "br_lead" {
+		t.Errorf("user messages after the second: %+v, %v; want the other session's one, which br_lead wrote", after, err)
 	}
 	if previous, err := single.PreviousUserMessageEventID(sessionID, ids[4]); err != nil || previous != ids[0] {
 		t.Errorf("previous user message before the second: %d, %v; want the bridge's copy of the first, %d, not its echo", previous, err, ids[0])

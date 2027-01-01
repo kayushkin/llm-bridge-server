@@ -27,6 +27,7 @@ type textBody struct {
 type userMessageBody struct {
 	TurnID            string   `json:"turn_id"`
 	SenderPrincipalID string   `json:"sender_principal_id,omitempty"`
+	SenderSessionID   string   `json:"sender_session_id,omitempty"`
 	Result            textBody `json:"result"`
 }
 
@@ -70,5 +71,12 @@ func TestLastFinishedTurnFindsThePersonsAnswerToTheReplyBefore(t *testing.T) {
 	turn, _, err = s.LastFinishedTurn("br_chat", operator)
 	if err != nil || turn.TurnID != "turn_c" || turn.FollowUp != nil {
 		t.Fatalf("a turn an automated report began: %+v, %v", turn, err)
+	}
+
+	addEvent(t, s, "br_chat", "user_message", userMessageBody{TurnID: "turn_d", SenderPrincipalID: operator, SenderSessionID: "br_lead", Result: textBody{Text: "Now watch the build."}})
+	addEvent(t, s, "br_chat", "result", resultBody{TurnID: "turn_d", Result: textBody{Text: "Watching."}})
+	turn, _, err = s.LastFinishedTurn("br_chat", operator)
+	if err != nil || turn.TurnID != "turn_d" || turn.FollowUp != nil {
+		t.Fatalf("a turn another session's agent began in the operator's name: %+v, %v", turn, err)
 	}
 }

@@ -35,6 +35,7 @@ import (
 	"unicode"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/textutil"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
@@ -283,7 +284,7 @@ func (s *Service) performSessionAction(session *store.Session, action store.Sess
 	case msg.SessionActionRunSchedulerJob:
 		return s.RunSchedulerJobAction(offer.SchedulerJobID)
 	case msg.SessionActionSendMessage:
-		output, err := s.SendMessageInternally(session.SessionID, offer.Message)
+		output, err := s.SendMessageInternally(session.SessionID, offer.Message, messagesender.SenderIDs{})
 		return SessionActionOutcome{Output: output, Err: err}
 	case msg.SessionActionForkAndSend:
 		return s.forkAndSendAction(session, offer)
@@ -296,7 +297,7 @@ func (s *Service) performSessionAction(session *store.Session, action store.Sess
 	case msg.SessionActionBackgroundAgent:
 		return s.backgroundAgentAction(session, action)
 	case msg.SessionActionSendToSession:
-		return s.sendToSessionAction(offer, inputValues)
+		return s.sendToSessionAction(session, offer, inputValues)
 	case msg.SessionActionStopSession:
 		return s.stopSessionAction(offer)
 	case msg.SessionActionHandOffSession:
@@ -581,7 +582,7 @@ func (s *Service) forkAndSendAction(session *store.Session, offer msg.SessionAct
 	if status != http.StatusCreated {
 		return SessionActionOutcome{Output: string(body), Err: fmt.Errorf("fork of %s refused with %d", session.SessionID, status)}
 	}
-	return s.sendToCreatedSession(body, offer.Message)
+	return s.sendToCreatedSession(session, body, offer.Message)
 }
 
 // NewChatLikeSessionRequest is the request the chat sends for a new chat —
@@ -625,25 +626,27 @@ func (s *Service) newSessionAndSendAction(session *store.Session, offer msg.Sess
 			return SessionActionOutcome{ResultSessionID: created.SessionID, Err: fmt.Errorf("session %s was created but its peer origin was not copied, so the message was not sent: %w", created.SessionID, err)}
 		}
 	}
-	return s.sendToCreatedSession(body, offer.Message)
+	return s.sendToCreatedSession(session, body, offer.Message)
 }
 
-// sendToCreatedSession sends message to the session a create or fork
-// answered with.
-func (s *Service) sendToCreatedSession(createdBody []byte, message string) SessionActionOutcome {
+// sendToCreatedSession sends message, which the offering session wrote, to
+// the session a create or fork answered with.
+func (s *Service) sendToCreatedSession(offering *store.Session, createdBody []byte, message string) SessionActionOutcome {
 	var created store.Session
 	if err := json.Unmarshal(createdBody, &created); err != nil || created.SessionID == "" {
 		return SessionActionOutcome{Output: string(createdBody), Err: fmt.Errorf("the created session's record does not name it: %v", err)}
 	}
-	output, err := s.SendMessageInternally(created.SessionID, message)
+	output, err := s.SendMessageInternally(created.SessionID, message, messagesender.WrittenBySession(offering.SessionID))
 	if err != nil {
 		return SessionActionOutcome{Output: output, ResultSessionID: created.SessionID, Err: fmt.Errorf("session %s was created but the message was not sent: %w", created.SessionID, err)}
 	}
 	return SessionActionOutcome{Output: output, ResultSessionID: created.SessionID}
 }
 
-func (s *Service) SendMessageInternally(sessionID, message string) (string, error) {
-	answer := s.Sessions.SendMessageFromThisServer(context.Background(), sessionID, msg.SendMessageRequest{Message: message}, "")
+// SendMessageInternally sends a message a button or a report carries: as the
+// session whose agent wrote it, or as this server.
+func (s *Service) SendMessageInternally(sessionID, message string, sender messagesender.SenderIDs) (string, error) {
+	answer := s.Sessions.SendMessageFromThisServer(context.Background(), sessionID, msg.SendMessageRequest{Message: message}, sender)
 	if answer.Status != http.StatusOK {
 		return string(answer.Body), fmt.Errorf("send to %s refused with %d: %s", sessionID, answer.Status, strings.TrimSpace(string(answer.Body)))
 	}

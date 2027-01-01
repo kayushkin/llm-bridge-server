@@ -12,6 +12,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelrouting"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
@@ -34,7 +35,7 @@ type Dependencies struct {
 // interface because the sessions package, which implements it, imports this
 // one.
 type SessionMessenger interface {
-	SendMessageFromThisServer(ctx context.Context, sessionID string, req msg.SendMessageRequest, senderPrincipalID string) sessionanswer.Answer
+	SendMessageFromThisServer(ctx context.Context, sessionID string, req msg.SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer
 }
 
 // Service runs goal runs and answers their routes.

@@ -9,6 +9,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
 	"github.com/kayushkin/llm-bridge-server/internal/machines"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -37,7 +38,7 @@ type Dependencies struct {
 
 // Host is the sessions, callers and scheduler jobs a session action reaches.
 type Host interface {
-	SendMessageFromThisServer(ctx context.Context, sessionID string, req msg.SendMessageRequest, senderPrincipalID string) sessionanswer.Answer
+	SendMessageFromThisServer(ctx context.Context, sessionID string, req msg.SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer
 	StopSession(bridgeID string) error
 	HandOffSession(ctx context.Context, sessionID string, request msg.HandoffSessionRequest, principalID string) sessionanswer.Answer
 }

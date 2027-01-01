@@ -9,6 +9,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/principals"
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/sessionsubscriptions"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -32,7 +33,7 @@ func (s *Server) EnableSessionSubscriptions(db *sql.DB) error {
 		Feed:        feed,
 		ReadSession: s.store.GetSession,
 		SendToSession: func(ctx context.Context, sessionID, message string) sessionanswer.Answer {
-			return s.sessions.SendMessageFromThisServer(ctx, sessionID, msg.SendMessageRequest{Message: message}, "")
+			return s.sessions.SendMessageFromThisServer(ctx, sessionID, msg.SendMessageRequest{Message: message}, messagesender.SenderIDs{})
 		},
 		PrincipalIsAdministrator: s.principalIsAdministrator,
 	}))

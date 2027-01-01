@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,26 @@ import (
 )
 
 // recordedMessages is PersonMessages over a list, whose ids are their places.
+// A message whose SummaryKind is sessionWritten turned out to be another session's.
 type recordedMessages []projects.PersonResponse
+
+const sessionWritten = "another session wrote it"
+
+func (m *recordedMessages) PersonResponses(filter projects.PersonResponseFilter) ([]projects.PersonResponse, error) {
+	return slices.DeleteFunc(slices.Clone(*m), func(message projects.PersonResponse) bool {
+		return message.SessionID != filter.SessionID || message.SummaryKind == sessionWritten
+	}), nil
+}
+
+func (m *recordedMessages) EventIDsOfSessionWrittenResponses(context.Context) ([]int64, error) {
+	var eventIDs []int64
+	for _, message := range *m {
+		if message.SummaryKind == sessionWritten {
+			eventIDs = append(eventIDs, message.EventID)
+		}
+	}
+	return eventIDs, nil
+}
 
 func (m *recordedMessages) add(sessionID, text string) {
 	*m = append(*m, projects.PersonResponse{ID: string(rune('a' + len(*m))), SessionID: sessionID, EventID: int64(100 + len(*m)), Text: text})
@@ -117,6 +137,31 @@ func TestAPassReadsOnFromTheLastAndBothChatsShowTheLink(t *testing.T) {
 	earlier := service.mustRead(t, kilnChat)
 	if len(earlier.ContinuedBy) != 1 || earlier.ContinuedBy[0].SessionID != laterChat || len(earlier.Continues) != 0 {
 		t.Errorf("the earlier chat = %+v, want it continued by %s", earlier, laterChat)
+	}
+}
+
+// A link only another session's message made goes once the message is marked;
+// one the person's own message makes as well stays, by their message.
+func TestALinkAnotherSessionsMessageMadeIsTakenBack(t *testing.T) {
+	service := newService(t)
+	messages := &recordedMessages{}
+	messages.add(laterChat, "The session "+kilnChat+" manages you.")
+	messages.add(laterChat, "The session "+secondKiln+" manages you too.")
+	messages.add(laterChat, "go on from "+secondKiln)
+	if _, err := service.RecordNamedChats(context.Background(), messages); err != nil {
+		t.Fatal(err)
+	}
+	if before := service.mustRead(t, laterChat); len(before.Continues) != 2 {
+		t.Fatalf("before the marks: %+v, want two links", before)
+	}
+	(*messages)[0].SummaryKind, (*messages)[1].SummaryKind = sessionWritten, sessionWritten
+	for range 2 {
+		if _, err := service.RecordNamedChats(context.Background(), messages); err != nil {
+			t.Fatal(err)
+		}
+		if after := service.mustRead(t, laterChat); len(after.Continues) != 1 || after.Continues[0] != (Continuation{SessionID: secondKiln, Basis: store.ContinuesAsNamedByID, EventID: 102}) {
+			t.Errorf("after the marks: %+v, want only %s, by the person's own message", after, secondKiln)
+		}
 	}
 }
 

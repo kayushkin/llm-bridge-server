@@ -12,6 +12,7 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/harness"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/usagerefusals"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -90,7 +91,7 @@ func (s *Service) runAccountAgent(ctx context.Context, turn accountTurn, inst *m
 			err = fmt.Errorf("close account agent %s: %w", id, stopErr)
 		}
 	}()
-	answer = s.Sessions.SendAccountAgentMessage(ctx, id, msg.SendMessageRequest{Message: req.Prompt, ClientRequestID: "account-agent-" + turn.delivery}, turn.principal)
+	answer = s.Sessions.SendAccountAgentMessage(ctx, id, msg.SendMessageRequest{Message: req.Prompt, ClientRequestID: "account-agent-" + turn.delivery}, messagesender.SenderIDs{PrincipalID: turn.principal})
 	if answer.Status != http.StatusOK {
 		return reply, fmt.Errorf("account agent send: %d %s", answer.Status, answer.Body)
 	}

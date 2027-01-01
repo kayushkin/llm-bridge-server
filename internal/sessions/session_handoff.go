@@ -97,7 +97,7 @@ type handoffRequester struct {
 }
 
 func handoffRequesterOf(r *http.Request) handoffRequester {
-	requester := handoffRequester{principalID: messagesender.SenderPrincipalIDOfRequest(r)}
+	requester := handoffRequester{principalID: messagesender.SenderIDsOfRequest(r).PrincipalID}
 	if caller, ok := requestcaller.FromRequest(r); ok {
 		requester.agentOfSessionID = caller.SessionAgentTokenOfSessionID
 	}

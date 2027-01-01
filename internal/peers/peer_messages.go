@@ -48,6 +48,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/signals"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
@@ -1245,7 +1246,7 @@ func (s *Service) startPeerMessageSessionOnInstance(message store.PeerMessage, c
 	if err := s.Store.SetPeerMessageSession(message.ID, created.SessionID); err != nil {
 		return "", http.StatusInternalServerError, "store_failed", err.Error()
 	}
-	if output, err := s.SessionActions.SendMessageInternally(created.SessionID, prompt); err != nil {
+	if output, err := s.SessionActions.SendMessageInternally(created.SessionID, prompt, messagesender.SenderIDs{}); err != nil {
 		return "", http.StatusBadGateway, "session_not_sent", fmt.Sprintf("session %s was created but the request was not sent: %v (%s)", created.SessionID, err, output)
 	}
 	return created.SessionID, 0, "", ""

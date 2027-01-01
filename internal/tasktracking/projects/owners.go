@@ -152,6 +152,8 @@ type BridgeUserMessage struct {
 	// SenderPrincipalID is the principal the server stamped as the sender;
 	// "" when it stamped none.
 	SenderPrincipalID string
+	// SenderSessionID is the session whose agent wrote it, "" when none did.
+	SenderSessionID string
 	// EchoSource is set on a harness's own copy of a message the bridge
 	// already recorded, "" on the bridge's own copy.
 	EchoSource string

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
 
@@ -164,7 +165,7 @@ func (s *Service) HandleAnswerLooseEnd(w http.ResponseWriter, r *http.Request) {
 	if looseEnd == nil {
 		return
 	}
-	sent := s.Sessions.SendMessageFromThisServer(r.Context(), looseEnd.SessionID, msg.SendMessageRequest{Message: looseEndAnswerMessage(looseEnd, answer)}, "")
+	sent := s.Sessions.SendMessageFromThisServer(r.Context(), looseEnd.SessionID, msg.SendMessageRequest{Message: looseEndAnswerMessage(looseEnd, answer)}, messagesender.SenderIDs{})
 	if !sent.Sent() {
 		httpjson.WriteJSONError(w, http.StatusBadGateway, "send_failed",
 			fmt.Sprintf("sending the answer to the session answered %d: %s", sent.Status, strings.TrimSpace(string(sent.Body))))

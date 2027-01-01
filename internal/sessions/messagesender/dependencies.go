@@ -9,6 +9,9 @@ import (
 // Dependencies is what this package's code reads from the server that composes it.
 type Dependencies struct {
 	PrincipalLookupCache func() PrincipalLookupCache
+	// SessionDisplayName is a session's name now, sql.ErrNoRows when there is
+	// no such session.
+	SessionDisplayName func(sessionID string) (string, error)
 }
 
 // PrincipalLookupCache is what this package calls on the server's principalLookupCache.

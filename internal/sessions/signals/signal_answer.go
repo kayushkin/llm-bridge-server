@@ -399,7 +399,7 @@ func (s *Service) answerAsNextMessage(r *http.Request, sess *store.Session, grou
 	// While the server drains before a restart, the answer waits to be sent
 	// like any other message (restart_drain.go); the questions are answered
 	// now either way.
-	_, held, err := s.Sessions.HoldMessageIfRestartDraining(sess.SessionID, msg.SendMessageRequest{Message: text}, messagesender.SenderPrincipalIDOfRequest(r), "signal_answer")
+	_, held, err := s.Sessions.HoldMessageIfRestartDraining(sess.SessionID, msg.SendMessageRequest{Message: text}, messagesender.SenderIDsOfRequest(r), "signal_answer")
 	if err != nil {
 		return err
 	}

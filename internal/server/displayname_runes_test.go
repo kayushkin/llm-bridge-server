@@ -8,7 +8,6 @@ import (
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions"
 
-	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -209,7 +208,7 @@ func storeNameViaRenamer(t *testing.T, displayName string) string {
 	}
 	created := decodeJSON[msg.ManagedSession](t, resp)
 	srv.oneShotRouter = routerAnsweringEveryCall(t, srv, instID, func(msg.OneShotRequest) (msg.OneShotResponse, error) {
-		title, _ := json.Marshal(map[string]string{"title": displayName})
+		title, _ := json.Marshal(map[string]any{"aim_changed": true, "title": displayName})
 		return msg.OneShotResponse{Parsed: title}, nil
 	})
 
@@ -217,7 +216,7 @@ func storeNameViaRenamer(t *testing.T, displayName string) string {
 	if err != nil {
 		t.Fatalf("get session: %v", err)
 	}
-	if err := srv.sessions.RenameFromTranscript(target, []store.TurnText{{User: "hi", Assistant: "hello"}}, "efficient"); err != nil {
+	if err := srv.sessions.TitleSession(target, sessions.TitleEvidence{}, "efficient"); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	sess, err := st.GetSession(created.SessionID)

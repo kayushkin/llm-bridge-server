@@ -23,6 +23,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
 )
@@ -94,7 +95,7 @@ func (s *Service) reportSessionActionToItsSession(action store.SessionAction) {
 	if err != nil {
 		log.Printf("[session-actions] ERROR %s: the report does not name the buttons still waiting in %s: %v", action.ActionID, action.SessionID, err)
 	}
-	if _, err := s.SendMessageInternally(action.SessionID, SessionActionReport(action, PressableSessionActions(actions))); err != nil {
+	if _, err := s.SendMessageInternally(action.SessionID, SessionActionReport(action, PressableSessionActions(actions)), messagesender.SenderIDs{}); err != nil {
 		log.Printf("[session-actions] ERROR %s ended %s but its session %s was not told: %v", action.ActionID, action.State, action.SessionID, err)
 	}
 }

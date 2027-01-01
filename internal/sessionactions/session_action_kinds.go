@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/oneshot"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/harnessconfig"
 
@@ -305,7 +306,7 @@ func (s *Service) backgroundAgentAction(session *store.Session, action store.Ses
 	} else if err := s.broadcastSessionAction(recorded); err != nil {
 		log.Printf("[session-actions] ERROR %s: started-session event not written: %v", action.ActionID, err)
 	}
-	if output, err := s.SendMessageInternally(created.SessionID, offer.Message); err != nil {
+	if output, err := s.SendMessageInternally(created.SessionID, offer.Message, messagesender.WrittenBySession(session.SessionID)); err != nil {
 		return SessionActionOutcome{Output: output, ResultSessionID: created.SessionID, Err: fmt.Errorf("session %s was created but the task was not sent: %w", created.SessionID, err)}
 	}
 	return s.WaitForFinalReply(created.SessionID, events)

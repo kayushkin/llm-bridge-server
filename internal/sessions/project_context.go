@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 )
 
@@ -19,7 +20,7 @@ import (
 type ProjectFilingAndContext interface {
 	// FileSessionFromFirstMessage files a chat from its first message,
 	// within ctx, and answers in a sentence what it did, for the log.
-	FileSessionFromFirstMessage(ctx context.Context, sessionID, firstMessage string) (string, error)
+	FileSessionFromFirstMessage(ctx context.Context, sessionID, firstMessage string, writtenByAnotherSession bool) (string, error)
 	// ProjectContextForSession is the section a chat's system prompt gets,
 	// with a sentence saying what is in it; an empty section for none.
 	ProjectContextForSession(sessionID, principalID string) (ProjectContextSection, error)
@@ -40,7 +41,7 @@ const firstMessageFilingTimeout = 12 * time.Second
 // the session's first, and answers a function that waits until the filing
 // ends. A filing that fails is logged and the chat starts unfiled: the
 // session filer files it once its brief is written.
-func (s *Service) startFirstMessageFiling(ctx context.Context, sess *store.Session, req SendMessageRequest) func() {
+func (s *Service) startFirstMessageFiling(ctx context.Context, sess *store.Session, req SendMessageRequest, sender messagesender.SenderIDs) func() {
 	nothingToWaitFor := func() {}
 	if s.ProjectFilingAndContext == nil {
 		return nothingToWaitFor
@@ -64,7 +65,7 @@ func (s *Service) startFirstMessageFiling(ctx context.Context, sess *store.Sessi
 		filingContext, cancel := context.WithTimeout(ctx, firstMessageFilingTimeout)
 		defer cancel()
 		started := time.Now()
-		outcome, err := projects.FileSessionFromFirstMessage(filingContext, sess.SessionID, text)
+		outcome, err := projects.FileSessionFromFirstMessage(filingContext, sess.SessionID, text, sender.SessionID != "")
 		if err != nil {
 			log.Printf("[project-filing] ERROR session %s starts unfiled after %s: %v", sess.SessionID, time.Since(started).Round(time.Millisecond), err)
 			return

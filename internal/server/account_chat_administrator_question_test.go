@@ -15,6 +15,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelrouting"
 	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/signals"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -42,7 +43,7 @@ func (a *repliesInOrderChatAgent) CreateSessionFromThisServer(_ context.Context,
 	return child, sessionanswer.Answer{}
 }
 
-func (a *repliesInOrderChatAgent) SendAccountAgentMessage(_ context.Context, id string, r msg.SendMessageRequest, _ string) sessionanswer.Answer {
+func (a *repliesInOrderChatAgent) SendAccountAgentMessage(_ context.Context, id string, r msg.SendMessageRequest, _ messagesender.SenderIDs) sessionanswer.Answer {
 	a.prompts = append(a.prompts, r.Message)
 	reply := a.replies[len(a.created)-1]
 	if _, err := a.service.BroadcastEvent(&msg.Event{BridgeSessionID: id, Timestamp: time.Now(), Type: msg.EventResult,

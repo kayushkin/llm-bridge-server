@@ -11,6 +11,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/executor"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/modelstoreroles"
 	"github.com/kayushkin/llm-bridge-server/internal/automation/scheduler/sessionmodelrole"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -65,7 +66,7 @@ func (calls schedulerCallsThisServer) CreateSession(ctx context.Context, request
 // /sessions/{id}/send calls, from no sender principal: the scheduler sends it,
 // not a person.
 func (calls schedulerCallsThisServer) SendMessage(ctx context.Context, sessionID string, request msg.SendMessageRequest) error {
-	answer := calls.server.sessions.SendMessageFromThisServer(ctx, sessionID, request, "")
+	answer := calls.server.sessions.SendMessageFromThisServer(ctx, sessionID, request, messagesender.SenderIDs{})
 	if !answer.Sent() {
 		return fmt.Errorf("POST /sessions/%s/send answered %d: %s", sessionID, answer.Status, strings.TrimSpace(string(answer.Body)))
 	}

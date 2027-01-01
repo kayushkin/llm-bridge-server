@@ -19,6 +19,11 @@ import (
 // module holds.
 type PersonMessages interface {
 	PersonResponsesRecordedAfter(ctx context.Context, responseID string, limit int) ([]projects.PersonResponse, error)
+	// PersonResponses is the messages of one chat still taken for a person's.
+	PersonResponses(filter projects.PersonResponseFilter) ([]projects.PersonResponse, error)
+	// EventIDsOfSessionWrittenResponses is the messages that turned out to be
+	// another session's.
+	EventIDsOfSessionWrittenResponses(ctx context.Context) ([]int64, error)
 }
 
 // Service records the chats people name and answers what a chat continues.
@@ -34,6 +39,9 @@ const messagesReadAtOnce = 500
 // taken as a name: of 270 such matches in the messages up to December 2026,
 // nearly all were the same everyday words, "What's the weather" and the like.
 func (s *Service) RecordNamedChats(ctx context.Context, messages PersonMessages) (int, error) {
+	if err := s.takeBackLinksSessionsNamed(ctx, messages); err != nil {
+		return 0, err
+	}
 	readThrough, err := s.Store.SessionContinuationReaderPosition(ctx)
 	if err != nil {
 		return 0, err
@@ -54,6 +62,34 @@ func (s *Service) RecordNamedChats(ctx context.Context, messages PersonMessages)
 		}
 		recorded += len(named)
 	}
+}
+
+// takeBackLinksSessionsNamed removes the links whose message turned out to be
+// another session's, and keeps those a message of the person's in the same
+// chat names as well.
+func (s *Service) takeBackLinksSessionsNamed(ctx context.Context, messages PersonMessages) error {
+	eventIDs, err := messages.EventIDsOfSessionWrittenResponses(ctx)
+	if err != nil || len(eventIDs) == 0 {
+		return err
+	}
+	linked, err := s.Store.SessionsLinkedByMessages(ctx, eventIDs)
+	if err != nil {
+		return err
+	}
+	for _, sessionID := range linked {
+		theirs, err := messages.PersonResponses(projects.PersonResponseFilter{SessionID: sessionID})
+		if err != nil {
+			return err
+		}
+		named, err := s.chatsNamedIn(ctx, theirs)
+		if err != nil {
+			return err
+		}
+		if err := s.Store.ReplaceSessionContinuationsOfMessages(ctx, sessionID, eventIDs, named); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // chatsNamedIn is the earlier chats the messages name.

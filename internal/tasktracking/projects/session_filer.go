@@ -344,6 +344,8 @@ func sessionFilerPrompt(homes []sessionFilerHome, session sessionToFile, repoNam
 		fmt.Fprintf(&prompt, "Repos it changed, the most changed first: %s\n", strings.Join(names, ", "))
 	}
 	switch {
+	case session.Evidence == SessionFilingEvidenceFirstMessage && session.MessageCount == 0:
+		prompt.WriteString("\nThe chat has just begun. Its first message, which the agent of another chat wrote to start it:\n\n")
 	case session.Evidence == SessionFilingEvidenceFirstMessage:
 		prompt.WriteString("\nThe chat has just begun. Its first message, as the person wrote it:\n\n")
 	case len(session.Messages) == 0:

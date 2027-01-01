@@ -87,6 +87,13 @@ func (s *Server) composeServices() {
 			}
 			return s.principalLookupCache
 		},
+		SessionDisplayName: func(sessionID string) (string, error) {
+			session, err := s.store.GetSession(sessionID)
+			if err != nil {
+				return "", err
+			}
+			return session.DisplayName, nil
+		},
 	}}
 	s.sessionFiles = &sessionfiles.Service{Dependencies: sessionfiles.Dependencies{
 		Cfg:            s.cfg,

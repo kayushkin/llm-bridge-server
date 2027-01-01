@@ -26,6 +26,9 @@ type UserMessageEvent struct {
 	// SenderPrincipalID is the principal the server stamped as the message's
 	// sender; "" when it stamped none.
 	SenderPrincipalID string
+	// SenderSessionID is the session whose agent wrote it; "" when none did,
+	// and on every message from before the server recorded it (2027-01-01).
+	SenderSessionID string
 	// EchoSource is the harness's name for its own copy of a message the
 	// bridge already recorded (otel for Claude Code, rollout for Codex); ""
 	// for the bridge's own copy.
@@ -37,6 +40,7 @@ type UserMessageEvent struct {
 // reads.
 type recordedUserMessageBody struct {
 	SenderPrincipalID string `json:"sender_principal_id"`
+	SenderSessionID   string `json:"sender_session_id"`
 	Extensions        struct {
 		Source string `json:"source"`
 	} `json:"extensions"`
@@ -72,6 +76,7 @@ func (s *Store) UserMessagesInEventRange(afterEventID, throughEventID int64) ([]
 			return nil, fmt.Errorf("user_message event %d of session %s: %w", message.EventID, message.SessionID, err)
 		}
 		message.SenderPrincipalID = decoded.SenderPrincipalID
+		message.SenderSessionID = decoded.SenderSessionID
 		message.EchoSource = decoded.Extensions.Source
 		message.Text = decoded.Result.Text
 		messages = append(messages, message)
@@ -129,7 +134,9 @@ type SessionUserMessage struct {
 	// SenderPrincipalID is the principal the server stamped as the sender; ""
 	// when it stamped none.
 	SenderPrincipalID string
-	ClientRequestID   string
+	// SenderSessionID is the session whose agent wrote it, "" when none did.
+	SenderSessionID string
+	ClientRequestID string
 	// Text and Blocks are the message as it was sent: one of the two.
 	Text   string
 	Blocks []msg.ContentBlock
@@ -137,6 +144,7 @@ type SessionUserMessage struct {
 
 type sentUserMessageBody struct {
 	SenderPrincipalID string `json:"sender_principal_id"`
+	SenderSessionID   string `json:"sender_session_id"`
 	ClientRequestID   string `json:"client_request_id"`
 	Extensions        struct {
 		Source string `json:"source"`
@@ -186,6 +194,7 @@ func (s *Store) NewestUserMessagesOfSession(sessionID string, beforeEventID int6
 			return nil, fmt.Errorf("user_message event %d of session %s: %w", found.message.EventID, sessionID, err)
 		}
 		found.message.SenderPrincipalID = decoded.SenderPrincipalID
+		found.message.SenderSessionID = decoded.SenderSessionID
 		found.message.ClientRequestID = decoded.ClientRequestID
 		found.message.Text = decoded.Result.Text
 		found.message.Blocks = decoded.Result.Blocks

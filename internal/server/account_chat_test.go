@@ -16,6 +16,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models"
 	"github.com/kayushkin/llm-bridge-server/internal/agents/models/modelrouting"
 	"github.com/kayushkin/llm-bridge-server/internal/chatlinks"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -200,22 +201,23 @@ func TestAccountChatDelivery(t *testing.T) {
 			t.Fatalf("worker %+v", worker)
 		}
 	}
-	if agent.sender != id || strings.Contains(agent.text, "spoof") || !strings.Contains(agent.text, "use a tool") || strings.Contains(agent.text, profile.Instructions) {
-		t.Fatalf("message from %s: %s", agent.sender, agent.text)
+	if agent.sender.PrincipalID != id || strings.Contains(agent.text, "spoof") || !strings.Contains(agent.text, "use a tool") || strings.Contains(agent.text, profile.Instructions) {
+		t.Fatalf("message from %s: %s", agent.sender.PrincipalID, agent.text)
 	}
 	if len(c.multichat.sends) != 4 || c.multichat.sends[3]["body"] != "Done" {
 		t.Fatal(c.multichat.sends)
 	}
-	if answer := agent.SessionMessenger.SendMessageFromThisServer(ctx, "br_worker_2", msg.SendMessageRequest{Message: "repeat"}, id); answer.Status != 403 {
+	if answer := agent.SessionMessenger.SendMessageFromThisServer(ctx, "br_worker_2", msg.SendMessageRequest{Message: "repeat"}, messagesender.SenderIDs{PrincipalID: id}); answer.Status != 403 {
 		t.Fatal("direct send to worker", answer.Status)
 	}
 }
 
 type testChatAgent struct {
 	chatlinks.SessionMessenger
-	service      *chatlinks.Service
-	created      []msg.CreateSessionRequest
-	sender, text string
+	service *chatlinks.Service
+	created []msg.CreateSessionRequest
+	sender  messagesender.SenderIDs
+	text    string
 }
 
 func (a *testChatAgent) CreateSessionFromThisServer(_ context.Context, r msg.CreateSessionRequest) (*store.Session, sessionanswer.Answer) {
@@ -227,7 +229,7 @@ func (a *testChatAgent) CreateSessionFromThisServer(_ context.Context, r msg.Cre
 	return child, sessionanswer.Answer{}
 }
 
-func (a *testChatAgent) SendAccountAgentMessage(_ context.Context, id string, r msg.SendMessageRequest, sender string) sessionanswer.Answer {
+func (a *testChatAgent) SendAccountAgentMessage(_ context.Context, id string, r msg.SendMessageRequest, sender messagesender.SenderIDs) sessionanswer.Answer {
 	a.sender, a.text = sender, r.Message
 	e := msg.Event{BridgeSessionID: id, Timestamp: time.Now(), Type: msg.EventSystem, System: &msg.SystemEvent{RateLimitStatus: msg.RateLimitRejected}}
 	if len(a.created) == 2 {

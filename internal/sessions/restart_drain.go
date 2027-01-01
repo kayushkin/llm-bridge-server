@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/kayushkin/llm-bridge-server/internal/httpjson"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 
 	serverids "github.com/kayushkin/llm-bridge-server/internal/ids"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -141,7 +142,7 @@ func (s *Service) EndRestartDrain(why string) {
 // check and the record happen under the drain's lock, so a message is either
 // held before the drain ends, and sent by the delivery that follows, or not
 // held at all.
-func (s *Service) HoldMessageIfRestartDraining(sessionID string, request msg.SendMessageRequest, senderPrincipalID, source string) (heldMessageID string, held bool, err error) {
+func (s *Service) HoldMessageIfRestartDraining(sessionID string, request msg.SendMessageRequest, sender messagesender.SenderIDs, source string) (heldMessageID string, held bool, err error) {
 	drain := &s.RestartDrain
 	drain.mu.Lock()
 	if !drain.draining {
@@ -150,7 +151,7 @@ func (s *Service) HoldMessageIfRestartDraining(sessionID string, request msg.Sen
 	}
 	heldMessageID = serverids.NewHeldMessageID()
 	err = s.Store.HoldMessage(store.HeldMessage{HeldMessageID: heldMessageID, SessionID: sessionID,
-		Request: request, SenderPrincipalID: senderPrincipalID, Source: source, HeldAt: time.Now()})
+		Request: request, SenderPrincipalID: sender.PrincipalID, SenderSessionID: sender.SessionID, Source: source, HeldAt: time.Now()})
 	drain.mu.Unlock()
 	if err != nil {
 		return "", false, err
@@ -259,7 +260,8 @@ func (s *Service) claimAndSendHeldMessages(held []store.HeldMessage) {
 }
 
 func (s *Service) deliverHeldMessage(message store.HeldMessage) {
-	answer := s.SendMessageFromThisServer(context.Background(), message.SessionID, message.Request, message.SenderPrincipalID)
+	answer := s.SendMessageFromThisServer(context.Background(), message.SessionID, message.Request,
+		messagesender.SenderIDs{PrincipalID: message.SenderPrincipalID, SessionID: message.SenderSessionID})
 	status, body := answer.Status, answer.Body
 	outcome, subtype, detail := store.HeldMessageDelivered, msg.SystemSubtypeHeldMessageDelivered, ""
 	if status == http.StatusAccepted {

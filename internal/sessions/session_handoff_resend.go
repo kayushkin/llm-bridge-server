@@ -8,6 +8,7 @@ import (
 	"time"
 
 	sessionlogstore "github.com/kayushkin/llm-bridge-server/internal/sessionlog/store"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/sessionanswer"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge/msg"
@@ -100,7 +101,7 @@ func (s *Service) sendAgainAfterHandoff(ctx context.Context, session *store.Sess
 		request = SendMessageRequest{Blocks: append([]msg.ContentBlock{{Type: msg.BlockText, Text: &msg.TextBlock{Text: report}}}, attachments...)}
 	}
 	// No sender: the server sends it, and the person's own copy names them.
-	return s.sendUnderDeliveryLock(ctx, session.SessionID, request, "")
+	return s.sendUnderDeliveryLock(ctx, session.SessionID, request, messagesender.SenderIDs{})
 }
 
 // handoffReport is the message as the harness reads it: what happened to it,

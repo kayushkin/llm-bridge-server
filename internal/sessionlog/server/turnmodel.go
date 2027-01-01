@@ -88,6 +88,12 @@ type Entry struct {
 	SenderPrincipalID string `json:"senderPrincipalId,omitempty"`
 	SenderDisplayName string `json:"senderDisplayName,omitempty"`
 
+	// SenderSessionID and SenderSessionDisplayName are Event.SenderSessionID
+	// and Event.SenderSessionDisplayName: the session whose agent wrote the
+	// message, and its name then. Empty when none did.
+	SenderSessionID          string `json:"senderSessionId,omitempty"`
+	SenderSessionDisplayName string `json:"senderSessionDisplayName,omitempty"`
+
 	// EventType is the canonical Event.Type. chat-core's terminal-state
 	// selector reads it to decide whether a session ended (reduce/terminalState.ts)
 	// for the event types that carry no dedicated Kind of their own.
@@ -588,7 +594,8 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 			ClientRequestID:   ev.ClientRequestID,
 			SenderPrincipalID: ev.SenderPrincipalID,
 			SenderDisplayName: ev.SenderDisplayName,
-			EventType:         string(ev.Type),
+			SenderSessionID:   ev.SenderSessionID, SenderSessionDisplayName: ev.SenderSessionDisplayName,
+			EventType: string(ev.Type),
 		}
 		switch ev.Type {
 		case msg.EventUserMessage, msg.EventResult, msg.EventThinking, msg.EventStream, msg.EventBlock, msg.EventError, msg.EventSystem:

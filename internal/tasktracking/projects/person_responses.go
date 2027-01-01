@@ -199,7 +199,7 @@ func (store *Store) RecordPersonResponses(responses []PersonResponse, position P
 // PendingPersonResponses is the newest limit responses not summarized yet,
 // newest first, so the chats a person has now get their summaries first.
 func (store *Store) PendingPersonResponses(limit int) ([]PersonResponse, error) {
-	rows, err := store.database.Query(`SELECT `+personResponseColumns+` FROM person_responses WHERE summary_kind = $1 ORDER BY event_id DESC LIMIT $2`,
+	rows, err := store.database.Query(`SELECT `+personResponseColumns+` FROM person_responses WHERE summary_kind = $1 AND `+writtenByThePerson+` ORDER BY event_id DESC LIMIT $2`,
 		PersonResponseSummaryPending, limit)
 	if err != nil {
 		return nil, err
@@ -274,7 +274,7 @@ type PersonResponseFilter struct {
 
 // PersonResponses lists responses.
 func (store *Store) PersonResponses(filter PersonResponseFilter) ([]PersonResponse, error) {
-	var conditions []string
+	conditions := []string{writtenByThePerson}
 	var arguments []any
 	placeholder := func(value any) string {
 		arguments = append(arguments, value)
@@ -306,10 +306,7 @@ func (store *Store) PersonResponses(filter PersonResponseFilter) ([]PersonRespon
 	if filter.BeforeEventID > 0 {
 		conditions = append(conditions, "event_id < "+placeholder(filter.BeforeEventID))
 	}
-	query := `SELECT ` + personResponseColumns + ` FROM person_responses`
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
+	query := `SELECT ` + personResponseColumns + ` FROM person_responses WHERE ` + strings.Join(conditions, " AND ")
 	if filter.NewestFirst {
 		query += " ORDER BY event_id DESC"
 	} else {
@@ -340,7 +337,7 @@ const (
 func (store *Store) ChatsRepeatingOneMessage() (map[string]int64, error) {
 	rows, err := store.database.Query(`WITH single_message_chats AS (
 			SELECT session_id, min(sender_principal_id) AS sender_principal_id, min(sent_at) AS sent_at, min(lower(btrim(text, E' \t\r\n'))) AS message
-			FROM person_responses GROUP BY session_id HAVING count(*) = 1
+			FROM person_responses WHERE `+writtenByThePerson+` GROUP BY session_id HAVING count(*) = 1
 		), repeats AS (
 			SELECT session_id, count(*) OVER (PARTITION BY sender_principal_id, message ORDER BY sent_at
 				RANGE BETWEEN $1::bigint PRECEDING AND $1::bigint FOLLOWING) - 1 AS other_chats
@@ -365,7 +362,7 @@ func (store *Store) ChatsRepeatingOneMessage() (map[string]int64, error) {
 
 // PersonResponseCounts is how many responses there are of each summary kind.
 func (store *Store) PersonResponseCounts() (map[string]int, error) {
-	rows, err := store.database.Query(`SELECT summary_kind, count(*) FROM person_responses GROUP BY summary_kind`)
+	rows, err := store.database.Query(`SELECT summary_kind, count(*) FROM person_responses WHERE ` + writtenByThePerson + ` GROUP BY summary_kind`)
 	if err != nil {
 		return nil, err
 	}

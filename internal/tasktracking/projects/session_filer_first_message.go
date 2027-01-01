@@ -30,8 +30,9 @@ type FirstMessageFiling struct {
 // FileSessionFromFirstMessage files one chat from its first message, unless
 // no model role is set for it, the chat is filed or judged already, or it is
 // not a chat the filer files. The caller bounds how long it may take with
-// ctx.
-func (filer *SessionFiler) FileSessionFromFirstMessage(ctx context.Context, sessionID, firstMessage string) (FirstMessageFiling, error) {
+// ctx. writtenByAnotherSession says an agent wrote the message to start the
+// chat, so it is no message of the person's.
+func (filer *SessionFiler) FileSessionFromFirstMessage(ctx context.Context, sessionID, firstMessage string, writtenByAnotherSession bool) (FirstMessageFiling, error) {
 	modelRole := ""
 	if filer.FirstMessageModelRole != nil {
 		modelRole = filer.FirstMessageModelRole()
@@ -77,6 +78,9 @@ func (filer *SessionFiler) FileSessionFromFirstMessage(ctx context.Context, sess
 	}
 	session := sessionToFile{Session: record, Evidence: SessionFilingEvidenceFirstMessage, MessageCount: 1,
 		Messages: []string{firstCharacters(firstMessage, FirstMessageFilingMaximumCharacters)}}
+	if writtenByAnotherSession {
+		session.MessageCount = 0
+	}
 	schema, err := sessionFilerOutputSchema(homes)
 	if err != nil {
 		return FirstMessageFiling{}, err

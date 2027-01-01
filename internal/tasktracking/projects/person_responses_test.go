@@ -209,6 +209,8 @@ func TestJudgePersonMessage(t *testing.T) {
 		{"a delegate", message(200, "principal_000001", "do it"), delegate, "", "", "", "a session another session runs"},
 		{"a harness's subagent", message(200, "principal_000001", "do it"), subagent, "", "", "", "a session another session runs"},
 		{"empty", message(200, "principal_000001", "  \n"), chat, "", "", "", "empty"},
+		{"another session's, in the person's name", BridgeUserMessage{EventID: 200, SenderPrincipalID: "principal_000001", SenderSessionID: "br_lead", Text: "please fix it"},
+			chat, "", "", "", "written by another session"},
 	}
 	for _, c := range cases {
 		judgement := judgePersonMessage(c.message, c.session, stampedFrom, c.owner)
@@ -552,20 +554,20 @@ func TestFirstMessageFilingAndALaterFilingElsewhere(t *testing.T) {
 		return msg.OneShotResponse{Model: "gpt-made-up", Parsed: parsed}, nil
 	}
 
-	outcome, err := filer.FileSessionFromFirstMessage(context.Background(), "br_new", "Put the Grinch on in the library")
+	outcome, err := filer.FileSessionFromFirstMessage(context.Background(), "br_new", "Put the Grinch on in the library", false)
 	if err != nil || outcome.Filing == nil || outcome.Filing.Status != SessionFilingFiled || outcome.Filing.Evidence != SessionFilingEvidenceFirstMessage ||
 		outcome.Filing.ProjectID != library.ID {
 		t.Fatalf("filing from the first message: %+v, %v", outcome, err)
 	}
-	if again, err := filer.FileSessionFromFirstMessage(context.Background(), "br_new", "Put the Grinch on in the library"); err != nil || again.Filing != nil ||
+	if again, err := filer.FileSessionFromFirstMessage(context.Background(), "br_new", "Put the Grinch on in the library", false); err != nil || again.Filing != nil ||
 		!strings.Contains(again.Skipped, "filed already") {
 		t.Errorf("filing a filed chat again: %+v, %v; want it skipped", again, err)
 	}
-	if delegate, err := filer.FileSessionFromFirstMessage(context.Background(), "br_delegate", "do the work"); err != nil || delegate.Filing != nil {
+	if delegate, err := filer.FileSessionFromFirstMessage(context.Background(), "br_delegate", "do the work", false); err != nil || delegate.Filing != nil {
 		t.Errorf("filing a delegate: %+v, %v; want it skipped", delegate, err)
 	}
 	filer.FirstMessageModelRole = func() string { return "" }
-	if off, err := filer.FileSessionFromFirstMessage(context.Background(), "br_by_hand", "Put the Grinch on in the library"); err != nil || off.Filing != nil ||
+	if off, err := filer.FileSessionFromFirstMessage(context.Background(), "br_by_hand", "Put the Grinch on in the library", false); err != nil || off.Filing != nil ||
 		!strings.Contains(off.Skipped, "no model role") {
 		t.Errorf("filing with no role set: %+v, %v; want it skipped", off, err)
 	}
@@ -590,6 +592,120 @@ func TestFirstMessageFilingAndALaterFilingElsewhere(t *testing.T) {
 	}
 	if links, err := store.Links(LinkFilter{EntityType: EntitySession, EntityRef: "br_by_hand"}); err != nil || len(links) != 1 || links[0].ProjectID != library.ID {
 		t.Errorf("links of a chat a person filed: %+v, %v; want theirs alone", links, err)
+	}
+}
+
+// A chat another session's agent opened is filed by that message, and the
+// model is told that the person did not write it.
+func TestAChatAnotherSessionOpenedIsFiledAsThat(t *testing.T) {
+	bridge := &memoryBridge{sessions: map[string]BridgeSession{"br_started": personChat("br_started", "principal_000001")}}
+	store := newTestStore(t)
+	filer := &SessionFiler{Store: store, Owners: &Owners{Bridge: bridge}, ModelRole: "balanced", UnsureBelowConfidence: 0.85, Window: time.Hour, SessionsPerPass: 1,
+		FirstMessageModelRole: func() string { return "efficient" }}
+	library, err := store.CreateProject(ProjectFields{Name: pointerTo("Library"), Goal: pointerTo("The film library.")}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prompt string
+	bridge.oneShot = func(request msg.OneShotRequest) (msg.OneShotResponse, error) {
+		prompt = request.Prompt
+		parsed, _ := json.Marshal(sessionFilerVerdict{ProjectID: library.ID, Confidence: 0.9, ChatKind: ChatKindErrand, Why: "It names the library."})
+		return msg.OneShotResponse{Model: "gpt-made-up", Parsed: parsed}, nil
+	}
+	outcome, err := filer.FileSessionFromFirstMessage(context.Background(), "br_started", "Watch the library build", true)
+	if err != nil || outcome.Filing == nil || outcome.Filing.ProjectID != library.ID {
+		t.Fatalf("filing a chat a session opened: %+v, %v", outcome, err)
+	}
+	if !strings.Contains(prompt, "which the agent of another chat wrote") || !strings.Contains(prompt, "Watch the library build") || strings.Contains(prompt, "as the person wrote it") {
+		t.Errorf("the prompt does not say who wrote the message:\n%s", prompt)
+	}
+}
+
+// A response found to be another session's is kept and marked, and no reader
+// takes it for the person's until the mark is taken back.
+func TestAMarkedResponseIsNoLongerThePersons(t *testing.T) {
+	bridge := &memoryBridge{sessions: map[string]BridgeSession{"br_worker": personChat("br_worker", "principal_000001"), "br_other": personChat("br_other", "principal_000001")}}
+	bridge.write(conversationStep{sessionID: "br_worker", user: "Report to me when the build ends", sender: "principal_000001"},
+		conversationStep{sessionID: "br_worker", user: "paint the door green", sender: "principal_000001"})
+	store, responses := newPersonResponses(t, bridge, "")
+	if _, err := responses.Recorder.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	library, err := store.CreateProject(ProjectFields{Name: pointerTo("Library")}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sessionID := range []string{"br_worker", "br_other"} {
+		if _, err := store.RecordSessionFiling(SessionFiling{SessionID: sessionID, Evidence: SessionFilingEvidenceMessages, ProjectID: library.ID, Confidence: 0.95,
+			ChatKind: ChatKindAsk, Status: SessionFilingFiled, CreatedBy: SessionFilerName}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() []string {
+		t.Helper()
+		found, err := store.PersonResponses(PersonResponseFilter{SessionID: "br_worker"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var texts []string
+		for _, response := range found {
+			texts = append(texts, response.Text)
+		}
+		return texts
+	}
+	all, err := store.PersonResponses(PersonResponseFilter{SessionID: "br_worker"})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("recorded %+v, %v; want two", all, err)
+	}
+	report := all[0]
+	if !strings.HasPrefix(report.Text, "Report") {
+		report = all[1]
+	}
+	mark := SessionWrittenMark{PersonResponseIDs: []string{report.ID}, SessionWritten: true, Reason: "it opens as one agent writes to another", WrittenBySessionID: "br_lead", MarkedBy: "test"}
+	for pass, want := range []SessionWrittenMarkAnswer{{Changed: 1, Marked: 1}, {Changed: 0, Marked: 1}} {
+		if answer, err := store.MarkPersonResponsesSessionWritten(mark); err != nil || answer != want {
+			t.Errorf("mark %d: %+v, %v; want %+v", pass, answer, err, want)
+		}
+	}
+	if texts := read(); len(texts) != 1 || texts[0] != "paint the door green" {
+		t.Errorf("responses after the mark: %q, want only the person's", texts)
+	}
+	if projectContext, err := responses.ContextForSession("br_other", "principal_000001"); err != nil || strings.Contains(projectContext.Text, "Report to me") ||
+		!strings.Contains(projectContext.Text, "paint the door green") {
+		t.Errorf("the project context after the mark: %v\n%s", err, projectContext.Text)
+	}
+	if after, err := store.PersonResponsesRecordedAfter(context.Background(), "", 10); err != nil || len(after) != 1 {
+		t.Errorf("read in order after the mark: %+v, %v; want one", after, err)
+	}
+	if eventIDs, err := store.EventIDsOfSessionWrittenResponses(context.Background()); err != nil || len(eventIDs) != 1 || eventIDs[0] != report.EventID {
+		t.Errorf("the marked messages: %v, %v; want %d", eventIDs, err, report.EventID)
+	}
+	// The recorder reads the log again and does not write the message a second time.
+	if err := store.MovePersonResponseReaderBack(0); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := responses.Recorder.Run(context.Background()); err != nil || again.Recorded != 0 {
+		t.Errorf("a pass read again: %+v, %v; want nothing recorded", again, err)
+	}
+
+	for _, refused := range []SessionWrittenMark{
+		{SessionWritten: true, Reason: "why", MarkedBy: "test"},
+		{PersonResponseIDs: []string{report.ID}, SessionWritten: true, MarkedBy: "test"},
+		{PersonResponseIDs: []string{"project_000001"}, SessionWritten: true, Reason: "why", MarkedBy: "test"},
+	} {
+		if _, err := store.MarkPersonResponsesSessionWritten(refused); !errors.Is(err, ErrInvalid) {
+			t.Errorf("mark %+v: %v, want it refused", refused, err)
+		}
+	}
+	unknown := SessionWrittenMark{PersonResponseIDs: []string{report.ID, PersonResponseIDPrefix + "_999999"}, SessionWritten: false}
+	if _, err := store.MarkPersonResponsesSessionWritten(unknown); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a mark naming a response there is not: %v, want not found", err)
+	}
+	if answer, err := store.MarkPersonResponsesSessionWritten(SessionWrittenMark{PersonResponseIDs: []string{report.ID}}); err != nil || answer != (SessionWrittenMarkAnswer{Changed: 1}) {
+		t.Errorf("taking the mark back: %+v, %v", answer, err)
+	}
+	if texts := read(); len(texts) != 2 {
+		t.Errorf("responses after the mark was taken back: %q, want both", texts)
 	}
 }
 

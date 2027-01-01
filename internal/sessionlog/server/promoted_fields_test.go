@@ -89,6 +89,8 @@ func TestPromotedFields_TheSenderSurvivesToThePage(t *testing.T) {
 		{id: 1, ev: msg.Event{Type: msg.EventUserMessage, TurnID: "t", Timestamp: base,
 			SenderPrincipalID: "principal_000002", SenderDisplayName: "Priya Raman", Result: &msg.ResultEvent{Text: "hi"}}},
 		{id: 2, ev: msg.Event{Type: msg.EventUserMessage, TurnID: "u", Timestamp: base.Add(time.Second), Result: &msg.ResultEvent{Text: "from a script"}}},
+		{id: 3, ev: msg.Event{Type: msg.EventUserMessage, TurnID: "v", Timestamp: base.Add(2 * time.Second),
+			SenderSessionID: "br_lead", SenderSessionDisplayName: "Spring fair", Result: &msg.ResultEvent{Text: "from another chat"}}},
 	}
 	m := buildTurnModel("sess", mkRows(t, rows), false)
 	for id, e := range m.Entries {
@@ -98,7 +100,10 @@ func TestPromotedFields_TheSenderSurvivesToThePage(t *testing.T) {
 	if got := entryByEventID(t, m, 1); got.SenderPrincipalID != "principal_000002" || got.SenderDisplayName != "Priya Raman" {
 		t.Errorf("sender = %q / %q, want principal_000002 / Priya Raman", got.SenderPrincipalID, got.SenderDisplayName)
 	}
-	if got := entryByEventID(t, m, 2); got.SenderPrincipalID != "" || got.SenderDisplayName != "" {
+	if got := entryByEventID(t, m, 3); got.SenderSessionID != "br_lead" || got.SenderSessionDisplayName != "Spring fair" {
+		t.Errorf("sending session = %q / %q, want br_lead / Spring fair", got.SenderSessionID, got.SenderSessionDisplayName)
+	}
+	if got := entryByEventID(t, m, 2); got.SenderPrincipalID != "" || got.SenderDisplayName != "" || got.SenderSessionID != "" {
 		t.Errorf("a message with no recorded sender got %q / %q", got.SenderPrincipalID, got.SenderDisplayName)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/kayushkin/llm-bridge-server/internal/access/requestcaller"
+	"github.com/kayushkin/llm-bridge-server/internal/sessions/messagesender"
 	"github.com/kayushkin/llm-bridge-server/internal/textutil"
 
 	"github.com/kayushkin/llm-bridge-server/internal/store"
@@ -121,11 +122,12 @@ func (s *Service) describeTargetSessionAction(ctx context.Context, session *stor
 }
 
 // sendToSessionAction sends the message, with the typed values in place,
-// through POST /sessions/{id}/send, so it reaches the target as a person's
-// message would: over-budget refusal, harness start, archive reopening and all.
-func (s *Service) sendToSessionAction(offer msg.SessionActionOffer, inputValues map[string]string) SessionActionOutcome {
+// through POST /sessions/{id}/send, so the target takes it as it takes a
+// person's message: over-budget refusal, harness start, archive reopening and
+// all. The message names the session that wrote it as its sender.
+func (s *Service) sendToSessionAction(offering *store.Session, offer msg.SessionActionOffer, inputValues map[string]string) SessionActionOutcome {
 	message := FillSessionActionMessageInputs(offer.Message, inputValues)
-	output, err := s.SendMessageInternally(offer.TargetSessionID, message)
+	output, err := s.SendMessageInternally(offer.TargetSessionID, message, messagesender.WrittenBySession(offering.SessionID))
 	if err != nil {
 		return SessionActionOutcome{Output: output, ResultSessionID: offer.TargetSessionID, Err: err}
 	}
