@@ -64,6 +64,10 @@ type SessionSummaryRow struct {
 	// ControlledBy is msg.ManagedSession.ControlledBy: msg.ControlledByHarness
 	// for a subagent that runs inside its parent's process.
 	ControlledBy string
+
+	// PersonaName is msg.ManagedSession.PersonaName: the character the chat
+	// speaks as, "" for none.
+	PersonaName string
 }
 
 // summarySessionIDExpression is the projected session id: session_id falling
@@ -79,7 +83,7 @@ const summarySessionIDExpression = `COALESCE(NULLIF(session_id, ''), bridge_id)`
 
 // summaryColumns are the projected columns, in scan order. The cursor is made
 // in Go from the row's updated_at and its projected session id.
-const summaryColumns = summarySessionIDExpression + `, state, harness, instance_id, type, purpose, mode, folder_name, display_name, agent_id, bundle_id, updated_at, created_at, manager_session_id, spend_usd, status, working_dir, principal_id, COALESCE(controlled_by, '')`
+const summaryColumns = summarySessionIDExpression + `, state, harness, instance_id, type, purpose, mode, folder_name, display_name, agent_id, bundle_id, updated_at, created_at, manager_session_id, spend_usd, status, working_dir, principal_id, COALESCE(controlled_by, ''), persona_name`
 
 // SessionSummaryFilter narrows ListSessionSummaries to the rows matching every
 // non-empty axis. An empty axis constrains nothing, and the values within one
@@ -309,7 +313,7 @@ func (s *Store) ListSessionSummaries(limit int, before string, filter SessionSum
 		if err := rows.Scan(
 			&r.SessionID, &r.State, &r.Harness, &r.InstanceID, &r.Type, &r.Purpose,
 			&r.Mode, &r.FolderName, &r.DisplayName, &r.AgentID, &r.BundleID, &r.UpdatedAt, &r.CreatedAt,
-			&r.ManagerSessionID, &r.SpendUSD, &statusJSON, &r.WorkingDir, &r.PrincipalID, &r.ControlledBy,
+			&r.ManagerSessionID, &r.SpendUSD, &statusJSON, &r.WorkingDir, &r.PrincipalID, &r.ControlledBy, &r.PersonaName,
 		); err != nil {
 			return nil, err
 		}

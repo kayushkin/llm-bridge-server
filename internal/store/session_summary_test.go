@@ -888,10 +888,13 @@ func TestAHeldMessageKeepsItsSender(t *testing.T) {
 }
 
 // A summary row says who the session was started as.
-func TestListSessionSummaries_RowCarriesItsPrincipal(t *testing.T) {
+func TestListSessionSummaries_RowCarriesItsPrincipalAndCharacter(t *testing.T) {
 	s := testStore(t)
 	if err := s.CreateSession(&Session{SessionID: "a", Harness: "claude_code", State: "idle", PrincipalID: "principal_000002",
 		Type: msg.SessionType("interactive"), Mode: msg.SessionModeEvents}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSessionPersona("a", "pebble", "Pebble"); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.ListSessionSummaries(10, "", SessionSummaryFilter{})
@@ -900,5 +903,8 @@ func TestListSessionSummaries_RowCarriesItsPrincipal(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].PrincipalID != "principal_000002" {
 		t.Fatalf("rows = %+v, want one started as principal_000002", rows)
+	}
+	if rows[0].PersonaName != "Pebble" {
+		t.Fatalf("the row names the character %q, want Pebble", rows[0].PersonaName)
 	}
 }

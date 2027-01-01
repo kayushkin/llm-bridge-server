@@ -231,7 +231,7 @@ func TestConfigWithUnknownModelIs400AndLeavesTheRowAlone(t *testing.T) {
 	}
 }
 
-func TestForkCarriesTheParentHarnessConfig(t *testing.T) {
+func TestForkCarriesTheParentHarnessConfigAndCharacter(t *testing.T) {
 	pathWithNoHarnessBinary(t) // the fork's spawn fails; the row it creates is what this pins
 	srv, st, instID := testServerWithInstance(t, msg.HarnessMock)
 	// Fork refuses a parent with no harness_session_id (409), and only a session
@@ -241,7 +241,8 @@ func TestForkCarriesTheParentHarnessConfig(t *testing.T) {
 		SessionID: "br_parent", Harness: msg.HarnessMock, InstanceID: instID,
 		HarnessSessionID: "11111111-2222-3333-4444-555555555555",
 		State:            string(msg.SessionIdle), Type: msg.SessionTypeInteractive, Purpose: msg.PurposeChat, Origin: "test",
-		HarnessConfig: json.RawMessage(`{"model":"mock-model-alt"}`),
+		HarnessConfig:    json.RawMessage(`{"model":"mock-model-alt"}`),
+		PersonaAgentSlug: "pebble", PersonaName: "Pebble",
 	}
 	if err := st.CreateSession(parent); err != nil {
 		t.Fatalf("seed parent: %v", err)
@@ -258,6 +259,9 @@ func TestForkCarriesTheParentHarnessConfig(t *testing.T) {
 	}
 	if model, _ := pinnedModel(t, row.HarnessConfig); model != "mock-model-alt" {
 		t.Fatalf("fork pinned model = %q; want the parent's mock-model-alt — a fork used to lose it entirely", model)
+	}
+	if row.PersonaAgentSlug != "pebble" || row.PersonaName != "Pebble" {
+		t.Fatalf("fork speaks as %q, %q; want the parent's pebble, Pebble", row.PersonaAgentSlug, row.PersonaName)
 	}
 }
 

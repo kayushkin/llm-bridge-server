@@ -47,8 +47,10 @@ func (s *Service) SyncPromptHarnessDeliveries() {
 }
 
 // InjectPromptContext puts the host prompt, the prompt of every project the
-// session's working directory sits in, and the context sections its card's
-// tags select into the session's HarnessConfig. agent-store decides what that
+// session's working directory sits in, the context sections its card's tags
+// select, the character a person's chat speaks as with its notes
+// (session_persona.go) and the chat's project context into the session's
+// HarnessConfig. agent-store decides what that
 // is, per harness: a harness that reads a rendered file itself is given only
 // what that file does not already carry, so no harness gets the same text
 // twice and none gets less than the others.
@@ -74,6 +76,11 @@ func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, 
 		// Loud, and the session still starts, as below.
 		log.Printf("[context] ERROR session %s starts WITHOUT its card's context sections: %v", sess.SessionID, err)
 	}
+	persona, err := s.personaForStart(sess)
+	if err != nil {
+		log.Printf("[persona] ERROR session %s starts as nobody: %v", sess.SessionID, err)
+	}
+	contextTags = persona.contextTags(contextTags)
 
 	res, err := s.AgentStore().ResolveContext(string(sess.Harness), workDir, contextTags)
 	if err != nil {
@@ -85,7 +92,8 @@ func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, 
 	if sess.CardID != "" {
 		log.Printf("[context] session %s card %s tags %q in %q: context sections %s", sess.SessionID, sess.CardID, contextTags, workDir, describeMatchedContextSections(res))
 	}
-	content := withProjectContext(withPlacementNote(res.Content, s.placementNoteOfSession(sess.SessionID)), s.projectContextOfSession(sess))
+	prompt := withSectionAfter(res.Content, s.personaNotesOfSession(ctx, sess, persona))
+	content := withSectionAfter(withPlacementNote(prompt, s.placementNoteOfSession(sess.SessionID)), s.projectContextOfSession(sess))
 	if content == "" {
 		return
 	}
@@ -121,6 +129,7 @@ func (s *Service) InjectPromptContext(ctx context.Context, sess *store.Session, 
 		return
 	}
 	sess.HarnessConfig = merged
+	s.rememberPersona(sess, persona)
 }
 
 // placementNoteOfSession is what the session's placement tells its agent, or

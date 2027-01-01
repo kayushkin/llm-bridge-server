@@ -13,6 +13,7 @@ import (
 	"github.com/kayushkin/llm-bridge-server/internal/access/grantcheck"
 	"github.com/kayushkin/llm-bridge-server/internal/harnesscatalog"
 
+	"github.com/kayushkin/llm-bridge-server/internal/config"
 	"github.com/kayushkin/llm-bridge-server/internal/sessions/harnessconfig"
 
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/issues/issuereads"
@@ -347,8 +348,8 @@ func (s *Service) EffectiveConfigFor(ctx context.Context, sess *store.Session, s
 }
 
 // effectiveContext reports the context sections a spawn would inject: the
-// same card read and the same agent-store resolution InjectPromptContext
-// makes. A dry run with no card takes the query's tags as a card's would be.
+// same card read, the same character and the same agent-store resolution
+// InjectPromptContext makes. A dry run with no card takes the query's tags as a card's would be.
 func (s *Service) effectiveContext(ctx context.Context, sess *store.Session, subject msg.EffectiveConfigSubject, inst *msg.Instance, warn func(string, ...any)) msg.EffectiveSetting {
 	setting := msg.EffectiveSetting{Key: msg.EffectiveSettingContext, Layer: msg.EffectiveLayerNone, Detail: "no card, so no context sections"}
 	var contextTags []string
@@ -367,7 +368,21 @@ func (s *Service) effectiveContext(ctx context.Context, sess *store.Session, sub
 	case subject.DryRun && len(subject.Tags) > 0:
 		contextTags = subject.Tags
 		setting.Layer, setting.Record = msg.EffectiveLayerRequest, "the query's tag parameters, as a card's tags"
-	default:
+	}
+	if s.AgentStore() != nil {
+		persona, err := s.personaForStart(sess)
+		if err != nil {
+			warn("a spawn would start with no character: %v", err)
+		}
+		if persona.given() {
+			contextTags = persona.contextTags(contextTags)
+			setting.Notes = append(setting.Notes, fmt.Sprintf("speaks as %s, agent-store's %q, with that character's notes", persona.Name, persona.AgentSlug))
+			if setting.Record == "" {
+				setting.Layer, setting.Record = msg.EffectiveLayerGlobal, config.SettingSessionsPersonaAgentSlug
+			}
+		}
+	}
+	if setting.Record == "" {
 		return setting
 	}
 	if s.AgentStore() == nil {

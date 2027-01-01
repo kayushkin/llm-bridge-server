@@ -1534,6 +1534,10 @@ func (s *Service) HandleForkSession(w http.ResponseWriter, r *http.Request) {
 		Type:                sessionType,
 		Purpose:             purpose,
 		Origin:              origin,
+		// The copied conversation already speaks as the parent's character, or
+		// as none.
+		PersonaAgentSlug: parent.PersonaAgentSlug,
+		PersonaName:      parent.PersonaName,
 		// A fork runs the parent's setup: its model, its permission mode, its
 		// tool provisioning. Not copying this was how a fork silently landed on
 		// the harness default while the parent ran the model the user chose.

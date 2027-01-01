@@ -59,6 +59,9 @@ type SessionSummary struct {
 	// that runs inside its parent's process, which every direct action is
 	// refused on (not_bridge_controlled), so a client offers none.
 	ControlledBy string `json:"controlledBy"`
+
+	// PersonaName is the character the chat speaks as; "" for none.
+	PersonaName string `json:"personaName"`
 }
 
 // SummaryLookupRequest is the POST /sessions/summary body: the same query the
@@ -154,6 +157,7 @@ func summaryFromRow(r store.SessionSummaryRow) SessionSummary {
 		WorkingDir:       r.WorkingDir,
 		PrincipalID:      r.PrincipalID,
 		ControlledBy:     r.ControlledBy,
+		PersonaName:      r.PersonaName,
 	}
 }
 

@@ -46,23 +46,29 @@ type Dependencies struct {
 	ChatLinkService *chatlinks.Service
 	// ConversationArchive puts back a conversation the harness would not
 	// find on disk before a session on this machine starts.
-	ConversationArchive  ConversationArchive
-	GrantChecker         *grantcheck.Checker
-	Harness              *harness.Manager
-	HarnessStore         func() *machines.Store
-	HookStore            *hooks.Store
-	IssueReads           func() *issuereads.Reader
-	KeepAwake            func() *keepawake.Controller
-	Login                *login.Service
-	MachineRoutes        *machineroutes.Service
-	MessageSenders       *messagesender.Senders
-	ModelStore           func() *models.Store
-	OneShotRouter        func() *modelrouting.Router
-	ParkedAsks           *parkedasks.Asks
-	Peers                *peers.Service
-	PermissionGate       *permissiongate.Service
-	PrincipalLookupCache func() PrincipalLookupCache
-	PrincipalStore       func() PrincipalStore
+	ConversationArchive ConversationArchive
+	GrantChecker        *grantcheck.Checker
+	Harness             *harness.Manager
+	HarnessStore        func() *machines.Store
+	HookStore           *hooks.Store
+	IssueReads          func() *issuereads.Reader
+	KeepAwake           func() *keepawake.Controller
+	Login               *login.Service
+	MachineRoutes       *machineroutes.Service
+	MessageSenders      *messagesender.Senders
+	ModelStore          func() *models.Store
+	OneShotRouter       func() *modelrouting.Router
+	ParkedAsks          *parkedasks.Asks
+	Peers               *peers.Service
+	PermissionGate      *permissiongate.Service
+	// PersonaNotes reads the notes of the character that answers a person's
+	// chat, nil while the notes module is not open.
+	PersonaNotes func() PersonaNotes
+	// PrincipalIsAdministrator is whether the principal is an administrator
+	// now: marked one, and not disabled.
+	PrincipalIsAdministrator func(ctx context.Context, principalID string) (bool, error)
+	PrincipalLookupCache     func() PrincipalLookupCache
+	PrincipalStore           func() PrincipalStore
 	// ProjectFilingAndContext is project-store, nil while it is not open:
 	// it files a chat from its first message and gives each start of a
 	// chat its project context.

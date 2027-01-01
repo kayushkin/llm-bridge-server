@@ -355,6 +355,7 @@ func SettingDefinitions() []servicesettings.Definition {
 	definitions = append(definitions, kanbanStoreSettingDefinitions()...)
 	definitions = append(definitions, supportLearningSettingDefinitions()...)
 	definitions = append(definitions, sessionReviewSettingDefinitions()...)
+	definitions = append(definitions, sessionPersonaSettingDefinitions()...)
 	definitions = append(definitions, orchestratorSettingDefinitions()...)
 	definitions = append(definitions, usageAndEvalSettingDefinitions()...)
 	definitions = append(definitions, mailSettingDefinitions()...)

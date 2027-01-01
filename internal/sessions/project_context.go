@@ -97,9 +97,9 @@ func (s *Service) projectContextOfSession(sess *store.Session) string {
 	return section.Text
 }
 
-// withProjectContext puts the project context after the rest of the prompt.
-// The section carries its own heading.
-func withProjectContext(prompt, section string) string {
+// withSectionAfter puts a section that carries its own heading after the rest
+// of the prompt.
+func withSectionAfter(prompt, section string) string {
 	if section == "" {
 		return prompt
 	}
