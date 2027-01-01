@@ -59,3 +59,21 @@ func TestNewestUserMessagesOfSessionLeavesOutCopies(t *testing.T) {
 		}
 	}
 }
+
+func TestLatestAssistantTextIsTheLastMessageAmongTheNewestEvents(t *testing.T) {
+	s := newTestStore(t)
+	type body = map[string]any
+	latest := func(want string, within int) {
+		t.Helper()
+		if text, err := s.LatestAssistantText("br_1", within); err != nil || text != want {
+			t.Fatalf("the last thing said within %d events: %q %v, want %q", within, text, err, want)
+		}
+	}
+	latest("", 10)
+	addEvent(t, s, "br_1", "block", body{"block": body{"block": body{"type": "text", "text_block": body{"text": "I start."}}}})
+	addEvent(t, s, "br_1", "block", body{"block": body{"block": body{"type": "text", "text_block": body{"text": "The tiles are painted."}}}})
+	addEvent(t, s, "br_1", "tool_call", body{"tool_call": body{"tool_id": "a", "name": "Bash"}})
+	addEvent(t, s, "br_2", "block", body{"block": body{"block": body{"type": "text", "text_block": body{"text": "Another chat."}}}})
+	latest("The tiles are painted.", 10)
+	latest("The tiles are painted.", 1)
+}

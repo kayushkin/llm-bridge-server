@@ -227,6 +227,23 @@ func (s *Store) NewestUserMessagesOfSession(sessionID string, beforeEventID int6
 	return messages, nil
 }
 
+// LatestAssistantText is the visible text of the last assistant message among
+// the session's newest text events, at most withinNewestEvents of them, "" when
+// they hold none. A message that began before them comes without its start.
+func (s *Store) LatestAssistantText(sessionID string, withinNewestEvents int) (string, error) {
+	var oldest sql.NullInt64
+	err := s.reader.QueryRow(`SELECT min(id) FROM (SELECT id FROM events WHERE session_id = $1 AND type IN ('block', 'stream') ORDER BY id DESC LIMIT $2) newest`,
+		sessionID, withinNewestEvents).Scan(&oldest)
+	if err != nil || !oldest.Valid {
+		return "", err
+	}
+	texts, err := s.AssistantTextBetween(sessionID, oldest.Int64-1, 0)
+	if err != nil || len(texts) == 0 {
+		return "", err
+	}
+	return texts[len(texts)-1], nil
+}
+
 // CountToolCallsAfter is how many tool calls the session recorded after the
 // event afterEventID.
 func (s *Store) CountToolCallsAfter(sessionID string, afterEventID int64) (int, error) {

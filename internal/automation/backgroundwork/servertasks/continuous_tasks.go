@@ -216,6 +216,24 @@ func continuousTasks(dependencies Dependencies) []backgroundwork.Task {
 				config.SettingProjectsSessionFilerModelRole+" is empty, so a pass has no model to judge with."),
 		},
 		{
+			Key:   "session_teams",
+			Title: "Look at the open chats",
+			Description: "When the open chats have changed, at most once every projects.session_teams.interval, one model call reads the whole list and says what each chat does, whether its work is done, and which chat it works for where no record says; " +
+				"switched off, teams are drawn from the records alone and no chat counts as finished until it is put away.",
+			Group:             backgroundwork.GroupProjectsAndWork,
+			Kind:              backgroundwork.KindContinuous,
+			SwitchedBy:        backgroundwork.SwitchedBySetting,
+			EnabledSettingKey: config.SettingProjectsSessionTeamsPassesEnabled,
+			SettingKeys: []string{config.SettingProjectsSessionTeamsPassesEnabled, config.SettingProjectsSessionTeamsInterval, config.SettingProjectsSessionTeamsModelRole,
+				config.SettingProjectsSessionTeamsLinkFromConfidence, config.SettingOneShotInstanceByProvider},
+			Problem: func() string {
+				if settings.ModelRole(config.SettingProjectsSessionTeamsModelRole) == "" {
+					return config.SettingProjectsSessionTeamsModelRole + " is empty, so no model looks at the open chats."
+				}
+				return ""
+			},
+		},
+		{
 			Key:   "person_responses",
 			Title: "Record what people say in their chats",
 			Description: "Every projects.person_responses.interval, reads the session log on from where the last pass stopped, keeps each message a person wrote in a chat of their own, " +

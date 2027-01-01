@@ -362,3 +362,11 @@ func (owners httpOwners) AnsweredQuestionSignals(ctx context.Context, limit int)
 	err := owners.get(ctx, "/signals?"+query.Encode(), &signals)
 	return signals, err
 }
+
+func (owners httpOwners) TeamSessions(context.Context, time.Time) ([]BridgeTeamSession, error) {
+	return nil, errSessionLogNotFaked
+}
+
+func (owners httpOwners) LatestAssistantText(context.Context, string) (string, error) {
+	return "", errSessionLogNotFaked
+}

@@ -21,6 +21,10 @@ type memoryBridge struct {
 	sessions  map[string]BridgeSession
 	messages  []BridgeUserMessage
 	assistant []memoryAssistantText
+	// teamSessions are what TeamSessions answers, and briefs what SessionBrief
+	// does; nil briefs fail every read of one.
+	teamSessions []BridgeTeamSession
+	briefs       map[string]msg.SessionBriefView
 	// oneShot answers a model call; nil fails every call.
 	oneShot func(request msg.OneShotRequest) (msg.OneShotResponse, error)
 	calls   []msg.OneShotRequest
@@ -53,8 +57,11 @@ func (bridge *memoryBridge) SessionBriefsUpdatedSince(context.Context, time.Time
 	return nil, errNotServedByMemoryBridge
 }
 
-func (bridge *memoryBridge) SessionBrief(context.Context, string) (msg.SessionBriefView, error) {
-	return msg.SessionBriefView{}, errNotServedByMemoryBridge
+func (bridge *memoryBridge) SessionBrief(_ context.Context, sessionID string) (msg.SessionBriefView, error) {
+	if bridge.briefs == nil {
+		return msg.SessionBriefView{}, errNotServedByMemoryBridge
+	}
+	return bridge.briefs[sessionID], nil
 }
 
 func (bridge *memoryBridge) OneShot(_ context.Context, request msg.OneShotRequest) (msg.OneShotResponse, error) {
@@ -66,6 +73,20 @@ func (bridge *memoryBridge) OneShot(_ context.Context, request msg.OneShotReques
 		return msg.OneShotResponse{}, errors.New("the model is down")
 	}
 	return answer(request)
+}
+
+func (bridge *memoryBridge) TeamSessions(context.Context, time.Time) ([]BridgeTeamSession, error) {
+	return bridge.teamSessions, nil
+}
+
+func (bridge *memoryBridge) LatestAssistantText(_ context.Context, sessionID string) (string, error) {
+	last := ""
+	for _, text := range bridge.assistant {
+		if text.sessionID == sessionID {
+			last = text.text
+		}
+	}
+	return last, nil
 }
 
 func (bridge *memoryBridge) AnsweredQuestionSignals(context.Context, int) ([]msg.Signal, error) {

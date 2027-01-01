@@ -193,6 +193,9 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 	srv.EnableProjects(&projects.Handlers{Store: projectStore, Owners: owners, SessionFiler: filer,
 		DecisionCapture: &projects.DecisionCapture{Store: projectStore, Owners: owners},
 		Rollups:         &projects.RollupCache{Store: projectStore, Owners: owners},
+		SessionTeams: &projects.SessionTeamService{Store: projectStore, Owners: owners,
+			ModelRole:          func() string { return settings.ModelRole(config.SettingProjectsSessionTeamsModelRole) },
+			LinkFromConfidence: func() float64 { return settings.Decimal(config.SettingProjectsSessionTeamsLinkFromConfidence) }},
 		PersonResponses: &projects.PersonResponses{
 			Recorder: &projects.PersonResponseRecorder{Store: projectStore, Owners: owners,
 				OwnerOfUnownedHistory: func() string { return settings.String(config.SettingProjectsPersonResponsesOwnerOfUnownedHistory) },
@@ -219,6 +222,8 @@ func enableTaskTrackingModules(ctx context.Context, cfg *config.Config, srv *ser
 		return nil, fmt.Errorf("project-store: %s is %s; it must be longer than nothing", config.SettingProjectsSessionFilerInterval, filerInterval)
 	}
 	go srv.RunProjectStoreSessionFiler(ctx, filerInterval, func() bool { return settings.Boolean(config.SettingProjectsSessionFilerEnabled) })
+	go srv.RunProjectStoreSessionTeamPasses(ctx, func() time.Duration { return settings.Duration(config.SettingProjectsSessionTeamsInterval) },
+		func() bool { return settings.Boolean(config.SettingProjectsSessionTeamsPassesEnabled) })
 	responsesInterval := settings.Duration(config.SettingProjectsPersonResponsesInterval)
 	if responsesInterval <= 0 {
 		closeModules()

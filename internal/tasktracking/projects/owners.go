@@ -142,6 +142,42 @@ type Bridge interface {
 	// the session recorded after one event and before another, oldest
 	// first: one text a text block, or a streamed message's deltas joined.
 	AssistantTextBetween(ctx context.Context, sessionID string, afterEventID, beforeEventID int64) ([]string, error)
+	// TeamSessions is every chat, and every session another one manages, that
+	// nobody has put away or that changed since then.
+	TeamSessions(ctx context.Context, changedSince time.Time) ([]BridgeTeamSession, error)
+	// LatestAssistantText is the last thing the session's agent said, "" when
+	// it has said nothing lately.
+	LatestAssistantText(ctx context.Context, sessionID string) (string, error)
+}
+
+// BridgeTeamSession is a session with what the bridge records of who it works
+// for and how it stands.
+type BridgeTeamSession struct {
+	SessionID    string
+	DisplayName  string
+	Type         string
+	Purpose      string
+	Origin       string
+	ControlledBy string
+	// ManagerSessionID is the session whose agent started it and drives it,
+	// StartedByButtonInSessionID the one that offered the button that started
+	// it, and ForkedFromSessionID the one it is a fork of; each "" for none.
+	ManagerSessionID           string
+	StartedByButtonInSessionID string
+	ForkedFromSessionID        string
+	State                      string
+	// Working is true while it has work in flight, and Ended once its run is
+	// over for good.
+	Working bool
+	Ended   bool
+	// WaitsOnAPerson is true while a question or a permission is open in it.
+	WaitsOnAPerson bool
+	// PutAway is true in the Archive folder.
+	PutAway     bool
+	MachineName string
+	SpendUSD    float64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // BridgeUserMessage is one user_message event as the session log holds it.

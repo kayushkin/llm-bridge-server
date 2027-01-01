@@ -17,3 +17,5 @@ packages:
       - "decisions.go"
       - "person_responses.go"
       - "project_context.go"
+      - "session_teams.go"
+      - "session_team_records.go"

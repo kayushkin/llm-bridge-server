@@ -866,6 +866,9 @@ go test ./internal/server/routeaccess -run TestReadmeRouteTable -update-readme-r
 | `GET` | `/projects/session-filings/sessions-with-nothing-to-file` | The ids of the chats whose newest filing found nothing to file: tests, bare greetings, chats no person wrote in | operator |
 | `POST` | `/projects/session-filings/{session_filing_id}/accept` | Confirm where the filer filed a session, move it, or file a proposal's, as a person's decision; 409 when already decided | operator |
 | `POST` | `/projects/session-filings/{session_filing_id}/dismiss` | Leave a session unfiled, removing the filer's own link; 409 when already decided | operator |
+| `GET` | `/projects/session-teams` | Each lead chat with the chats and sessions working under it, what says so, and the model's guesses a person should settle; `lead_session_id` for one lead however it stands | operator |
+| `POST` | `/projects/session-teams/decisions` | A person's word on a chat's place: `part_of` or `not_part_of` a lead, `not_finished`, or `withdrawn` to take the last one back | operator |
+| `POST` | `/projects/session-teams/run` | Have a model look at every open chat now; 204 when none is open, 409 while one looks | operator |
 | `GET` | `/projects/sessions/{session_id}/context` | The project context a chat is given at its harness's next start: what the person it runs as wrote in the other chats of its projects | operator |
 | `POST` | `/projects/suggestions/{suggestion_id}/accept` | Make a suggestion a next step; 409 when already decided | operator |
 | `POST` | `/projects/suggestions/{suggestion_id}/dismiss` | Dismiss a suggestion; 409 when already decided | operator |

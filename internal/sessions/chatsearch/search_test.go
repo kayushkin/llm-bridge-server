@@ -84,7 +84,7 @@ func (c *chats) write(sessionID string, at time.Time, messages ...string) {
 			SenderBasis: projects.PersonResponseSenderRecorded, SummaryKind: projects.PersonResponseSummaryNoReply, Text: text,
 			SentAt: at.Add(time.Duration(i) * time.Minute).Unix()})
 	}
-	if _, err := c.projects.RecordPersonResponses(responses, projects.PersonResponseReaderPosition{ReadThroughEventID: c.eventID}); err != nil {
+	if _, err := c.projects.RecordPersonResponses(responses, nil, projects.PersonResponseReaderPosition{ReadThroughEventID: c.eventID}); err != nil {
 		c.Fatal(err)
 	}
 }

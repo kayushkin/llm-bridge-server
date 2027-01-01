@@ -218,6 +218,16 @@ func (s *Service) SendToHomeSession(ctx context.Context, message string) (string
 	return sessionID, err
 }
 
+// HomeSessionID is the home session's id, "" while the orchestrator is off or
+// has none yet. It makes no session.
+func (s *Service) HomeSessionID(ctx context.Context) (string, error) {
+	if !s.Enabled() {
+		return "", nil
+	}
+	home, _, err := s.store.HomeSession(ctx)
+	return home.SessionID, err
+}
+
 // sendHeldToTheLimits sends message into the home session. Autonomous mode
 // gates every trigger but "user", and the weekly limit, read fresh from the
 // session, gates them all.

@@ -189,7 +189,7 @@ func (bridge *fakeBridge) writeMessages(t *testing.T, sessionID string, messages
 		responses = append(responses, PersonResponse{SessionID: sessionID, EventID: position.ReadThroughEventID, SenderPrincipalID: "principal_000001",
 			SenderBasis: PersonResponseSenderRecorded, SentAt: bridge.now.Unix(), Text: text, SummaryKind: PersonResponseSummaryOpening})
 	}
-	if _, err := bridge.store.RecordPersonResponses(responses, position); err != nil {
+	if _, err := bridge.store.RecordPersonResponses(responses, nil, position); err != nil {
 		t.Fatal(err)
 	}
 }

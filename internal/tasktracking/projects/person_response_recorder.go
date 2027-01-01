@@ -61,6 +61,10 @@ func LooksWrittenByAProgram(text string) bool {
 	return false
 }
 
+// skippedWrittenByAnotherSession is why a message a session's agent wrote is
+// not kept as a person's.
+const skippedWrittenByAnotherSession = "written by another session"
+
 // personMessageJudgement is whether one user message is a person's, and whose.
 type personMessageJudgement struct {
 	// Skipped says why the message is not kept; "" when it is.
@@ -84,7 +88,7 @@ func judgePersonMessage(message BridgeUserMessage, session BridgeSession, firstS
 	case strings.TrimSpace(message.Text) == "":
 		return personMessageJudgement{Skipped: "empty"}
 	case message.SenderSessionID != "":
-		return personMessageJudgement{Skipped: "written by another session"}
+		return personMessageJudgement{Skipped: skippedWrittenByAnotherSession}
 	case message.SenderPrincipalID != "":
 		return personMessageJudgement{SenderPrincipalID: message.SenderPrincipalID, SenderBasis: PersonResponseSenderRecorded}
 	case LooksWrittenByAProgram(message.Text):
@@ -178,12 +182,12 @@ func (recorder *PersonResponseRecorder) Run(ctx context.Context) (PersonResponse
 			return report, err
 		}
 		report.UserMessages += len(messages)
-		responses, err := recorder.personResponsesAmong(ctx, bridge, messages, &position, sessions, owner, report.Skipped)
+		responses, fromSessions, err := recorder.personResponsesAmong(ctx, bridge, messages, &position, sessions, owner, report.Skipped)
 		if err != nil {
 			return report, err
 		}
 		position.ReadThroughEventID = through
-		written, err := recorder.Store.RecordPersonResponses(responses, position)
+		written, err := recorder.Store.RecordPersonResponses(responses, fromSessions, position)
 		if err != nil {
 			return report, err
 		}
@@ -195,20 +199,22 @@ func (recorder *PersonResponseRecorder) Run(ctx context.Context) (PersonResponse
 }
 
 // personResponsesAmong keeps the messages among these that a person wrote in
-// a chat of their own, counting each one it leaves out in skipped by why. It
-// moves position's first stamped event on when it meets the first stamped
-// message.
+// a chat of their own, counting each one it leaves out in skipped by why, and
+// those one session's agent wrote into another's chat, which say who runs whom
+// (session_teams.go). It moves position's first stamped event on when it meets
+// the first stamped message.
 func (recorder *PersonResponseRecorder) personResponsesAmong(ctx context.Context, bridge Bridge, messages []BridgeUserMessage, position *PersonResponseReaderPosition,
 	sessions map[string]sessionOfAPass, owner string, skipped map[string]int,
-) ([]PersonResponse, error) {
+) ([]PersonResponse, []sessionToSessionMessage, error) {
 	var responses []PersonResponse
+	var fromSessions []sessionToSessionMessage
 	for _, message := range messages {
 		if message.SenderPrincipalID != "" && position.FirstSenderStampedEventID == 0 {
 			position.FirstSenderStampedEventID = message.EventID
 		}
 		session, err := recorder.session(ctx, bridge, sessions, message.SessionID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !session.found {
 			skipped["the session is gone"]++
@@ -217,11 +223,18 @@ func (recorder *PersonResponseRecorder) personResponsesAmong(ctx context.Context
 		judgement := judgePersonMessage(message, session.record, position.FirstSenderStampedEventID, owner)
 		if judgement.Skipped != "" {
 			skipped[judgement.Skipped]++
-			continue
+			if judgement.Skipped != skippedWrittenByAnotherSession || message.SenderSessionID == message.SessionID {
+				continue
+			}
 		}
 		answeringFrom, err := bridge.PreviousUserMessageEventID(ctx, message.SessionID, message.EventID)
 		if err := askOwner("llm-bridge-server, the session log", err); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if judgement.Skipped != "" {
+			fromSessions = append(fromSessions, newSessionToSessionMessage(message.SessionID, message.SenderSessionID, message.Text,
+				message.EventID, message.RecordedAt.Unix(), answeringFrom == 0))
+			continue
 		}
 		kind := PersonResponseSummaryPending
 		if answeringFrom == 0 {
@@ -230,7 +243,7 @@ func (recorder *PersonResponseRecorder) personResponsesAmong(ctx context.Context
 		responses = append(responses, PersonResponse{SessionID: message.SessionID, EventID: message.EventID, SenderPrincipalID: judgement.SenderPrincipalID,
 			SenderBasis: judgement.SenderBasis, SentAt: message.RecordedAt.Unix(), Text: message.Text, AnsweringFromEventID: answeringFrom, SummaryKind: kind})
 	}
-	return responses, nil
+	return responses, fromSessions, nil
 }
 
 // sessionOfAPass is a session's record as one pass read it; found is false for

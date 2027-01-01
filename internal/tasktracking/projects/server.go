@@ -23,6 +23,8 @@ type Handlers struct {
 	// PersonResponses records a person's responses and builds each chat's
 	// project context from them.
 	PersonResponses *PersonResponses
+	// SessionTeams works out which chats work for which.
+	SessionTeams *SessionTeamService
 }
 
 // Health is GET /health.
@@ -36,7 +38,8 @@ func (handlers *Handlers) Vocabulary(writer http.ResponseWriter, _ *http.Request
 	writeJSON(writer, http.StatusOK, map[string]any{"kinds": Kinds, "stages": Stages, "activity_kinds": ActivityKinds, "suggestion_statuses": SuggestionStatuses,
 		"session_filing_statuses": SessionFilingStatuses, "session_filing_evidence_kinds": SessionFilingEvidenceKinds, "chat_kinds": ChatKinds, "default_stage": DefaultStage, "entity_types": EntityTypes,
 		"goal_states": GoalStates, "default_goal_state": DefaultGoalState, "goal_link_entity_types": GoalLinkEntityTypes,
-		"decider_kinds": DeciderKinds, "decision_states": DecisionStates, "decision_source_types": DecisionSourceTypes})
+		"decider_kinds": DeciderKinds, "decision_states": DecisionStates, "decision_source_types": DecisionSourceTypes,
+		"session_team_link_bases": SessionTeamLinkBases, "session_team_roles": SessionTeamRoles, "session_team_answers": SessionTeamAnswers})
 }
 
 // RegisterHandlers mounts every route on mux at the paths the standalone
@@ -83,6 +86,9 @@ func RegisterHandlers(mux *http.ServeMux, handlers *Handlers) {
 	mux.HandleFunc("POST /session-filings/run", handlers.RunSessionFiler)
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/accept", handlers.AcceptSessionFiling)
 	mux.HandleFunc("POST /session-filings/{session_filing_id}/dismiss", handlers.DismissSessionFiling)
+	mux.HandleFunc("GET /session-teams", handlers.ListSessionTeams)
+	mux.HandleFunc("POST /session-teams/decisions", handlers.DecideSessionTeam)
+	mux.HandleFunc("POST /session-teams/run", handlers.RunSessionTeamPass)
 	mux.HandleFunc("GET /person-responses", handlers.ListPersonResponses)
 	mux.HandleFunc("POST /person-responses/run", handlers.RunPersonResponses)
 	mux.HandleFunc("POST /person-responses/session-written", handlers.MarkSessionWrittenResponses)

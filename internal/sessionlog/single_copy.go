@@ -389,6 +389,10 @@ func (c *SingleCopy) NewestUserMessagesOfSession(sessionID string, beforeEventID
 	return c.events.NewestUserMessagesOfSession(sessionID, beforeEventID, limit)
 }
 
+func (c *SingleCopy) LatestAssistantText(sessionID string, withinNewestEvents int) (string, error) {
+	return c.events.LatestAssistantText(sessionID, withinNewestEvents)
+}
+
 func (c *SingleCopy) CountToolCallsAfter(sessionID string, afterEventID int64) (int, error) {
 	return c.events.CountToolCallsAfter(sessionID, afterEventID)
 }

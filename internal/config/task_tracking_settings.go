@@ -28,6 +28,10 @@ const (
 	SettingProjectsContextEnabled                             = "projects.context.enabled"
 	SettingProjectsContextMaximumCharacters                   = "projects.context.maximum_characters"
 	SettingProjectsFirstMessageFilerModelRole                 = "projects.first_message_filer.model_role"
+	SettingProjectsSessionTeamsPassesEnabled                  = "projects.session_teams.passes_enabled"
+	SettingProjectsSessionTeamsInterval                       = "projects.session_teams.interval"
+	SettingProjectsSessionTeamsModelRole                      = "projects.session_teams.model_role"
+	SettingProjectsSessionTeamsLinkFromConfidence             = "projects.session_teams.link_from_confidence"
 )
 
 // taskTrackingSettingDefinitions declares the settings above.
@@ -71,5 +75,13 @@ func taskTrackingSettingDefinitions() []servicesettings.Definition {
 			Description: "The most characters of project context one chat is given, about a third as many tokens; the oldest messages are left out first, and the context says how many. Read at each start."},
 		{Key: SettingProjectsFirstMessageFilerModelRole, EnvironmentVariable: "LLMBRIDGE_PROJECTS_FIRST_MESSAGE_FILER_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "efficient",
 			Description: "The model-store role this server's one-shot router asks which project a chat belongs to from its first message, before its harness first starts, so its project context reaches the first reply. The call waits at most 12 seconds. Empty files no chat that way, and the session filer files it once its brief is written. Read at each first message."},
+		{Key: SettingProjectsSessionTeamsPassesEnabled, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_TEAMS_PASSES_ENABLED", Kind: behavior, ValueType: msg.ServiceSettingValueTypeBoolean, Editable: true, Default: "true",
+			Description: "Have a model look at the whole list of open chats when it has changed, as POST /projects/session-teams/run does, for what each does, whether its work is done, and which chat it works for where no record says. Off, teams are still drawn from the records alone. Read before each pass."},
+		{Key: SettingProjectsSessionTeamsInterval, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_TEAMS_INTERVAL", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDuration, Editable: true, Default: "15m",
+			Description: "The least time between two looks at the open chats. A list that has not changed is not read again however long it has been. Read before each pass."},
+		{Key: SettingProjectsSessionTeamsModelRole, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_TEAMS_MODEL_ROLE", Kind: behavior, ValueType: role, Editable: true, Default: "balanced",
+			Description: "The model-store role this server's one-shot router asks about the open chats, one call a look. Empty takes no look. Read before each pass."},
+		{Key: SettingProjectsSessionTeamsLinkFromConfidence, EnvironmentVariable: "LLMBRIDGE_PROJECTS_SESSION_TEAMS_LINK_FROM_CONFIDENCE", Kind: behavior, ValueType: msg.ServiceSettingValueTypeDecimal, Editable: true, Default: "0.9",
+			Description: "The odds from which the model's guess at the chat another works for puts it there. From 0.5 up to these odds the guess is a question on the chat's row. Read each time teams are worked out."},
 	}
 }

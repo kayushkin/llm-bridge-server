@@ -75,9 +75,45 @@ func (store *Store) MarkPersonResponsesSessionWritten(mark SessionWrittenMark) (
 		if answer.Changed, err = result.RowsAffected(); err != nil {
 			return err
 		}
+		if err := keepSessionsMessagesInStepWithAMark(transaction, numbers, writtenBy); err != nil {
+			return err
+		}
 		return transaction.QueryRow(`SELECT count(*) FROM person_responses WHERE NOT (` + writtenByThePerson + `)`).Scan(&answer.Marked)
 	})
 	return answer, err
+}
+
+// keepSessionsMessagesInStepWithAMark records marked responses as messages
+// from the session that wrote them, as the recorder would have
+// (session_teams.go reads who runs whom from those), or takes them back out
+// when no writer is named.
+func keepSessionsMessagesInStepWithAMark(transaction *sql.Tx, numbers []int64, writtenBySessionID string) error {
+	if _, err := transaction.Exec(`DELETE FROM session_to_session_messages WHERE event_id IN (SELECT event_id FROM person_responses WHERE number = ANY($1))`, numbers); err != nil {
+		return err
+	}
+	if writtenBySessionID == "" {
+		return nil
+	}
+	rows, err := transaction.Query(`SELECT session_id, event_id, text, sent_at, answering_from_event_id = 0 FROM person_responses WHERE number = ANY($1) AND session_id <> $2`,
+		numbers, writtenBySessionID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var messages []sessionToSessionMessage
+	for rows.Next() {
+		var sessionID, text string
+		var eventID, sentAt int64
+		var isOpening bool
+		if err := rows.Scan(&sessionID, &eventID, &text, &sentAt, &isOpening); err != nil {
+			return err
+		}
+		messages = append(messages, newSessionToSessionMessage(sessionID, writtenBySessionID, text, eventID, sentAt, isOpening))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return recordSessionToSessionMessages(transaction, messages)
 }
 
 func countDistinct(numbers []int64) int {

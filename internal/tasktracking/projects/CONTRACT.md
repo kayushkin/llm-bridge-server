@@ -47,9 +47,12 @@ with a field the route does not take is 400. Times are unix seconds.
 | `POST` | `/session-filings/run` | `{"since_days","limit","judged_before"}`, all optional: one filing pass over the chats llm-bridge-server changed in the window (default the last 48 hours; at most 365 days), judging at most `limit` sessions (default 20), two at once; with `judged_before` (unix seconds) also every chat whose newest filing is older. **200** with a report: `since`, `chat_sessions`, `filed_by_others`, `already_judged` (by status), `skipped` (by reason), `waiting_for_a_brief`, `judged` (the filings made), `failed` and `remaining`. **502** with the same report when it could not judge some session; **409** while another pass runs |
 | `POST` | `/session-filings/{id}/accept` | `{"decided_by","project_id"}`: files the session of a `proposed` filing, or confirms or moves the session of a `filed` one, as a person's decision. `project_id` defaults to the one the filing picked and is required when it picked none; an area is 400. **200** `{"session_filing","link"}`; **409** when already decided, judged again since, or moved since |
 | `POST` | `/session-filings/{id}/dismiss` | `{"decided_by"}`: leaves the session unfiled, removing the filer's own link; the filer does not ask again unless its goal changes. **200**; **409** as for accept |
+| `GET` | `/session-teams` | `{"teams":[{"lead","opening_request","members"}],"questions":[…],"finished_session_ids":[…],"last_pass"}`: every team now, worked out on request. With `?lead_session_id=`, that lead's alone, whether or not it still makes a team, and as far back as the lead goes; **404** for an unknown session |
+| `POST` | `/session-teams/decisions` | `{"session_id","lead_session_id","answer","decided_by"}`: a person's word. `part_of` puts the chat under that lead, `not_part_of` rules that lead out, `not_finished` (no lead) keeps the chat in the list though a model judged it done, and `withdrawn` takes back the last answer about the same pair. **201** with the decision; **404** for an unknown session |
+| `POST` | `/session-teams/run` | One look at every open chat by a model now. **200** with the pass; **204** when no chat is open; **409** while one looks; **502** when the model did not answer as asked, and then nothing it said is kept |
 | `GET` | `/person-responses` | `{"person_responses":[…],"summary_kinds":{kind: count},"reader":{"read_through_event_id","first_sender_stamped_event_id","updated_at"}}`, newest first: the messages people wrote in their own chats. Query: `session_id`, `project_id` (the chats filed under it), `sender_principal_id`, `summary_kind`, `before_event_id` (to page), `limit` (1–1000, default 100) |
 | `POST` | `/person-responses/run` | `{"read_again_from_event_id"}`, optional: one recording pass over the session log, then one summary pass; with the field, the recorder first moves back to that event and reads the log again from there, recording only what it had not (400 for an event past where it has read). **200** `{"recorder":{…},"summarizer":{…}}`; **502** with the same report when a summary call failed; **409** while a pass runs |
-| `POST` | `/person-responses/session-written` | `{"person_response_ids":[…],"session_written","reason","written_by_session_id"?,"marked_by"}`: marks responses another session's agent wrote, or with `session_written` false takes the mark back. **200** `{"changed","marked"}`; **400** for a mark with no reason or `marked_by`; **404** when an id names no response, and then nothing is marked. A marked response stays in the table, and every read of responses, the project context included, leaves it out |
+| `POST` | `/person-responses/session-written` | `{"person_response_ids":[…],"session_written","reason","written_by_session_id"?,"marked_by"}`: marks responses another session's agent wrote, or with `session_written` false takes the mark back. A named writer also makes each one a message between sessions, which session teams read. **200** `{"changed","marked"}`; **400** for a mark with no reason or `marked_by`; **404** when an id names no response, and then nothing is marked. A marked response stays in the table, and every read of responses, the project context included, leaves it out |
 | `GET` | `/sessions/{session_id}/context` | `{"session_id","principal_id","enabled","context":{"text","projects":[{"project_id","project_name","chats","messages","left_out"}]}}`: the project context the chat is given at its harness's next start |
 | `GET` | `/digest` | Every live project's rollup as `text/plain` for an agent: one block each, children indented under their parent. Under a project, one line per open goal (id, statement, done check, target date, linked todos open and done), a child goal indented under its parent, and the proposed goals as a count, then the last 14 days' decisions counted by decider |
 
@@ -157,6 +160,54 @@ message of a chat arrives, waits at most 12 seconds, and starts the harness
 either way. The call names the server's `projects.first_message_filer.model_role`
 (empty switches it off). A chat filed or judged already is left alone. The passes
 judge such a chat again once its brief is written.
+
+## Session teams
+
+A team is a lead chat and the sessions under it, for a person who sets one chat
+to run others. Nothing stores a team. Each session's lead is worked out from
+records when it is read, and the link says which one (`basis`), the strongest
+first:
+
+1. `person`: a person said `part_of`.
+2. `run_by`: the lead's agent started the session and drives it (its manager).
+3. `recruited`: at least 4 of the lead's messages to the chat open by saying
+   their writer manages it. A chat with 5 or more sessions of its own is a lead
+   another one writes to, and is never recruited.
+4. `opened_by`: the lead's agent wrote the chat's first message.
+5. `started_by_button`: a button the lead offered started the chat.
+6. `forked_from`: the chat is a fork of the lead.
+7. `judged`: none of these, and a model was sure to at least
+   `projects.session_teams.link_from_confidence`.
+
+A lead a person ruled out (`not_part_of`) is passed over and the next basis
+counts. Of a ring of claims the weakest gives way.
+
+**Who is in a team.** It stands under the highest chat above a session that
+nobody has put away. Every chat below is a member, at any depth, and so is a
+session the lead itself runs. Other sessions, and a harness's own subagents, are
+`helpers` of the member that runs them, counted on its row with their spend. A
+team is answered when two members are still at work, or one that is a chat and
+the lead had another. Sessions put away more than 14 days ago are left out, and
+so are the orchestrator's home session, which has a row of its own above every
+chat, and account chats with the sessions that write their replies, which are
+one person's chat with the bot.
+
+**Finished** is `put_away` (in the Archive folder), `ended` (an agent's session
+whose run is over) or `judged`: a model read that the chat's work is done, nobody
+has written in it since and it has been left alone for an hour. A session at work
+or with an open question is never finished. `finished_session_ids` are the chats
+judged so that no team holds.
+
+**The model** looks at the whole list of open chats at once: when what the list
+holds has changed since the last look, at most once every
+`projects.session_teams.interval`. It gives each session a title of at most 24
+characters, a role, one line of what it is doing and whether its work is done,
+and a lead with its odds only where no record names one. Odds from 0.5 up to the
+link's are a question (`questions`) for the chat's row. A chat keeps the name it
+has, since that is what a person calls it by; the title names only the sessions
+agents run. An answer that leaves out a session, or names one it was not shown,
+is refused whole. `session_team_judgements` keeps a row each time the answer on a
+session changes, and `session_team_passes` every look.
 
 ## A person's responses and a chat's project context
 

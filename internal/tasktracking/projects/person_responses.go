@@ -156,11 +156,12 @@ func (store *Store) MovePersonResponseReaderBack(eventID int64) error {
 	return err
 }
 
-// RecordPersonResponses writes responses the recorder judged a person's and
-// the position it read to, in one transaction, so a pass that stops part way
+// RecordPersonResponses writes responses the recorder judged a person's, the
+// messages sessions wrote to each other and the position it read to, in one
+// transaction, so a pass that stops part way
 // reads again from where its last write ended. A message already recorded is
 // left as it is. It answers how many it wrote.
-func (store *Store) RecordPersonResponses(responses []PersonResponse, position PersonResponseReaderPosition) (int, error) {
+func (store *Store) RecordPersonResponses(responses []PersonResponse, fromSessions []sessionToSessionMessage, position PersonResponseReaderPosition) (int, error) {
 	for _, response := range responses {
 		if !contains(PersonResponseSenderBases, response.SenderBasis) || !contains(PersonResponseSummaryKinds, response.SummaryKind) {
 			return 0, fmt.Errorf("%w: a person's response needs a known sender basis and summary kind, got %q and %q",
@@ -186,6 +187,9 @@ func (store *Store) RecordPersonResponses(responses []PersonResponse, position P
 				return err
 			}
 			written += int(inserted)
+		}
+		if err := recordSessionToSessionMessages(transaction, fromSessions); err != nil {
+			return err
 		}
 		_, err := transaction.Exec(`INSERT INTO person_response_reader (only_row, read_through_event_id, first_sender_stamped_event_id, updated_at)
 			VALUES (true, $1, $2, $3) ON CONFLICT (only_row) DO UPDATE SET read_through_event_id = EXCLUDED.read_through_event_id,

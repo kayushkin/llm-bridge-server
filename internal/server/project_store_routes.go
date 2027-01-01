@@ -78,6 +78,41 @@ func (s *Server) RunProjectStoreSessionFiler(ctx context.Context, interval time.
 	}
 }
 
+// sessionTeamsCheckInterval is how often the server looks whether the open
+// chats are due for another look by a model.
+const sessionTeamsCheckInterval = time.Minute
+
+// RunProjectStoreSessionTeamPasses checks every minute whether the open chats
+// changed since a model last looked at them and that look is old enough, and
+// has one look again, while isOn answers true, until ctx ends. interval is
+// read before each look. A look that fails is logged, and the next one waits
+// as long as after any other.
+func (s *Server) RunProjectStoreSessionTeamPasses(ctx context.Context, interval func() time.Duration, isOn func() bool) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(sessionTeamsCheckInterval):
+		}
+		if !isOn() {
+			continue
+		}
+		handlers := s.projectStore.Load()
+		if handlers == nil || handlers.SessionTeams == nil {
+			log.Printf("[project-store session teams] ERROR: session teams are not open, so no model looked at the open chats")
+			continue
+		}
+		pass, looked, err := handlers.SessionTeams.RunWhenChanged(ctx, interval())
+		if err != nil {
+			log.Printf("[project-store session teams] ERROR: the look at the open chats failed: %v", err)
+			continue
+		}
+		if looked {
+			log.Printf("[project-store session teams] %s looked at %d open chats and said something new of %d", pass.Model, pass.ChatsShown, pass.ChatsChanged)
+		}
+	}
+}
+
 // RunProjectStorePersonResponses waits interval, then runs a pass of the
 // recorder of a person's responses and of their summarizer, and records the
 // earlier chats those responses name, when isOn answers true, until ctx ends;
@@ -190,6 +225,9 @@ func (s *Server) registerProjectStoreRoutes() {
 	s.mux.HandleFunc("POST /projects/session-filings/run", s.projectStoreRoute((*projects.Handlers).RunSessionFiler))
 	s.mux.HandleFunc("POST /projects/session-filings/{session_filing_id}/accept", s.projectStoreRoute((*projects.Handlers).AcceptSessionFiling))
 	s.mux.HandleFunc("POST /projects/session-filings/{session_filing_id}/dismiss", s.projectStoreRoute((*projects.Handlers).DismissSessionFiling))
+	s.mux.HandleFunc("GET /projects/session-teams", s.projectStoreRoute((*projects.Handlers).ListSessionTeams))
+	s.mux.HandleFunc("POST /projects/session-teams/decisions", s.projectStoreRoute((*projects.Handlers).DecideSessionTeam))
+	s.mux.HandleFunc("POST /projects/session-teams/run", s.projectStoreRoute((*projects.Handlers).RunSessionTeamPass))
 	s.mux.HandleFunc("GET /projects/person-responses", s.projectStoreRoute((*projects.Handlers).ListPersonResponses))
 	s.mux.HandleFunc("POST /projects/person-responses/run", s.projectStoreRoute((*projects.Handlers).RunPersonResponses))
 	s.mux.HandleFunc("POST /projects/person-responses/session-written", s.projectStoreRoute((*projects.Handlers).MarkSessionWrittenResponses))

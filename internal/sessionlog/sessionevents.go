@@ -72,6 +72,9 @@ type Reads interface {
 	// after one event and before another (0 for no end), read as
 	// CurrentTurnText reads a turn.
 	AssistantTextBetween(sessionID string, afterEventID, beforeEventID int64) ([]string, error)
+	// LatestAssistantText is the visible text of the last assistant message
+	// among the session's newest text events, "" when they hold none.
+	LatestAssistantText(sessionID string, withinNewestEvents int) (string, error)
 	// UserMessagesInEventRange is every user_message event of every session
 	// with an id above afterEventID and at most throughEventID, in id order.
 	UserMessagesInEventRange(afterEventID, throughEventID int64) ([]sessionlogstore.UserMessageEvent, error)

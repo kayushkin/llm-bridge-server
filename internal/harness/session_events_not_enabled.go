@@ -77,6 +77,10 @@ func (sessionEventsNotEnabled) AssistantTextBetween(string, int64, int64) ([]str
 	return nil, ErrSessionEventLogNotEnabled
 }
 
+func (sessionEventsNotEnabled) LatestAssistantText(string, int) (string, error) {
+	return "", ErrSessionEventLogNotEnabled
+}
+
 func (sessionEventsNotEnabled) UserMessagesInEventRange(int64, int64) ([]sessionlogstore.UserMessageEvent, error) {
 	return nil, ErrSessionEventLogNotEnabled
 }

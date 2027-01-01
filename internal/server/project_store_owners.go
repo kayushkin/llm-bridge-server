@@ -362,6 +362,74 @@ func (bridge projectStoreBridge) AssistantTextBetween(_ context.Context, session
 	return bridge.server.harness.SessionEvents().AssistantTextBetween(sessionID, afterEventID, beforeEventID)
 }
 
+// TeamSessions reads the sessions and names each one's machine. It leaves out
+// the orchestrator's home session: the sidebar draws that as a row of its own
+// above every chat, so a chat it started stands by itself and leads its own
+// team.
+func (bridge projectStoreBridge) TeamSessions(ctx context.Context, changedSince time.Time) ([]projects.BridgeTeamSession, error) {
+	rows, err := bridge.server.store.TeamSessions(ctx, changedSince)
+	if err != nil {
+		return nil, err
+	}
+	machineNames, err := bridge.machineNamesByInstance()
+	if err != nil {
+		return nil, err
+	}
+	homeSessionID := ""
+	if orchestrator := bridge.server.orchestrator.Load(); orchestrator != nil {
+		if homeSessionID, err = orchestrator.HomeSessionID(ctx); err != nil {
+			return nil, fmt.Errorf("read which session is the orchestrator's: %w", err)
+		}
+	}
+	sessions := make([]projects.BridgeTeamSession, 0, len(rows))
+	for _, row := range rows {
+		if row.SessionID == homeSessionID {
+			continue
+		}
+		state := msg.SessionState(row.State)
+		sessions = append(sessions, projects.BridgeTeamSession{SessionID: row.SessionID, DisplayName: row.DisplayName, Type: row.Type, Purpose: row.Purpose, Origin: row.Origin,
+			ControlledBy: row.ControlledBy, ManagerSessionID: row.ManagerSessionID, StartedByButtonInSessionID: row.StartedByButtonInSessionID,
+			ForkedFromSessionID: row.ForkedFromSessionID, State: row.State, Working: state.IsActive(), Ended: endedSessionStates[state],
+			WaitsOnAPerson: row.HasOpenQuestion || state.IsBlockedOnUser(), PutAway: row.FolderName == store.ArchiveFolder, MachineName: machineNames[row.InstanceID],
+			SpendUSD: row.SpendUSD, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt})
+	}
+	return sessions, nil
+}
+
+// endedSessionStates are the states a session an agent runs ends in.
+var endedSessionStates = map[msg.SessionState]bool{msg.SessionCompleted: true, msg.SessionError: true, msg.SessionAborted: true}
+
+// machineNamesByInstance is the name of the machine each instance runs on.
+func (bridge projectStoreBridge) machineNamesByInstance() (map[string]string, error) {
+	instances, err := bridge.server.harnessStore.ListInstances()
+	if err != nil {
+		return nil, err
+	}
+	machines, err := bridge.server.harnessStore.ListMachines()
+	if err != nil {
+		return nil, err
+	}
+	nameOf := map[string]string{}
+	for _, machine := range machines {
+		nameOf[machine.ID] = machine.Name
+	}
+	names := map[string]string{}
+	for _, instance := range instances {
+		names[instance.ID] = nameOf[instance.MachineID]
+	}
+	return names, nil
+}
+
+// teamWorkerEventsRead is how many of a session's newest text events are read
+// for the last thing it said: several long messages from a harness that sends
+// its text in pieces.
+const teamWorkerEventsRead = 400
+
+// LatestAssistantText reads the session log in this process.
+func (bridge projectStoreBridge) LatestAssistantText(_ context.Context, sessionID string) (string, error) {
+	return bridge.server.harness.SessionEvents().LatestAssistantText(sessionID, teamWorkerEventsRead)
+}
+
 // OneShot is POST /oneshot, with the same checks of the request.
 func (bridge projectStoreBridge) OneShot(ctx context.Context, request msg.OneShotRequest) (msg.OneShotResponse, error) {
 	response, refusal := bridge.server.oneShot.RoutedOneShot(ctx, request)

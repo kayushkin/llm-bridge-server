@@ -5,10 +5,16 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kayushkin/llm-bridge-server/internal/config"
+	"github.com/kayushkin/llm-bridge-server/internal/orchestrator"
+	"github.com/kayushkin/llm-bridge-server/internal/orchestrator/orchestratorstore"
 	"github.com/kayushkin/llm-bridge-server/internal/repositories/repos"
 	"github.com/kayushkin/llm-bridge-server/internal/store"
 	"github.com/kayushkin/llm-bridge-server/internal/tasktracking/projects"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage"
+	"github.com/kayushkin/llm-bridge-server/postgresstorage/postgrestest"
 	"github.com/kayushkin/llm-bridge/msg"
 )
 
@@ -111,5 +117,47 @@ func TestProjectStoreReadsChatSessionsInProcess(t *testing.T) {
 	}
 	if len(seen) != 3 || seen["br_worker"] {
 		t.Errorf("chats = %v, want the three chats and not the worker", seen)
+	}
+}
+
+// Teams are made of every open chat and what runs under it, save the
+// orchestrator's home session while the orchestrator is on.
+func TestProjectStoreReadsTheSessionsOfTeamsInProcess(t *testing.T) {
+	ctx := context.Background()
+	srv, st, instanceID := testServerWithInstance(t, msg.HarnessClaudeCode)
+	for id, state := range map[string]string{"br_home": "idle", "br_chat": "model_generating", "br_done": "completed"} {
+		if err := st.CreateSession(&store.Session{SessionID: id, Harness: "claude_code", InstanceID: instanceID, State: state, Type: msg.SessionTypeInteractive, Purpose: msg.PurposeChat, ManagerSessionID: map[string]string{"br_chat": "br_home"}[id]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	module, err := orchestratorstore.Module()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orchestratorStore := orchestratorstore.New(postgrestest.NewDatabase(t, module).Open(module, postgresstorage.ScanTimestampsInUTC))
+	if _, err := orchestratorStore.ReplaceHomeSession(ctx, "br_home", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	srv.orchestrator.Store(orchestrator.New(orchestrator.Dependencies{Settings: srv.settings, Store: orchestratorStore, HTTPClientToThisServer: srv.HTTPClientToThisServer, BridgeURLForSessions: "http://bridge.test"}))
+	read := func() map[string]projects.BridgeTeamSession {
+		sessions, err := srv.ProjectStoreBridge().TeamSessions(ctx, time.Now().Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]projects.BridgeTeamSession{}
+		for _, session := range sessions {
+			byID[session.SessionID] = session
+		}
+		return byID
+	}
+	if sessions := read(); len(sessions) != 3 {
+		t.Errorf("with the orchestrator off: %+v", sessions)
+	}
+	if err := srv.settings.Set(config.SettingOrchestratorEnabled, "true"); err != nil {
+		t.Fatal(err)
+	}
+	sessions := read()
+	if chat := sessions["br_chat"]; len(sessions) != 2 || !chat.Working || chat.Ended || chat.ManagerSessionID != "br_home" || chat.MachineName == "" || !sessions["br_done"].Ended {
+		t.Errorf("with the orchestrator on: %+v", sessions)
 	}
 }

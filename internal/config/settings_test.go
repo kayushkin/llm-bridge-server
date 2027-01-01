@@ -114,7 +114,9 @@ func TestStoredSettingSeedsNameOnlyEditableSettings(t *testing.T) {
 		SettingProjectsPersonResponsesEnabled: "false", SettingProjectsPersonResponsesSummaryModelRole: "efficient",
 		SettingProjectsPersonResponsesOwnerOfUnownedHistory: "principal_000001", SettingProjectsContextEnabled: "true",
 		SettingProjectsContextMaximumCharacters: "120000", SettingProjectsFirstMessageFilerModelRole: "efficient",
-		SettingSessionsPersonaAgentSlug: "pebble", SettingSessionsPersonaNotesMaximumCharacters: "24000"}
+		SettingSessionsPersonaAgentSlug: "pebble", SettingSessionsPersonaNotesMaximumCharacters: "24000",
+		SettingProjectsSessionTeamsPassesEnabled: "true", SettingProjectsSessionTeamsInterval: "15m", SettingProjectsSessionTeamsModelRole: "balanced",
+		SettingProjectsSessionTeamsLinkFromConfidence: "0.9"}
 	// The arguments of the background work tasks that run a program have no
 	// field either: each is read from the registry at each run.
 	for _, definition := range backgroundWorkProgramSettingDefinitions() {
