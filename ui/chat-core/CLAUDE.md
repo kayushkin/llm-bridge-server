@@ -15,7 +15,7 @@ The client renders from memory and the network only reconciles in the background
 - `src/cache/` — `SessionCache` persists the store to IndexedDB so a cold boot paints with no network. `evict` keeps two LRU bounds: about 50 sessions' turns, and one sidebar page of the list.
 - `src/sync/` — `SyncEngine` holds one session-list SSE stream and one active-session stream, plus a validator sweep that repairs stale sessions quietly. `sse.ts` uses `fetch` and a `ReadableStream`, not `EventSource`.
 - `src/net/` — `ApiClient` and `types.ts`, the wire types.
-- `src/boot/` — `Prefetcher`: the boot sequence, and hover and idle prefetch.
+- `src/boot/` — `Prefetcher`: the boot sequence, and hover and idle prefetch. A boot reads the cache and asks the server for the list at the same time; the server's answer stands whichever comes first, and the recent chats are fetched after the cached transcripts are in. `chatOpeningPaths` (`src/net/ApiClient.ts`) names the two requests that draw a chat, for a host page that sends them before this code has loaded.
 - `src/react/` — `ChatProvider` and the hooks: the public API.
 
 Composer drafts and the sidebar filter live in `localStorage`, read synchronously when the store is built, so both are in the first paint.
