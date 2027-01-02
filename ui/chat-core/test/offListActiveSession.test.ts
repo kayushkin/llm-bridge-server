@@ -5,6 +5,7 @@ import {
   selectSessionStatus,
   sessionSummaryFor,
 } from '../src/store/selectors.js';
+import { sessionIsResumable } from '../src/react/hooks.js';
 import type { ManagedSessionDetail, SessionSummary } from '../src/net/types.js';
 
 // A session opened BY ID — a `[session:…]` reference chip, a `?session=` deeplink
@@ -81,5 +82,32 @@ describe('active session outside the loaded list — summary survives the list r
     s.getState().actions.setSessionDetail('br_old', detailOf(OFF_LIST));
     s.getState().actions.removeSession('br_old');
     expect(sessionSummaryFor(s.getState(), 'br_old')).toBeNull();
+  });
+});
+
+describe('Resume on a chat the loaded list does not hold', () => {
+  function storeHolding(over: Partial<SessionSummary>) {
+    const s = createChatStore();
+    s.getState().actions.setSessionDetail('br_old', detailOf({ ...OFF_LIST, ...over }));
+    s.getState().actions.setSessions([summary({ sessionId: 'br_recent' })]);
+    return s;
+  }
+
+  it('is offered from the chat\'s own record', () => {
+    expect(sessionIsResumable(storeHolding({ state: 'completed' }).getState(), 'br_old')).toBe(true);
+    expect(sessionIsResumable(storeHolding({ state: 'idle' }).getState(), 'br_old')).toBe(false);
+  });
+
+  it('is not offered for a subagent inside its parent\'s process, nor for an unknown chat', () => {
+    const s = storeHolding({ state: 'completed', controlledBy: 'harness' });
+    expect(sessionIsResumable(s.getState(), 'br_old')).toBe(false);
+    expect(sessionIsResumable(s.getState(), 'br_unknown')).toBe(false);
+    expect(sessionIsResumable(s.getState(), null)).toBe(false);
+  });
+
+  it('follows the list row while there is one', () => {
+    const s = storeHolding({ state: 'completed' });
+    s.getState().actions.upsertSession({ ...OFF_LIST, state: 'tool_running' });
+    expect(sessionIsResumable(s.getState(), 'br_old')).toBe(false);
   });
 });

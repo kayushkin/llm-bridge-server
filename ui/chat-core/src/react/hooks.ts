@@ -24,6 +24,7 @@ import {
   type NewSessionOpts,
   type PendingSession,
   type DeepSearch,
+  type ChatState,
 } from '../store/ChatStore.js';
 import { chatSearchQuery } from '../store/chatSearch.js';
 import { pendingSessionConfig } from '../store/pendingConfig.js';
@@ -402,10 +403,18 @@ export function useTurns(
 const RESUMABLE_STATES = new Set<string>(['aborted', 'disconnected', 'completed']);
 
 /** Whether `useComposer` offers Resume for a session in this state. Exported for its
- *  test; the composer's `resumable` is this plus "there is a session, and it is not a
- *  subagent that runs inside its parent's process". */
+ *  test; the composer's `resumable` is `sessionIsResumable`. */
 export function isResumableState(state: string): boolean {
   return RESUMABLE_STATES.has(state);
+}
+
+/** Whether Resume brings this session back: its process is gone, and it is not a subagent
+ *  that runs inside its parent's process. Read from the session's own record when the list
+ *  does not hold it, as its status is: a chat opened by its address is often older than the
+ *  list's first page, and always drawn before that page comes. */
+export function sessionIsResumable(state: ChatState, sessionId: string | null): boolean {
+  const summary = sessionId ? sessionSummaryFor(state, sessionId) : null;
+  return !!summary && isResumableState(summary.state) && !isHarnessSubagent(summary);
 }
 
 /** Composer + turn controls for a session (or the pending/new pane).
@@ -459,10 +468,8 @@ export function useComposer(sessionId: string | null): {
   const key = sessionId ?? PENDING_DRAFT_KEY;
   const draft = useStore(store, (s) => s.drafts.get(key) ?? '');
   const sending = useStore(store, (s) => (sessionId ? s.sending.has(sessionId) : false));
-  const state = useStore(store, (s) => (sessionId ? s.sessions.get(sessionId)?.state : undefined));
-  const paused = state === 'paused';
-  const runsInsideItsParent = useStore(store, (s) => (sessionId ? isHarnessSubagent(s.sessions.get(sessionId)) : false));
-  const resumable = !!sessionId && !!state && isResumableState(state) && !runsInsideItsParent;
+  const paused = useStore(store, (s) => (sessionId ? sessionSummaryFor(s, sessionId)?.state === 'paused' : false));
+  const resumable = useStore(store, (s) => sessionIsResumable(s, sessionId));
   const [interrupting, setInterrupting] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<string | null>(null);
