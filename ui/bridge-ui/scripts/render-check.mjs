@@ -72,6 +72,7 @@ import { peerConnectionsPoll } from '../src/usePeerConnections.ts'
 import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
 import { SessionFilingGuessLine, SessionFilingNote } from '../src/components/chat/SessionFilingProposal.tsx'
 import { SessionTeamCard } from '../src/components/chat/SessionTeamCard.tsx'
+import { SubjectCard } from '../src/components/chat/SubjectCard.tsx'
 import { memberViews } from '../src/sessionTeams.ts'
 import { sessionTeam, teamMember } from '../test/fixtures/sessionTeamsFixture.ts'
 import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
@@ -2812,7 +2813,7 @@ function sessionTeamCardChecks() {
       card: { team, views }, open: false, finishedToggled: false, openSessionId: null, pageAddress: '/?view=team&lead=br_lead', pageOpen: false,
       leadRows: h('div', null, 'The lead'), memberRows: view => h('p', { key: view.member.session_id }, view.name),
       onToggle: () => {}, onToggleFinished: () => {}, onOpenPage: () => {}, ...fields,
-    })))
+    }))).replaceAll('\u00a0', ' ')
   const closed = card({})
   check('a closed card says how the members stand, a mark each, and lists the one that waits on the reader and no other',
     closed.includes('1 waits on you · 1 working') && closed.match(/data-standing=/g).length === 3 && closed.includes('<p>Needs an answer</p>') && !closed.includes('<p>Builds it</p>'), closed)
@@ -2824,6 +2825,29 @@ function sessionTeamCardChecks() {
   check('the arrow is a link to the team page', open.includes('href="/?view=team&amp;lead=br_lead"'), open)
 }
 sessionTeamCardChecks()
+
+// The chats about one subject: its name, a mark per chat and the counts. Shut, it lists
+// none of them but the one on screen, since the counts say how many wait.
+function subjectCardChecks() {
+  console.log('\nsubject card')
+  const subject = { id: 'project_000001', name: 'Board game', kind: 'project', parent_id: '', takes_chats: true }
+  const chats = ['waiting', 'waiting', 'working', 'finished'].map((standing, i) => ({ session: { sessionId: `br_${i}` }, project: subject, standing }))
+  const card = (fields) => renderToStaticMarkup(
+    h(MemoryRouter, null, h(SubjectCard, {
+      card: { subject, chats }, projects: [subject], open: false, finishedToggled: false, chatsOnScreen: [], pageAddress: '/?view=projects&project=project_000001',
+      chatRows: ({ session }) => h('p', { key: session.sessionId }, session.sessionId),
+      onToggle: () => {}, onToggleFinished: () => {}, onOpenPage: () => {}, ...fields,
+    }))).replaceAll('\u00a0', ' ')
+  const closed = card({})
+  check('a closed card says what it is about and how many wait, a mark each, and lists none',
+    closed.includes('Board game') && closed.includes('2 wait on you · 1 working') && closed.match(/data-standing=/g).length === 4 && !closed.includes('<p>'), closed)
+  check('a closed card keeps the chat on screen in sight', card({ chatsOnScreen: [chats[2]] }).includes('<p>br_2</p>'))
+  const open = card({ open: true })
+  check('an open card lists them, and the finished ones only as a count',
+    open.includes('<p>br_0</p>') && open.includes('1 finished') && !open.includes('<p>br_3</p>'), open)
+  check('the arrow is a link to the project', open.includes('href="/?view=projects&amp;project=project_000001"'), open)
+}
+subjectCardChecks()
 
 agentDispatchChecks().then(sharedPollChecks).then(bridgePrefsChecks).then(peerMessageCardChecks).then(machinesChecks).then(backgroundWorkChecks).then(
   () => {

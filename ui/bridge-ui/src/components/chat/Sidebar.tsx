@@ -51,16 +51,20 @@ import {
   loadGroupByServer,
   loadHideArchived,
   loadHideSubagents,
+  loadOpenSubjectCards,
   loadOpenTeams,
   loadServerTab,
+  loadSubjectCardsOn,
   saveCollapsedFolders,
   saveProjectGroupsToggledByHand,
   saveGroupByProject,
   saveGroupByServer,
   saveHideArchived,
   saveHideSubagents,
+  saveOpenSubjectCards,
   saveOpenTeams,
   saveServerTab,
+  saveSubjectCardsOn,
   THIS_SERVER_TAB_KEY,
 } from './sidebarPersistence'
 import { useProjectStore } from '../../useProjectStore'
@@ -82,6 +86,7 @@ import {
 } from '../../projects'
 import { SessionFilingGuessLine, SessionFilingProposalLine } from './SessionFilingProposal'
 import { SessionTeamCard, SessionTeamQuestionLine, SessionTeamUndoLine, TeamMemberPlaceholderRow } from './SessionTeamCard'
+import { SubjectCard } from './SubjectCard'
 import { useSessionTeams } from '../../useSessionTeams'
 import {
   NO_TEAM_CARDS,
@@ -93,6 +98,16 @@ import {
   type SessionTeamAnswer,
   type TeamMemberView,
 } from '../../sessionTeams'
+import {
+  CHATS_THAT_MAKE_A_SUBJECT_CARD,
+  NO_SUBJECT_CARDS,
+  chatOnScreenIn,
+  listedChatStanding,
+  projectOfSession,
+  subjectCardsOf,
+  type SubjectCard as SubjectCardOfChats,
+  type SubjectCards,
+} from '../../subjectCards'
 import { SearchFilterFields, SearchHitLine, SearchNotes, searchHitHasLine } from './SidebarSearch'
 import { SessionQuestionMarker } from './QuestionMarkers'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
@@ -512,8 +527,24 @@ export default function Sidebar({
     saveGroupByProject(next)
     setGroupByProjectState(next)
   }, [groupByProject])
+  // Whether the open chats about one subject are one card (`subjectCards.ts`), in a list
+  // that has no project headers, and which cards a person has open.
+  const [subjectCardsOn, setSubjectCardsOn] = useState(loadSubjectCardsOn)
+  const toggleSubjectCardsOn = useCallback(() => {
+    const next = !subjectCardsOn
+    saveSubjectCardsOn(next)
+    setSubjectCardsOn(next)
+  }, [subjectCardsOn])
+  const [openSubjectCards, setOpenSubjectCards] = useState<ReadonlySet<string>>(loadOpenSubjectCards)
+  useEffect(() => {
+    saveOpenSubjectCards(openSubjectCards)
+  }, [openSubjectCards])
+  const toggleSubjectCard = useCallback((projectId: string) => setOpenSubjectCards((open) => withToggled(open, projectId)), [])
+  // The cards whose list of finished chats a person turned from how it starts, as for teams.
+  const [subjectsWithFinishedToggled, setSubjectsWithFinishedToggled] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleSubjectFinished = useCallback((projectId: string) => setSubjectsWithFinishedToggled((shown) => withToggled(shown, projectId)), [])
   // The list is drawn once what decides its shape has answered: a tab per server above it,
-  // the people waiting on a reply, the project each chat is grouped under, and the teams.
+  // the people waiting on a reply, the project each chat is filed under, and the teams.
   // Drawn before, it came as folders, moved down for the tabs, and was then rebuilt as
   // projects. The browser keeps all four from the last page load, so on any but the first
   // this is a matter of reading them back.
@@ -523,7 +554,7 @@ export default function Sidebar({
   // draw without it, and the limit on the others counts from its end.
   const { known: awaitingReplyKnown } = useAwaitingReplyToDraw()
   const shapeKnown = useShownOnceKnown(
-    serversKnown && awaitingReplyKnown && (!groupByProject || !projectStore.enabled || projectStore.loaded)
+    serversKnown && awaitingReplyKnown && ((!groupByProject && !subjectCardsOn) || !projectStore.enabled || projectStore.loaded)
       && (!sessionTeams.enabled || sessionTeams.loaded),
     firstPageSettled ? 'the list' : null,
   )
@@ -562,11 +593,14 @@ export default function Sidebar({
       (sessionId) => loadedSessionsById.get(sessionId),
     )
   }, [searchActive, sessionIdsToPutAway, groupByProject, projectStore.enabled, projectStore.loaded, projectStore.error, projectStore.sessionLinks, projectStore.projects, groups, orderStampOf, loadedSessionsById])
+  // Kept apart from the cards they decide: the list changes with every step of every chat,
+  // and these only when a chat is filed.
+  const projectsById = useMemo(() => new Map(projectStore.projects.map((p) => [p.id, p])), [projectStore.projects])
+  const filingsBySession = useMemo(() => sessionFilings(projectStore.sessionLinks), [projectStore.sessionLinks])
   // Where each chat is filed, by name, for the line under a result.
   const projectNameBySession = useMemo(() => {
-    const names = new Map(projectStore.projects.map((p) => [p.id, p.name]))
-    return new Map([...sessionFilings(projectStore.sessionLinks)].map(([sessionId, links]) => [sessionId, names.get(links[0]?.project_id ?? '')]))
-  }, [projectStore.projects, projectStore.sessionLinks])
+    return new Map([...filingsBySession].map(([sessionId, links]) => [sessionId, projectsById.get(links[0]?.project_id ?? '')?.name]))
+  }, [projectsById, filingsBySession])
 
   // What the session filer left open, drawn as a line under the chat's row
   // (`SessionFilingProposal.tsx`): in "Not filed", the chats no project covers, with a
@@ -574,17 +608,15 @@ export default function Sidebar({
   // a way to say the guess is right. Only on a chat's row in the group the filing is
   // about, and never in the Archive folder, where nobody is sorting.
   const filingProposalBySession = useMemo(() => {
-    const projectsById = new Map(projectStore.projects.map((p) => [p.id, p]))
     const proposals = new Map<string, SessionFilingProposal>()
     for (const [sessionId, filing] of proposedFilingBySession(projectStore.proposedFilings)) {
       proposals.set(sessionId, sessionFilingProposal(filing, projectsById))
     }
     return proposals
-  }, [projectStore.proposedFilings, projectStore.projects])
+  }, [projectStore.proposedFilings, projectsById])
   const filingGuessBySession = useMemo(() => {
-    const projectsById = new Map(projectStore.projects.map((p) => [p.id, p]))
     return new Map(sessionFilingGuesses(projectStore.sessionLinks, projectsById).map((guess) => [guess.sessionId, guess]))
-  }, [projectStore.sessionLinks, projectStore.projects])
+  }, [projectStore.sessionLinks, projectsById])
   const projectTreeRows = useMemo(() => projectTree(projectStore.projects), [projectStore.projects])
   const decideSessionFiling = projectStore.decideSessionFiling
 
@@ -955,6 +987,28 @@ export default function Sidebar({
       ),
     [subagentsOf, cards, hideArchived, hideSubagents],
   )
+  // The open chats about one subject, as one card in the place of the newest. Each list
+  // that is drawn has its own: a folder's chats stay in that folder, and the one list of
+  // every server has one set, of this server's chats, whose projects are the ones read.
+  // None where project headers already say it, in the Archive folder, or over a search.
+  const subjectCardsByList = useMemo<ReadonlyMap<string, SubjectCards>>(() => {
+    if (!subjectCardsOn || searchActive || projectGroups || !projectStore.enabled || !projectStore.loaded) return new Map()
+    const projectOf = projectOfSession(filingsBySession, projectsById, (sessionId) => loadedSessionsById.get(sessionId))
+    const judgedFinished = new Set(sessionTeams.finishedSessionIds)
+    const standingOf = (session: SessionSummary) =>
+      listedChatStanding(liveOf(session.sessionId), {
+        helpersWorking: countRunningSessions(subagentsOf(session.sessionId)) > 0,
+        // The chat on screen is never folded away as finished.
+        judgedFinished: judgedFinished.has(session.sessionId) && session.sessionId !== activeId,
+        team: cards.byLead.get(session.sessionId),
+      })
+    const cardsIn = (sessions: readonly SessionSummary[]) =>
+      subjectCardsOf(sessions.filter((s) => !isArchivedFolder(s.folderName)), projectsById, projectOf, standingOf)
+    if (mergedEntries) {
+      return new Map([[ONE_LIST_KEY, cardsIn(mergedEntries.flatMap((entry) => (entry.server === 'this' ? [entry.session] : [])))]])
+    }
+    return new Map(groups.map((g) => [`f:${g.folder}`, cardsIn(g.sessions)]))
+  }, [subjectCardsOn, searchActive, projectGroups, projectStore.enabled, projectStore.loaded, projectsById, filingsBySession, loadedSessionsById, sessionTeams.finishedSessionIds, liveOf, subagentsOf, activeId, cards, mergedEntries, groups])
   // Which open parents also show the sub-agents put away behind their "N archived"
   // line. In memory for the same reason.
   const [parentsShowingArchivedSubagents, setParentsShowingArchivedSubagents] = useState<ReadonlySet<string>>(
@@ -1266,14 +1320,11 @@ export default function Sidebar({
       )
     }
     // A session's place in the list: its row, or its team's card.
-    const pushSessionRows = (s: SessionSummary, keyPrefix: string, projectGroup: SessionProjectGroup | null = null): void => {
+    const sessionOrTeam = (s: SessionSummary, keyPrefix: string, projectGroup: SessionProjectGroup | null = null): React.ReactNode[] => {
       const rows = sessionRows(s, keyPrefix, projectGroup)
       const card = cards.byLead.get(s.sessionId)
-      if (!card) {
-        out.push(...rows)
-        return
-      }
-      out.push(
+      if (!card) return rows
+      return [
         <SessionTeamCard
           key={`${keyPrefix}team:${s.sessionId}`}
           card={card}
@@ -1287,6 +1338,30 @@ export default function Sidebar({
           onToggle={() => toggleTeam(s.sessionId)}
           onToggleFinished={() => toggleTeamFinished(s.sessionId)}
           onOpenPage={() => onOpenTeam(s.sessionId)}
+        />,
+      ]
+    }
+    const pushSessionRows = (s: SessionSummary, keyPrefix: string, projectGroup: SessionProjectGroup | null = null): void => {
+      out.push(...sessionOrTeam(s, keyPrefix, projectGroup))
+    }
+    // The card of the chats about one subject, in the place of the first of them.
+    const pushSubjectCard = (card: SubjectCardOfChats, keyPrefix: string): void => {
+      const { subject } = card
+      out.push(
+        <SubjectCard
+          key={`${keyPrefix}subject:${subject.id}`}
+          card={card}
+          projects={projectStore.projects}
+          open={openSubjectCards.has(subject.id)}
+          finishedToggled={subjectsWithFinishedToggled.has(subject.id)}
+          chatsOnScreen={chatOnScreenIn(card, activeId, (sessionId) => cards.byLead.get(sessionId))}
+          pageAddress={chatProjectAddress(routes.chat, subject.id)}
+          chatRows={({ session }) => (
+            <Fragment key={session.sessionId}>{sessionOrTeam(session, `${keyPrefix}subject:${subject.id}:`)}</Fragment>
+          )}
+          onToggle={() => toggleSubjectCard(subject.id)}
+          onToggleFinished={() => toggleSubjectFinished(subject.id)}
+          onOpenPage={() => onOpenProjects(subject.id)}
         />,
       )
     }
@@ -1329,7 +1404,11 @@ export default function Sidebar({
     if (mergedEntries) {
       const now = new Date()
       let day: string | null = null
+      const subjectCards = subjectCardsByList.get(ONE_LIST_KEY) ?? NO_SUBJECT_CARDS
       for (const entry of mergedEntries) {
+        const card = entry.server === 'this' ? subjectCards.byFirstSessionId.get(entry.session.sessionId) : undefined
+        // In a card further up, so neither a row nor a reason for a day's heading.
+        if (entry.server === 'this' && !card && subjectCards.heldSessionIds.has(entry.session.sessionId)) continue
         const heading = sessionDayHeading(entry.session.updatedAt, now)
         if (heading !== day && !searchActive) {
           day = heading
@@ -1340,7 +1419,8 @@ export default function Sidebar({
           )
         }
         if (entry.server === 'this') {
-          pushSessionRows(entry.session, 'm:')
+          if (card) pushSubjectCard(card, 'm:')
+          else pushSessionRows(entry.session, 'm:')
           continue
         }
         out.push(
@@ -1435,7 +1515,13 @@ export default function Sidebar({
         />,
       )
       if (collapsed) continue
-      for (const s of onlyWaiting ? waitingSessions : sessions) pushSessionRows(s, '')
+      // A `?` filter asks which chats wait, so it lists them: a card would only count them.
+      const subjectCards = (!onlyWaiting && subjectCardsByList.get(groupKey)) || NO_SUBJECT_CARDS
+      for (const s of onlyWaiting ? waitingSessions : sessions) {
+        const card = subjectCards.byFirstSessionId.get(s.sessionId)
+        if (card) pushSubjectCard(card, `${groupKey}:`)
+        else if (!subjectCards.heldSessionIds.has(s.sessionId)) pushSessionRows(s, '')
+      }
       if (onlyWaiting) pushHiddenSessionsNote(`hn:${folder}`, groupKey, sessions.length, waitingSessions.length)
     }
     pushFinishedChats()
@@ -1487,6 +1573,12 @@ export default function Sidebar({
     onOpenTeam,
     questionOfSession,
     decideTeam,
+    subjectCardsByList,
+    projectStore.projects,
+    openSubjectCards,
+    toggleSubjectCard,
+    subjectsWithFinishedToggled,
+    toggleSubjectFinished,
   ])
 
   // The session the open menu points at, so the menu can tick the folder it is already in
@@ -1749,6 +1841,22 @@ export default function Sidebar({
                   )}
                 >
                   <span className="bc-class-chip-name">by project</span>
+                </button>
+              )}
+              {projectStore.enabled && (
+                <button
+                  type="button"
+                  className={`bc-inst-chip bc-class-chip ${subjectCardsOn ? 'bc-inst-chip-active' : ''}`}
+                  onClick={toggleSubjectCardsOn}
+                  aria-pressed={subjectCardsOn}
+                  disabled={projectGroups !== null}
+                  {...tooltip(
+                    projectGroups !== null
+                      ? 'The project headers already put the chats about one subject together'
+                      : `Make one card of ${CHATS_THAT_MAKE_A_SUBJECT_CARD} or more open chats about one subject, as their projects say`
+                  )}
+                >
+                  <span className="bc-class-chip-name">subject cards</span>
                 </button>
               )}
               <button
@@ -2190,6 +2298,10 @@ interface SessionRowProps {
 function subagentDepthStyle(depth: number): React.CSSProperties | undefined {
   return depth > 1 ? ({ '--subagent-depth': depth } as React.CSSProperties) : undefined
 }
+
+/** The key of the one list of every server among the lists that have subject cards; a
+ *  folder's is `f:` and its name. */
+const ONE_LIST_KEY = 'm:'
 
 function withToggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(ids)

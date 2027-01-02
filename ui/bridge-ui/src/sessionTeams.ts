@@ -149,7 +149,10 @@ export function memberViews(
 
 // ── A team's one line ───────────────────────────────────────────────────────
 
-export function standingCounts(views: readonly TeamMemberView[]): Record<TeamStanding, number> {
+/** A row that stands somehow: a team's member or a subject's chat. */
+export type Standing = Pick<TeamMemberView, 'standing'>
+
+export function standingCounts(views: readonly Standing[]): Record<TeamStanding, number> {
   const counts: Record<TeamStanding, number> = { waiting: 0, working: 0, failed: 0, standing_by: 0, finished: 0 }
   for (const view of views) counts[view.standing]++
   return counts
@@ -165,14 +168,14 @@ const STANDING_WORDS: Record<TeamStanding, (count: number) => string> = {
 
 /** "9 working · 3 standing by". The finished ones are left to the hover label and
  *  the line that holds them, unless there is nobody else. */
-export function teamCountsText(views: readonly TeamMemberView[]): string {
+export function standingCountsText(views: readonly Standing[]): string {
   const counts = standingCounts(views)
   const shown = TEAM_STANDINGS.filter((standing) => standing !== 'finished' && counts[standing] > 0)
   return (shown.length > 0 ? shown : (['finished'] as const)).map((standing) => STANDING_WORDS[standing](counts[standing])).join(' · ')
 }
 
 /** Every count, the finished ones too, for the hover label. */
-export function teamCountsInFull(views: readonly TeamMemberView[]): string {
+export function standingCountsInFull(views: readonly Standing[]): string {
   const counts = standingCounts(views)
   return TEAM_STANDINGS.filter((standing) => counts[standing] > 0)
     .map((standing) => STANDING_WORDS[standing](counts[standing]))
@@ -180,11 +183,11 @@ export function teamCountsInFull(views: readonly TeamMemberView[]): string {
 }
 
 /** The most marks a card draws. Past it the marks are too thin to tell apart. */
-export const TEAM_PIPS_SHOWN = 24
+export const PIPS_SHOWN = 24
 
 /** One mark per member, and how many more there are than marks. */
-export function teamPips(views: readonly TeamMemberView[]): { standings: TeamStanding[]; more: number } {
-  const standings = views.slice(0, TEAM_PIPS_SHOWN).map((view) => view.standing)
+export function standingPips(views: readonly Standing[]): { standings: TeamStanding[]; more: number } {
+  const standings = views.slice(0, PIPS_SHOWN).map((view) => view.standing)
   return { standings, more: views.length - standings.length }
 }
 
@@ -196,8 +199,9 @@ export interface TeamSection {
   views: TeamMemberView[]
 }
 
-/** From this many members on, a list has headings by what each does. */
-const MEMBERS_THAT_NEED_HEADINGS = 5
+/** From this many rows on, a card's list has headings: a team's by what each member
+ *  does, a subject's (`subjectCards.ts`) by what each chat is about. */
+export const HEADINGS_FROM_THIS_MANY_ROWS = 5
 
 const ROLE_HEADINGS: readonly { role: string; heading: string }[] = [
   { role: SessionTeamRoleLead, heading: 'Leading' },
@@ -212,7 +216,7 @@ const ROLE_HEADINGS: readonly { role: string; heading: string }[] = [
 export function teamSections(views: readonly TeamMemberView[]): { sections: TeamSection[]; finished: TeamMemberView[] } {
   const finished = views.filter((view) => view.standing === 'finished')
   const open = views.filter((view) => view.standing !== 'finished')
-  if (open.length < MEMBERS_THAT_NEED_HEADINGS) {
+  if (open.length < HEADINGS_FROM_THIS_MANY_ROWS) {
     return { sections: open.length > 0 ? [{ heading: '', views: open }] : [], finished }
   }
   const active = open.filter((view) => view.standing !== 'standing_by')

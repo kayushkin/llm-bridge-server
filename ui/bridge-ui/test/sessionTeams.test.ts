@@ -16,14 +16,14 @@ import {
   sessionTeamsPath,
   refusalsText,
   teamCards,
-  teamCountsInFull,
-  teamCountsText,
+  standingCountsInFull,
+  standingCountsText,
   teamLinkSentence,
   teamMachineCount,
-  teamPips,
+  standingPips,
   teamSections,
   teamSpendUSD,
-  TEAM_PIPS_SHOWN,
+  PIPS_SHOWN,
   type LiveTeamSession,
 } from '../src/sessionTeams'
 import { sessionTeam, teamMember } from './fixtures/sessionTeamsFixture'
@@ -72,15 +72,15 @@ describe('a team in one line', () => {
 
   it('counts them in words', () => {
     const views = memberViews(team, nothingLive)
-    expect(teamCountsText(views)).toBe('1 waits on you · 3 working · 1 standing by')
-    expect(teamCountsInFull(views)).toBe('1 waits on you, 3 working, 1 standing by, 1 finished')
-    expect(teamCountsText(memberViews(sessionTeam([teamMember('a', { put_away: true, finished: true, finished_because: 'put_away' })]), nothingLive))).toBe('1 finished')
+    expect(standingCountsText(views)).toBe('1 waits on you · 3 working · 1 standing by')
+    expect(standingCountsInFull(views)).toBe('1 waits on you, 3 working, 1 standing by, 1 finished')
+    expect(standingCountsText(memberViews(sessionTeam([teamMember('a', { put_away: true, finished: true, finished_because: 'put_away' })]), nothingLive))).toBe('1 finished')
   })
 
   it('draws one mark each, up to a limit', () => {
-    const views = memberViews(sessionTeam(Array.from({ length: TEAM_PIPS_SHOWN + 3 }, (_, n) => teamMember(`m${n}`, { working: n % 2 === 0 }))), nothingLive)
-    const pips = teamPips(views)
-    expect(pips.standings).toHaveLength(TEAM_PIPS_SHOWN)
+    const views = memberViews(sessionTeam(Array.from({ length: PIPS_SHOWN + 3 }, (_, n) => teamMember(`m${n}`, { working: n % 2 === 0 }))), nothingLive)
+    const pips = standingPips(views)
+    expect(pips.standings).toHaveLength(PIPS_SHOWN)
     expect(pips.more).toBe(3)
     expect(pips.standings[0]).toBe('working')
   })

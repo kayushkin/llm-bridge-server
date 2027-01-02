@@ -5,17 +5,15 @@ import {
   oddsText,
   rowsOfAClosedTeam,
   teamAnswerSentence,
-  teamCountsInFull,
-  teamCountsText,
-  teamPips,
+  standingCountsInFull,
   teamSections,
   type TeamCard,
   type TeamMemberView,
-  type TeamStanding,
 } from '../../sessionTeams'
 import type { DecideSessionTeam, UndoableTeamDecision } from '../../useSessionTeams'
 import { tooltip } from '../../tooltip'
 import { AddressedButton } from '../AddressedButton'
+import { ClosedSidebarCardRows, SidebarCardSections, SidebarCardStrip } from './SidebarCard'
 import { StatusDot } from './StatusDot'
 import styles from './Chat.module.css'
 
@@ -23,20 +21,6 @@ import styles from './Chat.module.css'
 // own row, a strip that says in one line how the members stand, and, open, the members
 // by what each does. The rules are in `src/sessionTeams.ts`; the rows themselves are
 // the list's own, handed in, so a member reads and answers as any chat does.
-
-/** One mark per member, in the color of how it stands. */
-export function TeamPips({ views }: { views: readonly TeamMemberView[] }): JSX.Element {
-  const { standings, more } = teamPips(views)
-  return (
-    <span className={`bc-team-pips ${styles.teamPips}`} aria-hidden>
-      {standings.map((standing: TeamStanding, place) => (
-        // The marks are a row of counts with nothing of their own, so their place is their key.
-        <i key={place} data-standing={standing} />
-      ))}
-      {more > 0 && <span>+{more}</span>}
-    </span>
-  )
-}
 
 export function SessionTeamCard({
   card,
@@ -70,71 +54,39 @@ export function SessionTeamCard({
 }): JSX.Element {
   const leadName = card.team.lead.name
   const { sections, finished } = teamSections(card.views)
-  // Folded under the others, and open when there are no others.
-  const finishedShown = finishedToggled !== (sections.length === 0)
-  const count = card.views.length
   return (
     <section
-      className={`bc-session-team ${styles.sessionTeam}`}
+      className={`bc-sidebar-card bc-session-team ${styles.sidebarCard}`}
       data-lead-session-id={card.team.lead.session_id}
       data-open={open ? '' : undefined}
       aria-label={`${leadName} and its team`}
     >
       {leadRows}
-      <div className={`bc-session-team-strip ${styles.sessionTeamStrip}`}>
-        <button
-          type="button"
-          className={styles.sessionTeamToggle}
-          aria-expanded={open}
-          aria-label={`${open ? 'Hide' : 'Show'} the ${count} in the team of ${leadName}: ${teamCountsInFull(card.views)}`}
-          {...tooltip(teamCountsInFull(card.views))}
-          onClick={onToggle}
-        >
-          <span className={styles.sessionTeamStanding}>
-            <TeamPips views={card.views} />
-            <span className={`bc-team-counts ${styles.sessionTeamCounts}`}>{teamCountsText(card.views)}</span>
-          </span>
-          <span className={styles.sessionTeamChevron} aria-hidden>
-            {open ? '▾' : '▸'}
-          </span>
-        </button>
-        <AddressedButton
-          href={pageAddress}
-          className={styles.sessionTeamPageLink}
-          data-page-open={pageOpen ? '' : undefined}
-          onPress={onOpenPage}
-          aria-label={`Open the team page of ${leadName}`}
-          {...tooltip('Open the team page')}
-        >
-          ↗
-        </AddressedButton>
-      </div>
+      <SidebarCardStrip
+        rows={card.views}
+        open={open}
+        toggleLabel={`${open ? 'Hide' : 'Show'} the ${card.views.length} in the team of ${leadName}: ${standingCountsInFull(card.views)}`}
+        pageAddress={pageAddress}
+        pageOpen={pageOpen}
+        pageLabel={`Open the team page of ${leadName}`}
+        pageHoverLabel="Open the team page"
+        onToggle={onToggle}
+        onOpenPage={onOpenPage}
+      />
       {open ? (
-        <div className={`bc-session-team-members ${styles.sessionTeamMembers}`}>
-          {sections.map((section) => (
-            <div key={section.heading || 'members'} role="group" aria-label={section.heading || 'Members'}>
-              {section.heading && <div className={`bc-session-team-role ${styles.sessionTeamRole}`}>{section.heading}</div>}
-              {section.views.map(memberRows)}
-            </div>
-          ))}
-          {finished.length > 0 && (
-            <button type="button" className={`bc-session-team-finished ${styles.sessionTeamFinished}`} aria-expanded={finishedShown} onClick={onToggleFinished}>
-              <span aria-hidden>{finishedShown ? '▾' : '▸'}</span>
-              {finished.length} finished
-            </button>
-          )}
-          {finishedShown && <div className={`bc-session-team-finished-rows ${styles.sessionTeamFinishedRows}`}>{finished.map(memberRows)}</div>}
-        </div>
+        <SidebarCardSections
+          sections={sections.map(({ heading, views }) => ({ heading, rows: views }))}
+          unnamedSectionLabel="Members"
+          finished={finished}
+          finishedToggled={finishedToggled}
+          drawRow={memberRows}
+          onToggleFinished={onToggleFinished}
+        />
       ) : (
-        <ClosedTeamRows views={rowsOfAClosedTeam(card.views, openSessionId)} memberRows={memberRows} />
+        <ClosedSidebarCardRows rows={rowsOfAClosedTeam(card.views, openSessionId)} drawRow={memberRows} />
       )}
     </section>
   )
-}
-
-function ClosedTeamRows({ views, memberRows }: { views: readonly TeamMemberView[]; memberRows: (view: TeamMemberView) => ReactNode }): JSX.Element | null {
-  if (views.length === 0) return null
-  return <div className={`bc-session-team-members ${styles.sessionTeamMembers}`}>{views.map(memberRows)}</div>
 }
 
 /** A member whose own row has not come from the server yet: its name and how it

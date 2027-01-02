@@ -39,6 +39,9 @@ const GROUP_BY_SERVER_KEY = chatKey('group-by-server')
 const SERVER_TAB_KEY = chatKey('server-tab')
 // The team cards a person has open, by lead session id. New with the teams.
 const OPEN_TEAMS_KEY = chatKey('open-session-teams')
+// Whether a subject's chats are one card, and the cards a person has open, by project id.
+const SUBJECT_CARDS_KEY = chatKey('subject-cards')
+const OPEN_SUBJECT_CARDS_KEY = chatKey('open-subject-cards')
 const MIGRATED_KEYS: readonly string[] = [
   SIDEBAR_COLLAPSED_KEY, FOLDER_COLLAPSED_KEY, INBOX_OPEN_KEY,
   GROUP_BY_PROJECT_KEY, PROJECT_GROUP_COLLAPSED_KEY,
@@ -352,13 +355,12 @@ export function saveServerTab(key: string): void {
   }
 }
 
-/** The leads whose team card is open. Every card starts closed, since a closed one
- *  says how its members stand in one line and still shows any that waits. */
-export function loadOpenTeams(): Set<string> {
+/** The ids kept under `key`, newest last; none where there is no record or no storage. */
+function loadIds(key: string): Set<string> {
   const store = storage()
   if (!store) return new Set()
   try {
-    const parsed: unknown = JSON.parse(store.getItem(OPEN_TEAMS_KEY) ?? '[]')
+    const parsed: unknown = JSON.parse(store.getItem(key) ?? '[]')
     if (!Array.isArray(parsed)) return new Set()
     return new Set(parsed.filter((v): v is string => typeof v === 'string').slice(-MAX_PERSISTED_COLLAPSED_FOLDERS))
   } catch {
@@ -366,12 +368,54 @@ export function loadOpenTeams(): Set<string> {
   }
 }
 
-export function saveOpenTeams(leadSessionIds: ReadonlySet<string>): void {
+function saveIds(key: string, ids: ReadonlySet<string>): void {
   const store = storage()
   if (!store) return
   try {
-    if (leadSessionIds.size === 0) store.removeItem(OPEN_TEAMS_KEY)
-    else store.setItem(OPEN_TEAMS_KEY, JSON.stringify([...leadSessionIds].slice(-MAX_PERSISTED_COLLAPSED_FOLDERS)))
+    if (ids.size === 0) store.removeItem(key)
+    else store.setItem(key, JSON.stringify([...ids].slice(-MAX_PERSISTED_COLLAPSED_FOLDERS)))
+  } catch {
+    // As above.
+  }
+}
+
+/** The leads whose team card is open. Every card starts closed, since a closed one
+ *  says how its members stand in one line and still shows any that waits. */
+export function loadOpenTeams(): Set<string> {
+  return loadIds(OPEN_TEAMS_KEY)
+}
+
+export function saveOpenTeams(leadSessionIds: ReadonlySet<string>): void {
+  saveIds(OPEN_TEAMS_KEY, leadSessionIds)
+}
+
+/** The subjects whose card is open, by project id. Every card starts closed: it says in
+ *  one line how many of its chats wait. */
+export function loadOpenSubjectCards(): Set<string> {
+  return loadIds(OPEN_SUBJECT_CARDS_KEY)
+}
+
+export function saveOpenSubjectCards(projectIds: ReadonlySet<string>): void {
+  saveIds(OPEN_SUBJECT_CARDS_KEY, projectIds)
+}
+
+/** Whether several open chats about one subject are one card. Defaults to ON: a stored
+ *  value only restores a choice the user made. */
+export function loadSubjectCardsOn(): boolean {
+  const store = storage()
+  if (!store) return true
+  try {
+    return store.getItem(SUBJECT_CARDS_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+export function saveSubjectCardsOn(on: boolean): void {
+  const store = storage()
+  if (!store) return
+  try {
+    store.setItem(SUBJECT_CARDS_KEY, String(on))
   } catch {
     // As above.
   }

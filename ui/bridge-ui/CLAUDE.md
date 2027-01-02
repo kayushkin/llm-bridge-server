@@ -100,6 +100,19 @@ A **team** is a chat a person set to run others, and the sessions under it. The 
 
 Held by dash's `e2e/chat-session-teams.spec.ts`.
 
+## Subject cards: three or more open chats about one thing are one card
+
+In a list with no project headers, the open chats about one subject are one card in the place of the newest of them (`components/chat/SubjectCard.tsx`, rules in `src/subjectCards.ts`). No chat there need run another, which is what a team is. Nothing is stored for it: the list reads it from project-store's filings each time.
+
+- **The subject is the project right under a top-level stream** (`subjectOf`), so the chats of every part of a big project share one card. A chat another session started goes with its starter, as in the list by project.
+- **Three open chats make a card.** A finished one does not count towards the three, and goes in the card when there is one. Archived chats stay out.
+- **Shut, a card only counts**: how many wait, work and stand by, with a mark each, and no row but the chat on screen. Open, it lists them under a heading per part, in the project tree's order, those standing by last. Which cards are open is kept in localStorage.
+- **A lead in a card keeps its team's card inside it**, and counts once, as its team stands (`listedChatStanding`).
+- **Each list has its own cards** (`subjectCardsByList` in `Sidebar.tsx`): one set per folder, or one for the one list of every server, which holds this server's chats alone. There are none under project headers, over search results, in a folder that a `?` has filtered to what waits, or with the "subject cards" chip off.
+- **The two kinds of card share their parts** (`components/chat/SidebarCard.tsx`): the strip with the counts, the list with its headings, and the folded finished ones. A change there shows in both.
+
+Held by dash's `e2e/chat-subject-cards.spec.ts`.
+
 ## The chat page draws each part once, in its place
 
 A part of the chat page whose place or width depends on an answer still on its way is not drawn until the answer is there. Drawn early it jumps, and one page load has about fifteen answers that come in any order.
