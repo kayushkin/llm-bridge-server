@@ -38,6 +38,8 @@ const looseEndKindLabel: Record<LooseEnd['kind'], string> = {
 
 export interface OrchestratorRemarksState {
   remarks: OrchestratorRemark[]
+  /** True until the first answer, or the first failure. */
+  loading: boolean
   /** Set when the orchestrator could not be read; the cards then show no remarks
    *  and the page says why. Null when there is no orchestrator configured. */
   error: string | null
@@ -64,6 +66,7 @@ export function useOrchestratorRemarks({
 }): OrchestratorRemarksState {
   const { fetch: apiFetch, orchestratorBasePath } = useBridgeConfig()
   const [remarks, setRemarks] = useState<OrchestratorRemark[]>([])
+  const [loading, setLoading] = useState(orchestratorBasePath !== '')
   const [error, setError] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const reload = useCallback(() => setReloadToken(token => token + 1), [])
@@ -85,6 +88,9 @@ export function useOrchestratorRemarks({
       .catch((e: unknown) => {
         if (live) setError(e instanceof Error ? e.message : String(e))
       })
+      .finally(() => {
+        if (live) setLoading(false)
+      })
     return () => {
       live = false
     }
@@ -98,7 +104,7 @@ export function useOrchestratorRemarks({
     [apiFetch, orchestratorBasePath, closedFrom, reload],
   )
 
-  return { remarks, error, reload, close }
+  return { remarks, loading, error, reload, close }
 }
 
 export const ChatBriefCardView = memo(function ChatBriefCardView({

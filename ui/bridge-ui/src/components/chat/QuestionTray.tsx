@@ -67,13 +67,17 @@ import {
   type TrayWords,
 } from '../../questionTray'
 import type { QuestionTrayChoices } from '../../questionTrayChoicesBySession'
+import { chatHasOpenItems, expectedTrayRoom } from '../../trayRoom'
+import { useShownOnceKnown } from '../../useShownOnceKnown'
 import {
   loadPickFirst,
   loadQuestionTrayChoicesOfSession,
   loadQuestionTrayView,
+  loadTrayHeightOfSession,
   savePickFirst,
   saveQuestionTrayChoiceOfSession,
   saveQuestionTrayView,
+  saveTrayHeightOfSession,
 } from './questionTrayPreferences'
 import { SignalBodyMarkdown, SignalInlineMarkdown } from './signalMarkdown'
 
@@ -162,7 +166,7 @@ export default function QuestionTray({
   onComposerAnswering: (answering: ComposerAnswering | null) => void
 }): JSX.Element | null {
   const { api } = useChatContext()
-  const { signals, error: readError } = useOpenSignals(sessionId)
+  const { signals, loading: signalsLoading, error: readError } = useOpenSignals(sessionId)
   const { pending, resolve } = usePendingPermissions(sessionId)
   const { draft, setDraft } = useComposer(sessionId)
   const sessionBriefs = useSessionBriefs({ sessionId })
@@ -203,6 +207,11 @@ export default function QuestionTray({
     },
     [sessionId],
   )
+  // Drawn once, whole: its reads answer one after another, and each answer would move the
+  // transcript. Until then its room is held, when it is known to have one.
+  const everyReadAnswered = !signalsLoading && !sessionBriefs.loading && !orchestratorRemarks.loading
+  const ready = useShownOnceKnown(everyReadAnswered, sessionId)
+  const [rememberedHeight] = useState(() => loadTrayHeightOfSession(sessionId))
   const [sending, setSending] = useState(false)
   // A Close all run holds the tray's buttons as a send does, so an answer cannot
   // go out to a question the run is about to dismiss.
@@ -309,7 +318,7 @@ export default function QuestionTray({
   submitRef.current = submitFromComposer
   const hideRef = useRef(hide)
   hideRef.current = hide
-  const answeringShown = !hidden && questions.length > 0
+  const answeringShown = ready && !hidden && questions.length > 0
   const placeholder = composerPlaceholderFor(target, questions, view)
   const answering = useMemo<ComposerAnswering | null>(
     () =>
@@ -421,7 +430,7 @@ export default function QuestionTray({
   // question that blocks the session. A failed briefs or remarks read hides only
   // items that block nothing, so it shows inside a tray drawn for something else
   // and does not open one on every chat by itself.
-  const drawn = !nothingWaiting || readError !== null
+  const drawn = ready && (!nothingWaiting || readError !== null)
   useLayoutEffect(() => {
     const tray = trayRef.current
     const pane = tray?.closest<HTMLElement>('.bc-workspace')
@@ -452,6 +461,24 @@ export default function QuestionTray({
     if (transcriptRow) observer.observe(transcriptRow)
     return () => observer.disconnect()
   }, [drawn])
+  // What the next opening of this chat holds the room by. Measured where the tray's own
+  // size is, so a tray that grew or was folded is remembered as it now stands.
+  const savedHeight = useRef(rememberedHeight)
+  useLayoutEffect(() => {
+    if (!everyReadAnswered) return undefined
+    const tray = trayRef.current
+    const save = () => {
+      const height = tray?.offsetHeight ?? 0
+      if (savedHeight.current === height) return
+      savedHeight.current = height
+      saveTrayHeightOfSession(sessionId, height)
+    }
+    save()
+    if (!tray || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(save)
+    observer.observe(tray)
+    return () => observer.disconnect()
+  }, [everyReadAnswered, drawn, hidden, sessionId])
 
   const measureBelowTheFold = useCallback(() => {
     const body = bodyRef.current
@@ -475,6 +502,21 @@ export default function QuestionTray({
   // After every render: a pick, an edit field or a fold changes what fits.
   useLayoutEffect(measureBelowTheFold)
 
+  if (!ready) {
+    const room = expectedTrayRoom({
+      hasOpenItems: chatHasOpenItems(api, sessionId),
+      rememberedHeightPixels: rememberedHeight,
+      hidden,
+    })
+    if (room === 'none') return null
+    return (
+      <section className="bc-tray bc-tray-room" style={room === 'line' ? undefined : { height: room }} aria-hidden>
+        <div className="bc-tray-slim">
+          <span className="bc-tray-button">Show</span>
+        </div>
+      </section>
+    )
+  }
   if (!drawn) return null
 
   const counts = {

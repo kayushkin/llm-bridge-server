@@ -5,9 +5,10 @@ import {
   withQuestionTrayChoice,
   type QuestionTrayChoices,
 } from '../../questionTrayChoicesBySession'
+import { parseTrayRooms, withTrayRoom } from '../../trayRoom'
 import { chatKey } from './storageKeys'
 
-// What the answer tray remembers in this browser, of two kinds.
+// What the answer tray remembers in this browser, of three kinds.
 //
 // Two habits of the person, kept once and applied to every chat: whether a
 // click on a choice only picks ("Pick first, send with the button"), and
@@ -17,6 +18,8 @@ import { chatKey } from './storageKeys'
 // they showed or hid it, and which of its sections they folded or opened
 // (`questionTrayChoicesBySession.ts`). That is a fact about one chat, so a
 // tray opened in one chat stays hidden in the next.
+//
+// And how tall each chat's tray last was, so its room is held while it loads (`trayRoom.ts`).
 //
 // Kept in the browser, like every other fold in the chat, and not on the
 // server: a chat first seen on another device starts with its tray hidden,
@@ -29,6 +32,7 @@ import { chatKey } from './storageKeys'
 const PICK_FIRST_KEY = chatKey('question-tray-pick-first')
 const VIEW_KEY = chatKey('question-tray-view')
 const CHOICES_BY_SESSION_KEY = chatKey('question-tray-choices-by-session')
+const ROOMS_KEY = chatKey('question-tray-rooms')
 
 function storage(): Storage | null {
   try {
@@ -84,4 +88,13 @@ export function loadQuestionTrayChoicesOfSession(sessionId: string): QuestionTra
 export function saveQuestionTrayChoiceOfSession(sessionId: string, change: QuestionTrayChoices): void {
   const stored = parseQuestionTrayChoicesBySession(read(CHOICES_BY_SESSION_KEY))
   write(CHOICES_BY_SESSION_KEY, JSON.stringify(withQuestionTrayChoice(stored, sessionId, change)))
+}
+
+/** How tall the chat's tray last was, 0 when it had none, null for a chat not opened here. */
+export function loadTrayHeightOfSession(sessionId: string): number | null {
+  return parseTrayRooms(read(ROOMS_KEY)).find((room) => room.sessionId === sessionId)?.heightPixels ?? null
+}
+
+export function saveTrayHeightOfSession(sessionId: string, heightPixels: number): void {
+  write(ROOMS_KEY, JSON.stringify(withTrayRoom(parseTrayRooms(read(ROOMS_KEY)), { sessionId, heightPixels })))
 }

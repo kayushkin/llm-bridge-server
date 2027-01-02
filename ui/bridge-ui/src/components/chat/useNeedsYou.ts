@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
-import { useOpenLooseEnds, useOpenSignalsByAttention, type LooseEnd } from '@kayushkin/chat-core'
+import { useEffect, useMemo } from 'react'
+import { useChatContext, useOpenLooseEnds, useOpenSignalsByAttention, type LooseEnd } from '@kayushkin/chat-core'
 import type { OrchestratorRemark } from '../../chatBriefSections'
 import { chatsNeedingYou, type ChatNeedingYou } from '../../chatsNeedingYou'
 import { withoutPeerMessageSignals } from '../../peerMessages'
 import { notificationPartOf } from '../../signalAttentionSections'
+import { noteChatsWithOpenItems } from '../../trayRoom'
 import { useWaitingPeerMessages } from '../PeerMessageCards'
 import { useOrchestratorRemarks } from './ChatBriefCards'
 
@@ -33,7 +34,8 @@ export interface NeedsYou {
  * holds its whole history; this reads only the open loose ends.
  */
 export function useNeedsYou(): NeedsYou {
-  const { operator, available, error: signalsError, reload: reloadSignals } = useOpenSignalsByAttention()
+  const { api } = useChatContext()
+  const { operator, background, available, loading: signalsLoading, error: signalsError, reload: reloadSignals } = useOpenSignalsByAttention()
   const looseEnds = useOpenLooseEnds()
   const orchestratorRemarks = useOrchestratorRemarks({ closedFrom: 'in the sidebar' })
   const peerMessages = useWaitingPeerMessages()
@@ -45,6 +47,20 @@ export function useNeedsYou(): NeedsYou {
     () => chatsNeedingYou({ looseEnds: looseEnds.looseEnds, operatorRequests, remarks: orchestratorRemarks.remarks }),
     [looseEnds.looseEnds, operatorRequests, orchestratorRemarks.remarks],
   )
+  // A chat opened next holds the room of its answer tray from the first frame by this.
+  // Only from reads that all answered: a chat missing from half a list would lose it.
+  const everyReadAnswered =
+    !signalsLoading && !looseEnds.loading && !orchestratorRemarks.loading &&
+    signalsError === null && looseEnds.error === null && orchestratorRemarks.error === null
+  useEffect(() => {
+    if (!everyReadAnswered) return
+    const sessionIds = new Set<string>()
+    for (const signal of [...operator.signals, ...background.signals]) sessionIds.add(signal.sessionId)
+    for (const looseEnd of looseEnds.looseEnds) sessionIds.add(looseEnd.sessionId)
+    for (const remark of orchestratorRemarks.remarks) sessionIds.add(remark.session_id)
+    noteChatsWithOpenItems(api, sessionIds)
+  }, [api, everyReadAnswered, operator, background, looseEnds.looseEnds, orchestratorRemarks.remarks])
+
   const noticeCount = useMemo(
     () => operatorRequests.reduce((sum, request) => sum + (notificationPartOf(request)?.signals.length ?? 0), 0),
     [operatorRequests],

@@ -117,9 +117,11 @@ export function useStatusSlotContent(
   }
   // 'open' is the only state in which updates are actually flowing (the Composer's
   // own send gate uses the same test).
-  if (connState !== 'open') {
-    // Nothing to say yet: the page has only just started connecting.
-    if (!connectionWaitIsWorthReporting) return null
+  //
+  // A page that has only just started connecting says what the session's row says: the row
+  // came in an answer of its own, moments ago. Saying nothing until the stream opened put
+  // this line in under a chat already on screen, and pushed its text up 38px.
+  if (connState !== 'open' && connectionWaitIsWorthReporting) {
     return {
       kind: 'disconnected',
       text:

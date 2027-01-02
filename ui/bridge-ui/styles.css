@@ -1577,6 +1577,8 @@
   flex: none;
   font-size: 0.9em;
 }
+/* The room of a tray whose reads have not answered: its one line, with nothing seen. */
+.bc-tray-room { visibility: hidden; }
 .bc-tray:focus { outline: none; }
 .bc-tray:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
 .bc-tray-spacer { flex: 1 1 0; min-width: 0; }
