@@ -382,8 +382,9 @@ export function teamSpendUSD(team: SessionTeam): number {
   return team.members.reduce((sum, member) => sum + member.spend_usd, team.lead.spend_usd)
 }
 
+/** How many machines a team has run on, finished members included, as its cost and its page's rows are. */
 export function teamMachineCount(team: SessionTeam): number {
-  return new Set([team.lead, ...team.members].filter((member) => !member.finished && member.machine_name).map((member) => member.machine_name)).size
+  return new Set([team.lead, ...team.members].map((member) => member.machine_name).filter(Boolean)).size
 }
 
 /** Who "Message all" writes to: every member still open. */

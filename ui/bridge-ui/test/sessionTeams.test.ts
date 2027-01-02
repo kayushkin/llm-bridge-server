@@ -193,7 +193,7 @@ describe('the team page', () => {
 
   it('adds up what the team costs and where it runs', () => {
     expect(teamSpendUSD(team)).toBe(3501)
-    expect(teamMachineCount(team)).toBe(2)
+    expect(teamMachineCount(team)).toBe(3)
     expect([costText(3501), costText(217.4), costText(0.4), costText(0), costText(12_400)]).toEqual(['$3.5k', '$217', '$0.40', '', '$12k'])
   })
 
