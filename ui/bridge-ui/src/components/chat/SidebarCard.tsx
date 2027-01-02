@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from 'react'
-import { standingCountsInFull, standingCountsText, standingPips, type Standing, type TeamStanding } from '../../sessionTeams'
+import { standingMarks, type Standing, type TeamStanding } from '../../sessionTeams'
 import { tooltip } from '../../tooltip'
 import { AddressedButton } from '../AddressedButton'
 import styles from './Chat.module.css'
@@ -9,32 +9,32 @@ import styles from './Chat.module.css'
 // line; the strip that says how its chats stand and the list it opens to are here, so the
 // two read alike.
 
-/** One mark per chat, in the color of how it stands. */
-export function StandingPips({ rows }: { rows: readonly Standing[] }): JSX.Element {
-  const { standings, more } = standingPips(rows)
+/** Before a count that asks something of the reader, so that its color is not all that says so. */
+const STANDING_SIGNS: Partial<Record<TeamStanding, string>> = { waiting: '?', failed: '!' }
+
+/** How many chats wait, work and failed, each a small colored count. The words are in the
+ *  hover label and the button's own. */
+function StandingMarks({ rows }: { rows: readonly Standing[] }): JSX.Element {
   return (
-    <span className={`bc-standing-pips ${styles.standingPips}`} aria-hidden>
-      {standings.map((standing: TeamStanding, place) => (
-        // The marks are a row of counts with nothing of their own, so their place is their key.
-        <i key={place} data-standing={standing} />
+    <span className={`bc-standing-marks ${styles.standingMarks}`} aria-hidden>
+      {standingMarks(rows).map(({ standing, count }) => (
+        <i key={standing} data-standing={standing}>
+          {STANDING_SIGNS[standing]}
+          {count}
+        </i>
       ))}
-      {more > 0 && <span>+{more}</span>}
     </span>
   )
 }
 
-/** "4 standing by" on one line, whatever the sidebar's width: a line breaks between two
- *  counts and never inside one. */
-function brokenOnlyBetweenCounts(countsText: string): string {
-  return countsText.split(' · ').map((count) => count.replaceAll(' ', '\u00a0')).join(' · ')
-}
-
-/** How a card's chats stand, which opens and closes it, and the arrow to its page. */
+/** The one line of a card: what it is called, how its chats stand, and the arrow to its
+ *  page. All but the arrow opens and closes it. */
 export function SidebarCardStrip({
   title,
   rows,
   open,
   toggleLabel,
+  hoverLabel,
   pageAddress,
   pageOpen,
   pageLabel,
@@ -42,12 +42,14 @@ export function SidebarCardStrip({
   onToggle,
   onOpenPage,
 }: {
-  /** What the card is called, when it has no row above the strip that says so. */
-  title?: ReactNode
+  /** What the card is called, or, under a row that says so, how many it holds. */
+  title: ReactNode
   rows: readonly Standing[]
   open: boolean
   /** What the strip's button does, for a screen reader. */
   toggleLabel: string
+  /** And on hover: the counts in words, and the name where the strip may cut it. */
+  hoverLabel: string
   pageAddress: string | null
   pageOpen: boolean
   /** The arrow's name for a screen reader, and what it says on hover. */
@@ -63,17 +65,14 @@ export function SidebarCardStrip({
         className={styles.sidebarCardToggle}
         aria-expanded={open}
         aria-label={toggleLabel}
-        {...tooltip(standingCountsInFull(rows))}
+        {...tooltip(hoverLabel)}
         onClick={onToggle}
       >
-        <span className={styles.sidebarCardStanding}>
-          {title}
-          <StandingPips rows={rows} />
-          <span className={`bc-standing-counts ${styles.sidebarCardCounts}`}>{brokenOnlyBetweenCounts(standingCountsText(rows))}</span>
-        </span>
         <span className={styles.sidebarCardChevron} aria-hidden>
           {open ? '▾' : '▸'}
         </span>
+        {title}
+        <StandingMarks rows={rows} />
       </button>
       <AddressedButton
         href={pageAddress}

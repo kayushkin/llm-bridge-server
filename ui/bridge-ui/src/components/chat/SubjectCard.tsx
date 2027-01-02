@@ -45,17 +45,11 @@ export function SubjectCard({
       aria-label={`Chats about ${subject.name}`}
     >
       <SidebarCardStrip
-        title={
-          <span className={`bc-subject-card-name ${styles.subjectCardName}`}>
-            <span className={styles.subjectCardIcon} aria-hidden>
-              ▦
-            </span>
-            {subject.name}
-          </span>
-        }
+        title={<span className={`bc-subject-card-name ${styles.subjectCardName}`}>{subject.name}</span>}
         rows={chats}
         open={open}
         toggleLabel={`${open ? 'Hide' : 'Show'} the ${chats.length} chats about ${subject.name}: ${standingCountsInFull(chats)}`}
+        hoverLabel={`${subject.name}: ${standingCountsInFull(chats)}`}
         pageAddress={pageAddress}
         pageOpen={false}
         pageLabel={`Open project ${subject.name}`}

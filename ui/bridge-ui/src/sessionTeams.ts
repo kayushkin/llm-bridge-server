@@ -166,12 +166,15 @@ const STANDING_WORDS: Record<TeamStanding, (count: number) => string> = {
   finished: (count) => `${count} finished`,
 }
 
-/** "9 working · 3 standing by". The finished ones are left to the hover label and
- *  the line that holds them, unless there is nobody else. */
-export function standingCountsText(views: readonly Standing[]): string {
+/** What a card says beside its name, in the order of `TEAM_STANDINGS`: how many wait, work
+ *  and failed. How many only stand by or are finished is left to the hover label, unless
+ *  there is nothing else to say. */
+export function standingMarks(views: readonly Standing[]): { standing: TeamStanding; count: number }[] {
   const counts = standingCounts(views)
-  const shown = TEAM_STANDINGS.filter((standing) => standing !== 'finished' && counts[standing] > 0)
-  return (shown.length > 0 ? shown : (['finished'] as const)).map((standing) => STANDING_WORDS[standing](counts[standing])).join(' · ')
+  const marksOf = (standings: readonly TeamStanding[]) =>
+    standings.filter((standing) => counts[standing] > 0).map((standing) => ({ standing, count: counts[standing] }))
+  const active = marksOf(['waiting', 'working', 'failed'])
+  return active.length > 0 ? active : marksOf(['standing_by', 'finished']).slice(0, 1)
 }
 
 /** Every count, the finished ones too, for the hover label. */
@@ -180,15 +183,6 @@ export function standingCountsInFull(views: readonly Standing[]): string {
   return TEAM_STANDINGS.filter((standing) => counts[standing] > 0)
     .map((standing) => STANDING_WORDS[standing](counts[standing]))
     .join(', ')
-}
-
-/** The most marks a card draws. Past it the marks are too thin to tell apart. */
-export const PIPS_SHOWN = 24
-
-/** One mark per member, and how many more there are than marks. */
-export function standingPips(views: readonly Standing[]): { standings: TeamStanding[]; more: number } {
-  const standings = views.slice(0, PIPS_SHOWN).map((view) => view.standing)
-  return { standings, more: views.length - standings.length }
 }
 
 // ── An open team's list ─────────────────────────────────────────────────────

@@ -2221,11 +2221,13 @@
    One card in the place of a row: what it is, a strip that says how its chats stand, and
    the chats when it is open. The rows in it are the list's own. */
 .sidebarCard {
-  margin: 6px 8px 8px 6px;
+  margin: 4px 8px 5px 6px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
+/* One line, no taller than a row of the list: what the card is for is to take less room
+   than its chats would. */
 .sidebarCardStrip { display: flex; align-items: stretch; }
 .sidebarCardToggle {
   display: flex;
@@ -2233,60 +2235,66 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 0 4px 7px 30px;
+  padding: 4px 2px 4px 7px;
   border: 0;
   background: none;
   color: var(--text-muted);
   font: inherit;
   font-size: 0.72rem;
+  line-height: 1.3;
   text-align: left;
   cursor: pointer;
 }
 .sidebarCardToggle:hover { color: var(--text); }
+/* Under the lead's own row, which has room of its own below its name. */
+.sidebarCard:not(.subjectCard) > .sidebarCardStrip > .sidebarCardToggle { padding-top: 0; }
 .sidebarCardToggle:focus-visible,
 .sidebarCardPageLink:focus-visible,
 .sidebarCardFinished:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 3px; }
-.sidebarCardStanding { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-.sidebarCardCounts { line-height: 1.3; }
-.sidebarCardChevron { flex: none; }
+.sidebarCardChevron { flex: none; width: 12px; text-align: center; }
 .sidebarCardPageLink {
   flex: none;
   align-self: stretch;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  padding: 0 0 7px;
+  width: 24px;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--text-muted);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   text-decoration: none;
   cursor: pointer;
 }
 .sidebarCardPageLink:hover,
 .sidebarCardPageLink[data-page-open] { color: var(--accent); }
 
-/* One mark per chat, in the color of how it stands. */
-.standingPips { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 0.68rem; line-height: 1; }
-.standingPips i {
-  display: block;
+/* How many of a card's chats wait, work and failed, each in its own color. */
+.standingMarks { display: flex; flex: none; gap: 3px; margin-left: auto; }
+.standingMarks i {
   box-sizing: border-box;
-  width: 9px;
-  height: 7px;
-  border: 1px solid var(--text-dim);
-  border-radius: 1.5px;
+  min-width: 16px;
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 0.64rem;
+  font-style: normal;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: center;
 }
-.standingPips i[data-standing='waiting'] { background: var(--warning); border-color: var(--warning); }
-.standingPips i[data-standing='working'] { background: var(--accent); border-color: var(--accent); }
-.standingPips i[data-standing='failed'] { background: var(--error); border-color: var(--error); }
-.standingPips i[data-standing='standing_by'] { background: color-mix(in srgb, var(--accent) 30%, transparent); }
-.standingPips i[data-standing='finished'] { opacity: 0.45; }
+.standingMarks i[data-standing='waiting'] { background: var(--warning); color: var(--bg); }
+.standingMarks i[data-standing='working'] { background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--text); }
+.standingMarks i[data-standing='failed'] { background: var(--error); color: var(--bg); }
+.standingMarks i[data-standing='standing_by'],
+.standingMarks i[data-standing='finished'] { border-color: var(--border); }
 
-.sidebarCardRows { padding: 2px 0 4px; border-top: 1px dashed var(--border); }
+.sidebarCardRows { padding: 1px 0 3px; border-top: 1px dashed var(--border); }
 .sidebarCardHeading {
-  padding: 8px 8px 2px 10px;
+  padding: 5px 8px 0 10px;
   color: var(--text-dim);
   font-size: 0.66rem;
   font-weight: 700;
@@ -2295,12 +2303,12 @@
   display: flex;
   gap: 6px;
   width: 100%;
-  padding: 7px 8px 5px 10px;
+  padding: 4px 8px 3px 10px;
   border: 0;
   background: none;
   color: var(--text-muted);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 700;
   text-align: left;
   cursor: pointer;
@@ -2312,15 +2320,13 @@
 /* A member's row: what works for the lead is one kind of thing, so it drops the harness
    mark and stands closer than a chat of its own. */
 .sidebarCard :global(.bc-session-item.bc-session-team-member .bc-session-harness) { display: none; }
-.sidebarCard :global(.bc-session-item.bc-session-team-member .bc-session-item-main) { padding-top: 3.5px; padding-bottom: 3.5px; }
+.sidebarCard :global(.bc-session-item.bc-session-team-member .bc-session-item-main) { padding-top: 2.5px; padding-bottom: 2.5px; }
 
-/* A subject's card (`SubjectCard`) has no row of its own on top, so its name is the first
-   line of the strip. Its chats stand as close as a team's members. */
-.subjectCard > .sidebarCardStrip { padding-top: 7px; }
-.subjectCardName { display: block; margin-left: -20px; color: var(--text); font-size: 0.85rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.subjectCardIcon { display: inline-block; width: 20px; color: var(--text-muted); font-weight: 400; }
+/* A subject's card (`SubjectCard`) has no row of its own on top, so its name is in the
+   strip. Its chats stand as close as a team's members. */
+.subjectCardName { min-width: 0; overflow: hidden; color: var(--text); font-size: 0.8rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .subjectCard :global(.bc-session-item):not(.subagentRow) :global(.bc-session-harness) { display: none; }
-.subjectCard :global(.bc-session-item):not(.subagentRow) :global(.bc-session-item-main) { padding-top: 3.5px; padding-bottom: 3.5px; }
+.subjectCard :global(.bc-session-item):not(.subagentRow) :global(.bc-session-item-main) { padding-top: 2.5px; padding-bottom: 2.5px; }
 
 /* What was just said of a chat's place, at the list's foot, and the way to take it back. */
 .sessionTeamUndo {

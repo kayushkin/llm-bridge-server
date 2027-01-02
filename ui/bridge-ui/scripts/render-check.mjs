@@ -2798,7 +2798,10 @@ function resetCreditsChecks() {
 }
 resetCreditsChecks()
 
-// A team in the sidebar: one card with a mark per member, the members only when it is
+/** The counts a card draws beside its name. */
+const marksIn = (html) => [...html.matchAll(/data-standing="[a-z_]+">([^<]+)</g)].map((mark) => mark[1]).join(' ')
+
+// A team in the sidebar: one card with a count for each way its members stand, the members only when it is
 // open, and of a closed one only who waits on the reader and the chat on screen.
 function sessionTeamCardChecks() {
   console.log('\nsession team card')
@@ -2813,10 +2816,10 @@ function sessionTeamCardChecks() {
       card: { team, views }, open: false, finishedToggled: false, openSessionId: null, pageAddress: '/?view=team&lead=br_lead', pageOpen: false,
       leadRows: h('div', null, 'The lead'), memberRows: view => h('p', { key: view.member.session_id }, view.name),
       onToggle: () => {}, onToggleFinished: () => {}, onOpenPage: () => {}, ...fields,
-    }))).replaceAll('\u00a0', ' ')
+    })))
   const closed = card({})
-  check('a closed card says how the members stand, a mark each, and lists the one that waits on the reader and no other',
-    closed.includes('1 waits on you · 1 working') && closed.match(/data-standing=/g).length === 3 && closed.includes('<p>Needs an answer</p>') && !closed.includes('<p>Builds it</p>'), closed)
+  check('a closed card says how the members stand, a count for each way, and lists the one that waits on the reader and no other',
+    closed.includes('1 waits on you, 1 working, 1 finished') && closed.includes('3 members') && marksIn(closed) === '?1 1' && closed.includes('<p>Needs an answer</p>') && !closed.includes('<p>Builds it</p>'), closed)
   check('a closed card keeps the chat on screen in sight', card({ openSessionId: 'br_done' }).includes('<p>Did its part</p>'))
   const open = card({ open: true })
   check('an open card lists who is at it, and the finished ones only as a count',
@@ -2826,7 +2829,7 @@ function sessionTeamCardChecks() {
 }
 sessionTeamCardChecks()
 
-// The chats about one subject: its name, a mark per chat and the counts. Shut, it lists
+// The chats about one subject: its name and the counts. Shut, it lists
 // none of them but the one on screen, since the counts say how many wait.
 function subjectCardChecks() {
   console.log('\nsubject card')
@@ -2837,10 +2840,10 @@ function subjectCardChecks() {
       card: { subject, chats }, projects: [subject], open: false, finishedToggled: false, chatsOnScreen: [], pageAddress: '/?view=projects&project=project_000001',
       chatRows: ({ session }) => h('p', { key: session.sessionId }, session.sessionId),
       onToggle: () => {}, onToggleFinished: () => {}, onOpenPage: () => {}, ...fields,
-    }))).replaceAll('\u00a0', ' ')
+    })))
   const closed = card({})
-  check('a closed card says what it is about and how many wait, a mark each, and lists none',
-    closed.includes('Board game') && closed.includes('2 wait on you · 1 working') && closed.match(/data-standing=/g).length === 4 && !closed.includes('<p>'), closed)
+  check('a closed card says what it is about and how many wait, and lists none',
+    closed.includes('Board game') && closed.includes('2 wait on you, 1 working, 1 finished') && marksIn(closed) === '?2 1' && !closed.includes('<p>'), closed)
   check('a closed card keeps the chat on screen in sight', card({ chatsOnScreen: [chats[2]] }).includes('<p>br_2</p>'))
   const open = card({ open: true })
   check('an open card lists them, and the finished ones only as a count',

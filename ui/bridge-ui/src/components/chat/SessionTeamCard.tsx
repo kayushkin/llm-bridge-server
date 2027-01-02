@@ -63,9 +63,11 @@ export function SessionTeamCard({
     >
       {leadRows}
       <SidebarCardStrip
+        title={<span>{card.views.length === 1 ? '1 member' : `${card.views.length} members`}</span>}
         rows={card.views}
         open={open}
         toggleLabel={`${open ? 'Hide' : 'Show'} the ${card.views.length} in the team of ${leadName}: ${standingCountsInFull(card.views)}`}
+        hoverLabel={standingCountsInFull(card.views)}
         pageAddress={pageAddress}
         pageOpen={pageOpen}
         pageLabel={`Open the team page of ${leadName}`}

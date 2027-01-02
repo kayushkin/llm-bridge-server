@@ -784,28 +784,32 @@
    by the finished-session rule above */
 [data-theme="zine"] .bc-session-row-grid[class*="subagentRowArchived"] .bc-session-label { opacity: 1; }
 
-/* a team, or the chats about one subject: a small stack of cards with one pip per chat.
-   Shut, two more cards show under it; open, it is one card with a hard shadow. */
+/* a team, or the chats about one subject: a small card with a count for each way its chats
+   stand. Shut, another card shows under it; open, it is one card with a hard shadow. */
 [data-theme="zine"] .bc-sidebar-card {
-  margin: 7px 10px 11px 6px;
-  border: 2px solid var(--zine-ink);
-  border-radius: 5px;
+  margin: 4px 9px 7px 5px;
+  border: 1.5px solid var(--zine-ink);
+  border-radius: 4px;
   background: var(--zine-paper);
-  box-shadow:
-    3px 3px 0 -1.5px var(--zine-cream), 3px 3px 0 0 var(--zine-ink),
-    6px 6px 0 -1.5px var(--zine-cream), 6px 6px 0 0 var(--zine-ink);
+  box-shadow: 3px 3px 0 -1.5px var(--zine-cream), 3px 3px 0 0 var(--zine-ink);
 }
-[data-theme="zine"] .bc-sidebar-card[data-open] { box-shadow: 3px 3px 0 var(--zine-ink); }
+[data-theme="zine"] .bc-sidebar-card[data-open] { box-shadow: 2px 2px 0 var(--zine-ink); }
+/* the chat on screen, in a card: the same sticker, flatter */
+[data-theme="zine"] .bc-sidebar-card-rows .bc-session-item-selected.bc-session-row-grid {
+  margin: 2px 5px 3px;
+  border-width: 1.5px;
+  box-shadow: 2px 2px 0 var(--zine-ink);
+  transform: none;
+}
 [data-theme="zine"] .bc-sidebar-card > .bc-session-row-grid { border-bottom-color: transparent; }
 [data-theme="zine"] .bc-sidebar-card > .bc-session-row-grid .bc-session-label { font-weight: 700; color: var(--zine-ink-dark); }
 [data-theme="zine"] .bc-sidebar-card-strip { color: var(--zine-ink); }
 [data-theme="zine"] .bc-sidebar-card-strip > * { color: inherit; }
 [data-theme="zine"] .bc-sidebar-card-strip [data-page-open] { color: var(--zine-pink); }
-[data-theme="zine"] .bc-standing-pips i { border: 1.3px solid var(--zine-ink); }
-[data-theme="zine"] .bc-standing-pips i[data-standing="waiting"] { background: var(--zine-pink); }
-[data-theme="zine"] .bc-standing-pips i[data-standing="working"] { background: var(--zine-orange); }
-[data-theme="zine"] .bc-standing-pips i[data-standing="failed"] { background: var(--zine-ink); }
-[data-theme="zine"] .bc-standing-pips i[data-standing="standing_by"] { background: var(--zine-pink-light); }
+[data-theme="zine"] .bc-standing-marks i { border: 1.3px solid var(--zine-ink); color: var(--zine-ink-dark); }
+[data-theme="zine"] .bc-standing-marks i[data-standing="waiting"] { background: var(--zine-pink); }
+[data-theme="zine"] .bc-standing-marks i[data-standing="working"] { background: var(--zine-orange); }
+[data-theme="zine"] .bc-standing-marks i[data-standing="failed"] { background: var(--zine-ink); color: var(--zine-cream); }
 [data-theme="zine"] .bc-sidebar-card-rows { border-top: 1.5px dashed var(--zine-ink); }
 [data-theme="zine"] .bc-sidebar-card-heading { font-family: 'Space Mono', monospace; color: var(--zine-ink); }
 [data-theme="zine"] .bc-sidebar-card-finished { color: var(--zine-ink); }

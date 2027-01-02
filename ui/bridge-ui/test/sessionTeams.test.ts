@@ -17,13 +17,11 @@ import {
   refusalsText,
   teamCards,
   standingCountsInFull,
-  standingCountsText,
   teamLinkSentence,
   teamMachineCount,
-  standingPips,
+  standingMarks,
   teamSections,
   teamSpendUSD,
-  PIPS_SHOWN,
   type LiveTeamSession,
 } from '../src/sessionTeams'
 import { sessionTeam, teamMember } from './fixtures/sessionTeamsFixture'
@@ -72,17 +70,17 @@ describe('a team in one line', () => {
 
   it('counts them in words', () => {
     const views = memberViews(team, nothingLive)
-    expect(standingCountsText(views)).toBe('1 waits on you · 3 working · 1 standing by')
     expect(standingCountsInFull(views)).toBe('1 waits on you, 3 working, 1 standing by, 1 finished')
-    expect(standingCountsText(memberViews(sessionTeam([teamMember('a', { put_away: true, finished: true, finished_because: 'put_away' })]), nothingLive))).toBe('1 finished')
   })
 
-  it('draws one mark each, up to a limit', () => {
-    const views = memberViews(sessionTeam(Array.from({ length: PIPS_SHOWN + 3 }, (_, n) => teamMember(`m${n}`, { working: n % 2 === 0 }))), nothingLive)
-    const pips = standingPips(views)
-    expect(pips.standings).toHaveLength(PIPS_SHOWN)
-    expect(pips.more).toBe(3)
-    expect(pips.standings[0]).toBe('working')
+  it('marks how many wait, work and failed, and those with nothing to do only when there is nobody else', () => {
+    const marksOf = (...members: Parameters<typeof teamMember>[]) =>
+      standingMarks(memberViews(sessionTeam(members.map((member) => teamMember(...member))), nothingLive)).map(({ standing, count }) => `${count} ${standing}`)
+    const done = { finished: true, finished_because: 'judged' } as const
+    expect(standingMarks(memberViews(team, nothingLive))).toEqual([{ standing: 'waiting', count: 1 }, { standing: 'working', count: 3 }])
+    expect(marksOf(['a', { state: 'error' }], ['b'])).toEqual(['1 failed'])
+    expect(marksOf(['a'], ['b'], ['c', done])).toEqual(['2 standing_by'])
+    expect(marksOf(['a', done])).toEqual(['1 finished'])
   })
 
   it('names a chat by its live name and a session an agent runs by its work', () => {
