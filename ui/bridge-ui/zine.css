@@ -807,7 +807,7 @@
 [data-theme="zine"] .bc-sidebar-card-strip > * { color: inherit; }
 [data-theme="zine"] .bc-sidebar-card-strip [data-page-open] { color: var(--zine-pink); }
 [data-theme="zine"] .bc-standing-marks i { border: 1.3px solid var(--zine-ink); color: var(--zine-ink-dark); }
-[data-theme="zine"] .bc-standing-marks i[data-standing="waiting"] { background: var(--zine-pink); }
+[data-theme="zine"] .bc-standing-marks i[data-standing="waiting"] { background: var(--zine-pink); color: var(--zine-ink-dark); }
 [data-theme="zine"] .bc-standing-marks i[data-standing="working"] { background: var(--zine-orange); }
 [data-theme="zine"] .bc-standing-marks i[data-standing="failed"] { background: var(--zine-ink); color: var(--zine-cream); }
 [data-theme="zine"] .bc-sidebar-card-rows { border-top: 1.5px dashed var(--zine-ink); }
