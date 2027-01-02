@@ -8,6 +8,12 @@ import { SessionActionsContext } from '../src/components/chat/SessionActions'
 import { parseSessionNotice } from '../src/sessionNotices'
 import type { RenderItem, SpanSegment, WorkStep } from '../src/transcriptRows'
 
+// A chip looks its record up in the chat's store; here it only says which one it names.
+vi.mock('../src/components/chat/RefChip', async (actual) => ({
+  ...await actual<typeof import('../src/components/chat/RefChip')>(),
+  RefChip: ({ kind, refId }: { kind?: string; refId?: string }) => h('a', { 'data-ref-kind': kind, 'data-ref-id': refId }, 'chip'),
+}))
+
 const ts = '2026-01-01T10:00:00Z'
 const chat = { api: {} } as ContextType<typeof ChatContext>
 const item = (key: string, steps: WorkStep[], prose = ''): RenderItem => ({
@@ -118,4 +124,31 @@ describe('what happened between the steps', () => {
     drawSegments(segments)
     expect(textOf('.bc-turns-aside .bc-turns-step')).toEqual(['It is merged. session_action_000012 puts it live.'])
   })
+})
+
+it('stands each subagent\'s steps under its own name, and previews only the agent\'s own words', () => {
+  draw([item('a', [
+    { kind: 'narration', text: 'Two are at work.' },
+    { kind: 'reasoning', text: 'The sleeve.', writtenBySessionId: 'br_1700000000000000001' },
+    { kind: 'narration', text: 'Done.', writtenBySessionId: 'br_1700000000000000001' },
+    { kind: 'narration', text: 'The hem.', writtenBySessionId: 'br_1700000000000000002' },
+  ])], false)
+  const groups = [...document.querySelectorAll('.bc-turns-subagent-steps')].map(group => ({
+    session: group.querySelector('.bc-turns-subagent-name [data-ref-id]')!.getAttribute('data-ref-id'),
+    steps: [...group.querySelectorAll('.bc-turns-step')].map(step => step.textContent),
+  }))
+  expect(groups).toEqual([
+    { session: 'br_1700000000000000001', steps: ['The sleeve.', 'Done.'] },
+    { session: 'br_1700000000000000002', steps: ['The hem.'] },
+  ])
+  expect(document.querySelector('.bc-turns-aside-lines > .bc-turns-step')!.textContent).toBe('Two are at work.')
+  expect(document.querySelector('.bc-turns-aside-preview')!.textContent).toBe('Two are at work.')
+})
+
+it('names the chat a notice is from or for with its chip', () => {
+  const notice = { ...parseSessionNotice('<cross-session-message from-name="Spring fair">\nBooked.\n</cross-session-message>')!, session: { id: 'br_1700000000000000003', leadIn: 'Message from' } }
+  drawSegments([{ turnId: 'turn', ts, notice, items: [] }])
+  const what = document.querySelector('.bc-turns-notice-what')!
+  expect(what.textContent).toBe('Message from chip')
+  expect(what.querySelector('[data-ref-id]')!.getAttribute('data-ref-id')).toBe('br_1700000000000000003')
 })

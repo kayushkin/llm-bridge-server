@@ -458,7 +458,10 @@ export default function SessionHeader({
       <div className={headerRowClass}>
         <StatusDot state={state} title={stateTitle} />
 
-        <HandoffControl key={id} controls={controls} offered={settings.acceptsChanges}>
+        {/* Both this and the team chips start over for each chat, by their key. Two
+            siblings must never share one: on a switch React then keeps the first of
+            them in the page for good, and a pill piled up for every chat visited. */}
+        <HandoffControl key={`handoff:${id}`} controls={controls} offered={settings.acceptsChanges}>
           <HeaderIdentity
             harness={summary.harness ? { name: summary.harness, info: harnessInfo, basePath } : undefined}
             machine={machine ? { machine, reachable: machineReachable, placement } : undefined}
@@ -481,7 +484,7 @@ export default function SessionHeader({
           onSave={(next) => rename(id, next)}
           className={`bc-session-name ${styles.headerName}`}
         />
-        <SessionTeamChips key={id} sessionId={summary.sessionId} chatName={summary.displayName || summary.sessionId} onOpenTeam={onOpenTeam} />
+        <SessionTeamChips key={`team:${id}`} sessionId={summary.sessionId} chatName={summary.displayName || summary.sessionId} onOpenTeam={onOpenTeam} />
         <ContinuesChip lookup={continuations} />
 
         <SessionPreviewLinks sessionId={summary.sessionId} />

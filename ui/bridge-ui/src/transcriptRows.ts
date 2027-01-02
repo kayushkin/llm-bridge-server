@@ -19,6 +19,9 @@ import type { SessionNotice } from './sessionNotices'
 export interface WorkStep {
   kind: 'reasoning' | 'narration'
   text: string
+  /** The session of the subagent whose words these are, when they are not the chat's
+   *  own agent's (chat-core's `Entry.workOfSessionId`). */
+  writtenBySessionId?: string
 }
 
 /** One rendered row derived from a turn's CONTENT (not from turn.role). A chat-core turn

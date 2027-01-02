@@ -271,7 +271,8 @@ function sameMaterializedEntry(held: Entry, incoming: Entry): boolean {
     held.messageId === incoming.messageId &&
     held.messagePhase === incoming.messagePhase &&
     held.toolName === incoming.toolName &&
-    held.subtype === incoming.subtype
+    held.subtype === incoming.subtype &&
+    held.workOfSessionId === incoming.workOfSessionId
   );
 }
 
@@ -865,6 +866,7 @@ function applyPayload(prev: Entry, ev: WireEvent): Entry {
   if (raw.sender_display_name) next.senderDisplayName = raw.sender_display_name;
   if (raw.sender_session_id) next.senderSessionId = raw.sender_session_id;
   if (raw.sender_session_display_name) next.senderSessionDisplayName = raw.sender_session_display_name;
+  if (raw.written_by_harness) next.writtenByHarness = true;
   if (raw.type) next.eventType = raw.type;
   next.raw = raw;
   return next;

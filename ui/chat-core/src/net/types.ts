@@ -412,6 +412,10 @@ export interface Entry {
    *  did must leave those out — they are another session's rows, sitting here
    *  because there was nowhere better to put them. */
   harnessParentId?: string;
+  /** The session of the subagent whose work this entry is, on an entry stored on
+   *  its parent by that fail-safe. Only a page carries it, never a live event: the
+   *  server works it out as it reads the page. */
+  workOfSessionId?: string;
   /** The canonical tool id — `toolId` on the materialized wire, `tool_id` on the
    *  live event. Pairs a call with its result.
    *
@@ -454,6 +458,9 @@ export interface Entry {
    *  written. Set, the words are that agent's, whatever principal it acts as. */
   senderSessionId?: string;
   senderSessionDisplayName?: string;
+  /** The harness put this user message into the conversation itself (an image's
+   *  size, a summary of earlier context), so nobody sent it. */
+  writtenByHarness?: boolean;
   /** The canonical `Event.Type`. Read by the terminal-state selector for the event
    *  types that carry no `kind` of their own. */
   eventType?: string;

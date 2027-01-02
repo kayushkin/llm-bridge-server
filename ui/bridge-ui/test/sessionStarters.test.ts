@@ -24,6 +24,7 @@ describe('who wrote a message', () => {
     expect(userActorLabel({ senderPrincipalId: 'principal_000002', raw: undefined })).toBe('principal_000002')
     expect(userActorLabel({ senderDisplayName: 'Priya Raman', senderPrincipalId: 'principal_000002', senderSessionId: 'br_lead', senderSessionDisplayName: 'Spring fair', raw: undefined })).toBe('Spring fair')
     expect(userActorLabel({ senderSessionId: 'br_lead', raw: undefined })).toBe('br_lead')
+    expect(userActorLabel({ writtenByHarness: true, raw: undefined })).toBe('Harness')
     expect(userActorLabel({ raw: { optimistic: true } })).toBe('You')
     expect(userActorLabel({ raw: { type: 'user_message' } })).toBe('User')
   })

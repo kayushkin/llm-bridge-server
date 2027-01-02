@@ -25,5 +25,24 @@ describe('who wrote a user message', () => {
     expect(user.senderDisplayName).toBe('Priya Raman');
     expect(user.senderSessionId).toBe('br_lead');
     expect(user.senderSessionDisplayName).toBe('Spring fair');
+    expect(user.writtenByHarness).toBeUndefined();
+  });
+
+  it('says when the harness wrote it itself', () => {
+    const store = createChatStore();
+    store.getState().actions.applyTailEvent('br_1', {
+      id: '1',
+      type: 'user_message',
+      data: {
+        event_id: 1,
+        message_id: 'm1',
+        turn_id: 't1',
+        timestamp: '2027-01-01T17:00:00-08:00',
+        result: { text: '[Image: original 2880x1800]' },
+        written_by_harness: true,
+      },
+    });
+    const model = store.getState().turnsBySession.get('br_1')!;
+    expect(Object.values(model.entries).find((e) => e.role === 'user')!.writtenByHarness).toBe(true);
   });
 });

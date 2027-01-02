@@ -399,3 +399,60 @@ describe('a change of what the session runs on', () => {
     expect(harnessOfSpans(transcriptRows([{ turnId: 'turn_1', items: [user('e_1'), assistant('msg:a')] }], false)).size).toBe(0)
   })
 })
+
+describe('what the person did not write', () => {
+  const entry = (id: string, fields: Partial<Entry>): Entry => ({
+    id, eventId: 1, turnId: 'turn_1', messageId: `msg_${id}`, ts: '2027-01-01T10:00:05Z',
+    kind: 'text', role: 'assistant', source: 'harness', ...fields,
+  } as Entry)
+  const itemsOf = (entries: Entry[], subagentOf?: string) =>
+    buildTurnItems(Object.fromEntries(entries.map((e) => [e.id, e])), entries.map((e) => e.id), false, subagentOf)
+
+  it('draws a subagent\'s words as its own steps, never as this chat\'s answer', () => {
+    const items = itemsOf([
+      entry('a', { text: 'Starting the two of them.' }),
+      entry('b', { kind: 'thinking', text: 'The sleeve is too long.', workOfSessionId: 'br_tailor', messageId: 'theirs' }),
+      entry('c', { text: 'The sleeve is done.', workOfSessionId: 'br_tailor', messageId: 'theirs' }),
+      entry('d', { kind: 'error', text: 'The scissors broke.', workOfSessionId: 'br_cutter' }),
+    ])
+    expect(items).toMatchObject([
+      { kind: 'assistant', prose: 'Starting the two of them.', steps: [] },
+      { kind: 'assistant', prose: '', errors: [], steps: [
+        { kind: 'reasoning', text: 'The sleeve is too long.', writtenBySessionId: 'br_tailor' },
+        { kind: 'narration', text: 'The sleeve is done.', writtenBySessionId: 'br_tailor' },
+        { kind: 'narration', text: 'The scissors broke.', writtenBySessionId: 'br_cutter' },
+      ] },
+    ])
+  })
+
+  it('draws what the harness wrote, and what was for a subagent, as notices', () => {
+    const size = '[Image: original 2880x1800, displayed at 2000x1250. Multiply coordinates by 1.44 to map to the original image.]'
+    const items = itemsOf([
+      entry('a', { role: 'user', text: size, writtenByHarness: true }),
+      entry('b', { role: 'user', text: size, writtenByHarness: true, workOfSessionId: 'br_tailor' }),
+      entry('c', { role: 'user', text: 'Shorten the sleeve.', workOfSessionId: 'br_tailor' }),
+      entry('d', { role: 'user', text: 'Hello.' }),
+    ])
+    expect(items).toMatchObject([
+      { kind: 'notice', notice: { title: 'Harness note: [Image: original 2880x1800, displayed at 2000x1250. Multiply coordinates by 1.44 to map…', parts: [{ kind: 'text', text: size }] } },
+      { kind: 'notice', notice: { session: { id: 'br_tailor', leadIn: 'Harness note to' } } },
+      { kind: 'notice', notice: { session: { id: 'br_tailor', leadIn: 'Message to' }, parts: [{ kind: 'text', text: 'Shorten the sleeve.' }] } },
+      { kind: 'user', actor: 'User' },
+    ])
+    expect(items[0]).not.toHaveProperty('notice.session')
+  })
+
+  it('names the chat that wrote a message, in a notice and in a subagent\'s own chat', () => {
+    const passedOn = '<cross-session-message from="uds:/tmp/4242.sock" from-name="Spring fair">\nThe tables are booked.\n</cross-session-message>'
+    expect(itemsOf([entry('a', { role: 'user', text: passedOn, senderSessionId: 'br_fair' })])).toMatchObject([
+      { kind: 'notice', notice: { title: 'Message from Spring fair', session: { id: 'br_fair', leadIn: 'Message from' } } },
+    ])
+    expect(itemsOf([
+      entry('a', { role: 'user', text: 'Shorten the sleeve.' }),
+      entry('b', { role: 'user', text: 'And the hem.', senderSessionId: 'br_other' }),
+    ], 'br_lead')).toMatchObject([
+      { kind: 'user', writtenBySessionId: 'br_lead' },
+      { kind: 'user', writtenBySessionId: 'br_other' },
+    ])
+  })
+})

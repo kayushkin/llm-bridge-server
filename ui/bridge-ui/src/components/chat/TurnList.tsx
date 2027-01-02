@@ -16,7 +16,7 @@ import {
 } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useTurns, remarkRefChips, useResolvableIdPatterns, useActiveSession, usePendingSession, toolIdOf, useFullEntry, newestSessionActions, sessionActionIdsPlacedInProse, useChatContext } from '@kayushkin/chat-core'
+import { useTurns, remarkRefChips, useResolvableIdPatterns, useActiveSession, usePendingSession, toolIdOf, useFullEntry, newestSessionActions, sessionActionIdsPlacedInProse, useChatContext, isHarnessSubagent } from '@kayushkin/chat-core'
 import { RefChip } from './RefChip'
 import { referenceStructureComponents } from './ReferenceChipRun'
 import { FileLinkChip, FileMentionPlaceContext } from './FileRefChip'
@@ -52,7 +52,7 @@ import { holdsOnlyTheReplayedTurn, isBeingSent } from '../../transcriptWindow'
 import { replyAuthorName } from '../../replyAuthorName'
 import { harnessOfSpans, placeUserAttachments, replyBlocks, transcriptRows, type RenderItem, type ReplyBlock, type RunChangeItem, type SpanSegment } from '../../transcriptRows'
 import { mayDrawAsImage } from '../../sessionFileAttachments'
-import { parseSessionNotice } from '../../sessionNotices'
+import { noticeOfUserEntry } from '../../sessionNotices'
 import { CompactionLine, WorkLog } from './WorkLog'
 import { LineIcon } from './LineIcon'
 import { isRunChangeSubtype, runChangeNotice } from '../../sessionHandoff'
@@ -542,6 +542,10 @@ export default function TurnList({
     [],
   )
 
+  // A subagent takes messages only from the session that started it, unless the event
+  // names another sender. Most of its history was recorded before events named one.
+  const subagentOf = isHarnessSubagent(summary) ? summary?.managerSessionId || undefined : undefined
+
   // The first prompt on a page can name files shared on the page before
   // it. Only request the session's file list when the transcript lacks one.
   const [listed, setListed] = useState<{ api: typeof api; sessionId: string; files: SessionFile[] }>()
@@ -554,13 +558,14 @@ export default function TurnList({
           entries,
           visibleEntryIds(turn.id),
           streaming && provisionalWindowOpen && t === turns.length - 1,
+          subagentOf,
         ),
       })),
       streaming,
     )
     const files = listed?.api === api && listed.sessionId === sessionId ? listed.files : undefined
     return placeUserAttachments(transcript, sessionId, files)
-  }, [turns, entries, view, visibleEntryIds, streaming, provisionalWindowOpen, sessionId, api, listed])
+  }, [turns, entries, view, visibleEntryIds, streaming, provisionalWindowOpen, subagentOf, sessionId, api, listed])
   useEffect(() => {
     if (!needsFiles || !sessionId) return
     let active = true
@@ -823,8 +828,9 @@ interface TurnItemProps {
  *  and "User" when no sender was recorded — a script sent it, or it was written
  *  before senders were recorded — rather than claiming it was the viewer. */
 export function userActorLabel(
-  entry: Pick<Entry, 'senderDisplayName' | 'senderPrincipalId' | 'senderSessionId' | 'senderSessionDisplayName' | 'raw'>,
+  entry: Pick<Entry, 'senderDisplayName' | 'senderPrincipalId' | 'senderSessionId' | 'senderSessionDisplayName' | 'writtenByHarness' | 'raw'>,
 ): string {
+  if (entry.writtenByHarness) return 'Harness'
   if (entry.senderSessionId) return entry.senderSessionDisplayName || entry.senderSessionId
   if (entry.senderDisplayName) return entry.senderDisplayName
   if (entry.senderPrincipalId) return entry.senderPrincipalId
@@ -841,7 +847,7 @@ function userActorLabelOfTurn(turnEntries: (Entry | undefined)[]): string {
 /** Split one turn's visible entries into content-derived render items. The unit is the
  *  MESSAGE (dash docs/chat-turns-per-message.md):
  *   - a user_message (role user text) → its OWN `user` item, or a `notice` when no person
- *     wrote it (`parseSessionNotice`);
+ *     wrote it (`noticeOfUserEntry`);
  *   - a `compact_boundary` system entry → a `marker` item;
  *   - every other conversation entry (text / result / thinking / error / tool_call)
  *     joins its MESSAGE's assistant item, keyed `msg:<messageId>` — stable from birth,
@@ -858,7 +864,9 @@ function userActorLabelOfTurn(turnEntries: (Entry | undefined)[]): string {
  *   - text on a message with NO tool call → the answer (prose). The terminating
  *     `result` shares that message's id (measured: all 40 sampled turns), so the
  *     result folds into the answer's own row rather than duplicating it;
- *   - thinking is a reasoning step of its own message, ahead of its narration.
+ *   - thinking is a reasoning step of its own message, ahead of its narration;
+ *   - a subagent's message stored here (`workOfSessionId`) is all steps, each naming the
+ *     subagent's session: nothing it says is this chat's answer.
  *
  * This replaced a per-TURN pool that decided prose-vs-narration from turn-wide state
  * (`hasTool` over the whole turn, last-text-wins) and re-decided it as the turn grew —
@@ -878,6 +886,9 @@ export function buildTurnItems(
    *  unknown — see the provisional-narration pass below. Never reclassifies
    *  anything already resolved. */
   turnStreaming = false,
+  /** The session that started this one, when this one is a harness's subagent: the
+   *  writer of every message that names no other. */
+  subagentOf?: string,
 ): RenderItem[] {
   const out: RenderItem[] = []
   type AssistantItem = Extract<RenderItem, { kind: 'assistant' }>
@@ -889,6 +900,7 @@ export function buildTurnItems(
     narration: string
     hasTool: boolean
     phase?: string
+    writtenBySessionId?: string
   }
   const groups = new Map<string, MessageGroup>()
 
@@ -908,7 +920,7 @@ export function buildTurnItems(
         errors: [],
         entryIds: [],
       }
-      g = { item, texts: [], results: [], thinkings: [], narration: '', hasTool: false }
+      g = { item, texts: [], results: [], thinkings: [], narration: '', hasTool: false, writtenBySessionId: e.workOfSessionId }
       groups.set(key, g)
       out.push(item)
     }
@@ -953,12 +965,12 @@ export function buildTurnItems(
       continue
     }
     if (e.role === 'user' && (e.kind === 'text' || e.kind === 'result') && e.text) {
-      const notice = parseSessionNotice(e.text)
+      const notice = noticeOfUserEntry(e)
       if (notice) {
         out.push({ kind: 'notice', key: id, ts: e.ts, notice })
         continue
       }
-      out.push({ kind: 'user', key: id, ts: e.ts, text: e.text, entryIds: [id], brief: parseBridgeBrief(e.text) ?? undefined, actor: userActorLabel(e), writtenBySessionId: e.senderSessionId })
+      out.push({ kind: 'user', key: id, ts: e.ts, text: e.text, entryIds: [id], brief: parseBridgeBrief(e.text) ?? undefined, actor: userActorLabel(e), writtenBySessionId: e.senderSessionId ?? subagentOf })
       continue
     }
     // Assistant conversation content — everything else (tool_result, meta, non-compact
@@ -971,7 +983,7 @@ export function buildTurnItems(
       e.kind === 'tool_call'
     ) {
       const g = groupFor(e)
-      if (e.usage) g.item.usage = e.usage
+      if (e.usage && !g.writtenBySessionId) g.item.usage = e.usage
       switch (e.kind) {
         case 'text':
           if (e.messagePhase) g.phase = e.messagePhase
@@ -987,7 +999,8 @@ export function buildTurnItems(
           g.item.entryIds.push(e.id)
           break
         case 'error':
-          g.item.errors.push(e)
+          if (!g.writtenBySessionId) g.item.errors.push(e)
+          else if (e.text) g.texts.push(e.text)
           g.item.entryIds.push(e.id)
           break
         case 'tool_call':
@@ -1003,7 +1016,9 @@ export function buildTurnItems(
   for (const g of groups.values()) {
     const text = g.texts.join('\n\n')
     const resultText = g.results.join('\n\n')
-    if (g.phase === 'commentary' || (g.phase !== 'final_answer' && g.hasTool)) {
+    if (g.writtenBySessionId) {
+      g.narration = text || resultText
+    } else if (g.phase === 'commentary' || (g.phase !== 'final_answer' && g.hasTool)) {
       // Narration, from birth. A result on a tooled message does not occur on the
       // measured wire (the result rides the ANSWER message), but if one arrives it
       // is still the authoritative prose.
@@ -1046,8 +1061,9 @@ export function buildTurnItems(
     // blank line, which `trim` drops: the box spaces its steps itself.
     const reasoning = g.thinkings.join('').trim()
     const narration = g.narration.trim()
-    if (reasoning) g.item.steps.push({ kind: 'reasoning', text: reasoning })
-    if (narration) g.item.steps.push({ kind: 'narration', text: narration })
+    const writer = g.writtenBySessionId && { writtenBySessionId: g.writtenBySessionId }
+    if (reasoning) g.item.steps.push({ kind: 'reasoning', text: reasoning, ...writer })
+    if (narration) g.item.steps.push({ kind: 'narration', text: narration, ...writer })
   }
 
   // A message with only tool calls (63 of the measured turn's 96) renders nothing here.
@@ -1469,6 +1485,7 @@ function ReplyBlockView({
         <WorkLog
           lines={block.lines}
           live={live}
+          onActivateSessionRef={onActivateSessionRef}
           drawMarkdown={(text, writtenAt) => (
             // An agent this chat started wrote it. A button it names is not this chat's to press.
             <SessionActionsContext.Provider value={NO_SESSION_ACTIONS}>
@@ -1738,7 +1755,7 @@ function EntryBody({
       )
     }
     case 'thinking':
-      return <WorkLog lines={[{ kind: 'reasoning', key: entry.id, text: entry.text ?? '' }]} drawMarkdown={(text) => text} />
+      return <WorkLog lines={[{ kind: 'reasoning', key: entry.id, text: entry.text ?? '' }]} onActivateSessionRef={onActivateSessionRef} drawMarkdown={(text) => text} />
     case 'tool_call':
       // bridge-ui's own tool renderers — Bash, Grep, Web, File and
       // Edit/Write/MultiEdit/NotebookEdit — reached through `toToolEvent`, which had
@@ -1794,7 +1811,7 @@ function EntryBody({
       // A narration system entry renders as a collapsed aside; any other subtype is
       // informational text. Never raw JSON.
       if (entry.subtype && entry.subtype.includes('narration')) {
-        return <WorkLog lines={[{ kind: 'narration', key: entry.id, text: entry.text ?? '' }]} drawMarkdown={(text) => text} />
+        return <WorkLog lines={[{ kind: 'narration', key: entry.id, text: entry.text ?? '' }]} onActivateSessionRef={onActivateSessionRef} drawMarkdown={(text) => text} />
       }
       if (entry.text) return <div className="bc-turns-text">{entry.text}</div>
       return null

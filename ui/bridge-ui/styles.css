@@ -1027,11 +1027,21 @@
   border-top: 1px solid color-mix(in srgb, var(--text-dim) 18%, transparent);
   line-height: 1.5;
 }
-.bc-turns-aside-lines > .bc-turns-step {
+:is(.bc-turns-aside-lines, .bc-turns-subagent-steps) > .bc-turns-step {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .bc-turns-aside-lines > .bc-turns-marker { padding: 5px 10px; }
+/* What a subagent wrote, among the chat's own steps: set in, under its name. */
+.bc-turns-subagent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 2px dashed color-mix(in srgb, var(--text) 30%, transparent);
+}
+.bc-turns-subagent-name { padding: 2px 0; color: var(--text-muted); overflow-wrap: anywhere; }
 
 /* A background task that ended, a report from the server, a message from another chat:
    one line with a mark for how it went, opening to the rest. */

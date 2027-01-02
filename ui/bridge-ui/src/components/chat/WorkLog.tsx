@@ -4,6 +4,7 @@ import { tooltip } from '../../tooltip'
 import type { NoticePart, SessionNotice } from '../../sessionNotices'
 import type { WorkLine } from '../../transcriptRows'
 import { LineIcon, type LineIconName } from './LineIcon'
+import { RefChip } from './RefChip'
 import { useBeforePaintEffect } from '../../useBeforePaintEffect'
 import { formatHMS } from './bridgeAdapters'
 
@@ -34,10 +35,13 @@ type NoticeWorkLine = Extract<WorkLine, { kind: 'notice' }>
 export function WorkLog({
   lines,
   live = false,
+  onActivateSessionRef,
   drawMarkdown,
 }: {
   lines: readonly WorkLine[]
   live?: boolean
+  /** Opens a chat that a line names. */
+  onActivateSessionRef: (kind: string, refId: string) => void
   /** How the page draws an agent's markdown, for the result a notice carries. */
   drawMarkdown: (text: string, writtenAt: string) => ReactNode
 }) {
@@ -69,9 +73,14 @@ export function WorkLog({
     el.open = next
   }, [live])
 
+  const drawLine = (line: WorkLine) => {
+    if (line.kind === 'notice') return <NoticeLine key={line.key} line={line} onActivateSessionRef={onActivateSessionRef} drawMarkdown={drawMarkdown} />
+    if (line.kind === 'compaction') return <CompactionLine key={line.key} ts={line.ts} />
+    return <div key={line.key} className={`bc-turns-step bc-turns-step-${line.kind}`}>{line.text}</div>
+  }
+
   const [only] = lines
-  if (lines.length === 1 && only?.kind === 'compaction') return <CompactionLine ts={only.ts} />
-  if (lines.length === 1 && only?.kind === 'notice') return <NoticeLine line={only} drawMarkdown={drawMarkdown} />
+  if (lines.length === 1 && (only?.kind === 'compaction' || only?.kind === 'notice')) return drawLine(only)
 
   return (
     <details
@@ -96,14 +105,31 @@ export function WorkLog({
         <span className="bc-turns-aside-preview">{latestWords(lines)}</span>
       </summary>
       <div className="bc-turns-aside-lines">
-        {lines.map((line) => {
-          if (line.kind === 'notice') return <NoticeLine key={line.key} line={line} drawMarkdown={drawMarkdown} />
-          if (line.kind === 'compaction') return <CompactionLine key={line.key} ts={line.ts} />
-          return <div key={line.key} className={`bc-turns-step bc-turns-step-${line.kind}`}>{line.text}</div>
-        })}
+        {linesByWriter(lines).map(({ sessionId, lines: written }) => sessionId === undefined ? written.map(drawLine) : (
+          <div key={`by:${written[0]!.key}`} className="bc-turns-subagent-steps">
+            <div className="bc-turns-subagent-name">
+              Subagent <RefChip kind="session" refId={sessionId} onActivate={onActivateSessionRef} />
+            </div>
+            {written.map(drawLine)}
+          </div>
+        ))}
       </div>
     </details>
   )
+}
+
+/** The lines in order, cut wherever another subagent, or the chat's own agent, takes
+ *  over. A subagent's stand under its name in a group of their own, so nobody has to
+ *  look further up for whose words they are. */
+function linesByWriter(lines: readonly WorkLine[]): { sessionId: string | undefined; lines: WorkLine[] }[] {
+  const groups: { sessionId: string | undefined; lines: WorkLine[] }[] = []
+  for (const line of lines) {
+    const sessionId = 'writtenBySessionId' in line ? line.writtenBySessionId : undefined
+    const last = groups.at(-1)
+    if (last && last.sessionId === sessionId) last.lines.push(line)
+    else groups.push({ sessionId, lines: [line] })
+  }
+  return groups
 }
 
 /** What a box holds: its kinds of step, in the two colors its steps are tinted with, how
@@ -157,9 +183,9 @@ function Tally({ tone, count, word, detail }: { tone: Tone; count: number; word:
 }
 
 /** The last line the agent wrote, for a shut box to show, or the last notice's title
- *  when it wrote nothing. */
+ *  when it wrote nothing. A subagent's words are not its. */
 function latestWords(lines: readonly WorkLine[]): string {
-  const step = lines.findLast((line) => line.kind === 'reasoning' || line.kind === 'narration')
+  const step = lines.findLast((line) => (line.kind === 'reasoning' || line.kind === 'narration') && !line.writtenBySessionId)
   if (step && 'text' in step) return step.text.trim().split('\n').at(-1)!.trim()
   const notice = lines.findLast((line): line is NoticeWorkLine => line.kind === 'notice')
   return notice?.notice.title ?? ''
@@ -169,7 +195,11 @@ const TONE_IN_WORDS: Partial<Record<Tone, string>> = { succeeded: 'Finished', fa
 
 /** One notice: what ended or arrived, how, and when. It opens to the rest of what the
  *  agent was handed. The exact message, tags and all, is in the Raw view. */
-function NoticeLine({ line, drawMarkdown }: { line: NoticeWorkLine; drawMarkdown: (text: string, writtenAt: string) => ReactNode }) {
+function NoticeLine({ line, onActivateSessionRef, drawMarkdown }: {
+  line: NoticeWorkLine
+  onActivateSessionRef: (kind: string, refId: string) => void
+  drawMarkdown: (text: string, writtenAt: string) => ReactNode
+}) {
   const { notice, ts } = line
   const tone: Tone = notice.fromChat ? 'message' : notice.outcome ?? 'information'
   // An agent's result can be pages of markdown, so it is drawn once someone asks for it.
@@ -182,7 +212,9 @@ function NoticeLine({ line, drawMarkdown }: { line: NoticeWorkLine; drawMarkdown
           <LineIcon name={ICON_OF_TONE[tone]} small />
         </span>
         <span className="bc-turns-notice-what">
-          {notice.title}
+          {notice.session
+            ? <>{notice.session.leadIn} <RefChip kind="session" refId={notice.session.id} onActivate={onActivateSessionRef} /></>
+            : notice.title}
           {notice.ending && <> <span className="bc-turns-notice-ending">{notice.ending}</span></>}
         </span>
         <span className="bc-turns-ts">{formatHMS(ts)}</span>

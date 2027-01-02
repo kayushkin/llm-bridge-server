@@ -10,6 +10,7 @@
 // Before 2026-10-21 the server and deploy-gate wrote their reports untagged, starting
 // `[session action] `, `[deploy-gate] ` or `[llm-bridge] `. Old chats still hold them.
 
+import type { Entry } from '@kayushkin/chat-core'
 import { formatDuration } from './utils'
 
 export type NoticeOutcome = 'succeeded' | 'failed' | 'stopped'
@@ -23,6 +24,9 @@ export interface SessionNotice {
   ending: string | null
   /** The chat that wrote it, when it is a message from another chat. */
   fromChat: string | null
+  /** A chat the notice is from or for, drawn as its chip after `leadIn`. The two stand
+   *  in for the title, which names that chat in words or not at all. */
+  session?: { id: string; leadIn: string }
   /** The rest of it, in the order it came. */
   parts: NoticePart[]
 }
@@ -40,6 +44,30 @@ const TASK = /^<task-notification>([\s\S]*)<\/task-notification>$/
 const REPORT = /^<bridge-report kind="([a-z-]+)">([\s\S]*)<\/bridge-report>$/
 const MESSAGE = /^<cross-session-message((?: [a-z-]+="[^"]*")*)>([\s\S]*)<\/cross-session-message>$/
 const REPORT_SENDER = /^\[(?:session action|deploy-gate|llm-bridge)\] /
+
+/** The notice an entry is, or null when a person or another chat's agent wrote it to
+ *  this one: what `parseSessionNotice` reads from its words, what the harness wrote
+ *  itself, and a message to a subagent that was stored here instead of with it. */
+export function noticeOfUserEntry(entry: Pick<Entry, 'text' | 'writtenByHarness' | 'workOfSessionId' | 'senderSessionId'>): SessionNotice | null {
+  const text = entry.text ?? ''
+  const parsed = parseSessionNotice(text)
+  const subagent = entry.workOfSessionId
+  const notice = parsed ?? (entry.writtenByHarness || subagent ? plainNotice(entry.writtenByHarness ? `Harness note: ${firstWords(text)}` : 'Message to a subagent', text) : null)
+  if (!notice) return null
+  if (subagent) return { ...notice, session: { id: subagent, leadIn: parsed ? `${parsed.title}, in` : entry.writtenByHarness ? 'Harness note to' : 'Message to' } }
+  if (notice.fromChat && entry.senderSessionId) return { ...notice, session: { id: entry.senderSessionId, leadIn: 'Message from' } }
+  return notice
+}
+
+function plainNotice(title: string, text: string): SessionNotice {
+  return { title, outcome: null, ending: null, fromChat: null, parts: [{ kind: 'text', text: text.trim() }] }
+}
+
+/** The start of a text, for a one-line title: its first line, cut between words. */
+function firstWords(text: string): string {
+  const line = text.trim().split('\n', 1)[0]!
+  return line.length <= 90 ? line : `${line.slice(0, 90).replace(/\s+\S*$/, '')}…`
+}
 
 /** The notice a message is, or null when a person wrote it. Anchored at both ends, so
  *  a prompt that quotes a notice is still the person's own message. */
