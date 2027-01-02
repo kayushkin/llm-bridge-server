@@ -41,7 +41,7 @@ export function TeamPips({ views }: { views: readonly TeamMemberView[] }): JSX.E
 export function SessionTeamCard({
   card,
   open,
-  finishedShown,
+  finishedToggled,
   openSessionId,
   pageAddress,
   pageOpen,
@@ -53,8 +53,8 @@ export function SessionTeamCard({
 }: {
   card: TeamCard
   open: boolean
-  /** Whether an open card also lists the members that are done. */
-  finishedShown: boolean
+  /** Whether a person turned the list of finished members from how it starts. */
+  finishedToggled: boolean
   /** The chat on screen, whose row a closed card keeps in sight. */
   openSessionId: string | null
   pageAddress: string | null
@@ -70,6 +70,8 @@ export function SessionTeamCard({
 }): JSX.Element {
   const leadName = card.team.lead.name
   const { sections, finished } = teamSections(card.views)
+  // Folded under the others, and open when there are no others.
+  const finishedShown = finishedToggled !== (sections.length === 0)
   const count = card.views.length
   return (
     <section

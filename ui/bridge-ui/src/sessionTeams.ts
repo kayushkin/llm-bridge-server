@@ -327,6 +327,11 @@ function quoted(words: string): string {
   return oneLine.length > WORDS_QUOTED ? `“${oneLine.slice(0, WORDS_QUOTED).trimEnd()}…”` : `“${oneLine}”`
 }
 
+/** Ends a sentence that closes with somebody's words, which may have ended it already. */
+function endedAfterQuote(sentence: string): string {
+  return /[.!?…]”$/.test(sentence) ? sentence : `${sentence}.`
+}
+
 /** When something happened, to the minute: the time alone when it was today. */
 export function momentWords(unixSeconds: number, now: Date = new Date()): string {
   const at = new Date(unixSeconds * 1000)
@@ -344,9 +349,9 @@ export function teamLinkSentence(link: SessionTeamLink, leadName: string, now: D
     case SessionTeamLinkRunBy:
       return `${leadName} started it, ${when}, and runs it.`
     case SessionTeamLinkRecruited:
-      return `Joined ${when}, when ${leadName} wrote ${quoted(link.words)}.`
+      return endedAfterQuote(`Joined ${when}, when ${leadName} wrote ${quoted(link.words)}`)
     case SessionTeamLinkOpenedBy:
-      return `${leadName} wrote its first message, ${when}: ${quoted(link.words)}.`
+      return endedAfterQuote(`${leadName} wrote its first message, ${when}: ${quoted(link.words)}`)
     case SessionTeamLinkStartedByButton:
       return `Started from a button in ${leadName}, ${when}.`
     case SessionTeamLinkForkedFrom:
@@ -442,4 +447,3 @@ export function questionBySession(questions: readonly SessionTeamQuestion[]): Re
  *  say truthfully. */
 export const TEAM_DECIDED_IN_SIDEBAR = 'bridge-ui chat sidebar'
 export const TEAM_DECIDED_IN_HEADER = 'bridge-ui session header'
-export const TEAM_DECIDED_ON_TEAM_PAGE = 'bridge-ui team page'

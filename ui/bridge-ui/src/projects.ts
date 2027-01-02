@@ -480,8 +480,12 @@ export interface SessionProjectGroup {
   /** The fold key: the project id, `NOT_FILED_GROUP_KEY`,
    *  `BACKGROUND_GROUP_KEY` or `NOTHING_TO_FILE_GROUP_KEY`. */
   key: string
-  /** The project, or null for the groups that hold no project. */
+  /** The project, or the area whose header several small projects share; null for
+   *  the groups that hold no project. */
   project: Project | null
+  /** The projects that share this header (`shareAreaHeaders`), empty for a group of
+   *  one project or of none. */
+  sharedBy: readonly Project[]
   /** The project's own name, "Not filed", "Background" or "Tests and greetings". */
   name: string
   /** What the project sits under, "Games › Raid game"; '' at the top level and
@@ -491,6 +495,67 @@ export interface SessionProjectGroup {
    *  or why these sessions are under none. */
   description: string
   sessions: SessionSummary[]
+}
+
+/** The most sessions a project can hold in the list and still share its area's header. */
+export const MOST_SESSIONS_UNDER_A_SHARED_HEADER = 2
+
+type DatedProjectGroup = SessionProjectGroup & { newestOrderStamp: string }
+
+/** The area a project sits in: the nearest project above it that takes no chats. An
+ *  area is its own, for the chats filed straight under it. */
+function areaOf(project: Project, projectsById: ReadonlyMap<string, Project>): Project | null {
+  if (!project.takes_chats) return project
+  const seen = new Set([project.id])
+  let above = projectsById.get(project.parent_id)
+  while (above && !seen.has(above.id)) {
+    if (!above.takes_chats) return above
+    seen.add(above.id)
+    above = projectsById.get(above.parent_id)
+  }
+  return null
+}
+
+/**
+ * Puts the small projects of one area under the area's own header, where each had a
+ * header for one or two rows. Two projects at least, or there is nothing to share; a
+ * project with more rows than that keeps its header. The shared group holds its
+ * sessions in the list's own order, each once.
+ */
+function shareAreaHeaders(
+  groups: readonly DatedProjectGroup[],
+  sessions: readonly SessionSummary[],
+  projectsById: ReadonlyMap<string, Project>,
+): DatedProjectGroup[] {
+  const byArea = new Map<string, { area: Project; groups: DatedProjectGroup[] }>()
+  for (const group of groups) {
+    const area = group.project && areaOf(group.project, projectsById)
+    if (!area) continue
+    // An area's own group has the shared header's key, so it joins whatever its size.
+    if (group.project !== area && group.sessions.length > MOST_SESSIONS_UNDER_A_SHARED_HEADER) continue
+    const sharing = byArea.get(area.id) ?? { area, groups: [] }
+    sharing.groups.push(group)
+    byArea.set(area.id, sharing)
+  }
+  const out: DatedProjectGroup[] = []
+  const shared = new Set<DatedProjectGroup>()
+  for (const { area, groups: small } of byArea.values()) {
+    if (small.length < 2) continue
+    for (const group of small) shared.add(group)
+    const sessionIds = new Set(small.flatMap((group) => group.sessions.map((s) => s.sessionId)))
+    const sharedBy = small.flatMap((group) => group.project ?? [])
+    out.push({
+      key: area.id,
+      project: area,
+      sharedBy,
+      name: area.name,
+      parentPathName: projectParentPathName(area, projectsById),
+      description: `${projectPathName(area, projectsById)} (${area.id}). Holds the chats of ${sharedBy.map((p) => p.name).join(', ')}, which have few each`,
+      sessions: sessions.filter((s) => sessionIds.has(s.sessionId)),
+      newestOrderStamp: small.reduce((newest, group) => (group.newestOrderStamp > newest ? group.newestOrderStamp : newest), ''),
+    })
+  }
+  return [...groups.filter((group) => !shared.has(group)), ...out]
 }
 
 export const NOT_FILED_LABEL = 'Not filed'
@@ -631,7 +696,8 @@ export function sessionProjectPlace(
  * group. A session filed under two projects appears in both. A session another
  * session started sits under the project of the session that started it
  * (`sessionProjectPlace`; `sessionById` is every loaded session, filtered out
- * of the list or not). After the projects come the groups that hold no
+ * of the list or not). Small projects of one area share the area's header
+ * (`shareAreaHeaders`). After the projects come the groups that hold no
  * project (`sessionProjectPlace`): "Not filed", the chats the session filer
  * files that are filed nowhere — or only under a project the list of projects
  * does not hold, such as an archived one — then "Background", the sessions the
@@ -660,11 +726,9 @@ export function groupSessionsByProject(
   const filings = sessionFilings(links)
   const byProject = new Map<string, SessionSummary[]>()
   const underNoProject = { not_filed: [] as SessionSummary[], background: [] as SessionSummary[], nothing_to_file: [] as SessionSummary[] }
-  const seen = new Set<string>()
-  for (const session of sessions) {
-    // The flat list can hold a row twice only by mistake; one group row each.
-    if (seen.has(session.sessionId)) continue
-    seen.add(session.sessionId)
+  // The flat list can hold a row twice only by mistake; one group row each.
+  const listed = [...new Map(sessions.map((session) => [session.sessionId, session])).values()]
+  for (const session of listed) {
     const place = sessionProjectPlace(session, filings, projectsById, sessionIdsWithNothingToFile, sessionById)
     if (place.kind !== 'projects') {
       underNoProject[place.kind].push(session)
@@ -676,7 +740,7 @@ export function groupSessionsByProject(
       byProject.set(id, list)
     }
   }
-  const groups: Array<SessionProjectGroup & { newestOrderStamp: string }> = []
+  const ownGroups: DatedProjectGroup[] = []
   for (const { project } of projectTree(projects)) {
     const list = byProject.get(project.id)
     if (!list) continue
@@ -687,9 +751,10 @@ export function groupSessionsByProject(
       const stamp = orderStampOf(session)
       if (stamp > newestOrderStamp) newestOrderStamp = stamp
     }
-    groups.push({
+    ownGroups.push({
       key: project.id,
       project,
+      sharedBy: [],
       name: project.name,
       parentPathName: projectParentPathName(project, projectsById),
       description: `${projectPathName(project, projectsById)} (${project.id})${project.chat_scope ? `. ${project.chat_scope}` : ''}`,
@@ -697,11 +762,12 @@ export function groupSessionsByProject(
       newestOrderStamp,
     })
   }
+  const groups = shareAreaHeaders(ownGroups, listed, projectsById)
   // `sort` is stable, so equal stamps stay in tree order.
   groups.sort((a, b) => (a.newestOrderStamp < b.newestOrderStamp ? 1 : a.newestOrderStamp > b.newestOrderStamp ? -1 : 0))
   const ordered: SessionProjectGroup[] = groups.map(({ newestOrderStamp: _newestOrderStamp, ...group }) => group)
   const withNoProject = (key: string, name: string, description: string, list: SessionSummary[]): void => {
-    if (list.length > 0) ordered.push({ key, project: null, name, parentPathName: '', description, sessions: list })
+    if (list.length > 0) ordered.push({ key, project: null, sharedBy: [], name, parentPathName: '', description, sessions: list })
   }
   withNoProject(NOT_FILED_GROUP_KEY, NOT_FILED_LABEL, NOT_FILED_DESCRIPTION, underNoProject.not_filed)
   withNoProject(BACKGROUND_GROUP_KEY, BACKGROUND_LABEL, BACKGROUND_DESCRIPTION, underNoProject.background)

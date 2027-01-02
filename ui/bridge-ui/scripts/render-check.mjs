@@ -2808,7 +2808,7 @@ function sessionTeamCardChecks() {
   const views = memberViews(team, () => undefined)
   const card = (fields) => renderToStaticMarkup(
     h(MemoryRouter, null, h(SessionTeamCard, {
-      card: { team, views }, open: false, finishedShown: false, openSessionId: null, pageAddress: '/?view=team&lead=br_lead', pageOpen: false,
+      card: { team, views }, open: false, finishedToggled: false, openSessionId: null, pageAddress: '/?view=team&lead=br_lead', pageOpen: false,
       leadRows: h('div', null, 'The lead'), memberRows: view => h('p', { key: view.member.session_id }, view.name),
       onToggle: () => {}, onToggleFinished: () => {}, onOpenPage: () => {}, ...fields,
     })))
@@ -2819,7 +2819,7 @@ function sessionTeamCardChecks() {
   const open = card({ open: true })
   check('an open card lists who is at it, and the finished ones only as a count',
     open.includes('<p>Builds it</p>') && open.includes('1 finished') && !open.includes('<p>Did its part</p>'), open)
-  check('the finished ones open in place', card({ open: true, finishedShown: true }).includes('<p>Did its part</p>'))
+  check('the finished ones open in place', card({ open: true, finishedToggled: true }).includes('<p>Did its part</p>'))
   check('the arrow is a link to the team page', open.includes('href="/?view=team&amp;lead=br_lead"'), open)
 }
 sessionTeamCardChecks()

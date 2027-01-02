@@ -83,7 +83,9 @@ function TeamSheet({
   const sessionAddress = useSessionAddress()
   const views = useMemo(() => memberViews(team, liveOf), [team, liveOf])
   const { sections, finished } = teamSections(views)
-  const [finishedShown, setFinishedShown] = useState(false)
+  // A team with nobody left at work is opened to see what each one did.
+  const [finishedToggled, setFinishedToggled] = useState(false)
+  const finishedShown = finishedToggled !== (sections.length === 0)
   const lead = team.lead
   const leadLive = liveOf(lead.session_id)
   const leadName = leadLive?.name || lead.name
@@ -130,7 +132,7 @@ function TeamSheet({
           <tbody className={styles.finished}>
             <tr className={styles.headingRow}>
               <td colSpan={6}>
-                <button type="button" className={styles.finishedToggle} aria-expanded={finishedShown} onClick={() => setFinishedShown((shown) => !shown)}>
+                <button type="button" className={styles.finishedToggle} aria-expanded={finishedShown} onClick={() => setFinishedToggled((toggled) => !toggled)}>
                   <span aria-hidden>{finishedShown ? '▾' : '▸'}</span> {finished.length} finished
                   {!finishedShown && <span className={styles.finishedNames}>: {finished.map((view) => view.name).join(', ')}</span>}
                 </button>

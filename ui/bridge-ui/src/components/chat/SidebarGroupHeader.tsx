@@ -6,8 +6,9 @@ import styles from './Chat.module.css'
 
 interface SidebarGroupHeaderProps {
   label: string
-  /** What the group sits under, drawn quietly after the label: a project's area. */
-  parentPathName?: string
+  /** Drawn quietly after the label: what a project sits under, or the projects that
+   *  share their area's header. */
+  besideLabel?: string
   /** The picture before the label. */
   icon: string
   /** The hover label of the name, when the group has more to say than its label. */
@@ -42,7 +43,7 @@ interface SidebarGroupHeaderProps {
  */
 export function SidebarGroupHeader({
   label,
-  parentPathName,
+  besideLabel,
   icon,
   hoverLabel,
   projectId,
@@ -68,8 +69,8 @@ export function SidebarGroupHeader({
       <button type="button" className={styles.folderHeaderMain} aria-expanded={!collapsed} {...tooltip(hoverLabel)}>
         <span className="bc-folder-chevron">{collapsed ? '▸' : '▾'}</span>
         <span className="bc-folder-icon">{icon}</span>
-        <span className={parentPathName ? 'bc-folder-name bc-folder-name-with-parent' : 'bc-folder-name'}>{label}</span>
-        {parentPathName && <span className="bc-folder-parent">{parentPathName}</span>}
+        <span className={besideLabel ? 'bc-folder-name bc-folder-name-with-parent' : 'bc-folder-name'}>{label}</span>
+        {besideLabel && <span className="bc-folder-parent">{besideLabel}</span>}
         <span className="bc-folder-count">{groupCountText(sessionCount, waitingCount, onlyWaiting)}</span>
       </button>
       {children}

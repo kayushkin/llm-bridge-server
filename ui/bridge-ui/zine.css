@@ -829,6 +829,16 @@
 [data-theme="zine"] .bc-team-page thead th, [data-theme="zine"] .bc-team-page .bc-team-page-role { font-family: 'Space Mono', monospace; color: var(--zine-ink); }
 [data-theme="zine"] .bc-team-page thead th { border-bottom: 2px solid var(--zine-ink); }
 [data-theme="zine"] .bc-team-page-panel { border: 2px solid var(--zine-ink); border-radius: 5px; }
+[data-theme="zine"] :is(.bc-team-page, .bc-header-team-note) .bc-ctrl-btn {
+  border: 1.5px solid var(--zine-ink);
+  border-radius: 5px;
+  background: var(--zine-cream);
+  box-shadow: 2px 2px 0 var(--zine-ink);
+  color: var(--zine-ink);
+  font-weight: 700;
+}
+[data-theme="zine"] :is(.bc-team-page, .bc-header-team-note) .bc-ctrl-btn:hover:not(:disabled) { background: var(--zine-pink-light); }
+[data-theme="zine"] :is(.bc-team-page, .bc-header-team-note) .bc-ctrl-btn:disabled { box-shadow: none; }
 
 /* the filter chips: small ink-edged labels, the chosen ones filled pink */
 [data-theme="zine"] .bc-inst-filter-chips button {

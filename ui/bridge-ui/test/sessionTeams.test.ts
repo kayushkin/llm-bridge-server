@@ -167,6 +167,7 @@ describe('what the header says', () => {
     const when = momentWords(1_790_000_000, now)
     expect(when).not.toContain(',')
     expect(teamLinkSentence(link({}), 'The lead', now)).toBe(`Joined ${when}, when The lead wrote “This is the managing session”.`)
+    expect(teamLinkSentence(link({ words: 'You are in.' }), 'The lead', now)).toBe(`Joined ${when}, when The lead wrote “You are in.”`)
     expect(teamLinkSentence(link({ basis: 'judged', confidence: 0.92, words: 'It builds one part.' }), 'The lead', now)).toBe(`A model placed it here, ${when} (92%): It builds one part.`)
     expect(teamLinkSentence(link({ basis: 'run_by' }), 'The lead', now)).toBe(`The lead started it, ${when}, and runs it.`)
     expect(teamLinkSentence(link({ basis: 'forked_from' }), 'The lead', now)).toBe(`Forked from The lead, ${when}.`)

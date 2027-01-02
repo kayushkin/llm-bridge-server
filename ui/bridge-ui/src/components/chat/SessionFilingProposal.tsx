@@ -67,11 +67,14 @@ function RefusalOnRow({ error }: { error: string }): JSX.Element {
  *  to confirm. */
 export const SessionFilingGuessLine = memo(function SessionFilingGuessLine({
   guess,
+  namesItsProject = false,
   sessionName,
   projectTreeRows,
   decide,
 }: {
   guess: SessionFilingGuess
+  /** Whether the line says which project was guessed, where the header above does not. */
+  namesItsProject?: boolean
   sessionName: string
   /** Every project in tree order, for the list of other places. */
   projectTreeRows: readonly ProjectTreeRow[]
@@ -84,9 +87,16 @@ export const SessionFilingGuessLine = memo(function SessionFilingGuessLine({
       data-session-filing-id={guess.filingId}
       data-session-id={guess.sessionId}
     >
-      <span className={styles.filingProposalOdds} {...tooltip(guess.summary)}>
-        {guess.odds} sure
-      </span>
+      {namesItsProject ? (
+        <span className={styles.filingProposalText} {...tooltip(guess.summary)}>
+          <span className={styles.filingProposalName}>{guess.project.name}?</span>
+          <span className={styles.filingProposalOdds}>{guess.odds}</span>
+        </span>
+      ) : (
+        <span className={styles.filingProposalOdds} {...tooltip(guess.summary)}>
+          {guess.odds} sure
+        </span>
+      )}
       {guess.runnerUp && (
         <button
           type="button"

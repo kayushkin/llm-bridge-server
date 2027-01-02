@@ -78,6 +78,7 @@ import {
   sessionFilingProposal,
   sessionFilings,
   type SessionFilingProposal,
+  type SessionProjectGroup,
 } from '../../projects'
 import { SessionFilingGuessLine, SessionFilingProposalLine } from './SessionFilingProposal'
 import { SessionTeamCard, SessionTeamQuestionLine, SessionTeamUndoLine, TeamMemberPlaceholderRow } from './SessionTeamCard'
@@ -484,10 +485,10 @@ export default function Sidebar({
     saveOpenTeams(openTeams)
   }, [openTeams])
   const toggleTeam = useCallback((leadSessionId: string) => setOpenTeams((open) => withToggled(open, leadSessionId)), [])
-  // Which open teams list their finished members too. In memory, as it is a look and
-  // not an arrangement.
-  const [teamsShowingFinished, setTeamsShowingFinished] = useState<ReadonlySet<string>>(() => new Set())
-  const toggleTeamFinished = useCallback((leadSessionId: string) => setTeamsShowingFinished((shown) => withToggled(shown, leadSessionId)), [])
+  // The teams whose list of finished members a person turned from how it starts. In
+  // memory, as it is a look and not an arrangement.
+  const [teamsWithFinishedToggled, setTeamsWithFinishedToggled] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleTeamFinished = useCallback((leadSessionId: string) => setTeamsWithFinishedToggled((shown) => withToggled(shown, leadSessionId)), [])
   const [teamDecisionError, setTeamDecisionError] = useState<string | null>(null)
   const decideTeamFromMenu = useCallback(
     (answer: SessionTeamAnswer, chatName: string, leadName: string) => {
@@ -1176,7 +1177,7 @@ export default function Sidebar({
     // A session's row, and under it the sessions it spawned when its caret is open.
     // `keyPrefix` scopes the keys: grouped by project, one session can sit under two
     // projects, and every row goes into ONE flat array of siblings.
-    const sessionRows = (s: SessionSummary, keyPrefix: string, projectGroupKey: string | null): React.ReactNode[] => {
+    const sessionRows = (s: SessionSummary, keyPrefix: string, projectGroup: SessionProjectGroup | null): React.ReactNode[] => {
       const rows: React.ReactNode[] = []
       const listing = listingUnder(s.sessionId)
       const name = s.displayName || s.sessionId
@@ -1194,15 +1195,17 @@ export default function Sidebar({
       if (hit) rows.push(<SearchHitLine key={`${keyPrefix}${s.sessionId}:hit`} hit={hit} projectName={hitProjectName} />)
       // What the filer left open about this chat, as a line of its own under the row: a
       // row is one grid line of four columns, and buttons do not nest.
-      const asksAboutFiling = projectGroupKey !== null && s.folderName !== ARCHIVE_FOLDER
+      const asksAboutFiling = projectGroup !== null && s.folderName !== ARCHIVE_FOLDER
       const filingProposal =
-        asksAboutFiling && projectGroupKey === NOT_FILED_GROUP_KEY ? filingProposalBySession.get(s.sessionId) : undefined
+        asksAboutFiling && projectGroup.key === NOT_FILED_GROUP_KEY ? filingProposalBySession.get(s.sessionId) : undefined
       const filingGuess = asksAboutFiling ? filingGuessBySession.get(s.sessionId) : undefined
-      if (filingGuess && filingGuess.project.id === projectGroupKey) {
+      const underSharedHeader = projectGroup?.sharedBy.some((p) => p.id === filingGuess?.project.id) ?? false
+      if (filingGuess && (filingGuess.project.id === projectGroup?.key || underSharedHeader)) {
         rows.push(
           <SessionFilingGuessLine
             key={`${keyPrefix}${s.sessionId}:filing-guess`}
             guess={filingGuess}
+            namesItsProject={underSharedHeader}
             sessionName={name}
             projectTreeRows={projectTreeRows}
             decide={decideSessionFiling}
@@ -1263,8 +1266,8 @@ export default function Sidebar({
       )
     }
     // A session's place in the list: its row, or its team's card.
-    const pushSessionRows = (s: SessionSummary, keyPrefix: string, projectGroupKey: string | null = null): void => {
-      const rows = sessionRows(s, keyPrefix, projectGroupKey)
+    const pushSessionRows = (s: SessionSummary, keyPrefix: string, projectGroup: SessionProjectGroup | null = null): void => {
+      const rows = sessionRows(s, keyPrefix, projectGroup)
       const card = cards.byLead.get(s.sessionId)
       if (!card) {
         out.push(...rows)
@@ -1275,7 +1278,7 @@ export default function Sidebar({
           key={`${keyPrefix}team:${s.sessionId}`}
           card={card}
           open={openTeams.has(s.sessionId)}
-          finishedShown={teamsShowingFinished.has(s.sessionId)}
+          finishedToggled={teamsWithFinishedToggled.has(s.sessionId)}
           openSessionId={activeId}
           pageAddress={chatTeamAddress(routes.chat, s.sessionId)}
           pageOpen={openTeamLeadId === s.sessionId}
@@ -1371,7 +1374,7 @@ export default function Sidebar({
           <SidebarGroupHeader
             key={groupKey}
             label={pg.name}
-            parentPathName={pg.parentPathName}
+            besideLabel={pg.sharedBy.length > 0 ? pg.sharedBy.map((p) => p.name).join(', ') : pg.parentPathName}
             icon={pg.project ? '▦' : pg.key === NOT_FILED_GROUP_KEY ? '·' : '◦'}
             hoverLabel={pg.description}
             projectId={pg.project?.id}
@@ -1398,7 +1401,7 @@ export default function Sidebar({
         )
         if (collapsed) continue
         for (const s of onlyWaiting ? waitingSessions : pg.sessions) {
-          pushSessionRows(s, `p:${pg.key}:`, pg.key)
+          pushSessionRows(s, `p:${pg.key}:`, pg)
         }
         if (onlyWaiting) pushHiddenSessionsNote(`pn:${pg.key}`, groupKey, pg.sessions.length, waitingSessions.length)
       }
@@ -1478,7 +1481,7 @@ export default function Sidebar({
     sessionRowOf,
     openTeams,
     toggleTeam,
-    teamsShowingFinished,
+    teamsWithFinishedToggled,
     toggleTeamFinished,
     openTeamLeadId,
     onOpenTeam,

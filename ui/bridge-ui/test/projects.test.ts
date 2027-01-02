@@ -281,6 +281,61 @@ describe('groupSessionsByProject — the sidebar', () => {
     ])
   })
 
+  describe('the small projects of an area share its header', () => {
+    const AREA = { ...PLATFORM, id: 'project_000050', name: 'Made-up area', takes_chats: false }
+    const inArea = (id: string, name: string, parentId = AREA.id) => ({ ...ACCESS, id, name, parent_id: parentId })
+    const ONE = inArea('project_000051', 'One')
+    const TWO = inArea('project_000052', 'Two')
+    const BUSY = inArea('project_000053', 'Busy')
+    const UNDER_ONE = inArea('project_000054', 'Under one', ONE.id)
+    const PROJECTS = [AREA, ONE, TWO, BUSY, UNDER_ONE]
+    const filed: [string, string][] = [
+      [ONE.id, 'br_a'],
+      [TWO.id, 'br_b'],
+      [TWO.id, 'br_c'],
+      [BUSY.id, 'br_d'],
+      [BUSY.id, 'br_e'],
+      [BUSY.id, 'br_f'],
+    ]
+    const groupsOf = (sessionIds: string[], filings = filed, projects = PROJECTS) => {
+      const sessions = sessionIds.map((id) => session(id))
+      const areaLinks = filings.map(([projectId, sessionId]) => link(projectId, 'session', sessionId))
+      // The first listed is the newest.
+      const stampOf = (s: SessionSummary) => String(99 - sessionIds.indexOf(s.sessionId))
+      return groupSessionsByProject(sessions, areaLinks, projects, NONE, stampOf, among(sessions))
+    }
+    const shape = (groups: ReturnType<typeof groupsOf>) =>
+      groups.map((g) => [g.key, g.sharedBy.map((p) => p.name), g.sessions.map((s) => s.sessionId)])
+
+    it('two projects with one or two rows each, in the order of the list, and not one with three', () => {
+      const groups = groupsOf(['br_c', 'br_d', 'br_a', 'br_e', 'br_b', 'br_f'])
+      expect(shape(groups)).toEqual([
+        [AREA.id, ['One', 'Two'], ['br_c', 'br_a', 'br_b']],
+        [BUSY.id, [], ['br_d', 'br_e', 'br_f']],
+      ])
+      expect([groups[0].name, groups[0].project?.id]).toEqual(['Made-up area', AREA.id])
+      expect(groups[0].description).toContain('Holds the chats of One, Two')
+    })
+
+    it('a project alone in its area keeps its own header', () => {
+      expect(shape(groupsOf(['br_b', 'br_d', 'br_e', 'br_f']))).toEqual([
+        [TWO.id, [], ['br_b']],
+        [BUSY.id, [], ['br_d', 'br_e', 'br_f']],
+      ])
+    })
+
+    it('lists a chat filed under two of them once, and reaches the area through a project between', () => {
+      const filings: [string, string][] = [[ONE.id, 'br_a'], [TWO.id, 'br_a'], [UNDER_ONE.id, 'br_b']]
+      expect(shape(groupsOf(['br_a', 'br_b'], filings))).toEqual([[AREA.id, ['One', 'Under one', 'Two'], ['br_a', 'br_b']]])
+    })
+
+    it('chats filed straight under the area join that header, however many they are', () => {
+      const filings: [string, string][] = [[AREA.id, 'br_a'], [AREA.id, 'br_b'], [AREA.id, 'br_c'], [ONE.id, 'br_d']]
+      const groups = groupsOf(['br_a', 'br_b', 'br_c', 'br_d'], filings)
+      expect(shape(groups)).toEqual([[AREA.id, ['Made-up area', 'One'], ['br_a', 'br_b', 'br_c', 'br_d']]])
+    })
+  })
+
   it('puts a chat with nothing to file, and what it started, in a last group of its own', () => {
     const sessions = [
       session('br_test'),
