@@ -94,6 +94,11 @@ type subagentRouter struct {
 	// call came from a backgrounded shell, and the frame stays on the parent
 	// either way; a walk of the few open tasks answers that.
 	unpromoted map[string]*unpromotedTask
+
+	// announcedBefore is every call an agent's task was announced under on the
+	// parent's stream, read the first time a frame names a call this router
+	// did not see announced; nil until then. See subagent_announced_before.go.
+	announcedBefore map[string]openTask
 }
 
 func newSubagentRouter(m *Manager, parentBridgeID string) *subagentRouter {
@@ -396,16 +401,16 @@ func (r *subagentRouter) route(ev *msg.Event) string {
 	if ev.HarnessParentID == "" || ev.Type == msg.EventAPICall {
 		return r.parentID
 	}
-	task := r.byToolUse[ev.HarnessParentID]
+	if r.isCallOfUnpromotedTask(ev.HarnessParentID) {
+		// A backgrounded shell's tool_progress frames name its call as
+		// their parent. Its frames belong on the parent, so this is not the
+		// fail-safe at work. Until 2026-12-17 each one was logged as a frame
+		// before its task_started: 416 of the 425 such lines from
+		// 2026-12-10 to 2026-12-17, which hid the few that meant something.
+		return r.parentID
+	}
+	task := r.taskOfCall(ev.HarnessParentID)
 	if task == nil {
-		if r.isCallOfUnpromotedTask(ev.HarnessParentID) {
-			// A backgrounded shell's tool_progress frames name its call as
-			// their parent. Its frames belong on the parent, so this is not the
-			// fail-safe at work. Until 2026-12-17 each one was logged as a frame
-			// before its task_started: 416 of the 425 such lines from
-			// 2026-12-10 to 2026-12-17, which hid the few that meant something.
-			return r.parentID
-		}
 		r.warnOnce(ev.HarnessParentID, "frame with parent_tool_use_id=%s arrived before its task_started; routing to parent", ev.HarnessParentID)
 		return r.parentID
 	}
@@ -418,9 +423,41 @@ func (r *subagentRouter) route(ev *msg.Event) string {
 		// events by this field before it decides whether to import the same
 		// transcript again. ev.Raw still holds the harness's original frame.
 		ev.HarnessSessionID = task.harnessSessionID
+		r.nameSenderOfSubagentMessage(ev, task)
 		return bridgeID
 	}
 	return r.parentID
+}
+
+// taskOfCall is the agent's task a frame names by the call that started it,
+// or nil when no announcement on the parent's stream does.
+func (r *subagentRouter) taskOfCall(toolUseID string) *subagentTask {
+	if task := r.byToolUse[toolUseID]; task != nil {
+		return task
+	}
+	return r.taskAnnouncedBefore(toolUseID)
+}
+
+// nameSenderOfSubagentMessage records who wrote a message a subagent was
+// given: the agent that started it, which is the only one that can write to
+// it. A message the harness put there itself has no sender.
+func (r *subagentRouter) nameSenderOfSubagentMessage(ev *msg.Event, task *subagentTask) {
+	if ev.Type != msg.EventUserMessage || ev.WrittenByHarness || ev.SenderSessionID != "" {
+		return
+	}
+	if outer := r.byTaskID[task.parentTaskID]; outer != nil && outer.bridgeID != "" {
+		ev.SenderSessionID, ev.SenderSessionDisplayName = outer.bridgeID, outer.description
+		return
+	}
+	ev.SenderSessionID = r.parentID
+	// The cached row holds the name the parent had when it started its first
+	// subagent, and a chat is often named after that.
+	parent, err := r.manager.store.GetSession(r.parentID)
+	if err != nil {
+		log.Printf("[subagent] %s: read its name for a message it sent %s: %v", r.parentID, task.bridgeID, err)
+		return
+	}
+	ev.SenderSessionDisplayName = parent.DisplayName
 }
 
 // isCallOfUnpromotedTask reports whether toolUseID is the call that started a

@@ -94,6 +94,10 @@ type Entry struct {
 	SenderSessionID          string `json:"senderSessionId,omitempty"`
 	SenderSessionDisplayName string `json:"senderSessionDisplayName,omitempty"`
 
+	// WrittenByHarness is Event.WrittenByHarness: the harness put this user
+	// message into the conversation itself, so nobody sent it.
+	WrittenByHarness bool `json:"writtenByHarness,omitempty"`
+
 	// EventType is the canonical Event.Type. chat-core's terminal-state
 	// selector reads it to decide whether a session ended (reduce/terminalState.ts)
 	// for the event types that carry no dedicated Kind of their own.
@@ -138,6 +142,12 @@ type Entry struct {
 	// session's — Event.HarnessParentID, present on any event type. A view of
 	// what THIS session did must leave those out.
 	HarnessParentID string `json:"harnessParentId,omitempty"`
+
+	// WorkOfSessionID is the session of the subagent whose work this entry is,
+	// on an entry stored on the subagent's parent instead. Added as a page is
+	// read (subagent_work.go), never stored with the turn. Empty when the
+	// session's stream does not say which subagent HarnessParentID names.
+	WorkOfSessionID string `json:"workOfSessionId,omitempty"`
 
 	// Tool payload previews. Set only on a page asked for with payload=preview
 	// (see stored_turns.go): ToolInput / ToolResult then hold a shortened copy, the
@@ -595,7 +605,8 @@ func buildTurnModelWithAggregateSources(sessionID string, rows []store.EventRow,
 			SenderPrincipalID: ev.SenderPrincipalID,
 			SenderDisplayName: ev.SenderDisplayName,
 			SenderSessionID:   ev.SenderSessionID, SenderSessionDisplayName: ev.SenderSessionDisplayName,
-			EventType: string(ev.Type),
+			WrittenByHarness: writtenByHarness(&ev),
+			EventType:        string(ev.Type),
 		}
 		switch ev.Type {
 		case msg.EventUserMessage, msg.EventResult, msg.EventThinking, msg.EventStream, msg.EventBlock, msg.EventError, msg.EventSystem:

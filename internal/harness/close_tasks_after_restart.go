@@ -138,6 +138,20 @@ type openTask struct {
 	everyToolUseID []string
 }
 
+// openTaskOf is the task a task_started announces, without the calls it was
+// announced under before.
+func openTaskOf(started *msg.SystemEvent) openTask {
+	return openTask{
+		taskID:                   started.TaskID,
+		toolUseID:                started.ToolUseID,
+		subagentSessionID:        started.SubagentSessionID,
+		taskType:                 started.TaskType,
+		description:              started.Description,
+		subagentHarnessSessionID: started.SubagentHarnessSessionID,
+		parentTaskID:             started.ParentTaskID,
+	}
+}
+
 // tasksLeftOpen reads a stream's system events, oldest first, and answers the
 // tasks still open at its end, in the order they were last started.
 //
@@ -172,16 +186,9 @@ func tasksLeftOpen(events []json.RawMessage) ([]openTask, error) {
 			if sys.ToolUseID != "" && !slices.Contains(everyToolUseID, sys.ToolUseID) {
 				everyToolUseID = append(everyToolUseID, sys.ToolUseID)
 			}
-			open[sys.TaskID] = &openTask{
-				taskID:                   sys.TaskID,
-				toolUseID:                sys.ToolUseID,
-				subagentSessionID:        sys.SubagentSessionID,
-				taskType:                 sys.TaskType,
-				description:              sys.Description,
-				subagentHarnessSessionID: sys.SubagentHarnessSessionID,
-				parentTaskID:             sys.ParentTaskID,
-				everyToolUseID:           everyToolUseID,
-			}
+			task := openTaskOf(sys)
+			task.everyToolUseID = everyToolUseID
+			open[sys.TaskID] = &task
 			continue
 		}
 		if msg.TaskStatusIsTerminal(sys.TaskStatus) {

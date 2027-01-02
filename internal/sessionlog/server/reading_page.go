@@ -203,6 +203,9 @@ func (s *Server) readPage(page chosenPage, mode payloadMode) (TurnModel, error) 
 		if err := s.addMediaSizes(model.Entries); err != nil {
 			return TurnModel{}, fmt.Errorf("page of %s: %w", page.sessionID, err)
 		}
+		if err := s.nameSessionsOfMisplacedSubagentWork(page.sessionID, model.Entries); err != nil {
+			return TurnModel{}, fmt.Errorf("page of %s: %w", page.sessionID, err)
+		}
 	}
 
 	validators, err := s.store.Validators([]string{page.sessionID})

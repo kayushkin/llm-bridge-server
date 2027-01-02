@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -152,5 +154,141 @@ func TestSubagentRouter_ShellProgressIsNotLoggedAsAnEarlyFrame(t *testing.T) {
 	}
 	if !router.warned["toolu_never_announced"] {
 		t.Error("a frame naming a call no task_started announced was not logged")
+	}
+}
+
+// storedUserMessages is the text, sender and sender's name of each message on
+// a session's stream.
+func storedUserMessages(t *testing.T, m *Manager, sessionID string) []string {
+	t.Helper()
+	events, err := m.sessionEventLog().ListEvents(sessionID, 0, []string{string(msg.EventUserMessage)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, raw := range events {
+		var ev msg.Event
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, ev.Result.Text+" | "+ev.SenderSessionID+" | "+ev.SenderSessionDisplayName)
+	}
+	return out
+}
+
+func subagentMessage(parentID, toolUseID, text string, writtenByHarness bool) msg.Event {
+	return msg.Event{Type: msg.EventUserMessage, BridgeSessionID: parentID, Harness: msg.HarnessClaudeCode, HarnessParentID: toolUseID,
+		WrittenByHarness: writtenByHarness, Result: &msg.ResultEvent{Text: text}}
+}
+
+// A sub-agent ended, was sent another message and ran again under that call's
+// id, and Claude Code went on naming the first call on its frames. Neither a
+// router that began after a restart of the server nor one for a new process
+// of the same conversation saw the first call announced, and until 2027-01-01
+// both stored the sub-agent's work on its parent.
+func TestManager_SubagentSentAnotherMessageKeepsItsFramesUnderItsFirstCall(t *testing.T) {
+	for name, readEvents := range map[string]func(*Manager, string, HarnessProcess, msg.Event){
+		"process taken back after a restart of the server": func(m *Manager, parentID string, proc HarnessProcess, startedAgain msg.Event) {
+			storeOnStream(t, m, parentID, startedAgain)
+			m.readEventsOfProcessTakenBack(proc)
+		},
+		"new process of the same conversation": func(m *Manager, parentID string, proc HarnessProcess, startedAgain msg.Event) {
+			proc.(*fakeProcess).ch <- startedAgain
+			recordSpawn(t, m, parentID)
+			m.readEvents(proc)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newTestManager(t)
+			const parentID = "br_parent_writes_again"
+			seedParent(t, m, parentID)
+			parent, err := m.store.GetSession(parentID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := m.store.EnsureSubagentSession(parent, "agent-task_artist", "paint the sign", ""); err != nil {
+				t.Fatal(err)
+			}
+			row, err := m.store.GetSessionByHarnessSessionID("agent-task_artist")
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordSpawn(t, m, parentID)
+			first := taskStarted(parentID, "toolu_first", "task_artist", "paint the sign")
+			first.System.SubagentSessionID = row.SessionID
+			storeOnStream(t, m, parentID, first, taskNotification(parentID, "toolu_first", "task_artist", msg.TaskStatusCompleted))
+			startedAgain := taskStarted(parentID, "toolu_again", "task_artist", "paint the sign")
+			startedAgain.System.SubagentSessionID = row.SessionID
+
+			proc := &fakeProcess{sid: parentID, ch: make(chan msg.Event, 16)}
+			frames := []msg.Event{
+				subagentMessage(parentID, "toolu_again", "use a brighter red", false),
+				subagentMessage(parentID, "toolu_first", "[Image: original 20x10]", true),
+				subagentBlock(parentID, "toolu_first", "the red is brighter now"),
+				{Type: msg.EventAPICall, BridgeSessionID: parentID, Harness: msg.HarnessClaudeCode, HarnessParentID: "toolu_first",
+					APICall: &msg.APICallEvent{Model: "claude-opus-5-6", CostUSD: 0.25}},
+				taskNotification(parentID, "toolu_again", "task_artist", msg.TaskStatusCompleted),
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				readEvents(m, parentID, proc, startedAgain)
+			}()
+			time.Sleep(50 * time.Millisecond) // the announcement goes first
+			for _, frame := range frames {
+				proc.ch <- frame
+			}
+			close(proc.ch)
+			select {
+			case <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the process's events were not read to their end")
+			}
+
+			assertHasBlockText(t, m, row.SessionID, "the red is brighter now")
+			assertLacksBlockText(t, m, parentID, "the red is brighter now")
+			if got := storedUserMessages(t, m, parentID); len(got) != 0 {
+				t.Errorf("the parent's stream holds the sub-agent's messages %q; want none", got)
+			}
+			want := []string{"use a brighter red | " + parentID + " | " + parent.DisplayName, "[Image: original 20x10] |  | "}
+			if got := storedUserMessages(t, m, row.SessionID); !slices.Equal(got, want) {
+				t.Errorf("the sub-agent's messages and their senders = %q; want %q", got, want)
+			}
+			spend, err := m.recordedAPISpend(row.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if spend.apiSpendUSD != 0.25 {
+				t.Errorf("the sub-agent is charged $%v for its model call; want $0.25", spend.apiSpendUSD)
+			}
+			ended, err := m.store.GetSession(row.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ended.State != string(msg.SessionCompleted) {
+				t.Errorf("the sub-agent reads %q after its parent reported it completed", ended.State)
+			}
+		})
+	}
+}
+
+// Messages to a sub-agent another sub-agent started are that one's words.
+func TestSubagentRouter_NamesTheOuterSubagentAsTheSender(t *testing.T) {
+	m := newTestManager(t)
+	const parentID = "br_parent_of_outer"
+	seedParent(t, m, parentID)
+	router := newSubagentRouter(m, parentID)
+	outer := taskStarted(parentID, "toolu_outer", "task_outer", "plan the fair")
+	router.observe(&outer)
+	inner := taskStarted(parentID, "toolu_inner", "task_inner", "count the chairs")
+	inner.System.ParentTaskID = "task_outer"
+	router.observe(&inner)
+
+	prompt := subagentMessage(parentID, "toolu_inner", "count them twice", false)
+	if got := router.route(&prompt); got != inner.System.SubagentSessionID {
+		t.Fatalf("prompt routed to %q; want the inner sub-agent %q", got, inner.System.SubagentSessionID)
+	}
+	if prompt.SenderSessionID != outer.System.SubagentSessionID || prompt.SenderSessionDisplayName != "plan the fair" {
+		t.Errorf("sender = %q (%q); want the outer sub-agent %q", prompt.SenderSessionID, prompt.SenderSessionDisplayName, outer.System.SubagentSessionID)
 	}
 }

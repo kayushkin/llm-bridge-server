@@ -35,7 +35,7 @@ func (r *subagentRouter) addCallCost(ev *msg.Event) {
 	// A harness that names a task as its own parent would keep this going
 	// forever, so a task is charged once.
 	charged := map[*subagentTask]bool{}
-	for task := r.byToolUse[ev.HarnessParentID]; task != nil && !charged[task]; task = r.byTaskID[task.parentTaskID] {
+	for task := r.taskOfCall(ev.HarnessParentID); task != nil && !charged[task]; task = r.byTaskID[task.parentTaskID] {
 		charged[task] = true
 		if task.bridgeID == "" {
 			continue

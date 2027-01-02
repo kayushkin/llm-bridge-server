@@ -96,7 +96,17 @@ func (r *subagentRouter) takeBackTaskLeftOpen(task openTask) {
 		r.unpromoted[task.taskID] = &unpromotedTask{taskID: task.taskID, toolUseID: task.toolUseID}
 		return
 	}
-	takenBack := &subagentTask{
+	takenBack := subagentTaskOf(task)
+	r.byTaskID[task.taskID] = takenBack
+	for _, toolUseID := range task.everyToolUseID {
+		r.byToolUse[toolUseID] = takenBack
+	}
+}
+
+// subagentTaskOf is the router's record of an agent's task its announcement
+// left on the stream.
+func subagentTaskOf(task openTask) *subagentTask {
+	return &subagentTask{
 		taskID:      task.taskID,
 		description: task.description,
 		// ensureSession sets this when it mints a row; a task taken back with
@@ -106,9 +116,5 @@ func (r *subagentRouter) takeBackTaskLeftOpen(task openTask) {
 		// through ensureSession, as it does for a task this router saw start.
 		bridgeID:     task.subagentSessionID,
 		parentTaskID: task.parentTaskID,
-	}
-	r.byTaskID[task.taskID] = takenBack
-	for _, toolUseID := range task.everyToolUseID {
-		r.byToolUse[toolUseID] = takenBack
 	}
 }
