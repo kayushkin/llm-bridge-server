@@ -513,11 +513,15 @@ export const NOTHING_TO_FILE_GROUP_KEY = 'nothing_to_file'
 export const NOTHING_TO_FILE_DESCRIPTION =
   'Chats with nothing to file: test messages, bare greetings, and chats nobody wrote in'
 
+/** The group at the foot of the list that holds the chats whose work is done
+ *  (`finishedChatsToFold` in `sessionTeams.ts`). No project id is this either. */
+export const FINISHED_GROUP_KEY = 'finished'
+
 /** Whether a project group is folded. Every group starts open but "Tests and
- *  greetings", which starts folded; `keysToggledByHand` holds the groups a
- *  person has turned from how they start. */
+ *  greetings" and "Finished", which start folded; `keysToggledByHand` holds the
+ *  groups a person has turned from how they start. */
 export function projectGroupIsFolded(key: string, keysToggledByHand: ReadonlySet<string>): boolean {
-  const startsFolded = key === NOTHING_TO_FILE_GROUP_KEY
+  const startsFolded = key === NOTHING_TO_FILE_GROUP_KEY || key === FINISHED_GROUP_KEY
   return keysToggledByHand.has(key) !== startsFolded
 }
 

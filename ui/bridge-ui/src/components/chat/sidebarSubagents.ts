@@ -51,6 +51,28 @@ export function subagentListing(
   return { listed, archived: putAway, hiddenArchivedCount: 0 }
 }
 
+/** The sub-agents an open parent shows, at every depth, so that the list can ask what
+ *  each of them started in turn. `roots` are the sessions already asked about. */
+export function subagentsShownUnder(
+  roots: readonly string[],
+  openParents: ReadonlySet<string>,
+  subagentsOf: (sessionId: string) => readonly SessionSummary[],
+): string[] {
+  const known = new Set(roots)
+  const shown: string[] = []
+  const look = (sessionId: string): void => {
+    if (!openParents.has(sessionId)) return
+    for (const { sessionId: subagentId } of subagentsOf(sessionId)) {
+      if (known.has(subagentId)) continue
+      known.add(subagentId)
+      shown.push(subagentId)
+      look(subagentId)
+    }
+  }
+  for (const root of roots) look(root)
+  return shown
+}
+
 /** How many rows the parent's caret stands for, and whether they are all archived
  *  ones, which the caret draws dimmed. Zero draws no caret. */
 export function subagentCaret(listing: SubagentListing): { count: number; onlyArchived: boolean } {

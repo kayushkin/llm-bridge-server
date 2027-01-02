@@ -37,6 +37,8 @@ const HIDE_SUBAGENTS_KEY = chatKey('hide-subagents')
 // the tabs, so nothing old to migrate.
 const GROUP_BY_SERVER_KEY = chatKey('group-by-server')
 const SERVER_TAB_KEY = chatKey('server-tab')
+// The team cards a person has open, by lead session id. New with the teams.
+const OPEN_TEAMS_KEY = chatKey('open-session-teams')
 const MIGRATED_KEYS: readonly string[] = [
   SIDEBAR_COLLAPSED_KEY, FOLDER_COLLAPSED_KEY, INBOX_OPEN_KEY,
   GROUP_BY_PROJECT_KEY, PROJECT_GROUP_COLLAPSED_KEY,
@@ -345,6 +347,31 @@ export function saveServerTab(key: string): void {
   if (!store) return
   try {
     store.setItem(SERVER_TAB_KEY, key)
+  } catch {
+    // As above.
+  }
+}
+
+/** The leads whose team card is open. Every card starts closed, since a closed one
+ *  says how its members stand in one line and still shows any that waits. */
+export function loadOpenTeams(): Set<string> {
+  const store = storage()
+  if (!store) return new Set()
+  try {
+    const parsed: unknown = JSON.parse(store.getItem(OPEN_TEAMS_KEY) ?? '[]')
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((v): v is string => typeof v === 'string').slice(-MAX_PERSISTED_COLLAPSED_FOLDERS))
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveOpenTeams(leadSessionIds: ReadonlySet<string>): void {
+  const store = storage()
+  if (!store) return
+  try {
+    if (leadSessionIds.size === 0) store.removeItem(OPEN_TEAMS_KEY)
+    else store.setItem(OPEN_TEAMS_KEY, JSON.stringify([...leadSessionIds].slice(-MAX_PERSISTED_COLLAPSED_FOLDERS)))
   } catch {
     // As above.
   }

@@ -12,6 +12,7 @@ import {
   cardsByWorkState,
   chatKindText,
   projectGroupIsFolded,
+  FINISHED_GROUP_KEY,
   sessionFilingGuess,
   sessionFilingGuesses,
   sessionsWithNothingToFilePath,
@@ -299,7 +300,8 @@ describe('groupSessionsByProject — the sidebar', () => {
     ])
   })
 
-  it('starts every group open but the tests, and a click turns either', () => {
+  it('starts every group open but the tests and the finished chats, and a click turns either', () => {
+    expect(projectGroupIsFolded(FINISHED_GROUP_KEY, new Set())).toBe(true)
     expect(projectGroupIsFolded('project_000004', new Set())).toBe(false)
     expect(projectGroupIsFolded('project_000004', new Set(['project_000004']))).toBe(true)
     expect(projectGroupIsFolded(NOTHING_TO_FILE_GROUP_KEY, new Set())).toBe(true)

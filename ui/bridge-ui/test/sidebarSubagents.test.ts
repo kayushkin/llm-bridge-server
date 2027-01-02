@@ -6,6 +6,7 @@ import {
   subagentCaret,
   subagentCaretLabel,
   subagentListing,
+  subagentsShownUnder,
 } from '../src/components/chat/sidebarSubagents'
 import { sidebarSessionGroups } from '../src/components/chat/sidebarSessions'
 
@@ -76,6 +77,26 @@ describe("a parent's sub-agents as the sidebar lists them", () => {
   it('says one sub-agent in the singular', () => {
     expect(subagentCaretLabel(subagentListing([working], everything))).toBe('1 sub-agent')
     expect(subagentCaretLabel(subagentListing([ended], everything))).toBe('1 archived sub-agent')
+  })
+})
+
+describe('the sub-agents an open parent shows, at every depth', () => {
+  const startedBy: Record<string, SessionSummary[]> = {
+    br_parent: [working, waiting],
+    br_working: [subagent('br_second', 'idle')],
+    br_second: [subagent('br_third', 'idle')],
+  }
+  const of = (sessionId: string) => startedBy[sessionId] ?? []
+
+  it('names only what an open caret shows', () => {
+    expect(subagentsShownUnder(['br_parent'], new Set(), of)).toEqual([])
+    expect(subagentsShownUnder(['br_parent'], new Set(['br_parent']), of)).toEqual(['br_working', 'br_waiting'])
+    expect(subagentsShownUnder(['br_parent'], new Set(['br_parent', 'br_working']), of)).toEqual(['br_working', 'br_second', 'br_waiting'])
+  })
+
+  it('asks about no session twice, one that is its own ancestor included', () => {
+    const ring = (sessionId: string) => (sessionId === 'br_parent' ? [working] : [subagent('br_parent', 'idle')])
+    expect(subagentsShownUnder(['br_parent'], new Set(['br_parent', 'br_working']), ring)).toEqual(['br_working'])
   })
 })
 

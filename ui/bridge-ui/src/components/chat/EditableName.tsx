@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { tooltip } from '../../tooltip'
 
 export interface EditableNameProps {
   value: string
   onSave: (name: string) => void
   className?: string
+  /** What the hover label says, in place of the whole name. */
+  hoverLabel?: string
 }
 
-export function EditableName({ value, onSave, className }: EditableNameProps) {
+export function EditableName({ value, onSave, className, hoverLabel = value }: EditableNameProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -21,7 +24,7 @@ export function EditableName({ value, onSave, className }: EditableNameProps) {
   }
 
   if (!editing) {
-    return <span className={className} onDoubleClick={() => setEditing(true)} title={value}>{value}</span>
+    return <span className={className} onDoubleClick={() => setEditing(true)} {...tooltip(hoverLabel)}>{value}</span>
   }
 
   return (

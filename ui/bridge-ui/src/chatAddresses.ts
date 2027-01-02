@@ -29,6 +29,11 @@ export function chatProjectAddress(chatRoute: string, projectId: string | null):
   return `${chatRoute}?${params}`
 }
 
+/** The page of the team a chat leads. */
+export function chatTeamAddress(chatRoute: string, leadSessionId: string): string | null {
+  return chatRoute ? `${chatRoute}?${new URLSearchParams({ view: 'team', lead: leadSessionId })}` : null
+}
+
 /** The chat's work graph. */
 export function chatWorkGraphAddress(chatRoute: string): string | null {
   return chatRoute ? `${chatRoute}?view=work-graph` : null

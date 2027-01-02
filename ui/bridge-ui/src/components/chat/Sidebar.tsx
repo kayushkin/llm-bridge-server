@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VList, type VListHandle } from 'virtua'
 import {
   useSessionList,
@@ -10,6 +10,7 @@ import {
   useConnState,
   useSubagentSessions,
   useLoadedSessionsById,
+  useSessionsById,
   isRunningState,
   ARCHIVE_FOLDER,
   SEARCH_ONLY_FILTERS,
@@ -22,7 +23,7 @@ import { useBridgeConfig } from '../../context'
 import { useBridgeHarnesses } from '../../useBridgeHarnesses'
 import { useBridgeInstances } from '../../useBridgeInstances'
 import { useBridgeMachines } from '../../useBridgeMachines'
-import { chatProjectAddress, chatWorkGraphAddress } from '../../chatAddresses'
+import { chatProjectAddress, chatSessionAddress, chatTeamAddress, chatWorkGraphAddress } from '../../chatAddresses'
 import { AddressedButton } from '../AddressedButton'
 import { EditableName } from './EditableName'
 import { useSessionAddress } from './useSessionAddress'
@@ -38,6 +39,7 @@ import {
   subagentCaret,
   subagentCaretLabel,
   subagentListing,
+  subagentsShownUnder,
   type SubagentListing,
 } from './sidebarSubagents'
 import { showSessionInSidebar, sidebarSessionGroups } from './sidebarSessions'
@@ -49,6 +51,7 @@ import {
   loadGroupByServer,
   loadHideArchived,
   loadHideSubagents,
+  loadOpenTeams,
   loadServerTab,
   saveCollapsedFolders,
   saveProjectGroupsToggledByHand,
@@ -56,6 +59,7 @@ import {
   saveGroupByServer,
   saveHideArchived,
   saveHideSubagents,
+  saveOpenTeams,
   saveServerTab,
   THIS_SERVER_TAB_KEY,
 } from './sidebarPersistence'
@@ -64,6 +68,7 @@ import { useAwaitingReply } from '../../useAwaitingReply'
 import { useShownOnceKnown } from '../../useShownOnceKnown'
 import { useConnectionWaitIsWorthReporting } from './useConnectionWaitIsWorthReporting'
 import {
+  FINISHED_GROUP_KEY,
   NOT_FILED_GROUP_KEY,
   groupSessionsByProject,
   projectGroupIsFolded,
@@ -75,6 +80,18 @@ import {
   type SessionFilingProposal,
 } from '../../projects'
 import { SessionFilingGuessLine, SessionFilingProposalLine } from './SessionFilingProposal'
+import { SessionTeamCard, SessionTeamQuestionLine, SessionTeamUndoLine, TeamMemberPlaceholderRow } from './SessionTeamCard'
+import { useSessionTeams } from '../../useSessionTeams'
+import {
+  NO_TEAM_CARDS,
+  TEAM_DECIDED_IN_SIDEBAR,
+  finishedChatsToFold,
+  questionBySession,
+  teamAnswerSentence,
+  teamCards,
+  type SessionTeamAnswer,
+  type TeamMemberView,
+} from '../../sessionTeams'
 import { SearchFilterFields, SearchHitLine, SearchNotes, searchHitHasLine } from './SidebarSearch'
 import { SessionQuestionMarker } from './QuestionMarkers'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
@@ -89,6 +106,7 @@ import { useSessionsWithOpenOperatorQuestion } from './sessionsWithOpenQuestion'
 import NewSessionMenu from './NewSessionMenu'
 import { NEW_SESSION_MENU_TOGGLE_ATTRIBUTE, type NewSessionMenuScope } from '../../newSessionMenu'
 import type { NewSessionTarget } from './useNewSessionTarget'
+import { useLiveTeamSessions } from './useLiveTeamSessions'
 import { useSelectSession } from './useSelectSession'
 import SignalsInbox from './SignalsInbox'
 import { useConnectedServers } from './ConnectedServers'
@@ -199,6 +217,10 @@ interface SidebarProps {
   onOpenProjects: (projectId: string | null) => void
   /** Whether the projects view is on screen, so its row reads as selected. */
   projectsOpen: boolean
+  /** Show the page of the team a chat leads in place of the thread. */
+  onOpenTeam: (leadSessionId: string) => void
+  /** The lead whose team page is on screen, or null. */
+  openTeamLeadId: string | null
   /** Show a multichat conversation in place of the thread (a Waiting on you row). */
   onOpenConversation: (roomID: string) => void
   /** The conversation on screen, or null, so its row reads as selected. */
@@ -220,6 +242,8 @@ export default function Sidebar({
   workGraphOpen,
   onOpenProjects,
   projectsOpen,
+  onOpenTeam,
+  openTeamLeadId,
   onOpenConversation,
   openConversationRoomID,
   onOpenConnectedServerSession,
@@ -412,9 +436,67 @@ export default function Sidebar({
   // then.
   const leaveOutArchived = hideArchived && !searchActive
   const sessionDrawnOnlyAsPinnedRow = searchActive ? null : homeSession.sessionId
-  const groups = useMemo(
+  const listedGroups = useMemo(
     () => sidebarSessionGroups(allGroups, { hideArchived: leaveOutArchived, hideSubagents }, sessionDrawnOnlyAsPinnedRow),
     [leaveOutArchived, hideSubagents, sessionDrawnOnlyAsPinnedRow, allGroups],
+  )
+  // Every loaded session, filtered out of the list or not: a session another
+  // session started is placed by the session that started it, which a chip may
+  // have taken out of `groups`.
+  const loadedSessionsById = useLoadedSessionsById()
+
+  // The teams (`sessionTeams.ts`): a chat that runs others is drawn as one card that
+  // holds them, in the place of its own row, and a chat whose work is done moves to one
+  // folded group at the list's foot. Neither while a search runs: its results are one
+  // flat list, best first, and a match must not sit inside a closed card.
+  const sessionTeams = useSessionTeams()
+  const decideTeam = sessionTeams.decide
+  const liveOf = useLiveTeamSessions()
+  const cards = useMemo(() => {
+    if (searchActive || sessionTeams.teams.length === 0) return NO_TEAM_CARDS
+    const listed = new Set(listedGroups.flatMap((g) => g.sessions.map((s) => s.sessionId)))
+    return teamCards(sessionTeams.teams, listed, liveOf, { hideArchived, hideSubagents })
+  }, [searchActive, sessionTeams.teams, listedGroups, liveOf, hideArchived, hideSubagents])
+  const finishedChats = useMemo(
+    () =>
+      searchActive || mergedListOn
+        ? []
+        : finishedChatsToFold(listedGroups.flatMap((g) => g.sessions), sessionTeams.finishedSessionIds, cards, activeId, liveOf),
+    [searchActive, mergedListOn, listedGroups, sessionTeams.finishedSessionIds, cards, activeId, liveOf],
+  )
+  // The list without them: each session is one row, so what a card or that group holds
+  // is nowhere else.
+  const groups = useMemo(() => {
+    if (cards.heldSessionIds.size === 0 && finishedChats.length === 0) return listedGroups
+    const finishedIds = new Set(finishedChats.map((s) => s.sessionId))
+    return listedGroups.flatMap((g) => {
+      const sessions = g.sessions.filter((s) => !cards.heldSessionIds.has(s.sessionId) && !finishedIds.has(s.sessionId))
+      // A folder with none left is not drawn, unless it was listed empty to begin with.
+      return sessions.length > 0 || g.sessions.length === 0 ? [{ ...g, sessions }] : []
+    })
+  }, [listedGroups, cards, finishedChats])
+  const questionOfSession = useMemo(() => questionBySession(sessionTeams.questions), [sessionTeams.questions])
+  const teamMemberIds = useMemo(() => [...cards.heldSessionIds], [cards])
+  // A member's row is drawn whether or not the loaded page of the list holds it.
+  const sessionRowOf = useSessionsById(teamMemberIds)
+  const [openTeams, setOpenTeams] = useState<ReadonlySet<string>>(loadOpenTeams)
+  useEffect(() => {
+    saveOpenTeams(openTeams)
+  }, [openTeams])
+  const toggleTeam = useCallback((leadSessionId: string) => setOpenTeams((open) => withToggled(open, leadSessionId)), [])
+  // Which open teams list their finished members too. In memory, as it is a look and
+  // not an arrangement.
+  const [teamsShowingFinished, setTeamsShowingFinished] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleTeamFinished = useCallback((leadSessionId: string) => setTeamsShowingFinished((shown) => withToggled(shown, leadSessionId)), [])
+  const [teamDecisionError, setTeamDecisionError] = useState<string | null>(null)
+  const decideTeamFromMenu = useCallback(
+    (answer: SessionTeamAnswer, chatName: string, leadName: string) => {
+      setTeamDecisionError(null)
+      decideTeam(answer, TEAM_DECIDED_IN_SIDEBAR, teamAnswerSentence(answer, chatName, leadName)).catch((error: unknown) =>
+        setTeamDecisionError(error instanceof Error ? error.message : String(error)),
+      )
+    },
+    [decideTeam],
   )
 
   // Grouping by project. The toggle and each project group's collapse are read back
@@ -423,10 +505,6 @@ export default function Sidebar({
   // `GET /links?entity_type=session`), which the header's filing control refreshes,
   // so a filed session moves groups as soon as project-store has it.
   const projectStore = useProjectStore()
-  // Every loaded session, filtered out of the list or not: a session another
-  // session started is placed by the session that started it, which a chip may
-  // have taken out of `groups`.
-  const loadedSessionsById = useLoadedSessionsById()
   const [groupByProject, setGroupByProjectState] = useState(loadGroupByProject)
   const toggleGroupByProject = useCallback(() => {
     const next = !groupByProject
@@ -434,17 +512,18 @@ export default function Sidebar({
     setGroupByProjectState(next)
   }, [groupByProject])
   // The list is drawn once what decides its shape has answered: a tab per server above it,
-  // the people waiting on a reply, and the project each chat is grouped under. Drawn
-  // before, it came as folders, moved down for the tabs, and was then rebuilt as projects.
-  // The browser keeps the servers and the projects from the last page load, so on any but
-  // the first this is a matter of reading them back.
+  // the people waiting on a reply, the project each chat is grouped under, and the teams.
+  // Drawn before, it came as folders, moved down for the tabs, and was then rebuilt as
+  // projects. The browser keeps the servers, the projects and the teams from the last page
+  // load, so on any but the first this is a matter of reading them back.
   //
   // Before the list's first page there are only the few chats the live stream spoke of,
   // and the page would push those about. That wait has no limit, since there is no list to
   // draw without it, and the limit on the others counts from its end.
   const { loading: awaitingReplyLoading } = useAwaitingReply()
   const shapeKnown = useShownOnceKnown(
-    serversKnown && !awaitingReplyLoading && (!groupByProject || !projectStore.enabled || projectStore.loaded),
+    serversKnown && !awaitingReplyLoading && (!groupByProject || !projectStore.enabled || projectStore.loaded)
+      && (!sessionTeams.enabled || sessionTeams.loaded),
     firstPageSettled ? 'the list' : null,
   )
   const listShapeKnown = firstPageSettled && shapeKnown
@@ -754,8 +833,8 @@ export default function Sidebar({
   const filterBadgeCount = activeFilterCount + (hideArchived ? 1 : 0) + (hideSubagents ? 1 : 0)
   // Count only the rows the sidebar shows.
   const visibleSessionCount = useMemo(
-    () => groups.reduce((n, g) => n + g.sessions.length, 0),
-    [groups],
+    () => groups.reduce((n, g) => n + g.sessions.length, 0) + finishedChats.length,
+    [groups, finishedChats],
   )
   // Apply the same rules to the merged list and each server's tab count.
   const connectedSessionsShown = useCallback(
@@ -836,10 +915,15 @@ export default function Sidebar({
   // "hide archived" or "hide sub-agents" is on (`sidebarSubagents.ts`).
   // The pinned row's session is asked about too: its children are drawn under it.
   const sessionIdsOnScreen = useMemo(() => {
-    const listed = groups.flatMap((g) => g.sessions.map((s) => s.sessionId))
-    return sessionDrawnOnlyAsPinnedRow === null ? listed : [...listed, sessionDrawnOnlyAsPinnedRow]
-  }, [groups, sessionDrawnOnlyAsPinnedRow])
-  const subagentsOf = useSubagentSessions(sessionIdsOnScreen)
+    const listed = [...groups.flatMap((g) => g.sessions), ...finishedChats].map((s) => s.sessionId)
+    return [...listed, ...teamMemberIds, ...(sessionDrawnOnlyAsPinnedRow === null ? [] : [sessionDrawnOnlyAsPinnedRow])]
+  }, [groups, finishedChats, teamMemberIds, sessionDrawnOnlyAsPinnedRow])
+  // And what the sub-agents on screen started in turn: each level is known once the one
+  // above it has answered, so the ids to ask about grow by a level at a time.
+  const [subagentIdsOnScreen, setSubagentIdsOnScreen] = useState<readonly string[]>([])
+  const subagentsOf = useSubagentSessions(
+    useMemo(() => [...sessionIdsOnScreen, ...subagentIdsOnScreen], [sessionIdsOnScreen, subagentIdsOnScreen]),
+  )
 
   // Which parents are showing their children. In memory, not persisted: unlike a
   // collapsed folder — which is how the user has arranged their workspace — this is
@@ -856,6 +940,20 @@ export default function Sidebar({
       return next
     })
   }, [])
+  useEffect(() => {
+    const shown = subagentsShownUnder(sessionIdsOnScreen, expandedSubagentParents, subagentsOf)
+    setSubagentIdsOnScreen((known) => (known.join() === shown.join() ? known : shown))
+  }, [sessionIdsOnScreen, expandedSubagentParents, subagentsOf])
+  // What is drawn under a session's caret: the sessions it started, but for those a
+  // team's card holds, which have a row there.
+  const listingUnder = useCallback(
+    (sessionId: string): SubagentListing =>
+      subagentListing(
+        subagentsOf(sessionId).filter((child) => !cards.heldSessionIds.has(child.sessionId)),
+        { hideArchived, hideSubagents },
+      ),
+    [subagentsOf, cards, hideArchived, hideSubagents],
+  )
   // Which open parents also show the sub-agents put away behind their "N archived"
   // line. In memory for the same reason.
   const [parentsShowingArchivedSubagents, setParentsShowingArchivedSubagents] = useState<ReadonlySet<string>>(
@@ -880,22 +978,26 @@ export default function Sidebar({
   // those is the inbox's job. An archived session never counts, so the Archive
   // folder's header carries no `?`: archiving a session is how the operator says
   // they will not go on with it.
+  //
+  // A lead counts when any member of its team waits: the card is the row there is.
   const waitingSessionsByGroup = useMemo(() => {
+    const waits = (session: SessionSummary): boolean =>
+      waitingOnOperator(session) || !!cards.byLead.get(session.sessionId)?.views.some((view) => view.standing === 'waiting')
     const byGroup = new Map<string, SessionSummary[]>()
     if (projectGroups) {
       for (const pg of projectGroups) {
         byGroup.set(
           `p:${pg.key}`,
-          pg.sessions.filter((s) => !isArchivedFolder(s.folderName) && waitingOnOperator(s)),
+          pg.sessions.filter((s) => !isArchivedFolder(s.folderName) && waits(s)),
         )
       }
       return byGroup
     }
     for (const g of groups) {
-      byGroup.set(`f:${g.folder}`, isArchivedFolder(g.folder) ? [] : g.sessions.filter(waitingOnOperator))
+      byGroup.set(`f:${g.folder}`, isArchivedFolder(g.folder) ? [] : g.sessions.filter(waits))
     }
     return byGroup
-  }, [projectGroups, groups, waitingOnOperator])
+  }, [projectGroups, groups, cards, waitingOnOperator])
   // A group with nothing left waiting loses its filter, rather than keep it and
   // leave rows out by itself the next time a question arrives there.
   useEffect(() => {
@@ -904,8 +1006,68 @@ export default function Sidebar({
     )
   }, [waitingSessionsByGroup])
 
-  // The sessions a session spawned, drawn under its row: a row of the list, or the
-  // pinned row.
+  /** What every row of this list is given, wherever it stands: in the list, in a
+   *  team's card or under the session that started it. */
+  const sharedRowProps = useCallback(
+    (session: SessionSummary) => ({
+      session,
+      harnessInfo: harnessMap.get(session.harness),
+      basePath,
+      displayState: session.state,
+      hasOpenOperatorQuestion: sessionsWithOpenOperatorQuestion.has(session.sessionId),
+      active: !workGraphOpen && !projectsOpen && !openTeamLeadId && !openConnectedServerSession && session.sessionId === activeId,
+      // Only the row whose panel is open, and the one that just closed, see this prop
+      // change: every other row's props are identical and `SessionRow`'s `memo` bails
+      // out. Rebuilding the rows is cheap; re-rendering hundreds of them would not be.
+      questionOpen: session.sessionId === openQuestionSessionId,
+      onSelect: select,
+      onPrefetch: prefetch,
+      onArchive: archive,
+      onUnarchive: unarchive,
+      onRename: rename,
+      onContextMenu: openSessionMenu,
+      onToggleQuestion: toggleQuestionPanel,
+      onDismissQuestion: closeQuestionPanel,
+    }),
+    [
+      activeId,
+      archive,
+      basePath,
+      closeQuestionPanel,
+      harnessMap,
+      openConnectedServerSession,
+      openQuestionSessionId,
+      openSessionMenu,
+      openTeamLeadId,
+      prefetch,
+      projectsOpen,
+      rename,
+      select,
+      sessionsWithOpenOperatorQuestion,
+      toggleQuestionPanel,
+      unarchive,
+      workGraphOpen,
+    ],
+  )
+  /** What a row's caret is given: how many sessions open under it, and whether they do. */
+  const caretProps = useCallback(
+    (sessionId: string, listing: SubagentListing) => {
+      const caret = subagentCaret(listing)
+      return {
+        subagentCount: caret.count,
+        subagentsOnlyArchived: caret.onlyArchived,
+        subagentCaretLabel: caret.count > 0 ? subagentCaretLabel(listing) : '',
+        // Counted over every sub-agent, listed or not: the dot is this row's own.
+        runningSubagentCount: countRunningSessions(subagentsOf(sessionId)),
+        subagentsExpanded: expandedSubagentParents.has(sessionId),
+        onToggleSubagents: toggleSubagents,
+      }
+    },
+    [subagentsOf, expandedSubagentParents, toggleSubagents],
+  )
+
+  // The sessions a session started, drawn under its row when its caret is open, and
+  // under each of those what it started in turn.
   //
   // ⚠️ These come from `subagentsOf`, NOT from `groups`, and that is the whole
   // point rather than a shortcut. `groups` is chat-core's FILTERED set, so a
@@ -918,18 +1080,12 @@ export default function Sidebar({
   // same status dot. A child that ALSO appears in the flat list therefore appears
   // twice, which is intended — the nested one is a copy, and pulling it out of the
   // main list would mean expanding a caret changed what the list above showed.
-  //
-  // One level, not a recursion, and that is measured rather than assumed: on this
-  // host every one of the 1,325 subagent sessions is a direct child of a top-level
-  // session — 8,388 roots, 1,325 children, zero grandchildren. The store does
-  // support deeper trees (`internal/store/subagent_test.go` pins an L2), so if
-  // that histogram ever grows a third bucket this is the place that needs to
-  // learn recursion.
   const subagentRowsUnder = useCallback(
-    (parentId: string, parentName: string, listing: SubagentListing, keyPrefix: string): React.ReactNode[] => {
-      const rows: React.ReactNode[] = []
-      const pushSubagentRow = (child: SessionSummary): void => {
-        rows.push(
+    (parentId: string, parentName: string, listing: SubagentListing, keyPrefix: string, depth = 1): React.ReactNode[] => {
+      if (!expandedSubagentParents.has(parentId)) return []
+      const rowsOf = (child: SessionSummary): React.ReactNode[] => {
+        const childListing = listingUnder(child.sessionId)
+        return [
           <SessionRow
             // Prefixed with the parent, because the same session can be BOTH a row
             // in the flat list and a row under its parent — and these go into ONE
@@ -944,42 +1100,20 @@ export default function Sidebar({
             // the wrong row. Scoped because it is right, not because a test caught
             // it; do not read the green spec as proof this line is load-bearing.
             key={`${keyPrefix}sub:${parentId}:${child.sessionId}`}
-            session={child}
-            harnessInfo={harnessMap.get(child.harness)}
-            basePath={basePath}
-            // The child's own state. `useSubagents` already hands back the
+            // The child's own state. `useSubagentSessions` already hands back the
             // store's copy of a child where the store holds one, so this is the
             // row the list stream keeps current, not the point-in-time fetch.
-            displayState={child.state}
-            hasOpenOperatorQuestion={sessionsWithOpenOperatorQuestion.has(child.sessionId)}
-            active={!workGraphOpen && !projectsOpen && !openConnectedServerSession && child.sessionId === activeId}
-            // A child's own children are not drawn — see the note above on depth.
-            subagentCount={0}
-            subagentsOnlyArchived={false}
-            subagentCaretLabel=""
-            runningSubagentCount={0}
-            subagentsExpanded={false}
-            onToggleSubagents={toggleSubagents}
-            nested
-            questionOpen={child.sessionId === openQuestionSessionId}
-            onSelect={select}
-            onPrefetch={prefetch}
-            onArchive={archive}
-            onUnarchive={unarchive}
-            onRename={rename}
-            onContextMenu={openSessionMenu}
-            onToggleQuestion={toggleQuestionPanel}
-            onDismissQuestion={closeQuestionPanel}
+            {...sharedRowProps(child)}
+            {...caretProps(child.sessionId, childListing)}
+            depth={depth}
           />,
-        )
+          ...subagentRowsUnder(child.sessionId, child.displayName || child.sessionId, childListing, keyPrefix, depth + 1),
+        ]
       }
       // A parent whose every sub-agent is archived lists them straight under its
       // caret, which says they are archived ones.
-      if (subagentCaret(listing).onlyArchived) {
-        for (const child of listing.archived) pushSubagentRow(child)
-        return rows
-      }
-      for (const child of listing.listed) pushSubagentRow(child)
+      if (subagentCaret(listing).onlyArchived) return listing.archived.flatMap(rowsOf)
+      const rows = listing.listed.flatMap(rowsOf)
       // The sub-agents put away: one line saying how many, which opens them in place.
       if (!showsArchivedSubagentsLine(listing)) return rows
       const archivedShown = parentsShowingArchivedSubagents.has(parentId)
@@ -989,6 +1123,7 @@ export default function Sidebar({
           key={`${keyPrefix}sub-archived:${parentId}`}
           type="button"
           className={styles.subagentArchivedLine}
+          style={subagentDepthStyle(depth)}
           aria-expanded={archivedShown}
           aria-label={`${archivedShown ? 'Hide' : 'Show'} the ${archivedCount} archived ${archivedCount === 1 ? 'sub-agent' : 'sub-agents'} of ${parentName}`}
           onClick={() => toggleArchivedSubagents(parentId)}
@@ -997,30 +1132,10 @@ export default function Sidebar({
           {archivedCount} archived
         </button>,
       )
-      if (archivedShown) for (const child of listing.archived) pushSubagentRow(child)
+      if (archivedShown) rows.push(...listing.archived.flatMap(rowsOf))
       return rows
     },
-    [
-      activeId,
-      archive,
-      basePath,
-      closeQuestionPanel,
-      harnessMap,
-      openConnectedServerSession,
-      openQuestionSessionId,
-      openSessionMenu,
-      parentsShowingArchivedSubagents,
-      prefetch,
-      projectsOpen,
-      rename,
-      select,
-      sessionsWithOpenOperatorQuestion,
-      toggleArchivedSubagents,
-      toggleQuestionPanel,
-      toggleSubagents,
-      unarchive,
-      workGraphOpen,
-    ],
+    [caretProps, expandedSubagentParents, listingUnder, parentsShowingArchivedSubagents, sharedRowProps, toggleArchivedSubagents],
   )
 
   // What the pinned row's session spawned. The list has no row to hang these on, so
@@ -1028,7 +1143,7 @@ export default function Sidebar({
   const pinnedRowSubagents =
     sessionDrawnOnlyAsPinnedRow === null
       ? null
-      : subagentListing(subagentsOf(sessionDrawnOnlyAsPinnedRow), { hideArchived, hideSubagents })
+      : listingUnder(sessionDrawnOnlyAsPinnedRow)
 
   // Rows: folder headers (collapsible) + session rows. All filtering (incl. the
   // machine axis) is chat-core's now — `groups` already reflect it. Flattened into
@@ -1061,46 +1176,22 @@ export default function Sidebar({
     // A session's row, and under it the sessions it spawned when its caret is open.
     // `keyPrefix` scopes the keys: grouped by project, one session can sit under two
     // projects, and every row goes into ONE flat array of siblings.
-    const pushSessionRows = (s: SessionSummary, keyPrefix: string, projectGroupKey: string | null = null): void => {
-      const subagents = subagentsOf(s.sessionId)
-      const listing = subagentListing(subagents, { hideArchived, hideSubagents })
-      const caret = subagentCaret(listing)
+    const sessionRows = (s: SessionSummary, keyPrefix: string, projectGroupKey: string | null): React.ReactNode[] => {
+      const rows: React.ReactNode[] = []
+      const listing = listingUnder(s.sessionId)
+      const name = s.displayName || s.sessionId
       const hit = hitBySessionId?.get(s.sessionId)
       const hitProjectName = projectNameBySession.get(s.sessionId)
-      out.push(
+      rows.push(
         <SessionRow
           key={`${keyPrefix}${s.sessionId}`}
-          session={s}
+          {...sharedRowProps(s)}
+          {...caretProps(s.sessionId, listing)}
           searchHitBelow={hit !== undefined && searchHitHasLine(hit, hitProjectName)}
-          harnessInfo={harnessMap.get(s.harness)}
-          basePath={basePath}
           starter={starters ? starters.get(s.principalId) ?? sessionStarterOf({ principalId: s.principalId, displayName: '' }) : undefined}
-          displayState={s.state}
-          hasOpenOperatorQuestion={sessionsWithOpenOperatorQuestion.has(s.sessionId)}
-          active={!workGraphOpen && !projectsOpen && !openConnectedServerSession && s.sessionId === activeId}
-          subagentCount={caret.count}
-          subagentsOnlyArchived={caret.onlyArchived}
-          subagentCaretLabel={caret.count > 0 ? subagentCaretLabel(listing) : ''}
-          // Counted over every sub-agent, listed or not: the dot is this row's own.
-          runningSubagentCount={countRunningSessions(subagents)}
-          subagentsExpanded={expandedSubagentParents.has(s.sessionId)}
-          onToggleSubagents={toggleSubagents}
-          // Only the row whose panel is open, and the one that just closed, see this
-          // prop change — every other row's props are identical and `SessionRow`'s
-          // `memo` bails out. Rebuilding this array is cheap; re-rendering hundreds of
-          // rows would not be.
-          questionOpen={s.sessionId === openQuestionSessionId}
-          onSelect={select}
-          onPrefetch={prefetch}
-          onArchive={archive}
-          onUnarchive={unarchive}
-          onRename={rename}
-          onContextMenu={openSessionMenu}
-          onToggleQuestion={toggleQuestionPanel}
-          onDismissQuestion={closeQuestionPanel}
         />,
       )
-      if (hit) out.push(<SearchHitLine key={`${keyPrefix}${s.sessionId}:hit`} hit={hit} projectName={hitProjectName} />)
+      if (hit) rows.push(<SearchHitLine key={`${keyPrefix}${s.sessionId}:hit`} hit={hit} projectName={hitProjectName} />)
       // What the filer left open about this chat, as a line of its own under the row: a
       // row is one grid line of four columns, and buttons do not nest.
       const asksAboutFiling = projectGroupKey !== null && s.folderName !== ARCHIVE_FOLDER
@@ -1108,30 +1199,125 @@ export default function Sidebar({
         asksAboutFiling && projectGroupKey === NOT_FILED_GROUP_KEY ? filingProposalBySession.get(s.sessionId) : undefined
       const filingGuess = asksAboutFiling ? filingGuessBySession.get(s.sessionId) : undefined
       if (filingGuess && filingGuess.project.id === projectGroupKey) {
-        out.push(
+        rows.push(
           <SessionFilingGuessLine
             key={`${keyPrefix}${s.sessionId}:filing-guess`}
             guess={filingGuess}
-            sessionName={s.displayName || s.sessionId}
+            sessionName={name}
             projectTreeRows={projectTreeRows}
             decide={decideSessionFiling}
           />,
         )
       }
       if (filingProposal) {
-        out.push(
+        rows.push(
           <SessionFilingProposalLine
             key={`${keyPrefix}${s.sessionId}:filing-proposal`}
             proposal={filingProposal}
-            sessionName={s.displayName || s.sessionId}
+            sessionName={name}
             projectTreeRows={projectTreeRows}
             decide={decideSessionFiling}
           />,
         )
       }
-      if (expandedSubagentParents.has(s.sessionId) && caret.count > 0) {
-        out.push(...subagentRowsUnder(s.sessionId, s.displayName || s.sessionId, listing, keyPrefix))
+      const teamQuestion = searchActive || s.folderName === ARCHIVE_FOLDER ? undefined : questionOfSession.get(s.sessionId)
+      if (teamQuestion) {
+        rows.push(
+          <SessionTeamQuestionLine
+            key={`${keyPrefix}${s.sessionId}:team-question`}
+            question={teamQuestion}
+            chatName={name}
+            decide={decideTeam}
+          />,
+        )
       }
+      rows.push(...subagentRowsUnder(s.sessionId, name, listing, keyPrefix))
+      return rows
+    }
+    // A member of a team, inside its lead's card: its own row, and its helpers under it.
+    const teamMemberRows = (view: TeamMemberView, keyPrefix: string): React.ReactNode => {
+      const { member, name } = view
+      const session = sessionRowOf(member.session_id)
+      if (!session) {
+        return (
+          <TeamMemberPlaceholderRow
+            key={member.session_id}
+            member={member}
+            name={name}
+            address={chatSessionAddress(routes.chat, member.session_id)}
+            onSelect={select}
+          />
+        )
+      }
+      const listing = listingUnder(member.session_id)
+      return (
+        <Fragment key={member.session_id}>
+          <SessionRow
+            {...sharedRowProps(session)}
+            {...caretProps(member.session_id, listing)}
+            memberName={name}
+            hoverLabel={member.doing_now ? `${name}: ${member.doing_now}` : name}
+          />
+          {subagentRowsUnder(member.session_id, name, listing, keyPrefix)}
+        </Fragment>
+      )
+    }
+    // A session's place in the list: its row, or its team's card.
+    const pushSessionRows = (s: SessionSummary, keyPrefix: string, projectGroupKey: string | null = null): void => {
+      const rows = sessionRows(s, keyPrefix, projectGroupKey)
+      const card = cards.byLead.get(s.sessionId)
+      if (!card) {
+        out.push(...rows)
+        return
+      }
+      out.push(
+        <SessionTeamCard
+          key={`${keyPrefix}team:${s.sessionId}`}
+          card={card}
+          open={openTeams.has(s.sessionId)}
+          finishedShown={teamsShowingFinished.has(s.sessionId)}
+          openSessionId={activeId}
+          pageAddress={chatTeamAddress(routes.chat, s.sessionId)}
+          pageOpen={openTeamLeadId === s.sessionId}
+          leadRows={rows}
+          memberRows={(view) => teamMemberRows(view, `${keyPrefix}team:${s.sessionId}:`)}
+          onToggle={() => toggleTeam(s.sessionId)}
+          onToggleFinished={() => toggleTeamFinished(s.sessionId)}
+          onOpenPage={() => onOpenTeam(s.sessionId)}
+        />,
+      )
+    }
+    // The chats whose work is done, folded at the list's foot until a person opens them.
+    const pushFinishedChats = (): void => {
+      if (finishedChats.length === 0) return
+      const collapsed = projectGroupIsFolded(FINISHED_GROUP_KEY, projectGroupsToggledByHand)
+      const count = finishedChats.length
+      out.push(
+        <SidebarGroupHeader
+          key={`p:${FINISHED_GROUP_KEY}`}
+          label="Finished"
+          icon="✓"
+          hoverLabel="Chats whose work is done and that nobody has written in since. Writing in one brings it back to its place."
+          collapsed={collapsed}
+          sessionCount={count}
+          waitingCount={0}
+          onlyWaiting={false}
+          onToggleCollapsed={() => toggleProjectGroupCollapsed(FINISHED_GROUP_KEY)}
+          onQuestionMarkerClick={() => {}}
+        >
+          <button
+            type="button"
+            className={`bc-finished-put-away ${styles.finishedPutAway}`}
+            {...{ [GROUP_HEADER_OWN_CONTROL_ATTRIBUTE]: '' }}
+            {...tooltip(`Put ${count === 1 ? 'it' : `all ${count}`} in Archive. Nothing is deleted`)}
+            aria-label={`Put the ${count} finished ${count === 1 ? 'chat' : 'chats'} in Archive`}
+            onClick={() => finishedChats.forEach((s) => archive(s.sessionId))}
+          >
+            put away
+          </button>
+        </SidebarGroupHeader>,
+      )
+      if (!collapsed) for (const s of finishedChats) pushSessionRows(s, `p:${FINISHED_GROUP_KEY}:`)
     }
 
     // The one list of every server: a heading per local day (none over the results of
@@ -1216,6 +1402,7 @@ export default function Sidebar({
         }
         if (onlyWaiting) pushHiddenSessionsNote(`pn:${pg.key}`, groupKey, pg.sessions.length, waitingSessions.length)
       }
+      pushFinishedChats()
       return out
     }
 
@@ -1248,48 +1435,34 @@ export default function Sidebar({
       for (const s of onlyWaiting ? waitingSessions : sessions) pushSessionRows(s, '')
       if (onlyWaiting) pushHiddenSessionsNote(`hn:${folder}`, groupKey, sessions.length, waitingSessions.length)
     }
+    pushFinishedChats()
     return out
   }, [
+    // ⚠️ All of these, or a row is stale in a way nothing reports. What a row itself is
+    // given is behind `sharedRowProps`, `caretProps` and `listingUnder`, whose identity
+    // changes with any of it: a fetch that lands, a question raised, a caret opened.
+    sharedRowProps,
+    caretProps,
+    listingUnder,
+    subagentRowsUnder,
     groups,
     searchActive,
     activeId,
-    machineDisplay,
-    harnessMap,
-    basePath,
     starters,
     collapsedFolders,
     select,
-    prefetch,
     archive,
-    unarchive,
-    rename,
     waitingSessionsByGroup,
     groupsShowingOnlyWaiting,
     setGroupShowsOnlyWaiting,
-    sessionsWithOpenOperatorQuestion,
     openFolderMenu,
-    openSessionMenu,
-    openQuestionSessionId,
-    toggleQuestionPanel,
-    closeQuestionPanel,
     toggleFolderCollapsed,
     expandFolder,
     expandProjectGroup,
-    // ⚠️ All of these, or the tree is stale in a way nothing reports. `subagentsOf`'s
-    // identity changes when a fetch lands or the store gains a child, and that is the
-    // only signal that a caret should now exist; omitting it leaves rows that spawned
-    // something looking like rows that did not, forever.
-    subagentsOf,
-    expandedSubagentParents,
-    toggleSubagents,
-    hideArchived,
-    hideSubagents,
-    subagentRowsUnder,
     projectGroups,
     mergedEntries,
     openConnectedServerSession,
     onOpenConnectedServerSession,
-    projectsOpen,
     projectGroupsToggledByHand,
     toggleProjectGroupCollapsed,
     onOpenProjects,
@@ -1300,18 +1473,28 @@ export default function Sidebar({
     decideSessionFiling,
     hitBySessionId,
     projectNameBySession,
+    cards,
+    finishedChats,
+    sessionRowOf,
+    openTeams,
+    toggleTeam,
+    teamsShowingFinished,
+    toggleTeamFinished,
+    openTeamLeadId,
+    onOpenTeam,
+    questionOfSession,
+    decideTeam,
   ])
 
-  // The session the open menu points at, resolved from the loaded window so the menu
-  // can tick the folder it is already in and offer "Mark done" or its undo. Null while
-  // no session menu is open, or if the row left the window under the open menu.
-  const ctxSession = useMemo(() => {
-    if (ctxMenu?.type !== 'session') return null
-    for (const g of groups) {
-      for (const s of g.sessions) if (s.sessionId === ctxMenu.sessionId) return s
-    }
-    return null
-  }, [ctxMenu, groups])
+  // The session the open menu points at, so the menu can tick the folder it is already in
+  // and offer "Mark done" or its undo. Undefined while no session menu is open.
+  const ctxSession = ctxMenu?.type === 'session' ? sessionRowOf(ctxMenu.sessionId) : undefined
+  // Its team, and whether a model called its work done, for the two corrections there are.
+  const ctxMembership = ctxMenu?.type === 'session' ? sessionTeams.index.byMember.get(ctxMenu.sessionId) : undefined
+  const ctxJudgedFinished =
+    ctxMenu?.type === 'session' &&
+    (sessionTeams.finishedSessionIds.includes(ctxMenu.sessionId) || ctxMembership?.member.finished_because === 'judged')
+  const ctxName = ctxSession?.displayName || ctxMembership?.member.name || (ctxMenu?.type === 'session' ? ctxMenu.sessionId : '')
 
   // What the bare "+ New" button will actually launch: the instance `newTarget` resolved,
   // and the harness and machine that instance belongs to. Read off the SAME
@@ -1455,8 +1638,7 @@ export default function Sidebar({
             <span aria-hidden>{expandedSubagentParents.has(sessionDrawnOnlyAsPinnedRow) ? '▾' : '▸'}</span>
             {subagentCaretLabel(pinnedRowSubagents)}
           </button>
-          {expandedSubagentParents.has(sessionDrawnOnlyAsPinnedRow)
-            && subagentRowsUnder(sessionDrawnOnlyAsPinnedRow, 'the orchestrator', pinnedRowSubagents, 'pinned:')}
+          {subagentRowsUnder(sessionDrawnOnlyAsPinnedRow, 'the orchestrator', pinnedRowSubagents, 'pinned:')}
         </div>
       )}
 
@@ -1734,10 +1916,13 @@ export default function Sidebar({
           indistinguishable from a race — which is precisely how the archive button
           spent its whole life 404ing in silence. Both hooks report the last refusal
           here. */}
-      {(folderError || actionError) && (
+      {(folderError || actionError || teamDecisionError) && (
         <div className={styles.sidebarError} role="alert">
-          {folderError || actionError}
+          {folderError || actionError || teamDecisionError}
         </div>
+      )}
+      {sessionTeams.undoable && (
+        <SessionTeamUndoLine undoable={sessionTeams.undoable} decide={decideTeam} onForget={sessionTeams.forgetUndo} />
       )}
 
       {/* The context menu lives OUTSIDE the VList: it is positioned in viewport
@@ -1766,6 +1951,31 @@ export default function Sidebar({
               >
                 {ctxSession?.folderName === ARCHIVE_FOLDER ? '↺ Unmark / unarchive' : '✓ Mark done'}
               </button>
+              {ctxJudgedFinished && (
+                <button
+                  className="bc-ctx-menu-item"
+                  onClick={() => {
+                    const sessionId = ctxMenu.sessionId
+                    closeMenu()
+                    decideTeamFromMenu({ answer: 'not_finished', sessionId }, ctxName, '')
+                  }}
+                >
+                  ↺ Not finished
+                </button>
+              )}
+              {ctxMembership && (
+                <button
+                  className="bc-ctx-menu-item"
+                  onClick={() => {
+                    const sessionId = ctxMenu.sessionId
+                    const { lead } = ctxMembership.team
+                    closeMenu()
+                    decideTeamFromMenu({ answer: 'not_part_of', sessionId, leadSessionId: lead.session_id }, ctxName, lead.name)
+                  }}
+                >
+                  ⇤ Not part of “{ctxMembership.team.lead.name}”
+                </button>
+              )}
               <div className="bc-ctx-menu-divider" />
               <div className="bc-ctx-menu-label">Move to folder</div>
               {/* Only offered when there is a folder to leave. Un-filing an archived
@@ -1962,11 +2172,26 @@ interface SessionRowProps {
   /** Whether this row's subagents are showing. */
   subagentsExpanded: boolean
   onToggleSubagents: (sessionId: string) => void
-  /** True for a row drawn UNDER its parent rather than in the list proper. It is the
-   *  same session either way — this only changes the indent and the accessible name,
-   *  which has to say where the row is or a screen reader hears the session twice with
-   *  no way to tell the copies apart. */
-  nested?: boolean
+  /** How many levels a row stands UNDER another rather than in the list proper: 1 for a
+   *  sub-agent, 2 for one it started in turn. It is the same session either way — this
+   *  only changes the indent. */
+  depth?: number
+  /** Set on a row inside a team's card: what the team calls this session, which for one
+   *  an agent runs is its work and not the command that started it. */
+  memberName?: string
+  /** The name's hover label, when the row has more to say than the name. */
+  hoverLabel?: string
+}
+
+/** The indent of a row, or a line, further down than the first level. */
+function subagentDepthStyle(depth: number): React.CSSProperties | undefined {
+  return depth > 1 ? ({ '--subagent-depth': depth } as React.CSSProperties) : undefined
+}
+
+function withToggled(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(ids)
+  if (!next.delete(id)) next.add(id)
+  return next
 }
 
 const SessionRow = memo(function SessionRow({
@@ -1992,11 +2217,14 @@ const SessionRow = memo(function SessionRow({
   runningSubagentCount,
   subagentsExpanded,
   onToggleSubagents,
-  nested = false,
+  depth = 0,
+  memberName,
+  hoverLabel,
   searchHitBelow = false,
 }: SessionRowProps) {
+  const nested = depth > 0
   const isArchived = isArchivedFolder(session.folderName)
-  const name = session.displayName || session.sessionId
+  const name = memberName || session.displayName || session.sessionId
   const harnessTitle = harnessInfo?.label || session.harness
   const herald = isHeraldSession(session)
   const address = useSessionAddress()(session.sessionId)
@@ -2059,11 +2287,13 @@ const SessionRow = memo(function SessionRow({
         searchHitBelow ? 'bc-session-row-with-search-hit' : '',
         active ? 'bc-session-item-selected' : '',
         nested ? styles.subagentRow : '',
+        memberName === undefined ? '' : 'bc-session-team-member',
         running ? styles.subagentRowRunning : '',
         putAway ? styles.subagentRowArchived : '',
       ]
         .filter(Boolean)
         .join(' ')}
+      style={subagentDepthStyle(depth)}
       data-session-kind={herald ? 'herald' : undefined}
       onMouseEnter={() => onPrefetch(session.sessionId)}
       onContextMenu={(e) => onContextMenu(e, session.sessionId)}
@@ -2130,6 +2360,7 @@ const SessionRow = memo(function SessionRow({
           value={name}
           onSave={(next) => onRename(session.sessionId, next)}
           className="bc-session-label"
+          hoverLabel={hoverLabel}
         />
         {starter && (
           <span className="bc-session-starter" {...tooltip(starter.title)} aria-label={starter.title} data-principal-id={starter.principalId}>

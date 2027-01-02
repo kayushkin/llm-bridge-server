@@ -70,6 +70,9 @@ import { BridgeMachines, HistoryCharts, MachineStrip } from '../src/components/m
 import { machineStatsOverviewPoll, peerConnectionsPoll, serverDescriptionPoll } from '../src/useMachineStats.ts'
 import { SessionsToFileList } from '../src/components/chat/SessionsToFile.tsx'
 import { SessionFilingGuessLine, SessionFilingNote } from '../src/components/chat/SessionFilingProposal.tsx'
+import { SessionTeamCard } from '../src/components/chat/SessionTeamCard.tsx'
+import { memberViews } from '../src/sessionTeams.ts'
+import { sessionTeam, teamMember } from '../test/fixtures/sessionTeamsFixture.ts'
 import { ContextRing } from '../src/components/chat/SessionSettings.tsx'
 import { SessionUsage, ShortMoneyMark } from '../src/components/chat/SessionUsage.tsx'
 import { SubagentNotice } from '../src/components/chat/SubagentComposerNotice.tsx'
@@ -2792,6 +2795,34 @@ function resetCreditsChecks() {
     countOnly.includes('2 resets available; Codex did not say which') && !countOnly.includes('<button'), countOnly)
 }
 resetCreditsChecks()
+
+// A team in the sidebar: one card with a mark per member, the members only when it is
+// open, and of a closed one only who waits on the reader and the chat on screen.
+function sessionTeamCardChecks() {
+  console.log('\nsession team card')
+  const team = sessionTeam([
+    teamMember('br_works', { name: 'Builds it', role: 'pipeline', working: true }),
+    teamMember('br_waits', { name: 'Needs an answer', waits_on_a_person: true }),
+    teamMember('br_done', { name: 'Did its part', finished: true, finished_because: 'judged' }),
+  ])
+  const views = memberViews(team, () => undefined)
+  const card = (fields) => renderToStaticMarkup(
+    h(MemoryRouter, null, h(SessionTeamCard, {
+      card: { team, views }, open: false, finishedShown: false, openSessionId: null, pageAddress: '/?view=team&lead=br_lead', pageOpen: false,
+      leadRows: h('div', null, 'The lead'), memberRows: view => h('p', { key: view.member.session_id }, view.name),
+      onToggle: () => {}, onToggleFinished: () => {}, onOpenPage: () => {}, ...fields,
+    })))
+  const closed = card({})
+  check('a closed card says how the members stand, a mark each, and lists the one that waits on the reader and no other',
+    closed.includes('1 waits on you · 1 working') && closed.match(/data-standing=/g).length === 3 && closed.includes('<p>Needs an answer</p>') && !closed.includes('<p>Builds it</p>'), closed)
+  check('a closed card keeps the chat on screen in sight', card({ openSessionId: 'br_done' }).includes('<p>Did its part</p>'))
+  const open = card({ open: true })
+  check('an open card lists who is at it, and the finished ones only as a count',
+    open.includes('<p>Builds it</p>') && open.includes('1 finished') && !open.includes('<p>Did its part</p>'), open)
+  check('the finished ones open in place', card({ open: true, finishedShown: true }).includes('<p>Did its part</p>'))
+  check('the arrow is a link to the team page', open.includes('href="/?view=team&amp;lead=br_lead"'), open)
+}
+sessionTeamCardChecks()
 
 agentDispatchChecks().then(sharedPollChecks).then(bridgePrefsChecks).then(peerMessageCardChecks).then(machinesChecks).then(backgroundWorkChecks).then(
   () => {

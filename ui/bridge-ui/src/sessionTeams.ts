@@ -400,6 +400,25 @@ export function endTeamSentence(views: readonly TeamMemberView[], leadName: stri
   return `${stops} ${toPutAway === 1 ? 'the 1 open member' : `all ${toPutAway} open members`} in Archive. ${leadName} stays open, and nothing is deleted.`
 }
 
+/** Does one thing to each of several chats, one after the other, so a refusal by one
+ *  stops none of the rest and each is named. */
+export async function doToEach(
+  views: readonly TeamMemberView[],
+  act: (view: TeamMemberView) => Promise<unknown>,
+  onProgress: (tried: number) => void = () => {},
+): Promise<{ done: number; refusals: { name: string; error: string }[] }> {
+  const refusals: { name: string; error: string }[] = []
+  for (const [place, view] of views.entries()) {
+    onProgress(place)
+    try {
+      await act(view)
+    } catch (error) {
+      refusals.push({ name: view.name, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return { done: views.length - refusals.length, refusals }
+}
+
 /** "2 of 9 refused it: Chat a: 409 …", for a button that acts on several chats. */
 export function refusalsText(done: number, refusals: readonly { name: string; error: string }[]): string {
   if (refusals.length === 0) return ''

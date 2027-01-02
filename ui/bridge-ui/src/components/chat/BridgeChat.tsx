@@ -30,6 +30,7 @@ import { SplitDragHandle } from './SplitDragHandle'
 import Sidebar from './Sidebar'
 import { WorkGraphView } from './WorkGraphView'
 import { ProjectsView } from './ProjectsView'
+import { SessionTeamPage } from './SessionTeamPage'
 import { ConnectedServersProvider } from './ConnectedServers'
 import { ConnectedServerPane } from './ConnectedServerPane'
 import { OpenConnectedServerSessionContext } from './refChipServer'
@@ -81,7 +82,8 @@ import {
 
 /** `?view=` values, each a surface drawn in place of the thread: the work graph,
  *  each repo's commits colored by the session that made them, the projects
- *  (`&project=` opens one project's page), a multichat conversation
+ *  (`&project=` opens one project's page), the team a chat leads (`&lead=`
+ *  that chat), a multichat conversation
  *  (`&room=`), opened from the sidebar's Waiting on you section, and a session
  *  on a connected server (`&server=` the connection, `&server_session=` that
  *  server's own session id; none for a new one), opened from that server's
@@ -89,7 +91,7 @@ import {
  *  is not one: it is an ordinary session, its home session, opened like any
  *  other. Nor is the signals page, which has its own route (`routes.signals`)
  *  because it shows no session; `?view=signals`, its old address, is sent there. */
-const WORKSPACE_VIEWS = ['work-graph', 'projects', 'conversation', 'connected-server'] as const
+const WORKSPACE_VIEWS = ['work-graph', 'projects', 'team', 'conversation', 'connected-server'] as const
 type WorkspaceView = (typeof WORKSPACE_VIEWS)[number]
 
 function workspaceViewOf(param: string | null): WorkspaceView | null {
@@ -267,6 +269,11 @@ function BridgeChatPage() {
   const [openProjectId, setOpenProjectId] = useState<string | null>(
     () => searchParams.get('project') || null,
   )
+  // The chat whose team the team view shows, `?lead=`. Written back by the same URL
+  // effect, for the same reason.
+  const [openTeamLeadId, setOpenTeamLeadId] = useState<string | null>(
+    () => searchParams.get('lead') || null,
+  )
   // The multichat room the conversation view shows, `?room=`. Written back by the
   // same URL effect, for the same reason.
   const [openConversationRoomId, setOpenConversationRoomId] = useState<string | null>(
@@ -350,6 +357,12 @@ function BridgeChatPage() {
       else next.delete('project')
       changed = true
     }
+    const shownTeamLeadId = workspaceView === 'team' ? openTeamLeadId : null
+    if ((next.get('lead') || null) !== shownTeamLeadId) {
+      if (shownTeamLeadId) next.set('lead', shownTeamLeadId)
+      else next.delete('lead')
+      changed = true
+    }
     const shownRoomId = workspaceView === 'conversation' ? openConversationRoomId : null
     if ((next.get('room') || null) !== shownRoomId) {
       if (shownRoomId) next.set('room', shownRoomId)
@@ -378,7 +391,7 @@ function BridgeChatPage() {
     // Replace, not push: browsing sessions must not fill the back stack with one entry
     // per session looked at.
     setSearchParams(next, { replace: true })
-  }, [activeId, workspaceView, openProjectId, openConversationRoomId, openConnectedServer, workGraphFocus, searchParams, setSearchParams])
+  }, [activeId, workspaceView, openProjectId, openTeamLeadId, openConversationRoomId, openConnectedServer, workGraphFocus, searchParams, setSearchParams])
 
   const afterOpenSession = useCallback(() => {
     setWorkspaceView(null)
@@ -419,6 +432,17 @@ function BridgeChatPage() {
     if (minimal) setDrawerOpen(false)
   }, [minimal, setDrawerOpen])
 
+  /** Open the page of the team a chat leads. */
+  const openTeam = useCallback((leadSessionId: string) => {
+    setOpenTeamLeadId(leadSessionId)
+    setWorkspaceView('team')
+    if (minimal) setDrawerOpen(false)
+  }, [minimal, setDrawerOpen])
+  const selectFromWorkspace = useCallback((sessionId: string) => {
+    select(sessionId)
+    setWorkspaceView(null)
+  }, [select])
+
   // One element, rendered in one of two places: in the row on a desktop, inside the
   // drawer on a phone. Not two copies — a second mounted `Sidebar` would open a second
   // session-list subscription and hold its own filter, search and folder-collapse state,
@@ -433,6 +457,8 @@ function BridgeChatPage() {
       workGraphOpen={workspaceView === 'work-graph'}
       onOpenProjects={openProjects}
       projectsOpen={workspaceView === 'projects'}
+      onOpenTeam={openTeam}
+      openTeamLeadId={workspaceView === 'team' ? openTeamLeadId : null}
       onOpenConversation={openConversation}
       openConversationRoomID={workspaceView === 'conversation' ? openConversationRoomId : null}
       onOpenConnectedServerSession={openConnectedServerSession}
@@ -453,6 +479,7 @@ function BridgeChatPage() {
           title={
             workspaceView === 'work-graph' ? 'Work graph'
               : workspaceView === 'projects' ? 'Projects'
+                : workspaceView === 'team' ? 'Team'
                 : workspaceView === 'conversation' ? 'Conversation'
                 : workspaceView === 'connected-server' ? 'Connected server'
                 : activeSummary ? sessionNameWithHeraldMark(activeSummary) : ''
@@ -479,10 +506,14 @@ function BridgeChatPage() {
             <ProjectsView
               projectId={openProjectId}
               onOpenProject={setOpenProjectId}
-              onSelectSession={sessionId => {
-                select(sessionId)
-                setWorkspaceView(null)
-              }}
+              onSelectSession={selectFromWorkspace}
+              onClose={() => setWorkspaceView(null)}
+            />
+          ) : workspaceView === 'team' && openTeamLeadId ? (
+            <SessionTeamPage
+              key={openTeamLeadId}
+              leadSessionId={openTeamLeadId}
+              onSelectSession={selectFromWorkspace}
               onClose={() => setWorkspaceView(null)}
             />
           ) : workspaceView === 'conversation' && openConversationRoomId ? (
@@ -498,14 +529,11 @@ function BridgeChatPage() {
               initialRepoId={workGraphFocus.repoId}
               initialCommitSha={workGraphFocus.commitSha}
               onFocusChange={onWorkGraphFocusChange}
-              onSelectSession={sessionId => {
-                select(sessionId)
-                setWorkspaceView(null)
-              }}
+              onSelectSession={selectFromWorkspace}
               onClose={() => setWorkspaceView(null)}
             />
           ) : (
-            <ThreadPane newTarget={target} />
+            <ThreadPane newTarget={target} onOpenTeam={openTeam} />
           )}
         </div>
       </div>
@@ -543,9 +571,13 @@ function BridgeChatPage() {
  *  saved spend ceiling gets resurrected after the user cleared it. One instance, passed. */
 export function ThreadPane({
   newTarget,
+  onOpenTeam,
   terminalUnavailableBecause,
 }: {
   newTarget: NewSessionTarget
+  /** Opens the page of the team a chat leads. A connected server's thread has none:
+   *  its teams are that server's. */
+  onOpenTeam?: (leadSessionId: string) => void
   /** Why this thread cannot draw a terminal, when it cannot: a connected
    *  server's session is read through the connection's proxy, which the
    *  terminal's WebSocket does not cross. The Terminal tab is then not drawn,
@@ -874,6 +906,7 @@ export function ThreadPane({
         setMarkdown={setMarkdown}
         settings={settings}
         controls={controls}
+        onOpenTeam={onOpenTeam}
       />
 
       {/* A flex row, so revealing the second pane puts it BESIDE the first rather than

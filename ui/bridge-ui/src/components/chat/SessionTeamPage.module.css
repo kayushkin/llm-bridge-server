@@ -1,0 +1,161 @@
+/* One team opened out (`?view=team`). Every color is a theme variable; the zine skin's
+   own rules for it hang on the `bc-team-page*` names in zine.css. */
+
+.page { min-height: 0; }
+/* Compounded with bridge-ui's `.bc-header-row`, which wraps and would otherwise win on
+   order (see `.headerRow` in Chat.module.css). */
+:global(.bc-header-row).headerRow { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.headerTitle { min-width: 0; font-weight: 600; }
+.headerClose { margin-left: auto; flex: none; }
+
+/* The pane is the container the narrow layout below answers to, so it follows the room
+   the page is given and not the screen. */
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  container: team-page / inline-size;
+}
+.notice { margin: 16px; color: var(--text-muted); }
+.error {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--error);
+  border-radius: 6px;
+  color: var(--error);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+}
+
+.sheet {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 14px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+.head { display: flex; align-items: flex-start; gap: 16px; padding: 0 8px; }
+.headWords { flex: 1 1 320px; min-width: 0; }
+.title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.4rem; line-height: 1.25; }
+.titleLink {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.titleLink:hover, .nameLink:hover { text-decoration: underline; }
+.request {
+  display: -webkit-box;
+  max-width: 560px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  text-align: left;
+  white-space: pre-line;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  cursor: pointer;
+}
+.request[data-whole] { display: block; }
+
+.actions { display: flex; flex: 0 1 auto; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 420px; }
+.buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.panelWords { margin: 0; color: var(--text-muted); font-size: 0.85rem; line-height: 1.4; overflow-wrap: anywhere; }
+.refused { margin: 0; color: var(--error); font-size: 0.85rem; line-height: 1.4; overflow-wrap: anywhere; }
+.message {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.facts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 14px 8px 10px; color: var(--text); font-size: 0.9rem; }
+
+.members { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.members th, .members td { padding: 7px 8px; text-align: left; vertical-align: top; }
+.members thead th { color: var(--text-muted); font-size: 0.78rem; font-weight: 600; border-bottom: 1px solid var(--border); }
+.members .headingRow th { padding-top: 12px; color: var(--text-muted); font-size: 0.78rem; font-weight: 700; }
+.member > td { border-bottom: 1px dotted var(--border); }
+.members .status { width: 20px; }
+.members .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.members .machine { white-space: nowrap; }
+.name { min-width: 180px; }
+.now { color: var(--text-muted); overflow-wrap: anywhere; }
+.nameLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.joined { margin-left: 8px; color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; }
+.finished .member { opacity: 0.65; }
+.finishedToggle {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.finishedNames { font-weight: 400; color: var(--text-muted); }
+.forReaders { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Too narrow for six columns: each member is a card of its name, its line and its facts. */
+@container team-page (max-width: 720px) {
+  .head { flex-direction: column; gap: 10px; }
+  /* Room for the words and not a share of a column's height. */
+  .headWords { flex: none; }
+  .actions { align-items: stretch; width: 100%; max-width: none; }
+  .buttons { justify-content: flex-start; }
+  .members, .members tbody { display: block; }
+  .members thead { display: none; }
+  .members .headingRow, .members .headingRow > * { display: block; }
+  .member { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 8px; border-bottom: 1px dotted var(--border); }
+  .members .member > td { padding: 0; border: 0; }
+  .members .member > td:empty { display: none; }
+  .members .status { align-self: center; }
+  .name { flex: 1 1 calc(100% - 40px); min-width: 0; }
+  .now { flex: 1 1 100%; padding-left: 32px !important; }
+  .machine { padding-left: 32px !important; }
+  .member .machine, .member .number { color: var(--text-muted); font-size: 0.8rem; }
+  .member .number[data-label]::after { content: ' ' attr(data-label); }
+}

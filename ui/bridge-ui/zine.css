@@ -755,7 +755,7 @@
 /* subagents: a dotted circuit trace down the side, with a node at each branch */
 [data-theme="zine"] .bc-session-row-grid[class*="subagentRow"] {
   position: relative;
-  margin-left: 16px;
+  margin-left: calc(16px * var(--subagent-depth, 1));
   border-left: 2px dotted var(--zine-ink);
 }
 [data-theme="zine"] .bc-session-row-grid[class*="subagentRow"]::before {
@@ -774,7 +774,7 @@
 [data-theme="zine"] .bc-session-row-grid[class*="subagentRowRunning"]::before { background: var(--zine-orange); }
 /* the line that says how many more are archived: on the same trace, with no node */
 [data-theme="zine"] [class*="subagentArchivedLine"] {
-  margin-left: 16px;
+  margin-left: calc(16px * var(--subagent-depth, 1));
   border-left: 2px dotted var(--zine-ink);
   font-family: 'Space Mono', monospace;
   color: color-mix(in srgb, var(--zine-ink) 70%, transparent);
@@ -783,6 +783,52 @@
 /* an archived sub-agent's row is faded whole, so its name is not faded a second time
    by the finished-session rule above */
 [data-theme="zine"] .bc-session-row-grid[class*="subagentRowArchived"] .bc-session-label { opacity: 1; }
+
+/* a team: a small stack of cards with one pip per member. Shut, two more cards show
+   under it; open, it is one card with a hard shadow. */
+[data-theme="zine"] .bc-session-team {
+  margin: 7px 10px 11px 6px;
+  border: 2px solid var(--zine-ink);
+  border-radius: 5px;
+  background: var(--zine-paper);
+  box-shadow:
+    3px 3px 0 -1.5px var(--zine-cream), 3px 3px 0 0 var(--zine-ink),
+    6px 6px 0 -1.5px var(--zine-cream), 6px 6px 0 0 var(--zine-ink);
+}
+[data-theme="zine"] .bc-session-team[data-open] { box-shadow: 3px 3px 0 var(--zine-ink); }
+[data-theme="zine"] .bc-session-team > .bc-session-row-grid { border-bottom-color: transparent; }
+[data-theme="zine"] .bc-session-team > .bc-session-row-grid .bc-session-label { font-weight: 700; color: var(--zine-ink-dark); }
+[data-theme="zine"] .bc-session-team-strip { color: var(--zine-ink); }
+[data-theme="zine"] .bc-session-team-strip > * { color: inherit; }
+[data-theme="zine"] .bc-session-team-strip [data-page-open] { color: var(--zine-pink); }
+[data-theme="zine"] .bc-team-pips i { border: 1.3px solid var(--zine-ink); }
+[data-theme="zine"] .bc-team-pips i[data-standing="waiting"] { background: var(--zine-pink); }
+[data-theme="zine"] .bc-team-pips i[data-standing="working"] { background: var(--zine-orange); }
+[data-theme="zine"] .bc-team-pips i[data-standing="failed"] { background: var(--zine-ink); }
+[data-theme="zine"] .bc-team-pips i[data-standing="standing_by"] { background: var(--zine-pink-light); }
+[data-theme="zine"] .bc-session-team-members { border-top: 1.5px dashed var(--zine-ink); }
+[data-theme="zine"] .bc-session-team-role { font-family: 'Space Mono', monospace; color: var(--zine-ink); }
+[data-theme="zine"] .bc-session-team-finished { color: var(--zine-ink); }
+[data-theme="zine"] .bc-session-team-undo { border-top: 2px solid var(--zine-ink); background: var(--zine-cream); color: var(--zine-ink-dark); }
+
+[data-theme="zine"] .bc-header-team-chip {
+  border: 1.5px solid var(--zine-ink);
+  background: var(--zine-pink-light);
+  color: var(--zine-ink-dark);
+  font-family: 'Space Mono', monospace;
+}
+
+/* the team's own page: a sheet of cream paper with a hard shadow */
+[data-theme="zine"] .bc-team-page {
+  border: 2px solid var(--zine-ink);
+  border-radius: 5px;
+  background: var(--zine-cream);
+  box-shadow: 4px 4px 0 var(--zine-ink);
+}
+[data-theme="zine"] .bc-team-page-title, [data-theme="zine"] .bc-team-page-facts b { font-family: 'Archivo Black', sans-serif; font-weight: 400; color: var(--zine-ink); }
+[data-theme="zine"] .bc-team-page thead th, [data-theme="zine"] .bc-team-page .bc-team-page-role { font-family: 'Space Mono', monospace; color: var(--zine-ink); }
+[data-theme="zine"] .bc-team-page thead th { border-bottom: 2px solid var(--zine-ink); }
+[data-theme="zine"] .bc-team-page-panel { border: 2px solid var(--zine-ink); border-radius: 5px; }
 
 /* the filter chips: small ink-edged labels, the chosen ones filled pink */
 [data-theme="zine"] .bc-inst-filter-chips button {

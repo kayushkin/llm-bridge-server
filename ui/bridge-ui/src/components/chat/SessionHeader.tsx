@@ -62,6 +62,8 @@ import styles from './Chat.module.css'
 import LensChip from './LensChip'
 import VibeLegendSection from './VibeLegend'
 import { SessionProjectControl } from './SessionProjectControl'
+import { SessionTeamChips, SessionTeamLeadCrumb, SessionTeamMenuSection } from './SessionTeamControl'
+import { useSessionTeams } from '../../useSessionTeams'
 import { PANE_KEYS, type PaneDrawable, type PaneKey, type PanesHidden } from './panePersistence'
 import type { CSSProperties, ReactNode } from 'react'
 import { tooltip } from '../../tooltip'
@@ -96,6 +98,8 @@ interface SessionHeaderProps {
   settings: Settings
   /** The single `useSessionControls` instance. See the warning on `useSessionSettings`. */
   controls: SessionControls
+  /** Opens the page of the team a chat leads; absent where there is none to open. */
+  onOpenTeam?: (leadSessionId: string) => void
 }
 
 /** The top bar: everything the active session is, doing, and set to, on one row.
@@ -103,8 +107,8 @@ interface SessionHeaderProps {
  *  ## One row, at every width
  *
  *  Left to right: the status mark; the harness and the machine as one sticker; the
- *  project the session is filed under, as a folder and its name; the session name; a
- *  link per server the session runs; the context ring with spend beside it and Compact;
+ *  project the session is filed under, as a folder and its name; the chat it works for;
+ *  the session name, with its part in that team or the team it leads; a link per server the session runs; the context ring with spend beside it and Compact;
  *  the model with its effort level; the view tabs; Done; and the ⋯ menu.
  *
  *  The row never wraps and nothing on it is squeezed. The name is the one part that
@@ -153,6 +157,7 @@ export default function SessionHeader({
   setMarkdown,
   settings,
   controls,
+  onOpenTeam,
 }: SessionHeaderProps) {
   const { id, summary } = useActiveSession()
   // Not chat-core's bare `select`: opening a session from here also records it as its
@@ -175,6 +180,7 @@ export default function SessionHeader({
   const { machineMap } = useBridgeMachines()
   const { harnessMap, basePath, loading: harnessesLoading } = useBridgeHarnesses()
   const { enabled: projectsEnabled, loaded: projectsLoaded } = useProjectStore()
+  const { enabled: teamsEnabled, loaded: teamsLoaded } = useSessionTeams()
   const { fetch: apiFetch } = useBridgeConfig()
 
   // Cost + context are PURE selectors (no network); info is lazily fetched once per
@@ -226,10 +232,11 @@ export default function SessionHeader({
   // before, and pushed the ones beside it: on one cold load the session name moved 190px
   // when its project came, and the model 195px in two steps.
   //
-  // First what the chat is: its row, its harness's logo, its machine and its project.
+  // First what the chat is: its row, its harness's logo, its machine, its project and its
+  // team.
   // Then what it uses and runs on, which are asked for per session, so a switch keeps
   // the first part and shows the second a moment later, in its place.
-  const identityAnswered = (id ? !!summary : !!pending) && !instancesLoading && !harnessesLoading && (!projectsEnabled || projectsLoaded)
+  const identityAnswered = (id ? !!summary : !!pending) && !instancesLoading && !harnessesLoading && (!projectsEnabled || projectsLoaded) && (!teamsEnabled || teamsLoaded)
   const identityKnown = useShownOnceKnown(identityAnswered, id)
   const transcriptLoaded = useTranscriptLoaded(id)
   const usageAnswered = settings.modelChoicesKnown && (id === null || (managed !== null && transcriptLoaded && weeklyShareKnown))
@@ -467,11 +474,14 @@ export default function SessionHeader({
           </span>
         )}
 
+        <SessionTeamLeadCrumb sessionId={summary.sessionId} onSelectSession={select} />
+
         <EditableName
           value={summary.displayName || summary.sessionId}
           onSave={(next) => rename(id, next)}
           className={`bc-session-name ${styles.headerName}`}
         />
+        <SessionTeamChips key={id} sessionId={summary.sessionId} chatName={summary.displayName || summary.sessionId} onOpenTeam={onOpenTeam} />
         <ContinuesChip lookup={continuations} />
 
         <SessionPreviewLinks sessionId={summary.sessionId} />
@@ -539,6 +549,13 @@ export default function SessionHeader({
                 {/* The row's folder is the usual way to this; it folds away on a narrow
                     header, and this line is there at every width. */}
                 <SessionProjectControl session={summary} placement="menu" />
+
+                <SessionTeamMenuSection
+                  sessionId={summary.sessionId}
+                  chatName={summary.displayName || summary.sessionId}
+                  onOpenTeam={onOpenTeam}
+                  onDone={() => setDetailsOpenFor(null)}
+                />
 
                 {/* Navigation left the row because the sidebar is already a better way to
                     reach another session on a desktop — but it is kept rather than

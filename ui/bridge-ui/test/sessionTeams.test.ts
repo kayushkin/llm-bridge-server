@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   costText,
+  doToEach,
   endTeamSentence,
   finishedChatsToFold,
   finishedToPutAway,
@@ -204,6 +205,19 @@ describe('the team page', () => {
   it('says what ending a team does before it does it', () => {
     expect(endTeamSentence(views, 'The lead')).toBe('This stops the 2 chats at work and puts all 3 open members in Archive. The lead stays open, and nothing is deleted.')
     expect(endTeamSentence(memberViews(sessionTeam([teamMember('a')]), nothingLive), 'The lead')).toBe('This puts the 1 open member in Archive. The lead stays open, and nothing is deleted.')
+  })
+
+  it('goes on past a refusal, and keeps who refused and why', async () => {
+    const tried: number[] = []
+    const result = await doToEach(
+      views,
+      async (view) => {
+        if (view.member.session_id === 'c') throw new Error('409 Conflict')
+      },
+      (count) => tried.push(count),
+    )
+    expect(result).toEqual({ done: 2, refusals: [{ name: 'Chat c', error: '409 Conflict' }] })
+    expect(tried).toEqual([0, 1, 2])
   })
 
   it('names who refused', () => {
